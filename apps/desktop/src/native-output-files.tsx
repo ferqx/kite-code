@@ -3,6 +3,7 @@ import {
   ConversationTurnElementContext,
   FileReferences,
   InitialTurnOutputPresentationContext,
+  NativeButton,
   type OutputFileSummary,
   OutputFiles,
   type OutputFilesProps,
@@ -1003,9 +1004,9 @@ function OutputFileReader(input: OutputReaderInput) {
         onReveal={input.actions.onReveal}
       />
       {nextCursor && (
-        <button type="button" disabled={loading} onClick={more}>
+        <NativeButton type="button" disabled={loading} onClick={more}>
           加载更多文件
-        </button>
+        </NativeButton>
       )}
     </>
   );

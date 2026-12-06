@@ -1,4 +1,5 @@
 import type { BackgroundExecutionItem } from '@kite-ai/client';
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeBackgroundChild } from './background-bridge';
 import { readNativeBackground, readNativeBackgroundChild } from './native-background';
@@ -186,15 +187,15 @@ function BackgroundPanel({
     <section aria-label="后台总览" aria-busy={view.busy || undefined}>
       <h2>后台总览</h2>
       {!opened ? (
-        <button type="button" onClick={() => setOpened(true)}>
+        <NativeButton type="button" onClick={() => setOpened(true)}>
           打开后台总览
-        </button>
+        </NativeButton>
       ) : (
         <>
-          <button type="button" onClick={() => setRefresh((n) => n + 1)}>
+          <NativeButton type="button" onClick={() => setRefresh((n) => n + 1)}>
             刷新后台总览
-          </button>
-          <button
+          </NativeButton>
+          <NativeButton
             type="button"
             onClick={() => {
               setOpened(false);
@@ -202,7 +203,7 @@ function BackgroundPanel({
             }}
           >
             关闭后台总览
-          </button>
+          </NativeButton>
           <p>显示原会话的全部已保存后台执行，切换会话后继续观察。执行与子轮次的状态分别显示。</p>
           {(view.error || unavailable) && (
             <p role="alert">
@@ -285,7 +286,7 @@ function BackgroundPanel({
                   </p>
                 )}
                 {stoppable && (
-                  <button
+                  <NativeButton
                     type="button"
                     disabled={!!stopping}
                     onClick={() => {
@@ -317,7 +318,7 @@ function BackgroundPanel({
                     }}
                   >
                     停止后台执行{diagnostics ? ` · ${e.id}` : ''}
-                  </button>
+                  </NativeButton>
                 )}
                 {view.observationId && (
                   <NativeJobOutputPanel
@@ -423,15 +424,15 @@ function BackgroundChildPanel({
       aria-busy={view.busy || undefined}
     >
       {!opened ? (
-        <button type="button" onClick={() => setOpened(true)}>
+        <NativeButton type="button" onClick={() => setOpened(true)}>
           读取完整子日志
-        </button>
+        </NativeButton>
       ) : (
         <>
-          <button type="button" onClick={() => setRefresh((n) => n + 1)}>
+          <NativeButton type="button" onClick={() => setRefresh((n) => n + 1)}>
             刷新子日志
-          </button>
-          <button
+          </NativeButton>
+          <NativeButton
             type="button"
             onClick={() => {
               setOpened(false);
@@ -439,7 +440,7 @@ function BackgroundChildPanel({
             }}
           >
             关闭子日志
-          </button>
+          </NativeButton>
           {view.error && (
             <p role="alert">
               子日志读取失败：{view.error}。

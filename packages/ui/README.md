@@ -97,6 +97,10 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 公共控件自行负责图文对齐：[Select](src/desktop/components/ui/select.tsx)的箭头保持块级、不可收缩的14px图标，选项勾选由Radix `ItemIndicator asChild`直接挂到SVG；[DropdownMenu](src/desktop/components/ui/dropdown-menu.tsx)的单选与复选标记同样消费 `--ui-icon-size` 并在固定图标位中居中，消除行内SVG基线产生的额外高度。胶囊选择器的 `.pill-select-label` 使用 `text-align: start`，在宽控件与长名称截断时仍紧随前置图标；[TabsTrigger](src/desktop/components/ui/tabs.tsx)与[Badge](src/desktop/components/ui/badge.tsx)分别提供6px、4px图文间距。其他按钮、输入与控件行高继续由原组件维护。
 
+桌面的公共按钮、原生样式按钮、确认操作和标签触发器统一用[按钮标签](src/desktop/components/ui/button-label.tsx)对齐直接文本。侧栏导航、胶囊选择器和下拉触发器的文字槽也按字体度量居中。标签保留原行盒的最小高度，控件分别负责图标、截断和焦点。
+
+标签组采用胶囊圆角时，内部标签的选中底色和焦点轮廓也使用胶囊圆角。 [共享标签样式](src/desktop/style.css)
+
 2026-11-07，Windows x64／Bun1.4.4，`5d39518e1`加本轮公共控件调整：[选择字段](test/isolated/select-field.test.tsx)、[侧栏菜单](test/isolated/desktop-sidebar.test.tsx)、[Native页面](../../apps/desktop/test/isolated/native-new-conversation-dom.test.tsx)、[会话标签](test/isolated/desktop-session-tabs.test.tsx)及[定时任务](test/isolated/scheduled-tasks.test.tsx)五份完整回归155项／2859断言通过，UI／Desktop类型、五文件Biome与生产Vite编译通过。隔离浏览器逐步核实际公共组件和Native页面的深浅主题、中英文、13／14px、210px长名称截断、下拉选择、复选／单选切换、键盘标签切换、输入、Escape及返回会话；下拉与菜单勾选由偏上约2.3px收敛至中心偏差0，主题菜单标记由24px改为14px，胶囊文字沿起始端对齐，前后图标保留完整尺寸。返回后草稿保留，用户与助手消息各一份，浏览器无错误或警告。此为实际组件与生产资产的隔离验证，未重验完整安装版Electron、真实Service或其他平台。本机原始证据已缺失。
 
 2026-11-07，Windows x64／Bun1.4.4，`5d39518e1`加本轮侧栏补修：用户实际截图暴露主要导航10px、空间行4px的间距差及字面偏上，前一轮图标框中心的几何检查未覆盖这两点。生产CSS编译与单文件Biome通过；在普通运行的Kite窗口观察默认与定时任务选中态、返回原会话、空间折叠与重新展开。捕获画面中三行文字左缘由47／47／41px统一为47px；按可见文字像素边界核对，补偿后英文空间名的垂直中心与图标一致，两项中文导航的中心差为0.5个捕获像素。主区原用户／助手消息各一份，原空草稿与展开状态保留。本轮仅修改CSS，复用上述未变组件的155项行为回归与类型结果；该补验覆盖当前Windows普通开发窗口，不代表完整安装或其他平台资格。本机原始证据已缺失。

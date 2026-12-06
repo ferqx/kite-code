@@ -2,6 +2,7 @@ import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Fragment, type ReactNode, useId } from 'react';
 import { ChildAgentIcon, useChildAgentAppearance } from './ApprovalHeader';
+import { NativeButton } from './components/ui/button';
 import {
   Trace,
   TraceCollapsible,
@@ -65,7 +66,7 @@ export function ChildAgentStatusButton({
       : `${workLabel} · ${receiptLabel}`
     : workLabel;
   return (
-    <button
+    <NativeButton
       type="button"
       className="conversation-trace-trigger child-agent-creation-link"
       aria-label={`查看子 Agent 详情：${child.name}`}
@@ -85,7 +86,7 @@ export function ChildAgentStatusButton({
         <span aria-hidden="true">·</span>
         <TraceDescription className="tool-agent-operation">{label}</TraceDescription>
       </TraceLine>
-    </button>
+    </NativeButton>
   );
 }
 
@@ -220,7 +221,7 @@ export function ChildAgentOperationGroup({
         aria-label={ariaLabel}
         data-restored-expanded={restoredExpanded || undefined}
       >
-        <button
+        <NativeButton
           type="button"
           className="conversation-trace-trigger"
           aria-label={label}
@@ -250,7 +251,7 @@ export function ChildAgentOperationGroup({
               <HugeiconsIcon icon={ArrowDown01Icon} />
             </TraceIcon>
           </TraceLine>
-        </button>
+        </NativeButton>
         {renderDetails && (
           <DeferredProcessContent
             component={TraceCollapsibleContent}

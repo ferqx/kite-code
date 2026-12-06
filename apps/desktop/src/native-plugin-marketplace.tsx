@@ -15,6 +15,7 @@ import {
   Input,
   inlineCapabilityText,
   joinPromptReferences,
+  NativeButton,
   PluginIdentity,
   SettingsActionIcon,
   SettingsNavigationIcon,
@@ -1719,7 +1720,7 @@ function MarketplaceCard({
     .join(' · ');
   return (
     <li className="kite-marketplace-card" data-marketplace-entry={entry.id}>
-      <button
+      <NativeButton
         ref={detailButton}
         type="button"
         className="kite-marketplace-card-entry"
@@ -1739,7 +1740,7 @@ function MarketplaceCard({
             <span className="kite-marketplace-card-meta">{componentSummary}</span>
           )}
         </span>
-      </button>
+      </NativeButton>
       <div className="kite-marketplace-card-actions">
         {onRemove ? (
           <DropdownMenu modal={false}>

@@ -1,4 +1,4 @@
-import { NAVIGATION_MIN_WIDTH } from '@kite-ai/ui/desktop';
+import { NAVIGATION_MIN_WIDTH, NativeButton } from '@kite-ai/ui/desktop';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeWindowMenuAction, NativeWindowMenuId } from './native-menu-bridge';
 
@@ -166,7 +166,7 @@ export function NativeWindowFrame({
       {showHeader ? (
         <div className="native-window-titlebar" ref={titlebar}>
           {windows ? (
-            <button
+            <NativeButton
               ref={menuButton}
               type="button"
               className="native-window-menu-button"
@@ -209,7 +209,7 @@ export function NativeWindowFrame({
               >
                 <path d="M2 3.5h12M2 8h12M2 12.5h12" />
               </svg>
-            </button>
+            </NativeButton>
           ) : null}
           {navigation && (
             <nav className="native-window-navigation" aria-label="页面导航">
@@ -220,7 +220,7 @@ export function NativeWindowFrame({
                   ['前进', navigation.forward],
                 ] as const
               ).map(([label, run], index) => (
-                <button
+                <NativeButton
                   key={label}
                   type="button"
                   aria-label={label}
@@ -240,7 +240,7 @@ export function NativeWindowFrame({
                   >
                     <path d={mac ? 'M16 10H4m0 0 6-6m-6 6 6 6' : 'm12 4-6 6 6 6'} />
                   </svg>
-                </button>
+                </NativeButton>
               ))}
             </nav>
           )}

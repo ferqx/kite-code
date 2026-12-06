@@ -25,6 +25,7 @@ import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { useConversationReadActive } from '../conversation-activity';
+import { NativeButton } from './components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { FileTypeIcon } from './FileTypeIcon';
 import { incrementalMarkdown, incrementalMarkdownComponents } from './incremental-markdown';
@@ -245,7 +246,7 @@ function MarkdownFileLink({
     );
   }
   return (
-    <button
+    <NativeButton
       type="button"
       className={className ? `file-link ${className}` : 'file-link'}
       aria-disabled={!readActive || !openFile || undefined}
@@ -253,7 +254,7 @@ function MarkdownFileLink({
     >
       <FileTypeIcon format={outputFileFormat(path)} className="file-reference-icon" />
       {children}
-    </button>
+    </NativeButton>
   );
 }
 

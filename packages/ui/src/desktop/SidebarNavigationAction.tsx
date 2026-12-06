@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
+import { ButtonLabel } from './components/ui/button-label';
 import { cn } from './lib/utils';
 import { Button } from './ui';
 
@@ -47,7 +48,7 @@ export function SidebarNavigationAction({
       variant="plain"
     >
       {icon}
-      <span>{children}</span>
+      <ButtonLabel>{children}</ButtonLabel>
     </SidebarNavigationButton>
   );
 }

@@ -16,6 +16,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
+import { NativeButton } from './components/ui/button';
+import { ButtonLabel } from './components/ui/button-label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { RightSidebarCloseButton, SessionDockTitle } from './RightSidebar';
 import { Button } from './ui';
@@ -382,7 +384,7 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
           aria-label="地址和搜索历史"
         >
           {matches.map((entry, index) => (
-            <button
+            <NativeButton
               key={entry}
               type="button"
               role="option"
@@ -397,7 +399,7 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
             >
               <HugeiconsIcon icon={HistoryIcon} aria-hidden="true" />
               <span>{entry}</span>
-            </button>
+            </NativeButton>
           ))}
         </div>
       )}
@@ -822,7 +824,7 @@ function SessionTabsHeader({
               ) : (
                 <HugeiconsIcon icon={tabIcons[tab.kind]} aria-hidden="true" />
               )}
-              <span className="session-tab-label">{tab.title}</span>
+              <ButtonLabel className="session-tab-label">{tab.title}</ButtonLabel>
             </TabsTrigger>
             <Button
               className="ghost session-tab-close"

@@ -23,6 +23,7 @@ import {
   FileTreeFileIcon,
   FileTreeFolder,
   Input,
+  NativeButton,
   PillSelectTrigger,
   Popover,
   PopoverContent,
@@ -1639,7 +1640,7 @@ function WorkspaceCommitHistory({
                       }
                 }
               >
-                <button
+                <NativeButton
                   type="button"
                   className="workspace-change-commit"
                   aria-pressed={comparison.kind === 'commit' && comparison.id === id}
@@ -1657,7 +1658,7 @@ function WorkspaceCommitHistory({
                       {shortCommitDate.format(timestamp)}
                     </time>
                   </span>
-                </button>
+                </NativeButton>
               </li>
             );
           })}

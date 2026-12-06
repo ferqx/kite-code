@@ -1,5 +1,6 @@
 import type { ExtensionCatalogue, Json, PublicView } from '@kite-ai/client';
 import { ActionInputForm, PublicViewCard } from '@kite-ai/ui';
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeExtensionScope, NativeExtensionSubmission } from './extensions-bridge';
 import type { NativeBridge, NativeCallerMetadata } from './native-bridge';
@@ -225,9 +226,9 @@ export function NativeExtensions({
       <summary>扩展能力</summary>
       {open && (
         <>
-          <button type="button" disabled={busy} onClick={() => void load()}>
+          <NativeButton type="button" disabled={busy} onClick={() => void load()}>
             刷新扩展目录
-          </button>
+          </NativeButton>
           {error && <p role="alert">{error}</p>}
           {!busy && !error && catalogue.length === 0 && <p>此会话没有可用扩展能力。</p>}
           {catalogue.map((extension) => (
@@ -292,13 +293,17 @@ export function NativeExtensions({
               </p>
               <NativeExecutionResult result={intent.input} />
               {(diagnostics || !result || ['unknown', 'accepted'].includes(result.outcome)) && (
-                <button type="button" disabled={busy} onClick={() => void lookup(intent.commandId)}>
+                <NativeButton
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void lookup(intent.commandId)}
+                >
                   查询原命令
-                </button>
+                </NativeButton>
               )}
               {result &&
                 ['succeeded', 'failed', 'cancelled', 'rejected'].includes(result.outcome) && (
-                  <button
+                  <NativeButton
                     type="button"
                     disabled={busy}
                     onClick={() => {
@@ -307,7 +312,7 @@ export function NativeExtensions({
                     }}
                   >
                     新动作
-                  </button>
+                  </NativeButton>
                 )}
             </>
           )}
@@ -327,13 +332,13 @@ export function NativeExtensions({
               <p key={record.request.commandId}>
                 <NativeDiagnostic>{record.request.commandId} · </NativeDiagnostic>
                 {record.phase}{' '}
-                <button
+                <NativeButton
                   type="button"
                   disabled={busy}
                   onClick={() => void lookup(record.request.commandId)}
                 >
                   查询原命令
-                </button>
+                </NativeButton>
               </p>
             ))}
         </>

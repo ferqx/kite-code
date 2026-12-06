@@ -1,4 +1,4 @@
-import { Button } from '@kite-ai/ui/desktop';
+import { Button, NativeButton } from '@kite-ai/ui/desktop';
 import { useId } from 'react';
 import { type NativeMcpMarketId, nativeMcpMarketPicks } from './native-mcp-market-picks';
 import './native-plugins-settings.css';
@@ -94,7 +94,7 @@ export function NativePluginCards({
       <h3>开发者精选</h3>
       <div className="kite-plugin-cards">
         {nativeMcpMarketPicks.map((pick) => (
-          <button
+          <NativeButton
             key={pick.id}
             type="button"
             className="kite-plugin-card"
@@ -114,7 +114,7 @@ export function NativePluginCards({
                 查看详情 <span aria-hidden="true">→</span>
               </span>
             </span>
-          </button>
+          </NativeButton>
         ))}
       </div>
     </section>

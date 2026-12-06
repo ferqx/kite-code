@@ -2,6 +2,7 @@ import { Cancel01Icon, File01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { Attachment, AttachmentMedia, AttachmentTitle } from './components/ui/attachment';
+import { NativeButton } from './components/ui/button';
 import { FileTypeIcon } from './FileTypeIcon';
 import { outputFileFormat } from './output-file-format';
 import { Button } from './ui';
@@ -20,7 +21,7 @@ export function AttachmentCard({ name, media, preview, remove, children }: Attac
     <Attachment orientation="vertical" className="composer-attachment">
       <AttachmentMedia className="composer-attachment-preview">
         {preview ? (
-          <button
+          <NativeButton
             type="button"
             className="composer-attachment-preview composer-image-preview-trigger"
             aria-label={preview.label}
@@ -29,7 +30,7 @@ export function AttachmentCard({ name, media, preview, remove, children }: Attac
             onClick={preview.open}
           >
             {media}
-          </button>
+          </NativeButton>
         ) : media !== undefined ? (
           media
         ) : format?.documentIcon ? (

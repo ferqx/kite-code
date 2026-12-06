@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { NativeButton } from './components/ui/button';
 import { ButtonGroup } from './components/ui/button-group';
 import { CodeBlockCopyButton } from './components/ui/code-block';
 import { ScrollArea } from './components/ui/scroll-area';
@@ -442,7 +443,7 @@ function DiffReader({
           {rows.map((row, index) => {
             if (row.kind === 'fold')
               return (
-                <button
+                <NativeButton
                   key={`fold-${row.id}`}
                   type="button"
                   className="file-diff-fold"
@@ -454,7 +455,7 @@ function DiffReader({
                   }}
                 >
                   <span aria-hidden="true">⌄</span> {row.count} 行未变更 · 展开保留的上下文
-                </button>
+                </NativeButton>
               );
             if (compactMetadata && row.kind === 'meta' && row.text.startsWith('@@ '))
               return <div key={index} className="file-diff-hunk-separator" aria-hidden="true" />;

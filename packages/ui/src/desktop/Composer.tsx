@@ -32,7 +32,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './components/ui/alert-dialog';
-import { Button as ShadcnButton } from './components/ui/button';
+import { NativeButton, Button as ShadcnButton } from './components/ui/button';
+import { ButtonLabel } from './components/ui/button-label';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -917,7 +918,7 @@ export function Composer(incoming: ComposerProps) {
             ) : (
               <HugeiconsIcon data-icon="inline-start" icon={Shield01Icon} />
             )}
-            <span className="permission-trigger-label">{permissionLabel}</span>
+            <ButtonLabel className="permission-trigger-label">{permissionLabel}</ButtonLabel>
           </ShadcnButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -1172,7 +1173,7 @@ export function Composer(incoming: ComposerProps) {
             legacyReferences.length > 0 && (
               <fieldset className="prompt-context-labels" aria-label="这条消息的引用">
                 {legacyReferences.map((ref) => (
-                  <button
+                  <NativeButton
                     key={`${ref.kind}:${ref.id}`}
                     type="button"
                     disabled={props.disabled || props.readOnly}
@@ -1192,7 +1193,7 @@ export function Composer(incoming: ComposerProps) {
                     <PromptReferenceIcon kind={ref.kind} />
                     <span>{ref.name}</span>
                     <HugeiconsIcon icon={Cancel01Icon} size={12} />
-                  </button>
+                  </NativeButton>
                 ))}
               </fieldset>
             )

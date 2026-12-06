@@ -1,3 +1,4 @@
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type {
   NativeBridge,
@@ -78,7 +79,7 @@ export function NativeSessionPanel({
     <section aria-label="会话管理">
       {selection && (
         <>
-          <button
+          <NativeButton
             type="button"
             disabled={pending}
             onClick={() =>
@@ -104,7 +105,7 @@ export function NativeSessionPanel({
             }
           >
             读取当前会话管理事实
-          </button>
+          </NativeButton>
           {readonly && <p>当前会话管理只读；子会话继承关系与已删除历史不在这里修改。</p>}
           {facts && (
             <>
@@ -123,7 +124,7 @@ export function NativeSessionPanel({
               </label>
               {!readonly && (
                 <>
-                  <button
+                  <NativeButton
                     type="button"
                     disabled={pending || unresolved || !title.trim()}
                     onClick={() =>
@@ -140,11 +141,11 @@ export function NativeSessionPanel({
                     }
                   >
                     保存当前会话名称
-                  </button>
+                  </NativeButton>
                   {selection.canReadContext && (
                     <>
                       <p>分叉复制当前所选历史；扩展状态默认不复制，不重放已有执行。</p>
-                      <button
+                      <NativeButton
                         type="button"
                         disabled={pending || unresolved || !title.trim()}
                         onClick={() =>
@@ -161,7 +162,7 @@ export function NativeSessionPanel({
                         }
                       >
                         从当前所选上下文分叉
-                      </button>
+                      </NativeButton>
                     </>
                   )}
                   <label>
@@ -176,7 +177,7 @@ export function NativeSessionPanel({
                   <p>
                     删除先隐藏会话并请求停止任务。退出客户端后的离线维护可在宽限期后清理历史正文；未结束或结果未知的执行、存活分支依赖的来源会继续保留。
                   </p>
-                  <button
+                  <NativeButton
                     type="button"
                     disabled={pending || unresolved || !confirmed}
                     onClick={() =>
@@ -192,7 +193,7 @@ export function NativeSessionPanel({
                     }
                   >
                     删除当前会话
-                  </button>
+                  </NativeButton>
                 </>
               )}
             </>
@@ -212,12 +213,12 @@ export function NativeSessionPanel({
             <p>已请求删除；尚未确认所有执行资源停止。</p>
           )}
           {entry.kind === 'fork' && entry.phase === 'applied' && entry.newSessionId && (
-            <button type="button" onClick={() => void onSelect(entry.newSessionId!)}>
+            <NativeButton type="button" onClick={() => void onSelect(entry.newSessionId!)}>
               打开已确认分叉
-            </button>
+            </NativeButton>
           )}
           {entry.phase === 'unknown' && (
-            <button
+            <NativeButton
               type="button"
               disabled={pending}
               onClick={() =>
@@ -233,7 +234,7 @@ export function NativeSessionPanel({
               }
             >
               查询原会话操作
-            </button>
+            </NativeButton>
           )}
         </div>
       ))}

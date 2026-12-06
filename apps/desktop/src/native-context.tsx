@@ -1,4 +1,5 @@
 import { ContextPanel, ContextSubmissionNotice } from '@kite-ai/ui';
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type { ContextSubmission } from './controller';
 import type {
@@ -165,9 +166,9 @@ export function NativeContextView({
   return (
     <section aria-label="当前所选上下文" aria-busy={reading || undefined}>
       {selection.canReadContext ? (
-        <button type="button" disabled={reading} onClick={() => void read()}>
+        <NativeButton type="button" disabled={reading} onClick={() => void read()}>
           读取当前所选上下文
-        </button>
+        </NativeButton>
       ) : (
         <p>上下文能力不可用；当前只读。</p>
       )}
@@ -196,12 +197,12 @@ export function NativeContextView({
               </NativeDiagnostic>
               {onInspectModel &&
                 facts.page.compression.originSessionId === selection.session.id && (
-                  <button
+                  <NativeButton
                     type="button"
                     onClick={() => onInspectModel(facts.page.compression!.modelExecutionId)}
                   >
                     查看此压缩的原模型输入
-                  </button>
+                  </NativeButton>
                 )}
             </div>
           ) : (
@@ -218,7 +219,7 @@ export function NativeContextView({
           </label>
           {writable && selection.session.parentSessionId === null && (
             <>
-              <button
+              <NativeButton
                 type="button"
                 disabled={busy || compressionPending}
                 onClick={() =>
@@ -233,8 +234,8 @@ export function NativeContextView({
                 }
               >
                 明确请求手动压缩
-              </button>
-              <button
+              </NativeButton>
+              <NativeButton
                 type="button"
                 disabled={busy || compressionPending}
                 onClick={() =>
@@ -248,7 +249,7 @@ export function NativeContextView({
                 }
               >
                 预检并重置压缩点
-              </button>
+              </NativeButton>
             </>
           )}
           {(busy || selection.session.parentSessionId !== null) && (
@@ -274,7 +275,7 @@ export function NativeContextView({
           {value.error && (
             <p role="alert">原操作未确认或失败：{value.error}。原历史与压缩点由服务保留。</p>
           )}
-          <button
+          <NativeButton
             type="button"
             onClick={() =>
               void mutate(() =>
@@ -287,7 +288,7 @@ export function NativeContextView({
             }
           >
             查询原压缩命令与执行
-          </button>
+          </NativeButton>
         </div>
       ))}
       {facts && (
@@ -300,9 +301,9 @@ export function NativeContextView({
             项。读取目录不会重新执行任务；加入上下文须明确选择原结果。
           </p>
           {facts.historicalResults.nextIndex !== null && (
-            <button type="button" disabled={reading} onClick={() => void nextResults()}>
+            <NativeButton type="button" disabled={reading} onClick={() => void nextResults()}>
               读取下一页历史任务结果
-            </button>
+            </NativeButton>
           )}
         </section>
       )}
@@ -362,7 +363,7 @@ export function NativeContextView({
             }}
           />
           {['unknown', 'queued'].includes(submission.phase) && (
-            <button
+            <NativeButton
               type="button"
               onClick={() =>
                 void mutate(() =>
@@ -375,7 +376,7 @@ export function NativeContextView({
               }
             >
               查询原上下文命令
-            </button>
+            </NativeButton>
           )}
         </div>
       ))}

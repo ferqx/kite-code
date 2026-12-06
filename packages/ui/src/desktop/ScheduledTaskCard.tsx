@@ -10,6 +10,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useRef, useState } from 'react';
+import { NativeButton } from './components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -73,14 +74,14 @@ export function ScheduledTaskCard({
       <header className="scheduled-card-header">
         <div className="scheduled-card-title">
           <h2>
-            <button
+            <NativeButton
               type="button"
               className="scheduled-card-open"
               title={task.name}
               onClick={(event) => onOpenTask(task, event.currentTarget)}
             >
               {task.name}
-            </button>
+            </NativeButton>
           </h2>
           {task.status === 'paused' && <span className="scheduled-status">已暂停</span>}
         </div>

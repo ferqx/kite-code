@@ -215,7 +215,8 @@ export function NativePluginsSettings({
           className="provider-button provider-save"
           disabled={!storeId || !panelHost || !menuHost}
         >
-          添加 <SettingsActionIcon name="expand" />
+          {'添加'}
+          <SettingsActionIcon name="expand" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent container={menuHost ?? undefined} align="end">
@@ -257,7 +258,7 @@ export function NativePluginsSettings({
         <div className="plugin-settings-toolbar">
           <TabsList className="rounded-full" aria-label="插件分类">
             {(Object.entries(labels) as [AddChoice, string][]).map(([choice, label]) => (
-              <TabsTrigger key={choice} value={choice} className="rounded-full">
+              <TabsTrigger key={choice} value={choice}>
                 {label}
               </TabsTrigger>
             ))}

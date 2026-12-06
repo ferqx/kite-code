@@ -8,6 +8,7 @@ import {
   ImageGallery,
   type ImageGalleryItem,
   MessageAttachments,
+  NativeButton,
   Spinner,
   useConversationReadActive,
   useConversationResourceRetention,
@@ -420,7 +421,7 @@ function NativeUserImage({
         aria-busy={loading || undefined}
       >
         {url ? (
-          <button
+          <NativeButton
             type="button"
             className="image-gallery-trigger"
             disabled={!readAvailable}
@@ -429,7 +430,7 @@ function NativeUserImage({
           >
             <img src={url} alt={image.name} decoding="async" />
             {firstFrame && <span className="image-preview-frame-label">动画首帧</span>}
-          </button>
+          </NativeButton>
         ) : error ? (
           <Button
             variant="ghost"

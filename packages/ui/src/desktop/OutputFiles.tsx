@@ -1,6 +1,7 @@
 import { ArrowRight01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { NativeButton } from './components/ui/button';
 import { ButtonGroup } from './components/ui/button-group';
 import {
   DropdownMenu,
@@ -276,7 +277,7 @@ export function FileReferences<
       <ul>
         {props.items.map((file) => (
           <li key={props.itemKey(file)}>
-            <button
+            <NativeButton
               type="button"
               className="output-reference-link"
               title={[file.name, file.sourceLabel].filter(Boolean).join(' · ')}
@@ -299,7 +300,7 @@ export function FileReferences<
               {!tiles && !renderMenu && (
                 <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
               )}
-            </button>
+            </NativeButton>
             {renderMenu?.(file)}
           </li>
         ))}

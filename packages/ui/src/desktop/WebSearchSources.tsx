@@ -2,6 +2,7 @@ import { ArrowDown01Icon, Globe02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useConversationReadActive } from '../conversation-activity';
+import { NativeButton } from './components/ui/button';
 import { WebLinkContext } from './MessageContent';
 import {
   isSearchSiteIcon,
@@ -132,7 +133,7 @@ function SearchReceipt({
           </ul>
           <div className="search-receipt-options">
             {links.length > initialCount && (
-              <button
+              <NativeButton
                 type="button"
                 className="search-receipt-control"
                 aria-controls={listId}
@@ -140,9 +141,9 @@ function SearchReceipt({
                 onClick={() => setAll(!all)}
               >
                 {all ? '收起更多来源' : `显示其余 ${links.length - initialCount} 个来源`}
-              </button>
+              </NativeButton>
             )}
-            <button
+            <NativeButton
               type="button"
               className="search-receipt-control"
               aria-expanded={details}
@@ -151,7 +152,7 @@ function SearchReceipt({
             >
               {details ? '收起详情' : '来源详情'}
               <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
-            </button>
+            </NativeButton>
             {details && provider && <small>搜索服务：{provider}</small>}
           </div>
         </>

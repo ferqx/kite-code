@@ -1,4 +1,5 @@
 import { type KeyboardEvent, memo, useLayoutEffect, useRef } from 'react';
+import { NativeButton } from './components/ui/button';
 import { ScrollArea } from './components/ui/scroll-area';
 
 export type ConversationMessageMarker = { key: string; preview: string };
@@ -103,7 +104,7 @@ export const ConversationMessageNavigation = memo(function ConversationMessageNa
           const active = index === activeIndex;
           const label = `第 ${index + 1} 条已加载的用户消息${preview ? ` · ${preview}` : ''}`;
           return (
-            <button
+            <NativeButton
               key={key}
               type="button"
               aria-label={label}

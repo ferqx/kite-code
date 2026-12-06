@@ -1,4 +1,5 @@
 import type { ExecutionOutputPage } from '@kite-ai/client';
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeJobOutputScope, NativeSelection } from './native-bridge';
 import { NativeDiagnostic, useNativeDiagnostics } from './native-diagnostics';
@@ -112,15 +113,15 @@ export function NativeJobOutputPanel(
       aria-busy={busy || undefined}
     >
       {!isOpen ? (
-        <button type="button" onClick={() => setOpened(identity)}>
+        <NativeButton type="button" onClick={() => setOpened(identity)}>
           读取完整已保存输出
-        </button>
+        </NativeButton>
       ) : (
         <>
-          <button type="button" onClick={() => setRefresh((value) => value + 1)}>
+          <NativeButton type="button" onClick={() => setRefresh((value) => value + 1)}>
             刷新已保存输出
-          </button>
-          <button
+          </NativeButton>
+          <NativeButton
             type="button"
             onClick={() => {
               setOpened('');
@@ -128,7 +129,7 @@ export function NativeJobOutputPanel(
             }}
           >
             关闭输出
-          </button>
+          </NativeButton>
           {error && (
             <p role="alert">
               输出读取失败：{error}。

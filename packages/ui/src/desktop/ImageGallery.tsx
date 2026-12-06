@@ -19,6 +19,7 @@ import {
   useState,
 } from 'react';
 import { useConversationReadActive } from '../conversation-activity';
+import { NativeButton } from './components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from './components/ui/dialog';
 import { Spinner } from './components/ui/spinner';
 import {
@@ -512,7 +513,7 @@ export function ImageGallerySurface({
                 <HugeiconsIcon icon={Download04Icon} aria-hidden="true" />
               </a>
             ) : (
-              <button
+              <NativeButton
                 className="image-gallery-control"
                 type="button"
                 disabled
@@ -520,10 +521,10 @@ export function ImageGallerySurface({
                 title="下载图片"
               >
                 <HugeiconsIcon icon={Download04Icon} aria-hidden="true" />
-              </button>
+              </NativeButton>
             ))}
           <DialogClose asChild>
-            <button
+            <NativeButton
               ref={close}
               className="image-gallery-control"
               type="button"
@@ -531,11 +532,11 @@ export function ImageGallerySurface({
               title="关闭"
             >
               <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
-            </button>
+            </NativeButton>
           </DialogClose>
         </div>
         {images.length > 1 && (
-          <button
+          <NativeButton
             className="image-gallery-control image-gallery-previous"
             type="button"
             disabled={index === 0}
@@ -544,7 +545,7 @@ export function ImageGallerySurface({
             title="上一张图片"
           >
             <HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true" />
-          </button>
+          </NativeButton>
         )}
         <div className="image-gallery-viewport" ref={viewportRef} aria-busy={!ready && !failed}>
           {buffers.map((buffer) => {
@@ -614,9 +615,9 @@ export function ImageGallerySurface({
                   <span>
                     {image.name} · {index + 1} / {images.length}
                   </span>
-                  <button className="image-gallery-retry" type="button" onClick={onRetry}>
+                  <NativeButton className="image-gallery-retry" type="button" onClick={onRetry}>
                     重试
-                  </button>
+                  </NativeButton>
                 </>
               ) : (
                 <>
@@ -632,7 +633,7 @@ export function ImageGallerySurface({
           )}
         </div>
         {images.length > 1 && (
-          <button
+          <NativeButton
             className="image-gallery-control image-gallery-next"
             type="button"
             disabled={index === images.length - 1}
@@ -641,18 +642,18 @@ export function ImageGallerySurface({
             title="下一张图片"
           >
             <HugeiconsIcon icon={ArrowRight02Icon} aria-hidden="true" />
-          </button>
+          </NativeButton>
         )}
         {detail?.status === 'error' && (
           <div role="alert" className="image-gallery-detail-error">
             高清预览不可用{' '}
-            <button type="button" onClick={onDetailRetry}>
+            <NativeButton type="button" onClick={onDetailRetry}>
               重试高清预览
-            </button>
+            </NativeButton>
           </div>
         )}
         <fieldset className="image-gallery-zoom" aria-label="图片缩放">
-          <button
+          <NativeButton
             className="image-gallery-control"
             type="button"
             disabled={(!ready && !qualityPending) || zoom <= 0.25}
@@ -661,8 +662,8 @@ export function ImageGallerySurface({
             title="缩小"
           >
             <HugeiconsIcon icon={Remove01Icon} aria-hidden="true" />
-          </button>
-          <button
+          </NativeButton>
+          <NativeButton
             className="image-gallery-zoom-reset"
             type="button"
             disabled={!ready && !qualityPending}
@@ -675,8 +676,8 @@ export function ImageGallerySurface({
                 ? '适应'
                 : `${Math.round(fitScale * zoom * 100)}%`
               : `${Math.round(zoom * 100)}%`}
-          </button>
-          <button
+          </NativeButton>
+          <NativeButton
             className="image-gallery-control"
             type="button"
             disabled={(!ready && !qualityPending) || zoom >= zoomLimit}
@@ -689,9 +690,9 @@ export function ImageGallerySurface({
             title="放大"
           >
             <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-          </button>
+          </NativeButton>
           {display && (
-            <button
+            <NativeButton
               type="button"
               className="image-gallery-zoom-reset"
               aria-label="原始大小"
@@ -699,7 +700,7 @@ export function ImageGallerySurface({
               onClick={() => setZoom(1 / fitScale)}
             >
               原始大小
-            </button>
+            </NativeButton>
           )}
         </fieldset>
       </DialogContent>

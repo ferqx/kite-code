@@ -9,6 +9,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Input,
+  NativeButton,
   Spinner,
 } from '@kite-ai/ui/desktop';
 import { type RefObject, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -179,7 +180,7 @@ function StorefrontRow({
   const menuTrigger = useRef<HTMLButtonElement>(null);
   return (
     <li className="kite-storefront-row">
-      <button
+      <NativeButton
         type="button"
         className="kite-storefront-entry"
         aria-label={`查看 ${name} 详情`}
@@ -197,7 +198,7 @@ function StorefrontRow({
             </span>
           )}
         </span>
-      </button>
+      </NativeButton>
       {onRemove ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

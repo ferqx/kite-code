@@ -2,6 +2,7 @@ import * as TabsPrimitive from '@radix-ui/react-tabs';
 import * as React from 'react';
 
 import { cn } from '../../lib/utils';
+import { buttonLabelChildren } from './button-label';
 
 const Tabs = TabsPrimitive.Root;
 
@@ -24,16 +25,19 @@ TabsList.displayName = TabsPrimitive.List.displayName;
 const TabsTrigger = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>
->(({ className, ...props }, ref) => (
+>(({ asChild, children, className, ...props }, ref) => (
   <TabsPrimitive.Trigger
     ref={ref}
     data-slot="tabs-trigger"
+    asChild={asChild}
     className={cn(
       'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--button-radius,8px)] border-0 bg-transparent px-3 py-1 text-sm font-medium text-inherit outline-none ring-offset-background transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow',
       className,
     )}
     {...props}
-  />
+  >
+    {asChild ? children : buttonLabelChildren(children)}
+  </TabsPrimitive.Trigger>
 ));
 TabsTrigger.displayName = TabsPrimitive.Trigger.displayName;
 

@@ -3,6 +3,7 @@ import {
   BrowserAnnotationIcon,
   Button,
   Input,
+  NativeButton,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -701,7 +702,7 @@ export function AgentBrowserPanel({
           {frame && shown ? (
             <div className="agent-browser-viewport">
               <div className="agent-browser-canvas">
-                <button
+                <NativeButton
                   type="button"
                   className={`agent-browser-frame${frozen ? ' is-pointing' : ''}`}
                   style={{ maxWidth: `calc((100dvh - 108px) * ${frame.width / frame.height})` }}
@@ -771,7 +772,7 @@ export function AgentBrowserPanel({
                       }}
                     />
                   )}
-                </button>
+                </NativeButton>
                 {!externalTools && frozen && (
                   <p className="agent-browser-help agent-browser-frozen-hint">
                     冻结快照 · Agent 继续运行 · 只选取已有元素 · Esc 退出

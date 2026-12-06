@@ -6,6 +6,7 @@ import {
   GitBranchIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { NativeButton } from './components/ui/button';
 import { type ContextUsage, describeContextUsage, formatContextPercentage } from './context-usage';
 import { formatTokenQuantity } from './token-quantity';
 
@@ -107,7 +108,7 @@ export function SessionSummaryOverview({
             {environment.project && (
               <li>
                 {onOpenFolder ? (
-                  <button
+                  <NativeButton
                     type="button"
                     className="summary-folder-row"
                     aria-label={`${environment.project}，在文件管理器中打开`}
@@ -116,7 +117,7 @@ export function SessionSummaryOverview({
                     <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
                     {projectLabel}
                     <HugeiconsIcon icon={ExternalLinkIcon} aria-hidden="true" />
-                  </button>
+                  </NativeButton>
                 ) : (
                   <>
                     <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />

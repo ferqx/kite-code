@@ -1,3 +1,4 @@
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { NativeBridge, NativeRequest } from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
@@ -47,7 +48,7 @@ export function NativeExecutionResultRead({
   }, [attempt, bridge, generation, viewSelection, historyEpoch, executionId, resultRevision]);
   if (state && 'failed' in state)
     return (
-      <button
+      <NativeButton
         type="button"
         onClick={() => {
           setState(undefined);
@@ -55,7 +56,7 @@ export function NativeExecutionResultRead({
         }}
       >
         重试读取执行结果
-      </button>
+      </NativeButton>
     );
   return state ? <NativeExecutionResult result={state.result} model={model} /> : null;
 }

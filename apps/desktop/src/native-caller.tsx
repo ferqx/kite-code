@@ -1,3 +1,4 @@
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeCallerMetadata, NativeState } from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
@@ -148,7 +149,7 @@ export function NativeCallerView({
     <section aria-label="持久原申请">
       {(diagnostics || rows.length > 0) && <h2>{diagnostics ? '持久原申请' : '提交状态'}</h2>}
       {!diagnostics && state.callerSubmissions?.length && (
-        <button
+        <NativeButton
           type="button"
           onClick={() => {
             setShowRecords((value) => !value);
@@ -166,7 +167,7 @@ export function NativeCallerView({
           }}
         >
           {showRecords ? '关闭提交记录' : '查看提交记录'}
-        </button>
+        </NativeButton>
       )}
       {state.callerUnavailable && <p>caller_storage_unavailable · 首次提交不可用</p>}
       {rows.map((row) => (
@@ -184,13 +185,17 @@ export function NativeCallerView({
           {(diagnostics ||
             (row.attachmentRecovery && row.attachmentRecovery.phase !== 'not_needed') ||
             ['submitting', 'unknown', 'accepted'].includes(row.phase)) && (
-            <button type="button" disabled={busy} onClick={() => void action('caller.lookup', row)}>
+            <NativeButton
+              type="button"
+              disabled={busy}
+              onClick={() => void action('caller.lookup', row)}
+            >
               只查原申请{diagnostics ? ` · ${row.request.commandId}` : ''}
-            </button>
+            </NativeButton>
           )}
-          <button type="button" onClick={() => void read(row)}>
+          <NativeButton type="button" onClick={() => void read(row)}>
             {diagnostics ? `原完整请求 · ${row.request.commandId}` : '查看原提交内容'}
-          </button>
+          </NativeButton>
           {(diagnostics ||
             ['submitting', 'unknown', 'accepted'].includes(row.phase) ||
             hasActiveExecution(row)) &&
@@ -202,25 +207,29 @@ export function NativeCallerView({
                 (card) => card.kind === 'question' && card.state === 'pending',
               )
             ) && (
-              <button type="button" disabled={busy} onClick={() => void action('cancelInput', row)}>
+              <NativeButton
+                type="button"
+                disabled={busy}
+                onClick={() => void action('cancelInput', row)}
+              >
                 取消原申请{diagnostics ? ` · ${row.request.commandId}` : ''}
-              </button>
+              </NativeButton>
             )}
           {(diagnostics || showRecords) &&
             row.attachmentRecovery?.phase !== 'unavailable' &&
             ['applied', 'rejected'].includes(row.phase) && (
-              <button
+              <NativeButton
                 type="button"
                 disabled={busy}
                 onClick={() => void action('caller.clear', row)}
               >
                 {diagnostics ? `清除已核实申请 · ${row.request.commandId}` : '清理已核实提交记录'}
-              </button>
+              </NativeButton>
             )}
         </div>
       ))}
       {reading && (
-        <button
+        <NativeButton
           type="button"
           onClick={() => {
             epoch.current++;
@@ -236,7 +245,7 @@ export function NativeCallerView({
           }}
         >
           停止本次读取
-        </button>
+        </NativeButton>
       )}
       {error && <p role="alert">{error}</p>}
       {body && (

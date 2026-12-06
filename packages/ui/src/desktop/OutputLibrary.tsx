@@ -7,6 +7,7 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 import { defaultRangeExtractor, type Range, useVirtualizer } from '@tanstack/react-virtual';
 import { type ReactNode, type RefObject, useCallback, useId, useMemo, useState } from 'react';
+import { NativeButton } from './components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -187,7 +188,7 @@ export function OutputLibrary(props: {
                         setFocusedKey((current) => (current === key ? undefined : current));
                     }}
                   >
-                    <button
+                    <NativeButton
                       type="button"
                       className="output-library-file"
                       aria-current={sameFile || undefined}
@@ -201,7 +202,7 @@ export function OutputLibrary(props: {
                         <strong title={file.name}>{file.name}</strong>
                         {fileTime(file.publishedAt)}
                       </span>
-                    </button>
+                    </NativeButton>
                     <DropdownMenu
                       modal={false}
                       onOpenChange={(open) =>

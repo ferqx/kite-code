@@ -18,6 +18,7 @@ import {
   Button as DesktopButton,
   type Message as DesktopMessage,
   joinPromptReferences,
+  NativeButton,
   type OutputLibraryItem,
   outputLibraryFileKey,
   PlanExecutionProgress,
@@ -7687,7 +7688,7 @@ function NativeDesktopContent({
             }}
           />
           {submission.phase === 'unknown' && (
-            <button
+            <NativeButton
               type="button"
               onClick={() =>
                 void report(async () => {
@@ -7701,7 +7702,7 @@ function NativeDesktopContent({
               }
             >
               查询原授权清除选择
-            </button>
+            </NativeButton>
           )}
         </section>
       ))}
@@ -7732,7 +7733,7 @@ function NativeDesktopContent({
         <summary>目录与已保存草稿</summary>
         <section aria-label="工作区与会话">
           <h2>已读取的工作区与会话</h2>
-          <button
+          <NativeButton
             type="button"
             onClick={() =>
               void write(async () => {
@@ -7745,11 +7746,11 @@ function NativeDesktopContent({
             }
           >
             选择本地项目
-          </button>
-          <button type="button" onClick={() => void report(readDirectory)}>
+          </NativeButton>
+          <NativeButton type="button" onClick={() => void report(readDirectory)}>
             重新读取目录
-          </button>
-          <button
+          </NativeButton>
+          <NativeButton
             type="button"
             onClick={() =>
               void report(async () => {
@@ -7762,9 +7763,9 @@ function NativeDesktopContent({
             }
           >
             读取已保存草稿
-          </button>
+          </NativeButton>
           {savedDrafts?.drafts.map((saved) => (
-            <button
+            <NativeButton
               type="button"
               key={saved.id}
               onClick={() =>
@@ -7781,10 +7782,10 @@ function NativeDesktopContent({
               {diagnostics
                 ? `草稿 ${saved.rootSessionId} · 修订 ${saved.revision}`
                 : '读取已保存草稿'}
-            </button>
+            </NativeButton>
           ))}
           {savedDrafts?.nextId && (
-            <button
+            <NativeButton
               type="button"
               onClick={() =>
                 void report(async () => {
@@ -7798,7 +7799,7 @@ function NativeDesktopContent({
               }
             >
               下一页草稿
-            </button>
+            </NativeButton>
           )}
           {originalDraft && (
             <section aria-label="原关联草稿">
@@ -7813,9 +7814,9 @@ function NativeDesktopContent({
                   : '已保存的原关联草稿'}
               </p>
               <textarea aria-label="保留的原关联草稿" value={originalDraft.content} readOnly />
-              <button type="button" onClick={() => setOriginalDraft(undefined)}>
+              <NativeButton type="button" onClick={() => setOriginalDraft(undefined)}>
                 关闭草稿阅读
-              </button>
+              </NativeButton>
             </section>
           )}
           {state?.creationSubmissions
@@ -7840,7 +7841,7 @@ function NativeDesktopContent({
                 </NativeDiagnostic>
                 <p>{submission.code}</p>
                 {(submission.phase === 'unknown' || submission.phase === 'pending') && (
-                  <button
+                  <NativeButton
                     type="button"
                     disabled={pending}
                     onClick={() =>
@@ -7861,7 +7862,7 @@ function NativeDesktopContent({
                     }
                   >
                     核实原创建命令
-                  </button>
+                  </NativeButton>
                 )}
               </section>
             ))}
@@ -7918,7 +7919,7 @@ function NativeDesktopContent({
                   </p>
                 </NativeDiagnostic>
                 {execution.kind === 'model' && selection.canReadModelInput && (
-                  <button
+                  <NativeButton
                     type="button"
                     onClick={() =>
                       setModelInputTarget((previous) => ({
@@ -7928,7 +7929,7 @@ function NativeDesktopContent({
                     }
                   >
                     检查原 Model 输入{diagnostics ? ` · ${execution.id}` : ''}
-                  </button>
+                  </NativeButton>
                 )}
                 {execution.kind === 'job' &&
                   !selection.session.parentSessionId &&
@@ -7936,7 +7937,7 @@ function NativeDesktopContent({
                     (card) => card.kind === 'question' && card.state === 'pending',
                   ) &&
                   ['planned', 'dispatching', 'running'].includes(execution.status) && (
-                    <button
+                    <NativeButton
                       type="button"
                       disabled={pending}
                       onClick={() =>
@@ -7963,7 +7964,7 @@ function NativeDesktopContent({
                       }
                     >
                       停止原 Job{diagnostics ? ` · ${execution.id}` : ''}
-                    </button>
+                    </NativeButton>
                   )}
                 {execution.kind === 'job' &&
                   expandedExecutions.identity ===
@@ -8003,7 +8004,7 @@ function NativeDesktopContent({
           </section>
           {!hasPendingInteraction && interactionCards}
           {selection.interactionsAfterId !== null && (
-            <button
+            <NativeButton
               type="button"
               disabled={pending}
               onClick={() => {
@@ -8038,9 +8039,9 @@ function NativeDesktopContent({
               }}
             >
               下一页待决请求（替换当前窗口）
-            </button>
+            </NativeButton>
           )}
-          <button
+          <NativeButton
             type="button"
             onClick={() =>
               void report(() =>
@@ -8053,12 +8054,12 @@ function NativeDesktopContent({
             }
           >
             停止读取待决后页
-          </button>
+          </NativeButton>
           {selection.permissionUnavailable && (
             <p role="status">权限事实暂不可核实。权限操作只读；已有选择仍按原身份保留。</p>
           )}
           {selection.permissionUnavailable && (
-            <button
+            <NativeButton
               type="button"
               disabled={pending}
               onClick={() =>
@@ -8073,7 +8074,7 @@ function NativeDesktopContent({
               }
             >
               重新核实权限事实
-            </button>
+            </NativeButton>
           )}
           <PermissionPanel
             facts={selection.permissions}
@@ -8153,7 +8154,7 @@ function NativeDesktopContent({
             {(diagnostics ||
               ['submitting', 'unknown', 'accepted'].includes(submission.phase) ||
               !!submission.run?.isActive) && (
-              <button
+              <NativeButton
                 type="button"
                 onClick={() =>
                   void report(async () => {
@@ -8167,7 +8168,7 @@ function NativeDesktopContent({
                 }
               >
                 查询原命令
-              </button>
+              </NativeButton>
             )}
             {submission.error && <p role="alert">{submission.error}</p>}
             {(diagnostics ||
@@ -8181,7 +8182,7 @@ function NativeDesktopContent({
                   (card) => card.kind === 'question' && card.state === 'pending',
                 )
               ) && (
-                <button
+                <NativeButton
                   type="button"
                   onClick={() =>
                     void report(async () => {
@@ -8195,7 +8196,7 @@ function NativeDesktopContent({
                   }
                 >
                   停止原命令
-                </button>
+                </NativeButton>
               )}
           </div>
         ))}
@@ -8220,7 +8221,7 @@ function NativeDesktopContent({
                 <>答复状态：{submission.phase}</>
               )}
             </p>
-            <button
+            <NativeButton
               type="button"
               onClick={() =>
                 void report(async () => {
@@ -8238,7 +8239,7 @@ function NativeDesktopContent({
             >
               只查原答复
               {diagnostics ? ` · ${submission.request.commandId}` : ''}
-            </button>
+            </NativeButton>
           </div>
         ))}
       {(state?.interactionSubmissions ?? [])
@@ -8262,7 +8263,7 @@ function NativeDesktopContent({
                 : `答复状态：${submission.phase}`}
             </p>
             {submission.phase === 'unknown' && (
-              <button
+              <NativeButton
                 type="button"
                 onClick={() =>
                   void report(async () => {
@@ -8276,7 +8277,7 @@ function NativeDesktopContent({
                 }
               >
                 查询原答复
-              </button>
+              </NativeButton>
             )}
           </div>
         ))}
@@ -8296,7 +8297,7 @@ function NativeDesktopContent({
             }}
           />
           {submission.phase === 'unknown' && (
-            <button
+            <NativeButton
               type="button"
               onClick={() =>
                 void report(async () => {
@@ -8310,7 +8311,7 @@ function NativeDesktopContent({
               }
             >
               查询原权限选择
-            </button>
+            </NativeButton>
           )}
         </div>
       ))}
@@ -10389,7 +10390,7 @@ function NativeDesktopContent({
                       {imageDrafts.recoveryFailed(
                         imageScope(selection.storeId, selection.session.id),
                       ).length > 0 && (
-                        <button
+                        <NativeButton
                           type="button"
                           disabled={
                             pending || historyState.phase !== 'complete' || !!selection.viewLoading
@@ -10416,7 +10417,7 @@ function NativeDesktopContent({
                           }
                         >
                           重新恢复附件
-                        </button>
+                        </NativeButton>
                       )}
                     </>
                   ),
@@ -10601,7 +10602,7 @@ function NativeDesktopContent({
                         </label>
                       </NativeDiagnostic>
                       <NativeDiagnostic>
-                        <button
+                        <NativeButton
                           type="button"
                           disabled={pending}
                           onClick={() =>
@@ -10709,7 +10710,7 @@ function NativeDesktopContent({
                           }
                         >
                           保留草稿
-                        </button>
+                        </NativeButton>
                       </NativeDiagnostic>
                     </>
                   ),

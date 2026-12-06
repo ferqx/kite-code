@@ -608,7 +608,7 @@ export function Sidebar({
               onClick={actions.workbench}
             >
               <HugeiconsIcon data-icon="inline-start" icon={Home03Icon} />
-              <span>工作台</span>
+              工作台
             </SidebarNavigationButton>
           )}
           {actions.outputLibrary && (

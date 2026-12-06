@@ -1,3 +1,4 @@
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type {
   NativeBridge,
@@ -115,7 +116,7 @@ export function NativeRecoveryView({
           />
         </label>
       )}
-      <button
+      <NativeButton
         type="button"
         disabled={!root || busy || (kind !== 'interrupt' && !/^[A-Za-z0-9_-]{1,128}$/.test(target))}
         onClick={() =>
@@ -142,7 +143,7 @@ export function NativeRecoveryView({
         }
       >
         Prepare original recovery
-      </button>
+      </NativeButton>
       {facts && (
         <div>
           <p>
@@ -165,7 +166,7 @@ export function NativeRecoveryView({
               effects remain unknown.
             </label>
           )}
-          <button
+          <NativeButton
             type="button"
             disabled={busy || (facts.kind === 'interrupt' && !confirm)}
             onClick={() =>
@@ -180,10 +181,10 @@ export function NativeRecoveryView({
             }
           >
             Submit original recovery once
-          </button>
+          </NativeButton>
         </div>
       )}
-      <button
+      <NativeButton
         type="button"
         disabled={!busy || !read.current}
         onClick={() => {
@@ -197,7 +198,7 @@ export function NativeRecoveryView({
         }}
       >
         Stop recovery read
-      </button>
+      </NativeButton>
       {error && <p role="alert">{error}</p>}
       {submissions.map((saved) => (
         <div key={saved.commandId}>
@@ -219,7 +220,7 @@ export function NativeRecoveryView({
               <pre>{JSON.stringify(saved.command.receipt, null, 2)}</pre>
             </NativeDiagnostic>
           )}
-          <button
+          <NativeButton
             type="button"
             disabled={busy}
             onClick={() =>
@@ -240,7 +241,7 @@ export function NativeRecoveryView({
             }
           >
             Lookup original recovery
-          </button>
+          </NativeButton>
         </div>
       ))}
     </section>

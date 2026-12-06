@@ -1,5 +1,6 @@
 import type { FileCheckpointPage } from '@kite-ai/client';
 import type { FileRecoveryIntent } from '@kite-ai/client/file-recovery-intent';
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeBridge, NativeFileRecoveryObservation, NativeSelection } from './native-bridge';
 import { NativeDiagnostic, useNativeDiagnostics } from './native-diagnostics';
@@ -136,7 +137,7 @@ export function NativeFileRecoveryPanel({
   }
   return (
     <section aria-label="文件检查点恢复">
-      <button
+      <NativeButton
         type="button"
         onClick={() => {
           cancel();
@@ -144,34 +145,34 @@ export function NativeFileRecoveryPanel({
         }}
       >
         文件检查点
-      </button>
+      </NativeButton>
       {open && (
         <>
-          <button
+          <NativeButton
             type="button"
             disabled={readonly || pending}
             onClick={() => void action(() => list())}
           >
             读取检查点
-          </button>
+          </NativeButton>
           {page?.payload.items.map((item) => (
-            <button
+            <NativeButton
               type="button"
               key={item.checkpoint.id}
               disabled={readonly || pending}
               onClick={() => void action(() => detail(item.checkpoint.id))}
             >
               检查点 {item.checkpoint.id}
-            </button>
+            </NativeButton>
           ))}
           {page?.payload.nextAfterKey && (
-            <button
+            <NativeButton
               type="button"
               disabled={readonly || pending}
               onClick={() => void action(() => list(page.payload.nextAfterKey!))}
             >
               下一页
-            </button>
+            </NativeButton>
           )}
           <label>
             恢复范围
@@ -228,7 +229,7 @@ export function NativeFileRecoveryPanel({
                 />
                 确认当前范围与检查点
               </label>
-              <button
+              <NativeButton
                 type="button"
                 disabled={readonly || pending || !confirmed || !title.trim()}
                 onClick={() =>
@@ -258,7 +259,7 @@ export function NativeFileRecoveryPanel({
                 }
               >
                 执行恢复
-              </button>
+              </NativeButton>
             </div>
           )}
         </>
@@ -297,7 +298,7 @@ export function NativeFileRecoveryPanel({
                 [intent.code?.phase, intent.fork?.phase].some((phase) =>
                   ['prepared', 'submitting', 'pending', 'unknown'].includes(phase ?? ''),
                 )) && (
-                <button
+                <NativeButton
                   type="button"
                   disabled={pending || foreign}
                   onClick={() =>
@@ -314,12 +315,12 @@ export function NativeFileRecoveryPanel({
                   }
                 >
                   查询原恢复
-                </button>
+                </NativeButton>
               )}
               {intent.scope === 'both' &&
                 intent.code?.phase === 'succeeded' &&
                 intent.fork?.phase === 'not_started' && (
-                  <button
+                  <NativeButton
                     type="button"
                     disabled={
                       pending || readonly || foreign || selection?.session.id !== intent.sessionId
@@ -347,16 +348,16 @@ export function NativeFileRecoveryPanel({
                     }
                   >
                     明确继续原会话分支
-                  </button>
+                  </NativeButton>
                 )}
               {intent.fork?.phase === 'succeeded' && (
-                <button
+                <NativeButton
                   type="button"
                   disabled={foreign || pending}
                   onClick={() => void onSelect(intent.fork!.request.newSessionId)}
                 >
                   打开恢复会话
-                </button>
+                </NativeButton>
               )}
             </div>
           );

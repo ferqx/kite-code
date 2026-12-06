@@ -43,6 +43,7 @@ import {
   traceKey,
 } from './ConversationTrace';
 import { ClipboardWriteContext, CodeCopyEligibilityContext } from './clipboard';
+import { NativeButton } from './components/ui/button';
 import { Collapsible, CollapsibleTrigger } from './components/ui/collapsible';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
@@ -484,7 +485,7 @@ function AgentResultNotice({
       ) : children ? (
         <>
           <TraceCollapsibleTrigger asChild>
-            <button
+            <NativeButton
               type="button"
               className="conversation-trace-trigger"
               aria-label={title}
@@ -502,7 +503,7 @@ function AgentResultNotice({
                   <HugeiconsIcon icon={ArrowDown01Icon} />
                 </TraceIcon>
               </TraceLine>
-            </button>
+            </NativeButton>
           </TraceCollapsibleTrigger>
           <DeferredProcessContent
             component={TraceCollapsibleContent}
@@ -2412,14 +2413,14 @@ export function Conversation({
               }
             >
               {previousEntryKey && (
-                <button
+                <NativeButton
                   type="button"
                   className="conversation-turn-chain-link"
                   onClick={() => jumpToTurnEntry(previousEntryKey)}
                 >
                   <HugeiconsIcon icon={Link01Icon} aria-hidden="true" />
                   查看上一段任务回复
-                </button>
+                </NativeButton>
               )}
               {resultNotices.map((group) => renderBody(group))}
               {process}

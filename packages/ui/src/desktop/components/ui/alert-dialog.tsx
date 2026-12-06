@@ -3,6 +3,7 @@ import * as React from 'react';
 
 import { cn } from '../../lib/utils';
 import { type Button, buttonVariants } from './button';
+import { buttonLabelChildren } from './button-label';
 
 const AlertDialog = AlertDialogPrimitive.Root;
 const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
@@ -80,24 +81,30 @@ const AlertDialogAction = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Action> & {
     variant?: React.ComponentProps<typeof Button>['variant'];
   }
->(({ className, variant = 'default', ...props }, ref) => (
+>(({ asChild, children, className, variant = 'default', ...props }, ref) => (
   <AlertDialogPrimitive.Action
     ref={ref}
     className={cn(buttonVariants({ variant, size: 'sm' }), className)}
+    asChild={asChild}
     {...props}
-  />
+  >
+    {asChild ? children : buttonLabelChildren(children)}
+  </AlertDialogPrimitive.Action>
 ));
 AlertDialogAction.displayName = AlertDialogPrimitive.Action.displayName;
 
 const AlertDialogCancel = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Cancel>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Cancel>
->(({ className, ...props }, ref) => (
+>(({ asChild, children, className, ...props }, ref) => (
   <AlertDialogPrimitive.Cancel
     ref={ref}
     className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), className)}
+    asChild={asChild}
     {...props}
-  />
+  >
+    {asChild ? children : buttonLabelChildren(children)}
+  </AlertDialogPrimitive.Cancel>
 ));
 AlertDialogCancel.displayName = AlertDialogPrimitive.Cancel.displayName;
 

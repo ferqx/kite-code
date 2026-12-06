@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef } from 'react';
+import { NativeButton } from '../components/ui/button';
 import { DockSectionHeading } from '../DockSectionHeading';
 import type { TrajectoryWorkbench, WorkbenchRow, WorkbenchTimelineDomain } from './workbench';
 
@@ -398,7 +399,7 @@ function Lane({
                 ? '时长未知'
                 : `${row.interval.durationMs}ms · ${row.interval.ongoing ? '已观测进度' : '已记录区间'}`;
           return (
-            <button
+            <NativeButton
               key={row.id}
               type="button"
               data-category={row.category}

@@ -1,5 +1,6 @@
 import type { Interaction } from '@kite-ai/client';
 import { InteractionCard } from '@kite-ai/ui';
+import { NativeButton } from '@kite-ai/ui/desktop';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   interactionHistoryLabel,
@@ -238,9 +239,9 @@ export function NativeInteractionHistory({
         {facts?.error && (
           <p role="alert">
             {facts.error}{' '}
-            <button type="button" onClick={() => setRevision((value) => value + 1)}>
+            <NativeButton type="button" onClick={() => setRevision((value) => value + 1)}>
               重新读取
-            </button>
+            </NativeButton>
           </p>
         )}
         {facts?.cards?.length === 0 && <p>没有可读取的计划审阅记录。</p>}
@@ -265,13 +266,13 @@ export function NativeInteractionHistory({
     <section aria-label="交互记录" aria-busy={facts?.loading || undefined}>
       <h2>交互记录</h2>
       <p>这里仅阅读原问题、计划和审批记录；任务状态由执行记录确认。</p>
-      <button
+      <NativeButton
         type="button"
         disabled={facts?.loading || selection.viewLoading || selection.permissionUnavailable}
         onClick={() => setRevision((value) => value + 1)}
       >
         重新读取交互记录
-      </button>
+      </NativeButton>
       {facts?.error && <p role="alert">{facts.error}</p>}
       {facts?.cards && (
         <p role="status">

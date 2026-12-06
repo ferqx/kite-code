@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 import { useConversationReadActive } from '../conversation-activity';
+import { NativeButton } from './components/ui/button';
 import { Textarea } from './components/ui/textarea';
 import { inlineCapabilityText } from './prompt-capability-mentions';
 import {
@@ -579,7 +580,7 @@ export function PromptEditor(props: PromptEditorProps) {
                   {referenceLabels[choice.group]}
                 </div>
               )}
-              <button
+              <NativeButton
                 type="button"
                 role="option"
                 tabIndex={-1}
@@ -608,7 +609,7 @@ export function PromptEditor(props: PromptEditorProps) {
                     </small>
                   )}
                 </span>
-              </button>
+              </NativeButton>
             </div>
           ))}
         </div>

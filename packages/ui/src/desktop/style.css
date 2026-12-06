@@ -21,6 +21,25 @@
   background-image: var(--file-tree-icon-dark);
 }
 
+/* Retain the line's layout height while centering its visible text. */
+.button-label {
+  display: inline-grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: 1lh;
+  min-inline-size: 0;
+}
+
+.button-label-text,
+.sidebar-navigation-row .nav-copy strong,
+[data-slot="select-trigger"] > span {
+  text-box: trim-both cap alphabetic;
+}
+
+[data-slot="tabs-list"].rounded-full [data-slot="tabs-trigger"] {
+  border-radius: 9999px;
+}
+
 @layer base {
   button,
   input,
@@ -7946,13 +7965,17 @@ body {
   max-width: 100%;
 }
 .pill-select-label {
-  display: block;
+  display: grid;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: start;
   white-space: nowrap;
+}
+:is(.pill-select-label, .session-tab-label) > .button-label-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pill-select-leading,
 .pill-select-suffix {

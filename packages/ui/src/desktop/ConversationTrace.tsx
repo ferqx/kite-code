@@ -1,6 +1,7 @@
 import { ArrowDown01Icon, BulbIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Fragment, type ReactNode, useEffect, useId } from 'react';
+import { NativeButton } from './components/ui/button';
 import {
   Trace,
   TraceCollapsible,
@@ -200,7 +201,7 @@ export function ConversationTrace({
       onOpenChange={(next) => onToggle(id, next)}
     >
       {grouped && (
-        <button
+        <NativeButton
           type="button"
           className="conversation-trace-trigger"
           aria-controls={panelId}
@@ -209,7 +210,7 @@ export function ConversationTrace({
           onClick={() => onToggle(id, !open)}
         >
           {summary}
-        </button>
+        </NativeButton>
       )}
       {grouped && notice}
       <DeferredProcessContent
@@ -280,9 +281,9 @@ export function ConversationTrace({
                 >
                   {canRead ? (
                     <TraceCollapsibleTrigger asChild>
-                      <button type="button" className="conversation-trace-trigger">
+                      <NativeButton type="button" className="conversation-trace-trigger">
                         {heading}
-                      </button>
+                      </NativeButton>
                     </TraceCollapsibleTrigger>
                   ) : (
                     heading
