@@ -395,7 +395,15 @@ async function holdWindowsRemoval(
               throw Error('lost_remove_transport_while_guardian_is_alive');
             }
             const response = await worker.execute(command, context).catch((error) => {
-              workerFailures.push(`${command.phase}: ${String(error)}`);
+              const cause = error instanceof Error ? error.cause : undefined;
+              const guardian =
+                cause instanceof Error &&
+                /^worktree_guardian phase=[a-zA-Z]+ transport=[a-z]+ exit=(?:none|-?\d+)$/.test(
+                  cause.message,
+                )
+                  ? ` (${cause.message})`
+                  : '';
+              workerFailures.push(`${command.phase}: ${String(error)}${guardian}`);
               throw error;
             });
             if (

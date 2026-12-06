@@ -64,6 +64,7 @@ async function waitFor<T>(read: () => Promise<T | undefined>, label: string): Pr
 async function nativeWindow(userData: string): Promise<{ browser: Browser; page: Page }> {
   const deadline = Date.now() + operationTimeout;
   let browser: Browser | undefined;
+  let maxPageCount = 0;
   try {
     while (Date.now() < deadline) {
       if (!browser) {
@@ -75,12 +76,21 @@ async function nativeWindow(userData: string): Promise<{ browser: Browser; page:
           continue;
         }
       }
-      for (const page of browser.contexts()[0]?.pages() ?? []) {
-        if (await page.getByText(projectName, { exact: true }).first().isVisible())
-          return { browser, page };
+      const pages = browser.contexts()[0]?.pages() ?? [];
+      maxPageCount = Math.max(maxPageCount, pages.length);
+      for (const page of pages) {
+        const locator = page.getByText(projectName, { exact: true });
+        if (await locator.first().isVisible()) return { browser, page };
       }
       await Bun.sleep(100);
     }
+    console.error(
+      JSON.stringify({
+        stage: 'startup_worktree_window_timeout',
+        devtoolsAttached: browser !== undefined,
+        maxPageCount,
+      }),
+    );
     throw Error('isolated_native_window_unavailable');
   } catch (error) {
     await browser?.close();
