@@ -35,7 +35,7 @@
 
 ### 本地清单与 Required 的边界
 
-`bun run test --list` 对应原来的完整本地计划，含十个 workspace、mini-review、isolated unified-agent 与十三个显式根文件。`KITE_TEST_SCOPE=required-agent bun run test --list` 列出 Linux Required 的实际文件；加上 `KITE_UNIT_SHARD=0/8` 选择其中一份，去掉 `--list` 实跑。以该清单为准；排除 TUI 专属目录、非桌面调用方验证和已有独立作业的实窗用例，不排除 Agent、Service 或 Client 的共有回归。八份合起来覆盖所选范围，并保留原来的隔离／独占策略。Web 资产哈希、终端目录记录解码、MCP 的私有记录及制品读回仍有独立合同。Service HTTP/paired/lifecycle 与 Client SSE 继续由六文件 `test:e2e` 验证，六文件 `test:runtime:fault` 继续检查故障与恢复。[默认计划](../scripts/unified-test-plan.ts) · [根命令](../package.json)
+`bun run test --list` 对应原来的完整本地计划，含十个 workspace、mini-review、isolated unified-agent 与十三个显式根文件。`KITE_TEST_SCOPE=required-agent bun run test --list` 列出 Linux Required 的实际文件；加上 `KITE_UNIT_SHARD=0/8` 选择其中一份，去掉 `--list` 实跑。以该清单为准；排除 TUI 专属目录、非桌面调用方验证和已有独立作业的实窗用例，保留 Agent、Service 或 Client 的共有回归。归在 Agent 目录但实际通过 80×24 PTY 启动 TUI 的原会话恢复用例，保留在完整本地计划与手动 transport；不影响 Service 的无界面恢复检查。八份合起来覆盖所选范围，并保留原来的隔离／独占策略。Web 资产哈希、终端目录记录解码、MCP 的私有记录及制品读回仍有独立合同。Service HTTP/paired/lifecycle 与 Client SSE 继续由六文件 `test:e2e` 验证，六文件 `test:runtime:fault` 继续检查故障与恢复。[默认计划](../scripts/unified-test-plan.ts) · [根命令](../package.json)
 
 TUI 专项旅程和界面回归移出 Required 的独立分片与 Linux 默认范围；本地 `bun run test:tui:system --list` 和 `bun run test:tui:system` 仍枚举、诊断同一批用例。独立 Web 客户端不计入本轮桌面验收。供 Agent 使用的网络工具、公共 Client SDK、Terminal 安装与资产、跨调用方恢复和故障处理继续按原合同验证。
 

@@ -229,6 +229,21 @@ test('release source binding and three-platform matrix cannot silently shrink', 
   }
 });
 
+test('owned Session history PTY stays in manual transport without replacing Service recovery', () => {
+  const workflow = parse(
+    readFileSync(
+      resolve(import.meta.dir, '../../../.github/workflows/runtime-transport-qualification.yml'),
+      'utf8',
+    ),
+  );
+  expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+  const steps = workflow.jobs.conformance.steps as { run?: string; if?: string }[];
+  expect(
+    steps.find((step) => step.run?.endsWith('/history-followup-owned-service.test.ts')),
+  ).toMatchObject({ if: "runner.os != 'Windows'" });
+  expect(steps.some((step) => step.run?.endsWith('/run-resume.test.ts'))).toBe(true);
+});
+
 test('shared TUI caller tests run whole on every OS after the current build', () => {
   const source = readFileSync(
     resolve(import.meta.dir, '../../../.github/workflows/runtime-transport-qualification.yml'),

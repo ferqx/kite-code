@@ -165,6 +165,7 @@ test('required Agent Linux shards partition runtime and shared coverage while le
   expect(required.every((file) => local.includes(file))).toBe(true);
   const deferred = local.filter((file) => !selected.has(file));
   for (const file of [
+    'packages/agent/test/isolated/recovery/history-followup-owned-service.test.ts',
     'apps/cli/test/file-recovery-pty.test.ts',
     'apps/cli/test/isolated/windows-tui-private-files.test.ts',
     'apps/cli/test/isolated/caller-kind-crash.test.ts',
@@ -185,7 +186,6 @@ test('required Agent Linux shards partition runtime and shared coverage while le
     expect(deferred).toContain(file);
   }
   for (const file of [
-    'packages/agent/test/isolated/recovery/history-followup-owned-service.test.ts',
     'apps/cli/test/mcp-source-mutation.test.ts',
     'apps/cli/test/file-candidate-windows-records.test.ts',
     'apps/service/test/isolated/responses-loop.test.ts',
@@ -201,9 +201,14 @@ test('required Agent Linux shards partition runtime and shared coverage while le
   ]) {
     expect(selected.has(file)).toBe(true);
   }
-  for (const workspace of ['packages/agent', 'packages/ai', 'packages/client', 'apps/service']) {
-    expect(deferred.some((file) => file.startsWith(`${workspace}/test/`))).toBe(false);
-  }
+  expect(
+    deferred.filter((file) =>
+      ['packages/agent', 'packages/ai', 'packages/client', 'apps/service'].some((workspace) =>
+        file.startsWith(`${workspace}/test/`),
+      ),
+    ),
+  ).toEqual(['packages/agent/test/isolated/recovery/history-followup-owned-service.test.ts']);
+  expect(selected.has('apps/service/test/isolated/run-resume.test.ts')).toBe(true);
   const plan = unifiedTestPlan(root, 2);
   const absolute = required.map((file) => join(root, file));
   const assigned = Array.from({ length: 8 }, (_, i) => {

@@ -52,6 +52,8 @@ export const UNIFIED_EXCLUSIVE_TEST_FILES = [
 // Keep formal Terminal qualification intact, but out of desktop Required.
 // Shared Service/Agent tests stay selected. The full local plan is unchanged.
 const deferredClientTests = new Set([
+  // Despite its Agent path, this fixture launches the interactive TUI in a real PTY.
+  'packages/agent/test/isolated/recovery/history-followup-owned-service.test.ts',
   'apps/cli/test/caller-port.test.ts',
   'apps/cli/test/file-recovery-pty.test.ts',
   'apps/cli/test/isolated/caller-auth-contract.test.ts',
