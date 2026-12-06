@@ -192,7 +192,12 @@ async function fixture(runlessTools = false) {
           (request.kind === 'job' && request.definitionId === 'fixture/fixture.runless'));
       if (!fixtureCapability) return decision;
       expect(decision.revision).toBeString();
-      expect(decision.controlReads).toHaveLength(3);
+      expect(decision.controlReads?.map(({ kind }) => kind)).toEqual([
+        'session.execution_root',
+        'permission.mode',
+        'permission.mode',
+        'workspace.trust',
+      ]);
       return {
         allowed: true,
         revision: decision.revision,
@@ -201,24 +206,33 @@ async function fixture(runlessTools = false) {
       };
     },
   });
+  // The live Step policy cannot widen the Run policy (or vice versa).
+  // Install the same fixture-only rule at both boundaries.
+  type RunConfiguration = Awaited<ReturnType<NonNullable<typeof host.resolveRunConfiguration>>>;
+  const withFixturePermissions = (configuration: RunConfiguration): RunConfiguration => ({
+    ...configuration,
+    permissions: fixturePermissions(configuration.permissions ?? host.permissions!),
+    ...(configuration.readStepCapabilities
+      ? {
+          async readStepCapabilities(input) {
+            const step = await configuration.readStepCapabilities!(input);
+            return step.permissions
+              ? { ...step, permissions: fixturePermissions(step.permissions) }
+              : step;
+          },
+        }
+      : {}),
+  });
   const runtime = createRuntime({
     ...host,
     store,
     artifacts: createArtifactStore({ profile, store }),
     permissions: fixturePermissions(host.permissions!),
     async resolveRunConfiguration(input) {
-      const configuration = await host.resolveRunConfiguration!(input);
-      return {
-        ...configuration,
-        permissions: fixturePermissions(configuration.permissions ?? host.permissions!),
-      };
+      return withFixturePermissions(await host.resolveRunConfiguration!(input));
     },
     async resolveChildRunConfiguration(input) {
-      const configuration = await host.resolveChildRunConfiguration!(input);
-      return {
-        ...configuration,
-        permissions: fixturePermissions(configuration.permissions ?? host.permissions!),
-      };
+      return withFixturePermissions(await host.resolveChildRunConfiguration!(input));
     },
     extensions: [...host.extensions!, delegate],
   });
@@ -951,7 +965,13 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
         views.length === 2 && views.every((v) => v.runs.some((r) => r.status === 'completed')),
     );
     const run = (await f.store.getView('s')).runs.at(-1)!;
-    const expected = skills.slice(0, 301).map((s) => s.id);
+    const expected = [
+      ...skills.slice(0, 301).map((s) => s.id),
+      'office.docx',
+      'office.pdf',
+      'office.pptx',
+      'office.xlsx',
+    ];
     expect(readSkillSelection(run.configuration)).toEqual({
       requested: null,
       resolvedIds: expected,
