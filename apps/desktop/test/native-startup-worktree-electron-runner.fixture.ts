@@ -61,12 +61,16 @@ async function waitFor<T>(read: () => Promise<T | undefined>, label: string): Pr
   throw Error(`Timed out waiting for ${label}`);
 }
 
-async function nativeWindow(userData: string): Promise<{ browser: Browser; page: Page }> {
+async function nativeWindow(
+  userData: string,
+  signal: AbortSignal,
+): Promise<{ browser: Browser; page: Page }> {
   const deadline = Date.now() + operationTimeout;
   let browser: Browser | undefined;
   let maxPageCount = 0;
   try {
     while (Date.now() < deadline) {
+      signal.throwIfAborted();
       if (!browser) {
         try {
           const port = readFileSync(join(userData, 'DevToolsActivePort'), 'utf8').split('\n')[0];
@@ -80,10 +84,14 @@ async function nativeWindow(userData: string): Promise<{ browser: Browser; page:
       maxPageCount = Math.max(maxPageCount, pages.length);
       for (const page of pages) {
         const locator = page.getByText(projectName, { exact: true });
-        if (await locator.first().isVisible()) return { browser, page };
+        if (await locator.first().isVisible()) {
+          signal.throwIfAborted();
+          return { browser, page };
+        }
       }
       await Bun.sleep(100);
     }
+    signal.throwIfAborted();
     console.error(
       JSON.stringify({
         stage: 'startup_worktree_window_timeout',
@@ -260,17 +268,20 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       return child;
     },
   });
+  const earlyDesktopExit = desktop.then((exitCode) => {
+    throw Error(`isolated_native_startup_exited_${exitCode}`);
+  });
+  const windowProbeAbort = new AbortController();
+  let windowProbe: ReturnType<typeof nativeWindow> | undefined;
   let child: Awaited<typeof launched.promise> | undefined;
   let window: Awaited<ReturnType<typeof nativeWindow>> | undefined;
   let reader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   try {
-    child = await Promise.race([
-      launched.promise,
-      desktop.then(() => {
-        throw Error('isolated_native_startup_failed');
-      }),
-    ]);
-    window = await nativeWindow(userData);
+    child = await Promise.race([launched.promise, earlyDesktopExit]);
+    windowProbe = nativeWindow(userData, windowProbeAbort.signal);
+    // Prefer the dev control channel's startup rejection or early exit over a misleading
+    // missing-window timeout. Once the window wins, the normal UI assertions are unchanged.
+    window = await Promise.race([windowProbe, earlyDesktopExit]);
     const { page } = window;
     page.setDefaultTimeout(operationTimeout);
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -536,6 +547,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await draft.fill(independentPrompt);
     await page.screenshot({ path: join(root, 'independent-draft-during-worktree.png') });
     await originalSession.click();
+    // Hovering a session row swaps its spinner for the row actions.
+    await page.mouse.move(0, 0);
     await verifyPendingHistory();
 
     const sessionDraft = page.getByRole('textbox', { name: '当前会话私有草稿' });
@@ -1019,8 +1032,10 @@ async function verifyWindow(root: string, ordinaryProject: string) {
   } finally {
     lease?.release();
     finishFailureReply.resolve();
+    windowProbeAbort.abort();
     child?.kill();
-    await window?.browser.close().catch(() => {});
+    const probedWindow = window ?? (await windowProbe?.catch(() => undefined));
+    await probedWindow?.browser.close().catch(() => {});
     await reader?.close();
     await desktop.catch(() => {});
     provider.stop(true);
