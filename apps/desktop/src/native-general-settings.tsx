@@ -4,6 +4,7 @@ import type { NativeSettingsRequestPort } from './native-bridge';
 import { NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsSelect } from './native-settings-select';
 import { NativeShellSettings } from './native-shell-settings';
+import { NativeWorktreeSettings } from './native-worktree-settings';
 
 export function NativeGeneralSettings({
   bridge,
@@ -12,6 +13,7 @@ export function NativeGeneralSettings({
   editor,
   onEditorChange,
   windowsShell,
+  canConfigureWorktrees,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
@@ -19,6 +21,7 @@ export function NativeGeneralSettings({
   editor: DesktopEditor;
   onEditorChange: (editor: DesktopEditor) => void;
   windowsShell?: boolean;
+  canConfigureWorktrees?: boolean;
 }) {
   const fieldId = useId();
   return (
@@ -44,6 +47,14 @@ export function NativeGeneralSettings({
         </label>
         {windowsShell && (
           <NativeShellSettings
+            key={`${generation}:${storeId}`}
+            bridge={bridge}
+            generation={generation}
+            storeId={storeId}
+          />
+        )}
+        {canConfigureWorktrees && storeId && (
+          <NativeWorktreeSettings
             key={`${generation}:${storeId}`}
             bridge={bridge}
             generation={generation}

@@ -1246,7 +1246,7 @@ Windows x64／Chrome 157 运行 `bun apps/desktop/test/markdown-content-browser-
 
 [元数据 reader](src/native-file-targets.ts)复用原32项扫描与所属 GET 释放，消息结果有 path 仅用于筛选请求，不授予行为；Main核准确原 Execution后只给成功的 Files read/write/edit 提供原 [ToolRow](../../packages/ui/src/desktop/ToolActivity.tsx)文件路径。完整历史不依赖 View 的近200项执行列表，未知格式／未核结果沿原正文保留。面板与工具行重复扫描同一封存结果时保持相同观察 ID，不相互撤销；历史文件元数据仍只以成功写入／编辑作为操作差异，不把读取算作变更；右侧Git列表独立读取整个仓库。失去当前scope即清元数据，刷新失败可显式重读，关正文只结束其 reader。
 
-[常规设置](src/native-general-settings.tsx)提供编辑器及 Windows 集成终端设置。常规和外观复用 [settings-row](src/native-tailwind.css) 沿设置页内容边缘排列，组内分隔线由各行绘制。设置分类页顶部显示标题和可用操作，目录与字段直接接在标题区之后。移除默认模型行后，常规不再请求模型配置，Main 移除该行专用的 `settings.general.models.read/close` 端口。
+[常规设置](src/native-general-settings.tsx)提供编辑器、[默认工作树目录](src/native-worktree-settings.tsx)及 Windows 集成终端设置。默认工作树目录由支持首发工作树的配套 Service 按当前 Store 提供，通过受限设置 IPC 读取和保存。「浏览」由 Main 打开原生文件夹选择器，取消后保留当前输入，选中的路径填回字段。用户保存后才更新偏好，空值恢复默认目录。字段保留校验失败的输入，回执丢失后读取已保存值。设置与已接纳尝试的归属见 [Service owner](../service/README.md#会话执行工作树)。常规和外观复用 [settings-row](src/native-tailwind.css) 沿设置页内容边缘排列，组内分隔线由各行绘制。设置分类页顶部显示标题和可用操作，目录与字段直接接在标题区之后。移除默认模型行后，常规不再请求模型配置，Main 移除该行专用的 `settings.general.models.read/close` 端口。
 
 ### Windows 集成终端 Shell
 
@@ -1907,6 +1907,10 @@ Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次
 普通窗口重载时，用离开前正在显示的 Store 和首发 Command 恢复原会话及工作树准备过程。两者须与 Main 返回的准备记录完全相符。已有会话的正常重载继续沿原选择逻辑。当前分支由准备页先展示，待 Service 返回已核实分支后接管，避免早期回执临时显示 `HEAD`。「更多设置」以当前 Store 和项目的 Git 探测结果为准。普通目录隐藏入口并重置工作树选择。有 Git 仓库但没有提交时，入口显示尚无可用提交。
 
 2026-12-05，[macOS arm64 普通开发窗口验证](test/native-startup-worktree-electron-runner.fixture.ts)使用隔离 Profile、真实 Git 项目与本机模拟模型服务。切换到另一分支、发送、行内取消、清理、重载 Renderer 恢复草稿、同会话重发和持久消息接管逐段验证。取消后只剩来源 Git 登记且模型请求数为零。重发后只有一条用户消息，旧取消记录与新成功记录均保留，标题及首轮请求均发生在指定提交的工作树登记完成以后。实测来源分支和未提交文件内容保持原状。[Main 回归](test/native-conversation-worktree.test.ts)另覆盖丢失回执、停止和受理竞争，[私有库回归](test/isolated/native-pending-attachment-store.test.ts)覆盖准确附件快照跨编辑和重开恢复。
+
+2026-12-06，Windows x64／Bun 1.4.4／Electron 44.3.0，在 `beeee0d53` 加本次差量运行[普通桌面实窗夹具](test/native-startup-worktree-electron-runner.fixture.ts)通过。实测常规设置读取默认值、拒绝相对路径并保留输入与控件位置、键盘保存、重开回读和恢复默认。实际 Git 在带空格的自定义目录登记并检出指定提交。取消、失败后重发、持久消息接管及重开后草稿恢复沿原流程逐段核对，模型请求使用本机模拟服务。
+
+同日在 Windows 实窗复验「浏览」和留空保存。实际打开系统文件夹选择器，取消后输入和焦点均保留。确认后路径填回字段，Store 仍保留已保存的值。手动输入、保存、留空后保存和重开回读由[实窗夹具](test/native-startup-worktree-electron-runner.fixture.ts)核对。
 
 同日，macOS arm64 普通 Electron 开发窗口用隔离 Profile、合成仓库和真实 Codex `gpt-6-luna`（中）验证关闭开关、当前分支、指定分支、分离 HEAD、无提交和普通目录、仅附件首发、Files 读写与持久检查点、行内取消后重载重发、Git 预检失败后重发、接纳后停止和应用冷开。取消与预检失败均核对后台释放原暂存文件、草稿原附件保留、同一准备会话用新 Command 接纳并读取附件。已存档证据核对实际模型请求、选定提交、文件字面值、分支旁停止、单条用户消息接管及冷开零重放。实际 `git_worktree use` 和 `exit` 后，标题栏及文字返回入口在原会话资料上复验通过，三次导航零新增模型调用。完整过程和截图位于 `dist/acceptance/worktree-fixtures/`。
 

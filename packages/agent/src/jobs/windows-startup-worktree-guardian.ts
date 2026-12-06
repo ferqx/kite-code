@@ -118,10 +118,12 @@ function verifyInvocation(launch: WindowsStartupWorktreeLaunch) {
     (request.phase === 'create' || request.phase === 'remove') !== desktopStartup ||
     desktopStartup !== !!launch.gate ||
     (launch.gate &&
-      (launch.gate.token !== request.operationToken ||
+      (!request.plan ||
+        launch.gate.token !== request.operationToken ||
         launch.env[desktopStartupWorktreeGateEnvironment] !== launch.gate.directory))
   )
     throw Error('worktree_guardian_input_invalid');
+  return request.plan;
 }
 
 async function readOutput(stream: AsyncIterable<Uint8Array>, limit: number) {
@@ -178,7 +180,7 @@ async function run() {
     stop.signal.addEventListener('abort', () => resolve(undefined), { once: true }),
   );
   const launch = await readInvocation(() => stop.abort());
-  verifyInvocation(launch);
+  const plan = verifyInvocation(launch);
   failureExit = outcome.unelevatedToken;
   try {
     requireUnelevatedWindowsUser();
@@ -192,7 +194,8 @@ async function run() {
   failureExit = outcome.scratch;
   privateDirectory(launch.stateRoot);
   failureExit = outcome.gate;
-  const gate = launch.gate && openWindowsStartupWorktreeGuardian(launch.gate);
+  const gate =
+    launch.gate && openWindowsStartupWorktreeGuardian(launch.gate, dirname(plan!.targetPath));
   let scratch: ReturnType<typeof launchIdentity> | undefined;
   let started = false;
   let stopped = false;

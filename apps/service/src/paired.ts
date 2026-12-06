@@ -22,6 +22,10 @@ import {
   startupWorktreeReceiptSchema,
   startupWorktreeRequestSchema,
 } from './desktop-startup-worktree';
+import {
+  desktopWorktreeSettingsPath,
+  desktopWorktreeSettingsSchema,
+} from './desktop-worktree-settings';
 import { schemas } from './http/schema';
 import {
   type UserSkillEnablement,
@@ -560,6 +564,44 @@ export async function launchPairedService(options: PairedServiceOptions) {
             );
           }
         : undefined;
+    async function requestDesktopWorktreeSettings(directory?: string | null) {
+      if (closing) throw new PairedServiceError('service_draining');
+      const storeId = bootstrap.storeId!;
+      const url = new URL(desktopWorktreeSettingsPath, endpoint);
+      if (directory === undefined) url.searchParams.set('storeId', storeId);
+      const response = await fetch(url, {
+        method: directory === undefined ? 'GET' : 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        ...(directory !== undefined
+          ? { body: JSON.stringify({ expectedStoreId: storeId, directory }) }
+          : {}),
+        redirect: 'error',
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok) {
+        const failure = (await response.json().catch(() => null)) as { code?: string } | null;
+        throw new PairedServiceError(
+          failure?.code === 'desktop_worktree_directory_invalid'
+            ? failure.code
+            : 'desktop_worktree_settings_unavailable',
+        );
+      }
+      const result = desktopWorktreeSettingsSchema.parse(await response.json());
+      if (result.storeId !== storeId) throw new PairedServiceError('profile_identity_mismatch');
+      return result;
+    }
+    let desktopWorktreeWrite = Promise.resolve();
+    const desktopWorktreeSettings = startupWorktree
+      ? (directory?: string | null) => {
+          const result = desktopWorktreeWrite.then(() => requestDesktopWorktreeSettings(directory));
+          if (directory !== undefined)
+            desktopWorktreeWrite = result.then(
+              () => {},
+              () => {},
+            );
+          return result;
+        }
+      : undefined;
     const registryMcpCredential =
       isDesktopPairedStartup(startup) && bootstrap.storeId
         ? async (input: RegistryMcpCredentialRequest, options: { signal?: AbortSignal } = {}) => {
@@ -745,6 +787,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       client,
       bootstrap,
       desktopShell,
+      desktopWorktreeSettings,
       startupWorktree,
       registryMcpCredential,
       registryPackageConfiguration,

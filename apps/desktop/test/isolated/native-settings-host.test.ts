@@ -40,6 +40,16 @@ const state = {
   theme: 'light',
 } as const satisfies NativeSettingsState;
 
+test('worktree directory browse accepts only a picker request and a selected folder or cancellation', () => {
+  const request = { method: 'settings.general.worktree.pick', generation: 12 };
+  const picked = { kind: 'settings.general.worktree.picked', directoryPath: 'C:/Work Trees' };
+  expect(isNativeSettingsRequest(request)).toBe(true);
+  expect(isNativeSettingsRequest({ ...request, directoryPath: 'C:/Work Trees' })).toBe(false);
+  expect(isNativeSettingsReply({ ok: true, value: picked })).toBe(true);
+  expect(isNativeSettingsReply({ ok: true, value: null })).toBe(true);
+  expect(isNativeSettingsReply({ ok: true, value: { ...picked, directoryPath: 5 } })).toBe(false);
+});
+
 test('the settings overlay admits only scoped plugin state and rollback requests', () => {
   const scope = {
     generation: 12,

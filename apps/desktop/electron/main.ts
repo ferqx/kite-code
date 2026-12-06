@@ -1181,6 +1181,39 @@ void app
       },
       openEditorUrl: (url) => shell.openExternal(url),
       previewFiles,
+      desktopWorktreeSettings(host, directory) {
+        if (host !== caller || quitting || switchingService || !paired?.desktopWorktreeSettings)
+          throw Error('desktop_worktree_settings_unavailable');
+        return paired.desktopWorktreeSettings(directory);
+      },
+      async pickDesktopWorktreeDirectory(host) {
+        const owner = window;
+        if (
+          !owner ||
+          owner.isDestroyed() ||
+          !settings.active() ||
+          host !== caller ||
+          quitting ||
+          switchingService ||
+          !paired?.desktopWorktreeSettings
+        )
+          throw Error('desktop_worktree_settings_unavailable');
+        const selected = await dialog.showOpenDialog(owner, {
+          title: '选择工作树目录',
+          properties: ['openDirectory'],
+        });
+        if (
+          owner !== window ||
+          host !== caller ||
+          quitting ||
+          switchingService ||
+          !settings.active()
+        )
+          return;
+        return !selected.canceled && selected.filePaths.length === 1
+          ? selected.filePaths[0]
+          : undefined;
+      },
       ...(process.platform === 'win32'
         ? {
             vscodeExecutable: previewFiles.vscodeExecutable,

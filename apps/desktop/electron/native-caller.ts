@@ -1320,6 +1320,9 @@ export class NativeCaller {
         canReadWebSearchSettings:
           this.client.serverInfo!.capabilities.includes('web_search_settings'),
         canManageSessions: this.client.serverInfo!.capabilities.includes('sessions'),
+        ...(this.client.serverInfo!.capabilities.includes('desktop_startup_worktree')
+          ? { canConfigureWorktrees: true }
+          : {}),
       };
       this.workspaceDisplayNames.clear();
       if (this.workspaceNamePreferences) {
@@ -3875,6 +3878,10 @@ export class NativeCaller {
       case 'settings.general.shell.read':
       case 'settings.general.shell.save':
         throw new ClientError('desktop_shell_settings_unavailable');
+      case 'settings.general.worktree.read':
+      case 'settings.general.worktree.pick':
+      case 'settings.general.worktree.save':
+        throw new ClientError('desktop_worktree_settings_unavailable');
       case 'settings.models.read':
         result = await this.configuration.read(request.afterCommandId);
         break;

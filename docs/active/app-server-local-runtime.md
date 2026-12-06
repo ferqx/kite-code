@@ -31,7 +31,7 @@ Electron `before-quit` 先经 renderer 使用既有 Runtime 连接完整查询�
 
 桌面[新对话准备](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/docs/new-conversation.md)不创建 Runtime Session，首次发送沿既有创建／发送命令执行。已打开项目列表属于原生应用偏好，不充当信任或 Session authority。Git 分支选择是显式本地宿主操作，仅切换已登记当前项目的已有本地分支：客户端检查项目任务，关闭自有 Service 并等待清理后，原生宿主再次核实路径、分支、HEAD 与工作区改动。失败或未知结果只重新读取实际状态，不自动重试或回滚；不扩展 Browser REST 写权限，也不承诺协调外部程序的 Git 操作。
 
-Windows 新对话工作树使用默认持久根。配套 Service 按已保存路径恢复或清理未结束的尝试。[工作树首发归属与清理](../../apps/service/README.md#会话执行工作树)
+桌面新对话工作树使用配套 Service 为当前 Store 保存的持久根。配套 Service 按已封存的原路径恢复或清理未结束的尝试。[工作树首发归属与清理](../../apps/service/README.md#会话执行工作树)
 
 桌面空间移除由 Service 一次批量数据事务完成。存在本进程实际执行时先发出取消信号，资源收尾由 Service 异步跟踪，不阻塞删除响应。删除不读取历史业务状态，也不要求 cleanup、lease 或恢复标签满足条件。Desktop 收到成功回执后移除本机项目登记，不再前后遍历会话或等待独立 finalize；请求结果未知时保留登记供重试。被删会话的实时订阅关闭，迟到写入由 tombstone 拒绝；旧空间删除标记在数据删除事务中清除。具体失败与恢复见 [Service owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/docs/runtime-application.md)和[桌面历史](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/docs/history-and-recovery.md)。
 

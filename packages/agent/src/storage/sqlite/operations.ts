@@ -103,6 +103,10 @@ import {
   readSessionDesktopShell,
   saveDesktopShellPreference,
 } from './desktop-shell';
+import {
+  readDesktopWorktreeDirectory,
+  saveDesktopWorktreeDirectory,
+} from './desktop-worktree-settings';
 import { publishedSessionCreation, readDirectory } from './directory';
 import { assertDispatchReadSet } from './dispatch-read-set';
 import type { Database, Statement } from './driver';
@@ -1689,6 +1693,13 @@ export class SqliteOperations {
         );
       case 'readDesktopShellPreference':
         return readDesktopShellPreference(this, String(args[0]));
+      case 'readDesktopWorktreeDirectory':
+        return readDesktopWorktreeDirectory(this, String(args[0]));
+      case 'saveDesktopWorktreeDirectory':
+        return saveDesktopWorktreeDirectory(
+          this,
+          ...(args as Parameters<Store['saveDesktopWorktreeDirectory']>),
+        );
       case 'getSessionExecutionRoot':
       case 'listSessionExecutionRoots':
       case 'getSessionExecutionRootPreparation': {

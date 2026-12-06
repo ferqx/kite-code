@@ -358,6 +358,13 @@ export type NativeConversationResult = {
 export type NativeGrantFacts = { observationId: number; page: PermissionGrantPage };
 export type NativeRecommendedModel = { modelId: string; reasoningEffort?: NativeReasoningEffort };
 export type NativeShellPreference = 'auto' | 'git-bash' | 'powershell' | 'powershell-7';
+export type NativeWorktreeSettingsFacts = {
+  kind: 'settings.general.worktree';
+  storeId: string;
+  customDirectory: string | null;
+  defaultDirectory: string;
+};
+
 export type NativeShellSettingsFacts = {
   kind: 'settings.general.shell';
   storeId: string;
@@ -564,6 +571,7 @@ export type NativeFileRecoveryObservation = {
 export type NativeDirectory = {
   storeId: string;
   canManageSessions?: boolean;
+  canConfigureWorktrees?: boolean;
   canRenameWorkspaces?: boolean;
   canReadWebSearchSettings?: boolean;
   /** Main's persisted local read receipts, independent of the renderer origin. */
@@ -867,6 +875,9 @@ export type NativeRequest =
     }
   | { method: 'interactions.close'; generation: number; viewGeneration: number }
   | { method: 'settings.general.shell.read'; generation: number }
+  | { method: 'settings.general.worktree.read'; generation: number }
+  | { method: 'settings.general.worktree.pick'; generation: number }
+  | { method: 'settings.general.worktree.save'; generation: number; directory: string | null }
   | {
       method: 'settings.general.shell.save';
       generation: number;
@@ -1329,6 +1340,8 @@ export type NativeResult =
   | NativeRecoverySubmission
   | NativeModelSettingsFacts
   | NativeShellSettingsFacts
+  | NativeWorktreeSettingsFacts
+  | { kind: 'settings.general.worktree.picked'; directoryPath: string }
   | NativeProviderSettingsFacts
   | { kind: 'settings.providers.remove.confirmed' }
   | NativeProviderDirectory

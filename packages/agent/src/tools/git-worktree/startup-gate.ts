@@ -10,7 +10,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
   acquireExistingProcessLock,
@@ -76,7 +75,7 @@ interface WorktreeMutationJournal {
   windows?: { bootId: string; stopped?: true };
 }
 
-function secureDirectory(path: string) {
+export function verifyStartupWorktreePrivateDirectory(path: string) {
   const windows = defaultWindowsPathSecurity();
   if (windows) {
     windows.verifyDirectory(path);
@@ -91,8 +90,8 @@ function secureDirectory(path: string) {
 function check(gate: StartupWorktreeGate) {
   if (!/^[a-f0-9]{64}$/.test(gate.token) || basename(gate.directory) !== gate.token)
     throw Error('startup_worktree_gate_unavailable');
-  secureDirectory(dirname(gate.directory));
-  secureDirectory(gate.directory);
+  verifyStartupWorktreePrivateDirectory(dirname(gate.directory));
+  verifyStartupWorktreePrivateDirectory(gate.directory);
 }
 
 export function isDesktopStartupWorktreeRoot(root: string, defaultRoot: string) {
@@ -102,17 +101,11 @@ export function isDesktopStartupWorktreeRoot(root: string, defaultRoot: string) 
   );
 }
 
-function startupGateRoot(gate: StartupWorktreeGate) {
-  const defaultRoot = join(homedir(), '.kite-code', 'worktrees');
-  // A recovered Windows attempt keeps its original journal beside its target.
-  const root = process.platform === 'win32' ? dirname(dirname(gate.directory)) : defaultRoot;
-  if (!isDesktopStartupWorktreeRoot(root, defaultRoot))
-    throw Error('startup_worktree_gate_unavailable');
+function startupGateRoot(gate: StartupWorktreeGate, root: string) {
   const canonical = canonicalDirectory(root);
   if (!samePath(gate.directory, join(canonical, '.kite-startup', gate.token)))
     throw Error('startup_worktree_gate_unavailable');
-  defaultWindowsPathSecurity()?.verifyDirectory(canonical);
-  return canonical;
+  verifyStartupWorktreePrivateDirectory(canonical);
 }
 
 function createPrivateDirectory(path: string) {
@@ -130,7 +123,7 @@ function createPrivateFile(path: string) {
 /** The paired Service keeps this lock until its original in-flight dispatches settle. */
 export function tryAcquireStartupWorktreeLease(directory: string, key: string) {
   if (!/^[a-f0-9]{64}$/.test(key)) throw Error('startup_worktree_gate_unavailable');
-  secureDirectory(directory);
+  verifyStartupWorktreePrivateDirectory(directory);
   try {
     return acquireFileLock(join(directory, `startup-worktree-${key}.lock`), 'exclusive');
   } catch (error) {
@@ -363,9 +356,9 @@ function fenceWindows(
 }
 
 /** The independent Windows guardian owns dispatch through the original Job's terminal proof. */
-export function openWindowsStartupWorktreeGuardian(gate: StartupWorktreeGate) {
+export function openWindowsStartupWorktreeGuardian(gate: StartupWorktreeGate, root: string) {
   if (process.platform !== 'win32') throw Error('startup_worktree_gate_unavailable');
-  startupGateRoot(gate);
+  startupGateRoot(gate, root);
   check(gate);
   const lock = acquireExistingWindowsProcessLock(join(gate.directory, 'launcher.lock'));
   let started: string | undefined;
@@ -418,7 +411,7 @@ export function disposeStartupWorktreeGate(gate: StartupWorktreeGate): void {
     if (!names.includes(name)) continue;
     const path = join(gate.directory, name);
     if (name === 'allocation') {
-      secureDirectory(path);
+      verifyStartupWorktreePrivateDirectory(path);
       removeOwnedEmptyWorktreeDirectory(path, identity(path));
     } else {
       inspectPath(path, false);
@@ -438,9 +431,8 @@ export function openWorkerStartupGate(request: WorktreeRequest, desktopStartup: 
   if (!desktopStartup || !directory || (request.phase !== 'create' && request.phase !== 'remove'))
     throw Error('startup_worktree_gate_unavailable');
   const gate = { directory, token: request.operationToken };
-  const root = startupGateRoot(gate);
-  if (!request.plan || !samePath(dirname(request.plan.targetPath), root))
-    throw Error('startup_worktree_gate_unavailable');
+  if (!request.plan) throw Error('startup_worktree_gate_unavailable');
+  startupGateRoot(gate, dirname(request.plan.targetPath));
   check(gate);
   const lockPath = join(directory, 'process.lock');
   const posix = process.platform === 'win32' ? undefined : acquireExistingProcessLock(lockPath);

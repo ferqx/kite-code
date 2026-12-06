@@ -28,6 +28,7 @@ import {
   type NativeThemePreference,
   type NativeWindowAppearance,
   type NativeWindowAppearanceReply,
+  type NativeWorktreeSettingsFacts,
   nativeChannel,
   nativeClipboardChannel,
   nativeStartupDiagnosticSaveChannel,
@@ -266,6 +267,9 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'interactions.close': ['viewGeneration'],
   'settings.general.shell.read': [],
   'settings.general.shell.save': ['preference'],
+  'settings.general.worktree.read': [],
+  'settings.general.worktree.pick': [],
+  'settings.general.worktree.save': ['directory'],
   'settings.models.read': ['scope', 'afterCommandId'],
   'input.models.read': [],
   'conversation.models.read': [],
@@ -659,6 +663,14 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'settings.skills.search' && !isSkillMarketplaceQuery(input.query))
     throw Error('invalid_skill_marketplace_query');
+  if (
+    method === 'settings.general.worktree.save' &&
+    input.directory !== null &&
+    (typeof input.directory !== 'string' ||
+      input.directory.length < 1 ||
+      input.directory.length > 4096)
+  )
+    throw Error('invalid_native_request');
   if (method === 'settings.skills.install' && !isSkillMarketplaceSelection(input.selection))
     throw Error('invalid_skill_marketplace_selection');
   if (
@@ -2050,6 +2062,11 @@ export function registerNativeIpc(options: {
     caller: NativeCaller,
     preference?: NativeShellPreference,
   ) => Promise<NativeShellSettingsFacts>;
+  desktopWorktreeSettings?: (
+    caller: NativeCaller,
+    directory?: string | null,
+  ) => Promise<NativeWorktreeSettingsFacts>;
+  pickDesktopWorktreeDirectory?: (caller: NativeCaller) => Promise<string | undefined>;
   pickWorkspace?: (
     generation: number,
     caller: NativeCaller,
@@ -2572,6 +2589,24 @@ export function registerNativeIpc(options: {
           caller,
           request.method === 'settings.general.shell.save' ? request.preference : undefined,
         );
+      } else if (
+        request.method === 'settings.general.worktree.read' ||
+        request.method === 'settings.general.worktree.save'
+      ) {
+        if (!options.desktopWorktreeSettings) throw Error('desktop_worktree_settings_unavailable');
+        caller.assertGeneration(request.generation);
+        value = await options.desktopWorktreeSettings(
+          caller,
+          request.method === 'settings.general.worktree.save' ? request.directory : undefined,
+        );
+      } else if (request.method === 'settings.general.worktree.pick') {
+        if (!options.pickDesktopWorktreeDirectory)
+          throw Error('desktop_worktree_settings_unavailable');
+        caller.assertGeneration(request.generation);
+        const directoryPath = await options.pickDesktopWorktreeDirectory(caller);
+        assertNativeSender(event, options.window(), options.rendererUrl);
+        caller.assertGeneration(request.generation);
+        value = directoryPath ? { kind: 'settings.general.worktree.picked', directoryPath } : null;
       } else if (request.method === 'workspace.pick') {
         if (!options.pickWorkspace) throw Error('native_host_operation_unavailable');
         const picked = await options.pickWorkspace(request.generation, caller);

@@ -108,6 +108,10 @@ async function nativeWindow(
 
 async function verifyWindow(root: string, ordinaryProject: string) {
   const fixtureHome = join(root, 'home');
+  const defaultPlaceholder = windows
+    ? join(fixtureHome, '.kite-code', 'worktrees')
+    : '~/.kite-code/worktrees';
+  const customWorktreeDirectory = join(root, 'Custom Worktrees');
   assert.equal(realpathSync.native(homedir()), fixtureHome);
   const project = join(root, 'project');
   const emptyProject = join(root, 'empty-project');
@@ -289,6 +293,81 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const history = await openSqliteStore({ ...profile, mode: 'readonly' });
     reader = history;
     const attempts = () => history.listStartupWorktrees({ expectedStoreId: storeId, subjectId });
+    async function openWorktreeSettings() {
+      await page.bringToFront();
+      await page.getByRole('button', { name: '打开设置', exact: true }).press('Enter');
+      const settingsPage = await waitFor(
+        async () =>
+          window?.browser
+            .contexts()[0]
+            ?.pages()
+            .find((candidate) => /\/settings\.html(?:$|[?#])/u.test(candidate.url())),
+        'native settings page',
+      );
+      const dialog = settingsPage.getByRole('dialog', { name: '设置', exact: true });
+      await dialog.waitFor();
+      await dialog.getByRole('button', { name: '常规', exact: true }).click();
+      const directory = dialog.getByRole('textbox', { name: '默认工作树目录', exact: true });
+      await directory.waitFor();
+      await waitFor(
+        async () => (await directory.isEditable()) || undefined,
+        'worktree settings read',
+      );
+      return { dialog, directory, settingsPage };
+    }
+    const { dialog, directory, settingsPage } = await openWorktreeSettings();
+    assert.equal(await directory.inputValue(), '');
+    assert.equal(await directory.getAttribute('placeholder'), defaultPlaceholder);
+    await dialog.getByRole('button', { name: '浏览', exact: true }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: '恢复默认', exact: true }).count(), 0);
+    const saveDirectory = dialog.getByRole('button', { name: '保存', exact: true });
+    await directory.fill('relative');
+    const beforeError = await saveDirectory.boundingBox();
+    await directory.press('Enter');
+    await dialog.getByText('请选择可写的本机私有目录，或在已有目录下指定一个新目录。').waitFor();
+    assert.equal(await directory.inputValue(), 'relative');
+    assert.equal(await directory.getAttribute('aria-invalid'), 'true');
+    assert.deepEqual(await saveDirectory.boundingBox(), beforeError);
+    assert.equal(await history.readDesktopWorktreeDirectory(storeId), null);
+    await directory.fill(customWorktreeDirectory);
+    assert.equal(await directory.getAttribute('aria-invalid'), 'false');
+    await directory.press('Enter');
+    await waitFor(
+      async () =>
+        (await history.readDesktopWorktreeDirectory(storeId)) === customWorktreeDirectory ||
+        undefined,
+      'custom worktree directory save',
+    );
+    await waitFor(async () => (await directory.isEditable()) || undefined, 'save to settle');
+    assert.equal(existsSync(customWorktreeDirectory), false);
+    await settingsPage.screenshot({ path: join(root, 'worktree-settings.png') });
+    await dialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+
+    const reopened = await openWorktreeSettings();
+    assert.equal(await reopened.directory.inputValue(), customWorktreeDirectory);
+    await reopened.directory.clear();
+    assert.equal(await reopened.directory.getAttribute('placeholder'), defaultPlaceholder);
+    assert.equal(await history.readDesktopWorktreeDirectory(storeId), customWorktreeDirectory);
+    await reopened.dialog.getByRole('button', { name: '保存', exact: true }).click();
+    await waitFor(
+      async () =>
+        ((await reopened.directory.isEditable()) &&
+          (await history.readDesktopWorktreeDirectory(storeId)) === null) ||
+        undefined,
+      'settings restore the default worktree directory',
+    );
+    assert.equal(await reopened.directory.inputValue(), '');
+    await reopened.directory.fill(customWorktreeDirectory);
+    await reopened.directory.press('Enter');
+    await waitFor(
+      async () =>
+        (await history.readDesktopWorktreeDirectory(storeId)) === customWorktreeDirectory ||
+        undefined,
+      'custom worktree directory restored',
+    );
+    await reopened.dialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+    await reopened.dialog.waitFor({ state: 'hidden' });
     const draft = page.getByRole('textbox', { name: '新对话草稿' });
     if (!(await draft.isVisible()))
       await page.getByRole('button', { name: '新对话', exact: true }).click();
@@ -497,6 +576,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     }
     async function verifyPendingHistory() {
       await selectedSession.waitFor();
+      // Hovering the selected row shows its actions in the spinner's place.
+      await page.mouse.move(0, 0);
       await message.getByText(prompt, { exact: true }).waitFor();
       const disclosure = activity.getByRole('button', { name: '正在创建工作树', exact: true });
       await disclosure.waitFor();
@@ -941,7 +1022,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.ok(failureRetry.targetUri);
     assert.ok(failureRetry.source);
     const failedPath = resolveDefaultWorktreeTarget({
-      defaultRoot: join(fixtureHome, '.kite-code', 'worktrees'),
+      defaultRoot: customWorktreeDirectory,
       sourceCwd: fileURLToPath(failureRetry.source.rootUri),
       sessionId: failure.sessionId,
       key: worktreeDigest([storeId, failure.commandId]),
@@ -990,7 +1071,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       [project, originalRetryTarget, retryTarget].map((path) => realpathSync.native(path)).sort(),
     );
     for (const target of [originalRetryTarget, retryTarget]) {
-      assert.equal(dirname(target), join(fixtureHome, '.kite-code', 'worktrees'));
+      assert.equal(dirname(target), customWorktreeDirectory);
       assert.equal(git(target, 'rev-parse', 'HEAD'), topic);
       assert.equal(readFileSync(join(target, 'test.txt'), 'utf8'), 'topic\n');
     }

@@ -9258,6 +9258,7 @@ function NativeDesktopContent({
       !preparing && selection?.storeId === directory?.storeId ? selection?.session.id : undefined,
     canReadWebSearch: !!directory?.canReadWebSearchSettings && !directory.unavailable,
     windowsShell: nativeWindow && document.documentElement.dataset.platform === 'windows',
+    canConfigureWorktrees: nativeWindow && !!directory?.canConfigureWorktrees,
     editor,
     appearance: theme.value,
     theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',

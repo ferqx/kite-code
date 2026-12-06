@@ -763,6 +763,8 @@ export interface Store {
       staged: import('../input-working-files').StartupWorkingInputStaging;
     },
   ): Promise<void>;
+  readDesktopWorktreeDirectory(expectedStoreId: string): Promise<string | null>;
+  saveDesktopWorktreeDirectory(expectedStoreId: string, directory: string | null): Promise<void>;
   readDesktopShellPreference(
     expectedStoreId: string,
   ): Promise<import('./types').DesktopShellPreference>;

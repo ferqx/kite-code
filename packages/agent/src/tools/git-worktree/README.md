@@ -42,7 +42,7 @@ use 对缺失或未登记目标返回 `not_linked_worktree`，对其他仓库返
 
 ## 记录与恢复
 
-桌面首发由[配套 Service](../../../../../apps/service/README.md#会话执行工作树)单独持有归属和补偿。它复用本地 Git worker 的仓库校验，另外用[进程门闩](startup-gate.ts)和分配身份核对未移交工作树及原进程。该入口沿用下述工具与 worker 的现有协议版本。
+桌面首发由[配套 Service](../../../../../apps/service/README.md#会话执行工作树)单独持有归属和补偿。它复用本地 Git worker 的仓库校验，另外用[进程门闩](startup-gate.ts)和分配身份核对未移交工作树及原进程。配套 Service 为首发 worker 提供已核实的目标根，门闩与受管 worker 必须位于原计划目标的同一个私有父目录。该入口沿用下述工具与 worker 的现有协议版本。
 
 登记工作树与检出文件的 Git 参数由 [worker 和桌面首发回执共用](git.ts)。回执沿原尝试的冻结提交和目录身份展示这些参数及核验状态。
 
