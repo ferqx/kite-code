@@ -7,6 +7,10 @@ import {
 } from '../src/native-input';
 import { promptTextForSend } from '../src/prompt-text';
 
+const revisionInputs = [
+  { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'revision' } },
+];
+
 test('submitted prompts remove every final LF or CRLF without trimming Markdown whitespace', () => {
   for (const ending of ['', '\n', '\n\n\n', '\r\n', '\r\n\r\n', '\r\n\n\r']) {
     expect(promptTextForSend(`  first  \n\n雪🙂 last  ${ending}`)).toBe('  first  \n\n雪🙂 last  ');
@@ -86,6 +90,7 @@ test('Native ordinary sends always queue during an active Run, including compres
       afterRunId: 'original-run',
       contextSelectionId: 'original-selection',
       content: 'complete follow-up',
+      extensionInputs: revisionInputs,
     });
     selection.session.contextSelectionId = 'later-selection';
     expect(intent.kind === 'input.follow_up' && intent.contextSelectionId).toBe(
@@ -101,6 +106,7 @@ test('Native ordinary sends always queue during an active Run, including compres
   });
   expect(nativeTextIntent({ ...selection, runs: [] }, 'new-command', 'new')).toMatchObject({
     kind: 'run.start',
+    extensionInputs: revisionInputs,
   });
   expect(() =>
     nativeTextIntent({ ...selection, activeCommand: undefined }, 'new-command', 'unknown'),
@@ -223,6 +229,7 @@ test('Native unconfirmed ownership freezes queued follow-up identity and next mo
     contextSelectionId: 'context',
     modelId: 'next-model',
     reasoningEffort: 'high',
+    extensionInputs: revisionInputs,
   });
   expect(selection).toEqual(before);
   expect(nativeTextIntent(selection, 'held-command', 'held input').kind).toBe('input.follow_up');

@@ -84,8 +84,14 @@ export const additionalFailureExplanations: Readonly<Record<string, string>> = {
     'The requested step does not exist in the current plan. Check the current step identifiers.',
   plan_progress_conflict:
     'The saved plan progress changed since the supplied revision. Read the current progress before deciding on another authorized update.',
+  plan_progress_reference_unavailable:
+    'Kite could not verify the progress revision for this update. No step status was changed. Preserve the results of operations that already ran.',
+  plan_reference_unavailable:
+    'Kite could not verify the plan version referenced by this request. Use the exact plan reference already provided for this run.',
+  plan_step_start_required:
+    'The approved plan has not started. Call update_plan_progress with status running for the first implementation step and wait for the update to succeed before executing it.',
   plan_progress_read_required:
-    'The approved plan has recorded progress outside this context. If read_plan is available, call it and use the returned step status before choosing the next operation. Otherwise report that the current step status could not be verified.',
+    'The approved plan has recorded progress that could not be verified for this decision. Use the verified plan progress in the current runtime context before choosing another operation. If progress is still unavailable, report the uncertainty and do not repeat earlier work to recover evidence.',
   plan_terminal_rollback:
     'A completed plan step cannot be moved back to an unfinished status. Preserve its confirmed completion evidence.',
   plan_compensation_evidence_required:

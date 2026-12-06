@@ -590,18 +590,19 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
           typeof source === 'object' &&
           !Array.isArray(source) &&
           source.kind === 'completion_decision';
-        db.appendMessage(
-          String(command.session_id),
-          String(target.id),
-          {
-            content: completion
-              ? `<execution_result trust="untrusted" executionId="${id}">superseded_by_user_input</execution_result>`
-              : 'superseded_by_user_input',
-            ...(completion ? {} : { toolCallId: String(original.call_id) }),
-            sourceIds: [id],
-          },
-          completion ? 'user' : 'tool',
-        );
+        if (!(completion && source.review === true))
+          db.appendMessage(
+            String(command.session_id),
+            String(target.id),
+            {
+              content: completion
+                ? `<execution_result trust="untrusted" executionId="${id}">superseded_by_user_input</execution_result>`
+                : 'superseded_by_user_input',
+              ...(completion ? {} : { toolCallId: String(original.call_id) }),
+              sourceIds: [id],
+            },
+            completion ? 'user' : 'tool',
+          );
       }
       db.event(String(command.session_id), id, 'execution.superseded');
     }

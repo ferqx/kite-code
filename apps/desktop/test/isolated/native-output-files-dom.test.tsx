@@ -195,9 +195,11 @@ test('file references show only files across reads, pagination, and scope change
         <NativeToast message={feedback.message} onDismiss={feedback.dismiss} />
         <output data-testid="opened-file">
           {output.request &&
-            ('fileId' in output.request.target
-              ? output.request.target.fileId
-              : output.request.target.handleId)}
+            ('handleId' in output.request.target
+              ? output.request.target.handleId
+              : 'fileId' in output.request.target
+                ? output.request.target.fileId
+                : undefined)}
         </output>
         <div data-testid="summary-scroll-container">{output.references}</div>
         <NativeRecentFiles

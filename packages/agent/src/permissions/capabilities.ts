@@ -159,8 +159,15 @@ export function builtinCapability(
     definitionVersion === '1'
   )
     return { effects: ['network', 'external'], safeRead: false };
-  if (kind === 'action' && extensionId === planningId)
-    return { effects: [planningEffect(definitionId)], safeRead: false };
+  if (kind === 'action' && extensionId === planningId) {
+    const effect = planningEffect(definitionId);
+    const managed = extensionId === 'builtin.planning' && definitionVersion === '1';
+    return {
+      effects: [effect],
+      safeRead: managed && effect === 'read',
+      ...(managed && effect === 'record_write' ? { internalRecordOnly: true } : {}),
+    };
+  }
   if (kind === 'action' && extensionId === 'builtin.files')
     return { effects: ['workspace_write'], safeRead: false };
   if (kind !== 'tool')

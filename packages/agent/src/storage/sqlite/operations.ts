@@ -3246,6 +3246,11 @@ export class SqliteOperations {
                   AND json_type(result_json,'$.modelFailure.providerMessage')='text'
                   AND length(CAST(json_extract(result_json,'$.modelFailure.providerMessage') AS BLOB))<=2048
                   THEN json_extract(result_json,'$.modelFailure.providerMessage') END AS model_provider_message,
+                CASE WHEN kind='tool' AND adapter_id='planning.review' AND definition_version='1'
+                  AND state='succeeded' AND dispatched AND json_valid(result_json)
+                  AND json_extract(result_json,'$.details.decision')='deny'
+                  AND json_extract(result_json,'$.control.kind')='stop_work'
+                  THEN 1 END AS plan_review_skipped,
                 ${agentSpawnCalls}
               `
                   : '*'
@@ -3261,6 +3266,8 @@ export class SqliteOperations {
             )
               .map((row) => {
                 if (!lightweight) return this.execution(row);
+                if (row.plan_review_skipped)
+                  return this.executionState(row, { planReviewSkipped: true });
                 if (
                   row.kind === 'tool' &&
                   row.adapter_id === 'task.events' &&

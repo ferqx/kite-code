@@ -11,6 +11,7 @@ export function NativeExecutionResultRead({
   executionId,
   resultRevision,
   model,
+  planMessageId,
 }: Omit<Extract<NativeRequest, { method: 'execution.result' }>, 'method'> & {
   bridge: NativeBridge;
   model: boolean;
@@ -28,13 +29,18 @@ export function NativeExecutionResultRead({
         historyEpoch,
         executionId,
         resultRevision,
+        ...(planMessageId ? { planMessageId } : {}),
       }),
     )
       .then((reply) => {
         if (active)
           setState(
-            reply && 'kind' in reply && reply.kind === 'execution.result' && 'result' in reply
-              ? { result: reply.result }
+            reply &&
+              'kind' in reply &&
+              reply.kind === 'execution.result' &&
+              'result' in reply &&
+              (!planMessageId || typeof reply.planBody === 'string')
+              ? { result: planMessageId ? reply.planBody : reply.result }
               : { failed: true },
           );
       })
@@ -44,7 +50,16 @@ export function NativeExecutionResultRead({
     return () => {
       active = false;
     };
-  }, [attempt, bridge, generation, viewSelection, historyEpoch, executionId, resultRevision]);
+  }, [
+    attempt,
+    bridge,
+    generation,
+    viewSelection,
+    historyEpoch,
+    executionId,
+    resultRevision,
+    planMessageId,
+  ]);
   if (state && 'failed' in state)
     return (
       <button
@@ -54,10 +69,15 @@ export function NativeExecutionResultRead({
           setAttempt((value) => value + 1);
         }}
       >
-        重试读取执行结果
+        {planMessageId ? '重试读取计划文件' : '重试读取执行结果'}
       </button>
     );
-  return state ? <NativeExecutionResult result={state.result} model={model} /> : null;
+  if (!state) return null;
+  return planMessageId ? (
+    <pre className="tool-detail">{String(state.result)}</pre>
+  ) : (
+    <NativeExecutionResult result={state.result} model={model} />
+  );
 }
 
 function resultFields(value: unknown, path: string): ReactNode {

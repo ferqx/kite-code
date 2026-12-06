@@ -36,6 +36,7 @@ import {
   WorktreePreparationActivity,
 } from '@kite-ai/ui/desktop';
 import {
+  Fragment,
   type ReactNode,
   useCallback,
   useEffect,
@@ -166,8 +167,8 @@ import {
 } from './native-output-files';
 import { type LibraryView, NativeOutputLibrary } from './native-output-library';
 import { useNativePageHistory } from './native-page-history';
-import { NativePlanHistory, useNativePlanProgress } from './native-plan-progress';
-import type { NativePlanProgress } from './native-plan-progress-bridge';
+import { readPlanMode, rememberPlanMode } from './native-plan-mode';
+import { useNativePlanProgress } from './native-plan-progress';
 import type { NativeMarketplaceBrowseState } from './native-plugin-marketplace';
 import type { PluginStoreDestination } from './native-plugin-storefront';
 import { NativePluginsPage } from './native-plugins-page';
@@ -207,6 +208,7 @@ import {
 import { type NativeToolRenderer, renderNativeToolGroup } from './native-tool-renderer';
 import { NativeTrajectory } from './native-trajectory';
 import {
+  insertNativePlanReviewHistory,
   NativePlainHistory,
   NativeTranscriptProjection,
   nativePendingInputMessage,
@@ -323,15 +325,29 @@ export function nativeRootInteractionBlocksComposer(selection: NativeState['sele
 function NativePlanReviewMessage({
   identity,
   register,
+  focusKey,
+  children,
 }: {
-  identity: string;
+  identity?: string;
   register: (identity: string, element: HTMLDivElement) => () => void;
+  focusKey?: string;
+  children?: ReactNode;
 }) {
   const target = useCallback(
-    (element: HTMLDivElement | null) => (element ? register(identity, element) : undefined),
+    (element: HTMLDivElement | null) =>
+      element && identity ? register(identity, element) : undefined,
     [identity, register],
   );
-  return <div className="native-plan-review-message" ref={target} tabIndex={-1} />;
+  return (
+    <div
+      className="native-plan-review-message"
+      ref={target}
+      tabIndex={-1}
+      data-conversation-focus={focusKey}
+    >
+      {children}
+    </div>
+  );
 }
 
 export function NativeDesktop({
@@ -419,6 +435,15 @@ function nativeHistoryScope(state: NativeState | undefined): string | undefined 
         state.historyEpoch ?? 0,
       ])
     : undefined;
+}
+
+function planReadDocument(content: string): string | undefined {
+  try {
+    const receipt = JSON.parse(content);
+    return typeof receipt?.plan?.body === 'string' ? receipt.plan.body : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function summaryWorkspacePath(rootUri: string | undefined): string | undefined {
@@ -605,7 +630,6 @@ function NativeDesktopContent({
   >(undefined);
   const [contextBusy, setContextBusy] = useState(false);
   const [newPermission, setNewPermission] = useState<'accept_edits' | 'auto' | 'full'>();
-  const [newPlanMode, setNewPlanMode] = useState(false);
   const [newChoice, setNewChoice] = useState<NativeModelChoice>({});
   const [newModelRevision, setNewModelRevision] = useState(0);
   const [newModelReady, setNewModelReady] = useState<{
@@ -621,7 +645,7 @@ function NativeDesktopContent({
     savedPreparationRevision?: number;
     preparationScope?: string;
     choice: NativeModelChoice;
-    plan: boolean;
+    plan?: { scope: string; token?: symbol };
     permissionMode: 'accept_edits' | 'auto' | 'full';
     imageIds?: readonly string[];
     images?: readonly { name: string }[];
@@ -876,7 +900,6 @@ function NativeDesktopContent({
   const [originalDraft, setOriginalDraft] = useState<NativeDraft>();
   const [grantFacts, setGrantFacts] = useState<NativeGrantFacts>();
   const [queueFocusKey, setQueueFocusKey] = useState(0);
-  const [planMode, setPlanMode] = useState(false);
   const [editor, setEditor] = useState<DesktopEditor>('vscode');
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [, choiceChanged] = useState(0);
@@ -917,7 +940,9 @@ function NativeDesktopContent({
     display?: NativeModelDisplay;
     settled: boolean;
   }>();
-  const planModes = useRef(new Map<string, boolean>());
+  const planModes = useRef(new Map<string, symbol>());
+  const loadedPlanModes = useRef(new Set<string>());
+  const [, planModeChanged] = useState(0);
   const generation = useRef(0),
     historyEpoch = useRef<number | undefined>(undefined),
     viewIntent = useRef(0),
@@ -1469,16 +1494,6 @@ function NativeDesktopContent({
           )
             interactionDrafts.current.delete(key);
       }
-      if (value.selection)
-        setPlanMode(
-          planModes.current.get(
-            JSON.stringify([
-              value.selection.storeId,
-              value.selection.session.workspaceId,
-              value.selection.session.id,
-            ]),
-          ) ?? false,
-        );
       const selecting = !!selectionRead.current;
       // A receipt in this selection can consume its cached draft before the prepared frame is published.
       const preparedDraft =
@@ -2231,6 +2246,15 @@ function NativeDesktopContent({
         generation.current > 0 &&
         event.generation === generation.current
       ) {
+        if (event.kind === 'planMode.closed') {
+          const key = imageScope(event.storeId, event.sessionId);
+          if (!loadedPlanModes.current.has(key)) {
+            loadedPlanModes.current.add(key);
+            planModeChanged((revision) => revision + 1);
+          }
+          changePlanMode(key, false);
+          return;
+        }
         if (event.kind === 'messages.changed') {
           if (parentHistoryVisible.current && selected.current === event.sessionId)
             history.current?.advance(event);
@@ -2422,6 +2446,34 @@ function NativeDesktopContent({
         : undefined,
     [state?.selection, historyState.phase],
   );
+  const planScope = selection ? imageScope(selection.storeId, selection.session.id) : '';
+  const planMode = planModes.current.has(planScope);
+  const rootPlanSession = !selection?.session.parentSessionId && !selection?.session.deletedAt;
+  const planPreferenceStore =
+    boundWorktreeDraft?.expectedStoreId ?? (rootPlanSession ? selection?.storeId : undefined);
+  const planPreferenceSession =
+    boundWorktreeDraft?.sessionId ?? (rootPlanSession ? selection?.session.id : undefined);
+  useEffect(() => {
+    if (!planPreferenceStore || !planPreferenceSession) return;
+    const key = imageScope(planPreferenceStore, planPreferenceSession);
+    if (loadedPlanModes.current.has(key)) return;
+    let current = true;
+    void readPlanMode(planPreferenceStore, planPreferenceSession).then(
+      (active) => {
+        if (!current || loadedPlanModes.current.has(key)) return;
+        loadedPlanModes.current.add(key);
+        if (active) planModes.current.set(key, Symbol());
+        planModeChanged((revision) => revision + 1);
+      },
+      () => {
+        if (current && !loadedPlanModes.current.has(key))
+          showOperationMessage('无法读取此会话的计划模式，请重新打开会话核对。');
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [planPreferenceStore, planPreferenceSession, showOperationMessage]);
   useEffect(() => {
     if (preparing || utilityView || settingsOpen) return;
     const keys = agentBrowserPresentationKeys(selection, selected.current);
@@ -2617,6 +2669,7 @@ function NativeDesktopContent({
         draftKey: string;
         executionId: string;
         request: Interaction['request'];
+        interaction: Interaction;
         content?: string;
         expanded?: boolean;
       }
@@ -2967,14 +3020,33 @@ function NativeDesktopContent({
     );
   const planHasReview =
     planRun &&
-    (planExecutions?.some((entry) => entry.definitionId === 'planning.review') ||
-      messages.some(
-        (message) =>
-          !message.originMessage &&
-          message.sessionId === planRun.sessionId &&
-          message.runId === planRun.id &&
-          message.toolCalls?.some((call) => call.name === 'planning.review'),
-      ));
+    planExecutions?.some(
+      (entry) => entry.definitionId === 'planning.review' && entry.status === 'succeeded',
+    );
+  const finishedPlanRuns = useMemo(() => {
+    if (!planSelection) return [];
+    const reviewRuns = new Set(
+      executionRecords
+        ?.filter(
+          (entry) =>
+            entry.originStoreId === planSelection.storeId &&
+            entry.sessionId === planSelection.session.id &&
+            entry.definitionId === 'planning.review' &&
+            entry.status === 'succeeded',
+        )
+        .map((entry) => entry.runId),
+    );
+    return (executionRuns ?? [])
+      .filter(
+        (run) =>
+          !run.isActive &&
+          run.sessionId === planSelection.session.id &&
+          run.originStoreId === planSelection.storeId &&
+          reviewRuns.has(run.id),
+      )
+      .sort((a, b) => (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt))
+      .map(({ id }) => id);
+  }, [planSelection, executionRecords, executionRuns]);
   const planProgress = useNativePlanProgress({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -3006,45 +3078,9 @@ function NativeDesktopContent({
         }
       : undefined,
     runs: executionRuns,
+    finishedRunIds: finishedPlanRuns,
     waitingForReview: waitingForPlanReview,
   });
-  const [planFocus, setPlanFocus] = useState<{
-    scope: string;
-    request: NonNullable<SessionPageProps['focusMessage']>;
-  }>();
-  const planFocusScope =
-    planSelection &&
-    JSON.stringify([state?.generation, planSelection.storeId, planSelection.session.id]);
-  const locatePlan = (runId: string, plan: NativePlanProgress) => {
-    if (!planSelection || !planFocusScope) return;
-    const started = new WeakSet<HTMLButtonElement>();
-    setPlanFocus({
-      scope: planFocusScope,
-      request: {
-        presentationKey: nativeToolPresentationKey(
-          planSelection.storeId,
-          planSelection.session.id,
-          runId,
-          plan.reviewExecutionId,
-        ),
-        reveal: (element) => {
-          const toggle = element.querySelector<HTMLButtonElement>('.plan-review-document-toggle');
-          if (toggle) {
-            if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
-            return true;
-          }
-          if (element.querySelector('[role="alert"]')) return true;
-          const read = element.querySelector<HTMLButtonElement>('[data-plan-document-load]');
-          if (read && !read.disabled && !started.has(read)) {
-            started.add(read);
-            read.click();
-          }
-          return false;
-        },
-        onFocused: () => setPlanFocus(undefined),
-      },
-    });
-  };
   const toolMessages = useNativeToolMessages({
     bridge,
     suspended: settingsOpen,
@@ -3079,9 +3115,6 @@ function NativeDesktopContent({
         outcome={planProgress.active.outcome}
         open={planProgress.open}
         onOpenChange={planProgress.setOpen}
-        onLocate={() => {
-          if (planProgress.active) locatePlan(planProgress.active.runId, planProgress.active.plan);
-        }}
       />
     ),
     references: displayedSelection ? outputFiles.references : undefined,
@@ -3566,7 +3599,6 @@ function NativeDesktopContent({
       preparationRevision: newDraftRevision.current,
       // Private draft reads own the editable text after a reload.
       choice: {},
-      plan: false,
       permissionMode: 'accept_edits' as const,
       imageScope: attachmentSessionId
         ? imageScope(creation.expectedStoreId, attachmentSessionId)
@@ -4265,6 +4297,25 @@ function NativeDesktopContent({
     for (const listener of editorListeners.current) listener();
     scheduleNoteSave();
   }
+  function changePlanMode(scope: string, active: boolean) {
+    if (active === planModes.current.has(scope)) return;
+    if (active) planModes.current.set(scope, Symbol());
+    else planModes.current.delete(scope);
+    planModeChanged((revision) => revision + 1);
+  }
+  function changeSessionPlanMode(storeId: string, sessionId: string, active: boolean) {
+    const key = imageScope(storeId, sessionId);
+    if (loadedPlanModes.current.has(key) && active === planModes.current.has(key)) return;
+    if (!loadedPlanModes.current.has(key)) {
+      loadedPlanModes.current.add(key);
+      planModeChanged((revision) => revision + 1);
+    }
+    changePlanMode(key, active);
+    void rememberPlanMode(storeId, sessionId, active).catch(() => {
+      if (planModes.current.has(key) === active)
+        showOperationMessage('无法保存此会话的计划模式。当前窗口仍可使用，重开后请核对。');
+    });
+  }
   function changeNewDraft(content: string) {
     if (
       !preparationReadsReady ||
@@ -4875,18 +4926,16 @@ function NativeDesktopContent({
     );
   }
   function firstIntent(
-    commandId: string,
-    text: string,
-    files: readonly { name: string; uri: string; prepared?: boolean }[] = [],
+    original: NonNullable<typeof firstSubmission>,
   ): Extract<NativeRequest, { method: 'conversation.send' }>['intent'] {
     return {
       kind: 'run.start',
-      expectedStoreId: directory!.storeId,
-      commandId,
-      content: text,
-      ...nativeInputFileIntent(files),
-      ...newModelReady.choice,
-      ...(newPlanMode
+      expectedStoreId: original.creation.expectedStoreId,
+      commandId: original.commandId,
+      content: original.text,
+      ...nativeInputFileIntent(original.files ?? []),
+      ...original.choice,
+      ...(original.plan?.token
         ? {
             extensionInputs: [
               {
@@ -4955,6 +5004,31 @@ function NativeDesktopContent({
     const provisional =
       !!original.worktree || value.creation?.input.firstInputCommandId === original.commandId;
     const published = firstConversationPublished(value);
+    if (original.plan) {
+      const { scope, token } = original.plan;
+      const target = imageScope(original.creation.expectedStoreId, original.creation.sessionId);
+      const remaining = planModes.current.get(scope);
+      // A newer marker follows the still-owned preparation draft into its new Session.
+      const ownsPreparation =
+        firstOpenPage.current === pageIntent.current &&
+        original.preparationScope === newDraftOwner.current &&
+        original.creation.workspaceId === newWorkspace;
+      if (
+        scope !== target &&
+        value.creation?.phase === 'created' &&
+        (worktreeCreation || published) &&
+        remaining &&
+        (remaining === token || ownsPreparation)
+      ) {
+        if (!planModes.current.has(target))
+          changeSessionPlanMode(
+            original.creation.expectedStoreId,
+            original.creation.sessionId,
+            true,
+          );
+        changePlanMode(scope, false);
+      }
+    }
     if (original.worktree && (published || value.phase === 'failed'))
       settleWorktreeDraft(
         imageScope(original.creation.expectedStoreId, original.creation.sessionId),
@@ -4984,7 +5058,6 @@ function NativeDesktopContent({
         if (preparationDrafts.current.get(original.preparationScope) === original.draft)
           preparationDrafts.current.set(original.preparationScope, { content: '' });
       }
-      if (value.phase === 'accepted') setNewPlanMode(false);
       const sessionId = value.creation.input.sessionId;
       if (value.phase === 'accepted')
         imageDrafts.accepted(
@@ -5008,14 +5081,6 @@ function NativeDesktopContent({
           ]),
           original.choice,
         );
-      planModes.current.set(
-        JSON.stringify([
-          value.creation.input.expectedStoreId,
-          value.creation.input.workspaceId,
-          sessionId,
-        ]),
-        value.phase === 'accepted' ? false : original.plan,
-      );
       const key = imageScope(value.creation.input.expectedStoreId, sessionId);
       const cachedDraft = draftCache.current.get(key);
       const cleared = firstClearedDraft.current;
@@ -5161,6 +5226,8 @@ function NativeDesktopContent({
   }
   function sendFirst() {
     const { images, files } = visibleComposerAttachments(newImageScope);
+    const draft = preparationDraftStore.current.get(newTextScope) ?? { content: newDraft };
+    const plan = planModes.current.get(newImageScope);
     if (
       writing.current ||
       !bridge ||
@@ -5169,9 +5236,10 @@ function NativeDesktopContent({
       state?.callerUnavailable ||
       !preparationWorkspaceRegistered ||
       newDraftReady !== newTextScope ||
+      (boundWorktreeDraft && !loadedPlanModes.current.has(newImageScope)) ||
       !newModelReady.ready ||
       !newModelReady.choice?.modelId ||
-      (!newDraft.trim() && !images.length && !files.length) ||
+      (!draft.content.trim() && !images.length && !files.length) ||
       images.some((image) => image.loading || image.error) ||
       files.some((file) => file.error) ||
       preparationAttachmentsBlocked ||
@@ -5205,8 +5273,8 @@ function NativeDesktopContent({
             title: '',
           },
       commandId: crypto.randomUUID(),
-      text: promptTextForSend(newDraft),
-      draft: preparationDraftStore.current.get(newTextScope) ?? { content: newDraft },
+      text: promptTextForSend(draft.content),
+      draft,
       preparationRevision: newDraftRevision.current,
       imageScope: newImageScope,
       preparationScope: newTextScope,
@@ -5215,7 +5283,7 @@ function NativeDesktopContent({
       images: images.map(({ name }) => ({ name })),
       files,
       choice: newModelReady.choice ?? newChoice,
-      plan: newPlanMode,
+      plan: { scope: newImageScope, token: plan },
       permissionMode: preparedPermission,
       worktree: newWorktree ? { branch: targetWorktreeBranch } : undefined,
       worktreeSessionCreated: retry && prior.worktreeSessionCreated,
@@ -5304,7 +5372,7 @@ function NativeDesktopContent({
           attachmentRevision: original.attachmentRevision,
           generation: current,
           creation: original.creation,
-          intent: firstIntent(original.commandId, original.text, original.files),
+          intent: firstIntent(original),
           ...(original.draft.content.length > original.text.length
             ? {
                 draftLineEndings: original.draft.content.slice(original.text.length),
@@ -5895,10 +5963,12 @@ function NativeDesktopContent({
     const images = imageDrafts.get(imageScope(selection.storeId, selection.session.id));
     const files = imageDrafts.files(imageScope(selection.storeId, selection.session.id));
     const draftKey = imageScope(selection.storeId, selection.session.id);
+    const plan = planModes.current.get(draftKey);
     let submittedDraft = draftCache.current.get(draftKey) ?? {
       content: draft,
     };
     if (
+      !plan &&
       isNativeWorktreeExitCommand(submittedDraft.content) &&
       !images.length &&
       !files.length &&
@@ -5907,6 +5977,7 @@ function NativeDesktopContent({
       void report(exitWorktree, false, '返回来源会话');
       return;
     }
+    if (!loadedPlanModes.current.has(draftKey)) return;
     let noteBatch: ReturnType<BrowserAnnotationDrafts['capture']>,
       noteDocument: BrowserDraftDocument,
       submittedText: string;
@@ -5988,7 +6059,7 @@ function NativeDesktopContent({
           selection,
           commandId,
           submittedText,
-          planMode,
+          !!plan,
           resolvedChoice?.identity === choiceIdentity ? resolvedChoice.choice : undefined,
         ),
         ...nativeInputFileIntent(files),
@@ -6011,7 +6082,7 @@ function NativeDesktopContent({
           files,
           images: images.map(({ name }) => ({ name })),
           choice: resolvedChoice?.choice ?? {},
-          plan: planMode,
+          plan: plan ? { scope: draftKey, token: plan } : undefined,
           result: undefined,
         };
         browserNotes.bind(commandId, noteBatch);
@@ -6205,17 +6276,6 @@ function NativeDesktopContent({
           );
         consumeInputDraft(commandId, selection.storeId, sessionId);
       }
-      if (
-        nonce === viewIntent.current &&
-        current === generation.current &&
-        draftRevision.current === submittedRevision &&
-        accepted
-      ) {
-        setPlanMode(false);
-        planModes.current.delete(
-          JSON.stringify([selection.storeId, selection.session.workspaceId, sessionId]),
-        );
-      }
       const cleared = clearedInputDrafts.current.get(commandId);
       // An exact private-storage receipt already confirms this particular clear.
       // A later edit (even a later blank), a changed view, or an ordinary accepted
@@ -6285,6 +6345,21 @@ function NativeDesktopContent({
             card.kind === 'plan_review' && card.state === 'pending' && !isMcpSourceReview(card),
         ),
   );
+  const pendingPlan = pendingPlanReviews.values().next().value;
+  useLayoutEffect(() => {
+    if (!pendingPlan || !planDocumentScope) return;
+    const draftKey = questionDraftKey(pendingPlan);
+    const previous = lastPlanDocument.current;
+    if (previous?.scope === planDocumentScope && previous.draftKey === draftKey) return;
+    lastPlanDocument.current = {
+      scope: planDocumentScope,
+      cardId: pendingPlan.id,
+      draftKey,
+      executionId: pendingPlan.executionId,
+      request: pendingPlan.request,
+      interaction: pendingPlan,
+    };
+  }, [pendingPlan, planDocumentScope]);
   const footerInteractions = visibleInteractions?.filter((card) => !pendingPlanReviews.has(card));
   const hasPendingInteraction = footerInteractions?.some(
     (card) =>
@@ -6305,6 +6380,7 @@ function NativeDesktopContent({
     (!hasPendingRootInteraction || hasPendingRootBusinessInteraction);
   const localWorktreeExit =
     !!selection &&
+    !planMode &&
     isNativeWorktreeExitCommand(draft) &&
     !imageDrafts.get(imageScope(selection.storeId, selection.session.id)).length &&
     !imageDrafts.files(imageScope(selection.storeId, selection.session.id)).length &&
@@ -6589,6 +6665,7 @@ function NativeDesktopContent({
       messages: displayMessages,
       runs: runMessages.runs,
       tools: toolMessages.entries,
+      pendingToolMessages: toolMessages.pendingMessageIds,
       executions: executionRecords ?? [],
       compressionMessages: selection.compressionMessages,
       compressionProgress: executionObservation
@@ -6614,6 +6691,7 @@ function NativeDesktopContent({
     displayMessages,
     runMessages.runs,
     toolMessages.entries,
+    toolMessages.pendingMessageIds,
     selection,
     executionRecords,
     executionObservation,
@@ -7136,6 +7214,14 @@ function NativeDesktopContent({
       )
         models[index] = { ...models[index]!, hasAttachments: true };
     }
+    if (selection && executionRecords)
+      insertNativePlanReviewHistory(
+        models,
+        displayMessages,
+        executionRecords,
+        selection.storeId,
+        selection.session.id,
+      );
     for (const message of displayMessages) {
       if (
         message.role !== 'user' ||
@@ -7378,21 +7464,19 @@ function NativeDesktopContent({
     pendingFinalBody.readAvailability !== 'unsupported' &&
     Number(pendingFinalBody.contentBytes) > 0 &&
     Number(pendingFinalBody.contentBytes) <= 64 * 1024;
-  const planHistoryRuns = new Map<string, string>();
-  if (planSelection) {
-    for (const model of messageModels) {
-      if (model.toolName !== 'planning.review' || !model.turnId) continue;
-      const message = messagesById.get(model.id);
-      if (
-        message?.runId &&
-        !message.originMessage &&
-        message.sessionId === planSelection.session.id
-      )
-        planHistoryRuns.set(model.turnId, message.runId);
-    }
-  }
+  const historyIncludesPlanReview = useMemo(
+    () =>
+      executionRecords?.some(
+        (execution) => execution.kind === 'tool' && execution.definitionId === 'planning.review',
+      ) ||
+      displayMessages.some(
+        (message) =>
+          message.inputKind === 'interaction.answer' ||
+          message.toolCalls?.some((call) => call.name === 'planning.review'),
+      ),
+    [displayMessages, executionRecords],
+  );
   const planReviewRows = new Map<string, string>();
-  const planReviewMessages: typeof messageModels = [];
   if (!preparing && selection) {
     const toolKeys = new Set(
       messageModels
@@ -7412,21 +7496,10 @@ function NativeDesktopContent({
           : undefined;
       if (toolKey && toolKeys.has(toolKey) && !planReviewRows.has(toolKey)) {
         planReviewRows.set(toolKey, identity);
-      } else {
-        // A pending interaction can arrive before its original tool message.
-        const key = `plan-review:${identity}`;
-        planReviewRows.set(key, identity);
-        planReviewMessages.push({
-          id: key,
-          role: 'tool',
-          text: '',
-          settled: false,
-          presentationKey: key,
-          toolName: 'planning.review',
-        });
       }
     }
   }
+  const anchoredPlanReviews = new Set(planReviewRows.values());
   const renderInteraction = (interaction: Interaction, embedded: boolean) => {
     if (!selection || !state) return null;
     const answerGeneration = state.generation;
@@ -7488,6 +7561,7 @@ function NativeDesktopContent({
                   draftKey,
                   executionId: interaction.executionId,
                   request: interaction.request,
+                  interaction,
                 };
               }
             : undefined
@@ -8664,7 +8738,7 @@ function NativeDesktopContent({
               .catch(() => {});
             return;
           }
-          outputFiles.openLocal({ ...result, kind: 'local-preview' });
+          outputFiles.openPreview({ ...result, kind: 'local-preview' });
         },
         false,
         '打开文件',
@@ -8806,35 +8880,65 @@ function NativeDesktopContent({
       group.length === 1 && group[0]?.toolName === 'planning.review' ? group[0] : undefined;
     const review = plan?.presentationKey && planReviewRows.get(plan.presentationKey);
     if (review)
-      return <NativePlanReviewMessage identity={review} register={registerPlanDocument} />;
-    if (plan && state && selection) {
+      return (
+        <NativePlanReviewMessage
+          identity={review}
+          register={registerPlanDocument}
+          focusKey={plan?.presentationKey}
+        />
+      );
+    const previousPlan = lastPlanDocument.current;
+    const previousInteraction = previousPlan?.interaction;
+    const carried =
+      plan &&
+      previousPlan?.scope === planDocumentScope &&
+      previousInteraction?.runId &&
+      plan.presentationKey ===
+        nativeToolPresentationKey(
+          previousInteraction.originStoreId,
+          previousInteraction.sessionId,
+          previousInteraction.runId,
+          previousInteraction.executionId,
+        )
+        ? previousPlan
+        : undefined;
+    let renderReview: ((fallback: ReactNode) => ReactNode) | undefined;
+    if (plan?.status === 'completed' && state && selection) {
       const original = messagesById.get(plan.id);
       const origin = original?.originMessage ?? original;
       const live = liveTools.find((entry) => entry.message.id === plan.id)?.execution;
-      const executionId = original?.sourceIds?.length === 1 ? original.sourceIds[0] : live?.id;
-      const runId = origin?.runId ?? live?.runId;
-      const sessionId = origin?.sessionId ?? live?.sessionId;
-      const storeId = original?.originMessage?.storeId ?? live?.originStoreId ?? selection.storeId;
+      const reviewExecution =
+        live ??
+        executionRecords?.find(
+          (entry) =>
+            entry.kind === 'tool' &&
+            entry.definitionId === 'planning.review' &&
+            entry.definitionVersion === '1' &&
+            entry.runId &&
+            entry.originStoreId === selection.storeId &&
+            entry.sessionId === selection.session.id &&
+            plan.id === `native-execution:${entry.id}` &&
+            plan.presentationKey ===
+              nativeToolPresentationKey(selection.storeId, entry.sessionId, entry.runId, entry.id),
+        );
+      const executionId =
+        original?.sourceIds?.length === 1 ? original.sourceIds[0] : reviewExecution?.id;
+      const runId = origin?.runId ?? reviewExecution?.runId;
+      const sessionId = origin?.sessionId ?? reviewExecution?.sessionId;
+      const storeId =
+        original?.originMessage?.storeId ?? reviewExecution?.originStoreId ?? selection.storeId;
       if (executionId && runId && sessionId) {
-        const carried =
-          lastPlanDocument.current?.scope === planDocumentScope &&
-          lastPlanDocument.current?.executionId === executionId
-            ? lastPlanDocument.current
-            : undefined;
-        const previous = state.interactionSubmissions.find(
-          ({ interaction }) =>
-            interaction.kind === 'plan_review' &&
-            interaction.executionId === executionId &&
-            interaction.runId === runId &&
-            interaction.sessionId === sessionId &&
-            interaction.originStoreId === storeId,
-        )?.interaction;
-        return (
-          <div
-            className="native-plan-review-message"
-            tabIndex={-1}
-            data-conversation-focus={plan.presentationKey}
-          >
+        const previous =
+          state.interactionSubmissions.find(
+            ({ interaction }) =>
+              interaction.kind === 'plan_review' &&
+              interaction.executionId === executionId &&
+              interaction.runId === runId &&
+              interaction.sessionId === sessionId &&
+              interaction.originStoreId === storeId,
+          )?.interaction ?? carried?.interaction;
+        renderReview = (fallback) => (
+          <NativePlanReviewMessage register={registerPlanDocument} focusKey={plan.presentationKey}>
             <NativeInteractionHistory
               bridge={bridge}
               generation={state.generation}
@@ -8849,13 +8953,25 @@ function NativeDesktopContent({
                     inlinePlanReview
                     planDocument={carried?.cardId === previous.id ? carried : undefined}
                   />
-                ) : undefined
+                ) : (
+                  fallback
+                )
               }
             />
-          </div>
+          </NativePlanReviewMessage>
         );
       }
     }
+    if (!renderReview && plan && !plan.settled && carried)
+      return (
+        <NativePlanReviewMessage register={registerPlanDocument} focusKey={plan.presentationKey}>
+          <InteractionCard
+            interaction={carried.interaction}
+            inlinePlanReview
+            planDocument={carried}
+          />
+        </NativePlanReviewMessage>
+      );
     const rendered = renderNativeToolGroup(group, controls, {
       tools: toolMessages.entries,
       retainedFact: (model) => toolPresentation.current.retainedFact(model),
@@ -8869,6 +8985,33 @@ function NativeDesktopContent({
       observationUnavailable: !!(selection?.viewLoading || selection?.permissionUnavailable),
       diagnostics,
       metadataPending: toolMessages.pendingMessageIds,
+      planFileBlocked: !toolFileReadAvailable,
+      openPlanFile: (fact) => {
+        const message = messagesById.get(fact.messageId);
+        if (
+          !selection ||
+          !toolFileReadAvailable ||
+          selected.current !== selection.session.id ||
+          (!fact.planReadFile && !fact.planWriteFile) ||
+          !fact.target ||
+          message?.originMessage ||
+          message?.role !== 'tool' ||
+          message.status !== 'complete' ||
+          message.sourceIds?.length !== 1 ||
+          message.sourceIds[0] !== fact.executionId
+        )
+          return;
+        outputFiles.openPreview({
+          kind: 'plan-file-preview',
+          storeId: selection.storeId,
+          sessionId: selection.session.id,
+          messageId: message.id,
+          name: fact.target,
+          ...(fact.planWriteFile
+            ? { writeExecution: { id: fact.executionId, resultRevision: fact.resultRevision } }
+            : {}),
+        });
+      },
       readAgentMessageBody,
       renderOriginal: renderNativeMessage,
       renderSearch: (model, executionId, live) => {
@@ -8993,7 +9136,7 @@ function NativeDesktopContent({
         };
       },
     });
-    return plan ? <div className="native-plan-review-message">{rendered}</div> : rendered;
+    return renderReview ? renderReview(rendered) : rendered;
   };
   const liveToolsById = new Map(liveTools.map((tool) => [tool.message.id, tool.execution]));
   const sharedHistoryFacts = [
@@ -9016,7 +9159,6 @@ function NativeDesktopContent({
   const plainPrefix = plainHistory.current.read(displayMessages);
   const plainHistoryFacts =
     plainPrefix &&
-    !planHistoryRuns.size &&
     outputFiles.plainTurnFacts &&
     !messageModels.some(
       (row) =>
@@ -9033,7 +9175,6 @@ function NativeDesktopContent({
       ? [...sharedHistoryFacts, plainPrefix, ...outputFiles.plainTurnFacts]
       : undefined;
   const historyEntryFacts: NonNullable<SessionPageProps['historyEntryFacts']> = (rows, turnId) => {
-    const planRun = turnId && planHistoryRuns.get(turnId);
     return [
       ...sharedHistoryFacts,
       ...rows.flatMap((row) => {
@@ -9089,9 +9230,6 @@ function NativeDesktopContent({
         }
         return facts;
       }),
-      planRun,
-      planRun ? planProgress.read : undefined,
-      planRun ? planFocusScope : undefined,
       ...(turnId ? outputFiles.turnOutputFacts(selection?.session.id, turnId) : []),
     ];
   };
@@ -9365,9 +9503,7 @@ function NativeDesktopContent({
       messages={
         pendingReading && !(firstVisible && (!firstSaved || firstWorktreeVisible))
           ? []
-          : planReviewMessages.length
-            ? [...agentGroups.messages, ...planReviewMessages]
-            : agentGroups.messages
+          : agentGroups.messages
       }
       hideEmptyWelcome={
         (!preparing && rejectedInputs.size > 0) ||
@@ -9386,16 +9522,18 @@ function NativeDesktopContent({
         !runMessages.error &&
         !toolMessages.error &&
         !fileTargets.error &&
-        (historyState.phase === 'loading'
-          ? !historyState.baselineReady
-          : !selection.canReadHistoryPreviews &&
-            ((canCompose &&
-              !waitingForPlanReview &&
-              (resolvedChoice?.identity !== choiceIdentity || !resolvedChoice.settled)) ||
-              !!selection.viewLoading ||
-              runMessages.loading ||
-              toolMessages.loading ||
-              fileTargets.loading))
+        ((historyIncludesPlanReview &&
+          (historyState.phase === 'loading' || runMessages.loading || toolMessages.loading)) ||
+          (historyState.phase === 'loading'
+            ? !historyState.baselineReady
+            : !selection.canReadHistoryPreviews &&
+              ((canCompose &&
+                !waitingForPlanReview &&
+                (resolvedChoice?.identity !== choiceIdentity || !resolvedChoice.settled)) ||
+                !!selection.viewLoading ||
+                runMessages.loading ||
+                toolMessages.loading ||
+                fileTargets.loading)))
       }
       synchronizePresentation={!preparing && !frame.preparation && !(firstVisible && !firstSaved)}
       initialPresentationHoldMs={waitingForFirstReplyBody ? 250 : undefined}
@@ -9802,25 +9940,53 @@ function NativeDesktopContent({
       }
       fileChangesPreview={!!retainedChangesPreview}
       fileTabRequest={outputFiles.request}
-      renderFile={outputFiles.renderFile}
-      closeFile={outputFiles.closeFile}
-      renderTurnOutputs={outputFiles.renderTurnOutputs}
-      renderTurnDetails={({ turnId, terminalStatus }) => {
-        const runId = planHistoryRuns.get(turnId);
+      renderFile={({ target, visible }) => {
+        if (!('messageId' in target)) return outputFiles.renderFile({ target });
+        if (!state || !selection || !visible || selection.permissionUnavailable) return null;
+        const message = messagesById.get(target.messageId);
+        if (target.storeId !== selection.storeId || target.sessionId !== selection.session.id)
+          return null;
+        const body =
+          message && !message.deferredText ? planReadDocument(message.content) : undefined;
         return (
-          runId && (
-            <NativePlanHistory
-              key={JSON.stringify([planFocusScope, turnId])}
-              runId={runId}
-              outcome={terminalStatus}
-              read={planProgress.read}
-              onReady={planProgress.settle}
-              onLocate={(plan) => locatePlan(runId, plan)}
-            />
-          )
+          <section className="native-file-preview" aria-label={`预览 ${target.name}`}>
+            <div className="native-file-preview-viewport native-plan-read-document">
+              {target.writeExecution && toolFileReadAvailable ? (
+                <NativeExecutionResultRead
+                  key={JSON.stringify([replyDisplayScope, target.writeExecution])}
+                  bridge={bridge}
+                  generation={state.generation}
+                  viewSelection={selection.viewSelection ?? selection.viewGeneration}
+                  historyEpoch={state.historyEpoch ?? 0}
+                  executionId={target.writeExecution.id}
+                  resultRevision={target.writeExecution.resultRevision}
+                  model={false}
+                  planMessageId={target.messageId}
+                />
+              ) : message?.deferredText && !target.writeExecution ? (
+                <NativeMessageText
+                  key={JSON.stringify([replyDisplayScope, message.id, message.deferredText.sha256])}
+                  bridge={bridge}
+                  generation={state.generation}
+                  viewSelection={selection.viewSelection ?? selection.viewGeneration}
+                  historyEpoch={state.historyEpoch ?? 0}
+                  storeId={selection.storeId}
+                  message={message}
+                  available={toolFileReadAvailable}
+                  projectText={planReadDocument}
+                  readOnOpen
+                />
+              ) : body !== undefined ? (
+                <pre className="tool-detail">{body}</pre>
+              ) : (
+                <p role="status">无法读取已保存的计划。</p>
+              )}
+            </div>
+          </section>
         );
       }}
-      focusMessage={planFocus && planFocus.scope === planFocusScope ? planFocus.request : undefined}
+      closeFile={outputFiles.closeFile}
+      renderTurnOutputs={outputFiles.renderTurnOutputs}
       environmentInformation={
         displayedSelection || cachedComposer
           ? (openChanges, closeButton) =>
@@ -10142,7 +10308,17 @@ function NativeDesktopContent({
                   {activeInputRun.status === 'cancelling' ? '正在停止…' : '停止任务'}
                 </DesktopButton>
               )}
-            {Array.from(pendingPlanReviews, (card) => renderInteraction(card, false))}
+            {Array.from(pendingPlanReviews, (card) => {
+              const identity = questionDraftKey(card);
+              return (
+                <Fragment key={identity}>
+                  {!anchoredPlanReviews.has(identity) && (
+                    <NativePlanReviewMessage identity={identity} register={registerPlanDocument} />
+                  )}
+                  {renderInteraction(card, false)}
+                </Fragment>
+              );
+            })}
           </>
         ) : undefined
       }
@@ -10223,6 +10399,9 @@ function NativeDesktopContent({
               sessionLoading: true,
               readGate: { send: true, permission: true, cancel: true },
               permission: cachedComposer.permission,
+              planActive: planModes.current.has(
+                imageScope(cachedComposer.storeId, cachedComposer.sessionId),
+              ),
               onPermissionChange: cachedComposer.permission ? () => {} : undefined,
               options: (
                 <>
@@ -10273,6 +10452,11 @@ function NativeDesktopContent({
                 onRemoveImage: (id) => imageDrafts.removeIds([id]),
                 onChange: changeNewDraft,
                 onSend: sendFirst,
+                planActive: planModes.current.has(newImageScope),
+                onPlanChange: (active) =>
+                  boundWorktreeDraft
+                    ? changeSessionPlanMode(directory.storeId, newDraftSessionId, active)
+                    : changePlanMode(newImageScope, active),
                 onCancel: worktreeStopCommand
                   ? () => void cancelWorktree(worktreeStopCommand)
                   : undefined,
@@ -10296,6 +10480,7 @@ function NativeDesktopContent({
                     !!state.callerUnavailable ||
                     !newModelReady.ready ||
                     newDraftReady !== newTextScope ||
+                    (!!boundWorktreeDraft && !loadedPlanModes.current.has(newImageScope)) ||
                     preparationAttachmentsBlocked,
                   cancel: !!state.callerUnavailable,
                 },
@@ -10311,45 +10496,31 @@ function NativeDesktopContent({
                   (!firstSubmission?.worktree && firstSubmission?.result?.phase === 'unknown') ||
                   firstInputAwaitingApplication,
                 inputLabel: worktreeInSession ? '当前会话私有草稿' : '新对话草稿',
-                sendLabel: '发送首条消息',
+                sendLabel: planModes.current.has(newImageScope) ? '发送计划任务' : '发送首条消息',
                 permission: preparedPermission,
                 fullPermissionScope: JSON.stringify([directory.storeId, 'new-conversation']),
                 confirmFullPermission,
                 onPermissionChange: setNewPermission,
                 permissionDisabled: pending,
                 options: (
-                  <>
-                    <NativeModelPicker
-                      key={JSON.stringify([directory.storeId, newModelRevision])}
-                      disabled={!preparing || !preparationReadsReady}
-                      snapshots={modelSnapshots.current}
-                      bridge={bridge}
-                      generation={state.generation}
-                      preparing={{ storeId: directory.storeId }}
-                      revision={String(settingsRevision)}
-                      value={newChoice}
-                      onChange={setNewChoice}
-                      onReady={(ready, choice) =>
-                        setNewModelReady((previous) =>
-                          JSON.stringify(previous) === JSON.stringify({ ready, choice })
-                            ? previous
-                            : { ready, choice },
-                        )
-                      }
-                    />
-                    <NativeDiagnostic>
-                      <label>
-                        <input
-                          type="checkbox"
-                          aria-label="先审核计划"
-                          checked={newPlanMode}
-                          onChange={(event) => setNewPlanMode(event.target.checked)}
-                          disabled={pending || !preparing}
-                        />
-                        先审核计划
-                      </label>
-                    </NativeDiagnostic>
-                  </>
+                  <NativeModelPicker
+                    key={JSON.stringify([directory.storeId, newModelRevision])}
+                    disabled={!preparing || !preparationReadsReady}
+                    snapshots={modelSnapshots.current}
+                    bridge={bridge}
+                    generation={state.generation}
+                    preparing={{ storeId: directory.storeId }}
+                    revision={String(settingsRevision)}
+                    value={newChoice}
+                    onChange={setNewChoice}
+                    onReady={(ready, choice) =>
+                      setNewModelReady((previous) =>
+                        JSON.stringify(previous) === JSON.stringify({ ready, choice })
+                          ? previous
+                          : { ready, choice },
+                      )
+                    }
+                  />
                 ),
               }
             : canCompose && selection && state
@@ -10481,6 +10652,9 @@ function NativeDesktopContent({
                   onRemoveImage: (id) => imageDrafts.removeIds([id]),
                   onChange: changeDraft,
                   onSend: sendInput,
+                  planActive: planMode,
+                  onPlanChange: (active) =>
+                    changeSessionPlanMode(selection.storeId, selection.session.id, active),
                   onCancel: () => void write(stopCurrentRun),
                   active: !!activeExecutionRun && !executionUnconfirmed,
                   cacheMetrics: cacheMetrics.metrics,
@@ -10495,6 +10669,7 @@ function NativeDesktopContent({
                   readOnly: selected.current !== selection.session.id,
                   readGate: {
                     send:
+                      (!loadedPlanModes.current.has(planScope) && !localWorktreeExit) ||
                       worktreeExitPending ||
                       permissionChanging ||
                       imageDrafts.blocked(imageScope(selection.storeId, selection.session.id)) ||
@@ -10577,28 +10752,6 @@ function NativeDesktopContent({
                           });
                         }}
                       />
-                      <NativeDiagnostic>
-                        <label>
-                          <input
-                            type="checkbox"
-                            aria-label="先审核计划"
-                            checked={planMode}
-                            disabled={pending}
-                            onChange={(event) => {
-                              setPlanMode(event.target.checked);
-                              planModes.current.set(
-                                JSON.stringify([
-                                  selection.storeId,
-                                  selection.session.workspaceId,
-                                  selection.session.id,
-                                ]),
-                                event.target.checked,
-                              );
-                            }}
-                          />
-                          先审核计划
-                        </label>
-                      </NativeDiagnostic>
                       <NativeDiagnostic>
                         <button
                           type="button"

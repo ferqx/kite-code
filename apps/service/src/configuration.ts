@@ -230,6 +230,18 @@ function readServiceRecoverySnapshot(snapshot: Json | undefined) {
       agentWaitHidden:
         Array.isArray(snapshot.modelHiddenToolIds) &&
         snapshot.modelHiddenToolIds.includes('task.events'),
+      planningReadHidden:
+        Array.isArray(snapshot.modelHiddenToolIds) &&
+        snapshot.modelHiddenToolIds.includes('planning.read'),
+      planningReadSelected:
+        !!capabilities &&
+        typeof capabilities === 'object' &&
+        !Array.isArray(capabilities) &&
+        Array.isArray(capabilities.tools) &&
+        capabilities.tools.some(
+          (tool) =>
+            tool && typeof tool === 'object' && !Array.isArray(tool) && tool.id === 'planning.read',
+        ),
       agentCompletionWake:
         snapshot.agentCompletionWake === 'after_parent_turn' ||
         snapshot.agentCompletionWake === 'per_result'
@@ -1131,12 +1143,13 @@ export function createDefaultProcessConfiguration(options: {
       const defaultAutoReview =
         !options.authorizationCheck && !options.permissions ? inheritedReview : undefined;
       const businessInputs = readBusinessRunInputs(command.request);
-      const planningIntent = recovery
+      let planningIntent = recovery
         ? readPlanningIntent(recovery.planningSnapshot)
         : selection
           ? null
           : businessInputs.planning;
-      const requirePlan = planningOptions.requirePlan === true || planningIntent !== null;
+      const interactivePlan = planningIntent?.mode === 'plan';
+      const requirePlan = planningOptions.requirePlan === true || interactivePlan;
       const skillSelection = selection
         ? (selection.skillSelection?.requested ?? undefined)
         : commandSkills(command.request);
@@ -1451,13 +1464,30 @@ export function createDefaultProcessConfiguration(options: {
         const index = toolIds.indexOf('ask_user');
         if (index >= 0) toolIds.splice(index, 1);
       }
+      const planningTools = ['planning.write', 'planning.review', 'planning.update'];
+      if (!recovery && planningIntent?.mode === 'revision') {
+        const current =
+          !session.parentSessionId &&
+          policyRuntime &&
+          !effective.tools?.some(
+            (tool) => planningTools.includes(tool.id) && tool.enabled === false,
+          )
+            ? await policyRuntime.queryExtension({
+                expectedStoreId: command.originStoreId,
+                subjectId: command.subjectId,
+                sessionId: session.id,
+                extensionId: planning.extension.id,
+                queryId: 'planning.status',
+                input: {},
+              })
+            : [];
+        if (!current[0]?.payload) planningIntent = null;
+      }
+      const revisionOnly = planningIntent?.mode === 'revision' && !requirePlan;
       if (planningIntent) {
-        for (const id of [
-          'planning.read',
-          'planning.write',
-          'planning.review',
-          'planning.update',
-        ]) {
+        for (const id of recovery?.planningReadSelected
+          ? ['planning.read', ...planningTools]
+          : planningTools) {
           if (effective.tools?.some((tool) => tool.id === id && tool.enabled === false))
             throw new AgentError('planning_tool_unavailable');
           if (!toolIds.includes(id)) toolIds.push(id);
@@ -1480,6 +1510,9 @@ export function createDefaultProcessConfiguration(options: {
           ...(unifiedBrowser ? browserInternalTools : []),
           ...((!recovery || recovery.agentWaitHidden) && toolIds.includes('task.events')
             ? ['task.events']
+            : []),
+          ...((!recovery || recovery.planningReadHidden) && toolIds.includes('planning.read')
+            ? ['planning.read']
             : []),
         ]),
       ];
@@ -1916,6 +1949,8 @@ export function createDefaultProcessConfiguration(options: {
           selectedMcp,
           selectedSources,
           requirePlan,
+          interactivePlan,
+          revisionOnly,
           readOnlyDefinitions,
           recoveryRunIdentity: recovery?.runIdentity,
           ...(defaultAutoReview ? { defaultAutoReview } : {}),
@@ -2007,6 +2042,8 @@ export function createDefaultProcessConfiguration(options: {
                 selectedMcp,
                 selectedSources,
                 requirePlan,
+                interactivePlan,
+                revisionOnly,
                 readOnlyDefinitions,
                 recoveryRunIdentity: { runId: input.run.id, sessionId: input.session.id },
                 ...(defaultAutoReview ? { defaultAutoReview } : {}),

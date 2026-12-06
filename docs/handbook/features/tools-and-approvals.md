@@ -16,7 +16,9 @@
 
 上传原件和实际交给模型的图片保存于当前 Profile 的不可变 Blob 目录，后续历史、Fork和冷重开读取保存结果；工作区原路径删除不影响已完成的视觉记录。仍被引用的图片不按临时缓存过期删除，目录与生命周期见[Files owner](../../../packages/agent/src/tools/files/README.md#本地保存与缓存目录)。桌面会话中的看图记录及缩略图操作见[桌面手册](../clients/desktop/README.md#提示词与附件)。
 
-五个专用验证工具和自动检查文件变更、强制验证完成、waiver 机制已退役。Agent 使用普通 Shell 运行测试，并按实际输出报告结果。`request_plan_review` 和原计划审批继续保留。已退役工具在历史会话中以原工具 ID、状态和原结果通用显示，不再显示旧专属动作名称、推断目标或提供文件操作；历史记录不会因此删除。
+在受信任的会话中，方案工具及对当前受管方案文件的编辑直接执行。`request_plan_review` 打开正式的方案审阅，由用户决定是否开始实施。获批后，项目文件和 Shell 等实际操作继续按各自的权限运行。 [计划与任务](planning-and-tasks.md)
+
+五个专用验证工具和自动检查文件变更、强制验证完成、waiver 机制已退役。Agent 使用普通 Shell 运行测试，并按实际输出报告结果。已退役工具在历史会话中以原工具 ID、状态和原结果通用显示，不再显示旧专属动作名称、推断目标或提供文件操作；历史记录不会因此删除。
 
 Windows x64 桌面端按会话使用「集成终端 Shell」选定的命令方言。[常规设置](../clients/desktop/README.md#在-windows-上安装更新和卸载)只显示 Git Shell 和 PowerShell，默认优先 Git Shell。从 Kite 启动环境的 `PATH` 定位 Git 并识别同一安装的 Git Bash，未发现完整安装时使用已核验的 PowerShell。PowerShell 自动选择本机最高可用版本；只有系统版本时使用系统版本。保存失败后，设置页会重新读取当前选项。系统提示向模型标注当前工作区、操作系统、实际 Shell 方言、已核验的解释器版本及可用的 Windows 用户区域，并说明 Kite 按 UTF-8 解码命令输出。对 PowerShell 中的 `rg`，系统提示用目录作搜索路径、用 `-g` 筛选文件。工具自身的语言和区域格式取决于各程序。Git Shell 的 `ls`、`cp` 等命令由本机 Git for Windows 提供，可用命令和参数取决于所安装的版本。Git Shell 使用本机的 Git for Windows。自动审核模式下，默认工作区范围的普通调用通过审核后会在该安装派生的受限运行时直接执行，支持工作区内读写。可核实的只读命令（如 `date +%A`）使用只读文件范围，高风险调用须确认，严重风险拒绝。需要原装 Git Bash 文件或网络权限的调用，仍按当前普通 Windows 用户的实际范围授权。旧的窄范围授权不适用于原装进程。所有解释器均可使用内置 `rg`。系统工作环境提示包含随包 `rg` 的已核验版本。分支和工作树操作需要 Git。实际运行与发布范围见 [Windows 状态](../../active/windows-shell-sandbox.md)。
 
@@ -79,7 +81,7 @@ Chat Completions 会话的普通搜索沿用模型设置里已启用的官方 De
 | 问题与网页 | `ask_user`、`web_fetch` | 普通问题可直接收集自由文本或提供选项。网页时限用 `timeout_ms` |
 | 子 Agent | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | 创建时在顶层提供 `task_name` 和 `message`，可选 `agent_type`。继续、留言或中断使用返回的 `target`。用 `dispatch_id` 核对每次派发的结果 |
 | 子 Agent 目录 | `list_agents` | 每个直接子 Agent 一行，显示名称、收件人标识（如 `a8`）和当前状态。完整报告随完成通知交付 |
-| 计划 | `read_plan`、`write_plan`、`request_plan_review`、`update_plan_progress` | 计划保存、批准和基于真实回执的进度分别核实 |
+| 计划 | `write_plan`、`request_plan_review`、`update_plan_progress` | 计划保存、批准和基于真实回执的进度分别核实 |
 
 了解、解释、检查或审查项目本身不授权修改项目。未要求保存时直接回复分析，不为探索创建占位文件或报告；误提出的写入仍须经过原审批与派发核验。
 

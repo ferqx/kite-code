@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/native-bridge';
-import { NativePlanHistory, useNativePlanProgress } from '../../src/native-plan-progress';
+import { useNativePlanProgress } from '../../src/native-plan-progress';
 import type {
   NativePlanProgress,
   NativePlanProgressResult,
@@ -12,7 +12,7 @@ import type {
 import type { NativeRunFact } from '../../src/tool-messages-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-test('plan progress retains verified steps during interruption and retires after history is shown', async () => {
+test('the summary retains verified steps during interruption and loads settled steps when reopened', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
   const restore = prepareDesktopDom(dom);
   const globals = {
@@ -31,9 +31,18 @@ test('plan progress retains verified steps during interruption and retires after
     version: 1,
     reviewExecutionId: 'original-review',
     title: '原计划',
-    steps: [{ id: 'one', title: '核对内容', status: 'running' }],
+    steps: [
+      { id: 'one', title: '核对内容', status: 'running' },
+      { id: 'two', title: '检查回执', status: 'pending' },
+    ],
   };
-  const terminal = { ...plan, steps: [{ ...plan.steps[0]!, status: 'failed' as const }] };
+  const terminal = {
+    ...plan,
+    steps: [
+      { ...plan.steps[0]!, status: 'failed' as const },
+      { ...plan.steps[1]!, status: 'completed' as const },
+    ],
+  };
   let live: (() => void) | undefined;
   let historical: (() => void) | undefined;
   let historyReads = 0;
@@ -69,11 +78,8 @@ test('plan progress retains verified steps during interruption and retires after
     waiting?: boolean;
     ended?: boolean;
     terminalStore?: string;
+    terminalStatus?: 'completed' | 'failed';
     visible?: boolean;
-  };
-  let locations = 0;
-  const locate = () => {
-    locations++;
   };
   function Harness({
     sessionId = 'session',
@@ -83,6 +89,7 @@ test('plan progress retains verified steps during interruption and retires after
     waiting = false,
     ended = false,
     terminalStore = 'store',
+    terminalStatus = 'failed',
     visible = true,
   }: View) {
     const model = useNativePlanProgress({
@@ -94,13 +101,14 @@ test('plan progress retains verified steps during interruption and retires after
       unconfirmed: !connected,
       activeRun: ended || sessionId !== 'session' ? undefined : { id: 'run', revision },
       waitingForReview: waiting,
+      finishedRunIds: ended && terminalStore === 'store' && sessionId === 'session' ? ['run'] : [],
       runs: ended
         ? [
             {
               id: 'run',
               sessionId,
               originStoreId: terminalStore,
-              status: 'failed',
+              status: terminalStatus,
               isActive: false,
               createdAt: 1,
               finishedAt: 2,
@@ -112,52 +120,65 @@ test('plan progress retains verified steps during interruption and retires after
     return (
       <>
         {model.active && (
-          <PlanExecutionProgress
-            {...model.active}
-            open={model.open}
-            onOpenChange={model.setOpen}
-            onLocate={locate}
-          />
+          <PlanExecutionProgress {...model.active} open={model.open} onOpenChange={model.setOpen} />
         )}
-        {ended && (
-          <NativePlanHistory
-            runId="run"
-            outcome="failed"
-            read={model.read}
-            onReady={model.settle}
-            onLocate={locate}
-          />
-        )}
-        <button type="button" onClick={() => model.onEnvironmentVisibilityChange(visible)}>
+        <button
+          type="button"
+          id="summary-toggle"
+          onClick={() => model.onEnvironmentVisibilityChange(visible)}
+        >
           切换环境卡
         </button>
       </>
     );
   }
   const render = (view: View) => act(async () => root.render(<Harness {...view} />));
-  const progress = () => document.querySelector<HTMLButtonElement>('.native-plan-progress-toggle');
-  const list = () => document.querySelector('.native-plan-steps');
+  const progress = () =>
+    document.querySelector<HTMLButtonElement>(
+      'section[aria-label="计划"] [data-slot="trace-collapsible-trigger"]',
+    );
+  const detail = () => progress()?.getAttribute('aria-label');
+  const list = () => document.querySelector('[role="list"][aria-label="计划步骤"]');
+  const firstStep = () => list()?.querySelector<HTMLElement>('[role="listitem"]');
+  const count = () => progress()?.querySelector('[data-slot="trace-description"]')?.textContent;
   try {
     await render({});
+    await act(async () => document.querySelector<HTMLButtonElement>('#summary-toggle')?.click());
     await act(async () => live?.());
-    expect(progress()?.textContent).toContain('进行中');
-    const title = document.querySelector<HTMLButtonElement>('.native-plan-locate');
-    expect(title?.parentElement).toBe(progress()?.parentElement ?? null);
+    expect(detail()).toContain('进行中');
+    expect(progress()?.title).toBe('原计划');
+    expect(progress()?.getAttribute('data-slot')).toBe('trace-collapsible-trigger');
+    expect(count()).toBe('0/2');
+    expect(progress()?.parentElement?.querySelectorAll('button')).toHaveLength(1);
     expect(progress()?.getAttribute('aria-label')).toBe(
-      '展开计划步骤，已完成 0/1，进行中 · 核对内容',
+      '展开计划步骤：原计划，已完成 0/2，进行中 · 核对内容',
     );
-    await act(async () => title?.click());
-    expect(locations).toBe(1);
     expect(progress()?.getAttribute('aria-expanded')).toBe('false');
-    await act(async () => progress()?.click());
-    expect(locations).toBe(1);
-    expect(list()?.querySelector('li')?.dataset.status).toBe('running');
+    await act(async () =>
+      progress()?.querySelector<HTMLElement>('[data-slot="trace-title"]')?.click(),
+    );
+    expect(progress()?.getAttribute('aria-expanded')).toBe('true');
+    expect(firstStep()?.dataset.planStepStatus).toBe('running');
+    expect(firstStep()?.getAttribute('data-slot')).toBe('trace-line');
+    expect(firstStep()?.dataset.status).toBe('running');
+    for (const [status, label] of [
+      ['running', '进行中'],
+      ['pending', '待开始'],
+    ]) {
+      const step = list()?.querySelector(`[data-plan-step-status="${status}"]`);
+      const icon = step?.querySelector('[data-slot="trace-icon"]');
+      expect(icon?.getAttribute('title')).toBe(label);
+      expect(icon?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+      expect(step?.querySelector('.sr-only')?.textContent).toBe(label);
+      expect(step?.querySelector('[data-slot="trace-description"]')).toBeNull();
+    }
 
     await render({ connected: false });
-    expect(progress()?.textContent).toContain('状态待核实');
-    expect(list()?.querySelector('li')?.dataset.status).toBe('running');
+    expect(detail()).toContain('状态待核实');
+    expect(firstStep()?.dataset.planStepStatus).toBe('running');
+    expect(firstStep()?.dataset.status).toBeUndefined();
     await render({ revision: 'late', historyEpoch: 1 });
-    expect(progress()?.textContent).toContain('状态待核实');
+    expect(detail()).toContain('状态待核实');
     const late = live;
     await render({ sessionId: 'another' });
     await act(async () => late?.());
@@ -169,26 +190,40 @@ test('plan progress retains verified steps during interruption and retires after
     await act(async () => live?.());
     if (!list()) await act(async () => progress()?.click());
     await render({ ended: true, terminalStore: 'another-store', visible: false });
-    expect(historyReads).toBe(1);
-    expect(progress()?.textContent).toContain('进行中');
-    expect(progress()?.textContent).not.toContain('本轮异常结束');
+    expect(historyReads).toBe(0);
+    expect(detail()).toContain('进行中');
     await render({ ended: true, visible: false });
-    expect(progress()?.textContent).toContain('本轮异常结束 · 步骤待核实');
-    expect(list()?.querySelector('li')?.dataset.status).toBe('running');
-    expect(document.querySelector('.native-plan-history')).toBeNull();
+    expect(detail()).toContain('本轮异常结束 · 步骤待核实');
+    expect(firstStep()?.dataset.planStepStatus).toBe('running');
+    expect(firstStep()?.querySelector('[data-slot="trace-description"]')?.textContent).toBe(
+      '待核实',
+    );
+    expect(historyReads).toBe(1);
     await act(async () => progress()?.click());
-    expect(progress()?.textContent).toContain('本轮异常结束 · 步骤待核实');
+    expect(detail()).toContain('本轮异常结束 · 步骤待核实');
     await act(async () => progress()?.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 550)));
     expect(historyReads).toBe(2);
     await act(async () => historical?.());
-    expect(progress()?.textContent).toContain('本轮异常结束');
-    expect(progress()?.textContent).not.toContain('步骤待核实');
-    expect(list()?.querySelector('li')?.dataset.status).toBe('failed');
-    expect(document.querySelector('.native-plan-history')?.textContent).toContain('查看执行步骤');
-    await act(async () => document.querySelector<HTMLButtonElement>('button:last-child')?.click());
-    expect(progress()).toBeNull();
-    expect(document.querySelector('.native-plan-history')).not.toBeNull();
+    expect(detail()).toContain('本轮异常结束');
+    expect(detail()).not.toContain('步骤待核实');
+    expect(firstStep()?.dataset.planStepStatus).toBe('failed');
+    expect(
+      Array.from(
+        list()?.querySelectorAll('[data-slot="trace-title"]') ?? [],
+        (item) => item.textContent,
+      ),
+    ).toEqual(['核对内容', '检查回执']);
+    const completed = list()?.querySelector('[data-plan-step-status="completed"]');
+    expect(completed?.firstElementChild?.getAttribute('data-slot')).toBe('trace-icon');
+    expect(completed?.querySelector('.sr-only')?.textContent).toBe('已完成');
+    expect(document.querySelector('.native-plan-history')).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>('#summary-toggle')?.click());
+    expect(progress()?.getAttribute('aria-expanded')).toBe('false');
+    expect(detail()).toContain('本轮异常结束');
+    await render({ ended: true, terminalStatus: 'completed' });
+    expect(progress()?.closest('section')?.querySelector('h3')?.textContent).toBe('计划');
+    expect(count()).toBe('1/2 已完成');
   } finally {
     await act(async () => root.unmount());
     restore();

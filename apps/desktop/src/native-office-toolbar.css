@@ -16,6 +16,10 @@
   flex: 1;
   min-height: 0;
 }
+.native-plan-read-document {
+  overflow: auto;
+  padding: 8px 16px;
+}
 .native-file-preview-iframe {
   position: absolute;
   inset: 0;

@@ -85,22 +85,37 @@ test('Native plan answer IPC accepts explicit business decisions and rejects per
   }
 });
 
-test('a saved current plan answer remains byte-exact and can only query its original Command', async () => {
+test.each([
+  { decision: 'approve', cancelled: false, sessionId: 's', exit: true },
+  { decision: 'approve', cancelled: true, sessionId: 's', exit: false },
+  { decision: 'deny', cancelled: false, sessionId: 's', exit: false },
+  { decision: 'revise', cancelled: false, sessionId: 's', exit: false },
+  { decision: 'approve', cancelled: false, sessionId: 'child', exit: false },
+] as const)('only a saved uncancelled root approval queues a mode exit: %o', async ({
+  decision,
+  cancelled,
+  sessionId,
+  exit,
+}) => {
   const f = fixture();
-  const interaction = { ...card, kind: 'plan_review' as const };
+  const interaction = {
+    ...card,
+    sessionId,
+    kind: 'plan_review' as const,
+    definitionId: 'planning.review',
+  };
   const request = {
     expectedStoreId: 'store',
     commandId: 'old-plan-answer',
     expectedRevision: card.revision,
     answer: {
       kind: 'plan_review' as const,
-      decision: 'approve' as const,
+      decision,
       feedback: 'original',
     },
   };
   const {
     id,
-    sessionId,
     executionId,
     runId,
     revision,
@@ -141,13 +156,27 @@ test('a saved current plan answer remains byte-exact and can only query its orig
     phase: 'submitting',
   });
   f.data.finishAnswer(request.commandId, 'unknown');
+  expect(f.journal.getPlanModeExit(executionId)).toBeUndefined();
   const original = JSON.stringify(f.data.answers()[0]!.intent);
-  f.respond(f.correct());
+  const command = f.correct();
+  f.respond({ ...command, receipt: { ...(command.receipt as object), cancelled } });
   await f.journal.lookup(request.commandId);
   expect(f.gets()).toBe(1);
   expect(f.posts()).toBe(0);
   expect(f.data.answers()[0]!.phase).toBe('accepted');
   expect(JSON.stringify(f.data.answers()[0]!.intent)).toBe(original);
+  const cold = new NativeAnswerJournal(f.client, f.data);
+  const pending = cold.getPlanModeExit(executionId);
+  if (!exit) {
+    expect(pending).toBeUndefined();
+    return;
+  }
+  expect(pending).toBeDefined();
+  expect(pending!.planModeExit).toBe('pending');
+  cold.resolvePlanModeExit(pending!);
+  await cold.lookup(request.commandId);
+  expect(cold.getPlanModeExit(executionId)).toBeUndefined();
+  expect(f.data.answers()[0]!.planModeExit).toBe('resolved');
 });
 
 test('a new journal submission cannot save or strip an old plan permission mode', async () => {

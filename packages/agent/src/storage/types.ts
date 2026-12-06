@@ -195,6 +195,8 @@ export interface RunExecutionSafety {
   runId: string;
   revision: string;
   unconfirmed: boolean;
+  /** A Plan write/review/progress operation or a failed Tool/Job admission. */
+  planningAttempted?: boolean;
   /** Fixed by the host's actual Tool boundary, never selected by an extension argument. */
   excludedExecutionId: string | null;
   /** Exact bounded original closure; IDs confer no cancellation or recovery authority. */

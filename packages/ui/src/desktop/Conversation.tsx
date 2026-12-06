@@ -37,6 +37,7 @@ import {
   ConversationTrace,
   isConversationTraceStep,
   isImageViewTool,
+  isPlanReviewDocument,
   isStandaloneTraceTool,
   latestRunningTraceTool,
   traceInteractionTitle,
@@ -1545,7 +1546,7 @@ export function Conversation({
     const terminalByTurn = new Map(
       messages
         .filter((message) => message.systemKind === 'turn_terminal' && message.turnId)
-        .map((message) => [message.turnId!, message.turnTerminalStatus]),
+        .map((message) => [message.turnId!, message]),
     );
     for (const message of shown) {
       if (
@@ -1619,7 +1620,7 @@ export function Conversation({
             message.turnId &&
             (message.turnContinuationOf || message.agentResultOpening)
           )) ||
-        (traceTurns && message.toolName === 'planning.review')
+        (traceTurns && isPlanReviewDocument(message))
       ) {
         flushUnscoped();
         entries.push({ key: message.presentationKey ?? message.id, groups: [group] });
@@ -1753,7 +1754,7 @@ export function Conversation({
       }
     } else for (const entry of entries) visibleEntries.push([entry]);
     const summaryReplacesReply = (runId: string) => {
-      const terminal = terminalByTurn.get(runId);
+      const terminal = terminalByTurn.get(runId)?.turnTerminalStatus;
       return terminal === undefined || terminal === 'completed';
     };
     const lastFinalEntryByConversationTurn = new Map<string, (typeof entries)[number]>();
@@ -1797,7 +1798,7 @@ export function Conversation({
           ? turnActivity
           : undefined;
       const timing = timingByTurn.get(runId);
-      const terminal = terminalByTurn.get(runId);
+      const terminal = terminalByTurn.get(runId)?.turnTerminalStatus;
       let summary: SharedTurnSummary | undefined;
       if (!terminal && current && !current.executionUnconfirmed) {
         if (
@@ -2032,7 +2033,8 @@ export function Conversation({
       );
       const activity = turnActivity?.turnId === entry.turnId ? turnActivity : undefined;
       const timing = timingByTurn.get(entry.turnId);
-      const terminalStatus = terminalByTurn.get(entry.turnId);
+      const terminal = terminalByTurn.get(entry.turnId);
+      const terminalStatus = terminal?.turnTerminalStatus;
       const active =
         !terminalStatus &&
         (activity && !activity.unavailable
@@ -2171,7 +2173,9 @@ export function Conversation({
             : aborted && !failureGroups.length
               ? '本轮执行已中断'
               : cancelled
-                ? '你已停止'
+                ? terminal?.suppressStopNotice
+                  ? undefined
+                  : '你已停止'
                 : activity?.status === 'recovery_required'
                   ? '需要恢复'
                   : activity?.status === 'cancelling'
@@ -2286,6 +2290,9 @@ export function Conversation({
                 )
               : undefined;
           const latestTool = currentTrace ? tools.at(-1) : undefined;
+          // A settled plan result belongs in the ordered steps, not in the heading above them.
+          const repeatPlanTool =
+            steps.length > 1 && latestTool?.settled && latestTool.toolName?.startsWith('planning.');
           const completedSummary =
             !interaction && !runningTool && !activeReasoning && !currentTrace;
           const summary =
@@ -2294,7 +2301,7 @@ export function Conversation({
               ? toolTraceTitle(runningTool)
               : activeReasoning
                 ? '思考中'
-                : latestTool
+                : latestTool && !repeatPlanTool
                   ? toolTraceTitle(latestTool)
                   : tools.length
                     ? completedToolActions(tools) || '工具执行'
@@ -2596,7 +2603,7 @@ export function Conversation({
           !message.executionUnconfirmed &&
           !(message.turnId === turnActivity?.turnId && turnActivity?.executionUnconfirmed) &&
           message.systemKind !== 'turn_timing' &&
-          (!message.turnId || !terminalByTurn.get(message.turnId)) &&
+          (!message.turnId || !terminalByTurn.get(message.turnId)?.turnTerminalStatus) &&
           (message.delivery === 'sending' ||
             ((message.role === 'assistant' ||
               message.role === 'tool' ||
@@ -2610,7 +2617,7 @@ export function Conversation({
       const { turnId } = entry;
       if (turnId && turnId === turnActivity?.turnId) return;
       const rows = entry.groups.flat();
-      const terminal = turnId ? terminalByTurn.get(turnId) : undefined;
+      const terminal = turnId ? terminalByTurn.get(turnId)?.turnTerminalStatus : undefined;
       const final = turnId ? finalReplyByTurn.get(turnId) : undefined;
       if (turnId && !terminal && !final) return;
       if (
@@ -2807,7 +2814,7 @@ export function Conversation({
         }
         return projection.renderEntry(entry, openTurns, traceProcesses);
       };
-      const entryContent = projection.visibleEntries.map((visibleEntry) => {
+      const entryContent = projection.visibleEntries.map((visibleEntry, index) => {
         const entry = visibleEntry[0]!;
         const message = entry.groups[0]?.[0];
         const isMarker = messageNavigation && !loading && message && isNavigationMessage(message);
@@ -2823,6 +2830,12 @@ export function Conversation({
           traceTurns &&
           ((!!entry.turnId && entry.continuation?.kind !== 'agent_summary') ||
             (visibleEntry.length > 1 && !!message && isNavigationMessage(message)));
+        const nextMessage = projection.visibleEntries[index + 1]?.[0]?.groups[0]?.[0];
+        const beforePlanReview =
+          traceTurn &&
+          !!nextMessage?.turnId &&
+          nextMessage.turnId === visibleEntry.at(-1)?.turnId &&
+          isPlanReviewDocument(nextMessage);
         if (!traceTurn && !preserveReadingAnchor && !isMarker && segments.length === 1)
           return segments[0]!.content;
         const Entry = entry.turnId && !traceTurn ? ConversationTurnEntry : 'div';
@@ -2848,6 +2861,7 @@ export function Conversation({
             data-conversation-turn-chain={traceTurn ? (entry.chainId ?? entry.turnId) : undefined}
             data-conversation-turn-id={entry.conversationTurnId}
             data-turn-status={traceTurn ? segments.at(-1)?.turnStatus : undefined}
+            data-before-plan-review={beforePlanReview || undefined}
             data-conversation-message-marker={isMarker ? entry.key : undefined}
           >
             {segments.map(({ content }) => content)}

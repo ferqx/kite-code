@@ -1441,6 +1441,8 @@ Chrome生产组件／编译CSS在浅1280／深780px核工具聚合200px、viewpo
 
 Native 主会话由 [desktopTranscript](src/native-transcript.ts)投影准确 Run、Model 和工具 Execution。当前 Model 的公开思考阶段供活动标题和原思考行使用。问答和审批等待与同一 Store／会话／Run／工具的原 Interaction 绑定，提交期沿原答案回执，未核实执行时停止活动提示。原 [ConversationTrace](../../packages/ui/src/desktop/ConversationTrace.tsx)保留各段及步骤的展示身份，并行工具取实际观察到的启动顺序。创建子 Agent 与计划审阅是独立行，等待、发送和其他子 Agent 工具归入链内。计划正文及已接收的决定在原会话计划卡内呈现，待审操作在会话底部。已保存审阅复用[交互历史读取](src/native-interaction-history.tsx)与附件核验。原执行接收同一修订的答复后，历史审阅才显示决定。多个已展开的审阅行使用各自的[只读句柄](electron/interaction-history-reads.ts)，切换会话后统一撤销原选中的读取与附件准入。轮次计时继续使用原 Run 的开始时间，正文、思考与回执各按原来源接管。相关取舍见[思维链呈现 Note](../../.agents/notes/implemented/feature/2026-11-21-native-conversation-trace.md)。
 
+[Native 投影](src/native-transcript.ts)按同一 Store、会话、Run 和原模型执行顺序定位自动重新送审。切换会话撤回旧的行内审阅读取，待当前视图恢复可读后继续核对。真实读取失败仍保留重试入口。 [原位置回归](test/isolated/native-transcript-dom.test.tsx)
+
 2026-11-21，Windows x64／Bun 1.4.4／Electron 44.3.0，`c7c9c4b2d` 加初版实现。隔离的普通源码构建连接真实 paired Service／SQLite 和可控本地模型。窗口暖流程观察了 96 个状态变化，包含初次与工具后的思考、问答提交、人工批准和拒绝、单条编辑等待审批、创建子 Agent 与计划审阅独立呈现，以及发送与等待子 Agent 在链内阅读。断开实际事件流后撤下「思考中」，重连新流后在原标题和思考正文恢复，原选区、输入焦点与草稿保留。结束摘要为「读取了文件查看了图片询问了用户运行了命令」。单条编写计划段结束后从「工具执行」进入，计划审阅在独立行保留计划和批准决定。
 
 第一次暖流程断流时遇到草稿待确认，原草稿保护弹窗取消了退出，补验在断流前读取了已保存草稿，95 个暖窗口状态变化未再出现草稿保存错误提示。第三个会话完成后的直接退出仍超时。关闭该隔离进程后，用同一构建和 Store 冷重开，核对了原草稿、摘要、审阅正文、版本及决定。冷窗口 10 个状态变化中，工具事实核实前暂缓该轮展开，未再出现「处理过程」到正式摘要的闪现。冷启动实例正常退出后再次重开，原草稿和历史均读回。两次冷启动模型请求与 renderer 错误均为零，退出码均为 0。
@@ -2480,25 +2482,39 @@ renderer 的页面 Map 分别保存步骤与 JSON fallback 草稿，身份固定
 
 2026-11-07，macOS arm64／Bun1.4.4，最终源码3402文件／`2273a30b…a9ed` 的普通 `testDiagnostics:false` 制品，用现有本机登录的 `gpt-6-luna/medium` 实际完成三模式计划人答。原 Full 计划在待答时经普通权限控件切 Manual 再确认 Full，同卡／request／revision 保持，空 Enter 零回答、批准前零效果；批准后 Full 零权限卡，Auto 一次独立 low reviewer，Manual 原 Tool/Job 各一次。Auto 丢原202时实际显示 unknown、禁重复提交，随后准确原 Command GET 200恢复，原 POST 仍一次；5个原 journal 均 accepted。冷重开逐模式观察历史，43个 Execution／3 Run／5 Interaction／25 Command 全行摘要及3个唯一效果完全相同，冷 POST 为零。原生全树停止、注册移除及 broker 回收证明完整，Main60766正常 exit0，所属 Profile/制品进程无残留。55个原 PNG/DOM/SQL阶段与 `actual-report.json` 在本机 `/private/tmp/kite-luna-plan-business-observe-983cd353-21f4-4d3a-ad4a-87199f0264d3/evidence/native/`。Auto 一次错误计划 ID 被拒后模型读取原计划更正，原失败保留，不称所有模型参数均正确；这不提升其他平台或安装发行资格。
 
-显式自动测试模式的主输入以“先审核计划”明确选择本次任务，选择本身零业务 POST；普通启动及 `desktop:dev` 不提供此辅助选择。idle 保存原 `run.start`，活动任务保存准确 `afterRunId/contextSelectionId` 的 `input.follow_up`；两者只带闭合 `builtin.planning@1 {mode:'plan'}`，不改变当前原 Run。选择按原 Store/Workspace/Session 隔离，已知正回执后复位，失败或未知保留。默认 Service 负责装配原 Run 计划义务与必要条件，调用者不自报只读定义或批准权。
+普通 Native 与 `desktop:dev` 共用 [Composer](../../packages/ui/src/desktop/Composer.tsx) 的 `/plan` 命令与「计划」项。独立命令只切换当前设置，带正文的命令沿原发送检查。新对话按 Store 和工作区暂存，创建后以 Store 和 Session 保存客户端显示偏好。切换会话或重开时恢复原设置。默认 Planning 的主会话审核正式批准后，Main 用原答复 receipt 和对应 `planning.review` 成功结果关闭该会话的偏好。跳过、修订、取消和未核实结果保留设置，原答复 journal 防止重开后重复关闭。正在实施的原 Run、已经排队的内容和所选权限模式仍按各自原有作用域处理。命令结果未知时继续查询原申请。空闲时提交 `run.start`，活动任务中提交准确 `afterRunId/contextSelectionId` 的 `input.follow_up`，两者沿用 `builtin.planning@1 {mode:'plan'}`。默认 Service 负责装配计划义务与必要条件。 [普通输入框交互回归](test/isolated/conversation-interactions-browser.test.ts) [计划审核回归](test/isolated/native-plan-review-bundle.test.ts)
 
-共享 Plan 面板显示准确当前版本的完整正文、步骤和原材料。三种权限模式均等待用户明确业务答复；批准保留当前权限模式，不授权后续其他 Tools。普通客户端可显示工具主动请求的计划确认，不增加文字 slash 解析或普通“先审核计划”开关。修改要求作为原反馈由真实 `planning.review` ToolResult 交给下一 Model，新版继续独立审核。拒绝时，默认 Planning 工具返回简短用户拒绝说明并直接结束当前轮次，不再请求模型续答或重复批准；原 Tool 和回答记录保留，新消息仍可继续。“停止任务”固定当前已核实活动 Run 的原 Command，复用主输入停止的权限、历史与 caller 校准门禁；取消中和结果未知时不能换新命令补发。普通工具审批和补充问题保留主输入、权限选择和 Full 确认。计划审阅和特殊来源授权各用自己的回答区。权限切换不回答或替换业务卡；未知权限提交、读取失效与会话切换仍受原门禁和 Full 确认作用域约束。取消原 Run 不撤销已有事实，已派发 review 的未知结果及退出提示继续保留。
+共享 Plan 面板显示准确当前版本的完整正文、步骤和原材料。三种权限模式均等待用户明确业务答复；批准保留当前权限模式，不授权后续其他 Tools。普通客户端可以在 `/plan` 任务中审核计划，也会显示工具主动请求的计划确认。修改要求作为原反馈由真实 `planning.review` ToolResult 交给下一 Model，新版继续独立审核。拒绝时，默认 Planning 工具返回简短用户拒绝说明并直接结束当前轮次，不再请求模型续答或重复批准；原 Tool 和回答记录保留，新消息仍可继续。“停止任务”固定当前已核实活动 Run 的原 Command，复用主输入停止的权限、历史与 caller 校准门禁；取消中和结果未知时不能换新命令补发。普通工具审批和补充问题保留主输入、权限选择和 Full 确认。计划审阅和特殊来源授权各用自己的回答区。权限切换不回答或替换业务卡；未知权限提交、读取失效与会话切换仍受原门禁和 Full 确认作用域约束。取消原 Run 不撤销已有事实，已派发 review 的未知结果及退出提示继续保留。
 
 待审计划和[原审阅历史](src/native-interaction-history.tsx)复用[共享计划卡](../../packages/ui/src/plan-review.tsx)。[Native](src/native.tsx)按原交互身份在会话底部挂载待审组件，正文通过同一组件呈现在对应会话消息里。实施、跳过和专用回复留在原输入框位置，三种操作共用提交锁和附件读取证明。未核实完整附件时，底部提供定位原消息的入口。已保存答复留在原计划消息，历史同时读取原用户消息。
 
+计划卡按准确执行身份附在原工具位置。待答记录先抵达时，底部可直接审阅，原执行行进入消息流后在原位置显示正文。修订后由运行时接续送审的版本没有 Model 工具消息。冷读时，桌面通过同原轮成功审阅 Execution 在对应处理过程投影卡片，正文和答复仍从原交互历史核实。未成功形成审阅卡的调用沿普通工具结果显示。 [会话投影回归](test/isolated/native-transcript-dom.test.tsx)
+
+含计划审阅的冷历史先核对工具位置。已经挂载的[原审阅历史](src/native-interaction-history.tsx)将本次读取加入 `SessionPage` 的首次显示，读取结果一并接入首屏。实时审阅切到原回执时在同一消息位置按已观察的审阅身份暂留只读正文和展开状态。暂留预览使用与实时和历史方案相同的卡片尺寸。[首次显示回归](../../packages/ui/test/isolated/desktop-session-page-render.test.tsx)核对多个读取、已显示会话和切换代次。
+
 [待审判定](src/native-input.ts)在根会话有待审计划时隐藏主输入、队列及权限控件，原执行仍在等待时可跨越待审列表的暂时缺页。审阅期间暂停客户端的队列观察与操作，结束后重新读取原队列，恢复开合状态、主草稿及权限控件。实施使用 `approve` 和原文「开始实施此计划」，跳过使用 `deny`，专用回复使用 `revise` 和所输入的原文。带 `asUserMessage` 的答复和用户消息在[同一存储事务](../../packages/agent/src/storage/sqlite/interactions/README.md)落地。计划回复使用原 Interaction 身份保存的页面草稿。
 
-[计划进度读取](src/native-plan-progress.tsx)由 [Main](electron/native-caller.ts) 在当前根会话作用域调用 Planning 的只读查询，传给 renderer 的投影只有准确 Run、批准版本、原审阅 Execution 及步骤标题和状态。查询响应前后复核 Store、主体与会话阅读代次，renderer 淘汰旧视图中的迟到结果。同一会话临时断线保留已核对的步骤。原计划定位沿会话阅读视口展开准确工具消息，窄窗环境浮层随定位收起。
+[会话输入](src/native-input.ts)为普通消息声明可修订计划的能力。服务端只在会话已有计划时提供该能力。明确的修订仍从原标准输入发送，审阅沿原版卡片和会话底部面板，计划标签由会话的模式选择控制。
+
+2026-12-06，Windows 源码桌面窗使用 Codex `gpt-6-luna`／`medium`，首版获批后关闭「计划」。从普通输入要求更换标记，UI 显示 `plan-v2.md` 和新的实施审阅。确认前文件哈希保持首版，确认后登记步骤、更新并读回新内容。两个方案文件和各自的批准均已核验。实窗记录保存在 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796567704321/`。
+
+[计划进度读取](src/native-plan-progress.tsx)由 [Main](electron/native-caller.ts) 在当前根会话作用域调用 Planning 的只读查询，投影准确 Run、批准版本、原审阅 Execution 及步骤标题和状态。会话运行中以 Planning 工具的执行修订重新读取，实施完成前即可展示已保存的步骤。读取响应前后复核 Store、主体与会话代次。会话临时断线时保留已核对的步骤。轮次结束时，仍登记为进行中的步骤显示「待核实」，原记录及已保存的工具结果供核对。摘要中的方案行只承担步骤展开与收起。
 
 [实时工具投影](src/native-tool-messages.tsx)和[历史会话投影](src/native-transcript.ts)按原工具定义隐藏 `planning.update` 的过程行。原执行与进度回执继续供计划进度查询和轮次回看使用。
 
-「读取计划」的工具行使用[原回执投影](electron/tool-message-fact.ts)的文档路径或「暂无计划」状态。[工具渲染](src/native-tool-renderer.tsx)只呈现该行的摘要，计划正文在原审阅卡阅读。文档路径属于原读取回执，可以回看当时读取的文件位置。长路径只收缩目录部分，文件名和悬停可查的全路径保留。
+成功保存方案使用[原回执投影](electron/tool-message-fact.ts)显示「已保存方案」和准确的版本文件名，例如 `plan-v2.md`。方案行沿原工具身份使用审阅卡的文档图标。右侧预览从已观察的准确执行版本读取原保存正文，早期的 `plan.md` 回执仍沿原入口预览。历史「读取计划」显示文件名或「暂无计划」，预览长正文沿原消息的分块读取和校验。成功的跳过回执由[历史会话投影](src/native-transcript.ts)关联到原轮，原卡片显示「已跳过」，手动停止继续使用原轮提示。
 
-Windows 桌面的整合构建使用 OpenAI `gpt-6-luna`／`medium` 完成一次新的计划读取，共两次真实模型执行。在原会话历史、实时结果、820px 窄窗与冷重开中核对原文档位置和可见文件名。方案文件摘要保持一致，冷重开只读历史。
+2026-12-06，Windows 源码桌面窗口用本机 Codex `gpt-6-luna`／`medium` 实测创建 `plan-v1.md`，通过普通文件编辑保存 `plan-v2.md`，保留 v1 文件原字节。两版审阅卡分别展示原正文和修订正文。原执行记录含两次正式方案审阅及零工具审批。界面和 SQLite 核对证据位于本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796548088497/`。
+
+[文件预览和跳过提示的回归](test/isolated/native-history-presentation-dom.test.tsx)通过原回执核对工具行、右侧标签和终态显示。
+
+文件名预览交互调整前，Windows 桌面整合构建曾使用 OpenAI `gpt-6-luna`／`medium` 完成一次新的计划读取，共两次真实模型执行。原会话历史、实时结果、820px 窄窗与冷重开均能恢复原读取回执。方案文件摘要保持一致，冷重开只读历史。
 
 计划原文的历史读取在重连后等待当前会话重新取得读取资格。同一阅读选择暂存已结算的原交互，历史读柄仍按新的观察代次重建；点击计划标题时，尚未读取的长正文沿原计划附件入口核验，核验后展开原文。
 
-「会话摘要」在原计划获批后显示进度。已展开阅读的步骤随历史接管更新到终态，待收起步骤或环境卡再撤下。其他情况在原轮结果展示且历史查询成功后撤下。「查看执行步骤」跟随该轮摘要，冷打开仍从持久批准与进度读取。同一轮的多个已获批版本各自显示，计划正文仍从原审阅读取。产品规则见[桌面手册](../../docs/handbook/clients/desktop/README.md#会话与操作)，业务事实见[Planning owner](../../packages/agent/src/business/planning/README.md)。
+「会话摘要」在原计划获批后显示进度。结束后展开同一处计划步骤即可读取最近一次获批版本的持久进度，已展开的步骤随读数就地更新。计划正文可在会话内的原审阅卡查看。产品规则见[桌面手册](../../docs/handbook/clients/desktop/README.md#会话与操作)，业务事实见[Planning owner](../../packages/agent/src/business/planning/README.md)。
+
+2026-12-06，Windows 源码桌面窗口连接本机 paired Service 和真实 Codex `gpt-6-luna`／`medium`，在同一会话先后创建并批准两份独立计划。两个版本均先在摘要出现「进行中」，再写入并读取各自的文件。最终回复到达时，展开的项目继续显示并更新为 `1/1 已完成`。计划版本分别为 1、2，两个批准后输入区均关闭计划模式。界面取样和执行顺序保存在本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796545622443/`。
 
 2026-11-21，Windows x64 普通源码窗口使用 paired Service、SQLite 和本机受控模型验证了两项实际文件步骤。10 张截图和 22 次界面状态变化验证批准前隐藏进度、获批后定位原方案、断开并重建真实事件流、800px 级浅色窄窗、切换会话和原轮已完成两步但仍在收尾的阶段。进度列表在重连过程中连续保留，原计划重读成功。最终回复和历史入口接管后，打开的进度保留至收起。冷打开从历史入口核验并展开原长计划。两次窗口均退出 0，renderer 错误为零。实际步骤与回执见同目录的 `lifecycle-proof.json`。同版后继 Run 和迟到读数由 [Planning 回归](../../packages/agent/test/isolated/business/planning-progress-view.test.ts)及[计划进度 DOM 回归](test/isolated/native-plan-progress-dom.test.tsx)核对。
 

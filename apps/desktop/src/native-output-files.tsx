@@ -517,7 +517,7 @@ export function useNativeOutputFiles(input: {
           .catch(() => {});
       }
     },
-    openLocal: (file: Extract<SessionFileTarget, { kind: 'local-preview' }>) => {
+    openPreview: (file: Exclude<SessionFileTarget, OutputFileTarget>) => {
       if (file.storeId !== input.storeId || file.sessionId !== input.sessionId) return;
       setRequest({
         scope: key,
@@ -622,7 +622,11 @@ export function useNativeOutputFiles(input: {
         </TurnOutputSlot>
       );
     },
-    renderFile: ({ target: source }: { target: SessionFileTarget }) =>
+    renderFile: ({
+      target: source,
+    }: {
+      target: Exclude<SessionFileTarget, { kind: 'plan-file-preview' }>;
+    }) =>
       'handleId' in source ? (
         <NativeLocalFilePreview
           key={source.handleId}

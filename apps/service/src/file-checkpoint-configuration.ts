@@ -35,6 +35,7 @@ import {
   withSessionOutputHistory,
 } from '@kite-ai/agent/files';
 import type { PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
+import { currentPlanReference } from '@kite-ai/agent/planning';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
 import type {
@@ -916,10 +917,34 @@ export function createDefaultFileCheckpointConfiguration(options: {
         digest(completed.input) !== digest(input)
       )
         throw uncertain();
-      if (completed.status === 'succeeded') return;
       const result = object(completed.result);
       const content = typeof result?.content === 'string' ? result.content : undefined;
       const details = result && object(result.details ?? null);
+      if (completed.status === 'succeeded') {
+        const requested = object(input);
+        const expected = requested?.expectedVersion;
+        if (
+          typeof details?.filePath !== 'string' ||
+          typeof details.planId !== 'string' ||
+          typeof details.version !== 'number' ||
+          typeof details.digest !== 'string' ||
+          details.planId !== requested?.planId ||
+          typeof expected !== 'number' ||
+          details.version !== expected + 1
+        )
+          throw uncertain();
+        const planRef = actual.runId
+          ? await currentPlanReference({
+              runId: actual.runId,
+              sessionId: actual.sessionId,
+              originStoreId: metadata.storeId,
+              planId: details.planId,
+              version: details.version,
+              digest: details.digest,
+            })
+          : undefined;
+        return { path: details.filePath, planRef };
+      }
       if (completed.status === 'failed') {
         const code =
           [

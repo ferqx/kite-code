@@ -57,6 +57,8 @@ type Options = {
   ) => ReactNode;
   openFileForTarget?: (entry: NativeFileChange) => ((path: string) => void) | undefined;
   fileOpenBlockedForTarget?: (entry: NativeFileChange) => boolean;
+  openPlanFile?: (fact: NativeToolMessageFact) => void;
+  planFileBlocked?: boolean;
 };
 
 const unknownAgentDispatch = '系统暂时无法确认这次请求是否已受理。';
@@ -183,7 +185,9 @@ export function renderNativeToolGroup(
   };
   const keyOf = (model: DesktopMessage) => model.presentationKey ?? model.id;
   const renderOriginal = (model: DesktopMessage, open: boolean) =>
-    model.toolName === 'planning.read' ? null : options.renderOriginal(model, open);
+    model.toolName === 'planning.read' || (model.toolName === 'planning.write' && !factFor(model))
+      ? null
+      : options.renderOriginal(model, open);
   const renderDeferredOriginal = (model: DesktopMessage, open: boolean) => {
     const fact = factFor(model);
     return options.hasDeferredText?.(model) &&
@@ -601,6 +605,7 @@ export function renderNativeToolGroup(
         }
         renderChildren={(_id, open, messageId) => {
           const model = group.find((entry) => entry.id === messageId);
+          if (model && factFor(model)?.planWriteFile) return null;
           if (model && factFor(model)?.shellOutputError)
             return (
               <p key={messageId} role="status">
@@ -619,20 +624,19 @@ export function renderNativeToolGroup(
             return target && options.renderFileChange?.(target, open, openFile);
           })
         }
-        openFileForMessage={
-          options.openFileForTarget &&
-          ((model) => {
-            const target = displayTargets.find((entry) => entry.messageId === model.id);
-            return target && options.openFileForTarget?.(target);
-          })
-        }
-        fileOpenBlockedForMessage={
-          options.fileOpenBlockedForTarget &&
-          ((model) => {
-            const target = displayTargets.find((entry) => entry.messageId === model.id);
-            return !!target && !!options.fileOpenBlockedForTarget?.(target);
-          })
-        }
+        openFileForMessage={(model) => {
+          const fact = factFor(model);
+          if ((fact?.planReadFile || fact?.planWriteFile) && options.openPlanFile)
+            return () => options.openPlanFile?.(fact);
+          const target = displayTargets.find((entry) => entry.messageId === model.id);
+          return target && options.openFileForTarget?.(target);
+        }}
+        fileOpenBlockedForMessage={(model) => {
+          const fact = factFor(model);
+          if (fact?.planReadFile || fact?.planWriteFile) return !!options.planFileBlocked;
+          const target = displayTargets.find((entry) => entry.messageId === model.id);
+          return !!target && !!options.fileOpenBlockedForTarget?.(target);
+        }}
       />
       {group.map((model) => {
         const fact = factFor(model);

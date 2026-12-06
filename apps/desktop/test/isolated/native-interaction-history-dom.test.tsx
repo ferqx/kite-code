@@ -214,6 +214,58 @@ test('original readonly cards keep saved generic answers, cancellation and exact
     expect(calls.filter((method) => method === 'interactionHistory.close').length).toBeGreaterThan(
       0,
     );
+
+    const plan = { ...cards[2]!, definitionId: 'planning.review', definitionVersion: '1' };
+    let reads = 0;
+    const planBridge: NativeBridge = {
+      ...bridge,
+      request: async (input) => {
+        if (input.method === 'interactionHistory.close') return null;
+        if (input.method !== 'interactionHistory.open') throw Error('unexpected plan read');
+        if (++reads === 1)
+          throw Object.assign(Error('native_selection_changed'), {
+            code: 'native_selection_changed',
+          });
+        return {
+          kind: 'interactionHistory.page',
+          readId: input.readId,
+          scope: {
+            generation: 1,
+            viewSelection: 3,
+            historyEpoch: 1,
+            storeId: 'store',
+            sessionId: 'session',
+            workspaceId: 'w',
+          },
+          page: { interactions: [plan], nextAfterId: null, snapshotCursor: '12' },
+        };
+      },
+    };
+    const renderPlan = (loading = false) =>
+      root.render(
+        <NativeInteractionHistory
+          bridge={planBridge}
+          generation={1}
+          selection={{ ...selection('session', 3), viewLoading: loading }}
+          historyEpoch={1}
+          planReview={{
+            executionId: 'execution',
+            runId: 'run',
+            sessionId: 'session',
+            storeId: 'store',
+            settled: true,
+          }}
+        />,
+      );
+    await act(async () => renderPlan());
+    expect(reads).toBe(1);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => renderPlan(true));
+    expect(reads).toBe(1);
+    await act(async () => renderPlan());
+    expect(reads).toBe(2);
+    expect(container.querySelector('.plan-review-document-card')?.textContent).toContain('已批准');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     restore();

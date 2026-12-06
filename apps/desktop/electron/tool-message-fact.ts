@@ -27,6 +27,22 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+
+export function nativePlanWriteFile(execution: Execution) {
+  const receipt = object(execution.result);
+  const path = object(receipt?.details)?.filePath;
+  if (
+    execution.definitionId === 'planning.write' &&
+    execution.definitionVersion === '1' &&
+    execution.status === 'succeeded' &&
+    receipt?.outcome === 'succeeded' &&
+    typeof path === 'string' &&
+    path.length <= 4096 &&
+    !/\p{Cc}/u.test(path)
+  )
+    return path.split(/[\\/]/).at(-1)?.trim() || undefined;
+  return undefined;
+}
 const worktreeErrnos = new Set([
   'EACCES',
   'EPERM',
@@ -1361,9 +1377,19 @@ export function nativeToolMessageFact({
     execution.definitionId === 'planning.read' &&
     execution.definitionVersion === '1' &&
     execution.status === 'succeeded'
-      ? (planLocation ??
-        (details?.current === null && details.plan === null ? '暂无计划' : undefined))
+      ? planLocation?.split(/[\\/]/).at(-1) ||
+        (details?.current === null && details.plan === null ? '暂无计划' : undefined)
       : undefined;
+  const planReadFile =
+    planReadTarget && planLocation && typeof object(details?.plan)?.body === 'string';
+  const planWriteTarget = nativePlanWriteFile(execution);
+  const planReviewSkipped =
+    execution.definitionId === 'planning.review' &&
+    execution.definitionVersion === '1' &&
+    execution.status === 'succeeded' &&
+    details?.status === 'not_approved' &&
+    details.decision === 'deny' &&
+    object(result.control)?.kind === 'stop_work';
   const reinspection =
     execution.definitionId === 'files.reinspect_images' &&
     execution.definitionVersion === '1' &&
@@ -1377,6 +1403,9 @@ export function nativeToolMessageFact({
     definitionVersion: execution.definitionVersion,
     status: execution.status,
     resultRevision: execution.resultRevision,
+    ...(planReadFile ? { planReadFile: true } : {}),
+    ...(planWriteTarget ? { planWriteFile: true } : {}),
+    ...(planReviewSkipped ? { planReviewSkipped: true } : {}),
     ...(result.modelImages !== undefined ? { images: nativeToolImages(execution) } : {}),
     ...reinspection,
     ...(decisionRefresh ? { decisionRefresh } : {}),
@@ -1416,6 +1445,7 @@ export function nativeToolMessageFact({
     ...(mcpConnected ? { mcpConnection: mcpConnected } : {}),
     ...(mcpSearch ? { mcpSearch } : {}),
     target:
+      planWriteTarget ??
       planReadTarget ??
       nativeToolDisplayTarget(requestTarget, execution, run) ??
       (registeredAgentMessage ? expectedTarget : undefined),

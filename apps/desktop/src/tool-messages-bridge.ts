@@ -100,6 +100,9 @@ export type NativeToolMessageFact = Pick<
 > & {
   messageId: string;
   executionId: string;
+  planReadFile?: true;
+  planWriteFile?: true;
+  planReviewSkipped?: true;
   /** Host-confirmed terminal login outcome for the original remote Tool. */
   mcpLogin?: 'authenticated' | 'later' | 'denied' | 'failed' | 'cancelled' | 'unknown';
   mcpLoginFailure?: string;
@@ -318,6 +321,7 @@ export type NativeToolExecution = Pick<
 > & {
   target?: string;
   inputReady?: boolean;
+  planReviewSkipped?: boolean;
   modelRetry?: Execution['modelRetry'];
   result?: Execution['result'];
   shellExitCode?: number;

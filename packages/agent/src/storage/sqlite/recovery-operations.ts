@@ -188,7 +188,8 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
       else if (
         execution.kind === 'tool' &&
         execution.run_id !== null &&
-        JSON.parse(String(execution.decision_source_json)).kind === 'completion_decision'
+        JSON.parse(String(execution.decision_source_json)).kind === 'completion_decision' &&
+        JSON.parse(String(execution.decision_source_json)).review !== true
       )
         db.appendMessage(
           String(execution.session_id),

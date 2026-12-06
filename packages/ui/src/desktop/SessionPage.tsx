@@ -3,6 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { ComponentProps, CSSProperties, ReactElement, ReactNode, SyntheticEvent } from 'react';
 import {
   cloneElement,
+  createContext,
   Fragment,
   memo,
   useCallback,
@@ -80,6 +81,11 @@ const SESSION_SUMMARY_WIDTH = 320;
 // Leave the conversation column's usual horizontal padding and scrollbar room.
 const CONVERSATION_INLINE_RESERVE = 80;
 const MemoizedSidebar = memo(Sidebar);
+
+/** A mounted reader can join the first reveal without blocking the conversation tree from mounting. */
+export const InitialConversationPresentationContext = createContext<
+  (() => (() => void) | undefined) | undefined
+>(undefined);
 
 function resumeConversation(content: ReactElement, resumeVersion: number) {
   return cloneElement(content as ReactElement<ComponentProps<typeof Conversation>>, {
@@ -1544,6 +1550,8 @@ function SessionPageContent({
         (presentationIdentity !== undefined &&
           bypassedPresentation.current === presentationIdentity),
       holdExpired: false,
+      layoutPrepared: false,
+      readers: new Set<symbol>(),
     }),
     [presentationIdentity],
   );
@@ -1583,13 +1591,29 @@ function SessionPageContent({
   };
   const finishPresentation = useCallback((identity: string | undefined) => {
     const guard = presentationGuard.current;
-    if (guard.activation.identity !== identity || !guard.admitted || guard.ready) return;
+    if (guard.activation.identity !== identity) return;
+    guard.activation.layoutPrepared = true;
+    if (!guard.admitted || guard.ready || guard.activation.readers.size) return;
     setPresentation((previous) =>
       previous?.activation === guard.activation && previous.ready
         ? previous
         : { activation: guard.activation, ready: true, holdExpired: false },
     );
   }, []);
+  const holdInitialPresentation = useCallback(() => {
+    const guard = presentationGuard.current;
+    if (!activation.identity || guard.activation !== activation || guard.ready) return;
+    const reader = Symbol();
+    activation.readers.add(reader);
+    return () => {
+      if (!activation.readers.delete(reader) || activation.readers.size) return;
+      // A replacement reader may register during the same layout commit.
+      queueMicrotask(() => {
+        if (presentationGuard.current.activation === activation && activation.layoutPrepared)
+          finishPresentation(activation.identity);
+      });
+    };
+  }, [activation, finishPresentation]);
   const presentationPending = !!(
     props.synchronizePresentation &&
     historyVisible &&
@@ -2000,28 +2024,30 @@ function SessionPageContent({
                           id={props.historyPanel?.id}
                           aria-labelledby={props.historyPanel?.labelledBy}
                         >
-                          {historyVisible &&
-                            (welcoming ? (
-                              <NewConversationWelcome />
-                            ) : keepAlive ? null : (
+                          <InitialConversationPresentationContext value={holdInitialPresentation}>
+                            {historyVisible &&
+                              (welcoming ? (
+                                <NewConversationWelcome />
+                              ) : keepAlive ? null : (
+                                <WebLinkContext.Provider value={props.onOpenMessageLink}>
+                                  {conversation}
+                                </WebLinkContext.Provider>
+                              ))}
+                            {keepAlive && (
                               <WebLinkContext.Provider value={props.onOpenMessageLink}>
-                                {conversation}
+                                <ConversationCache
+                                  resumeContent={resumeConversation}
+                                  admission={cacheAdmission}
+                                  identity={props.readingKey}
+                                  loading={props.loading}
+                                  visible={historyVisible && !welcoming}
+                                  cache={props.conversationCache!}
+                                >
+                                  {conversation}
+                                </ConversationCache>
                               </WebLinkContext.Provider>
-                            ))}
-                          {keepAlive && (
-                            <WebLinkContext.Provider value={props.onOpenMessageLink}>
-                              <ConversationCache
-                                resumeContent={resumeConversation}
-                                admission={cacheAdmission}
-                                identity={props.readingKey}
-                                loading={props.loading}
-                                visible={historyVisible && !welcoming}
-                                cache={props.conversationCache!}
-                              >
-                                {conversation}
-                              </ConversationCache>
-                            </WebLinkContext.Provider>
-                          )}
+                            )}
+                          </InitialConversationPresentationContext>
                         </section>
                         {conversationPage && (
                           <footer

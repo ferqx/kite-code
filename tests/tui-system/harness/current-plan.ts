@@ -26,103 +26,102 @@ export function currentPlanWorkResponses(
     runId: string,
     planRef: string,
     progressRef: string | null = null;
-  const readId = `${reviewCallId}-current`;
-  return [
-    {
-      expectedRequest: {
-        toolResults: [{ toolCallId: reviewCallId, contentIncludes: ['"status":"approved"'] }],
-      },
-      message: { tool_calls: [{ id: readId, name: 'planning.read', args: {} }] },
-    },
-    ...steps.flatMap((stepId, index): MockResponse[] => {
-      const previousId = index === 0 ? readId : `${reviewCallId}-progress-${index - 1}`;
-      const writeId = `${reviewCallId}-work-${index}`,
-        updateId = `${reviewCallId}-progress-${index}`;
-      const path = work?.path ?? `plan-evidence-${stepId}.txt`;
-      return [
-        {
-          response(request) {
-            const value = toolResult(request, previousId);
-            if (index === 0) {
-              identity = parseDraftSavedPlan(JSON.stringify(value.current));
-              if (
-                typeof value.runId !== 'string' ||
-                value.progress !== null ||
-                value.progress_ref !== null
-              )
-                throw Error('current_plan_run_or_initial_progress_unavailable');
-              runId = value.runId;
-            } else {
-              if (
-                value.runId !== runId ||
-                typeof value.revision !== 'string' ||
-                value.planId !== identity.plan_id ||
-                value.version !== identity.version ||
-                value.digest !== identity.structural_digest ||
-                typeof value.progress_ref !== 'string' ||
-                !value.progress_ref.startsWith('progress.')
-              )
-                throw Error('current_plan_progress_receipt_unavailable');
-              progressRef = value.progress_ref;
-            }
-            if (typeof value.plan_ref !== 'string' || !value.plan_ref.startsWith('plan.'))
+  return steps.flatMap((stepId, index): MockResponse[] => {
+    const previousId = index === 0 ? reviewCallId : `${reviewCallId}-progress-${index - 1}`;
+    const writeId = `${reviewCallId}-work-${index}`,
+      updateId = `${reviewCallId}-progress-${index}`;
+    const path = work?.path ?? `plan-evidence-${stepId}.txt`;
+    return [
+      {
+        response(request) {
+          let value = toolResult(request, previousId);
+          if (index === 0) {
+            const references = request.messages.flatMap((message) => {
+              if (message.role !== 'user') return [];
+              try {
+                const candidate = JSON.parse(String(message.content));
+                return candidate?.kind === 'current_plan_reference' ? [candidate] : [];
+              } catch {
+                return [];
+              }
+            });
+            if (value.status !== 'approved' || references.length !== 1)
               throw Error('current_plan_reference_unavailable');
-            planRef = value.plan_ref;
-            return {
-              expectedRequest: {
-                toolResults: [
-                  {
-                    toolCallId: previousId,
-                    contentIncludes: index === 0 ? ['"runId"', '"current"'] : ['"revision"'],
-                  },
-                ],
-              },
-              message: {
-                tool_calls: [
-                  {
-                    id: writeId,
-                    name: work?.kind === 'read' ? 'read_file' : 'write_file',
-                    args:
-                      work?.kind === 'read'
-                        ? { path }
-                        : { path, content: `Completed ${stepId} in the approved plan.\n` },
-                  },
-                ],
-              },
-            };
-          },
+            value = references[0]!;
+            identity = parseDraftSavedPlan(JSON.stringify(value));
+            if (typeof value.runId !== 'string' || !value.runId)
+              throw Error('current_plan_run_unavailable');
+            runId = value.runId;
+          } else {
+            if (
+              value.runId !== runId ||
+              typeof value.revision !== 'string' ||
+              value.planId !== identity.plan_id ||
+              value.version !== identity.version ||
+              value.digest !== identity.structural_digest ||
+              typeof value.progress_ref !== 'string' ||
+              !value.progress_ref.startsWith('progress.')
+            )
+              throw Error('current_plan_progress_receipt_unavailable');
+            progressRef = value.progress_ref;
+          }
+          if (typeof value.plan_ref !== 'string' || !value.plan_ref.startsWith('plan.'))
+            throw Error('current_plan_reference_unavailable');
+          planRef = value.plan_ref;
+          return {
+            expectedRequest: {
+              toolResults: [
+                {
+                  toolCallId: previousId,
+                  contentIncludes: index === 0 ? ['"status":"approved"'] : ['"revision"'],
+                },
+              ],
+            },
+            message: {
+              tool_calls: [
+                {
+                  id: writeId,
+                  name: work?.kind === 'read' ? 'read_file' : 'write_file',
+                  args:
+                    work?.kind === 'read'
+                      ? { path }
+                      : { path, content: `Completed ${stepId} in the approved plan.\n` },
+                },
+              ],
+            },
+          };
         },
-        {
-          response(request) {
-            const actual = toolResult(request, writeId);
-            if (typeof actual.executionId !== 'string' || actual.runId !== runId)
-              throw Error('current_plan_work_receipt_unavailable');
-            return {
-              expectedRequest: {
-                toolResults: [{ toolCallId: writeId, contentIncludes: [path, '"executionId"'] }],
-              },
-              message: {
-                tool_calls: [
-                  {
-                    id: updateId,
-                    name: 'planning.update',
-                    args: {
-                      planRef,
-                      progressRef,
-                      stepId,
-                      status: 'completed',
-                      executionId: actual.executionId,
-                      completePlan: index === steps.length - 1,
-                    },
+      },
+      {
+        response(request) {
+          const actual = toolResult(request, writeId);
+          if (typeof actual.executionId !== 'string' || actual.runId !== runId)
+            throw Error('current_plan_work_receipt_unavailable');
+          return {
+            expectedRequest: {
+              toolResults: [{ toolCallId: writeId, contentIncludes: [path, '"executionId"'] }],
+            },
+            message: {
+              tool_calls: [
+                {
+                  id: updateId,
+                  name: 'planning.update',
+                  args: {
+                    planRef,
+                    progressRef,
+                    stepId,
+                    status: 'completed',
+                    executionId: actual.executionId,
+                    completePlan: index === steps.length - 1,
                   },
-                ],
-              },
-            };
-          },
+                },
+              ],
+            },
+          };
         },
-      ];
-    }),
-  ];
+      },
+    ];
+  });
 }
 
 /** The new Core has one Run boundary; it does not fabricate separate legacy run/turn events. */
@@ -162,5 +161,5 @@ export async function assertCurrentPlanCompletion(
       )
       .map((message) => String(message.content)),
   );
-  expect(diagnostics.size).toBe(1);
+  expect(diagnostics.size).toBe(0);
 }

@@ -35,6 +35,8 @@ bootstrap.window.close();
 const final = '项目包含 Core、Desktop 与共享 UI。';
 const summary = 'PRIVATE_COMPRESSION_SUMMARY';
 const raw = 'ORIGINAL_TOOL_RECEIPT';
+const planMarkdown = '# 原方案\n\n本次读取的版本。';
+const planReceipt = JSON.stringify({ plan: { body: planMarkdown } });
 const elapsedTrigger = 'button.agent-turn-summary';
 type Reader = 'runs' | 'tools';
 function fixture(
@@ -48,6 +50,7 @@ function fixture(
     lateChild?: boolean;
     historyCatchup?: boolean;
     openMessageFile?: () => Promise<NativeResult>;
+    planningStop?: 'skip' | 'manual';
   } = {},
 ) {
   const dom = new JSDOM('<div id="root"></div>', {
@@ -111,6 +114,12 @@ function fixture(
     };
   }
   const requests: NativeRequest[] = [];
+  let releasePlanText: (() => void) | undefined;
+  const planBytes = Buffer.from(planReceipt);
+  const planText = {
+    bytes: String(planBytes.length),
+    sha256: new Bun.CryptoHasher('sha256').update(planBytes).digest('hex'),
+  };
   const pending: Record<Reader, (() => void)[]> = { runs: [], tools: [] };
   const pendingChildren: (() => void)[] = [];
   const listeners = new Set<(event: NativeEvent) => void>();
@@ -188,6 +197,31 @@ function fixture(
       ...message('spawn-receipt', 'tool', '4', 'CHILD_RECEIPT_MUST_STAY_HIDDEN'),
       sourceIds: ['spawn-execution'],
     });
+  }
+  if (options.planningStop) {
+    messages.splice(
+      1,
+      4,
+      {
+        ...message('plan-calls', 'assistant', '2', ''),
+        toolCalls: [{ id: 'read-plan', name: 'planning.read', arguments: '{}' }],
+      },
+      {
+        ...message('tool-1', 'tool', '3', options.planningStop === 'skip' ? '' : planReceipt),
+        toolCallId: 'read-plan',
+        sourceIds: ['execution-1'],
+        ...(options.planningStop === 'skip' ? { deferredText: planText } : {}),
+      },
+      {
+        ...message('review-call', 'assistant', '4', ''),
+        toolCalls: [{ id: 'review-plan', name: 'planning.review', arguments: '{}' }],
+      },
+      {
+        ...message('tool-2', 'tool', '5', options.planningStop === 'skip' ? '审阅已结束' : ''),
+        toolCallId: 'review-plan',
+        sourceIds: ['execution-2'],
+      },
+    );
   }
   if (withImage) messages[0]!.images = [{ name: 'selected.png', reference: imageReference }];
   const bridge: NativeBridge = {
@@ -312,6 +346,22 @@ function fixture(
         }
         case 'messageFile.open':
           return options.openMessageFile?.() ?? null;
+        case 'messages.text':
+          expect(request.messageId).toBe('tool-1');
+          return new Promise((resolve) => {
+            releasePlanText = () =>
+              resolve({
+                kind: 'messages.text',
+                storeId: 'store',
+                sessionId: 'root',
+                messageId: request.messageId,
+                seq: '3',
+                ...planText,
+                offset: '0',
+                nextOffset: planText.bytes,
+                data: planBytes.toString('base64'),
+              });
+          });
         case 'input.image.open':
           return {
             kind: 'input.image.open',
@@ -405,11 +455,15 @@ function fixture(
                               id: 'old-run',
                               originStoreId: 'store',
                               sessionId: captured,
-                              status: withImage ? 'running' : 'completed',
+                              status: options.planningStop
+                                ? 'cancelled'
+                                : withImage
+                                  ? 'running'
+                                  : 'completed',
                               isActive: withImage,
                               createdAt: 1000,
                               finishedAt: withImage ? null : 3000,
-                              reason: null,
+                              reason: options.planningStop ? 'cancel_requested' : null,
                             },
                           ],
                     }
@@ -421,13 +475,29 @@ function fixture(
                         ...(options.missingTools ? [] : [1, 2]).map((number) => ({
                           messageId: `tool-${number}`,
                           executionId: `execution-${number}`,
-                          definitionId: options.lateChild
-                            ? `custom.reader-${number}`
-                            : 'files.read',
-                          definitionVersion: options.lateChild ? '99' : '4',
-                          status: 'succeeded' as const,
+                          definitionId: options.planningStop
+                            ? number === 1
+                              ? 'planning.read'
+                              : 'planning.review'
+                            : options.lateChild
+                              ? `custom.reader-${number}`
+                              : 'files.read',
+                          definitionVersion: options.planningStop
+                            ? '1'
+                            : options.lateChild
+                              ? '99'
+                              : '4',
+                          status: (options.planningStop === 'manual' && number === 2
+                            ? 'cancelled'
+                            : 'succeeded') as 'cancelled' | 'succeeded',
                           resultRevision: '1',
-                          target: `file-${number}.ts`,
+                          ...(options.planningStop
+                            ? number === 1
+                              ? { target: 'plan.md', planReadFile: true }
+                              : options.planningStop === 'skip'
+                                ? { planReviewSkipped: true }
+                                : {}
+                            : { target: `file-${number}.ts` }),
                         })),
                         ...(options.lateChild
                           ? [
@@ -473,6 +543,7 @@ function fixture(
     revoked,
     until,
     release,
+    releasePlanText: () => act(async () => releasePlanText?.()),
     async setConnectionUnavailable(value: boolean) {
       await act(async () => {
         connectionUnavailable = value;
@@ -558,6 +629,7 @@ function fixture(
       await act(async () => root.unmount());
       releaseSelection?.();
       releaseMessages?.();
+      releasePlanText?.();
       for (const release of historyReads.splice(0)) release();
       for (const reader of ['runs', 'tools'] as const)
         for (const resolve of pending[reader].splice(0)) resolve();
@@ -968,6 +1040,50 @@ test('a readable cold baseline waits for the original tool facts before expandin
     await f.close();
   }
 });
+
+for (const planningStop of ['skip', 'manual'] as const) {
+  test(`a saved plan ${planningStop} settles with the correct stop notice and a scoped file preview`, async () => {
+    const f = fixture(false, false, false, { planningStop });
+    try {
+      await f.render();
+      await f.release('runs');
+      expect(f.host.textContent).not.toContain('你已停止');
+      await f.release('tools');
+      await f.until(() => !!f.host.querySelector(elapsedTrigger));
+      expect(f.host.textContent?.includes('你已停止')).toBe(planningStop === 'manual');
+      await act(async () => f.host.querySelector<HTMLButtonElement>(elapsedTrigger)!.click());
+      let file = f.host.querySelector<HTMLButtonElement>('.tool-step-target button');
+      if (!file) {
+        await act(async () =>
+          f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!.click(),
+        );
+        file = f.host.querySelector<HTMLButtonElement>('.tool-step-target button');
+      }
+      expect(file?.textContent).toBe('plan.md');
+      expect(f.host.textContent).not.toContain(planMarkdown);
+      expect(f.requests.filter((request) => request.method === 'messages.text')).toHaveLength(0);
+      await act(async () => file!.click());
+      if (planningStop === 'skip') {
+        await f.until(() => !!f.host.querySelector('#session-tabs [aria-label="读取文件"]'));
+        expect(f.host.querySelector('#session-tabs pre')).toBeNull();
+        await f.releasePlanText();
+      }
+      await f.until(() => f.host.querySelector('#session-tabs pre')?.textContent === planMarkdown);
+      expect(f.host.querySelectorAll('#session-tabs [role="tab"][title="plan.md"]')).toHaveLength(
+        1,
+      );
+      const close = f.host.querySelector<HTMLButtonElement>(
+        'button[aria-label="关闭标签页：plan.md"]',
+      );
+      expect(close).not.toBeNull();
+      await act(async () => close!.click());
+      expect(f.host.querySelector('#session-tabs pre')).toBeNull();
+      expect(f.host.contains(file)).toBe(true);
+    } finally {
+      await f.close();
+    }
+  });
+}
 
 test('a history scan failure ends cold structural waiting and preserves the saved original messages', async () => {
   const f = fixture();

@@ -334,9 +334,8 @@ export function createDefaultPermissionConfiguration(options: {
         definitionId,
         definitionVersion: action.version,
         revision: `${extension.id}:${extension.version}:${action.version}`,
-        effects: capability.effects,
+        ...capability,
         hardAllowed: true,
-        safeRead: capability.safeRead,
       });
     }
   for (const capability of browser.capabilities)
@@ -470,6 +469,8 @@ export function createDefaultPermissionConfiguration(options: {
     selectedMcp: ReturnType<ReturnType<typeof createMcpConfiguration>['select']>;
     selectedSources: SelectedSources;
     requirePlan: boolean;
+    interactivePlan: boolean;
+    revisionOnly: boolean;
     readOnlyDefinitions: readonly (CapabilityIdentity & { kind: 'tool' })[];
     recoveryRunIdentity?: { runId: string; sessionId: string };
     /** Frozen per-Run default; absence preserves legacy/custom review semantics. */
@@ -781,7 +782,7 @@ export function createDefaultPermissionConfiguration(options: {
     }
     // The exact file adapter may invoke the selected Planning owner's existing Action.
     // A Run without write_plan retains no new action capability.
-    if (actual.has(key('tool', 'planning.write', '1'))) {
+    if (!input.revisionOnly && actual.has(key('tool', 'planning.write', '1'))) {
       const action = globalCapabilities.get(key('job', 'builtin.planning/planning.write', '1'));
       if (action)
         register({ ...action, ...(defaultAutoReview ? { autoReview: 'none' as const } : {}) });
@@ -818,7 +819,13 @@ export function createDefaultPermissionConfiguration(options: {
     let planningRun: { runId: string; sessionId: string } | undefined = recoveryRunIdentity;
     const initializeBusinessRequirements: NonNullable<
       RunConfiguration['initializeRequirements']
-    > = (input) => planning.initializeRequirements(input, { requirePlan, readOnlyDefinitions });
+    > = (scope) =>
+      planning.initializeRequirements(scope, {
+        requirePlan,
+        readOnlyDefinitions,
+        interactivePlan: input.interactivePlan,
+        revisionOnly: input.revisionOnly,
+      });
     const planningOriginStoreId = command.originStoreId;
     const planningPermissions = createBusinessPermissionPolicy({
       current: classifiedPermissions,
@@ -832,6 +839,7 @@ export function createDefaultPermissionConfiguration(options: {
           request,
           planningOriginStoreId,
           identity,
+          input.revisionOnly,
         );
         if (requirePlan && state.status === 'disabled')
           throw new AgentError('planning_run_obligation_unavailable');

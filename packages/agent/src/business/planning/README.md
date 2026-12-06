@@ -1,16 +1,24 @@
 # Plan 审阅与进度业务叶子
 
+正常完成边界可接续同轮修订送审。Planning 从最后一次已接受的审阅核对 `revise`、原方案版本、当前文件和实际保存执行。满足条件时由现有 `planning.review@1` 等待人的决定，已经启动的新版审阅沿原记录。新版开工与效果继续通过已批准版本、进度和独立工具权限核验。进度引用失效时，只能绑定已进入该模型请求的同轮成功计划工具回执或现有恢复来源。工具和 Action 的定义版本仍为 `1`。
+
+普通输入修订沿已保存的计划 ID。`planning.write` 使用当前指针的精确引用更新新文件，并在发布前为实际轮次登记带原版本身份的实施义务。完成边界可从该基线核对本轮保存的新版并送审。只有本轮新版获批和步骤开工得到核验后，才可派发实施效果。
+
+新版首次登记进行中时，若模型引用的是该修订基线的真实旧进度回执，运行时核对同一会话、原版本和摘要，再以新版进度为空发起原子写入。新版的批准、步骤和进度写入校验继续生效。
+
+登记完成可核对一种有效的旧引用。当前进度须比提交的修订刚好更新一次，目标步骤在这次交接中从未登记或待开始进入进行中。两份同计划、同轮引用都须出现在本次封存的工具输出里。改用已读修订后，原进度 CAS、获批版本和执行回执继续核验。 [Service 回归](../../../../../apps/service/test/isolated/per-run-planning-configuration.test.ts)
+
 2026-11-07 本次差量验证：Planning 动态登记、Worktree 只读条件及进度三个整文件30项／323断言，Service per-run／child／successor三个整文件12项／202断言通过。信息接纳、SQL安全、Interaction及必要条件四个整文件53项／973断言通过。真实 `gpt-6-luna/medium` 的13场景经原 Service／HTTP／SQLite／native Shell 通过，15个实际 Run completed、原行与效果冷读相同、零 Provider 重放；详见[模型验证入口](../../../../../tests/e2e/live/model/README.md#计划业务人答与当前工具权限)。早期模型误用 shell_id 的 failed 保留，客户端实际过程与非本机平台资格由对应 owner 分列。
 
 业务人答与工具权限分离的持久取舍见[设计决定](../../../../../.agents/notes/implemented/architecture/2026-11-07-extension-initiated-business-approval.md)。当前产品合同归[计划手册](../../../../../docs/handbook/features/planning-and-tasks.md)，客户端过程与平台资格按对应实际证据分列。
 
-默认 Service 通过 [PlanFiles](files.ts)保存 `<profile>/files/<SHA256 Store>/<SHA256 Session>/plans/<SHA256 plan ID>/plan.md`。普通文件编辑由精确目标适配器通过已有 `invokeActionFromTool` 调用 `planning.write`；不扩展通用嵌套工具调度，也不全局放开写工具。原业务门禁与必要条件均重新核真实执行输入及准确目标，独立文件权限仍生效。
+默认 Service 通过 [PlanFiles](files.ts)将每个版本以仅创建方式保存为 `<profile>/files/<SHA256 Store>/<SHA256 Session>/plans/<SHA256 plan ID>/plan-v<N>.md`。原 `plan.md` 记录保留为可读来源。普通文件编辑由精确目标适配器通过 `invokeActionFromTool` 调用 `planning.write`，用原文件基线计算新正文，成功后从已核实的原 Action 回执取得新版本路径，并回传对应的 `plan_ref`。方案工具及准确的当前方案文件编辑归为内部记录操作，保留工作区信任、实际目标和业务门禁。 [版本文件决定](../../../../../.agents/notes/implemented/architecture/2026-12-06-plan-files-per-version.md)
 
-Planning 先持久保存 publication pending，再发布文件、不可变版本和 `plan.current` CAS，最后标记 committed；未完成时阻断批准和新效果。同一预期版本与内容可查回／完成原发布，不以重试提交不同正文。pending 恢复只验证原正文已完整发布；若文件又有外部修改，保持 pending 和实际字节，不自动覆盖或据此批准。已完成发布后的显式外部修改恢复可使用 `fileBase`，必须是刚读取的完整原生基线，null 仅创建缺失文件；保存新版本不继承旧批准。当前上下文明确 `fileState`，外部漂移可能先使旧模型来源失效，刷新后再读取、编辑。审阅前后及实际派发都核文件与原版本，迟到答案不能掩盖漂移。
+Planning 先持久保存 publication pending，再发布文件、不可变版本和 `plan.current` CAS，最后标记 committed。未完成时阻断批准和新效果。同一预期版本与内容沿 pending 原路径完成发布。如果目标已写入，恢复只核对准确正文。目标由外部修改时保留 pending 和实际字节。旧版 pending 的 `plan.md` 只可确认已发布的准确内容。来源文件被外部修改后，可使用刚读取的完整原生 `fileBase` 显式保存新版本，`null` 表示已确认来源缺失。审阅前后及实际派发都核文件与原版本。
 
 文件已成功发布后，后续版本／指针记录即使以已知 CAS 冲突失败也保 `outcome_unknown`，明确已有发布、须核原操作与当前计划，不能当作未写入后重投。无文件发布的普通 CAS 拒绝保持原失败语义。Plan 文件适配器在委派写入完成后的读取失败、内容不符或取消同样保未知。[Plan 文件回归](../../../test/isolated/business/planning-files.test.ts)与[写后读取回归](../../../test/isolated/files/plan-file-feedback.test.ts)核真实已写字节、原竞争冲突与禁止重复写入说明。
 
-同一会话切回此前的 Plan ID 时，从当前准入的 Planning 命名空间分页读取该 ID 的不可变正文，按数字版本选择不晚于当前版本的最新记录，并核对记录身份与正文摘要。沿准确旧文件登记核实际字节和完整原生基线，再发布新的全局版本；当前方案及目标旧文件的外部漂移在新 pending 之前拒绝。文件继续绑定原 Session／Plan ID，新 Store 恢复后保留原 Store 目录；不因文件存在接纳任意路径或继承旧批准。
+同一会话切回此前的 Plan ID 时，Planning 分页读取该 ID 的不可变记录，按数字版本选择不晚于当前版本的最新记录，并核对记录身份、正文摘要及来源文件。新版本使用独立文件路径。新 Store 恢复后的同 ID 修订仍在原 Store 的方案目录中创建新的版本文件。旧文件和旧批准保留其原有身份。
 
 Plan 原记录和历史审阅正文不随当前文件变化；恢复保留实际字节，不从旧记录覆盖新文件或恢复批准。新 Store 经独立权限设置后的实际读取与编辑证据归[维护 owner](../../maintenance/README.md#会话工作文件与-manifest-v20)，客户端与发布范围沿 [Desktop](../../../../../apps/desktop/README.md)及 [Terminal](../../../../../apps/cli/docs/terminal-release.md)分别核对。
 
@@ -18,11 +26,11 @@ Plan 原记录和历史审阅正文不随当前文件变化；恢复保留实际
 
 同一回归在物理 Plan、不可变版本和 current 已保存后，精确注入首次 publication committed 的 SQL 写失败。原调用保持 unknown、publication 保持 pending，后续审阅不产生可答交互、项目写入零派发；显式同版本同内容重试完成原 publication，文件 inode／size／mtime 不变，独立审阅后才能执行。另分支在重试前修改实际文件，确认外部字节、pending 和原 unknown 均保留，不产生新版本或批准。该故障用例35断言通过，只证明同内容确认与外部变化保护，不宣称 pending 外部漂移可自动修复。
 
-[Plan 文件回归](../../../test/isolated/business/planning-files.test.ts)通过真实 Runtime／SQLite 和原生文件引擎覆盖跨 200 项记录页及数字版本选择、旧 ID 复用、原 Command 重试、外部漂移，以及新正文已发布后的版本记录／committed 写失败、准确恢复和原 unknown 保持。上述默认 Service 回归另核 A→B→A 后原审核正文保持、旧批准不能派发写入、新版本独立审核后才能执行，以及新 Store 恢复后切回旧 ID 仍沿原文件路径。测试使用隔离数据与受控模型，不扩展客户端或发布资格。
+[Plan 文件回归](../../../test/isolated/business/planning-files.test.ts)核真实 Runtime／SQLite 和原生文件引擎的跨页版本选择、旧 ID 复用、旧文件保留、发布后 CAS 和原 Command 幂等。默认 Service 回归另核 A→B→A 的原审核正文、准确重审及备份恢复多个版本文件。故障注入结果按本次运行证据记录。
 
-模型工具保留 `read_plan`、`write_plan`、`request_plan_review`、`update_plan_progress`。五个 validation 工具、自动 mutation 检查、强制验证义务、checker 与 waiver 执行实现已退役；普通 Shell 测试与真实执行回执继续使用原权限和结果合同。历史记录格式和旧管理回执识别保留，不恢复执行入口。
+新会话的模型工具为 `write_plan`、`request_plan_review`、`update_plan_progress`。Service 的新模型目录隐藏旧配置显式选择的 `planning.read`，旧冻结目录、定义版本和回执识别保留。五个 validation 工具、自动 mutation 检查、强制验证义务、checker 与 waiver 执行实现已退役。普通 Shell 测试与真实执行回执沿原权限和结果合同处理。
 
-模型入口由 `read_plan` 返回准确 `plan_ref/progress_ref`，write使用 `expected_plan_ref`（省略只允许无原计划的首次创建），review仅携plan_ref，update携plan_ref/progress_ref。引用定位原成功回执的版本／摘要与进度修订，不包含批准；进度另核当前真实Run，显式模型run_id拒绝。完成或补偿在公开Schema要求execution_id。file_base_ref只用于原计划文件的明确外部变化处理，null保缺失文件创建恢复。内部函数和用户Action的显式Run／版本／摘要合同保持，原记录CAS及批准核验继续执行。
+首次 `write_plan` 省略 `expected_plan_ref` 可直接保存，返回的 `plan_ref` 可直接送审。运行时在正常模型请求中提供已保存版本的 `plan_ref`，压缩后为已核实的进度提供 `progress_ref`。原工具回执引用与运行时引用均绑定准确版本和修订。后者还必须与该工具决策冻结的上下文来源一致。进度另核当前真实 Run，显式模型 `run_id` 拒绝。完成或补偿在公开 Schema 要求 `execution_id`。`file_base_ref` 只用于原计划文件的明确外部变化处理，`null` 保留缺失文件创建恢复。内部函数和用户 Action 的显式 Run、版本及摘要合同保持，原记录 CAS 及批准核验继续执行。
 
 `createPlanningValidation` 显式装配 ordinary Tools、用户 Actions、只读 Query、必要条件 evaluator 与 Run initializer。import 不读文件、不启动 Model/进程。默认未启用计划或 required 验证，普通对话可以直接完成；默认 Service 装配由 Service owner 接入，本叶子的存在不代表正式 UI/默认入口已迁移。
 
@@ -52,16 +60,21 @@ Plan 原记录和历史审阅正文不随当前文件变化；恢复保留实际
 
 完整 plan 仍保存在既有 record；当前没有单 record 业务正文限额，但 SQLite Worker 保留既有 queuedBytes/pending 资源准入（普通队列 14 MiB/224、关键队列 16 MiB/256），不因本叶子扩大。真实资格覆盖超过 300 KiB 的 UTF-8 与 JSON escaped 大正文写入、原 Artifact 完整审阅、批准状态和真实 step receipt 完成；不宣称超过既有队列/平台容量的无界传输。贡献中的批准摘要仍只保留 decision identity/answer，不再次复制审阅附件正文。
 
-当前步骤进度由 `read_plan` 从原 `progress/<plan>/<version>` 记录读取，稳定计划来源及批准摘要独立保存。同一获批 Run 的新工具决策采用该 Run 已发布的压缩摘要时，派发条件核封存模型请求中的原 Tool 回执。当前修订的准确进度回执或全部已保存的相关原执行结果可满足条件。两类事实均缺失或不完整时，新副作用调用在派发前保存 `plan_progress_read_required`，由下一模型调用 `read_plan` 确认剩余步骤。进度记录的读取加入同一派发事务的条件读集。原计划管理、可信只读及已在途工作的轮询和停止继续沿各自入口处理。[进度观察与批准事实](../../../test/isolated/business/planning-progress-view.test.ts)核准确要求、无阶段投影与进度变化后的稳定来源；[计划执行回归](../../../test/isolated/business/planning.test.ts)核同批普通工具及后续进度仍可引用原成功 receipt。
+同一获批 Run 采用自己的压缩点后，Planning 从原 `progress/<plan>/<version>` 记录读取当前修订，并核对终态步骤引用的原执行结果。已核实的版本、步骤状态和回执引用作为独立来源进入下一次正常模型请求，稳定计划来源及批准摘要独立保存。派发条件核对封存模型请求中的这份来源、当前修订的原进度工具回执，或完整的相关原执行结果。都无法核验时，新副作用调用在派发前保存 `plan_progress_read_required`。进度记录的读取加入同一派发事务的条件读集。原计划管理、可信只读及已在途工作的轮询和停止继续沿各自入口处理。[压缩续作回归](../../../../../apps/service/test/isolated/planning-compaction-progress.test.ts)核对工具入口移除、模型请求次数以及按剩余步骤执行。[进度门禁回归](../../../test/isolated/business/planning-progress-view.test.ts)核对错误来源、过期修订和未知执行结果。
 
 `planning.progress.display` 沿现有 Extension Query 提供客户端只读投影。当前视图核原 Run 的执行批准和当前计划文件。结束后的历史沿原 Run 的不可变批准记录核对每个获批版本及原审阅执行，读取该轮持久进度。同一版本被后续 Run 重用时，从原 Run 成功更新的确切结果和已提交的进度修订恢复原步骤。后续 Run 的首次更新从该轮自己的步骤状态开始。投影仅含计划标题、版本身份、审阅入口、步骤标题及状态。
 
 `planning.update@1` 要求准确当前 ID/version/digest、Run、step 与 progress revision。完成步骤必须引用该 Run 真实成功 Tool/Job 的原 Store、attempt、定义版本、input digest、result revision，并匹配该执行真正捕获的当前计划来源 ID/digest。Model 文本、计划/验证管理 Tool、旧 Run 或旧计划成功回执不能替代。 不存在或当前会话无权读取的执行回执均返回同一种可处理错误 `plan_execution_evidence_required`，不透露其他会话是否有该记录、不修改计划进度；未知的存储错误仍保留原失败边界。完成候选需要全部 step 完成、当前批准和原计划义务；Core 最终仍重新读取相关记录并事务复核。compensated 保存原 receipt 与补偿 receipt，不成为 passed 或完整计划完成。用户 `planning.write/review/update` Actions 共用业务函数但有独立 Command 身份；活跃 Run 的同 Session Action 按当前串行队列等待，不能假装它已并发修改当前工作。
 
+新计划 ID 可以省略 `expectedPlanRef`。Planning 核对该 ID 的历史记录，再用准确会话指针修订保存新版本。已有 ID 仍要求准确当前版本。新的交互式或默认实施审核义务登记开始门禁，获批后第一次 `running` 更新将开始证明写入当前 Run 和计划版本的进度记录。副作用派发核验该进度记录，开始证明随同一 Run 与版本的进度更新保留。计划管理、核实的只读操作和已开始工作的控制沿各自入口。历史义务和旧的宿主强制计划绑定维持原行为。
+
 `planning.review` 的批准与修改结果保留 `status`、原 `decision` 及存在时的完整 `feedback`，交给下一次 Model；批准不保存执行模式或派生局部权限上限。修改仍为 `not_approved`，Model 按反馈另调用 `planning.write`，新版本须独立准确审核，旧批准不随之移动。准确 accepted `deny` 返回简短中文拒绝说明，details 保原 `not_approved/deny/feedback`，由扩展主动给出通用 `control:{kind:'stop_work'}`。Core 保存原成功 Tool 及消息时，在同一事务复用原取消逻辑结束准确 root work；不再调用后继 Model、重复请求审批或执行计划。拒绝不保存批准、不自动增加版本，后续新消息独立处理。[实际 SQLite/Model 回归](../../../test/isolated/business/planning.test.ts)核原反馈驱动 v2、两版本批准前零写入、deny/空 revise 原值、非法 mode 新答案不被接纳，以及原 Run 证明和最终 CAS。已派发适配器在取消后没有可核结果时继续遵守 Core 的 `outcome_unknown` 合同，不因这条信息反馈路径改报 cancelled。
 
 启用 completionGuidance 时，未批准草稿的提示 key 使用准确原 requirement 和 `plan.current` revision；同一事实的继续提示由 Core 按原完整投递事实去重。没有主动停止而原必要条件仍不满足时，Run 按原条件失败收尾，不自动批准或无限续答。准确计划拒绝先走上述停止合同，不再进入完成纠正；要求修改与新计划版本仍沿原入口处理。
 
+默认宿主收到显式 `/plan` 时，为该轮封存交互计划的完成规则。原轮未进入方案写入、审核、进度更新，也没有 Tool 或 Job 派发准入失败时，已结算的问答和只读分析可结束本轮。可信同轮执行闭包须完整，且无未结算或结果未知的调用。开始处理计划或尝试实施后，仍核准确的审核和执行证明。该轮的完成评估不追加模型纠正请求。程序化 `requirePlan` 严格要求及既有已封存记录沿原条件。
+
+交互式 `/plan` 省略 `completePlan` 时，`planning.update` 在全部步骤已登记完成后走既有完成候选校验，并随原进度写入完成标记。最终条件重新核对批准与原执行回执。显式完成标记和程序化计划仍按原合同处理。 [Service 回归](../../../../../apps/service/test/isolated/per-run-planning-configuration.test.ts)
 
 Shell 检索在计划批准前仅接受宿主核实的单个字面只读命令（内置 rg、固定 ls、pwd），拒绝重定向、展开、包装器及 rg 外部执行钩子；实际执行改用固定资产并关闭 rg 配置。Tool 和其普通 Job 分别核原输入摘要与当前权限，不能把整个 Shell 定义标成只读。
 

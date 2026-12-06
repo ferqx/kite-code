@@ -18,6 +18,7 @@ for (const fault of ['missing', 'cancelled'] as const)
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-plan-readback-')));
     const profile = join(root, 'profile');
     const path = join(profile, 'files', 's', 'plan.md');
+    const published = join(dirname(path), 'plan-v2.md');
     const moved = join(dirname(path), 'published-plan.md');
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeFileSync(path, 'Original plan', { mode: 0o600 });
@@ -54,13 +55,14 @@ for (const fault of ['missing', 'cancelled'] as const)
         async write() {
           writes++;
           await native.write({
-            path: 'plan.md',
+            path: 'plan-v2.md',
             content: 'Published plan',
-            base: original.baseline,
+            base: null,
           });
           // The write completed. Interference or cancellation now prevents its follow-up read.
-          if (fault === 'missing') renameSync(path, moved);
+          if (fault === 'missing') renameSync(published, moved);
           else controller.abort();
+          return { path: published };
         },
       });
       const capability = await adapter.describeRequest(request);
@@ -78,7 +80,8 @@ for (const fault of ['missing', 'cancelled'] as const)
         .find((tool) => tool.id === 'files.write')!
         .execute(input, context);
       expect(writes).toBe(1);
-      expect(readFileSync(fault === 'missing' ? moved : path, 'utf8')).toBe('Published plan');
+      expect(readFileSync(fault === 'missing' ? moved : published, 'utf8')).toBe('Published plan');
+      expect(readFileSync(path, 'utf8')).toBe('Original plan');
       expect(result.outcome).toBe('outcome_unknown');
       expect(result.content).toContain('Do not repeat the write');
       expect(result.content).not.toContain('before another attempt');

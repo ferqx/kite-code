@@ -171,12 +171,6 @@ describe('TUI PTY System — Tool Lifecycle: write_plan', () => {
         },
       },
       {
-        expectedRequest: {
-          toolResults: [{ toolCallId: 'call_write', contentIncludes: ['"planId"'] }],
-        },
-        message: { content: 'Draft saved! Ready for review.' },
-      },
-      {
         response(request) {
           const result = request.messages.find(
             (message) => message.role === 'tool' && message.tool_call_id === 'call_write',
@@ -187,6 +181,7 @@ describe('TUI PTY System — Tool Lifecycle: write_plan', () => {
               toolResults: [{ toolCallId: 'call_write', contentIncludes: ['"planId"'] }],
             },
             message: {
+              content: 'Draft saved! Ready for review.',
               tool_calls: [
                 {
                   id: 'call_submit',

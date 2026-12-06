@@ -46,7 +46,8 @@ export function readRunExecutionSafety(
       JOIN members m ON carrier.id=m.id
   ) SELECT e.id,e.session_id,e.run_id,e.kind,e.state,e.parent_execution_id,e.child_session_id,
     e.origin_store_id,e.root_session_id,e.root_work_command_id,e.root_work_seq,e.result_revision,
-    c.subject_id,s.root_id,s.workspace_id FROM execution e JOIN members m ON e.id=m.id
+    c.subject_id,s.root_id,s.workspace_id,e.adapter_id,e.definition_version,e.dispatched
+    FROM execution e JOIN members m ON e.id=m.id
     LEFT JOIN command c ON c.id=e.origin_command_id LEFT JOIN session s ON s.id=e.session_id ORDER BY e.id`,
   );
   (statement as typeof statement & { safeIntegers(value: boolean): typeof statement }).safeIntegers(
@@ -65,6 +66,7 @@ export function readRunExecutionSafety(
   const revision = createHash('sha256').update(envelope.slice(0, offset)).update('"rows":[');
   const unconfirmedExecutionIds: string[] = [];
   let first = true,
+    planningAttempted = false,
     unconfirmedOverflow = false;
   for (const row of statement.iterate(input.runId)) {
     if (
@@ -79,10 +81,22 @@ export function readRunExecutionSafety(
       throw new AgentError('execution_safety_scope_denied');
     if (!first) revision.update(',');
     first = false;
+    const { adapter_id: definitionId, definition_version: version, dispatched, ...fact } = row;
+    // Definition identity is immutable. Failed admission is bound to the terminal revision.
+    planningAttempted ||=
+      (row.kind === 'tool' &&
+        version === '1' &&
+        ['planning.write', 'planning.review', 'planning.update'].includes(String(definitionId))) ||
+      (row.kind === 'job' &&
+        version === '1' &&
+        definitionId === 'builtin.planning/planning.write') ||
+      (['tool', 'job'].includes(String(row.kind)) &&
+        row.state === 'failed' &&
+        Number(dispatched) === 0);
     revision.update(
       canonicalJson(
         Object.fromEntries(
-          Object.entries(row).map(([key, value]) => [
+          Object.entries(fact).map(([key, value]) => [
             key,
             typeof value === 'bigint' ? String(value) : value,
           ]),
@@ -120,6 +134,7 @@ export function readRunExecutionSafety(
     excludedExecutionId: input.excludeExecutionId ?? null,
     unconfirmedExecutionIds,
     unconfirmed: unconfirmedExecutionIds.length !== 0,
+    planningAttempted,
   };
 }
 

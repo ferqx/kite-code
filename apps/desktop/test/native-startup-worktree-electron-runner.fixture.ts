@@ -977,6 +977,22 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       async () => (await sessionDraft.inputValue()) === failurePrompt || undefined,
       'the editable failed-session draft',
     );
+    const failureToggle = page.getByRole('button', { name: failedLabel, exact: true });
+    const failedPreparation = activity.filter({ has: failureToggle });
+    const retryBubble = page.locator('.message.user .user-message-body').filter({
+      hasText: failureRetryPrompt,
+    });
+    const assertRetrySpacing = async () => {
+      await failedPreparation.scrollIntoViewIfNeeded();
+      const [tool, bubble] = await Promise.all([
+        failedPreparation.boundingBox(),
+        retryBubble.boundingBox(),
+      ]);
+      assert.ok(tool && bubble);
+      const gap = bubble.y - (tool.y + tool.height);
+      assert.ok(Math.abs(gap - 32) < 0.5, `Expected 32px after the failed worktree, got ${gap}px`);
+      assert.equal(await failedPreparation.locator('.message-meta').count(), 0);
+    };
     await observeUserMessageFrames();
     await sessionDraft.fill(failureRetryPrompt);
     await waitFor(
@@ -984,6 +1000,17 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       'same-session send becomes enabled after failure',
     );
     await send.click();
+    await retryBubble.waitFor();
+    const failureDetails = failedPreparation.getByRole('region', { name: 'Git 执行日志' });
+    await failureDetails.waitFor();
+    await assertRetrySpacing();
+    await failureToggle.click();
+    await failureDetails.waitFor({ state: 'hidden' });
+    await assertRetrySpacing();
+    await failureToggle.click();
+    await failureDetails.waitFor();
+    await assertRetrySpacing();
+    await page.screenshot({ path: join(root, 'worktree-failure-spacing.png') });
     await activity.getByText(createdLabel, { exact: true }).waitFor();
     await waitFor(
       async () => calls.some(({ title, failureRetry }) => !title && failureRetry) || undefined,
@@ -997,6 +1024,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
         undefined,
       'the retried first run to open a fresh, editable draft',
     );
+    await assertRetrySpacing();
     const failureRetryFrames = await userMessageFrames();
     await sessionDraft.fill(laterDraft);
     await ordinarySession.click();
@@ -1082,12 +1110,14 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       async () => (await sessionDraft.inputValue()) === laterDraft || undefined,
       'the later draft to be restored after returning to its session',
     );
+    await assertRetrySpacing();
     await page.screenshot({ path: join(root, 'after-worktree-failure-retry.png') });
     const modelCallCount = calls.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText(failureRetryReply, { exact: true }).waitFor();
     await followup.waitFor();
     assert.deepEqual(await historyOrder(), expectedHistory);
+    await assertRetrySpacing();
     assert.equal(await sessionDraft.inputValue(), laterDraft);
     assert.equal(calls.length, modelCallCount);
     console.log(

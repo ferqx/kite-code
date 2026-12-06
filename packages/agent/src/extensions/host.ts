@@ -736,8 +736,8 @@ export class ExtensionHost {
       ...(reference.extensionId === 'builtin.planning' &&
       reference.requirementId === 'plan.required'
         ? {
-            readCompactedDecisionToolResults: () =>
-              this.readCompactedDecisionToolResults(scope, reference, command, boundaryExecutionId),
+            readCompactedDecisionEvidence: () =>
+              this.readCompactedDecisionEvidence(scope, reference, command, boundaryExecutionId),
           }
         : {}),
       readRunExecutionSafety: async (runId) => {
@@ -773,12 +773,12 @@ export class ExtensionHost {
       },
     };
   }
-  private async readCompactedDecisionToolResults(
+  private async readCompactedDecisionEvidence(
     scope: ToolScope,
     reference: RequirementRef,
     command: CommandRecord,
     executionId: string | undefined,
-  ): Promise<readonly PublicExecution[] | null> {
+  ): ReturnType<NonNullable<ConditionReadContext['readCompactedDecisionEvidence']>> {
     const { store, forkSourceReaders: readers } = this.options;
     if (!readers || !executionId || !('run' in scope)) return null;
     const { run, signal } = scope;
@@ -895,6 +895,28 @@ export class ExtensionHost {
       }
     }
     if (!compacted) return null;
+    const progressId = `builtin.planning:restored_progress:${run.id}`;
+    const progress = (Array.isArray(modelSource.sources) ? modelSource.sources : []).find(
+      (source): source is Record<string, Json> =>
+        !!source &&
+        typeof source === 'object' &&
+        !Array.isArray(source) &&
+        source.id === progressId,
+    );
+    const restoredProgress =
+      progress?.kind === 'planning_progress' &&
+      progress.scope === run.sessionId &&
+      progress.role === 'user' &&
+      typeof progress.digest === 'string' &&
+      snapshot.request.messages.some(
+        (message) =>
+          message.role === 'user' &&
+          message.sourceIds?.length === 1 &&
+          message.sourceIds[0] === progressId &&
+          message.content === progress.content,
+      )
+        ? { id: progressId, digest: progress.digest }
+        : undefined;
     const receipts = new Map<string, PublicExecution>();
     for (const message of snapshot.request.messages) {
       signal.throwIfAborted();
@@ -921,7 +943,7 @@ export class ExtensionHost {
       const view = await publicExecution(receipt, owner);
       if (view) receipts.set(receipt.id, view);
     }
-    return [...receipts.values()];
+    return { toolResults: [...receipts.values()], restoredProgress };
   }
   async contextSources(input: {
     command: CommandRecord;
@@ -1461,7 +1483,9 @@ export class ExtensionHost {
       source,
     );
     if (
-      !['builtin.files', 'builtin.skills', 'builtin.shell'].includes(extension.id) ||
+      !['builtin.files', 'builtin.skills', 'builtin.shell', 'builtin.planning'].includes(
+        extension.id,
+      ) ||
       !('run' in scope) ||
       !source ||
       typeof source !== 'object' ||

@@ -524,6 +524,7 @@ function sealSources(sources: ContextSources | undefined): ContextSources | unde
 }
 
 interface RunHistorySnapshot extends CompressionHistory {
+  currentRunCompacted?: true;
   skillReads?: Awaited<ReturnType<typeof readSkillReceipts>>;
   skillProjection?: readonly { sourceId: string; executionId: string }[];
   skillReceiptCursor?: SkillReceiptCursor;
@@ -9711,6 +9712,7 @@ export class AgentRuntime {
       let capturedRequests = new Map<string, SourceRequest>();
       let sourceSelection: ContextSourceSelection | undefined;
       let childNaming: ContextSource | null = null;
+      const restoredPlanProgressId = `builtin.planning:restored_progress:${run.id}`;
       const capture = async (
         requests: Iterable<SourceRequest> = sourceRequests.values(),
         bindings = scope.bindings,
@@ -9884,6 +9886,19 @@ export class AgentRuntime {
           sealed,
           recentHistoryTokens: historySnapshot.previousRecentHistoryTokens,
         });
+        const modelRequest = projection.requests.get('model');
+        if (modelRequest)
+          projection.requests.set('model', {
+            ...modelRequest,
+            input: {
+              kind: 'model_request',
+              planStateSources:
+                !sealed || sealed.sources.some(({ kind }) => kind === 'planning_reference'),
+              restorePlanningProgress:
+                historySnapshot.currentRunCompacted === true &&
+                (!sealed || sealed.sources.some(({ id }) => id === restoredPlanProgressId)),
+            },
+          });
         // A Model decision depends on its own request set. Later sibling targets are
         // retained for the next Model, but cannot widen an unrelated Tool's check.
         capturedRequests = projection.requests;
@@ -11272,8 +11287,13 @@ export class AgentRuntime {
                       capability.definitionVersion === definition.version,
                   )
                 : undefined;
+            // The Planning gate compares this exact observation to the current
+            // revision for effects. A sibling progress update must not withdraw
+            // otherwise independent reads or replace the original decision proof.
+            const stableSources = (sources: ContextSource[]) =>
+              sources.filter(({ id }) => id !== restoredPlanProgressId);
             const digestSources = (sources: ContextSource[]) =>
-              semanticDigest(JSON.parse(JSON.stringify(sources)) as Json);
+              semanticDigest(JSON.parse(JSON.stringify(stableSources(sources))) as Json);
             let continuationSources = decisionSources;
             let decisionDigest = await digestSources(continuationSources);
             const checkWorkspaceRead = async (executionId: string): Promise<boolean> => {
@@ -11356,7 +11376,7 @@ export class AgentRuntime {
                 (source.kind === 'skill' ||
                   source.kind === 'skill_resource' ||
                   source.kind === 'skill_catalogue');
-              const previous = continuationSources.filter(
+              const previous = stableSources(continuationSources).filter(
                 (source) =>
                   !knowledge(source) &&
                   (!project(source) ||
@@ -11373,7 +11393,7 @@ export class AgentRuntime {
                 },
               );
               const known = new Set(previous.map(({ id }) => id));
-              const additions = current.filter(({ id }) => !known.has(id));
+              const additions = stableSources(current).filter(({ id }) => !known.has(id));
               const previouslyObserved = [...modelRequests.values()].flatMap((entry) => {
                 const path = projectToolPath(entry);
                 return path === undefined ? [] : [resolve(root, path)];
@@ -11408,7 +11428,7 @@ export class AgentRuntime {
               );
               if ((await digestSources(current)) === decisionDigest) return;
               const known = new Set(continuationSources.map((source) => source.id));
-              const additions = current.filter((source) => !known.has(source.id));
+              const additions = stableSources(current).filter((source) => !known.has(source.id));
               if (
                 definition?.contextDiscovery === 'read_only' &&
                 additions.length > 0 &&
@@ -11669,7 +11689,9 @@ export class AgentRuntime {
               canonicalJson((a ?? null) as unknown as Json) ===
               canonicalJson((b ?? null) as unknown as Json);
             const changed = [...new Set([...old.keys(), ...next.keys()])].filter(
-              (id) => !equal(old.get(id), next.get(id)),
+              (id) =>
+                !(recoveredResponse && id === restoredPlanProgressId) &&
+                !equal(old.get(id), next.get(id)),
             );
             if (changed.length) {
               const planned = resumed.plannedModel;
@@ -11981,11 +12003,15 @@ export class AgentRuntime {
               directiveApplied = true;
               break;
             }
-            if (directive.kind !== 'tool') throw new AgentError('completion_directive_invalid');
-            const definition = scope.bindings.tools.get(directive.definitionId);
+            const planReview = directive.kind === 'plan_review';
+            if (planReview && extension.id !== 'builtin.planning')
+              throw new AgentError('completion_directive_invalid');
+            const definition = scope.bindings.tools.get(
+              planReview ? 'planning.review' : directive.definitionId,
+            );
             if (
               !definition ||
-              definition.version !== directive.definitionVersion ||
+              definition.version !== (planReview ? '1' : directive.definitionVersion) ||
               !(extension.tools ?? []).some(
                 (tool) => tool.id === definition.id && tool.version === definition.version,
               )
@@ -11998,7 +12024,7 @@ export class AgentRuntime {
                 sessionId: session.id,
                 workspaceId: session.workspaceId,
                 definitionId: modelId,
-                input: { kind: 'model_request' },
+                input: { kind: 'model_request', ...(planReview ? { planStateSources: true } : {}) },
               },
               {
                 sessionId: session.id,
@@ -12027,7 +12053,9 @@ export class AgentRuntime {
             const reference = references.find(
               (ref) =>
                 ref.extensionId === extension.id &&
-                ref.requirementId === extension.mutationGovernance?.requirementId,
+                ref.requirementId ===
+                  (planReview ? 'plan.required' : extension.mutationGovernance?.requirementId) &&
+                (!planReview || ref.runId === run.id),
             );
             if (!reference) throw new AgentError('mutation_policy_missing');
             const { result, dispatched } = await this.execution.toolExecution(
@@ -12052,6 +12080,7 @@ export class AgentRuntime {
               '',
               {
                 kind: 'completion_decision',
+                ...(planReview ? { review: true } : {}),
                 requirement: reference as unknown as Json,
                 key: directive.key,
                 sources: checkSources as unknown as Json,
@@ -12082,8 +12111,11 @@ export class AgentRuntime {
               // boundary must prepare a new directive instead of reusing its old input.
               continue complete;
             }
-            directiveApplied = true;
             if (result.outcome !== 'succeeded') throw new AgentError(result.content);
+            // The review adapter waited for an actual human answer. Resume the
+            // ordinary loop after that answer, never to make the card appear.
+            if (planReview) continue complete;
+            directiveApplied = true;
             break;
           }
           if (directiveApplied) {
@@ -12094,7 +12126,18 @@ export class AgentRuntime {
             ...new Set(blocked.flatMap((evaluation) => evaluation.wait?.executionIds ?? [])),
           ];
           if (blocked.some((evaluation) => !evaluation.wait?.executionIds.length) || !ids.length) {
-            throw new AgentError('necessary_condition_unsatisfied');
+            const planning = blocked.find(
+              (entry) =>
+                entry.requirement.extensionId === 'builtin.planning' &&
+                entry.requirement.requirementId === 'plan.required' &&
+                entry.requirement.runId === run.id,
+            );
+            const reason = (planning?.evidence as Record<string, Json> | undefined)?.reason;
+            throw new AgentError(
+              reason === 'plan_progress_unconfirmed' || reason === 'plan_revision_not_reviewed'
+                ? reason
+                : 'necessary_condition_unsatisfied',
+            );
           }
           for (const id of ids) {
             const execution = await this.options.store.getExecution(id);
@@ -13704,6 +13747,16 @@ export class AgentRuntime {
           subjectId,
           compressionId: page.compression.id,
         });
+        if (
+          historySnapshot &&
+          resultWork &&
+          original.runId === resultWork.id &&
+          original.originStoreId === storeId &&
+          original.originSessionId === sessionId &&
+          original.contextSelectionId === page.selection.id &&
+          original.compression?.adopted === true
+        )
+          historySnapshot.currentRunCompacted = true;
         previousRecentHistoryTokens = original.recentHistoryTokens;
         if (
           previousRecentHistoryTokens !== undefined &&

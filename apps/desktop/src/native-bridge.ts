@@ -74,6 +74,7 @@ import type {
 import type { NativeBrowserBridge } from './native-browser-bridge';
 import type { NativeWindowMenuBridge } from './native-menu-bridge';
 import type { NativeModelPreferenceBridge } from './native-model-preference-bridge';
+import type { NativePlanModeBridge } from './native-plan-mode';
 import type {
   NativePlanProgressRequest,
   NativePlanProgressResult,
@@ -688,6 +689,12 @@ export type NativeEvent =
   | NativeWorkspaceChangeEvent
   | NativePluginProgress
   | NativeHistoryChange
+  | {
+      readonly kind: 'planMode.closed';
+      readonly generation: number;
+      readonly storeId: string;
+      readonly sessionId: string;
+    }
   | { readonly generation: number; readonly kind: 'changed' }
   | { readonly kind: 'lifecycle'; readonly phase: 'quitting' | 'active' };
 
@@ -695,6 +702,21 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   if ('kind' in value && value.kind === 'settings.plugins.progress')
     return decodePluginProgress(value);
+  if ('kind' in value && value.kind === 'planMode.closed') {
+    const event = value as Partial<Extract<NativeEvent, { kind: 'planMode.closed' }>>;
+    const id = /^[A-Za-z0-9_.:/-]{1,128}$/;
+    if (
+      Object.keys(event).length === 4 &&
+      Number.isSafeInteger(event.generation) &&
+      event.generation! >= 1 &&
+      typeof event.storeId === 'string' &&
+      id.test(event.storeId) &&
+      typeof event.sessionId === 'string' &&
+      id.test(event.sessionId)
+    )
+      return event as Extract<NativeEvent, { kind: 'planMode.closed' }>;
+    return;
+  }
   if ('kind' in value && value.kind === 'messages.changed') {
     const event = value as Partial<NativeHistoryChange>;
     if (
@@ -1212,6 +1234,7 @@ export type NativeRequest =
       historyEpoch: number;
       executionId: string;
       resultRevision: string;
+      planMessageId?: string;
     }
   | {
       method: 'submit';
@@ -1293,7 +1316,7 @@ export type NativeResult =
   | NativeSearchResult
   | NativeOutputResult
   | NativeTraceResult
-  | { kind: 'execution.result'; result: unknown }
+  | { kind: 'execution.result'; result: unknown; planBody?: string }
   | { kind: 'trajectory.snapshot'; trajectory: TrajectorySnapshot }
   | { kind: 'trajectory.page'; trajectory: TrajectoryPage }
   | {
@@ -1420,6 +1443,7 @@ declare global {
         Partial<
           NativeThemeBridge &
             NativeModelPreferenceBridge &
+            NativePlanModeBridge &
             NativeWindowBridge &
             NativeWindowMenuBridge &
             NativeStartupBridge &

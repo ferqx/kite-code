@@ -189,7 +189,12 @@ export {
   ScheduledTasks,
   type ScheduledTasksProps,
 } from './ScheduledTasks';
-export { NAVIGATION_MIN_WIDTH, SessionPage, type SessionPageProps } from './SessionPage';
+export {
+  InitialConversationPresentationContext,
+  NAVIGATION_MIN_WIDTH,
+  SessionPage,
+  type SessionPageProps,
+} from './SessionPage';
 export { SessionSummaryOverview } from './SessionSummaryOverview';
 export type { SessionFilePageProps, SessionFileTabRequest, SessionFileTarget } from './SessionTabs';
 export {

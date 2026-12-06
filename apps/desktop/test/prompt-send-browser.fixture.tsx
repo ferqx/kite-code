@@ -42,6 +42,7 @@ let firstPreparation: NativeState['creationSubmissions'][number] | undefined;
 let fileReadRevoked = false;
 const withAttachments = new URLSearchParams(location.search).has('attachments');
 const withReferences = new URLSearchParams(location.search).has('references');
+const withPlanning = new URLSearchParams(location.search).has('plan');
 const referenceReads: { sessionId: string; query: string }[] = [];
 const heldReferenceReads = new Map<string, () => void>();
 let nextHeldReferenceQuery: string | undefined = '';
@@ -319,6 +320,7 @@ const bridge: NativeBridge = {
       result.selection
     ) {
       const id = result.selection.session.id;
+      const active = withPlanning ? runs.get(id)?.find((run) => run.isActive) : undefined;
       return {
         ...result,
         historyEpoch: historyIsolation ? 0 : epoch,
@@ -329,6 +331,17 @@ const bridge: NativeBridge = {
         creationSubmissions: firstPreparation ? [firstPreparation] : result.creationSubmissions,
         selection: {
           ...result.selection,
+          ...(active && {
+            activeCommand: {
+              id: active.originCommandId,
+              kind: 'run.start',
+              sessionId: id,
+              originStoreId: 'store',
+              status: 'applied',
+              receipt: null,
+              cancelRequestedAt: null,
+            },
+          }),
           ...(historyIsolation && {
             viewSelection:
               (result.selection.viewSelection ?? result.selection.viewGeneration) +
@@ -339,6 +352,7 @@ const bridge: NativeBridge = {
           ...historyIsolation?.cursor(),
           session: {
             ...result.selection.session,
+            ...(withPlanning && { contextSelectionId: `plan-context-${id}` }),
             nextSeq: String(
               (histories.get(id)!.at(-1)?.seq ? Number(histories.get(id)!.at(-1)!.seq) : 0) + 1,
             ),

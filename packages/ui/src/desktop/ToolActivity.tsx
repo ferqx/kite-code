@@ -60,6 +60,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_mcp_tools: '列出 MCP 工具',
   load_skill: '加载技能',
   mcp_tool: '运行 MCP 工具',
+  'planning.write': '保存方案',
   read_file: '读取',
   view_images: '查看图像',
   read_mcp_resource: '读取 MCP 资源',
@@ -102,6 +103,7 @@ function toolTitle(message: Message): string {
     return label;
   if (message.toolName === 'edit_file' && message.status === 'completed' && message.changeConfirmed)
     return '已编辑';
+  if (message.toolName === 'planning.write' && message.status === 'completed') return '已保存方案';
   if (message.toolName === 'browser_execute' && message.status === 'completed')
     return '已完成浏览器操作';
   return /^(读取|写入|修改|查找|列出|加载|运行|查看|搜索|使用|请求|更新|编写|创建|继续|调用|询问)/.test(
@@ -485,6 +487,8 @@ function activityAction(message: Message, trace = false): string {
       return '编辑文件';
     case 'edit_file':
       return '编辑文件';
+    case 'planning.write':
+      return TOOL_LABELS['planning.write']!;
     case 'read_file':
       return '读取文件';
     case 'shell_execute':
@@ -1061,7 +1065,9 @@ export function ToolRow({
 }) {
   const diagnostics = useDesktopDiagnostics();
   const target = toolTarget(message);
-  const file = ['read_file', 'edit_file', 'write_file'].includes(message.toolName ?? '');
+  const file = ['read_file', 'edit_file', 'write_file', 'planning.read', 'planning.write'].includes(
+    message.toolName ?? '',
+  );
   const approval = approvalLabel(message);
   const status = executionLabel(message, diagnostics);
   return (
@@ -1292,7 +1298,14 @@ export function ToolActivity({
   if (grouped) ask = undefined;
   const shell = !grouped && isShellMessage(message);
   const managedShell = !grouped ? shellSnapshot(message) : undefined;
-  const read = !grouped && ['read_file', 'read_mcp_resource'].includes(message.toolName ?? '');
+  const read =
+    !grouped &&
+    ['read_file', 'read_mcp_resource', 'planning.read'].includes(message.toolName ?? '');
+  const savedPlanFile =
+    !grouped &&
+    message.toolName === 'planning.write' &&
+    message.status === 'completed' &&
+    !!messageOpenFile;
   const missingFile =
     read &&
     message.toolName === 'read_file' &&
@@ -1425,10 +1438,6 @@ export function ToolActivity({
         : grouped
           ? undefined
           : toolTarget(message);
-  const planFilenameStart =
-    message.toolName === 'planning.read' && target
-      ? Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\')) + 1
-      : 0;
   const status = grouped
     ? undefined
     : ask?.cancelled
@@ -1515,20 +1524,8 @@ export function ToolActivity({
           (shell ? (
             <code className="tool-command tool-label">{shortCommand}</code>
           ) : (
-            <span
-              className={cn('tool-step-target', planFilenameStart > 0 && 'tool-plan-path')}
-              title={target}
-            >
-              {planFilenameStart > 0 ? (
-                <>
-                  <span>{target.slice(0, planFilenameStart)}</span>
-                  <span>{target.slice(planFilenameStart)}</span>
-                </>
-              ) : ask ? (
-                `· ${target}`
-              ) : (
-                target
-              )}
+            <span className="tool-step-target" title={target}>
+              {ask ? `· ${target}` : target}
             </span>
           ))}
         {summaryOnly &&
@@ -1610,7 +1607,7 @@ export function ToolActivity({
               查看详情
             </Button>
           </div>
-        ) : read && !itemIssue ? (
+        ) : (read || savedPlanFile) && !itemIssue ? (
           <ToolRow
             message={message}
             openFile={messageOpenFile}

@@ -42,6 +42,7 @@ import {
   type NativeModelPreferenceReply,
   nativeModelPreferenceChannel,
 } from '../src/native-model-preference-bridge';
+import { type NativePlanModeReply, nativePlanModeChannel } from '../src/native-plan-mode';
 import {
   type NativePreviewLayoutReply,
   nativePreviewLayoutChannel,
@@ -68,7 +69,7 @@ import {
 import { LocalFilePreview } from './local-file-preview';
 import { LocalPreviewSubmissions, localPreviewRequestContent } from './local-preview-submit';
 import { parseNativeMcpOperation, parseNativeUserMcpOperation } from './mcp-input';
-import type { nativeModelPreferences } from './model-preference';
+import type { nativeDisplayPreferences, nativeModelPreferences } from './model-preference';
 import type { NativeCaller } from './native-caller';
 import type { NativeRootWindow as BrowserWindow } from './native-root-window';
 import { officeInteractionControlScript } from './office-preview-interaction';
@@ -374,7 +375,13 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   ],
   'messages.close': ['readId'],
   'messages.text': ['viewSelection', 'historyEpoch', 'messageId', 'offset'],
-  'execution.result': ['viewSelection', 'historyEpoch', 'executionId', 'resultRevision'],
+  'execution.result': [
+    'viewSelection',
+    'historyEpoch',
+    'executionId',
+    'resultRevision',
+    'planMessageId',
+  ],
   submit: [
     'sessionId',
     'intent',
@@ -1540,6 +1547,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (
     method === 'execution.result' &&
     (!resourceId(input.executionId) ||
+      (input.planMessageId !== undefined && !resourceId(input.planMessageId)) ||
       !sequence(input.resultRevision) ||
       !Number.isSafeInteger(input.viewSelection) ||
       Number(input.viewSelection) < 0 ||
@@ -1902,6 +1910,41 @@ export function registerNativeModelPreferenceIpc(options: {
     },
   );
   return () => options.ipcMain.removeHandler(nativeModelPreferenceChannel);
+}
+
+export function registerNativePlanModeIpc(options: {
+  ipcMain: IpcMain;
+  window: () => BrowserWindow | undefined;
+  rendererUrl: string;
+  preferences: () => ReturnType<typeof nativeDisplayPreferences<boolean>>;
+}) {
+  options.ipcMain.handle(nativePlanModeChannel, (event, payload: unknown): NativePlanModeReply => {
+    try {
+      assertNativeSender(event, options.window(), options.rendererUrl);
+      const input = record(payload);
+      const { action, storeId, sessionId, active } = input;
+      const id = /^[A-Za-z0-9_.:/-]{1,128}$/;
+      if (
+        typeof storeId !== 'string' ||
+        typeof sessionId !== 'string' ||
+        !id.test(storeId) ||
+        !id.test(sessionId)
+      )
+        throw Error('plan_mode_invalid');
+      const key = JSON.stringify([storeId, sessionId]);
+      if (action === 'read') {
+        exact(input, ['action', 'storeId', 'sessionId']);
+        return { ok: true, active: options.preferences().read(key) === true };
+      }
+      exact(input, ['action', 'storeId', 'sessionId', 'active']);
+      if (action !== 'remember' || typeof active !== 'boolean') throw Error('plan_mode_invalid');
+      options.preferences().remember(key, active);
+      return { ok: true, active };
+    } catch {
+      return { ok: false, code: 'plan_mode_unavailable' };
+    }
+  });
+  return () => options.ipcMain.removeHandler(nativePlanModeChannel);
 }
 
 /** Original window-only theme operation; it never opens the business caller. */

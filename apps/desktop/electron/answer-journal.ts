@@ -36,6 +36,7 @@ export type NativeAnswerRecord = {
   intent: NativeAnswerIntent;
   phase: 'submitting' | 'unknown' | 'accepted' | 'failed';
   verifiedRejection?: true;
+  planModeExit?: 'pending' | 'resolved';
 };
 export interface NativeAnswerData {
   answers(): NativeAnswerRecord[];
@@ -44,6 +45,7 @@ export interface NativeAnswerData {
     commandId: string,
     phase: NativeAnswerRecord['phase'],
     verifiedRejection?: boolean,
+    planModeExit?: NativeAnswerRecord['planModeExit'],
   ): NativeAnswerRecord;
 }
 const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -70,7 +72,13 @@ export const answerRequestDigest = (interactionId: string, request: AnswerIntera
   });
 export function validateAnswerRecord(raw: unknown): NativeAnswerRecord {
   const proof = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'verifiedRejection');
-  closed(raw, ['intent', 'phase', ...(proof ? ['verifiedRejection'] : [])]);
+  const planExit = !!raw && typeof raw === 'object' && Object.hasOwn(raw, 'planModeExit');
+  closed(raw, [
+    'intent',
+    'phase',
+    ...(proof ? ['verifiedRejection'] : []),
+    ...(planExit ? ['planModeExit'] : []),
+  ]);
   if (proof && (raw.phase !== 'failed' || raw.verifiedRejection !== true))
     throw Error('answer_storage_unavailable');
   closed(raw.intent, [
@@ -163,6 +171,17 @@ export function validateAnswerRecord(raw: unknown): NativeAnswerRecord {
     )
       throw Error('answer_storage_unavailable');
   }
+  if (
+    planExit &&
+    (raw.phase !== 'accepted' ||
+      (raw.planModeExit !== 'pending' && raw.planModeExit !== 'resolved') ||
+      target.kind !== 'plan_review' ||
+      target.definitionId !== 'planning.review' ||
+      target.sessionId !== intent.scope.sessionId ||
+      !('decision' in answer) ||
+      answer.decision !== 'approve')
+  )
+    throw Error('answer_storage_unavailable');
   const json = JSON.stringify(raw);
   const stack: unknown[] = [answer];
   const seen = new Set<object>();
@@ -203,18 +222,43 @@ export function advanceAnswerRecord(
   old: NativeAnswerRecord,
   phase: NativeAnswerRecord['phase'],
   verifiedRejection = false,
+  planModeExit?: NativeAnswerRecord['planModeExit'],
 ): NativeAnswerRecord {
-  if (old.phase === 'accepted' || old.verifiedRejection) return old;
+  if (old.phase === 'accepted')
+    return planModeExit === 'resolved' && old.planModeExit === 'pending'
+      ? validateAnswerRecord({ ...old, planModeExit })
+      : old;
+  if (old.verifiedRejection) return old;
   return validateAnswerRecord({
     ...old,
     phase,
     ...(phase === 'failed' && verifiedRejection ? { verifiedRejection: true } : {}),
+    ...(phase === 'accepted' && planModeExit === 'pending' ? { planModeExit } : {}),
   });
+}
+
+function pendingPlanModeExit(record: NativeAnswerRecord, command?: Command): 'pending' | undefined {
+  const { interaction, request, scope } = record.intent;
+  const receipt = command?.receipt;
+  if (
+    interaction.kind === 'plan_review' &&
+    interaction.definitionId === 'planning.review' &&
+    interaction.sessionId === scope.sessionId &&
+    request.answer.kind === 'plan_review' &&
+    request.answer.decision === 'approve' &&
+    receipt &&
+    typeof receipt === 'object' &&
+    !Array.isArray(receipt) &&
+    receipt.cancelled === false
+  )
+    return 'pending' as const;
+  return undefined;
 }
 
 export class NativeAnswerJournal {
   private readonly client: AgentClient;
   private readonly data: NativeAnswerData;
+  private pendingPlanExits?: Map<string, NativeAnswerRecord>;
   constructor(client: AgentClient, data: NativeAnswerData) {
     this.client = client;
     this.data = data;
@@ -223,6 +267,18 @@ export class NativeAnswerJournal {
     const records = this.data.answers();
     assertAnswerRecords(records);
     return records;
+  }
+  getPlanModeExit(executionId: string) {
+    this.pendingPlanExits ??= new Map(
+      this.records()
+        .filter((row) => row.planModeExit === 'pending')
+        .map((row) => [row.intent.interaction.executionId, row]),
+    );
+    return this.pendingPlanExits.get(executionId);
+  }
+  private rememberPlanModeExit(row: NativeAnswerRecord) {
+    if (row.planModeExit === 'pending')
+      this.pendingPlanExits?.set(row.intent.interaction.executionId, row);
   }
   metadata(view?: SessionView): NativeAnswerMetadata[] {
     return this.records().map(({ intent, phase }) => ({
@@ -342,7 +398,7 @@ export class NativeAnswerJournal {
       )
         throw Error('answer_receipt_unavailable');
     }
-    this.data.finishAnswer(
+    const updated = this.data.finishAnswer(
       submission.intent.commandId,
       submission.phase === 'accepted'
         ? 'accepted'
@@ -350,7 +406,13 @@ export class NativeAnswerJournal {
           ? 'failed'
           : 'unknown',
       submission.phase === 'failed' && !!submission.receipt,
+      pendingPlanModeExit(row, submission.receipt),
     );
+    this.rememberPlanModeExit(updated);
+  }
+  resolvePlanModeExit(row: NativeAnswerRecord) {
+    this.data.finishAnswer(row.intent.request.commandId, 'accepted', false, 'resolved');
+    this.pendingPlanExits?.delete(row.intent.interaction.executionId);
   }
   async lookup(commandId: string): Promise<Command> {
     const record = this.records().find((row) => row.intent.request.commandId === commandId);
@@ -377,7 +439,13 @@ export class NativeAnswerJournal {
       );
       if (command.subjectId !== intent.subjectId || command.requestDigest !== intent.requestDigest)
         throw Error('answer_receipt_unavailable');
-      this.data.finishAnswer(commandId, phase, phase === 'failed');
+      const updated = this.data.finishAnswer(
+        commandId,
+        phase,
+        phase === 'failed',
+        pendingPlanModeExit(record, command),
+      );
+      this.rememberPlanModeExit(updated);
       return command;
     } catch (error) {
       this.data.finishAnswer(commandId, 'unknown');

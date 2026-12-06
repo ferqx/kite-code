@@ -1,11 +1,24 @@
 import {
-  ArrowDown01Icon,
   ArrowRight01Icon,
   BulbIcon,
-  Tick02Icon,
+  CheckmarkCircle02Icon,
+  CircleDotIcon,
+  CircleIcon,
+  Route01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useId, useState } from 'react';
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from './components/shadcn/trace';
+import * as HistoryTrace from './components/ui/trace';
 import { Button } from './ui';
 
 export type PlanExecutionSnapshot = {
@@ -29,25 +42,57 @@ const stepLabels = {
   compensated: '已补偿',
 } satisfies Record<PlanExecutionSnapshot['steps'][number]['status'], string>;
 
+const stepIcons: Partial<
+  Record<PlanExecutionSnapshot['steps'][number]['status'], typeof CheckmarkCircle02Icon>
+> = {
+  pending: CircleIcon,
+  running: CircleDotIcon,
+  completed: CheckmarkCircle02Icon,
+};
+
 const outcomeLabels = {
-  completed: '本轮已完成',
+  completed: '已完成',
   failed: '本轮异常结束',
   cancelled: '本轮已停止',
   aborted: '本轮已中断',
 } satisfies Record<PlanExecutionOutcome, string>;
 
-function Steps({ steps }: { steps: PlanExecutionSnapshot['steps'] }) {
+function HistorySteps({ steps }: { steps: PlanExecutionSnapshot['steps'] }) {
   return (
     <ol className="native-plan-steps" aria-label="计划步骤">
-      {steps.map(({ id, title, status }) => (
-        <li key={id} data-status={status}>
-          <span className="native-plan-step-icon" aria-hidden="true">
-            {status === 'completed' && <HugeiconsIcon icon={Tick02Icon} />}
-          </span>
-          <span className="native-plan-step-title">{title}</span>
-          <span className="native-plan-step-status">{stepLabels[status]}</span>
-        </li>
-      ))}
+      {steps.map(({ id, title, status }, index) => {
+        const icon = stepIcons[status];
+        const label = stepLabels[status];
+        return (
+          <HistoryTrace.TraceLine
+            key={id}
+            asChild
+            status={status === 'failed' ? 'error' : status === 'pending' ? status : undefined}
+            className="text-foreground data-[status=pending]:text-muted-foreground"
+          >
+            <li data-plan-step-status={status}>
+              <span className="native-plan-step-number" aria-hidden="true">
+                {index + 1}.
+              </span>
+              <HistoryTrace.TraceTitle className="native-plan-step-title">
+                {title}
+              </HistoryTrace.TraceTitle>
+              {icon ? (
+                <span className="native-plan-step-icon" title={label}>
+                  <HistoryTrace.TraceIcon>
+                    <HugeiconsIcon icon={icon} aria-hidden="true" />
+                  </HistoryTrace.TraceIcon>
+                  <span className="sr-only">{label}</span>
+                </span>
+              ) : (
+                <HistoryTrace.TraceDescription className="native-plan-step-status">
+                  {label}
+                </HistoryTrace.TraceDescription>
+              )}
+            </li>
+          </HistoryTrace.TraceLine>
+        );
+      })}
     </ol>
   );
 }
@@ -58,16 +103,13 @@ export function PlanExecutionProgress({
   outcome,
   open,
   onOpenChange,
-  onLocate,
 }: {
   plan: PlanExecutionSnapshot;
   stale: boolean;
   outcome?: PlanExecutionOutcome;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onLocate: () => void;
 }) {
-  const stepsId = useId();
   const done = plan.steps.filter((step) => step.status === 'completed').length;
   const current =
     plan.steps.find((step) => step.status === 'running') ??
@@ -77,46 +119,73 @@ export function PlanExecutionProgress({
     ? `${outcomeLabels[outcome]}${stale ? ' · 步骤待核实' : ''}`
     : stale
       ? '状态待核实'
-      : done === plan.steps.length
-        ? '正在整理执行结果'
-        : undefined;
+      : undefined;
   const status = turnStatus ?? (current && stepLabels[current.status]);
+  const completed = outcome === 'completed';
   const count = `${done}/${plan.steps.length}`;
   const detail = !turnStatus && current ? `${status} · ${current.title}` : status;
-  const progressLabel = detail ? `已完成 ${count}，${detail}` : `已完成 ${count}`;
+  const progressLabel = completed
+    ? `${count}，${turnStatus}`
+    : detail
+      ? `已完成 ${count}，${detail}`
+      : `已完成 ${count}`;
   return (
-    <section className="background-execution-group native-plan-environment" aria-label="计划">
+    <section className="background-execution-group" aria-label="计划">
       <h3>计划</h3>
-      <div className="native-plan-row">
-        <Button
-          type="button"
-          variant="ghost"
-          className="native-plan-locate"
-          title={plan.title}
-          aria-label={`查看原计划：${plan.title}`}
-          onClick={onLocate}
-        >
-          <HugeiconsIcon icon={BulbIcon} aria-hidden="true" />
-          <span>{plan.title}</span>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          className="native-plan-progress-toggle"
-          title={progressLabel}
-          aria-label={`${open ? '收起' : '展开'}计划步骤，${progressLabel}`}
-          aria-expanded={open}
-          aria-controls={stepsId}
-          onClick={() => onOpenChange(!open)}
-        >
-          <span className="native-plan-progress-count">{count}</span>
-          {status && <span className="native-plan-progress-current">{status}</span>}
-          <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
-        </Button>
-      </div>
-      <div id={stepsId} hidden={!open}>
-        {open && <Steps steps={plan.steps} />}
-      </div>
+      <Trace>
+        <TraceCollapsible open={open} onOpenChange={onOpenChange}>
+          <TraceCollapsibleTrigger
+            title={plan.title}
+            aria-label={`${open ? '收起' : '展开'}计划步骤：${plan.title}，${progressLabel}`}
+          >
+            <TraceLine>
+              <TraceIcon>
+                <HugeiconsIcon icon={Route01Icon} />
+              </TraceIcon>
+              <TraceTitle>{plan.title}</TraceTitle>
+              <TraceDescription>
+                {count}
+                {completed && ` ${outcomeLabels.completed}`}
+              </TraceDescription>
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent>
+            <Trace role="list" aria-label="计划步骤">
+              {plan.steps.map(({ id, title, status }) => {
+                const unconfirmed = status === 'running' && outcome !== undefined;
+                const icon = unconfirmed ? undefined : stepIcons[status];
+                const label = unconfirmed ? '待核实' : stepLabels[status];
+                const traceStatus =
+                  status === 'failed'
+                    ? 'error'
+                    : status === 'pending' || (status === 'running' && !unconfirmed && !stale)
+                      ? status
+                      : undefined;
+                return (
+                  <TraceLine
+                    key={id}
+                    role="listitem"
+                    status={traceStatus}
+                    data-plan-step-status={status}
+                  >
+                    {icon && (
+                      <TraceIcon title={label}>
+                        <HugeiconsIcon icon={icon} aria-hidden="true" />
+                      </TraceIcon>
+                    )}
+                    <TraceTitle title={title}>{title}</TraceTitle>
+                    {icon ? (
+                      <span className="sr-only">{label}</span>
+                    ) : (
+                      <TraceDescription>{label}</TraceDescription>
+                    )}
+                  </TraceLine>
+                );
+              })}
+            </Trace>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+      </Trace>
     </section>
   );
 }
@@ -158,7 +227,7 @@ export function PlanExecutionHistory<T extends PlanExecutionSnapshot>({
                 <span className="native-plan-progress-count">第 {plan.version} 版</span>
                 <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
               </Button>
-              <Steps steps={plan.steps} />
+              <HistorySteps steps={plan.steps} />
             </section>
           ))}
       </div>

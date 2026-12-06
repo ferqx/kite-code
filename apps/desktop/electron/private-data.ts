@@ -1532,12 +1532,12 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         return { created: true, value };
       });
     },
-    finishAnswer(commandId, phase, verifiedRejection) {
+    finishAnswer(commandId, phase, verifiedRejection, planModeExit) {
       return transaction(() => {
         const rows = answerRows(),
           old = rows.find((row) => row.intent.request.commandId === commandId);
         if (!old) throw Error('answer_intent_missing');
-        const value = advanceAnswerRecord(old, phase, verifiedRejection);
+        const value = advanceAnswerRecord(old, phase, verifiedRejection, planModeExit);
         if (
           rows.reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row)), 0) -
             Buffer.byteLength(JSON.stringify(old)) +

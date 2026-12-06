@@ -1600,7 +1600,17 @@ test('file tabs deduplicate full Store Session file identity beyond eight tabs',
         visible
         onClose={() => {}}
         renderFile={({ target }) => (
-          <p data-file={'fileId' in target ? target.fileId : target.handleId}>{target.sessionId}</p>
+          <p
+            data-file={
+              'fileId' in target
+                ? target.fileId
+                : 'handleId' in target
+                  ? target.handleId
+                  : undefined
+            }
+          >
+            {target.sessionId}
+          </p>
         )}
       />
     );
@@ -1706,7 +1716,15 @@ test('local read handles remain distinct from deliveries and release only on exp
         model={model}
         visible
         onClose={() => {}}
-        renderFile={({ target }) => <p>{'handleId' in target ? target.handleId : target.fileId}</p>}
+        renderFile={({ target }) => (
+          <p>
+            {'handleId' in target
+              ? target.handleId
+              : 'fileId' in target
+                ? target.fileId
+                : undefined}
+          </p>
+        )}
       />
     );
   }

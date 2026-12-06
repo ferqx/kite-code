@@ -73,7 +73,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | `task.spawn/follow_up/message/interrupt` | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | `spawn_agent(task_name,message,agent_type?)`。后续用 `target` 指定协作者，发消息和续派使用 `message`。子 Agent 可向 `parent` 投递 |
 | `task.events` | `wait_agent` | 仅在原目录开放的父轮使用。`{}` 等待该轮原派发，`{dispatch_ids}` 等待指定派发，`{timeout_ms}` 有限观察父邮箱 |
 | `task.list` | `list_agents` | `list_agents()` 返回直接子 Agent 的名称、稳定 `target` 和当前状态，每个子 Agent 一行 |
-| `planning.read/write/review/update` | `read_plan`、`write_plan`、`request_plan_review`、`update_plan_progress` | 进度 Tool 由 owner 绑定本次 Run，不接受模型 `run_id`；模型用 `plan_ref/progress_ref/expected_plan_ref/file_base_ref`，宿主核原版本、摘要与进度CAS |
+| `planning.write/review/update` | `write_plan`、`request_plan_review`、`update_plan_progress` | 进度 Tool 由 owner 绑定本次 Run；模型使用已保存回执或运行时提供的准确计划和进度引用，宿主核对原版本、摘要与进度修订 |
 | `browser.structured.*` | `browser_navigate`、`browser_observe_pages`、`browser_snapshot`、`browser_click`、`browser_type`、`browser_fill_form`、`browser_tabs` 等 | 使用当前任务的页面、元素或图片目标；准确参数和原子派发见 [Browser owner](tools/browser/README.md#模型入口) |
 | `skills.load/resource` | `load_skill`、`read_skill_resource` | `id → skill_id`，资源读取另含 `path`。版本由宿主选定并核验。 |
 | MCP 来源／连接／刷新／搜索 | `list_mcp_sources`、`connect_mcp_server`、`refresh_mcp_catalogue`、`search_mcp_tools` | 来源目录用cursor；connect只填server_id；refresh用connection_ref；搜索只给一个准确可调用名与原schema |

@@ -57,6 +57,10 @@ test('inline review renders the original plan as a document and uses the accepte
       ),
     );
   const pending = render(review);
+  expect(pending.querySelector('.plan-review-document-card')?.className).toBe(
+    'plan-review plan-review-document-card',
+  );
+  expect(pending.querySelector('[data-answer-interaction]')).toBeNull();
   const heading = pending.querySelector('.plan-review-document-heading');
   expect(heading?.querySelector('.plan-review-document-meta')?.textContent).toBe('第 2 版');
   expect(heading?.querySelector('h4')?.textContent).toBe('原计划标题');

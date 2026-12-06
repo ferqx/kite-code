@@ -12,6 +12,13 @@ for (const scenario of [
     completed: '"passed":4',
   },
   {
+    name: 'the ordinary composer supports /plan for existing and first messages',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--plan'],
+    env: {},
+    completed: '"planCases":2',
+  },
+  {
     name: 'prompt references show compact rows and support keyboard and pointer selection',
     runner: 'prompt-send-browser-runner.fixture.ts',
     args: ['--references'],

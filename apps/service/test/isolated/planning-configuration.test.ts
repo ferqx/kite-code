@@ -56,7 +56,6 @@ async function fixture(
   privateDirectory(profile.profilePath);
   const requests: Record<string, unknown>[] = [];
   const steps = new Map<string, number>();
-  const referenceReads = new Set<string>();
   let currentCommand = 'work';
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -78,22 +77,7 @@ async function fixture(
       } catch {}
       const step = steps.get(currentCommand) ?? 0;
       if (!review) steps.set(currentCommand, step + 1);
-      let call: Call;
-      try {
-        call = review ? null : await script(step, f);
-      } catch (error) {
-        const key = `${currentCommand}/${step}`;
-        if (
-          !(error instanceof Error) ||
-          error.message !== 'fixture_exact_plan_reference_missing' ||
-          referenceReads.has(key)
-        )
-          throw error;
-        // Model scripts must read a plan that a separate Files operation revised.
-        referenceReads.add(key);
-        steps.set(currentCommand, step);
-        call = { name: 'read_plan', input: {} };
-      }
+      const call = review ? null : await script(step, f);
       const chunk = {
         id: 'response',
         object: 'chat.completion.chunk',
@@ -143,12 +127,7 @@ async function fixture(
         baseURL: `http://127.0.0.1:${provider.port}/v1`,
       },
     ],
-    tools: [
-      ...new Set([
-        ...toolIds,
-        ...(toolIds.some((id) => id.startsWith('planning.')) ? ['planning.read'] : []),
-      ]),
-    ].map((id) => ({
+    tools: [...new Set(toolIds)].map((id) => ({
       id,
       definitionVersion:
         id === 'files.read' ? '5' : id === 'files.write' ? '3' : id === 'files.edit' ? '2' : '1',
@@ -273,6 +252,21 @@ async function fixture(
       return store.getExtensionRecord({ sessionId: 's', extensionId: planningExtensionId, key });
     },
     async planRef(plan: Record<string, Json>): Promise<string> {
+      const messages = requests.at(-1)?.messages as { role: string; content: string }[] | undefined;
+      for (const message of messages ?? []) {
+        if (message.role !== 'user') continue;
+        try {
+          const source = JSON.parse(message.content);
+          if (
+            source?.kind === 'current_plan_reference' &&
+            source.planId === plan.planId &&
+            source.version === plan.version &&
+            source.digest === plan.digest &&
+            typeof source.plan_ref === 'string'
+          )
+            return source.plan_ref;
+        } catch {}
+      }
       for (const row of (await store.listExecutions('s')).reverse()) {
         const data = (row.result as { details?: Record<string, Json> } | null)?.details;
         const original = (data?.current ?? data) as Record<string, Json> | undefined;
@@ -1070,6 +1064,7 @@ test('ordinary workspace write and edit keep snapshots without becoming turn att
 
 test('ordinary file tools edit the exact Plan before approval through its owner; backup restores the actual latest bytes', async () => {
   let path = '';
+  let previousPath = '';
   const f = await fixture(
     { requirePlan: true },
     ['planning.write', 'planning.review', 'planning.update', 'files.read', 'files.write'],
@@ -1100,6 +1095,7 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
         return { name: 'read_file', input: { path } };
       }
       if (step === 3) {
+        previousPath = path;
         const read = (await f.store.listExecutions('s'))
           .filter((x) => x.definitionId === 'files.read')
           .at(-1)!;
@@ -1115,6 +1111,8 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
         expect(current.version).toBe(2);
         expect(plan.body).toBe('Revised 中文 plan');
         expect(readFileSync(path, 'utf8')).toBe(String(plan.body));
+        expect(path).not.toBe(previousPath);
+        expect(readFileSync(previousPath, 'utf8')).toBe('External changed 中文 plan');
         return {
           name: 'request_plan_review',
           input: { plan_ref: await f.planRef(current) },
@@ -1122,18 +1120,29 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
       }
       if (step === 5)
         return {
-          name: 'write_file',
-          input: { path: 'result.txt', content: 'approved result' },
-        };
-      if (step === 6) {
-        const effect = (await f.store.listExecutions('s'))
-          .filter((x) => x.definitionId === 'files.write')
-          .at(-1)!;
-        return {
           name: 'update_plan_progress',
           input: {
             plan_ref: await f.planRef(current),
             progress_ref: null,
+            step_id: 'a',
+            status: 'running',
+          },
+        };
+      if (step === 6)
+        return {
+          name: 'write_file',
+          input: { path: 'result.txt', content: 'approved result' },
+        };
+      if (step === 7) {
+        const executions = await f.store.listExecutions('s');
+        const started = executions.find((x) => x.definitionId === 'planning.update')!;
+        const effect = executions.filter((x) => x.definitionId === 'files.write').at(-1)!;
+        return {
+          name: 'update_plan_progress',
+          input: {
+            plan_ref: await f.planRef(current),
+            progress_ref: (started.result as { details: { progress_ref: string } }).details
+              .progress_ref,
             step_id: 'a',
             status: 'completed',
             execution_id: effect.id,
@@ -1168,6 +1177,7 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
     expect(backup.manifest.version).toBe(20);
     await inspectProfileBackup({ directory: backup.directory });
     writeFileSync(path, 'After backup');
+    writeFileSync(previousPath, 'Previous version after backup');
     const restored = await restoreProfileBackup({
       profile: { dataRoot: f.profile.dataRoot, profile: f.profile.profile },
       expectedStoreId: f.base.expectedStoreId,
@@ -1176,10 +1186,11 @@ test('ordinary file tools edit the exact Plan before approval through its owner;
     });
     expect(restored.storeId).not.toBe(f.base.expectedStoreId);
     expect(readFileSync(path, 'utf8')).toBe('Latest unreviewed modification');
+    expect(readFileSync(previousPath, 'utf8')).toBe('External changed 中文 plan');
   } finally {
     await f.close();
   }
-}, 20000);
+}, 40000);
 
 test('default business catalogue is installed once; no host flags leaves ordinary chat unconstrained and versions reject before Provider', async () => {
   const f = await fixture({}, [], async () => null);
@@ -1289,18 +1300,33 @@ test('requirePlan initializes before first real Provider call; user review and a
         };
       if (step === 2)
         return {
+          name: 'update_plan_progress',
+          input: {
+            plan_ref: await f.planRef(current),
+            progress_ref: null,
+            step_id: 'a',
+            status: 'running',
+          },
+        };
+      if (step === 3)
+        return {
           name: 'write_file',
           input: { path: 'ledger.txt', content: 'one actual effect' },
         };
-      if (step === 3) {
-        const actual = (await f.store.listExecutions('s')).find(
+      if (step === 4) {
+        const executions = await f.store.listExecutions('s');
+        const started = executions.find(
+          (x) => x.runId === runId && x.definitionId === 'planning.update',
+        )!;
+        const actual = executions.find(
           (x) => x.runId === runId && x.definitionId === 'files.write',
         )!;
         return {
           name: 'update_plan_progress',
           input: {
             plan_ref: await f.planRef(current),
-            progress_ref: null,
+            progress_ref: (started.result as { details: { progress_ref: string } }).details
+              .progress_ref,
             step_id: 'a',
             status: 'completed',
             execution_id: actual.id,
@@ -1374,7 +1400,7 @@ test('requirePlan initializes before first real Provider call; user review and a
   }
 }, 15000);
 
-test('global exact Planning Action requests approval in Request Approval, allows trusted Auto/Full, and denies untrusted work without any Model', async () => {
+test('global exact Planning Action saves without tool approvals in each trusted mode and denies untrusted work', async () => {
   for (const mode of ['auto', 'accept_edits', 'full'] as const) {
     const f = await fixture({}, [], async () => null, { mode });
     try {
@@ -1395,40 +1421,14 @@ test('global exact Planning Action requests approval in Request Approval, allows
           },
         },
       });
-      if (mode === 'accept_edits') {
-        const card = await until(
-          async () =>
-            (
-              await f.store.listInteractions({
-                expectedStoreId: f.base.expectedStoreId,
-                sessionId: 's',
-                state: 'pending',
-              })
-            ).interactions.find((x) => x.kind === 'approval') ?? null,
-        );
-        expect(card.definitionId).toBe(`${planningExtensionId}/planning.write`);
-        expect(card.request).toMatchObject({ policy: { effects: ['record_write'], mode } });
-        expect(await f.record('plan.current')).toBeNull();
-        expect(f.requests).toHaveLength(0);
-        await f.runtime.answerInteraction({
-          ...f.base,
-          commandId: 'approve-idle',
-          presentationSessionId: 's',
-          interactionId: card.id,
-          expectedRevision: card.revision,
-          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-        });
-      }
       const done = await f.runtime.waitForCommand('idle-governance', { timeoutMs: 5000 });
       const execution = await f.store.getExecution(
         String((done.receipt as Record<string, Json>).executionId),
       );
       expect(execution).toMatchObject({ kind: 'job', runId: null, status: 'succeeded' });
       expect(execution?.authorization?.check).toBeUndefined();
-      if (mode !== 'accept_edits') {
-        expect(execution?.authorization?.human).toBeUndefined();
-        expect((await f.store.listInteractions({ ...f.base })).interactions).toHaveLength(0);
-      }
+      expect(execution?.authorization?.human).toBeUndefined();
+      expect((await f.store.listInteractions({ ...f.base })).interactions).toHaveLength(0);
       expect(await f.record('plan.current')).not.toBeNull();
       expect(f.requests).toHaveLength(0);
       expect((await f.store.getView('s')).runs).toHaveLength(0);
@@ -1510,7 +1510,17 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
           name: 'request_plan_review',
           input: { plan_ref: await f.planRef(current) },
         };
-      if (step === 4 || step === 6)
+      if (step === 6)
+        return {
+          name: 'update_plan_progress',
+          input: {
+            plan_ref: await f.planRef(current),
+            progress_ref: null,
+            step_id: 'a',
+            status: 'running',
+          },
+        };
+      if (step === 4 || step === 7)
         return {
           name: 'write_file',
           input: {
@@ -1518,8 +1528,10 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
             content: 'Exact A version only',
           },
         };
-      if (step === 7) {
-        const written = (await f.store.listExecutions('s')).find(
+      if (step === 8) {
+        const executions = await f.store.listExecutions('s');
+        const started = executions.find((x) => x.definitionId === 'planning.update')!;
+        const written = executions.find(
           (execution) =>
             execution.definitionId === 'files.write' && execution.status === 'succeeded',
         )!;
@@ -1527,7 +1539,8 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
           name: 'update_plan_progress',
           input: {
             plan_ref: await f.planRef(current),
-            progress_ref: null,
+            progress_ref: (started.result as { details: { progress_ref: string } }).details
+              .progress_ref,
             step_id: 'a',
             status: 'completed',
             execution_id: written.id,
@@ -1583,6 +1596,7 @@ test('reusing an earlier Plan ID keeps old reviews historical and requires a new
 
 test('ordinary Plan file edit after approval creates v2 and cannot spend the original approval on workspace effects', async () => {
   let planPath = '';
+  let approvedPath = '';
   const f = await fixture(
     { requirePlan: true },
     [
@@ -1608,15 +1622,14 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
       const current = (await f.record('plan.current'))!.value as Record<string, Json>;
       const plan = (await f.record(String(current.key)))!.value as Record<string, Json>;
       planPath = join(f.profile.profilePath, String((plan.file as Record<string, Json>).path));
-      if (step === 1 || step === 5)
+      if (step === 1)
         return {
           name: 'request_plan_review',
-          input: {
-            plan_ref: await f.planRef(current),
-          },
+          input: { plan_ref: await f.planRef(current) },
         };
       if (step === 2) return { name: 'read_file', input: { path: planPath } };
       if (step === 3) {
+        approvedPath = planPath;
         const read = (await f.store.listExecutions('s')).find(
           (e) => e.definitionId === 'files.read',
         )!;
@@ -1638,7 +1651,26 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
           input: { path: 'stale-approval.txt', content: 'Must never be written' },
         };
       }
+      if (step === 5) {
+        const execution = (await f.store.listExecutions('s')).find(
+          (row) => row.definitionId === 'files.edit' && row.status === 'succeeded',
+        )!;
+        const edited = JSON.parse(String((execution.result as Record<string, Json>).content));
+        expect(edited.path).toBe(planPath);
+        expect(edited.plan_ref).toMatch(/^plan\.state\.[a-f0-9]{64}$/);
+        return { name: 'request_plan_review', input: { plan_ref: edited.plan_ref } };
+      }
       if (step === 6)
+        return {
+          name: 'update_plan_progress',
+          input: {
+            plan_ref: await f.planRef(current),
+            progress_ref: null,
+            step_id: 'a',
+            status: 'running',
+          },
+        };
+      if (step === 7)
         return {
           name: 'write_file',
           input: {
@@ -1646,15 +1678,18 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
             content: 'Written under the exact new approval',
           },
         };
-      if (step === 7) {
-        const written = (await f.store.listExecutions('s'))
+      if (step === 8) {
+        const executions = await f.store.listExecutions('s');
+        const started = executions.find((x) => x.definitionId === 'planning.update')!;
+        const written = executions
           .filter((e) => e.definitionId === 'files.write' && e.status === 'succeeded')
           .at(-1)!;
         return {
           name: 'update_plan_progress',
           input: {
             plan_ref: await f.planRef(current),
-            progress_ref: null,
+            progress_ref: (started.result as { details: { progress_ref: string } }).details
+              .progress_ref,
             step_id: 'a',
             status: 'completed',
             execution_id: written.id,
@@ -1664,7 +1699,7 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
       }
       return null;
     },
-    { mode: 'full' },
+    { mode: 'accept_edits' },
   );
   try {
     await f.submit();
@@ -1677,6 +1712,8 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
     });
     expect((await f.done()).run?.status).toBe('completed');
     expect(readFileSync(planPath, 'utf8')).toBe('Changed unapproved plan');
+    expect(readFileSync(approvedPath, 'utf8')).toBe('Original approved plan');
+    expect(planPath).not.toBe(approvedPath);
     expect((await f.record('plan.current'))!.value).toMatchObject({ version: 2 });
     expect(
       (await f.store.listExecutions('s'))
@@ -1700,6 +1737,9 @@ test('ordinary Plan file edit after approval creates v2 and cannot spend the ori
     );
     expect(await f.record(`run/${await f.runId()}/approval/approved-file/1`)).not.toBeNull();
     expect(await f.record(`run/${await f.runId()}/approval/approved-file/2`)).not.toBeNull();
+    expect(
+      (await f.store.listInteractions({ ...f.base })).interactions.map((card) => card.kind),
+    ).toEqual(['plan_review', 'plan_review']);
   } finally {
     await f.close();
   }
@@ -1777,21 +1817,34 @@ test('Plan publication after physical write rejects pending approval and preserv
           };
         if (step === 2 && !externalChange)
           return {
+            name: 'update_plan_progress',
+            input: {
+              plan_ref: await f.planRef(current),
+              progress_ref: null,
+              step_id: 'a',
+              status: 'running',
+            },
+          };
+        if (step === 3 && !externalChange)
+          return {
             name: 'write_file',
             input: {
               path: 'recovered-publication.txt',
               content: 'Publication is complete and approved',
             },
           };
-        if (step === 3 && !externalChange) {
-          const written = (await f.store.listExecutions('s'))
+        if (step === 4 && !externalChange) {
+          const executions = await f.store.listExecutions('s');
+          const started = executions.find((x) => x.definitionId === 'planning.update')!;
+          const written = executions
             .filter((e) => e.definitionId === 'files.write' && e.status === 'succeeded')
             .at(-1)!;
           return {
             name: 'update_plan_progress',
             input: {
               plan_ref: await f.planRef(current),
-              progress_ref: null,
+              progress_ref: (started.result as { details: { progress_ref: string } }).details
+                .progress_ref,
               step_id: 'a',
               status: 'completed',
               execution_id: written.id,

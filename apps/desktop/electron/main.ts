@@ -55,6 +55,7 @@ import {
   assertNativeSender,
   registerNativeIpc,
   registerNativeModelPreferenceIpc,
+  registerNativePlanModeIpc,
   registerNativeStartupIpc,
   registerNativeThemeIpc,
   registerNativeWindowIpc,
@@ -118,6 +119,13 @@ configureMacosElectronResize(
   typeof __KITE_DESKTOP_MACOS_RESIZE__ === 'undefined' ? null : __KITE_DESKTOP_MACOS_RESIZE__,
 );
 const inputAssets = __KITE_DESKTOP_NATIVE_ASSETS__;
+const planModePreferences = () =>
+  nativeDisplayPreferences(
+    join(app.getPath('userData'), 'plan-mode'),
+    (value): value is boolean => typeof value === 'boolean',
+    5,
+    'plan_mode',
+  );
 const candidate =
   !!inputAssets &&
   typeof inputAssets === 'object' &&
@@ -495,6 +503,8 @@ async function openCaller(): Promise<NativeCaller> {
       join(app.getAppPath(), 'git-worker.cjs'),
       admittedService.setUserSkillEnabled,
       admittedService.startupWorktree,
+      (storeId, sessionId) =>
+        planModePreferences().remember(JSON.stringify([storeId, sessionId]), false),
     );
     scheduledTasks = new ScheduledTaskRunner(paired.client, privateData);
     caller.setScheduledTasks(scheduledTasks);
@@ -1060,6 +1070,12 @@ void app
       selectedScope() {
         return caller?.browserScope('input');
       },
+    });
+    registerNativePlanModeIpc({
+      ipcMain,
+      window: () => window,
+      rendererUrl,
+      preferences: planModePreferences,
     });
     registerNativeModelPreferenceIpc({
       ipcMain,

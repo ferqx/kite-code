@@ -38,7 +38,7 @@ export interface PromptEditorProps {
   disabled: boolean;
   inputRef?: Ref<PromptEditorHandle>;
   onChange(value: string): void;
-  onSend(): void;
+  onSend(text: string): void;
   onFiles?(files: readonly File[]): void;
   shortcuts?: readonly PromptShortcut[];
   beforeInput?: ReactNode;
@@ -97,6 +97,7 @@ export function PromptEditor(props: PromptEditorProps) {
       ? (props.shortcuts ?? []).filter(
           (item) =>
             item.trigger === token.trigger &&
+            (!item.wholeDraft || (token.start === 0 && token.end === text.length)) &&
             (item.trigger === '/'
               ? item.id.toLowerCase().startsWith(query)
               : `${item.id} ${item.label} ${item.search ?? ''}`.toLowerCase().includes(query)),
@@ -303,7 +304,8 @@ export function PromptEditor(props: PromptEditorProps) {
       at.start !== token.start ||
       at.end !== token.end ||
       at.trigger !== token.trigger ||
-      at.query !== token.query
+      at.query !== token.query ||
+      (choice.wholeDraft && (at.start !== 0 || at.end !== element.value.length))
     )
       return;
     setOpened(undefined);
@@ -523,7 +525,7 @@ export function PromptEditor(props: PromptEditorProps) {
             )
               return;
             event.preventDefault();
-            current.current.onSend();
+            current.current.onSend(event.currentTarget.value);
           }}
           onClick={(event) => {
             snapReferenceSelection(event.currentTarget);

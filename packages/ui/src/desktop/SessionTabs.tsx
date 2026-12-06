@@ -76,6 +76,14 @@ export type SessionFileTarget =
       readonly name: string;
       readonly mediaType: string;
       readonly uploaded?: true;
+    }
+  | {
+      readonly kind: 'plan-file-preview';
+      readonly storeId: string;
+      readonly sessionId: string;
+      readonly messageId: string;
+      readonly name: string;
+      readonly writeExecution?: { id: string; resultRevision: string };
     };
 export interface SessionFilePageProps {
   readonly target: SessionFileTarget;
@@ -661,7 +669,13 @@ export function useSessionTabs(
   };
   const openFile = (target: SessionFileTarget, title: string) => {
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
-    const id = `file-${JSON.stringify([target.storeId, target.sessionId, 'handleId' in target ? ['local', target.handleId] : target.fileId])}`;
+    const fileKey =
+      'handleId' in target
+        ? ['local', target.handleId]
+        : 'messageId' in target
+          ? ['plan-read', target.messageId]
+          : target.fileId;
+    const id = `file-${JSON.stringify([target.storeId, target.sessionId, fileKey])}`;
     const existing = latest.current.tabs.find((tab) => tab.id === id);
     intent.current++;
     const tab: SessionTab = {

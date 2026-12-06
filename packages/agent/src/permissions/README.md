@@ -98,6 +98,8 @@ Service 的[权限装配](../../../../apps/service/src/permission-configuration.
 
 `CapabilityDescription.internalRecordOnly=true` 是可信分类事实，只接纳非空且全部为 `read/record_write` 的效果，并进入原 revision／快照摘要。硬拒绝、真实注册、信任和控制核验仍先执行；普通 `record_write`、unknown 或混入 external／process／network／workspace 的描述不能借此免审批。默认 [Task classifier](task-request.ts) 的创建工具和子 Job 分类核对完整且未覆写的正式角色声明、原请求和实际已注册定义，自定义角色来源仍保守。普通权限的同一可信 Task 路由将 `tool/task.message@1` 归为仅写内部信箱，分类与角色选择无关。Service 只装配实际来源，模型的角色名或配置正文不授予这项事实。后续实际工作、计划门禁和注入权限沿各自的规则判定。[消息与结果归属](../extensions/task/README.md#完成通知与观察)
 
+默认宿主的内置方案工具和对应 Action 使用内部记录分类。普通文件工具仅在文件适配器证实目标是原会话登记的当前方案文件时采用此分类，委派 Action 在原 Session 和准确输入下保存新版本。方案实施审阅由 Planning 业务义务收集用户决定。项目文件编辑和外部文件操作继续按原能力分类。 [Planning owner](../business/planning/README.md)
+
 [check-context.ts](check-context.ts) 的 `createPermissionCheckContextReader` 通过只读 Runtime 接口核实际 Execution／Run／Command／Session／Workspace、主体、root work 和真实 carrier 父子链，形成 `rootUserTask/parentUserTask/isChild/role` 及准确计划观察。身份或来源不完整时返回 unknown，不按同名任务、客户端标签或 fixture 元数据推导。读取前后核取消；审阅材料只保存稳定 Run 身份，不把自身审批等待进度纳入请求绑定；Core 仍独立核当前 active／取消／fencing。历史拒绝只取同范围中其他执行的已保存拒绝，不将当前被审核执行的结果反向加入自身请求，保证完成后的绑定复核仍是同一审阅材料。task、plan 和历史拒绝原因始终是低信任审阅材料，不是授权或派发命令。
 
 父子权限交集沿 [Runtime.childPermissions](../runtime.ts) 保留每一方的实际策略。准确 Worktree 的完整决策封存也经此 child 合成器核来源后重新绑定。某一方明确提供 `approval` 且没有 check，或 check 明确 `requireApproval=true`，即形成独立人工要求。真实 checker 的 `approve_once` 仍须满足硬拒绝、父人工要求及 Workflow minimum。默认 Shell 审核成功后按实际分类和独立授权约束处理，超时或审核器不可用则结束本次 Shell 调用。通用策略可沿各自合同处理缺少审核器或独立人工要求。

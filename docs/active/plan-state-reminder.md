@@ -18,6 +18,8 @@
 
 当前 [Agent 模型上下文](../../packages/agent/src/model-context.ts)先放无 placement 的静态来源，再放带出处的低权限项目来源及唯一动态块，最后接原会话历史。[Planning 业务叶](../../packages/agent/src/business/planning/README.md#计划与真实来源)按 Core 当前 Run 和实际批准证明贡献状态。普通、压缩和展开共用组装，实际权限、业务必要条件及完整来源 freshness 独立核验。[上下文与子结果决定](../../.agents/notes/implemented/architecture/2026-11-14-agent-context-and-completion-delivery.md)记录位置调整及缓存代价。
 
+同轮压缩点已采用后，Planning 把核实的步骤状态及原执行回执引用作为独立来源交给正常模型请求。Core 从封存的模型请求确认该来源确已送达；派发时仍对照当前进度修订。写入压缩摘要和恢复计划进度各保留其原来源。
+
 推荐消息顺序：
 
 ```text
@@ -33,7 +35,7 @@ Synthetic runtime-state message(exactly one)
 动态 runtime block 只从当前 epoch 的 PlanningState 构建。缺少当前 schema version、format epoch 或
 PlanDocument V2 身份的恢复数据不会进入 Context Projection、token preflight 或 Provider 调用。
 
-项目 `CLAUDE.md`/`AGENTS.md` 作为带来源标记的 synthetic user context 注入，不能提升为 System 权限；每个模型请求从磁盘重新生成 snapshot，它位于动态状态之前，二者后接原会话历史。规则和动态状态仍在原请求生效，变化时历史部分的缓存可能重新计算。其 snapshot revision 与当前 Prompt metadata 共同进入环境 digest。加载预算为单文件 16 KiB、快照 64 KiB 且最多 16,384 tokens，超限文件产生 warning 并整体跳过，不静默截断。production builtin 名称、description 与 JSON schema 不随 Planning/Building 变化；文件、Shell 与本 Run 已选且对模型可见的协作工具定义不随计划批准状态重写，已绑定动态 MCP 也不因该状态变化消失。Planning 的动态 Runtime block 引导模型只做只读检查；Runtime Policy 允许 Planning 非 Full 的 Workspace read-only baseline Shell direct，已知 external/sensitive scope 进入 Accept/Auto durable approval queue；文件编辑、子 Agent 派发与其他 Tool／Job 依实际能力判定。计划待批时，仅获准的计划管理、准确方案文件编辑和可信只读调用可通过 Planning 门禁，拒绝以原 Tool Result 交还模型。Capability 未加载、execution surface 收窄和 plan recovery 仍可改变工具面；不得把 phase-stable 声明误解为执行许可。PTY Prompt 场景若在 planning 中声明成功完成，必须经由真实 Runtime context 投影取得保存 Plan 的 identity，再驱动 submit、批准和 `update_plan` 完成 lifecycle，并以真实 request/UI evidence 验证该路径；`plan-review` 与 write-plan `tool-lifecycle` 场景另在只读、turn-scoped Runtime Store window 中证明 draft 的唯一 `completion.blocked(code=plan_draft_pending, planning=planning_draft, correctionAttempt=1)` 先于 continuation，并以 `run.completed`/`turn.completed` 收敛。所有场景都不能以第二个文本 final 绕过 completion guard。
+项目 `CLAUDE.md`/`AGENTS.md` 作为带来源标记的 synthetic user context 注入，不能提升为 System 权限；每个模型请求从磁盘重新生成 snapshot，它位于动态状态之前，二者后接原会话历史。规则和动态状态仍在原请求生效，变化时历史部分的缓存可能重新计算。其 snapshot revision 与当前 Prompt metadata 共同进入环境 digest。加载预算为单文件 16 KiB、快照 64 KiB 且最多 16,384 tokens，超限文件产生 warning 并整体跳过，不静默截断。production builtin 名称、description 与 JSON schema 不随 Planning/Building 变化；文件、Shell 与本 Run 已选且对模型可见的协作工具定义不随计划批准状态重写，已绑定动态 MCP 也不因该状态变化消失。Planning 的动态 Runtime block 引导模型只做只读检查；Runtime Policy 允许 Planning 非 Full 的 Workspace read-only baseline Shell direct，已知 external/sensitive scope 进入 Accept/Auto durable approval queue；文件编辑、子 Agent 派发与其他 Tool／Job 依实际能力判定。计划待批时，仅获准的计划管理、准确方案文件编辑和可信只读调用可通过 Planning 门禁，拒绝以原 Tool Result 交还模型。Capability 未加载、execution surface 收窄和 plan recovery 仍可改变工具面；不得把 phase-stable 声明误解为执行许可。显式 `/plan` 允许已结算的只读交流直接结束，Planning 不再为它追加完成纠正请求。方案实施的 PTY 场景使用实际保存的 Plan 引用、人工审核和步骤回执完成原 Run，并核对该轮的模型请求中没有 Planning 完成纠正。 [Planning owner](../../packages/agent/src/business/planning/README.md)
 
 工具协议链必须保留原始 assistant tool call 与对应 tool result 关系。不得为了缓存命中率把工具结果改写为普通用户消息，或将 transient binding/tool schema 固化进长期 transcript。
 

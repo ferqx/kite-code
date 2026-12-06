@@ -142,7 +142,7 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
       expect(actual!.events.filter((event) => event.type === 'run.finished')).toEqual([
         expect.objectContaining({ type: 'run.finished', status: 'completed' }),
       ]);
-      expect(server.getWorkRequestCount()).toBe(7);
+      expect(server.getWorkRequestCount()).toBe(6);
       const request = server.getWorkRequests()[0];
       expect(request).toBeDefined();
       const messages = request!.messages.map((message) => ({
@@ -212,7 +212,7 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
               description?: string;
               parameters?: {
                 properties?: {
-                  preset?: { description?: string; enum?: string[] };
+                  agent_type?: { description?: string; enum?: string[] };
                 };
               };
             };
@@ -223,14 +223,15 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
       expect(toolNames).toContain('write_plan');
       expect(toolNames).toContain('edit_file');
       expect(toolNames).toContain('write_file');
-      expect(toolNames).toContain('shell_execute');
+      expect(toolNames).toContain('exec_command');
+      expect(toolNames).not.toContain('read_plan');
       const readFile = tools.find((tool) => tool.function?.name === 'read_file')?.function;
-      expect(readFile?.description).toContain('start_line');
+      expect(readFile?.description).toContain('offset');
       expect(readFile?.description).toContain('next_line');
       const task = tools.find((tool) => tool.function?.name === 'spawn_agent')?.function;
-      expect(task?.description).toContain('Delegate a concrete scoped prompt');
-      expect(task?.parameters?.properties?.preset?.enum).toEqual(['general', 'explore']);
-      expect(task?.parameters?.properties?.preset?.description).toContain(
+      expect(task?.description).toContain('concrete assignment');
+      expect(task?.parameters?.properties?.agent_type?.enum).toEqual(['general', 'explore']);
+      expect(task?.parameters?.properties?.agent_type?.description).toContain(
         'Optional trusted preset',
       );
     },

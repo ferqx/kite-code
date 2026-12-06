@@ -32,10 +32,7 @@ describe('TUI PTY System — Plan Draft (write_plan)', () => {
     server = createMockModelServer();
     workspace = createTestWorkspace();
 
-    // Shared mock responses — write_plan in planning phase.
-    // Response #1: write_plan tool call with v2 args
-    // Response #2: agent text after drafting
-    // Response #3: deterministic response to the explicit building-phase probe.
+    // The model requests review in its ordinary follow-up to the saved draft.
     server.setResponses([
       {
         message: {
@@ -58,12 +55,6 @@ describe('TUI PTY System — Plan Draft (write_plan)', () => {
         },
       },
       {
-        expectedRequest: {
-          toolResults: [{ toolCallId: 'call_write_1', contentIncludes: ['"planId"'] }],
-        },
-        message: { content: 'Plan draft saved. Ready for review when you are.' },
-      },
-      {
         response(request) {
           const result = request.messages.find(
             (message) => message.role === 'tool' && message.tool_call_id === 'call_write_1',
@@ -74,6 +65,7 @@ describe('TUI PTY System — Plan Draft (write_plan)', () => {
               toolResults: [{ toolCallId: 'call_write_1', contentIncludes: ['"planId"'] }],
             },
             message: {
+              content: 'Plan draft saved. Ready for review when you are.',
               tool_calls: [
                 {
                   id: 'call_submit_1',
@@ -118,10 +110,9 @@ describe('TUI PTY System — Plan Draft (write_plan)', () => {
       // Wait for the plan draft follow-up text
       await waitForText(() => tui.outputSinceLastAction(), 'Plan draft saved', 15000);
       await waitForText(() => tui.viewport(), '方案审核', 15_000);
-      // The current review contract requires an explicit mode; no empty Enter approval.
+      // Approval is explicit and leaves the current tool permission mode in place.
       tui.write('\x1b[B');
-      tui.write('\x1b[B');
-      await waitForText(() => tui.viewport(), '2. 在接受编辑模式下开始执行', 5_000);
+      await waitForText(() => tui.viewport(), '❯ 1. 批准此计划', 5_000);
       await tui.settleScreen();
       tui.write('\r');
       await waitForText(() => tui.viewport(), 'Plan completed successfully.', 15_000);
