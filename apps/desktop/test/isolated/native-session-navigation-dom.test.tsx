@@ -3002,7 +3002,11 @@ test('ordinary Native input queues on the exact Run for held, unheld and unknown
           modelId: 'model',
         },
       });
-      expect('extensionInputs' in submissions[0]!.intent).toBe(false);
+      expect(submissions[0]!.intent).toMatchObject({
+        extensionInputs: [
+          { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'revision' } },
+        ],
+      });
       expect(f.observedRun()).toEqual(original);
     } finally {
       await f.close();

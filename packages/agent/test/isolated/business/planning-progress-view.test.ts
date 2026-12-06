@@ -180,6 +180,82 @@ test('plan approval observations preserve exact Run requirements without Agent p
   expect(disabled.content).not.toContain('Do not ask again');
   expect(disabled.content).not.toContain('phase:');
 });
+
+test('compacted dispatch only accepts the exact restored progress and its original verified effect', async () => {
+  const f = await fixture();
+  const original = f.rows.get('progress/p/1')!;
+  const receipt = {
+    executionId: 'original-effect',
+    attempt: 1,
+    definitionId: 'files.write',
+    definitionVersion: '3',
+    inputDigest: 'original-input',
+    resultRevision: '1',
+  };
+  f.put('progress/p/1', {
+    ...(original.value as Record<string, Json>),
+    steps: { one: { status: 'completed', receipt } },
+  });
+  const execution = f.context.getExecution;
+  let outcome: 'succeeded' | 'outcome_unknown' = 'succeeded';
+  f.context.getExecution = async (id) =>
+    id === receipt.executionId
+      ? {
+          ...receipt,
+          id,
+          kind: 'tool',
+          status: outcome,
+          originStoreId: 'store',
+          sessionId: 'session',
+          runId: 'run',
+          result: null,
+        }
+      : execution(id);
+  const capture = () =>
+    f.business.extension.context!.capture(
+      {
+        sessionId: 'session',
+        runId: 'run',
+        workspaceId: 'workspace',
+        definitionId: 'fixed',
+        input: { kind: 'model_request', planStateSources: true, restorePlanningProgress: true },
+      },
+      f.context,
+    );
+  const restored = (await capture()).find(({ kind }) => kind === 'planning_progress')!;
+  expect(JSON.parse(restored.content)).toMatchObject({
+    steps: { one: { status: 'completed', receipt } },
+  });
+  const run = (await f.context.getRun('run'))!;
+  const evaluate = (digest: string) =>
+    f.business.conditions.evaluate(run.requirements, 'dispatch', {
+      boundary: {
+        sessionId: run.sessionId,
+        runId: run.id,
+        executionId: 'next-effect',
+        kind: 'tool',
+        definitionId: 'files.write',
+        definitionVersion: '3',
+        attempt: 1,
+      },
+      forRequirement: async () => ({
+        ...f.context,
+        readCompactedDecisionEvidence: async () => ({
+          toolResults: [],
+          restoredProgress: { id: restored.id, digest },
+        }),
+      }),
+    });
+  expect(await evaluate(restored.digest)).toMatchObject([{ outcome: 'satisfied' }]);
+  await expect(evaluate('different-source')).rejects.toThrow('plan_progress_read_required');
+  const saved = f.rows.get('progress/p/1')!;
+  f.rows.set(saved.key, { ...saved, revision: '2' });
+  await expect(evaluate(restored.digest)).rejects.toThrow('plan_progress_read_required');
+  f.rows.set(saved.key, saved);
+  outcome = 'outcome_unknown';
+  expect((await capture()).some(({ kind }) => kind === 'planning_progress')).toBe(false);
+  await expect(evaluate(restored.digest)).rejects.toThrow('plan_progress_read_required');
+});
 test('desktop projection returns only compact, approved steps and changes with the current version', async () => {
   const f = await fixture();
   const read = async (history = false) =>

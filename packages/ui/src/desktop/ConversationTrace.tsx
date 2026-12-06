@@ -18,11 +18,17 @@ import type { Message } from './types';
 export const traceKey = (boundary: Message) =>
   `trace-after:${boundary.presentationKey ?? boundary.id}`;
 
-const standaloneTools = new Set(['task', 'spawn_agent', 'planning.review', 'request_plan_review']);
+const standaloneTools = new Set(['task', 'spawn_agent', 'request_plan_review']);
+
+export const isPlanReviewDocument = (message: Message) =>
+  message.role === 'tool' &&
+  message.toolName === 'planning.review' &&
+  (message.presentation === 'standalone' || message.status === 'completed');
 
 export const isStandaloneTraceTool = (message: Message) =>
   message.role === 'tool' &&
   (message.presentation === 'standalone' ||
+    isPlanReviewDocument(message) ||
     isImageViewTool(message) ||
     standaloneTools.has(message.toolName ?? ''));
 

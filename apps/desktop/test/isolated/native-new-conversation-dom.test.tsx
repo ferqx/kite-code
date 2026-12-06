@@ -1473,15 +1473,18 @@ test('saving after accepted saved input uses the consumed draft revision in the 
   try {
     await act(async () => f.root.render(<NativeDesktop testDiagnostics />));
     await f.click('Original A');
+    await f.edit('/plan', '当前会话私有草稿');
+    await f.click('发送明确的新轮次');
+    const plan = () => f.host.querySelector('[aria-label="关闭计划模式"]');
+    expect(plan()).not.toBeNull();
     await f.edit('saved and submitted A', '当前会话私有草稿');
     await f.click('保留草稿');
-    const plan = f.host.querySelector<HTMLInputElement>('[aria-label="先审核计划"]')!;
-    await act(async () => plan.click());
-    expect(plan.checked).toBe(true);
     await f.click('发送计划任务');
     expect(f.saved.get('a')?.revision).toBe(3);
     expect(promptValue(f.input('当前会话私有草稿'))).toBe('');
-    expect(plan.checked).toBe(false);
+    expect(plan()).not.toBeNull();
+    await f.click('关闭计划模式');
+    expect(plan()).toBeNull();
     await f.edit('new draft B', '当前会话私有草稿');
     await f.click('保留草稿');
     expect(f.writes().map((input) => input.revision)).toEqual([1, 3]);
@@ -2315,11 +2318,14 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
     const editor = f.input('当前会话私有草稿') as HTMLTextAreaElement;
     const action = () => editor.form?.querySelector<HTMLButtonElement>('.composer-actions button');
     await f.until(() => action()?.disabled === false);
-    const originalAction = action();
+    expect(action()?.getAttribute('aria-label')).toBe('排队后续输入');
+    let stopAction: HTMLButtonElement | undefined;
     for (const page of ['pending', 'omitted'] as const) {
       questionPage = page;
       await f.refreshFacts();
-      expect(action() === originalAction).toBe(true);
+      if (page === 'pending') stopAction = action() ?? undefined;
+      expect(stopAction).toBeDefined();
+      expect(action() === stopAction).toBe(true);
       expect(action()?.getAttribute('aria-label')).toBe('停止任务');
       expect(f.input('当前会话私有草稿') === editor).toBe(true);
       expect(editor.readOnly).toBe(false);
@@ -2336,8 +2342,8 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
     }
     questionPage = 'resolved';
     await f.refreshFacts();
-    expect(action() === originalAction).toBe(true);
     expect(action()?.getAttribute('aria-label')).toBe('排队后续输入');
+    expect(f.input('当前会话私有草稿') === editor).toBe(true);
     expect(editor.value).toBe(body);
     expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(0);
     await f.click('排队后续输入');
@@ -3778,7 +3784,7 @@ test('original current-Session permission menu uses the observed command, preser
     expect(f.host.body.textContent).not.toContain('会话工具');
     const ordinaryCalls = [...f.calls];
     await act(async () => f.root.render(<NativeDesktop testDiagnostics />));
-    expect(f.host.querySelector('input[aria-label="先审核计划"]')).not.toBeNull();
+    expect(f.host.querySelector('input[aria-label="先审核计划"]')).toBeNull();
     expect(f.calls).toEqual(ordinaryCalls);
     await f.edit('retained current draft 雪🙂', '当前会话私有草稿');
     expect(permission().getAttribute('aria-label')).toBe('Permission: Request Approval');

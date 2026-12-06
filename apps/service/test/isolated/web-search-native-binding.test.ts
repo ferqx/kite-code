@@ -18,48 +18,24 @@ import {
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { inheritedSearchRoute } from '../../src/web-search-route';
-import { encodeFrames, responseFrames } from '../fixtures/responses-wire';
+import { encodeFrames, responseFrames, type WireCall } from '../fixtures/responses-wire';
 
 const obj = (v: unknown): Record<string, Json> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, Json>) : {};
-const endpoint = 'https://api.openai.com/v1/responses';
 const source = 'https://example.org/kite-search-test';
+const query = 'fixture hosted search';
 
-function response(model: string, count: number, searched: boolean) {
+function response(model: string, count: number, searched: boolean, call?: WireCall) {
   const frames = responseFrames({
     id: `response-${count}`,
     model,
-    text: ['Search fixture completed.'],
+    ...(call ? { calls: [call] } : { text: ['Search fixture completed.'] }),
+    ...(searched ? { search: { query, url: source } } : {}),
   });
-  if (searched) {
-    const id = `search-${count}`;
-    const item = {
-      type: 'web_search_call',
-      id,
-      status: 'completed',
-      action: { type: 'search', query: 'fixture', sources: [{ type: 'url', url: source }] },
-    };
-    const completed = frames.pop()!;
-    const output = (completed.response as { output: unknown[] }).output;
-    const index = output.length;
-    output.push(item);
-    frames.push(
-      {
-        type: 'response.output_item.added',
-        output_index: index,
-        item: { type: 'web_search_call', id, status: 'in_progress' },
-      },
-      { type: 'response.output_item.done', output_index: index, item },
-      completed,
-    );
-    frames.forEach((frame, sequence) => {
-      frame.sequence_number = sequence;
-    });
-  }
   return new Response(encodeFrames(frames), { headers: { 'content-type': 'text/event-stream' } });
 }
 
-async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
+async function verifyNativeBinding(selectedModel: string, effort?: 'high', compatible = false) {
   const root = temporaryDirectory('kite-native-search-binding-');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   privateDirectory(profile.profilePath);
@@ -71,15 +47,16 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
   const api = await vault.put(secret);
   const deepseek = await vault.put(crypto.randomUUID());
   const file = join(profile.profilePath, 'config.jsonc');
+  let baseURL = 'https://api.openai.com/v1';
   const write = (model: string) =>
     writeFileSync(
       file,
       JSON.stringify({
         provider: {
           official: {
-            type: 'openai',
+            type: compatible ? 'compatible' : 'openai',
             protocol: 'responses',
-            baseURL: 'https://api.openai.com/v1',
+            baseURL,
             credentialRef: api.id,
             ...(effort === undefined ? {} : { effort }),
             models: [selectedModel, 'unqualified-model'],
@@ -96,7 +73,8 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
       }),
       { mode: 0o600 },
     );
-  write(selectedModel);
+  let rejectSearch = false;
+  const unexpectedDestinations: string[] = [];
   const wire: {
     lane: string;
     model: string;
@@ -104,6 +82,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
     native: boolean;
     ordinary: boolean;
     forced: boolean;
+    resultContainsSource: boolean;
   }[] = [];
   const peer = Bun.serve({
     hostname: '127.0.0.1',
@@ -132,15 +111,34 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
         native,
         ordinary,
         forced: data.tool_choice?.type === 'web_search',
+        resultContainsSource: data.input.some(
+          (item: { type?: string; output?: unknown }) =>
+            item.type === 'function_call_output' && String(item.output).includes(source),
+        ),
       });
-      return response(data.model, wire.length, native);
+      if (lane === '/test' && rejectSearch)
+        return Response.json(
+          { error: { message: 'Unsupported tool', code: 'unsupported_tool' } },
+          { status: 400 },
+        );
+      const call =
+        ordinary && data.input.at(-1)?.content?.[0]?.text === 'Search the fixture.'
+          ? { id: `query-${wire.length}`, name: 'web_search', arguments: JSON.stringify({ query }) }
+          : undefined;
+      return response(data.model, wire.length, native, call);
     },
   });
+  if (compatible) baseURL = new URL('v1', peer.url).href;
+  write(selectedModel);
   const relay = (lane: string): typeof fetch =>
     Object.assign(
       async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const req = new Request(input, init);
-        if (req.url !== endpoint) throw Error('unexpected_search_fixture_destination');
+        if (req.url !== `${baseURL}/responses`) {
+          unexpectedDestinations.push(req.url);
+          throw Error('unexpected_search_fixture_destination');
+        }
+        if (lane === '/test') expect(req.redirect).toBe('error');
         return fetch(new URL(lane, peer.url), {
           method: req.method,
           headers: req.headers,
@@ -202,12 +200,12 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
       ifDefaultRevision: old.defaultRevision,
     });
   }
-  async function run(id: string) {
+  async function run(id: string, search = false) {
     await client.startRun('s', {
       kind: 'run.start',
       commandId: id,
       expectedStoreId,
-      content: 'Answer with one sentence.',
+      content: search ? 'Search the fixture.' : 'Answer with one sentence.',
     });
     const command = await runtime.waitForCommand(id, { timeoutMs: 10000 });
     const record = await runtime.getRun(String(obj(command.receipt).runId));
@@ -240,8 +238,75 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
       externalReadScopeDigest: trust.externalReadScopeDigest,
     });
     await mode('full', 'initial-full');
-    expect((await run('unqualified'))?.kind).toBe('provider');
-    expect(wire.at(-1)).toMatchObject({ lane: '/model', native: false, ordinary: true });
+    expect(await run('unqualified', true)).toMatchObject({
+      kind: 'provider',
+      adapter: 'responses-search',
+      providerId: compatible ? 'official' : 'OpenAI',
+    });
+    const modelLane = compatible ? '/v1/responses' : '/model';
+    expect(wire).toMatchObject([
+      { lane: modelLane, native: false, ordinary: true },
+      {
+        lane: '/test',
+        model: selectedModel,
+        effort,
+        native: true,
+        ordinary: false,
+        forced: !compatible,
+      },
+      { lane: modelLane, native: false, ordinary: true, resultContainsSource: true },
+    ]);
+    const firstSearch = (await client.getView('s')).executions.find(
+      (item) => item.definitionId === 'web.search',
+    )!;
+    expect(
+      (
+        await client.getWebSearchEvidence(firstSearch.id, {
+          storeId: expectedStoreId,
+          sessionId: 's',
+        })
+      ).blocks,
+    ).toMatchObject([
+      {
+        provider: compatible ? 'official' : 'OpenAI',
+        status: 'completed',
+        sources: [{ url: source }],
+      },
+    ]);
+    if (compatible) {
+      rejectSearch = true;
+      await run('unsupported-hosted-search', true);
+      expect(wire.map((request) => request.lane)).toEqual([
+        modelLane,
+        '/test',
+        modelLane,
+        modelLane,
+        '/test',
+        modelLane,
+      ]);
+      const view = await client.getView('s');
+      const rejectedRun = view.runs.find(
+        (item) => item.originCommandId === 'unsupported-hosted-search',
+      );
+      const rejectedSearch = view.executions.find(
+        (item) => item.runId === rejectedRun?.id && item.definitionId === 'web.search',
+      )!;
+      const evidence = await client.getWebSearchEvidence(rejectedSearch.id, {
+        storeId: expectedStoreId,
+        sessionId: 's',
+      });
+      expect(evidence.blocks).toMatchObject([
+        {
+          provider: 'official',
+          status: 'outcome_unknown',
+          errorCode: 'web_search_bad_request',
+          sources: [],
+          usage: { providerRequests: 1 },
+        },
+      ]);
+      expect(unexpectedDestinations).toEqual([]);
+      return;
+    }
     const settings = await client.getWebSearchSettings({ storeId: expectedStoreId });
     const input = {
       expectedStoreId,
@@ -267,7 +332,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
       forced: true,
     });
     await client.testWebSearch(input);
-    expect(wire.filter((w) => w.lane === '/test')).toHaveLength(1);
+    expect(wire.filter((w) => w.lane === '/test')).toHaveLength(2);
     const native = await run('qualified');
     expect(native?.kind).toBe('native');
     expect(wire.at(-1)).toMatchObject({
@@ -309,7 +374,8 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
     expect(inheritedSearchRoute((await runtime.getRun(qualifiedRun.id))?.configuration)).toEqual(
       native,
     );
-    expect(wire).toHaveLength(5);
+    expect(wire).toHaveLength(7);
+    expect(unexpectedDestinations).toEqual([]);
     expect(JSON.stringify([execution, native, settings, wire]).includes(secret)).toBe(false);
   } finally {
     try {
@@ -324,6 +390,12 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high') {
 test(
   'default Service qualifies an exact OpenAI connection using an owned Test command and submits native search only while authorized',
   () => verifyNativeBinding('gpt-5', 'high'),
+  60000,
+);
+
+test(
+  'a compatible Responses connection uses its own hosted search and never redirects an unsupported query to DeepSeek',
+  () => verifyNativeBinding('gateway-model', undefined, true),
   60000,
 );
 

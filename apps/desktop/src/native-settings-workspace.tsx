@@ -184,6 +184,7 @@ export function NativeSettingsWorkspace({
                 editor={state.editor}
                 onEditorChange={onEditorChange}
                 windowsShell={state.windowsShell}
+                canConfigureWorktrees={state.canConfigureWorktrees}
               />
             ) : page === 'appearance' ? (
               <section className="general-settings" aria-label="外观设置">

@@ -8,7 +8,7 @@ import {
 } from '@kite-ai/agent/planning';
 import type { CommandRecord, ExecutionRecord, RunRecord } from '@kite-ai/agent/storage';
 
-export type PlanningIntent = { readonly mode: 'plan' } | null;
+export type PlanningIntent = { readonly mode: 'plan' | 'revision' } | null;
 const object = (value: Json | undefined): value is Record<string, Json> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 const canonical = (value: Json): string => {
@@ -48,10 +48,10 @@ export function readBusinessRunInputs(request: Json): {
         !['run.start', 'input.follow_up'].includes(String(request.kind)) ||
         !object(input.input) ||
         Object.keys(input.input).join(',') !== 'mode' ||
-        input.input.mode !== 'plan'
+        (input.input.mode !== 'plan' && input.input.mode !== 'revision')
       )
         throw new AgentError('planning_run_input_invalid');
-      planning = Object.freeze({ mode: 'plan' });
+      planning = Object.freeze({ mode: input.input.mode });
     } else throw new AgentError('business_run_input_unavailable');
   }
   return { planning };
@@ -61,9 +61,13 @@ export function readPlanningIntent(snapshot: Json): PlanningIntent {
   if (!object(snapshot)) throw new AgentError('recovery_configuration_unavailable');
   const intent = snapshot.intent;
   if (intent === null) return null;
-  if (!object(intent) || Object.keys(intent).join(',') !== 'mode' || intent.mode !== 'plan')
+  if (
+    !object(intent) ||
+    Object.keys(intent).join(',') !== 'mode' ||
+    (intent.mode !== 'plan' && intent.mode !== 'revision')
+  )
     throw new AgentError('recovery_configuration_unavailable');
-  return Object.freeze({ mode: 'plan' });
+  return Object.freeze({ mode: intent.mode });
 }
 
 type Planning = Pick<ReturnType<typeof createPlanningValidation>, 'readPlanningState'>;
@@ -349,6 +353,7 @@ export async function readPlanningPermissionState(
   request: AuthorizationRequest,
   originStoreId: string,
   identity: PlanningRunIdentity,
+  revisionOnly = false,
 ): Promise<PlanningState> {
   const execution = await runtime.getExecution(request.executionId);
   const metadata = await runtime.getMetadata();
@@ -374,6 +379,37 @@ export async function readPlanningPermissionState(
     execution.rootWorkSeq !== boundRun.rootWorkSeq
   )
     throw new AgentError('planning_run_scope_unavailable');
+  // The same Model response can request a revision and other calls in parallel.
+  // Gate that decision even before its write_plan call registers the durable requirement.
+  const decision = execution.decisionSource;
+  if (
+    revisionOnly &&
+    execution.kind === 'tool' &&
+    execution.sessionId === identity.sessionId &&
+    execution.runId === identity.runId &&
+    object(decision) &&
+    decision.kind === 'model_decision' &&
+    typeof decision.modelExecutionId === 'string' &&
+    typeof decision.toolBatchSize === 'number' &&
+    decision.toolBatchSize > 1
+  ) {
+    const model = await runtime.getExecution(decision.modelExecutionId);
+    const output = model && object(model.result) ? model.result : null;
+    const calls = output?.modelToolCalls ?? output?.toolCalls;
+    if (
+      !model ||
+      model.kind !== 'model' ||
+      model.status !== 'succeeded' ||
+      model.originStoreId !== originStoreId ||
+      model.sessionId !== execution.sessionId ||
+      model.runId !== execution.runId ||
+      model.stepId !== execution.stepId ||
+      !Array.isArray(calls)
+    )
+      throw new AgentError('planning_run_scope_unavailable');
+    if (calls.some((call) => object(call) && call.name === 'planning.write'))
+      return { status: 'pending' };
+  }
   if (request.sessionId === identity.sessionId) {
     let cursor = execution;
     const seen = new Set<string>();

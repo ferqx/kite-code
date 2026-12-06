@@ -1,7 +1,7 @@
 name: OSS Release Candidate
 
 on:
-  pull_request:
+  # Full Terminal/Native release qualification stays outside desktop PR CI.
   push:
     branches: [main]
   workflow_dispatch:

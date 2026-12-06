@@ -2448,8 +2448,15 @@ test('Agent work creation and plan review are independent while other Agent acti
           tool('send_agent_message', '发送 Agent 消息'),
           tool('wait_agent_events', '等待 Agent 事件'),
           tool('read_file', '读取'),
+          {
+            ...tool('planning.review', '审阅请求未确认'),
+            id: 'first-review',
+            status: 'unknown',
+          },
+          { ...tool('planning.read', '读取最新计划'), id: 'second-read' },
           tool('planning.review', '请求计划审阅'),
           tool('planning.update', '更新计划进度'),
+          { ...tool('planning.review', '另一轮方案'), id: 'other-review', turnId: 'other' },
         ]}
         initialReading={{
           top: 0,
@@ -2464,9 +2471,17 @@ test('Agent work creation and plan review are independent while other Agent acti
   const document = dom.window.document;
   const trace = document.querySelectorAll('.conversation-trace');
   expect(trace).toHaveLength(2);
-  expect(trace[0]?.querySelector(':scope > button')?.textContent).toBe('读取了文件');
+  expect(document.querySelectorAll('[data-before-plan-review]')).toHaveLength(1);
+  expect(document.querySelector('[data-before-plan-review]')).toBe(
+    trace[0]?.closest('.agent-turn') ?? null,
+  );
   expect(trace[0]?.textContent).toContain('发送 Agent 消息');
   expect(trace[0]?.textContent).toContain('等待 Agent 事件');
+  const originalTrace = trace[0]?.textContent ?? '';
+  expect(originalTrace).toContain('审阅请求未确认');
+  expect(originalTrace.indexOf('审阅请求未确认')).toBeLessThan(
+    originalTrace.indexOf('读取最新计划'),
+  );
   for (const name of ['创建子 Agent', '请求计划审阅']) {
     const row = [...document.querySelectorAll('.tool-activity-title')].find(
       (node) => node.textContent === name,
@@ -2798,7 +2813,7 @@ test('completed Trace summaries preserve original single-step disclosure and det
     [undefined, '原工具标题'],
     ['browser_execute', '已完成浏览器操作'],
     ['git.worktree', '原工具标题'],
-    ['planning.write', '原工具标题'],
+    ['planning.write', '已保存方案'],
     ['wait_agent_events', '原工具标题'],
     ['tool_search', '原工具标题'],
     ['mcp.tools.search', '原工具标题'],

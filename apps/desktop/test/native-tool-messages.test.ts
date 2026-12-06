@@ -1050,7 +1050,7 @@ test('only an exact builtin Task message acknowledgment produces the submitted r
       status: 'completed',
       toolName: 'send_agent_message',
       text: '',
-      title: '发送 Agent 消息 · 已入队',
+      title: '发送 Agent 消息',
     });
   }
   const execution = f.executions.get('execution-mail-one')!;
@@ -1187,7 +1187,7 @@ test('Task message rows identify the exact recipient and provide the complete or
       message.id,
       receipt,
     ),
-  ).toMatchObject({ title: '发给主 Agent · 已入队', text: '' });
+  ).toMatchObject({ title: '发给主 Agent', text: '' });
   const request = {
     method: 'toolMessages.list',
     generation: f.scope.generation,
@@ -1550,7 +1550,7 @@ test('future known tools keep stable names without borrowing structured semantic
 test('plan and MCP display names retain exact versions and generic MCP fallback', () => {
   for (const [definitionId, title] of [
     ['planning.read', '读取计划'],
-    ['planning.write', '编写计划'],
+    ['planning.write', '保存方案'],
     ['planning.review', '请求计划审阅'],
     ['planning.update', '更新计划'],
     ['mcp.tools.search', '搜索 MCP 工具'],
@@ -1577,9 +1577,9 @@ test('plan and MCP display names retain exact versions and generic MCP fallback'
   ).toMatchObject({ title: '调用 MCP 工具', status: 'failed', text: 'actual failure' });
 });
 
-test('plan reads project the saved document location without its body', async () => {
+test('plan reads project the saved document name without its path or body', async () => {
   const f = fixture();
-  const filePath = '/owned/session/plan.md';
+  const filePath = 'C:\\owned\\session\\plan.md';
   const read = { current: { version: 2 }, plan: { body: '原计划正文' }, filePath };
   const missing = { current: null, plan: null };
   for (const [id, details] of [
@@ -1592,12 +1592,60 @@ test('plan reads project the saved document location without its body', async ()
     f.executions.get(`execution-${id}`)!.result = { outcome: 'succeeded', content, details };
   }
   const page = await f.list(['saved-plan', 'no-plan']);
-  expect(page.entries.map(({ target }) => target)).toEqual([filePath, '暂无计划']);
+  expect(page.entries.map(({ target, planReadFile }) => [target, planReadFile])).toEqual([
+    ['plan.md', true],
+    ['暂无计划', undefined],
+  ]);
   expect(desktopToolMessage(page.entries[0]!, 'saved-plan', JSON.stringify(read))).toMatchObject({
     toolName: 'planning.read',
-    target: filePath,
+    target: 'plan.md',
     text: '',
   });
+});
+
+test('only a successful plan file write projects its basename', async () => {
+  const f = fixture();
+  for (const [id, status, details] of [
+    ['plan-written', 'succeeded', { filePath: 'C:\\owned\\session\\plan.md' }],
+    ['plan-unknown', 'outcome_unknown', { filePath: 'C:\\owned\\session\\plan.md' }],
+    ['legacy-plan', 'succeeded', { planId: 'legacy' }],
+  ] as const) {
+    f.add(id, status, id, 'planning.write');
+    const content = JSON.stringify(details);
+    f.messages.get(id)!.content = content;
+    f.executions.get(`execution-${id}`)!.result = { outcome: status, content, details };
+  }
+  const page = await f.list(['plan-written', 'plan-unknown', 'legacy-plan']);
+  expect(page.entries.map(({ target, planWriteFile }) => [target, planWriteFile])).toEqual([
+    ['plan.md', true],
+    [undefined, undefined],
+    [undefined, undefined],
+  ]);
+  expect(desktopToolMessage(page.entries[0]!, 'plan-written', 'original JSON').text).toBe('');
+});
+
+test('only the original successful plan denial that stops the Run projects a skipped review', async () => {
+  const f = fixture();
+  for (const [id, decision, stop] of [
+    ['deny', 'deny', true],
+    ['revise', 'revise', false],
+    ['deny-without-stop', 'deny', false],
+  ] as const) {
+    f.add(id, 'succeeded', 'run', 'planning.review');
+    const content = f.messages.get(id)!.content;
+    f.executions.get(`execution-${id}`)!.result = {
+      outcome: 'succeeded',
+      content,
+      details: { status: 'not_approved', decision },
+      ...(stop ? { control: { kind: 'stop_work' } } : {}),
+    };
+  }
+  const page = await f.list(['deny', 'revise', 'deny-without-stop']);
+  expect(page.entries.map((entry) => entry.planReviewSkipped)).toEqual([
+    true,
+    undefined,
+    undefined,
+  ]);
 });
 
 test('Native MCP names come only from exact saved metadata; failed metadata never withdraws an original tool outcome', async () => {

@@ -474,6 +474,7 @@ export function createUserConfiguration(
   return {
     path,
     read,
+    readChildConcurrency: () => readRaw().value.maxSubagents,
     normalize,
     update,
     createModels,

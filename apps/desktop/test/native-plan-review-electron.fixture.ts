@@ -540,9 +540,12 @@ try {
     const count = Number(await (await fetch(`${control}/count`)).text());
     const input = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
     const originalTask = `${id === 'b' ? '新任务：' : ''}NATIVE_PLAN_${id.toUpperCase()} exact original task`;
+    await input.fill('/plan');
+    await input.press('Enter');
+    await page.getByRole('button', { name: '关闭计划模式' }).waitFor();
+    assert.equal(await promptText(input), '', 'the slash command only arms the draft');
     await input.fill(originalTask);
     assert.equal(await promptText(input), originalTask, 'complete original task before submission');
-    await page.getByRole('checkbox', { name: '先审核计划', exact: true }).check();
     await page
       .getByRole('button', { name: id === 'b' ? '排队新的计划任务' : '发送计划任务', exact: true })
       .click();

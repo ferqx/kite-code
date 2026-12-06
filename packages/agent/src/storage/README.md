@@ -6,7 +6,7 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 ## 当前会话执行根
 
-[桌面首发工作树](sqlite/startup-worktree.ts)由独立的[受支持迁移](migrations/0005-startup-worktrees.sql)保存尝试、目标根、启动意图和终态，Store major 仍为 1。预留事务保存实际 Session、准确尝试和无 Run 的用户消息，目录与公开历史随事务提交即可读取。受理事务核原 Store／主体、候选根与 epoch、取消和会话占用，原子写当前执行根、`run.start` 受理和移交回执。候选根的工作副本按准确尝试准备，移交前纳入删除占用保护。
+[桌面首发工作树](sqlite/startup-worktree.ts)由独立的[受支持迁移](migrations/0005-startup-worktrees.sql)保存尝试、目标根、启动意图和终态，Store major 仍为 1。预留事务保存实际 Session、准确尝试和无 Run 的用户消息，目录与公开历史随事务提交即可读取。受理事务核原 Store／主体、候选根与 epoch、取消和会话占用，原子写当前执行根、`run.start` 受理和移交回执。候选根的工作副本按准确尝试准备，移交前纳入删除占用保护。默认工作树目录保存在[当前 Store 的宿主偏好](sqlite/desktop-worktree-settings.ts)，Service 将实际采用的目录随原尝试封存，后续偏好变更只影响新提交。
 
 会话可读资格与首轮执行资格独立。Runtime 启动 Run 时在同一事务接管原消息 ID 和创建时间，并分配新的上下文序号，保证启动前固定的模型上下文上界不会读到该消息。创建失败后，原消息保留原 ID、正文和已核验的附件引用，历史继续可读。它保持无 Run，模型上下文与新 Run 接管均排除该消息。迟到的停止请求保持原失败结果和原因。首轮移交前主动取消会在记录取消的同一事务撤回公开消息、清除正文和附件引用，并通过原消息游标发布移除。失败或取消一经记录，新的发送可立即在同一会话保存独立的消息和 Command，使用新的候选目录。旧记录沿原有的历史可见范围读取。[Store 回归](../../test/isolated/storage/startup-worktree.test.ts)
 
@@ -274,7 +274,7 @@ Session 每项附有限 `activity`：准确 active Run 优先、否则 latest Ru
 
 Session 完整原始记录的只读导出与分块文本范围见 [export owner](sqlite/export/README.md)。SQL 冻结读集完成验证、完整下载 footer 和原 scope 媒体 EOF 是独立证明；导出不恢复或消费旧工作。
 
-`@kite-ai/agent/sqlite` 的 `preflightSqliteStore(ProfileOptions)` 是启动准备阶段的只读格式预检：持有选定 profile 的外置 shared profile-use lease，返回 `absent`、`uninitialized` 或 `{ status: 'compatible', storeId, formatMajor: 1 }`。它复用正式打开的显式受支持 schema 与 checksum 校验，读取[所选 SQLite 引擎](../sqlite-engine.README.md)可见的当前 WAL 状态；不启动 Worker/Runtime/Model，不创建 profile、core.db、profile.json，不初始化或迁移业务表。准确 `0001-baseline` 和 `0001-baseline`→`0002-trajectory-facts` 两种结构可只读打开；其他旧 major／schema／checksum 明确拒绝。已存在的私有 `profile.json` 必须声明当前 major 1 与这两种结构之一的 `schemaChecksum`，在打开 SQLite 前拒绝不匹配的标记，不创建或改动 WAL／SHM；这只用于提前拒绝，数据库实际 major、完整 schema 与 migration checksum 仍独立校验。缺失该文件时仍沿原未完成建库路径核实际数据库。其他 SQLite 只读 WAL 发现可能建立空 sidecar，不改变原库／profile 字节或业务记录。启动准备允许建立 dataRoot/协调锁目录；status 发现入口仍不使用此函数。
+`@kite-ai/agent/sqlite` 的 `preflightSqliteStore(ProfileOptions)` 是启动准备阶段的只读格式预检：持有选定 profile 的外置 shared profile-use lease，返回 `absent`、`uninitialized` 或 `{ status: 'compatible', storeId, formatMajor: 1 }`。它复用正式打开的显式受支持 schema 与 checksum 校验，读取[所选 SQLite 引擎](../sqlite-engine.README.md)可见的当前 WAL 状态；不启动 Worker/Runtime/Model，不创建 profile、core.db、profile.json，不初始化或迁移业务表。准确 `0001-baseline` 和 `0001-baseline`→`0002-trajectory-facts` 两种结构可只读打开；其他旧 major／schema／checksum 明确拒绝。已存在的私有 `profile.json` 必须声明当前 major 1 与这两种结构之一的 `schemaChecksum`，在打开 SQLite 前拒绝不匹配的标记，不创建或改动 WAL／SHM；这只用于提前拒绝，数据库实际 major、完整 schema 与 migration checksum 仍独立校验。缺失该文件时仍沿原未完成建库路径核实际数据库。 写入端在 SQLite 提交后以同目录临时文件原子发布标记；Windows 通过原生私有文件入口在创建时设置描述符，核对并刷新同一文件句柄后才替换，不修补现有文件的权限。其他 SQLite 只读 WAL 发现可能建立空 sidecar，不改变原库／profile 字节或业务记录。启动准备允许建立 dataRoot/协调锁目录；status 发现入口仍不使用此函数。
 
 未完成 restore journal、exclusive 维护占用、rollback journal、链接/非私有文件和未知/损坏格式明确拒绝。只读连接使用 strict close 后才释放 lease；若数据库关闭未获确认，返回 `store_preflight_cleanup_failed` 并保留该进程的 profile-use 锁，不能冒充已释放。`compatible` 仅证明该次观察的格式与身份，未来 launch 仍须重新执行正式格式和身份准入，也不是完整业务历史的健康证明。源码与发布 SQLite leaf 分别使用各自真实包内 migration SQL，不回退到源码树。
 

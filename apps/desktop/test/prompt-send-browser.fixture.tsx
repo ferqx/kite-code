@@ -49,6 +49,7 @@ let finishCompression: ((result: FixtureCompressionResult) => void) | undefined;
 let compressionProgress: NonNullable<NativeState['selection']>['compressionProgress'];
 let compressionSubmission: NativeCompressionSubmission | undefined;
 const deferredCompressionInputs: string[] = [];
+const withPlanning = new URLSearchParams(location.search).has('plan');
 const referenceReads: { sessionId: string; query: string }[] = [];
 const heldReferenceReads = new Map<string, () => void>();
 let nextHeldReferenceQuery: string | undefined = '';
@@ -451,6 +452,7 @@ const bridge: NativeBridge = {
       const id = result.selection.session.id;
       const observedCompression =
         withCompression && (compressionSubmission?.sessionId === id || !!compressionProgress);
+      const active = withPlanning ? runs.get(id)?.find((run) => run.isActive) : undefined;
       return {
         ...result,
         historyEpoch: historyIsolation ? 0 : epoch,
@@ -484,6 +486,17 @@ const bridge: NativeBridge = {
             compressionProgress: id === 'a' ? compressionProgress : undefined,
             compressionMessages: histories.get(id)?.filter((message) => message.compression),
           }),
+          ...(active && {
+            activeCommand: {
+              id: active.originCommandId,
+              kind: 'run.start',
+              sessionId: id,
+              originStoreId: 'store',
+              status: 'applied',
+              receipt: null,
+              cancelRequestedAt: null,
+            },
+          }),
           ...(historyIsolation && {
             viewSelection:
               (result.selection.viewSelection ?? result.selection.viewGeneration) +
@@ -494,6 +507,7 @@ const bridge: NativeBridge = {
           ...historyIsolation?.cursor(),
           session: {
             ...result.selection.session,
+            ...(withPlanning && { contextSelectionId: `plan-context-${id}` }),
             nextSeq: String(
               (histories.get(id)!.at(-1)?.seq ? Number(histories.get(id)!.at(-1)!.seq) : 0) + 1,
             ),

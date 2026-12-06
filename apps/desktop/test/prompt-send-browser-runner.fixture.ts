@@ -827,6 +827,175 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
   }
   return observations;
 }
+async function verifyPlanShortcut(first: boolean) {
+  const width = first ? 480 : 1280;
+  const page = await browser.newPage({
+    viewport: { width, height: 900 },
+    colorScheme: first ? 'light' : 'dark',
+  });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const input = page.locator('textarea.prompt-editor');
+  const chip = page.getByRole('button', { name: '关闭计划模式', exact: true });
+  const send = page.locator('.composer-action');
+  const posts = () => page.evaluate(() => window.promptSendFixture.posts);
+  const arm = async () => {
+    await input.fill('/plan');
+    await page.getByRole('option', { name: /\/plan/ }).waitFor();
+    await input.press('Enter');
+    await chip.waitFor();
+    assert.equal(await promptText(input), '');
+    assert.ok(await input.evaluate((node) => document.activeElement === node));
+  };
+  try {
+    await page.goto(new URL('?attachments&plan', server.url).toString());
+    if (first) await page.getByRole('button', { name: '新对话', exact: true }).click();
+    const attachment = page.locator('.composer .composer-attachment-name', {
+      hasText: '原草稿附件.pdf',
+    });
+    await attachment.waitFor();
+    const permission = await page.locator('[data-permission-trigger]').getAttribute('aria-label');
+    await input.fill('/plan');
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: 'n', selectionStart: 1, selectionEnd: 1 });
+    await input.press('Enter');
+    assert.equal(await chip.count(), 0, 'IME confirmation does not arm or send');
+    assert.equal((await posts()).length, 0);
+    await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+    await arm();
+    assert.equal((await posts()).length, 0, 'a bare command with an attachment never submits');
+    assert.equal(await attachment.count(), 1);
+    assert.equal(
+      await page.locator('[data-permission-trigger]').getAttribute('aria-label'),
+      permission,
+    );
+    assert.ok(await chip.evaluate((node) => node.getBoundingClientRect().right <= innerWidth));
+    await page.locator('.composer').screenshot({ path: path.join(artifact, `plan-${width}.png`) });
+
+    if (first) {
+      await chip.press('Space');
+      await chip.waitFor({ state: 'detached' });
+      assert.ok(await input.evaluate((node) => document.activeElement === node));
+      await input.fill('/plan 首条计划任务');
+      await input.press('Enter');
+      assert.equal(await promptText(input), '首条计划任务');
+      await chip.waitFor();
+      assert.equal((await posts()).length, 0, 'a missing model gates sending, not local planning');
+      await page.locator('[data-model-trigger]').click();
+      await page
+        .getByRole('button', { name: /^选择模型，当前 / })
+        .first()
+        .click();
+      await page.locator('[aria-label="选择模型 model-a"]').click();
+      const picker = page.locator('[aria-label="模型与思考程度"]');
+      await picker.press('Escape');
+      if (await picker.isVisible()) await picker.press('Escape');
+      await picker.waitFor({ state: 'detached' });
+      await input.fill('/plan 首条计划任务');
+      await send.click();
+    } else {
+      await page.getByRole('button', { name: 'Session B', exact: true }).click();
+      await page.locator('textarea.prompt-editor:not([readonly])').waitFor();
+      assert.equal(await chip.count(), 0);
+      await page.getByRole('button', { name: 'Session A', exact: true }).click();
+      await chip.waitFor();
+      await chip.press('Space');
+      await input.fill('/plan 核对现有会话');
+      await input.press('Enter');
+    }
+
+    const task = first ? '首条计划任务' : '核对现有会话';
+    const sending = page.locator('.message.user.sending').getByText(task, { exact: true });
+    await sending.waitFor();
+    const sent = await posts();
+    assert.equal(sent.length, 1);
+    const original = sent[0]!;
+    assert.equal(original.method, first ? 'conversation.send' : 'submit');
+    assert.ok(original.method === 'submit' || original.method === 'conversation.send');
+    assert.equal(original.intent.kind, 'run.start');
+    assert.deepEqual(original.intent.extensionInputs, [
+      { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'plan' } },
+    ]);
+    assert.equal(original.intent.content, task);
+    assert.equal(await promptText(input), '');
+    await chip.waitFor();
+    await page.locator('.conversation-footer').screenshot({
+      path: path.join(artifact, `plan-${width}-sending.png`),
+    });
+    const nextDraft = '回执到达前的下一条草稿';
+    if (first) {
+      await input.fill(nextDraft);
+    } else {
+      await page.evaluate(() => window.promptSendFixture.unknown());
+      await page
+        .locator('.native-toast-card')
+        .getByText(/发送结果尚未确认/)
+        .waitFor();
+      assert.equal(await promptText(input), task);
+      await chip.waitFor();
+      await input.press('Enter');
+      assert.equal((await posts()).length, 1, 'unknown delivery never sends a second command');
+      await chip.press('Space');
+      await arm();
+      await input.fill(nextDraft);
+    }
+    await page.evaluate(() => window.promptSendFixture.accept());
+    await page.evaluate(() => window.promptSendFixture.save());
+    await page.locator('.message.user:not(.sending)').getByText(task, { exact: true }).waitFor();
+    assert.equal(await page.locator('.message.user').getByText(task, { exact: true }).count(), 1);
+    assert.equal(await promptText(input), nextDraft);
+    await chip.waitFor();
+    if (first) {
+      await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
+      assert.equal(await promptText(input), nextDraft);
+      assert.equal(await chip.count(), 1, 'the preparation marker follows the created session');
+    } else {
+      await page.waitForFunction(
+        (draft) => window.promptSendFixture.draft('a') === draft,
+        nextDraft,
+      );
+      await page.reload();
+      await input.waitFor();
+      await chip.waitFor();
+      assert.equal(await promptText(input), nextDraft);
+    }
+    assert.equal((await posts()).length, 1);
+    if (!first) {
+      await input.fill('等上一轮结束后核对');
+      await input.press('Enter');
+      await page.waitForFunction(() => window.promptSendFixture.posts.length === 2);
+      const queued = (await posts())[1]!;
+      assert.equal(queued.method, 'submit');
+      assert.equal(queued.intent.kind, 'input.follow_up');
+      assert.equal(queued.intent.afterRunId, 'prompt-run-1');
+      assert.equal(queued.intent.contextSelectionId, 'plan-context-a');
+      assert.deepEqual(queued.intent.extensionInputs, original.intent.extensionInputs);
+      await page.evaluate(() => window.promptSendFixture.reject());
+      const toast = page.locator('.native-toast-card');
+      await toast.getByText(/发送失败/).waitFor();
+      assert.equal(await promptText(input), '等上一轮结束后核对');
+      await chip.waitFor();
+      await chip.click();
+      const literal = '/planner 与正文中的 /plan';
+      await input.fill(literal);
+      await input.press('Enter');
+      await page.waitForFunction(() => window.promptSendFixture.posts.length === 3);
+      const ordinary = (await posts())[2]!;
+      assert.equal(ordinary.method, 'submit');
+      assert.equal(ordinary.intent.kind, 'input.follow_up');
+      assert.equal(ordinary.intent.content, literal);
+      assert.deepEqual(ordinary.intent.extensionInputs, [
+        { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'revision' } },
+      ]);
+      await page.evaluate(() => window.promptSendFixture.accept());
+      await chip.waitFor({ state: 'detached' });
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function verifyPromptScenarios() {
   for (const theme of ['light', 'dark'] as const)
     for (const width of [1280, 800]) {
@@ -2258,6 +2427,10 @@ try {
   if (process.argv.includes('--compression')) {
     await verifyCompression();
     console.log(JSON.stringify({ compressionCases: 1, artifact }));
+  } else if (process.argv.includes('--plan')) {
+    await verifyPlanShortcut(false);
+    await verifyPlanShortcut(true);
+    console.log(JSON.stringify({ planCases: 2, artifact }));
   } else if (process.argv.includes('--references')) {
     await verifyReferences('dark', 1280);
     await verifyReferences('light', 480);

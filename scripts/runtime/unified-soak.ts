@@ -21,7 +21,12 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { buildTerminalBundle, verifyTerminalBundle } from '../release/terminal-bundle';
-import { type CaseEvidence, sampleSoakResources, UNIFIED_SOAK_CASES } from './unified-soak-cases';
+import {
+  type CaseEvidence,
+  DESKTOP_SOAK_CASES,
+  sampleSoakResources,
+  UNIFIED_SOAK_CASES,
+} from './unified-soak-cases';
 import type { ContinuousEvidence } from './unified-soak-continuous';
 import {
   observeNativeProcess,
@@ -54,7 +59,8 @@ export function parseUnifiedSoakArgs(args: readonly string[]) {
     values.set(match[1]!, match[2]!);
   }
   const profile = values.get('profile');
-  if (profile !== 'ci' && profile !== 'qualification') throw Error('unified_soak_profile_required');
+  if (profile !== 'ci' && profile !== 'desktop-ci' && profile !== 'qualification')
+    throw Error('unified_soak_profile_required');
   const collectBlocked = values.has('collect-blocked');
   if (collectBlocked && profile !== 'qualification')
     throw Error('unified_soak_collection_requires_qualification');
@@ -396,6 +402,8 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
   const started = performance.now();
   const failures: string[] = [],
     attempts: UnifiedSoakReport['attempts'] = [];
+  const desktop = options.profile === 'desktop-ci';
+  const caseIds = desktop ? DESKTOP_SOAK_CASES : UNIFIED_SOAK_CASES;
   const unsupported = qualificationMissing(process.platform);
   const qualificationBlocked = options.profile === 'qualification' && unsupported.length > 0;
   const formalWorkload =
@@ -466,6 +474,7 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
           String(cycles),
           String(minimumMs),
           candidate.root,
+          ...(mode === 'cases' && desktop ? ['desktop-ci'] : []),
         ],
         {
           cwd: root,
@@ -641,6 +650,15 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
         formalWorkload ? 9 : 2,
         artifactFile,
       )) as unknown as CaseEvidence[];
+      if (desktop) {
+        const expected = DESKTOP_SOAK_CASES.filter((id) => id !== 'runtime_sigkill_recovery');
+        if (
+          !Array.isArray(matrix) ||
+          matrix.length !== expected.length ||
+          matrix.some((item, index) => item?.caseId !== expected[index])
+        )
+          throw Error('desktop_soak_probe_matrix_invalid');
+      }
       if (
         options.collectBlocked &&
         matrix.some((item) => item.points && hasRetainedResourceGrowth(item.points))
@@ -684,7 +702,7 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
           },
         ],
       };
-      const cases = UNIFIED_SOAK_CASES.map((id) =>
+      const cases = caseIds.map((id) =>
         id === 'runtime_sigkill_recovery' ? crashCase : matrix.find((item) => item.caseId === id)!,
       );
 
@@ -766,12 +784,16 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
       : {}),
   };
   let report = seal(body);
-  if ((options.profile === 'ci' || (qualificationBlocked && !formalWorkload)) && !failures.length) {
+  if (
+    (options.profile !== 'qualification' || (qualificationBlocked && !formalWorkload)) &&
+    !failures.length
+  ) {
     const { qualificationPreflight: _preflight, ...diagnostic } = body;
     const errors = verifyUnifiedSoakReport(
-      seal({ ...diagnostic, profile: 'ci', status: 'passed' }),
+      seal({ ...diagnostic, profile: desktop ? 'desktop-ci' : 'ci', status: 'passed' }),
       report.source,
       false,
+      desktop ? 'desktop-ci' : 'ci',
     );
     if (errors.length) report = seal({ ...body, status: 'failed', failures: errors });
   }

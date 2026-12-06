@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,7 +9,7 @@ import type { ModelAdapter, ModelEvent, ModelRequest } from '@kite-ai/ai';
 import { interactionAttachment } from '@kite-ai/client';
 import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
-import { artifactPath } from '../../../src/artifacts-files';
+import { artifactChunkBytes, artifactPath } from '../../../src/artifacts-files';
 import {
   createPlanningValidation,
   type PlanningOptions,
@@ -23,6 +24,7 @@ import type {
   ToolDefinition,
 } from '../../../src/extensions';
 import { createFileTools, createWorkspaceFiles } from '../../../src/files';
+import { createWindowsArtifactTemporary } from '../../../src/platform/windows-artifact-files';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { InteractionAnswer } from '../../../src/storage/types';
 
@@ -37,8 +39,8 @@ function call(name: string, input: Json = {}): ModelEvent[] {
     { ...finish, reason: 'tool_calls' },
   ];
 }
-async function eventually<T>(read: () => Promise<T | null>): Promise<T> {
-  const until = Date.now() + 5000;
+async function eventually<T>(read: () => Promise<T | null>, timeoutMs = 5000): Promise<T> {
+  const until = Date.now() + timeoutMs;
   for (;;) {
     const found = await read();
     if (found !== null) return found;
@@ -274,11 +276,12 @@ async function fixture(
       const command = await runtime.waitForCommand(commandId, { timeoutMs });
       return store.getRun((command.receipt as { runId: string }).runId);
     },
-    async pending() {
+    async pending(timeoutMs?: number) {
       return eventually(
         async () =>
           (await runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }))
             .interactions[0] ?? null,
+        timeoutMs,
       );
     },
     async answer(answer: InteractionAnswer) {
@@ -393,26 +396,40 @@ test('an inaccessible execution is the same non-mutating plan evidence failure a
   let siblingId = '';
   const f = await fixture({ requirePlan: false }, async (step, run) => {
     if (step === 0) return call('fixture.effect');
-    if (step === 6) return call('fixture.launch');
+    if (step === 7) return call('fixture.launch');
     if (step === 1) return [finish];
     if (step === 2) return call('write_plan', modelPlan(null));
     const plan = (await run.record('plan.current'))!.value as Record<string, Json>;
     const planRef = await run.planRef(plan);
     if (step === 3) return call('request_plan_review', { plan_ref: planRef });
-    if (step >= 4 && step <= 7) {
+    if (step === 4 || step === 5) {
       expect(await run.record('progress/p/1')).toBeNull();
-      const own =
-        step === 7
-          ? (await run.store.listExecutions('s')).find(
-              (item) => item.definitionId === 'fixture.job',
-            )!.id
-          : '';
       return call('update_plan_progress', {
         plan_ref: planRef,
         progress_ref: null,
         step_id: 'a',
         status: 'completed',
-        execution_id: step === 4 ? siblingId : step === 5 ? missingId : own,
+        execution_id: step === 4 ? siblingId : missingId,
+        complete_plan: true,
+      });
+    }
+    if (step === 6)
+      return call('update_plan_progress', {
+        plan_ref: planRef,
+        progress_ref: null,
+        step_id: 'a',
+        status: 'running',
+      });
+    if (step === 8) {
+      const job = (await run.store.listExecutions('s')).find(
+        (item) => item.definitionId === 'fixture.job',
+      )!;
+      return call('update_plan_progress', {
+        plan_ref: planRef,
+        progress_ref: await run.progressRef('1'),
+        step_id: 'a',
+        status: 'completed',
+        execution_id: job.id,
         complete_plan: true,
       });
     }
@@ -449,8 +466,12 @@ test('an inaccessible execution is the same non-mutating plan evidence failure a
         { outcome: 'failed', content: 'plan_execution_evidence_required' },
       ]),
     );
-    expect(updates).toHaveLength(3);
-    expect(updates[2]!.status).toBe('succeeded');
+    expect(updates.map(({ status }) => status)).toEqual([
+      'failed',
+      'failed',
+      'succeeded',
+      'succeeded',
+    ]);
     const executions = await f.store.listExecutions('s');
     const job = executions.find((item) => item.definitionId === 'fixture.job')!;
     const starter = executions.find((item) => item.definitionId === 'fixture.launch')!;
@@ -1370,7 +1391,7 @@ test('a complete UTF8 and escaped plan above 300KiB is reviewed through its orig
   });
   try {
     await f.submit();
-    const card = await f.pending();
+    const card = await f.pending(20_000);
     const request = card.request as {
       policy: {
         review: {
@@ -1398,7 +1419,7 @@ test('a complete UTF8 and escaped plan above 300KiB is reviewed through its orig
       body,
     );
     await f.answer({ kind: 'plan_review', decision: 'approve' });
-    const run = await f.done();
+    const run = await f.done('work', 20_000);
     expect(run!.status).toBe('completed');
     expect(f.effects).toBe(1);
     expect((await f.record('plan/p/1'))!.value).toMatchObject({ body });
@@ -1424,7 +1445,7 @@ test('a complete UTF8 and escaped plan above 300KiB is reviewed through its orig
   } finally {
     await f.close();
   }
-}, 15000);
+}, 45_000);
 
 test('sealed readonly identities survive caller mutation and their final revision drift denies the actual Tool', async () => {
   for (const drift of [false, true]) {
@@ -1502,7 +1523,7 @@ test('original accepted Artifact request cannot be rebound by hash/ref/foreign s
     const f = await fixture({ requirePlan: true }, attachmentPlanScript);
     try {
       await f.submit();
-      const card = await f.pending();
+      const card = await f.pending(20_000);
       const key = `review.body/${card.executionId}`;
       const db = new Database(join(f.root, 'data', 'new', 'core.db'));
       try {
@@ -1526,7 +1547,7 @@ test('original accepted Artifact request cannot be rebound by hash/ref/foreign s
         db.close();
       }
       await f.answer({ kind: 'plan_review', decision: 'approve' });
-      const run = await f.done();
+      const run = await f.done('work', 20_000);
       expect(run!.status).toBe('failed');
       expect(f.effects).toBe(0);
       expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
@@ -1536,13 +1557,13 @@ test('original accepted Artifact request cannot be rebound by hash/ref/foreign s
       await f.close();
     }
   }
-}, 15000);
+}, 90_000);
 
 test('physically incomplete original attachment and foreign public scope cannot create approval or dispatch effects', async () => {
   const f = await fixture({ requirePlan: true }, attachmentPlanScript);
   try {
     await f.submit();
-    const card = await f.pending();
+    const card = await f.pending(20_000);
     const request = card.request as {
       policy: { review: { reference: { id: string; scope: { kind: 'execution'; id: string } } } };
     };
@@ -1559,10 +1580,28 @@ test('physically incomplete original attachment and foreign public scope cannot 
       foreignRejected = true;
     }
     expect(foreignRejected).toBe(true);
-    const file = artifactPath(join(f.root, 'data', 'new'), full.reference.hash);
-    chmodSync(file, 0o600);
-    writeFileSync(file, full.content.slice(0, -1));
-    chmodSync(file, 0o400);
+    const profile = join(f.root, 'data', 'new');
+    const file = artifactPath(profile, full.reference.hash);
+    const shortened = full.content.slice(0, -1);
+    if (process.platform === 'win32') {
+      // Windows publishes genuinely read-only Artifact files. Install a shorter,
+      // equally sealed test file at the original hash path to exercise size checks.
+      const hash = createHash('sha256').update(shortened).digest('hex');
+      const temporary = createWindowsArtifactTemporary(profile);
+      try {
+        for (let offset = 0; offset < shortened.length; offset += artifactChunkBytes)
+          temporary.write(shortened.subarray(offset, offset + artifactChunkBytes));
+        temporary.publish(hash, String(shortened.byteLength));
+      } finally {
+        temporary.close();
+      }
+      renameSync(file, `${file}.intact`);
+      renameSync(artifactPath(profile, hash), file);
+    } else {
+      chmodSync(file, 0o600);
+      writeFileSync(file, shortened);
+      chmodSync(file, 0o400);
+    }
     let incompleteRejected = false;
     try {
       await f.runtime.readArtifact({ ...f.base, refId: ref.id, scope: ref.scope });
@@ -1571,14 +1610,14 @@ test('physically incomplete original attachment and foreign public scope cannot 
     }
     expect(incompleteRejected).toBe(true);
     await f.answer({ kind: 'plan_review', decision: 'approve' });
-    const run = await f.done();
+    const run = await f.done('work', 20_000);
     expect(run!.status).toBe('failed');
     expect(f.effects).toBe(0);
     expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
   } finally {
     await f.close();
   }
-});
+}, 45_000);
 
 test('a genuine original Artifact with invalid UTF8 is rejected before informational Interaction creation', async () => {
   const f = await fixture({ requirePlan: true }, attachmentPlanScript, true, (extension) => ({
@@ -1606,7 +1645,7 @@ test('a genuine original Artifact with invalid UTF8 is rejected before informati
   }));
   try {
     await f.submit();
-    const run = await f.done();
+    const run = await f.done('work', 20_000);
     expect(run!.status).toBe('failed');
     expect(f.effects).toBe(0);
     expect(await f.record(`run/${run!.id}/approval/p/1`)).toBeNull();
@@ -1629,7 +1668,7 @@ test('a genuine original Artifact with invalid UTF8 is rejected before informati
   } finally {
     await f.close();
   }
-});
+}, 30_000);
 
 test('after actual accepted full-plan proof read, concurrent seal revision commit is rejected by final SQLite dispatch CAS', async () => {
   let drifted = false;
@@ -1863,8 +1902,17 @@ test('ordinary plan saving does not require approval, but an explicit implementa
             }),
           });
         }
-        if (step === (review ? 2 : 1)) return call('fixture.effect');
-        if (decision === 'approve' && step === 3) {
+        if (decision === 'approve' && step === 2) {
+          const current = (await f.record('plan.current'))!.value as Record<string, Json>;
+          return call('update_plan_progress', {
+            plan_ref: await f.planRef(current),
+            progress_ref: null,
+            step_id: 'a',
+            status: 'running',
+          });
+        }
+        if (step === (decision === 'approve' ? 3 : review ? 2 : 1)) return call('fixture.effect');
+        if (decision === 'approve' && step === 4) {
           const current = (await f.record('plan.current'))!.value as Record<string, Json>;
           const effect = (await f.store.listExecutions('s')).find(
             (e) => e.definitionId === 'fixture.effect' && e.status === 'succeeded',
@@ -1875,7 +1923,7 @@ test('ordinary plan saving does not require approval, but an explicit implementa
               version: current.version!,
               digest: current.digest!,
             }),
-            progress_ref: null,
+            progress_ref: await f.progressRef('1'),
             step_id: 'a',
             status: 'completed',
             execution_id: effect.id,

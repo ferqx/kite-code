@@ -170,10 +170,10 @@ export function memoryPrivateData(): PrivateData {
       answers.set(value.intent.request.commandId, structuredClone(value));
       return { created: true, value };
     },
-    finishAnswer(id, phase, verifiedRejection) {
+    finishAnswer(id, phase, verifiedRejection, planModeExit) {
       const old = answers.get(id);
       if (!old) throw Error('answer_intent_missing');
-      const value = advanceAnswerRecord(old, phase, verifiedRejection);
+      const value = advanceAnswerRecord(old, phase, verifiedRejection, planModeExit);
       answers.set(id, value);
       return structuredClone(value);
     },

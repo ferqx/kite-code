@@ -324,7 +324,6 @@ export function translateOriginalTestConfig(input: Record<string, unknown> = {})
       'task.events',
       'task.list',
       'task.interrupt',
-      'planning.read',
       'planning.write',
       'planning.update',
       'planning.review',

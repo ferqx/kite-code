@@ -57,6 +57,7 @@ interface Evidence {
   parent?: { path: string; identity: ReturnType<typeof worktreePathIdentity> };
   trustRevision?: string;
   branch?: string;
+  customRoot?: string;
   create?: Mutation;
   remove?: Mutation;
   allocation?: StartupWorktreeCleanup['allocation'];
@@ -69,10 +70,12 @@ interface CoordinatorOptions {
   controlDirectory: string;
   permissions: Pick<PermissionManagementPort, 'readTrust'>;
   shellSelection?: () => Promise<DesktopShellBackend>;
+  readCustomRoot?(storeId: string): Promise<string | undefined>;
   worker(input: {
     source: string;
     sessionId: string;
     signal: AbortSignal;
+    customRoot?: string;
   }): Promise<DesktopStartupWorktreeWorker>;
 }
 type OwnedChange = AdvanceStartupWorktree['change'];
@@ -381,14 +384,16 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
   }
 
   async function preflight(record: StartupWorktreeAttempt) {
-    const [permission, { source, anchor }] = await Promise.all([
+    const [permission, { source, anchor }, customRoot] = await Promise.all([
       trust(record),
       inspectSource(record),
+      options.readCustomRoot?.(record.storeId),
     ]);
     const worker = await options.worker({
       source: source.root,
       sessionId: record.sessionId,
       signal: service.signal,
+      customRoot,
     });
     const initial = await list(record, worker, service.signal);
     const plan = await prepareCreate(record, worker, source.root, service.signal);
@@ -396,6 +401,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     if (
       !sameDirectoryPath(plan.commonDir, anchor.commonDir) ||
       !sameDirectoryPath(plan.sourceRoot, source.root) ||
+      (customRoot && !sameDirectoryPath(dirname(plan.targetPath), customRoot)) ||
       !sameWorktreeRepositoryAnchor(anchor, inspectWorktreeSource(source.root))
     )
       throw new AgentError('worktree_root_changed');
@@ -408,6 +414,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
         anchor,
         parent: parentFrom(plan),
         trustRevision: permission.revision,
+        ...(customRoot ? { customRoot } : {}),
         ...(branch ? { branch } : {}),
       }),
     };
@@ -496,22 +503,26 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       const [, { source }] = await Promise.all([trust(record), inspectSource(record)]);
       const target = fileURLToPath(record.targetUri!);
       const parent = dirname(target);
-      const originalParent = facts(record).parent;
+      const { parent: originalParent, customRoot } = facts(record);
       verifyParent(originalParent, target);
       const worker = await options.worker({
         source: source.root,
         sessionId: record.sessionId,
         signal,
+        customRoot,
       });
-      // The frozen target may still be in the former Windows startup directory.
-      const windows = process.platform === 'win32';
-      if (windows && !isDesktopStartupWorktreeRoot(parent, worker.defaultRoot))
-        throw new AgentError('worktree_target_changed');
-      const namespace = dirname(windows ? worker.defaultRoot : parent);
-      await secureDirectory(dirname(namespace));
-      await ensureDirectory(namespace, true);
-      if (!sameDirectoryPath(dirname(parent), namespace))
-        await ensureDirectory(dirname(parent), true);
+      if (customRoot) {
+        if (!sameDirectoryPath(parent, customRoot)) throw new AgentError('worktree_target_changed');
+      } else {
+        // Old Windows attempts can remain in the former startup directory.
+        if (!isDesktopStartupWorktreeRoot(parent, worker.defaultRoot))
+          throw new AgentError('worktree_target_changed');
+        const namespace = dirname(worker.defaultRoot);
+        await secureDirectory(dirname(namespace));
+        await ensureDirectory(namespace, true);
+        if (!sameDirectoryPath(dirname(parent), namespace))
+          await ensureDirectory(dirname(parent), true);
+      }
       await ensureDirectory(parent);
       await ensureDirectory(join(parent, '.kite-startup'));
       const plan = await prepareCreate(record, worker, source.root, signal);
@@ -571,6 +582,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       source: source.root,
       sessionId: record.sessionId,
       signal,
+      customRoot: facts(record).customRoot,
     });
     const registered = registration(await list(record, worker, signal), target);
     return { target, worker, registered };

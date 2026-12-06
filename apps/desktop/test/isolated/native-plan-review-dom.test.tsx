@@ -86,6 +86,7 @@ test('Native puts plan decisions in the composer slot and restores the original 
     unavailable = false,
     permissionUnavailable = false,
     ordinarySends = 0,
+    historyReads = 0,
     posts = 0;
   let watcher: ((event: NativeEvent) => void) | undefined;
   let submissions: NativeState['interactionSubmissions'] = [];
@@ -158,6 +159,7 @@ test('Native puts plan decisions in the composer slot and restores the original 
       };
     },
     async request(input) {
+      if (input.method === 'interactionHistory.open') historyReads++;
       if (input.method === 'attach') return state();
       if (input.method === 'state') {
         if (unavailable) throw new Error('read_unavailable');
@@ -242,26 +244,34 @@ test('Native puts plan decisions in the composer slot and restores the original 
   const review = () => host.querySelector('.bottom-controls .plan-review-composer');
   const actions = () => [...(review()?.querySelectorAll('button') ?? [])];
   const refresh = async () => act(async () => watcher?.({ generation: 1, kind: 'changed' }));
+  const planMode = () => host.querySelector('[aria-label="关闭计划模式"]');
+  for (const sessionId of ['a', 'b'])
+    dom.window.localStorage.setItem(
+      `kite.desktop.plan-mode.${JSON.stringify(['store', sessionId])}`,
+      'true',
+    );
   try {
     await act(async () => root.render(<NativeDesktop testDiagnostics />));
     await click('Plan A');
     await click('会话工具');
     const firstInput = mainInput()!;
+    expect(planMode()).not.toBeNull();
     expect(promptValue(firstInput)).toBe('  main a\n雪🙂  ');
     const originalForm = firstInput.closest('form')!;
     expect(host.querySelector('.composer-queue')?.textContent).toContain('核对后续事项');
     await click('已排队 1 条');
+    const readsBeforeReview = historyReads;
     waitingPlans.add('a');
     await refresh();
     expect(mainInput()).toBeNull();
     expect(host.querySelector('.bottom-controls .composer')).toBeNull();
     expect(host.querySelector('.composer-queue')).toBeNull();
     expect(host.querySelector('[data-permission-trigger]')).toBeNull();
-    const planSource = host.querySelector(
-      '.native-plan-review-message .plan-review-document-heading',
-    )!;
-    expect(planSource.closest('.native-plan-review-message')).toBeTruthy();
-    expect(planSource.closest('.interaction-area')).toBeNull();
+    const planSource = host.querySelector('.bottom-controls .plan-review-document-heading')!;
+    // The real card can arrive before its original tool row qualifies for the transcript.
+    expect(planSource.closest('.interaction-area')).toBeTruthy();
+    expect(host.querySelector('.conversation-viewport .native-plan-review-message')).toBeNull();
+    expect(historyReads).toBe(readsBeforeReview);
     const planCard = planSource.closest<HTMLElement>('.plan-review-document-card')!;
     const planActions = review()!;
     expect(planActions.closest('.conversation-footer')).toBeTruthy();
@@ -424,6 +434,7 @@ test('Native puts plan decisions in the composer slot and restores the original 
     waitingPlans.delete('a');
     await refresh();
     expect(promptValue(mainInput())).toBe(laterDraft);
+    expect(planMode()).not.toBeNull();
     expect(posts).toBe(1);
     cards.a = {
       ...cards.a!,
@@ -461,6 +472,24 @@ test('Native puts plan decisions in the composer slot and restores the original 
     await refresh();
     expect(promptValue(mainInput())).toBe('other B');
     expect(posts).toBe(3);
+    expect(planMode()).not.toBeNull();
+    // Mode closes only when Main confirms the original successful tool result, even if the
+    // user has switched sessions. Another Store or generation cannot affect this composer.
+    await act(async () =>
+      watcher?.({ kind: 'planMode.closed', generation: 1, storeId: 'other', sessionId: 'b' }),
+    );
+    await act(async () =>
+      watcher?.({ kind: 'planMode.closed', generation: 2, storeId: 'store', sessionId: 'b' }),
+    );
+    expect(planMode()).not.toBeNull();
+    await click('Plan A');
+    await act(async () =>
+      watcher?.({ kind: 'planMode.closed', generation: 1, storeId: 'store', sessionId: 'b' }),
+    );
+    expect(planMode()).not.toBeNull();
+    await click('Plan B');
+    expect(planMode()).toBeNull();
+    expect(promptValue(mainInput())).toBe('other B');
   } finally {
     await act(async () => root.unmount());
     restoreLayoutGlobals();

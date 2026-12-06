@@ -35,6 +35,9 @@ export const UNIFIED_SOAK_CASES = Object.freeze([
   'storage_and_logger_faults',
   'tui_lifecycle_churn',
 ] as const);
+export const DESKTOP_SOAK_CASES = Object.freeze(
+  UNIFIED_SOAK_CASES.filter((id) => id !== 'tui_lifecycle_churn'),
+);
 export type UnifiedSoakCaseId = (typeof UNIFIED_SOAK_CASES)[number];
 export interface AssertionReceipt {
   id: string;

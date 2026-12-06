@@ -78,6 +78,14 @@ export type SessionFileTarget =
       readonly name: string;
       readonly mediaType: string;
       readonly uploaded?: true;
+    }
+  | {
+      readonly kind: 'plan-file-preview';
+      readonly storeId: string;
+      readonly sessionId: string;
+      readonly messageId: string;
+      readonly name: string;
+      readonly writeExecution?: { id: string; resultRevision: string };
     };
 export interface SessionFilePageProps {
   readonly target: SessionFileTarget;
@@ -170,6 +178,7 @@ export interface SessionTabsModel {
   readonly select: (id: string) => void;
   readonly title: (id: string, title: string) => void;
   readonly addBrowser: () => string | undefined;
+  readonly openMessageBrowser: () => string | undefined;
   readonly openChild: (
     target: SessionChildTarget,
     title: string,
@@ -181,9 +190,10 @@ export interface SessionTabsModel {
   readonly closeTab: (id: string, committed?: () => void) => void;
 }
 let nextTab = 0;
-function newBrowserTab(): SessionTab {
+const messageBrowserTabPrefix = 'browser-message-';
+function newBrowserTab(forMessageLinks: boolean): SessionTab {
   return {
-    id: `browser-${Date.now().toString(36)}-${++nextTab}`,
+    id: `${forMessageLinks ? messageBrowserTabPrefix : 'browser-'}${Date.now().toString(36)}-${++nextTab}`,
     kind: 'browser',
     title: '新标签页',
   };
@@ -431,6 +441,7 @@ function initialTabs(scope: string | undefined, restoring = false, presentation?
     restoring,
     restoreIssue: false,
     closeReveal: 0,
+    closingMessageBrowser: undefined as string | undefined,
     restoredBrowserId: undefined as string | undefined,
     revealBrowserId: undefined as string | undefined,
   };
@@ -607,11 +618,31 @@ export function useSessionTabs(
       };
     });
   };
-  const addBrowser = () => {
-    if (pending.current || latest.current.restoring || latest.current.restoreIssue) return;
+  const select = (id: string) => {
+    if (!latest.current.tabs.some((tab) => tab.id === id)) return;
     intent.current++;
-    const tab = newBrowserTab();
+    update((value) => ({ ...value, selected: id }));
+  };
+  const addBrowser = (forMessageLinks: boolean) => {
+    if (
+      latest.current.scope !== scope ||
+      pending.current ||
+      latest.current.restoring ||
+      latest.current.restoreIssue
+    )
+      return;
+    intent.current++;
+    const tab = newBrowserTab(forMessageLinks);
     update((value) => ({ ...value, tabs: [...value.tabs, tab], selected: tab.id }));
+    return tab.id;
+  };
+  const openMessageBrowser = () => {
+    if (latest.current.closingMessageBrowser) return;
+    const tab = latest.current.tabs.find(
+      (tab) => tab.kind === 'browser' && tab.id.startsWith(messageBrowserTabPrefix),
+    );
+    if (!tab) return addBrowser(true);
+    select(tab.id);
     return tab.id;
   };
   const openChild = (target: SessionChildTarget, title: string, childAgentIdentity?: string) => {
@@ -640,7 +671,13 @@ export function useSessionTabs(
   };
   const openFile = (target: SessionFileTarget, title: string) => {
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
-    const id = `file-${JSON.stringify([target.storeId, target.sessionId, 'handleId' in target ? ['local', target.handleId] : target.fileId])}`;
+    const fileKey =
+      'handleId' in target
+        ? ['local', target.handleId]
+        : 'messageId' in target
+          ? ['plan-read', target.messageId]
+          : target.fileId;
+    const id = `file-${JSON.stringify([target.storeId, target.sessionId, fileKey])}`;
     const existing = latest.current.tabs.find((tab) => tab.id === id);
     intent.current++;
     const tab: SessionTab = {
@@ -709,6 +746,8 @@ export function useSessionTabs(
         ...value,
         tabs: restored,
         selected: unchangedIntent ? before.selected : value.selected,
+        closingMessageBrowser:
+          value.closingMessageBrowser === id ? undefined : value.closingMessageBrowser,
         closeReveal: value.closeReveal + (unchangedIntent && remaining.length === 0 ? 1 : 0),
       };
       latest.current = next;
@@ -727,10 +766,19 @@ export function useSessionTabs(
       ...value,
       tabs: remaining,
       selected: active === id ? (successor?.id ?? '') : value.selected,
+      closingMessageBrowser:
+        result && id.startsWith(messageBrowserTabPrefix) ? id : value.closingMessageBrowser,
     }));
     if (closedTab.kind === 'file') fileClose.current?.(closedTab.target);
     committed?.();
-    if (result) void Promise.resolve(result).catch(failed);
+    if (result)
+      void Promise.resolve(result).then(() => {
+        update((value) =>
+          value.closingMessageBrowser === id
+            ? { ...value, closingMessageBrowser: undefined }
+            : value,
+        );
+      }, failed);
   };
   return {
     open,
@@ -752,17 +800,14 @@ export function useSessionTabs(
     tabs,
     active,
     title,
-    addBrowser,
+    addBrowser: () => addBrowser(false),
+    openMessageBrowser,
     openChild,
     openWorkspace,
     openFile,
     openShell,
     closeTab,
-    select: (id) => {
-      if (!latest.current.tabs.some((tab) => tab.id === id)) return;
-      intent.current++;
-      update((value) => ({ ...value, selected: id }));
-    },
+    select,
   };
 }
 

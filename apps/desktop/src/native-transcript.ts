@@ -336,6 +336,65 @@ function indexEntry<T>(groups: Map<string, T[]>, key: string, value: T) {
   else groups.set(key, [value]);
 }
 
+/** A runtime review can have a real Interaction without a model Tool message. */
+export function insertNativePlanReviewHistory(
+  models: DesktopMessage[],
+  messages: readonly Message[],
+  executions: readonly NativeToolExecution[],
+  storeId: string,
+  sessionId: string,
+) {
+  const receipts = new Map<string, Message>();
+  for (const message of messages) {
+    if (
+      !message.originMessage &&
+      message.sessionId === sessionId &&
+      message.runId &&
+      (message.role === 'tool' || message.role === 'assistant') &&
+      message.sourceIds?.length === 1
+    )
+      receipts.set(message.sourceIds[0]!, message);
+  }
+  const visible = new Map(models.map((model) => [model.id, model]));
+  const presented = new Set(models.map((model) => model.presentationKey));
+  const anchors = new Map<string, DesktopMessage>();
+  // The execution snapshot follows the original dispatch order.
+  for (const entry of executions) {
+    if (entry.originStoreId !== storeId || entry.sessionId !== sessionId || !entry.runId) continue;
+    const receipt = receipts.get(entry.id);
+    if (receipt?.runId === entry.runId) {
+      const model = visible.get(receipt.id) ?? visible.get(`${receipt.id}:reasoning`);
+      if (model?.turnId) anchors.set(entry.runId, model);
+      continue;
+    }
+    if (
+      entry.kind !== 'tool' ||
+      entry.definitionId !== 'planning.review' ||
+      entry.definitionVersion !== '1' ||
+      entry.status !== 'succeeded' ||
+      !entry.authorization?.dispatched
+    )
+      continue;
+    const anchor = anchors.get(entry.runId);
+    const presentationKey = nativeToolPresentationKey(storeId, sessionId, entry.runId, entry.id);
+    if (!anchor || presented.has(presentationKey)) continue;
+    const row: DesktopMessage = {
+      id: `native-execution:${entry.id}`,
+      role: 'tool',
+      toolName: 'planning.review',
+      text: '',
+      status: 'completed',
+      settled: true,
+      presentation: 'standalone',
+      presentationKey,
+      turnId: anchor.turnId,
+    };
+    models.splice(models.indexOf(anchor) + 1, 0, row);
+    anchors.set(entry.runId, row);
+    presented.add(presentationKey);
+  }
+}
+
 /** Original Conversation presentation from exact public Run ownership and confirmed tool receipts. */
 function nativeRunFailure(reason: string | null, interrupted: boolean) {
   switch (reason) {
@@ -353,6 +412,16 @@ function nativeRunFailure(reason: string | null, interrupted: boolean) {
       return {
         summary: '本轮完成条件未满足',
         text: '本轮尚未满足必要完成条件，无法确认为完成。已保存的回复和工具执行结果保留；请先核对尚未完成的要求与实际结果，再决定如何继续。',
+      };
+    case 'plan_revision_not_reviewed':
+      return {
+        summary: '新版方案尚未送审',
+        text: '新版方案已保存。请查看该版本并重新送审，批准后即可开始实施。',
+      };
+    case 'plan_progress_unconfirmed':
+      return {
+        summary: '部分计划步骤未确认完成',
+        text: 'Kite 无法核实全部步骤的完成记录。已有工具结果已保留，请在会话中核对实际结果和待核实的步骤，再决定如何继续。',
       };
     case 'service_shutdown':
       return {
@@ -490,6 +559,7 @@ export function desktopTranscript({
   messages: history,
   runs,
   tools,
+  pendingToolMessages,
   executions = [],
   storeId,
   sessionId,
@@ -505,6 +575,7 @@ export function desktopTranscript({
   messages: readonly Message[];
   runs: readonly NativeRunFact[];
   tools: readonly NativeToolMessageFact[];
+  pendingToolMessages?: ReadonlySet<string>;
   executions?: readonly NativeToolExecution[];
   storeId: string;
   sessionId: string;
@@ -666,11 +737,24 @@ export function desktopTranscript({
   });
   const toolsByMessage = new Map<string, NativeToolMessageFact[]>();
   const progressMessages = new Set<string>();
+  const planReviewStops = new Set<string>();
   for (const fact of tools) indexEntry(toolsByMessage, fact.messageId, fact);
   const executionsById = new Map<string, NativeToolExecution[]>();
   const uncertainToolsByRun = new Map<string, string[]>();
   for (const execution of executions) {
     indexEntry(executionsById, execution.id, execution);
+    if (
+      execution.planReviewSkipped &&
+      execution.kind === 'tool' &&
+      execution.definitionId === 'planning.review' &&
+      execution.definitionVersion === '1' &&
+      execution.status === 'succeeded' &&
+      execution.originStoreId === storeId &&
+      execution.sessionId === sessionId &&
+      execution.runId &&
+      observed.get(execution.runId)?.status === 'cancelled'
+    )
+      planReviewStops.add(execution.runId);
     if (
       execution.kind === 'tool' &&
       execution.status === 'outcome_unknown' &&
@@ -845,15 +929,28 @@ export function desktopTranscript({
             ) ?? [])
         : [];
     const originalCall = originalCalls.length === 1 ? originalCalls[0] : undefined;
-    const planReadCall =
+    if (
+      localRunId &&
+      run?.status === 'cancelled' &&
+      message.role === 'tool' &&
+      message.status === 'complete' &&
+      (fact?.planReviewSkipped ||
+        (!fact &&
+          pendingToolMessages?.has(message.id) &&
+          (execution?.definitionId ?? originalCall?.call.name) === 'planning.review'))
+    )
+      planReviewStops.add(localRunId);
+    const planCall =
       !fact &&
       !execution &&
-      originalCall?.call.name === 'planning.read' &&
+      (originalCall?.call.name === 'planning.read' ||
+        originalCall?.call.name === 'planning.write') &&
       originalCall.message.status === 'complete' &&
-      originalCall.message.contentFormat !== 'unsupported';
+      originalCall.message.contentFormat !== 'unsupported'
+        ? originalCall.call.name
+        : undefined;
     const displayTool =
-      execution ??
-      (planReadCall ? { definitionId: 'planning.read', definitionVersion: '1' } : undefined);
+      execution ?? (planCall ? { definitionId: planCall, definitionVersion: '1' } : undefined);
     let inputCompatible = originalCalls.length === 0;
     const inputPresentation = liveInput ? nativeShellInputPresentation(liveInput) : undefined;
     if (
@@ -916,7 +1013,9 @@ export function desktopTranscript({
             ...(liveInput?.label ? { label: liveInput.label } : {}),
           })
         : {}),
-      ...(displayTool?.definitionId === 'planning.read' && displayTool.definitionVersion === '1'
+      ...(displayTool?.definitionVersion === '1' &&
+      (displayTool.definitionId === 'planning.read' ||
+        (!fact && displayTool.definitionId === 'planning.write'))
         ? { text: '' }
         : {}),
       ...(inputPresentation && inputCompatible && (!fact || fact.shellInput?.command === undefined)
@@ -1172,6 +1271,7 @@ export function desktopTranscript({
         systemKind: 'turn_terminal',
         text: '',
         settled: true,
+        ...(planReviewStops.has(run.id) ? { suppressStopNotice: true } : {}),
         turnTerminalStatus:
           run.status === 'interrupted' || stoppedByService
             ? 'aborted'
@@ -1402,6 +1502,7 @@ export class NativeTranscriptProjection {
       before.clientStartedAt === input.clientStartedAt &&
       sameRows(before.runs, input.runs) &&
       sameRows(before.tools, input.tools) &&
+      before.pendingToolMessages === input.pendingToolMessages &&
       sameRows(before.executions, input.executions) &&
       sameRows(before.compressionMessages, input.compressionMessages) &&
       sameRows(before.manualCompressionCommands, input.manualCompressionCommands) &&

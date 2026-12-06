@@ -3,6 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { ComponentProps, CSSProperties, ReactElement, ReactNode, SyntheticEvent } from 'react';
 import {
   cloneElement,
+  createContext,
   Fragment,
   memo,
   useCallback,
@@ -31,6 +32,7 @@ import {
 import { NativeScrollbars } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
 import { FileChanges } from './FileChanges';
+import { WebLinkContext } from './MessageContent';
 import {
   NewConversationContext,
   type NewConversationProps,
@@ -79,6 +81,11 @@ const SESSION_SUMMARY_WIDTH = 320;
 // Leave the conversation column's usual horizontal padding and scrollbar room.
 const CONVERSATION_INLINE_RESERVE = 80;
 const MemoizedSidebar = memo(Sidebar);
+
+/** A mounted reader can join the first reveal without blocking the conversation tree from mounting. */
+export const InitialConversationPresentationContext = createContext<
+  (() => (() => void) | undefined) | undefined
+>(undefined);
 
 function resumeConversation(content: ReactElement, resumeVersion: number) {
   return cloneElement(content as ReactElement<ComponentProps<typeof Conversation>>, {
@@ -300,6 +307,7 @@ export interface SessionPageProps {
   hideEmptyWelcome?: boolean;
   renderMessage?: (message: Message) => ReactNode;
   renderMessageContent?: (message: Message, open?: boolean) => ReactNode;
+  onOpenMessageLink?: (url: string) => void;
   renderTurnOutputs?: React.ComponentProps<typeof Conversation>['renderTurnOutputs'];
   renderTurnDetails?: React.ComponentProps<typeof Conversation>['renderTurnDetails'];
   historyEntryFacts?: React.ComponentProps<typeof Conversation>['historyEntryFacts'];
@@ -354,7 +362,7 @@ export interface SessionPageProps {
     render: (visible: boolean) => ReactNode;
     onClose: () => void;
   };
-  /** Reveal the ordinary browser, using a verified retained page when present. */
+  /** Reveal a retained browser page, or open the conversation's message tab for navigation. */
   browserTabRequest?: {
     requestId: number;
     createIfMissing: boolean;
@@ -905,12 +913,12 @@ function SessionPageContent({
       return;
     }
     if (detailsPending || props.covered || tabModel.restoreIssue) return;
-    if (tabModel.addBrowser()) pendingEmptyBrowser.current = undefined;
+    if (tabModel.openMessageBrowser()) pendingEmptyBrowser.current = undefined;
   }, [
     tabsScopeKey,
     tabsOpen,
     tabModel.tabs.length,
-    tabModel.addBrowser,
+    tabModel.openMessageBrowser,
     detailsPending,
     props.covered,
     tabModel.restoreIssue,
@@ -1025,11 +1033,12 @@ function SessionPageContent({
       tabModel.tabs.find(
         (tab) => tab.kind === 'browser' && tab.id === tabModel.restoredBrowserId,
       ) ?? tabModel.tabs.find((tab) => tab.kind === 'browser');
-    if (!page && !request.createIfMissing) return;
-    const id = page?.id ?? tabModel.addBrowser();
+    const id = request.onOpen
+      ? tabModel.openMessageBrowser()
+      : (page?.id ?? (request.createIfMissing ? tabModel.addBrowser() : undefined));
     if (!id) return;
     browserRequest.current = key;
-    if (page) tabModel.select(page.id);
+    if (!request.onOpen && page) tabModel.select(page.id);
     request.onOpen?.(id);
     detailClose.current?.();
     changeTabsOpen(true);
@@ -1045,6 +1054,7 @@ function SessionPageContent({
     changeTabsOpen,
     tabModel.select,
     tabModel.addBrowser,
+    tabModel.openMessageBrowser,
   ]);
   useEffect(() => {
     const request = workspaceContent.current;
@@ -1540,6 +1550,8 @@ function SessionPageContent({
         (presentationIdentity !== undefined &&
           bypassedPresentation.current === presentationIdentity),
       holdExpired: false,
+      layoutPrepared: false,
+      readers: new Set<symbol>(),
     }),
     [presentationIdentity],
   );
@@ -1579,13 +1591,29 @@ function SessionPageContent({
   };
   const finishPresentation = useCallback((identity: string | undefined) => {
     const guard = presentationGuard.current;
-    if (guard.activation.identity !== identity || !guard.admitted || guard.ready) return;
+    if (guard.activation.identity !== identity) return;
+    guard.activation.layoutPrepared = true;
+    if (!guard.admitted || guard.ready || guard.activation.readers.size) return;
     setPresentation((previous) =>
       previous?.activation === guard.activation && previous.ready
         ? previous
         : { activation: guard.activation, ready: true, holdExpired: false },
     );
   }, []);
+  const holdInitialPresentation = useCallback(() => {
+    const guard = presentationGuard.current;
+    if (!activation.identity || guard.activation !== activation || guard.ready) return;
+    const reader = Symbol();
+    activation.readers.add(reader);
+    return () => {
+      if (!activation.readers.delete(reader) || activation.readers.size) return;
+      // A replacement reader may register during the same layout commit.
+      queueMicrotask(() => {
+        if (presentationGuard.current.activation === activation && activation.layoutPrepared)
+          finishPresentation(activation.identity);
+      });
+    };
+  }, [activation, finishPresentation]);
   const presentationPending = !!(
     props.synchronizePresentation &&
     historyVisible &&
@@ -1800,7 +1828,7 @@ function SessionPageContent({
               closeBrowserPanel();
               return;
             }
-            if (tabModel.tabs.length === 0 && !tabModel.addBrowser())
+            if (tabModel.tabs.length === 0 && !tabModel.openMessageBrowser())
               pendingEmptyBrowser.current = { scope: tabsScopeKey };
             props.detailPanel?.onClose();
             changeTabsOpen(true);
@@ -1996,24 +2024,30 @@ function SessionPageContent({
                           id={props.historyPanel?.id}
                           aria-labelledby={props.historyPanel?.labelledBy}
                         >
-                          {historyVisible &&
-                            (welcoming ? (
-                              <NewConversationWelcome />
-                            ) : keepAlive ? null : (
-                              conversation
-                            ))}
-                          {keepAlive && (
-                            <ConversationCache
-                              resumeContent={resumeConversation}
-                              admission={cacheAdmission}
-                              identity={props.readingKey}
-                              loading={props.loading}
-                              visible={historyVisible && !welcoming}
-                              cache={props.conversationCache!}
-                            >
-                              {conversation}
-                            </ConversationCache>
-                          )}
+                          <InitialConversationPresentationContext value={holdInitialPresentation}>
+                            {historyVisible &&
+                              (welcoming ? (
+                                <NewConversationWelcome />
+                              ) : keepAlive ? null : (
+                                <WebLinkContext.Provider value={props.onOpenMessageLink}>
+                                  {conversation}
+                                </WebLinkContext.Provider>
+                              ))}
+                            {keepAlive && (
+                              <WebLinkContext.Provider value={props.onOpenMessageLink}>
+                                <ConversationCache
+                                  resumeContent={resumeConversation}
+                                  admission={cacheAdmission}
+                                  identity={props.readingKey}
+                                  loading={props.loading}
+                                  visible={historyVisible && !welcoming}
+                                  cache={props.conversationCache!}
+                                >
+                                  {conversation}
+                                </ConversationCache>
+                              </WebLinkContext.Provider>
+                            )}
+                          </InitialConversationPresentationContext>
                         </section>
                         {conversationPage && (
                           <footer

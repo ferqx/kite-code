@@ -229,6 +229,21 @@ test('release source binding and three-platform matrix cannot silently shrink', 
   }
 });
 
+test('owned Session history PTY stays in manual transport without replacing Service recovery', () => {
+  const workflow = parse(
+    readFileSync(
+      resolve(import.meta.dir, '../../../.github/workflows/runtime-transport-qualification.yml'),
+      'utf8',
+    ),
+  );
+  expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+  const steps = workflow.jobs.conformance.steps as { run?: string; if?: string }[];
+  expect(
+    steps.find((step) => step.run?.endsWith('/history-followup-owned-service.test.ts')),
+  ).toMatchObject({ if: "runner.os != 'Windows'" });
+  expect(steps.some((step) => step.run?.endsWith('/run-resume.test.ts'))).toBe(true);
+});
+
 test('shared TUI caller tests run whole on every OS after the current build', () => {
   const source = readFileSync(
     resolve(import.meta.dir, '../../../.github/workflows/runtime-transport-qualification.yml'),
@@ -1315,16 +1330,20 @@ test('fault and bounded soak keep independent exits and mandatory evidence', () 
     'continue-on-error'?: boolean;
     uses?: string;
     with?: { path?: string; 'if-no-files-found'?: string };
+    env?: Record<string, string>;
   }[];
   const ready = steps.findIndex(
     (step) => step.id === 'native-deps' && step.run?.includes('bubblewrap'),
   );
   const fault = steps.findIndex((step) => step.run === 'bun run test:runtime:fault');
-  const diagnostic = steps.findIndex((step) => step.run?.includes('unified-soak.ts --profile=ci'));
+  const diagnostic = steps.findIndex((step) =>
+    step.run?.includes('unified-soak.ts --profile=desktop-ci'),
+  );
   expect(ready).toBeGreaterThanOrEqual(0);
   expect(fault).toBeGreaterThan(ready);
   expect(diagnostic).toBeGreaterThan(fault);
   expect(steps[fault]?.if).toBeUndefined();
+  expect(steps[fault]?.env).toEqual({ KITE_TEST_SCOPE: 'required-agent' });
   expect(steps[fault]?.['continue-on-error']).toBeUndefined();
   expect(steps[diagnostic]?.if).toBe("!cancelled() && steps.native-deps.outcome == 'success'");
   expect(steps[diagnostic]?.['continue-on-error']).toBeUndefined();
@@ -1337,4 +1356,14 @@ test('fault and bounded soak keep independent exits and mandatory evidence', () 
     expect(upload?.if).toBe('always()');
     expect(upload?.with?.['if-no-files-found']).toBe('error');
   }
+});
+
+test('Terminal and full release qualifications do not run on desktop pull requests', () => {
+  const triggers = (file: string) =>
+    parse(readFileSync(resolve(import.meta.dir, '../../../.github/workflows', file), 'utf8')).on;
+  expect(triggers('runtime-transport-qualification.yml')).toEqual({ workflow_dispatch: null });
+  expect(triggers('release-candidate.yml')).toEqual({
+    push: { branches: ['main'] },
+    workflow_dispatch: null,
+  });
 });

@@ -1,24 +1,7 @@
 name: Runtime transport qualification
 
 on:
-  pull_request:
-    paths:
-      - "packages/ai/**"
-      - "packages/agent/**"
-      - "packages/client/**"
-      - "packages/ui/**"
-      - "apps/service/**"
-      - "apps/cli/**"
-      - "apps/desktop/**"
-      - "apps/web/**"
-      - "scripts/release/**"
-      - "scripts/runtime/**"
-      - "tests/isolated/unified-agent/**"
-      - "tests/fixtures/unified-agent/**"
-      - "tests/fixtures/formal-optional-capabilities/**"
-      - "package.json"
-      - "bun.lock"
-      - ".github/workflows/runtime-transport-qualification.yml"
+  # Full Terminal qualification is opt-in, not desktop PR CI.
   workflow_dispatch:
 
 permissions:
@@ -116,6 +99,9 @@ jobs:
         run: bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/job-reconcile.test.ts
       - name: Preserve original recovery data and unconfirmed preparation owners
         run: bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/recovery-preparation-ownership.test.ts
+      - if: runner.os != 'Windows'
+        name: Continue the explicitly interrupted Session in an actual 80x24 TUI
+        run: bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/recovery/history-followup-owned-service.test.ts
       - if: runner.os != 'Windows'
         name: POSIX Profile locks, maintenance and recovery
         run: >-

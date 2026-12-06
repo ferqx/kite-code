@@ -138,7 +138,7 @@ export function NativeWebSearchSettings({
                 {off
                   ? '网页搜索已关闭。'
                   : nativeFirst
-                    ? '当前模型和权限支持时，优先使用。'
+                    ? 'Responses 会话使用当前提供商支持的网页搜索。'
                     : '当前设置指定了搜索服务。'}
               </span>
             </div>
@@ -151,7 +151,7 @@ export function NativeWebSearchSettings({
               <SettingsNavigationIcon name="providers" />
             </span>
             <div className="search-pref-copy">
-              <strong>备用搜索</strong>
+              <strong>Chat Completions 备用搜索</strong>
               <span>{fallback.detail}</span>
             </div>
             <span

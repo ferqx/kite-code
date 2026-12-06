@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   type CaseEvidence,
+  DESKTOP_SOAK_CASES,
   REQUIRED_CASE_ASSERTIONS,
   type ResourceObservation,
   UNIFIED_SOAK_CASES,
@@ -109,7 +110,7 @@ export interface ProbeEvidence {
 export interface UnifiedSoakReport {
   version: 1 | 2;
   runnerRevision: typeof UNIFIED_SOAK_REVISION | 'unified-soak-v1';
-  profile: 'ci' | 'qualification';
+  profile: 'ci' | 'desktop-ci' | 'qualification';
   status: 'passed' | 'failed' | 'inconclusive';
   seed: 1729;
   source: SourceIdentity | null;
@@ -265,8 +266,11 @@ function verifyReport(
   value: UnifiedSoakReport,
   expectedSource: SourceIdentity | null,
   formal: boolean,
+  diagnosticProfile: 'ci' | 'desktop-ci',
 ): string[] {
   const errors: string[] = [];
+  const desktop = !formal && diagnosticProfile === 'desktop-ci';
+  const caseIds = desktop ? DESKTOP_SOAK_CASES : UNIFIED_SOAK_CASES;
   if (
     !closed(
       value,
@@ -361,7 +365,9 @@ function verifyReport(
     value.seed !== 1729
   )
     errors.push('report_identity_invalid');
-  if (value.profile !== (formal ? 'qualification' : 'ci')) errors.push('profile_mismatch');
+  if (value.profile !== (formal ? 'qualification' : diagnosticProfile))
+    errors.push('profile_mismatch');
+  if (desktop && value.version !== 2) errors.push('case_matrix_missing');
   if (value.status !== 'passed' || value.failures.length) errors.push('report_not_passed');
   if (canonical(value.source) !== canonical(expectedSource)) errors.push('source_mismatch');
   if (
@@ -384,7 +390,7 @@ function verifyReport(
     )
       return ['attempt_structure_invalid'];
     if (value.version === 2) {
-      if (!Array.isArray(attempt.cases) || attempt.cases.length !== 7)
+      if (!Array.isArray(attempt.cases) || attempt.cases.length !== caseIds.length)
         return ['case_matrix_missing'];
       if (attempt.probeExits !== undefined) {
         const runnerPid = attempt.cases.find(
@@ -463,7 +469,7 @@ function verifyReport(
             ],
             ['points', 'identities', 'mcpStdioHandoff'],
           ) ||
-          item.caseId !== UNIFIED_SOAK_CASES[caseIndex] ||
+          item.caseId !== caseIds[caseIndex] ||
           !Array.isArray(item.unavailable) ||
           item.unavailable.length > 256 ||
           !item.unavailable.every((value) => typeof value === 'string') ||
@@ -806,9 +812,10 @@ export function verifyUnifiedSoakReport(
   value: UnifiedSoakReport,
   expectedSource: SourceIdentity | null,
   formal: boolean,
+  diagnosticProfile: 'ci' | 'desktop-ci' = 'ci',
 ): string[] {
   try {
-    return verifyReport(value, expectedSource, formal);
+    return verifyReport(value, expectedSource, formal, diagnosticProfile);
   } catch {
     return ['report_structure_invalid'];
   }

@@ -2480,7 +2480,7 @@ export class UnifiedExecution {
             ? { progressPersistence: { state: 'failed', code: progressFailure } }
             : {}),
         } as unknown as Json,
-        ...(work.runId
+        ...(work.runId && (decisionSource as Record<string, Json> | undefined)?.review !== true
           ? {
               message: {
                 role:
@@ -2995,7 +2995,7 @@ export class UnifiedExecution {
       executionId,
       status: 'failed',
       result: JSON.parse(JSON.stringify(result)) as Json,
-      ...(work.runId
+      ...(work.runId && (source as Record<string, Json> | null)?.review !== true
         ? {
             message: {
               role: 'tool' as const,

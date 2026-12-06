@@ -46,6 +46,8 @@ const compatibleSnapshots = new WeakMap<
 >();
 const providerDiagnosticCredentials = new WeakMap<object, readonly string[]>();
 const officialSearchBindings = new WeakSet<object>();
+const querySearchBindings = new WeakSet<object>();
+export const CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
 const nativeToolName = 'web_search';
 const nativeDialect = 'openai-web-search';
 const nativeSerializer = 'openai-4.0.19-websearch-backport-v1';
@@ -423,16 +425,21 @@ export function createSdkModelAdapter(options: {
       const provider = compatibleSnapshots.get(model as object);
       const diagnosticCredentials = providerDiagnosticCredentials.get(model as object) ?? [];
       const native = request.nativeWebSearch;
+      const querySearch = querySearchBindings.has(model as object);
+      const capability = native ? nativeWebSearchCapability(request.modelId) : undefined;
       if (
         native &&
         (native.dialect !== nativeDialect ||
-          nativeWebSearchCapability(request.modelId) !== 'supported' ||
+          (querySearch
+            ? !native.required || capability === 'unsupported'
+            : capability !== 'supported') ||
           (native.required &&
             (request.tools.length ||
               request.messages.some((msg) => msg.role !== 'system' && msg.role !== 'user'))))
       )
         throw new Error('native_web_search_unavailable');
       const search = native ? new NativeWebSearchStream() : undefined;
+      const automaticSearch = querySearch && !officialSearchBindings.has(model as object);
       const deepSeek = deepSeekBindings.get(model as object);
       const deepSeekReasoning = deepSeek && new DeepSeekReasoning();
       let receivedOutput = false;
@@ -512,7 +519,7 @@ export function createSdkModelAdapter(options: {
                   openai: {
                     store: false,
                     include: ['reasoning.encrypted_content'],
-                    ...(native?.required ? { maxToolCalls: 4 } : {}),
+                    ...(native?.required && !automaticSearch ? { maxToolCalls: 4 } : {}),
                     ...(reasoningEffort === undefined
                       ? {}
                       : { reasoningEffort, forceReasoning: true }),
@@ -548,7 +555,11 @@ export function createSdkModelAdapter(options: {
           allowSystemInMessages: true,
           tools,
           ...(native?.required
-            ? { toolChoice: { type: 'tool' as const, toolName: nativeToolName } }
+            ? {
+                toolChoice: automaticSearch
+                  ? ('auto' as const)
+                  : { type: 'tool' as const, toolName: nativeToolName },
+              }
             : {}),
           maxRetries: 0,
           stopWhen: stepCountIs(1),
@@ -837,6 +848,8 @@ export function createCompatibleModelBinding(options: {
   accountId?: string;
   /** Trusted Codex source/account/subject digest; never supplied by ModelRequest or config. */
   continuationIdentity?: { readonly kind: 'codex-local-auth'; readonly value: string };
+  /** Enables hosted search only for a dedicated query request. */
+  queryWebSearch?: true;
 }): LanguageModel {
   let url: URL;
   try {
@@ -874,6 +887,20 @@ export function createCompatibleModelBinding(options: {
     !!options.apiKey?.trim() &&
     Object.keys(options.headers ?? {}).length === 0 &&
     identity === undefined;
+  const codexSearch =
+    options.queryWebSearch === true &&
+    identity !== undefined &&
+    options.baseURL === CODEX_BASE_URL &&
+    !!options.fetch &&
+    !!options.apiKey?.trim() &&
+    !!options.headers?.['chatgpt-account-id'];
+  const querySearch =
+    codexSearch ||
+    (options.queryWebSearch === true &&
+      protocol === 'responses' &&
+      (options.name === 'openai' || options.name === 'compatible') &&
+      !url.search &&
+      !url.hash);
   const officialDeepSeek =
     options.name === 'deepseek' &&
     protocol === 'chat-completions' &&
@@ -894,20 +921,23 @@ export function createCompatibleModelBinding(options: {
                 const [input, init] = args;
                 const headers = new Headers(init?.headers);
                 if (omitAuthorization) headers.delete('authorization');
-                if (official && typeof init?.body === 'string') {
+                if ((official || querySearch) && typeof init?.body === 'string') {
                   const body = JSON.parse(init.body);
-                  if (
+                  const searchTool =
                     Array.isArray(body.tools) &&
-                    body.tools.some((t: { type: string }) => t.type === 'web_search')
-                  ) {
+                    body.tools.find((t: { type: string }) => t.type === 'web_search');
+                  if (searchTool) {
+                    if (codexSearch) searchTool.external_web_access = true;
                     const response = await transportFetch(input, {
                       ...init,
+                      ...(codexSearch ? { body: JSON.stringify(body) } : {}),
                       headers,
                       redirect: 'error',
+                      credentials: 'omit',
                     });
                     return boundSearchResponse(
                       response,
-                      body.max_tool_calls === 4 ? 2 * 1024 * 1024 : 16 * 1024 * 1024,
+                      querySearch || body.max_tool_calls === 4 ? 2 * 1024 * 1024 : 16 * 1024 * 1024,
                     );
                   }
                 }
@@ -994,6 +1024,7 @@ export function createCompatibleModelBinding(options: {
       ),
     );
   if (official) officialSearchBindings.add(model);
+  if (querySearch) querySearchBindings.add(model);
   if (protocol === 'responses')
     responseBindings.set(
       model,
@@ -1029,16 +1060,23 @@ export function createCompatibleModelBinding(options: {
 export type { LanguageModel } from 'ai';
 export type { ModelAdapter, ModelEvent, ModelRequest } from './index';
 
-/** A single official Responses request; does not receive the primary model's history or tools. */
+/** A single Responses search request, isolated from the primary model's history and tools. */
 export async function runOpenAIWebSearch(options: {
   query: string;
   baseURL: string;
-  apiKey: string;
+  apiKey?: string;
   modelId: string;
   signal: AbortSignal;
   /** Native connection tests use the selected business model's effective preset. */
   preset?: SdkModelPreset;
   fetch?: OpenAICompatibleProviderSettings['fetch'];
+  /** The host verified ownership of this exact user-configured Responses connection. */
+  provider?: 'openai' | 'compatible';
+  codex?: {
+    headers: Record<string, string>;
+    continuationIdentity: { readonly kind: 'codex-local-auth'; readonly value: string };
+    fetch: NonNullable<OpenAICompatibleProviderSettings['fetch']>;
+  };
 }) {
   const { query, baseURL, apiKey, modelId, signal } = options;
   if (!query.trim() || new TextEncoder().encode(query).byteLength > 4096)
@@ -1048,12 +1086,14 @@ export async function runOpenAIWebSearch(options: {
       [
         modelId,
         createCompatibleModelBinding({
-          name: 'openai',
+          name: options.codex ? 'codex' : (options.provider ?? 'openai'),
           protocol: 'responses',
           baseURL,
           apiKey,
           modelId,
           fetch: options.fetch,
+          ...options.codex,
+          ...(options.codex || options.provider ? { queryWebSearch: true } : {}),
         }),
       ],
     ]),
@@ -1062,7 +1102,9 @@ export async function runOpenAIWebSearch(options: {
         modelId,
         {
           ...options.preset,
-          maxOutputTokens: Math.min(2000, options.preset?.maxOutputTokens ?? 2000),
+          ...(options.codex
+            ? {}
+            : { maxOutputTokens: Math.min(2000, options.preset?.maxOutputTokens ?? 2000) }),
         },
       ],
     ]),

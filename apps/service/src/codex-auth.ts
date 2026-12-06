@@ -11,11 +11,12 @@ import {
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
-import type { ReasoningEffort } from '@kite-ai/ai/sdk';
+import { CODEX_BASE_URL, type ReasoningEffort } from '@kite-ai/ai/sdk';
 import { parse as parseToml } from 'smol-toml';
 import { parseModelPreset } from './model-options';
 
-export const CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
+export { CODEX_BASE_URL };
+
 const authClaim = 'https://api.openai.com/auth';
 const authLimit = 128 * 1024;
 const cacheLimit = 2 * 1024 * 1024;

@@ -1,6 +1,13 @@
 import { afterAll, expect, mock, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
-import { act, Children, type ComponentProps, isValidElement } from 'react';
+import {
+  act,
+  Children,
+  type ComponentProps,
+  isValidElement,
+  useContext,
+  useLayoutEffect,
+} from 'react';
 import type { SessionPageProps } from '../../src/desktop/SessionPage';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -55,7 +62,9 @@ mock.module('../../src/desktop/components/ui/resizable', () => ({
     return <OriginalPanelGroup {...props} />;
   },
 }));
-const { SessionPage } = await import('../../src/desktop/SessionPage');
+const { InitialConversationPresentationContext, SessionPage } = await import(
+  '../../src/desktop/SessionPage'
+);
 afterAll(() => {
   dom.window.close();
   for (const [key, descriptor] of originals) {
@@ -186,6 +195,73 @@ test('a new page presents its first message tree and composer together, includin
       observer.disconnect();
       await act(async () => root.unmount());
     }
+  }
+});
+
+test('mounted history readers join the first reveal without hiding an already readable session', async () => {
+  const host = document.getElementById('root')!;
+  const root = createRoot(host);
+  function Plan({ ready }: { ready: boolean }) {
+    const hold = useContext(InitialConversationPresentationContext);
+    useLayoutEffect(() => (ready ? undefined : hold?.()), [hold, ready]);
+    return ready ? <p>原计划正文</p> : null;
+  }
+  const show = (id: string, firstReady: boolean, secondReady: boolean) =>
+    act(async () =>
+      root.render(
+        <SessionPage
+          workspaces={[]}
+          selected={id}
+          sessionLabel={id}
+          readingKey={id}
+          messages={[
+            {
+              id: `${id}-plan-1`,
+              role: 'tool',
+              toolName: 'planning.review',
+              text: '',
+              settled: true,
+            },
+            { id: `${id}-body`, role: 'assistant', text: '已完成的原正文', settled: true },
+            {
+              id: `${id}-plan-2`,
+              role: 'tool',
+              toolName: 'planning.review',
+              text: '',
+              settled: true,
+            },
+          ]}
+          renderToolActivity={([row]) => (
+            <Plan ready={row?.id.endsWith('1') ? firstReady : secondReady} />
+          )}
+          loading={false}
+          synchronizePresentation
+          connected
+          connectionLabel=""
+          actions={{}}
+        />,
+      ),
+    );
+  const pending = () => !!host.querySelector('[data-presentation-pending]');
+  try {
+    await show('a', false, false);
+    expect(host.querySelector('.history-panel')?.textContent).toContain('已完成的原正文');
+    expect(pending()).toBe(true);
+    await show('a', true, false);
+    expect(pending()).toBe(true);
+    await show('a', true, true);
+    expect(pending()).toBe(false);
+    expect(host.querySelector('.history-panel')?.textContent?.match(/原计划正文/g)).toHaveLength(2);
+    await show('a', false, false);
+    expect(pending()).toBe(false);
+    await show('b', true, false);
+    expect(pending()).toBe(true);
+    await show('c', false, false);
+    expect(pending()).toBe(true);
+    await show('c', true, true);
+    expect(pending()).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
   }
 });
 

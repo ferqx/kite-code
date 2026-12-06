@@ -43,7 +43,7 @@
 
 ## 后台工作、消息和引导
 
-`applyAgentCommand` 在 Store 写事务内先查原调用回执，再核唯一 carrier、Store、主体、直接父子、来源和控制关系。活动续作以 `input.steer` 绑定当前子 Run，当前前台批次结算后接收。空闲续作用 `ensureAgent` 建唯一后继 carrier，复用子 Session 与原配置。内置创建和空闲续作确认该载体已有持久子 Run 后，才向父模型返回实际启动。普通内置派发绕过父轮固定子任务名额，其他可信宿主预约和独立资源执行策略仍在原入口。历史 queued 引导在原 carrier 激活时交付。
+`applyAgentCommand` 在 Store 写事务内先查原调用回执，再核唯一 carrier、Store、主体、直接父子、来源和控制关系。活动续作以 `input.steer` 绑定当前子 Run，当前前台批次结算后接收。空闲续作用 `ensureAgent` 建唯一后继 carrier，复用子 Session 与原配置。内置创建和空闲续作确认该载体已有持久子 Run 后，才向父模型返回实际启动。默认 Service 在持久受理前按原父 Run 封存的上限预留 Runtime 共用名额，满额返回 `accepted:false`／`child_capacity_full`。历史 queued 引导在原 carrier 激活时交付。未启用共用名额的可信嵌入宿主保留原每父轮调度与显式预约入口。[配置与实际请求回归](../../../../../apps/service/test/isolated/task-configuration.test.ts)
 
 Host 在续作接纳时核对原工作身份。若事务发现刚观察的子 Run 已正常结束，等同一 carrier 的原结算并确认正常后，在同一 Session 启动后继 Run。原工作取消、结果未知或最新 carrier 已变化时，使用实际错误。历史首次激活前已取消且可证明未派发的 child 可复用 Session，证明由[首次激活 owner](../../storage/sqlite/child-first-activation.ts)核验，旧引导留在原 carrier。
 

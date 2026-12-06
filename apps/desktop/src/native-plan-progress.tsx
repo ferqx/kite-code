@@ -1,4 +1,4 @@
-import { type PlanExecutionOutcome as Outcome, PlanExecutionHistory } from '@kite-ai/ui/desktop';
+import type { PlanExecutionOutcome as Outcome } from '@kite-ai/ui/desktop';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import type { NativePlanProgress, NativePlanProgressResult } from './native-plan-progress-bridge';
@@ -16,6 +16,7 @@ export function useNativePlanProgress({
   unconfirmed,
   activeRun,
   runs,
+  finishedRunIds,
   waitingForReview,
 }: {
   bridge?: NativeBridge;
@@ -26,6 +27,7 @@ export function useNativePlanProgress({
   unconfirmed: boolean;
   activeRun?: ActiveRun;
   runs?: readonly NativeRunFact[];
+  finishedRunIds: readonly string[];
   waitingForReview: boolean;
 }) {
   const storeId = selection?.storeId;
@@ -62,29 +64,47 @@ export function useNativePlanProgress({
     plan: NativePlanProgress;
     historyEpoch: number;
     stale: boolean;
-    historyOutcome?: Outcome;
+    historical?: boolean;
   }>();
   const [openId, setOpenId] = useState<string>();
-  const runId = activeRun?.id;
+  const [summaryVisible, setSummaryVisible] = useState(false);
   const revision = activeRun?.revision;
+  const runId = revision === undefined ? undefined : activeRun?.id;
+  const historyKey = JSON.stringify(finishedRunIds);
   useEffect(() => {
-    if (!scope || waitingForReview) return;
-    if (!read || !runId) return;
+    if (!scope || !read || waitingForReview || (!runId && !summaryVisible)) return;
+    const historyIds: string[] = JSON.parse(historyKey);
+    if (!runId && !historyIds.length) return;
     let disposed = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let delay = 500;
     const load = () => {
-      void read(runId, false).then(
-        ([plan]) => {
-          if (disposed) return;
-          setLive(plan ? { scope, runId, plan, historyEpoch, stale: false } : undefined);
+      const loadLatest = async () => {
+        if (runId && revision !== undefined) {
+          const [plan] = await read(runId, false);
+          if (plan) return { scope, runId, plan, historyEpoch, stale: false };
+        }
+        if (!summaryVisible) return undefined;
+        for (const owner of historyIds) {
+          if (disposed) return undefined;
+          const plans = await read(owner, true);
+          const plan = plans.reduce<NativePlanProgress | undefined>(
+            (latest, value) => (!latest || value.version > latest.version ? value : latest),
+            undefined,
+          );
+          if (plan)
+            return { scope, runId: owner, plan, historyEpoch, stale: false, historical: true };
+        }
+        return undefined;
+      };
+      void loadLatest().then(
+        (value) => {
+          if (!disposed) setLive(value);
         },
         () => {
           if (disposed) return;
           setLive((previous) =>
-            previous?.scope === scope && previous.runId === runId && !previous.stale
-              ? { ...previous, stale: true }
-              : previous,
+            previous?.scope === scope && !previous.stale ? { ...previous, stale: true } : previous,
           );
           retry = setTimeout(load, delay);
           delay = Math.min(delay * 2, 4000);
@@ -92,44 +112,23 @@ export function useNativePlanProgress({
       );
     };
     // A new plan/update result invalidates the earlier read, including approval handoff.
-    if (revision !== undefined) load();
+    load();
     return () => {
       disposed = true;
       clearTimeout(retry);
     };
-  }, [scope, read, runId, revision, waitingForReview, historyEpoch]);
+  }, [scope, read, runId, revision, waitingForReview, historyEpoch, historyKey, summaryVisible]);
   useEffect(() => {
     if (live && (live.scope !== scope || waitingForReview))
       setLive((previous) =>
         previous && (previous.scope !== scope || waitingForReview) ? undefined : previous,
       );
   }, [scope, waitingForReview, live]);
-  const settle = useCallback(
-    (owner: string, plans: readonly NativePlanProgress[], outcome: Outcome) => {
-      setLive((previous) => {
-        if (
-          !previous ||
-          previous.scope !== scope ||
-          previous.runId !== owner ||
-          previous.historyOutcome
-        )
-          return previous;
-        const exact = plans.find(
-          (plan) =>
-            plan.reviewExecutionId === previous.plan.reviewExecutionId &&
-            plan.planId === previous.plan.planId &&
-            plan.version === previous.plan.version &&
-            plan.digest === previous.plan.digest,
-        );
-        return exact
-          ? { ...previous, plan: exact, stale: false, historyOutcome: outcome }
-          : previous;
-      });
-    },
-    [scope],
-  );
   const shown =
-    live && live.scope === scope && !waitingForReview && (!runId || runId === live.runId)
+    live &&
+    live.scope === scope &&
+    !waitingForReview &&
+    (runId === live.runId || finishedRunIds.includes(live.runId) || !runId)
       ? live
       : undefined;
   const observedRun =
@@ -142,27 +141,22 @@ export function useNativePlanProgress({
         !run.isActive,
     );
   const status = observedRun?.status;
-  const terminalOutcome =
+  const terminalOutcome: Outcome | undefined =
     status === 'interrupted'
       ? 'aborted'
       : status === 'completed' || status === 'failed' || status === 'cancelled'
         ? status
         : undefined;
   const open = !!shown && shown.plan.reviewExecutionId === openId;
-  // Run settlement and its exact historical step read are independent facts.
-  const active =
-    shown && (!shown.historyOutcome || open)
-      ? {
-          ...shown,
-          outcome: shown.historyOutcome ?? terminalOutcome,
-          stale:
-            !shown.historyOutcome &&
-            (!!terminalOutcome ||
-              shown.stale ||
-              unconfirmed ||
-              shown.historyEpoch !== historyEpoch),
-        }
-      : undefined;
+  const active = shown && {
+    ...shown,
+    outcome: terminalOutcome,
+    stale:
+      (!!terminalOutcome && !shown.historical) ||
+      shown.stale ||
+      unconfirmed ||
+      shown.historyEpoch !== historyEpoch,
+  };
   const setOpen = useCallback(
     (next: boolean) => {
       setOpenId(next ? active?.plan.reviewExecutionId : undefined);
@@ -170,51 +164,8 @@ export function useNativePlanProgress({
     [active?.plan.reviewExecutionId],
   );
   const onEnvironmentVisibilityChange = useCallback((visible: boolean) => {
+    setSummaryVisible(visible);
     if (!visible) setOpenId(undefined);
   }, []);
-  return { active, open, setOpen, onEnvironmentVisibilityChange, read, settle };
-}
-
-export function NativePlanHistory({
-  runId,
-  outcome,
-  read,
-  onReady,
-  onLocate,
-}: {
-  runId: string;
-  outcome: Outcome;
-  read?: ReadProgress;
-  onReady: (runId: string, plans: readonly NativePlanProgress[], outcome: Outcome) => void;
-  onLocate: (plan: NativePlanProgress) => void;
-}) {
-  const [plans, setPlans] = useState<readonly NativePlanProgress[]>();
-  useEffect(() => {
-    if (!read) return;
-    let disposed = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let delay = 500;
-    const load = () => {
-      void read(runId, true).then(
-        (value) => {
-          if (disposed) return;
-          setPlans(value);
-        },
-        () => {
-          if (disposed) return;
-          retry = setTimeout(load, delay);
-          delay = Math.min(delay * 2, 4000);
-        },
-      );
-    };
-    load();
-    return () => {
-      disposed = true;
-      clearTimeout(retry);
-    };
-  }, [read, runId]);
-  useEffect(() => {
-    if (plans?.length) onReady(runId, plans, outcome);
-  }, [runId, plans, outcome, onReady]);
-  return !!plans?.length && <PlanExecutionHistory plans={plans} onLocate={onLocate} />;
+  return { active, open, setOpen, onEnvironmentVisibilityChange };
 }

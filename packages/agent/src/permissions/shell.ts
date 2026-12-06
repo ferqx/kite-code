@@ -613,7 +613,12 @@ export {
   type StartupWorktreeGitResults,
   startupWorktreeGitOutputLimit,
   tryAcquireStartupWorktreeLease,
+  verifyStartupWorktreePrivateDirectory,
 } from '../tools/git-worktree/startup-gate';
+export {
+  captureTemporaryWorktreeRoots,
+  inspectTemporaryWorktreeTarget,
+} from './worktree-path-policy';
 
 /** Private Service adapter for a fixed Git worker, independent of model tool authorization. */
 export function desktopStartupWorktreeHostAvailable(options?: ShellConfigurationOptions) {
@@ -634,8 +639,9 @@ export async function createDesktopStartupWorktreeWorker(input: {
   source: string;
   sessionId: string;
   signal: AbortSignal;
+  customRoot?: string;
 }) {
-  const { options, source, sessionId, signal } = input;
+  const { options, source, sessionId, signal, customRoot } = input;
   if (!desktopStartupWorktreeHostAvailable(options))
     throw new AgentError('worktree_worker_unavailable');
   assertShellConfiguration(options);
@@ -656,9 +662,15 @@ export async function createDesktopStartupWorktreeWorker(input: {
     signal,
     { kind: 'desktop-startup' },
   );
-  const { configuration, profile } = worktree;
-  if (!profile || !configuration.defaultRoot)
-    throw new AgentError(configuration.unavailable ?? 'worktree_worker_unavailable');
+  const { configuration: defaultConfiguration, profile } = worktree;
+  if (!profile || !defaultConfiguration.defaultRoot)
+    throw new AgentError(defaultConfiguration.unavailable ?? 'worktree_worker_unavailable');
+  const defaultRoot = customRoot ?? defaultConfiguration.defaultRoot;
+  const configuration = { ...defaultConfiguration, defaultRoot };
+  const permitsRoot = (root: string) =>
+    customRoot
+      ? isAbsolute(root) && relative(customRoot, root) === ''
+      : isDesktopStartupWorktreeRoot(root, defaultRoot);
   const host = options.host!;
   const windowsLaunch =
     windows &&
@@ -674,7 +686,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
       return { stateRoot: windows.stateRoot, guardian: entry, executable, worker };
     })());
   return {
-    defaultRoot: configuration.defaultRoot,
+    defaultRoot,
     async execute(
       command: Omit<
         WorktreeRequest,
@@ -712,15 +724,20 @@ export async function createDesktopStartupWorktreeWorker(input: {
         git: configuration.git,
         hooksPath: configuration.hooksPath,
       };
+      const prepareRoot =
+        command.phase === 'prepare_create' ? command.resolvedTarget?.defaultRoot : undefined;
+      if (command.phase === 'prepare_create' && (!prepareRoot || !permitsRoot(prepareRoot)))
+        throw new AgentError('worktree_target_changed');
+      if (
+        gate &&
+        (!command.plan ||
+          relative(command.plan.commonDir, repositoryWriteRoot!) !== '' ||
+          relative(dirname(command.plan.targetPath), writableRoot!) !== '' ||
+          !permitsRoot(writableRoot!))
+      )
+        throw new AgentError('worktree_target_changed');
       let output: string;
       if (windowsLaunch) {
-        const prepareRoot =
-          command.phase === 'prepare_create' ? command.resolvedTarget?.defaultRoot : undefined;
-        if (
-          command.phase === 'prepare_create' &&
-          (!prepareRoot || !isDesktopStartupWorktreeRoot(prepareRoot, configuration.defaultRoot!))
-        )
-          throw new AgentError('worktree_target_changed');
         if (gate) {
           const plan = command.plan;
           const inside = (root: string, path: string) => {
@@ -731,9 +748,6 @@ export async function createDesktopStartupWorktreeWorker(input: {
           };
           if (
             !plan ||
-            relative(plan.commonDir, repositoryWriteRoot!) !== '' ||
-            relative(dirname(plan.targetPath), writableRoot!) !== '' ||
-            !isDesktopStartupWorktreeRoot(writableRoot!, configuration.defaultRoot!) ||
             host.protectedRoots.some((root) =>
               [source, plan.commonDir, plan.targetPath].some(
                 (path) => inside(root, path) || inside(path, root),

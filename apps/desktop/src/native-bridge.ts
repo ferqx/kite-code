@@ -74,6 +74,7 @@ import type {
 import type { NativeBrowserBridge } from './native-browser-bridge';
 import type { NativeWindowMenuBridge } from './native-menu-bridge';
 import type { NativeModelPreferenceBridge } from './native-model-preference-bridge';
+import type { NativePlanModeBridge } from './native-plan-mode';
 import type {
   NativePlanProgressRequest,
   NativePlanProgressResult,
@@ -358,6 +359,13 @@ export type NativeConversationResult = {
 export type NativeGrantFacts = { observationId: number; page: PermissionGrantPage };
 export type NativeRecommendedModel = { modelId: string; reasoningEffort?: NativeReasoningEffort };
 export type NativeShellPreference = 'auto' | 'git-bash' | 'powershell' | 'powershell-7';
+export type NativeWorktreeSettingsFacts = {
+  kind: 'settings.general.worktree';
+  storeId: string;
+  customDirectory: string | null;
+  defaultDirectory: string;
+};
+
 export type NativeShellSettingsFacts = {
   kind: 'settings.general.shell';
   storeId: string;
@@ -564,6 +572,7 @@ export type NativeFileRecoveryObservation = {
 export type NativeDirectory = {
   storeId: string;
   canManageSessions?: boolean;
+  canConfigureWorktrees?: boolean;
   canRenameWorkspaces?: boolean;
   canReadWebSearchSettings?: boolean;
   /** Main's persisted local read receipts, independent of the renderer origin. */
@@ -680,6 +689,12 @@ export type NativeEvent =
   | NativeWorkspaceChangeEvent
   | NativePluginProgress
   | NativeHistoryChange
+  | {
+      readonly kind: 'planMode.closed';
+      readonly generation: number;
+      readonly storeId: string;
+      readonly sessionId: string;
+    }
   | { readonly generation: number; readonly kind: 'changed' }
   | { readonly kind: 'lifecycle'; readonly phase: 'quitting' | 'active' };
 
@@ -687,6 +702,21 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   if ('kind' in value && value.kind === 'settings.plugins.progress')
     return decodePluginProgress(value);
+  if ('kind' in value && value.kind === 'planMode.closed') {
+    const event = value as Partial<Extract<NativeEvent, { kind: 'planMode.closed' }>>;
+    const id = /^[A-Za-z0-9_.:/-]{1,128}$/;
+    if (
+      Object.keys(event).length === 4 &&
+      Number.isSafeInteger(event.generation) &&
+      event.generation! >= 1 &&
+      typeof event.storeId === 'string' &&
+      id.test(event.storeId) &&
+      typeof event.sessionId === 'string' &&
+      id.test(event.sessionId)
+    )
+      return event as Extract<NativeEvent, { kind: 'planMode.closed' }>;
+    return;
+  }
   if ('kind' in value && value.kind === 'messages.changed') {
     const event = value as Partial<NativeHistoryChange>;
     if (
@@ -867,6 +897,9 @@ export type NativeRequest =
     }
   | { method: 'interactions.close'; generation: number; viewGeneration: number }
   | { method: 'settings.general.shell.read'; generation: number }
+  | { method: 'settings.general.worktree.read'; generation: number }
+  | { method: 'settings.general.worktree.pick'; generation: number }
+  | { method: 'settings.general.worktree.save'; generation: number; directory: string | null }
   | {
       method: 'settings.general.shell.save';
       generation: number;
@@ -1208,6 +1241,7 @@ export type NativeRequest =
       historyEpoch: number;
       executionId: string;
       resultRevision: string;
+      planMessageId?: string;
     }
   | {
       method: 'submit';
@@ -1289,7 +1323,7 @@ export type NativeResult =
   | NativeSearchResult
   | NativeOutputResult
   | NativeTraceResult
-  | { kind: 'execution.result'; result: unknown }
+  | { kind: 'execution.result'; result: unknown; planBody?: string }
   | { kind: 'trajectory.snapshot'; trajectory: TrajectorySnapshot }
   | { kind: 'trajectory.page'; trajectory: TrajectoryPage }
   | {
@@ -1336,6 +1370,8 @@ export type NativeResult =
   | NativeRecoverySubmission
   | NativeModelSettingsFacts
   | NativeShellSettingsFacts
+  | NativeWorktreeSettingsFacts
+  | { kind: 'settings.general.worktree.picked'; directoryPath: string }
   | NativeProviderSettingsFacts
   | { kind: 'settings.providers.remove.confirmed' }
   | NativeProviderDirectory
@@ -1414,6 +1450,7 @@ declare global {
         Partial<
           NativeThemeBridge &
             NativeModelPreferenceBridge &
+            NativePlanModeBridge &
             NativeWindowBridge &
             NativeWindowMenuBridge &
             NativeStartupBridge &

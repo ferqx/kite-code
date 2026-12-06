@@ -26,6 +26,8 @@ Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发
 
 父模型的普通新请求只在实际工具目录含模型可见的内置 `task.spawn@1` 时装配独立的短命名指引。父模型通过已有 `task_name` 提交真实名称，原事务将其保存为子会话标题。续作使用同一个子会话。恢复已封存的模型请求和工具批次时，Runtime 依据原来源清单决定本批是否装配该指引，由可信代码重建内容，再照常核对完整来源和工具目录。随后新产生的模型请求使用当前规则。[命名指引](src/model-context.ts) · [Runtime 装配和恢复](src/runtime.ts) · [子会话标题写入](src/storage/sqlite/child-operations.ts)
 
+配置了 `readMaxConcurrentSubagents` 的 Runtime 启动新轮次时封存 `globalChildCapacity`。主模型请求末尾的 `user` 运行状态报告本轮上限和实时可用名额。派发按原父 Run 的上限在共用计数中预留容量。尾消息随准确请求封存，恢复该请求时复用原输入，后续新请求按同一上限重新计算可用名额。[子任务受理](src/extensions/task/README.md) · [Runtime 装配](src/runtime.ts)
+
 2026-11-20，macOS arm64／Bun 1.4.4，`4ef87391a` 加工作树。Service 请求、协作和冷恢复回归覆盖指引用于父模型、原样保存长短名称、续作沿用标题及拒绝无关漂移。用变更前后的 Runtime 分别封存待审批的创建请求，断进程后由当前 Runtime 恢复，原模型输入保留，每个请求只创建一次，后续新请求取得命名指引。Chrome 夹具用 10 条乱序回执核对中英文名称和长名的单行呈现及第 10 项键盘入口。[Service 请求回归](../../apps/service/test/isolated/task-configuration.test.ts) · [协作回归](test/isolated/business/task/collaboration-surface.test.ts) · [冷恢复回归](test/isolated/recovery/child-message-resume.test.ts) · [桌面回归](../../apps/desktop/test/isolated/native-session-navigation-dom.test.tsx)
 
 现有 DeepSeek 连接的三次父模型首请求样本分别返回「桌面测试入口」「服务端测试入口」、「API Review」「Packaging Review」和用户指定的「兼容性验证与产品架构联合审阅专用协作者」。五个名称均按原值受理并写入标题。取名之后的模型回复和子任务使用受控夹具。较早的完整循环抽样在 12 次真实请求后以父轮失败结束，保留该次结果与此处取名样本的验证范围。
@@ -36,7 +38,7 @@ Git 工作树错误指导以[原工具分类](src/tools/git-worktree/README.md)�
 
 审批可在模型视窗外处理，调用成功或未见提示不能证明“无审批”；内部步骤复用也不是整项操作免审批。合同要求仅按原证据报告来源／次数，缺少证据时不作该结论，不新增审批或权限规则。该指导来自 Worktree 真实父子报告与原两张卡矛盾的实际失败；[模型验证](../../tests/e2e/live/model/README.md#git-工作树与直接子-agent)保留原样本及修后资格。
 
-Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。模型观察中的 `plan_requirement` 表达准确原 Run 的计划批准事实；真实 `plan.required`、准确版本／原批准与独立工具权限仍在派发和完成边界核验。步骤 progress 与稳定计划来源独立保存。[压缩后的派发检查](src/business/planning/README.md#计划与真实来源)核封存模型请求内的计划进度或相关原执行结果。缺失时通过 `read_plan` 找回，原操作引用或结果不可见时按需读当前任务执行证据，不为找结果重跑效果。
+Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。模型观察中的 `plan_requirement` 表达准确原 Run 的计划批准事实；真实 `plan.required`、准确版本／原批准与独立工具权限仍在派发和完成边界核验。步骤 progress 与稳定计划来源独立保存。[压缩后的派发检查](src/business/planning/README.md#计划与真实来源)核封存模型请求中由运行时恢复的计划进度或相关原执行结果，原操作引用或结果不可见时按需读当前任务执行证据，不为找结果重跑效果。
 
 工具异常与审批回执的模型可读说明归[结果呈现](src/model-tools.README.md#结果呈现)：原调用、回执和机器状态保留，明确未派发、失败、取消与效果未知分别解释。实际业务原因及部分效果由各工具 owner 提供，通用呈现不公开私有 details 或签发授权。
 
@@ -226,7 +228,7 @@ Model 的实际 Store 派发事务以 `cancelled_before_dispatch` 拒绝时，�
 
 Job.start 的可选只读 `dispatchAuthorization` 来自资源等待后的最终 decision，仅在原 `markDispatching` 事务接受权限与 controlReads 后交付。Core 克隆 revision/namespace/version/data；人工批准和自动批准保留原 decision snapshot，包括实际 childPermissions 的父子交集树。它是通过派发边界的宿主执行范围元数据，不是新 grant，不覆盖硬门禁或取消。默认 macOS／Linux Shell 与正式 verifier 消费各自实际定义的全部原策略交集；Core 不认识 Shell mode/路径含义。
 
-本地子 Agent 通过固定宿主 `childConfigurations` 与普通 `operations.ensure({request:{kind:'agent',configurationId,input}})` 登记。Store 原子创建 child Session、Command 与 carrier Job，Core 取得每父 Run 的有界子许可后激活 child Run，复用同一个 `executeRun/defaultLoop`。父 Tool 等待子工作不持有模型槽；主会话可以创建多个直接子 Agent，子会话不能继续新建下一层。Host 在准确原回执查回后、配置准备前按持久 Session 关系拒绝新建；子模型目录同步去除准确内置创建工具，直接协作者的管理仍核准确原调用身份。普通 Tool→Job 嵌套及其许可不受此 Agent 层级限制影响。子 Tools/Jobs/namespace 不得超过实际父 Step 允许范围，准确调用执行父子 policy 交集；Ask 与 Review 同时适用时保留双 proof。可信 fresh resolver 使用真实 Store Workspace，新 carrier 重新解析绑定；其 `records.forExtension(id).get(key)` 只读实际父 Session 已绑定 namespace，Host 自动封存有限完整投影 digest/read-set，在 carrier 创建及 child activation 的原事务复核，缺失读取也参与 CAS。getter 随 resolver 结束关闭，不交给 Model/HTTP；空读集不为 runless 工作虚构祖先 Run。同原 key 的冷热查回不重新解析或启动。后台 Job 真正结束后才释放原 binding lease。后台 child 完成前保留根执行组 OS owner；精确取消按 attached 关系传播，根停止仍阻止迟到后代。真实 child SIGKILL 恢复保留原 scope、partial、执行身份与未知效果，不自动重新调用模型或工具。
+本地子 Agent 通过固定宿主 `childConfigurations` 与普通 `operations.ensure({request:{kind:'agent',configurationId,input}})` 登记。默认 Service 在原子创建 child Session、Command 与 carrier Job 前预留全 Runtime 共用名额，未启用此设置的嵌入宿主沿所选的原调度策略。子 Run 激活后复用同一个 `executeRun/defaultLoop`。父 Tool 等待子工作不持有模型槽；主会话可以创建多个直接子 Agent，子会话不能继续新建下一层。Host 在准确原回执查回后、配置准备前按持久 Session 关系拒绝新建；子模型目录同步去除准确内置创建工具，直接协作者的管理仍核准确原调用身份。普通 Tool→Job 嵌套及其许可不受此 Agent 层级限制影响。子 Tools/Jobs/namespace 不得超过实际父 Step 允许范围，准确调用执行父子 policy 交集；Ask 与 Review 同时适用时保留双 proof。可信 fresh resolver 使用真实 Store Workspace，新 carrier 重新解析绑定；其 `records.forExtension(id).get(key)` 只读实际父 Session 已绑定 namespace，Host 自动封存有限完整投影 digest/read-set，在 carrier 创建及 child activation 的原事务复核，缺失读取也参与 CAS。getter 随 resolver 结束关闭，不交给 Model/HTTP；空读集不为 runless 工作虚构祖先 Run。同原 key 的冷热查回不重新解析或启动。后台 Job 真正结束后才释放原 binding lease。后台 child 完成前保留根执行组 OS owner；精确取消按 attached 关系传播，根停止仍阻止迟到后代。真实 child SIGKILL 恢复保留原 scope、partial、执行身份与未知效果，不自动重新调用模型或工具。
 
 可信宿主的 `readRunExtensionRecord({sessionId,runId,extensionId,key})` 只观测准确当前 Store、实际 Run manifest 所含 namespace 的原记录，拒绝外部 origin/fork provenance；返回 clone/freeze。它属于 Runtime 的普通只读资源生命周期，不取得执行 owner、不初始化 Provider，也不增加 HTTP 或 Model 能力。Service 可由原 immutable activation anchor 读取最低审批，不能用模型输入或有限当前视图猜权限。
 

@@ -285,7 +285,13 @@ for (const { guardedReset, rejectedSummary, knownWindow } of [
         expect(instructions[0]!.content).toContain('exact modified file paths');
         expect(instructions[0]!.content).toContain('successful execution receipt references');
         expect(instructions[0]!.content).toContain('Shell operation keys');
-        expect(instructions[0]!.content).toContain('recover it with read_plan when available');
+        expect(instructions[0]!.content).toContain(
+          'The runtime restores verifiable plan progress for continuation.',
+        );
+        expect(instructions[0]!.content).toContain(
+          'Preserve known plan execution evidence and uncertainty as recorded facts.',
+        );
+        expect(instructions[0]!.content).not.toContain('read_plan');
         expect(instructions[0]!.content).not.toContain('read_execution_evidence');
         expect(instructions[0]!.content).toContain('no model-callable task-wide receipt lookup');
         expect(instructions[0]!.content).toContain(
@@ -374,7 +380,13 @@ for (const { guardedReset, rejectedSummary, knownWindow } of [
       expect(instructions[0]!.content).toContain('exact modified file paths');
       expect(instructions[0]!.content).toContain('unknown or unconfirmed effects');
       expect(instructions[0]!.content).toContain('not evidence of change ownership');
-      expect(instructions[0]!.content).toContain('recover it with read_plan when available');
+      expect(instructions[0]!.content).toContain(
+        'The runtime restores verifiable plan progress for continuation.',
+      );
+      expect(instructions[0]!.content).toContain(
+        'Preserve known plan execution evidence and uncertainty as recorded facts.',
+      );
+      expect(instructions[0]!.content).not.toContain('read_plan');
       expect(instructions[0]!.content).not.toContain('read_execution_evidence');
       expect(instructions[0]!.content).toContain('no model-callable task-wide receipt lookup');
       expect(instructions[0]!.content).toContain(

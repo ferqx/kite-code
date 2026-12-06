@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/ai';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { ExtensionRecord, ToolContext, ToolDefinition } from '../../../src/extensions';
@@ -75,8 +76,8 @@ function create(
   }).tools![0]!;
 }
 
-test('SQLite budgets six charged attempts across one Run, and closes and reopens with the same execution identities', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'kite-search-tool-'));
+test('nine searches dispatch in one Run and retain their distinct claims across SQLite reopen', async () => {
+  const root = temporaryDirectory('kite-search-tool-');
   try {
     const profile = { dataRoot: root, profile: 'test' };
     const store = await openSqliteStore(profile);
@@ -84,7 +85,7 @@ test('SQLite budgets six charged attempts across one Run, and closes and reopens
     const artifacts = createArtifactStore({ profile, store });
     const model = createFixedModel([
       [
-        ...Array.from({ length: 7 }, (_, i) => ({
+        ...Array.from({ length: 9 }, (_, i) => ({
           type: 'tool_call' as const,
           id: `c${i}`,
           name: 'web_search',
@@ -162,23 +163,20 @@ test('SQLite budgets six charged attempts across one Run, and closes and reopens
         commandId: 'work',
         sessionId: 's',
         subjectId: 'owner',
-        request: { kind: 'run.start', content: 'Search seven times' },
+        request: { kind: 'run.start', content: 'Search nine times' },
       });
       const work = await runtime.waitForCommand('work', { timeoutMs: 20000 });
       expect(work.status).toBe('applied');
       runId = (work.receipt as { runId: string }).runId;
-      expect(sent).toHaveLength(6);
+      expect(sent).toHaveLength(9);
       const executions = (await store.listExecutions('s', 100)).filter((e) => e.kind === 'tool');
-      expect(executions).toHaveLength(7);
+      expect(executions).toHaveLength(9);
       expect(
         executions
           .filter((e) => e.status === 'succeeded')
           .map((e) => e.id)
           .sort(),
       ).toEqual([...sent].sort());
-      expect(executions.find((e) => e.status === 'failed')?.result).toMatchObject({
-        content: 'web_search_budget_exhausted',
-      });
       expect(model.requests).toHaveLength(2);
       for (const executionId of sent) {
         const evidence = await runtime.readWebSearchEvidence({
@@ -206,12 +204,12 @@ test('SQLite budgets six charged attempts across one Run, and closes and reopens
         (e) => e.runId === deniedId && e.kind === 'tool',
       );
       expect(deniedTool?.status).toBe('failed');
-      expect(sent).toHaveLength(6);
+      expect(sent).toHaveLength(9);
       expect(
         await store.getExtensionRecord({
           sessionId: 's',
           extensionId: 'builtin.web-search',
-          key: `budget/${deniedId}`,
+          key: `dispatch/${deniedTool!.id}`,
         }),
       ).toBeNull();
     } finally {
@@ -219,17 +217,19 @@ test('SQLite budgets six charged attempts across one Run, and closes and reopens
     }
     const reopened = await openSqliteStore(profile);
     try {
-      const budget = await reopened.getExtensionRecord({
-        sessionId: 's',
-        extensionId: 'builtin.web-search',
-        key: `budget/${runId}`,
-      });
-      expect([...(budget?.value as string[])].sort()).toEqual([...sent].sort());
+      for (const executionId of sent) {
+        const claim = await reopened.getExtensionRecord({
+          sessionId: 's',
+          extensionId: 'builtin.web-search',
+          key: `dispatch/${executionId}`,
+        });
+        expect(claim?.value).toEqual([executionId]);
+      }
     } finally {
       await reopened.close();
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 }, 30000);
 
@@ -242,21 +242,32 @@ test('concurrent reservations recheck Store revisions, and an uncertain original
     },
   };
   const durable = records();
+  await durable.write({
+    key: 'budget/run',
+    expectedRevision: null,
+    contentType: 'web-search-budget',
+    contentVersion: 1,
+    value: ['old-1', 'old-2', 'old-3', 'old-4', 'old-5', 'old-6'],
+  });
   const tool = create(port);
   const outcomes = await Promise.all(
-    Array.from({ length: 12 }, (_, i) => tool.execute({ query: 'q' }, context(String(i), durable))),
+    [...Array.from({ length: 12 }, (_, i) => String(i)), '0'].map((id) =>
+      tool.execute({ query: 'q' }, context(id, durable)),
+    ),
   );
-  expect(sends).toBe(6);
-  expect(outcomes.filter((r) => r.outcome === 'succeeded')).toHaveLength(6);
-  const retried = await create(port).execute({ query: 'q' }, context('0', durable));
-  expect(retried).toMatchObject({
-    outcome: 'outcome_unknown',
-    content: 'web_search_already_reserved',
-  });
-  expect(sends).toBe(6);
+  expect(sends).toBe(12);
+  expect(outcomes.filter((r) => r.outcome === 'succeeded')).toHaveLength(12);
+  expect(outcomes.filter((r) => r.outcome === 'outcome_unknown')).toHaveLength(1);
+  for (const id of ['0', 'old-6']) {
+    expect(await create(port).execute({ query: 'q' }, context(id, durable))).toMatchObject({
+      outcome: 'outcome_unknown',
+      content: 'web_search_already_reserved',
+    });
+  }
+  expect(sends).toBe(12);
 });
 
-test('forwards original cancellation; closed input and disabled child budget dispatch zero requests', async () => {
+test('forwards original cancellation; invalid input dispatches zero requests', async () => {
   let sends = 0;
   const c = new AbortController();
   const started = Promise.withResolvers<void>();
@@ -284,9 +295,6 @@ test('forwards original cancellation; closed input and disabled child budget dis
       );
     },
   };
-  expect(
-    (await create(port, { maxRequests: 0 }).execute({ query: 'q' }, context('child'))).content,
-  ).toBe('web_search_budget_exhausted');
   expect(
     (await create(port).execute({ query: 'q', provider: 'override' }, context('bad'))).content,
   ).toBe('web_search_input_invalid');

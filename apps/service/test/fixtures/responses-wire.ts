@@ -11,6 +11,7 @@ export interface WireTurn {
   id: string;
   model?: string;
   calls?: WireCall[];
+  search?: { query: string; url: string };
   reverseCallAnnouncement?: boolean;
   reverseCallCompletion?: boolean;
   text?: string[];
@@ -139,6 +140,22 @@ export function responseFrames(
     emit('response.output_item.done', { output_index: index, item });
   }
   output.push(...calls.map(({ item }) => item));
+  if (turn.search) {
+    const index = output.length;
+    const item = { id: `ws_${turn.id}`, type: 'web_search_call', status: 'in_progress' };
+    emit('response.output_item.added', { output_index: index, item });
+    const completed = {
+      ...item,
+      status: 'completed',
+      action: {
+        type: 'search',
+        query: turn.search.query,
+        sources: [{ type: 'url', url: turn.search.url }],
+      },
+    };
+    emit('response.output_item.done', { output_index: index, item: completed });
+    output.push(completed);
+  }
   if (turn.text) {
     const index = output.length;
     const item = {

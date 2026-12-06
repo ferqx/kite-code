@@ -62,6 +62,8 @@ function failureReason(code: string | undefined) {
       return '当前项目缺少创建工作树所需的授权。';
     case 'git_permission_denied':
       return 'Git 缺少创建工作树所需的文件权限。';
+    case 'desktop_worktree_directory_invalid':
+      return '默认工作树目录已不可用。请在设置的「常规」中修改目录，再次发送。';
     default:
       return 'Git 工作树未能完成创建。';
   }

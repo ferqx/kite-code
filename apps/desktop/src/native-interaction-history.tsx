@@ -1,7 +1,15 @@
 import type { Interaction } from '@kite-ai/client';
 import { InteractionCard } from '@kite-ai/ui';
-import { NativeButton } from '@kite-ai/ui/desktop';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { InitialConversationPresentationContext, NativeButton } from '@kite-ai/ui/desktop';
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   interactionHistoryLabel,
   type NativeInteractionHistoryScope,
@@ -9,6 +17,7 @@ import {
 } from './interaction-history-bridge';
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import { readNativeInteractionAttachment } from './native-interaction-attachment';
+import { nativeReadDeadline } from './native-read-deadline';
 
 export function NativeInteractionHistory({
   bridge,
@@ -85,7 +94,8 @@ export function NativeInteractionHistory({
   useEffect(() => {
     if (reviewExecutionId && planReadable) setAdmittedPlanRead(identity);
   }, [identity, reviewExecutionId, planReadable]);
-  const waitingForPlanRead = !!reviewExecutionId && admittedPlanRead !== identity;
+  const waitingForPlanRead =
+    !!reviewExecutionId && (!planReadable || admittedPlanRead !== identity);
   const [revision, setRevision] = useState(0);
   const current = useRef('');
   current.current = `${identity}/${revision}`;
@@ -97,6 +107,13 @@ export function NativeInteractionHistory({
     error?: string;
     loading: boolean;
   }>({ identity, loading: true });
+  const facts = view.identity === identity ? view : undefined;
+  const holdInitialPresentation = useContext(InitialConversationPresentationContext);
+  const preparingPlan = !!reviewExecutionId && planReadable && (facts?.loading ?? true);
+  useLayoutEffect(
+    () => (preparingPlan ? holdInitialPresentation?.() : undefined),
+    [holdInitialPresentation, preparingPlan],
+  );
   useEffect(() => {
     if (waitingForPlanRead) return;
     const readId = crypto.randomUUID(),
@@ -119,7 +136,7 @@ export function NativeInteractionHistory({
       const cards: Interaction[] = [];
       let previous: { cursor: string; afterId?: string } | undefined;
       for (;;) {
-        const result = await bridge.request(
+        const request = bridge.request(
           previous
             ? {
                 method: 'interactionHistory.next',
@@ -134,6 +151,7 @@ export function NativeInteractionHistory({
                 historyEpoch,
               },
         );
+        const result = await (reviewExecutionId ? nativeReadDeadline(request) : request);
         if (!active || current.current !== key) return;
         if (
           !result ||
@@ -171,16 +189,31 @@ export function NativeInteractionHistory({
         }
         previous = { cursor: result.page.snapshotCursor, afterId: result.page.nextAfterId };
       }
-    })().catch(() => {
+    })().catch((failure: unknown) => {
       void close();
-      if (active && current.current === key)
-        setView((old) => ({
-          identity,
-          planDisplayIdentity,
-          cards: old.identity === identity ? old.cards : undefined,
-          loading: false,
-          error: '交互记录未能完整核实，请重新读取。',
-        }));
+      if (!active || current.current !== key) return;
+      const code =
+        failure && typeof failure === 'object' && 'code' in failure
+          ? failure.code
+          : failure instanceof Error
+            ? failure.message
+            : undefined;
+      if (
+        reviewExecutionId &&
+        (code === 'native_selection_changed' ||
+          code === 'interaction_history_view_changed' ||
+          code === 'interaction_history_read_missing')
+      ) {
+        setView((old) => (old.identity === identity ? { ...old, loading: false } : old));
+        return;
+      }
+      setView((old) => ({
+        identity,
+        planDisplayIdentity,
+        cards: old.identity === identity ? old.cards : undefined,
+        loading: false,
+        error: '交互记录未能完整核实，请重新读取。',
+      }));
     });
     return () => {
       active = false;
@@ -201,8 +234,7 @@ export function NativeInteractionHistory({
     planDisplayIdentity,
     waitingForPlanRead,
   ]);
-  const facts = view.identity === identity ? view : undefined;
-  const readId = facts?.readId;
+  const readId = waitingForPlanRead ? undefined : facts?.readId;
   const attachmentReader = useMemo(
     () =>
       readId
@@ -235,7 +267,7 @@ export function NativeInteractionHistory({
         aria-label="原计划审阅"
         aria-busy={waitingForPlanRead || facts?.loading || undefined}
       >
-        {(!facts || facts.loading) && !cards?.length && fallback}
+        {!cards?.length && fallback}
         {facts?.error && (
           <p role="alert">
             {facts.error}{' '}
@@ -244,7 +276,6 @@ export function NativeInteractionHistory({
             </NativeButton>
           </p>
         )}
-        {facts?.cards?.length === 0 && <p>没有可读取的计划审阅记录。</p>}
         {cards?.map((card) => (
           <InteractionCard
             key={`${card.id}/${card.revision}`}

@@ -151,6 +151,9 @@ for (const mode of [
       const preparationDisposals: number[] = [];
       const originalWork = (await store.getCommand('work'))!;
       const originalRun = (await store.getRun(ready.runId))!;
+      let childCapacityReads = 0;
+      if (mode === 'planned_model')
+        expect(originalRun.configuration).toMatchObject({ globalChildCapacity: 2 });
       let entered = false;
       let historicalPages = 0;
       const wrapped = new Proxy(store, {
@@ -199,6 +202,14 @@ for (const mode of [
       });
       runtime = createRuntime({
         store: wrapped,
+        ...(mode === 'planned_model'
+          ? {
+              readMaxConcurrentSubagents: () => {
+                childCapacityReads++;
+                return 1;
+              },
+            }
+          : {}),
         ...(mode === 'follow_up'
           ? {
               resolveRunConfiguration: async () => {
@@ -445,11 +456,16 @@ for (const mode of [
           expect(JSON.stringify(snapshot)).not.toContain('opaqueopaque');
         }
       }
-      expect(await store.getRun(ready.runId)).toMatchObject(
+      const settledRun = await store.getRun(ready.runId);
+      expect(settledRun).toMatchObject(
         seedMode === 'compression_overflow_planned'
           ? { status: 'failed', reason: 'model_context_overflow' }
           : { status: 'completed' },
       );
+      if (mode === 'planned_model') {
+        expect(settledRun!.configuration).toEqual(originalRun.configuration);
+        expect(childCapacityReads).toBe(0);
+      }
       const after = (await store.getView('s')).executions;
       if (mode === 'retry_tool_planned') {
         const [failedModel, successfulModel] = original.filter(({ kind }) => kind === 'model');

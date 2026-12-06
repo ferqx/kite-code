@@ -260,6 +260,7 @@ body {
 .kite-client {
   & {
     --conversation-block-gap: calc(var(--conversation-text-size) * 0.8);
+    --conversation-message-gap: 32px;
     --conversation-line-height: 1.8;
     --conversation-control-padding: 4px;
     --conversation-mixed-gap: max(
@@ -909,6 +910,13 @@ body {
   .conversation-entry {
     min-width: 0;
   }
+  /* Standalone records and turns without a final reply still end before the next input. */
+  .reading-column > .conversation-entry:is(
+      [data-entry-kind="tool"],
+      .agent-turn:not(:has(.agent-turn-final))
+    ):has(+ .conversation-entry > .message-group:first-child > .message.user) {
+    margin-block-end: var(--conversation-message-gap);
+  }
   .reading-column[data-measure-rows] > .conversation-entry {
     contain: layout style;
     overflow: clip;
@@ -1001,7 +1009,7 @@ body {
   .message.user {
     position: relative;
     margin-left: auto;
-    margin-bottom: 32px;
+    margin-bottom: var(--conversation-message-gap);
     max-width: 85%;
     width: fit-content;
     display: flex;
@@ -1028,7 +1036,7 @@ body {
   }
   .message.assistant {
     position: relative;
-    margin-bottom: 32px;
+    margin-bottom: var(--conversation-message-gap);
   }
   .message.assistant[data-final-reply="false"] {
     margin-bottom: 8px;
@@ -1424,7 +1432,7 @@ body {
   .permission-trigger {
     font-size: 14px;
   }
-  .composer :is(.model-trigger, .permission-trigger, .context-trigger) {
+  .composer :is(.model-trigger, .permission-trigger, .context-trigger, .composer-plan) {
     height: auto;
     min-height: var(--select-min-height);
     padding: var(--select-padding-block) 6px;
@@ -1432,7 +1440,7 @@ body {
     line-height: var(--select-line-height);
   }
   .composer
-    :is(.model-trigger, .permission-trigger, .context-trigger)
+    :is(.model-trigger, .permission-trigger, .context-trigger, .composer-plan)
     > :is(svg, [data-slot="spinner"]) {
     width: var(--select-icon-size);
     height: var(--select-icon-size);
@@ -1480,6 +1488,11 @@ body {
   .permission-trigger-full:hover:is(:not(:disabled), [data-read-gated="true"]),
   .permission-trigger-full:focus-visible {
     color: var(--permission-full-foreground);
+  }
+  .composer-plan {
+    flex: none;
+    gap: 4px;
+    color: var(--foreground);
   }
   @container conversation-composer (max-width: 400px) {
     .permission-trigger-label {
@@ -3312,9 +3325,6 @@ body {
   gap: 8px;
   padding: 10px 12px;
 }
-.kite-client .message.user[data-input-kind="interaction.answer"] {
-  margin-block-start: var(--conversation-block-gap);
-}
 .kite-client .plan-review-document-card .plan-review-document {
   gap: 6px;
 }
@@ -4288,6 +4298,26 @@ body {
   min-width: 0;
   margin: 8px 0 24px;
 }
+.kite-client .agent-turn[data-before-plan-review] {
+  margin-block-end: var(--conversation-block-gap);
+
+  & > .conversation-trace-turn:last-child {
+    & > .conversation-trace:last-child,
+    & > .agent-turn-body:last-child > .tool-activity:last-child,
+    & > .agent-turn-body:last-child > .message-group > .message.assistant {
+      margin-block-end: 0;
+    }
+
+    & > .agent-turn-body:last-child > .message-group > .message.assistant > .message-meta {
+      position: relative;
+      top: auto;
+    }
+
+    & > .agent-turn-final:last-child {
+      padding-block-end: 0;
+    }
+  }
+}
 .kite-client .conversation-turn-notice,
 .kite-client .conversation-reasoning-body {
   color: var(--muted-foreground);
@@ -4522,11 +4552,14 @@ body {
   padding-bottom: 0;
 }
 .kite-client .agent-turn-final .message.assistant {
-  margin: var(--conversation-block-gap) 0 32px;
+  margin: var(--conversation-block-gap) 0 var(--conversation-message-gap);
   transition: margin-top var(--collapsible-collapse-duration) var(--collapsible-collapse-easing);
 }
+.kite-client .agent-turn-final:has(.message.assistant > .message-meta) {
+  padding-block-end: 8px;
+}
 .kite-client .agent-turn-final .message.assistant:has(> .message-meta) {
-  margin-block-end: 8px;
+  margin-block-end: 0;
 }
 .kite-client .agent-turn-final .message.assistant > .message-meta {
   position: relative;
@@ -4860,17 +4893,6 @@ body {
 }
 .kite-client .tool-activity-title {
   flex-shrink: 0;
-}
-.kite-client .tool-plan-path {
-  display: inline-flex;
-}
-.kite-client .tool-plan-path > :first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.kite-client .tool-plan-path > :last-child {
-  flex: none;
 }
 .kite-client .tool-activity-aggregate {
   --tool-aggregate-max-height: 400px;
@@ -5518,9 +5540,13 @@ body {
   ) {
   margin-block-end: 0;
 
-  & > .agent-turn-final .message.assistant,
-  & > .conversation-trace-turn:last-child > .agent-turn-final .message.assistant {
-    margin-block-end: 0;
+  & > .agent-turn-final,
+  & > .conversation-trace-turn:last-child > .agent-turn-final {
+    padding-block-end: 0;
+
+    & .message.assistant {
+      margin-block-end: 0;
+    }
   }
 }
 .kite-client .context-compacted {
@@ -6746,9 +6772,7 @@ body {
 .kite-client .environment-information .background-execution-group > ul {
   margin-block: 0;
 }
-.kite-client
-  .environment-information
-  :is(.background-execution-group > ul, .native-plan-row, .native-plan-steps) {
+.kite-client .environment-information .background-execution-group > ul {
   margin-inline: calc(-1 * var(--environment-row-padding));
 }
 .kite-client .environment-information .background-execution-group > ul > li {
@@ -6838,12 +6862,6 @@ body {
 .kite-client .environment-information .background-execution-stop:hover:not(:disabled) {
   color: var(--destructive);
 }
-.kite-client .native-plan-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-}
-.kite-client .native-plan-row > button,
 .kite-client .native-plan-history .native-plan-history-title {
   display: flex;
   min-width: 0;
@@ -6856,104 +6874,74 @@ body {
   text-align: left;
   font: inherit;
 }
-.kite-client .native-plan-locate > span,
-.kite-client .native-plan-history-title > span:first-child,
-.kite-client .native-plan-progress-current {
+.kite-client .native-plan-history-title > span:first-child {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.kite-client .native-plan-row > .native-plan-locate {
-  flex: 1 1 auto;
-  width: auto;
-}
-.kite-client .native-plan-row > .native-plan-progress-toggle {
-  flex: none;
-  width: auto;
-  max-width: 58%;
-  justify-content: flex-end;
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
-.kite-client .environment-information .native-plan-row > button {
-  padding-inline: var(--environment-row-padding);
-  border-inline-width: 0;
-}
-.kite-client .native-plan-progress-count {
+.kite-client .native-plan-history .native-plan-progress-count {
   flex: none;
   color: var(--muted-foreground);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.kite-client .native-plan-environment button svg,
 .kite-client .native-plan-history button svg {
   width: 14px;
   height: 14px;
   flex: none;
   color: var(--muted-foreground);
 }
-.kite-client .native-plan-progress-toggle[aria-expanded="true"] > svg {
-  transform: rotate(180deg);
-}
 .kite-client .native-plan-steps {
   display: grid;
-  gap: 4px;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  gap: 4px 8px;
   margin: 4px 0 0;
   padding: 0 4px;
   list-style: none;
 }
-.kite-client .environment-information .native-plan-steps {
-  padding-inline: 0;
-}
 .kite-client .native-plan-steps > li {
   display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) auto;
+  grid-column: 1 / -1;
+  grid-template-columns: 2.2em minmax(0, 1fr) auto;
   align-items: start;
-  gap: 6px;
   padding-block: 2px;
-  font-size: 12px;
-  line-height: 18px;
 }
-.kite-client .environment-information .native-plan-steps > li {
-  padding-inline: var(--environment-row-padding);
+@supports (grid-template-columns: subgrid) {
+  .kite-client .native-plan-steps > li {
+    grid-template-columns: subgrid;
+  }
 }
 .kite-client .native-plan-step-title {
   overflow-wrap: anywhere;
 }
-.kite-client :is(.native-plan-step-icon, .native-plan-step-status) {
+.kite-client :is(.native-plan-step-number, .native-plan-step-status, .native-plan-step-icon) {
   color: var(--muted-foreground);
 }
-.kite-client .native-plan-step-icon {
-  display: grid;
-  height: 18px;
-  place-items: center;
+.kite-client .native-plan-step-status {
+  justify-self: end;
 }
-.kite-client .native-plan-step-icon::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
+.kite-client .native-plan-step-number {
+  font-variant-numeric: tabular-nums;
+}
+.kite-client .native-plan-step-icon {
+  display: inline-grid;
+  min-width: 18px;
+  block-size: 1lh;
+  place-items: center end;
 }
 .kite-client .native-plan-step-icon svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
-.kite-client .native-plan-steps > [data-status="completed"] .native-plan-step-icon {
-  color: var(--success-foreground);
-}
-.kite-client .native-plan-steps > [data-status="completed"] .native-plan-step-icon::before {
-  content: none;
-}
-.kite-client .native-plan-steps > [data-status="running"] .native-plan-step-icon {
+.kite-client .native-plan-steps > [data-plan-step-status="running"] .native-plan-step-icon {
   color: var(--info-foreground);
 }
-.kite-client .native-plan-steps > [data-status="running"] .native-plan-step-icon::before {
-  background: currentColor;
+.kite-client .native-plan-steps > [data-plan-step-status="completed"] .native-plan-step-icon {
+  color: var(--success-foreground);
 }
-.kite-client .native-plan-steps > [data-status="failed"] .native-plan-step-status {
+.kite-client .native-plan-steps > [data-plan-step-status="failed"] .native-plan-step-status {
   color: var(--destructive);
 }
 .kite-client .native-plan-history {

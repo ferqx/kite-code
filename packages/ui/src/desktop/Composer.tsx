@@ -2,6 +2,7 @@ import {
   Add01Icon,
   ArrowUp02Icon,
   Attachment01Icon,
+  BulbIcon,
   Cancel01Icon,
   FolderEditIcon,
   Shield01Icon,
@@ -199,6 +200,8 @@ export interface ComposerProps {
   context?: ReactNode;
   /** Explicit prepared context is input even when the text editor is empty. */
   contextHasInput?: boolean;
+  planActive?: boolean;
+  onPlanChange?: (active: boolean) => void;
   options?: ReactNode;
   inputLabel?: string;
   inputPlaceholder?: string;
@@ -289,6 +292,7 @@ export function Composer(incoming: ComposerProps) {
     () => incoming.draft,
   );
   const props = draft === incoming.draft ? incoming : { ...incoming, draft };
+  const parentReadGate = useReadGate();
   const onError = useErrorFeedback(props.onError);
   const errorCallback = useRef(onError);
   errorCallback.current = onError;
@@ -601,6 +605,12 @@ export function Composer(incoming: ComposerProps) {
     !promptDocument.references.length
       ? props.onCompact
       : undefined;
+  const canChangePlan =
+    !!props.onPlanChange &&
+    !parentReadGate &&
+    !props.readOnly &&
+    !props.promptHidden &&
+    (!props.disabled || props.sending);
   const promptShortcuts: PromptShortcut[] = [
     ...(props.onNewConversation
       ? [
@@ -623,6 +633,22 @@ export function Composer(incoming: ComposerProps) {
             standalone: true,
             insert: '/compact',
             action: compact,
+          },
+        ]
+      : []),
+    ...(canChangePlan
+      ? [
+          {
+            id: 'plan',
+            trigger: '/' as const,
+            label: '/plan',
+            detail: '开启计划模式',
+            wholeDraft: true,
+            commit: (text: string) => {
+              updatePromptText(text);
+              props.onPlanChange?.(true);
+              return true;
+            },
           },
         ]
       : []),
@@ -879,7 +905,17 @@ export function Composer(incoming: ComposerProps) {
     compact && props.draft.trim().toLowerCase() === '/compact'
       ? '压缩当前会话上下文'
       : props.sendLabel;
-  const parentReadGate = useReadGate();
+  const submitPrompt = (text: string) => {
+    const plan = props.onPlanChange && /^\s*\/plan(?:\s+|$)/i.exec(text);
+    if (plan) {
+      if (!canChangePlan) return;
+      const task = text.slice(plan[0].length);
+      updatePromptText(task);
+      props.onPlanChange?.(true);
+      if (!task.trim()) return;
+    }
+    if (canSubmit) props.onSend?.();
+  };
   const sendLoading = props.sendLoading ?? props.sending;
   const showStop =
     !props.sending &&
@@ -1087,7 +1123,7 @@ export function Composer(incoming: ComposerProps) {
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canSubmit) props.onSend?.();
+          submitPrompt(promptDocument.text);
         }}
       >
         {props.queue && (
@@ -1236,9 +1272,7 @@ export function Composer(incoming: ComposerProps) {
           referenceLabels={referenceLabels}
           onReferenceQuery={canLoadReferences ? queryReference : undefined}
           referenceResultsQuery={visibleReferenceEntries ? (referenceQuery?.query ?? null) : null}
-          onSend={() => {
-            if (canSubmit) props.onSend?.();
-          }}
+          onSend={submitPrompt}
           onFiles={
             filePickingEnabled
               ? (files) => {
@@ -1319,6 +1353,24 @@ export function Composer(incoming: ComposerProps) {
               </DropdownMenu>
             )}
             {permissionControl}
+            {props.planActive && (
+              <ShadcnButton
+                type="button"
+                variant="ghost"
+                className="composer-plan"
+                aria-label="关闭计划模式"
+                title="关闭计划模式"
+                disabled={!canChangePlan}
+                onClick={() => {
+                  if (!canChangePlan) return;
+                  props.onPlanChange?.(false);
+                  editor.current?.focus();
+                }}
+              >
+                <HugeiconsIcon icon={BulbIcon} aria-hidden="true" />
+                计划
+              </ShadcnButton>
+            )}
           </div>
           <div className="composer-trailing">
             {(!props.hideContextWhenUnavailable || props.contextUsage !== undefined) && (

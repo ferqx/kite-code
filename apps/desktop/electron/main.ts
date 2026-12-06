@@ -55,6 +55,7 @@ import {
   assertNativeSender,
   registerNativeIpc,
   registerNativeModelPreferenceIpc,
+  registerNativePlanModeIpc,
   registerNativeStartupIpc,
   registerNativeThemeIpc,
   registerNativeWindowIpc,
@@ -118,6 +119,13 @@ configureMacosElectronResize(
   typeof __KITE_DESKTOP_MACOS_RESIZE__ === 'undefined' ? null : __KITE_DESKTOP_MACOS_RESIZE__,
 );
 const inputAssets = __KITE_DESKTOP_NATIVE_ASSETS__;
+const planModePreferences = () =>
+  nativeDisplayPreferences(
+    join(app.getPath('userData'), 'plan-mode'),
+    (value): value is boolean => typeof value === 'boolean',
+    5,
+    'plan_mode',
+  );
 const candidate =
   !!inputAssets &&
   typeof inputAssets === 'object' &&
@@ -495,6 +503,8 @@ async function openCaller(): Promise<NativeCaller> {
       join(app.getAppPath(), 'git-worker.cjs'),
       admittedService.setUserSkillEnabled,
       admittedService.startupWorktree,
+      (storeId, sessionId) =>
+        planModePreferences().remember(JSON.stringify([storeId, sessionId]), false),
     );
     scheduledTasks = new ScheduledTaskRunner(paired.client, privateData);
     caller.setScheduledTasks(scheduledTasks);
@@ -1061,6 +1071,12 @@ void app
         return caller?.browserScope('input');
       },
     });
+    registerNativePlanModeIpc({
+      ipcMain,
+      window: () => window,
+      rendererUrl,
+      preferences: planModePreferences,
+    });
     registerNativeModelPreferenceIpc({
       ipcMain,
       window: () => window,
@@ -1181,6 +1197,39 @@ void app
       },
       openEditorUrl: (url) => shell.openExternal(url),
       previewFiles,
+      desktopWorktreeSettings(host, directory) {
+        if (host !== caller || quitting || switchingService || !paired?.desktopWorktreeSettings)
+          throw Error('desktop_worktree_settings_unavailable');
+        return paired.desktopWorktreeSettings(directory);
+      },
+      async pickDesktopWorktreeDirectory(host) {
+        const owner = window;
+        if (
+          !owner ||
+          owner.isDestroyed() ||
+          !settings.active() ||
+          host !== caller ||
+          quitting ||
+          switchingService ||
+          !paired?.desktopWorktreeSettings
+        )
+          throw Error('desktop_worktree_settings_unavailable');
+        const selected = await dialog.showOpenDialog(owner, {
+          title: '选择工作树目录',
+          properties: ['openDirectory'],
+        });
+        if (
+          owner !== window ||
+          host !== caller ||
+          quitting ||
+          switchingService ||
+          !settings.active()
+        )
+          return;
+        return !selected.canceled && selected.filePaths.length === 1
+          ? selected.filePaths[0]
+          : undefined;
+      },
       ...(process.platform === 'win32'
         ? {
             vscodeExecutable: previewFiles.vscodeExecutable,

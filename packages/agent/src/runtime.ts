@@ -513,6 +513,8 @@ export interface ChildAgentConfiguration extends RunConfiguration {
   readonly inputSchema?: JsonSchema;
 }
 
+type GlobalChildCapacity = number | 'invalid_child_capacity' | 'child_capacity_unavailable';
+
 function matchesRecoveryConfiguration(current: Json, saved: Json): boolean {
   return canonicalJson(current) === canonicalJson(saved);
 }
@@ -528,6 +530,7 @@ function sealSources(sources: ContextSources | undefined): ContextSources | unde
 
 interface RunHistorySnapshot extends CompressionHistory {
   archiveImages?: true;
+  currentRunCompacted?: true;
   skillReads?: Awaited<ReturnType<typeof readSkillReceipts>>;
   skillProjection?: readonly { sourceId: string; executionId: string }[];
   skillReceiptCursor?: SkillReceiptCursor;
@@ -632,6 +635,8 @@ export interface RuntimeOptions {
   /** Only these host bindings may be named by an extension's kind:agent request. */
   childConfigurations?: readonly ChildAgentConfiguration[];
   maxConcurrentSubagents?: number;
+  /** Read the limit for a new Run using Runtime-wide child slots. */
+  readMaxConcurrentSubagents?: () => number | undefined;
   resolveChildRunConfiguration?: (input: {
     readonly configurationId: string;
     /** Original carrier, read and relationship-checked by Runtime for recovery or follow-up only. */
@@ -764,6 +769,7 @@ export class AgentRuntime {
   >();
   private readonly defaultChecker: AuthorizationCheckBinding | undefined;
   private readonly childSlots = new ChildSlots();
+  private globalChildSlotsUsed = 0;
   private readonly childAdmissions = new WeakMap<
     JobDefinition,
     (scope: StandaloneScope) => Promise<() => void>
@@ -1078,6 +1084,7 @@ export class AgentRuntime {
         readArtifact: (input) => this.readArtifact(input),
       },
       actionBindings,
+      reserveChildCapacity: options.readMaxConcurrentSubagents !== undefined,
       authorizeAfterTurn: (scope, id, configuration) =>
         this.authorizeAfterTurn(scope, id, configuration),
       onJobSettled: (scope, id) => this.onJobSettled(scope, id),
@@ -1378,6 +1385,64 @@ export class AgentRuntime {
     if (!Number.isSafeInteger(value) || value < 1) throw new AgentError('invalid_child_capacity');
     return value;
   }
+  private captureGlobalChildCapacity(): GlobalChildCapacity {
+    try {
+      return this.childLimit(this.options.readMaxConcurrentSubagents?.());
+    } catch (error) {
+      return error instanceof AgentError && error.code === 'invalid_child_capacity'
+        ? 'invalid_child_capacity'
+        : 'child_capacity_unavailable';
+    }
+  }
+  private sealedGlobalChildCapacity(configuration: Json): GlobalChildCapacity | undefined {
+    const capacity =
+      configuration && typeof configuration === 'object' && !Array.isArray(configuration)
+        ? configuration.globalChildCapacity
+        : undefined;
+    if (
+      capacity === undefined ||
+      capacity === 'invalid_child_capacity' ||
+      capacity === 'child_capacity_unavailable'
+    )
+      return capacity;
+    if (typeof capacity !== 'number') throw new AgentError('invalid_child_capacity');
+    return this.childLimit(capacity);
+  }
+  private childLimitFromRun(run: RunRecord | null) {
+    const configuration = run?.configuration;
+    return configuration && typeof configuration === 'object' && !Array.isArray(configuration)
+      ? this.childLimit(
+          Number(configuration.maxConcurrentSubagents ?? this.options.maxConcurrentSubagents ?? 3),
+        )
+      : this.childLimit();
+  }
+  private globalChildCapacity(run: RunRecord | null): GlobalChildCapacity {
+    return run
+      ? (this.sealedGlobalChildCapacity(run.configuration) ?? this.childLimitFromRun(run))
+      : this.captureGlobalChildCapacity();
+  }
+  private occupyGlobalChildSlot() {
+    this.globalChildSlotsUsed++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.globalChildSlotsUsed--;
+    };
+  }
+  private childCapacityMessage(run: RunRecord): ModelMessage {
+    const limit = this.globalChildCapacity(run);
+    const state =
+      typeof limit === 'number'
+        ? `Child Agent concurrency limit: ${limit}. Available slots: ${Math.max(0, limit - this.globalChildSlotsUsed)}. Starting a new child Run requires a slot.`
+        : limit === 'invalid_child_capacity'
+          ? 'Child Agent creation is unavailable because maxSubagents must be a positive integer.'
+          : 'Child Agent creation is unavailable because the global configuration could not be read.';
+    return {
+      role: 'user',
+      content: `<runtime-state source="runtime.kernel">\n${state}\n</runtime-state>`,
+    };
+  }
   private selectedTools(
     ids?: readonly string[],
     registered: ReadonlyMap<string, ToolDefinition> = this.tools,
@@ -1458,6 +1523,7 @@ export class AgentRuntime {
     permissions: Permissions | undefined = this.options.permissions,
     toolBehaviors: readonly TrustedToolBehavior[] = this.options.toolBehaviors ?? [],
     checker: AuthorizationCheckBinding | undefined = this.defaultChecker,
+    globalChildCapacity?: GlobalChildCapacity,
   ): Json {
     return {
       modelId,
@@ -1479,6 +1545,7 @@ export class AgentRuntime {
         : {}),
       ...(snapshot === null ? {} : { snapshot: structuredClone(snapshot) }),
       maxConcurrentSubagents: this.childLimit(limit),
+      ...(globalChildCapacity === undefined ? {} : { globalChildCapacity }),
       extensions: registeredExtensions.map(({ id, version }) => ({ id, version })),
       tools: [...definitions.values()].map((tool) => ({
         id: tool.id,
@@ -2669,6 +2736,7 @@ export class AgentRuntime {
     definition: JobDefinition;
     disposeUnused: () => Promise<void>;
     reserveForCreation?: () => Promise<void>;
+    reserveForResume: () => void;
     binding: RunBinding;
     restore: (
       child: import('./storage/types').RunResumeChild,
@@ -3109,16 +3177,7 @@ export class AgentRuntime {
     };
     const capacity = async (origin: ExecutionRecord) => {
       const { ancestor, run: parentRun } = await this.nearestParentRun(origin);
-      const configuration = parentRun?.configuration;
-      const limit =
-        configuration && typeof configuration === 'object' && !Array.isArray(configuration)
-          ? this.childLimit(
-              Number(
-                configuration.maxConcurrentSubagents ?? this.options.maxConcurrentSubagents ?? 3,
-              ),
-            )
-          : this.childLimit();
-      return { key: ancestor.runId ?? parent.command.id, limit };
+      return { key: ancestor.runId ?? parent.command.id, limit: this.childLimitFromRun(parentRun) };
     };
     this.childAdmissions.set(definition, async (scope) => {
       if (
@@ -3171,6 +3230,8 @@ export class AgentRuntime {
       let release = reservedRelease;
       reservedRelease = undefined;
       if (!release) {
+        if (this.options.readMaxConcurrentSubagents)
+          throw new AgentError('child_admission_required');
         const tool = {
           extensionId: await readExecutionToolOwner(this.options.store, origin),
           id: origin.definitionId,
@@ -3213,11 +3274,24 @@ export class AgentRuntime {
         if (reservedRelease) return;
         const origin = await this.options.store.getExecution(parentExecutionId);
         if (!origin) throw new AgentError('execution_not_found');
+        if (this.options.readMaxConcurrentSubagents) {
+          const { run } = await this.nearestParentRun(origin);
+          parent.signal.throwIfAborted();
+          const limit = this.globalChildCapacity(run);
+          if (typeof limit !== 'number') throw new AgentError(limit);
+          if (this.globalChildSlotsUsed >= limit) throw new AgentError('child_capacity_full');
+          reservedRelease = this.occupyGlobalChildSlot();
+          return;
+        }
         assertParentTools(configured.binding.definitions, configured.binding.extensions);
         const target = await capacity(origin);
         const release = this.childSlots.tryAcquire(target.key, target.limit, parent.signal);
         if (!release) throw new AgentError('child_capacity_full');
         reservedRelease = release;
+      },
+      reserveForResume: () => {
+        if (this.options.readMaxConcurrentSubagents && !reservedRelease)
+          reservedRelease = this.occupyGlobalChildSlot();
       },
       disposeUnused: async () => {
         if (!task) await releaseConfigured();
@@ -6508,6 +6582,7 @@ export class AgentRuntime {
           resolved?.permissions,
           catalogue.toolBehaviors,
           checker,
+          this.sealedGlobalChildCapacity(state.run.configuration),
         );
         if (!matchesRecoveryConfiguration(configuration, state.run.configuration))
           throw new AgentError('run_configuration_mismatch');
@@ -6647,6 +6722,7 @@ export class AgentRuntime {
             groupReady,
             agent.disposeUnused,
           );
+          agent.reserveForResume();
           operations.push(operationTask);
           void operationTask.catch((error) => this.stopDispatchPolling(input.sessionId, error));
         }
@@ -7183,6 +7259,7 @@ export class AgentRuntime {
           binding.permissions,
           catalogue.toolBehaviors,
           checker,
+          this.sealedGlobalChildCapacity(parent.configuration),
         );
         if (canonicalJson(configuration) !== canonicalJson(parent.configuration))
           throw new AgentError('report_configuration_mismatch');
@@ -8939,6 +9016,9 @@ export class AgentRuntime {
         permissions,
         bindings.toolBehaviors,
         authorizationCheck,
+        this.options.readMaxConcurrentSubagents
+          ? this.globalChildCapacity(continuationRun)
+          : undefined,
       );
       const write = {
         expectedStoreId: command.originStoreId,
@@ -9638,6 +9718,7 @@ export class AgentRuntime {
       let capturedRequests = new Map<string, SourceRequest>();
       let sourceSelection: ContextSourceSelection | undefined;
       let childNaming: ContextSource | null = null;
+      const restoredPlanProgressId = `builtin.planning:restored_progress:${run.id}`;
       const capture = async (
         requests: Iterable<SourceRequest> = sourceRequests.values(),
         bindings = scope.bindings,
@@ -9811,6 +9892,19 @@ export class AgentRuntime {
           sealed,
           recentHistoryTokens: historySnapshot.previousRecentHistoryTokens,
         });
+        const modelRequest = projection.requests.get('model');
+        if (modelRequest)
+          projection.requests.set('model', {
+            ...modelRequest,
+            input: {
+              kind: 'model_request',
+              planStateSources:
+                !sealed || sealed.sources.some(({ kind }) => kind === 'planning_reference'),
+              restorePlanningProgress:
+                historySnapshot.currentRunCompacted === true &&
+                (!sealed || sealed.sources.some(({ id }) => id === restoredPlanProgressId)),
+            },
+          });
         // A Model decision depends on its own request set. Later sibling targets are
         // retained for the next Model, but cannot widen an unrelated Tool's check.
         capturedRequests = projection.requests;
@@ -11060,6 +11154,12 @@ export class AgentRuntime {
                   controller.signal,
                 );
                 if (refreshed !== actual.messages) actual = { ...actual, messages: refreshed };
+                if (childNaming && this.options.readMaxConcurrentSubagents) {
+                  actual = {
+                    ...actual,
+                    messages: [...actual.messages, this.childCapacityMessage(run)],
+                  };
+                }
               }
               const usableInput = wireWindow ? undefined : windowBudget?.usableInputTokens;
               if (overflowRecovery || usableInput !== undefined) {
@@ -11256,8 +11356,13 @@ export class AgentRuntime {
                       capability.definitionVersion === definition.version,
                   )
                 : undefined;
+            // The Planning gate compares this exact observation to the current
+            // revision for effects. A sibling progress update must not withdraw
+            // otherwise independent reads or replace the original decision proof.
+            const stableSources = (sources: ContextSource[]) =>
+              sources.filter(({ id }) => id !== restoredPlanProgressId);
             const digestSources = (sources: ContextSource[]) =>
-              semanticDigest(JSON.parse(JSON.stringify(sources)) as Json);
+              semanticDigest(JSON.parse(JSON.stringify(stableSources(sources))) as Json);
             let continuationSources = decisionSources;
             let decisionDigest = await digestSources(continuationSources);
             const checkWorkspaceRead = async (executionId: string): Promise<boolean> => {
@@ -11340,7 +11445,7 @@ export class AgentRuntime {
                 (source.kind === 'skill' ||
                   source.kind === 'skill_resource' ||
                   source.kind === 'skill_catalogue');
-              const previous = continuationSources.filter(
+              const previous = stableSources(continuationSources).filter(
                 (source) =>
                   !knowledge(source) &&
                   (!project(source) ||
@@ -11357,7 +11462,7 @@ export class AgentRuntime {
                 },
               );
               const known = new Set(previous.map(({ id }) => id));
-              const additions = current.filter(({ id }) => !known.has(id));
+              const additions = stableSources(current).filter(({ id }) => !known.has(id));
               const previouslyObserved = [...modelRequests.values()].flatMap((entry) => {
                 const path = projectToolPath(entry);
                 return path === undefined ? [] : [resolve(root, path)];
@@ -11392,7 +11497,7 @@ export class AgentRuntime {
               );
               if ((await digestSources(current)) === decisionDigest) return;
               const known = new Set(continuationSources.map((source) => source.id));
-              const additions = current.filter((source) => !known.has(source.id));
+              const additions = stableSources(current).filter((source) => !known.has(source.id));
               if (
                 definition?.contextDiscovery === 'read_only' &&
                 additions.length > 0 &&
@@ -11653,7 +11758,9 @@ export class AgentRuntime {
               canonicalJson((a ?? null) as unknown as Json) ===
               canonicalJson((b ?? null) as unknown as Json);
             const changed = [...new Set([...old.keys(), ...next.keys()])].filter(
-              (id) => !equal(old.get(id), next.get(id)),
+              (id) =>
+                !(recoveredResponse && id === restoredPlanProgressId) &&
+                !equal(old.get(id), next.get(id)),
             );
             if (changed.length) {
               const planned = resumed.plannedModel;
@@ -11965,11 +12072,15 @@ export class AgentRuntime {
               directiveApplied = true;
               break;
             }
-            if (directive.kind !== 'tool') throw new AgentError('completion_directive_invalid');
-            const definition = scope.bindings.tools.get(directive.definitionId);
+            const planReview = directive.kind === 'plan_review';
+            if (planReview && extension.id !== 'builtin.planning')
+              throw new AgentError('completion_directive_invalid');
+            const definition = scope.bindings.tools.get(
+              planReview ? 'planning.review' : directive.definitionId,
+            );
             if (
               !definition ||
-              definition.version !== directive.definitionVersion ||
+              definition.version !== (planReview ? '1' : directive.definitionVersion) ||
               !(extension.tools ?? []).some(
                 (tool) => tool.id === definition.id && tool.version === definition.version,
               )
@@ -11982,7 +12093,7 @@ export class AgentRuntime {
                 sessionId: session.id,
                 workspaceId: session.workspaceId,
                 definitionId: modelId,
-                input: { kind: 'model_request' },
+                input: { kind: 'model_request', ...(planReview ? { planStateSources: true } : {}) },
               },
               {
                 sessionId: session.id,
@@ -12011,7 +12122,9 @@ export class AgentRuntime {
             const reference = references.find(
               (ref) =>
                 ref.extensionId === extension.id &&
-                ref.requirementId === extension.mutationGovernance?.requirementId,
+                ref.requirementId ===
+                  (planReview ? 'plan.required' : extension.mutationGovernance?.requirementId) &&
+                (!planReview || ref.runId === run.id),
             );
             if (!reference) throw new AgentError('mutation_policy_missing');
             const { result, dispatched } = await this.execution.toolExecution(
@@ -12036,6 +12149,7 @@ export class AgentRuntime {
               '',
               {
                 kind: 'completion_decision',
+                ...(planReview ? { review: true } : {}),
                 requirement: reference as unknown as Json,
                 key: directive.key,
                 sources: checkSources as unknown as Json,
@@ -12066,8 +12180,11 @@ export class AgentRuntime {
               // boundary must prepare a new directive instead of reusing its old input.
               continue complete;
             }
-            directiveApplied = true;
             if (result.outcome !== 'succeeded') throw new AgentError(result.content);
+            // The review adapter waited for an actual human answer. Resume the
+            // ordinary loop after that answer, never to make the card appear.
+            if (planReview) continue complete;
+            directiveApplied = true;
             break;
           }
           if (directiveApplied) {
@@ -12078,7 +12195,18 @@ export class AgentRuntime {
             ...new Set(blocked.flatMap((evaluation) => evaluation.wait?.executionIds ?? [])),
           ];
           if (blocked.some((evaluation) => !evaluation.wait?.executionIds.length) || !ids.length) {
-            throw new AgentError('necessary_condition_unsatisfied');
+            const planning = blocked.find(
+              (entry) =>
+                entry.requirement.extensionId === 'builtin.planning' &&
+                entry.requirement.requirementId === 'plan.required' &&
+                entry.requirement.runId === run.id,
+            );
+            const reason = (planning?.evidence as Record<string, Json> | undefined)?.reason;
+            throw new AgentError(
+              reason === 'plan_progress_unconfirmed' || reason === 'plan_revision_not_reviewed'
+                ? reason
+                : 'necessary_condition_unsatisfied',
+            );
           }
           for (const id of ids) {
             const execution = await this.options.store.getExecution(id);
@@ -13688,6 +13816,16 @@ export class AgentRuntime {
           subjectId,
           compressionId: page.compression.id,
         });
+        if (
+          historySnapshot &&
+          resultWork &&
+          original.runId === resultWork.id &&
+          original.originStoreId === storeId &&
+          original.originSessionId === sessionId &&
+          original.contextSelectionId === page.selection.id &&
+          original.compression?.adopted === true
+        )
+          historySnapshot.currentRunCompacted = true;
         previousRecentHistoryTokens = original.recentHistoryTokens;
         if (
           previousRecentHistoryTokens !== undefined &&

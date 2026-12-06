@@ -4,6 +4,8 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 已持久受理的子派发激活时验证原决策来源、配置读集及当前权限，父轮接收引导产生的输入版本变化只约束受理前的旧决策。针对排队派发的续作在原子 Run 激活时接纳，普通 Agent 邮件沿准确收件范围并保留入队与实际接纳的区别。已知取消可按持久续轮回执进入同批汇总，未知效果继续保留恢复边界。Desktop 显示本次派发任务并在现有子会话内定位准确报告。产品入口及真实样本归[执行手册](../handbook/features/execution.md)与[桌面实测](../../tests/e2e/live/model/collaboration-codex-native-cases.md)。
 
+默认 Service 的全局子任务设置由 Runtime 在新轮次启动时封存。实际派发按原父 Run 上限预留共用名额。恢复重建配置时保留原值，较早的记录沿用原清单中的子任务上限。本机运行时恢复已受理的原 carrier 时重新计入容量，仍由原恢复与取消规则结算。子任务占用数是运行时状态，模型输入中的状态随原请求封存。[Task owner](../../packages/agent/src/extensions/task/README.md)
+
 本地图片读取由[Files owner](../../packages/agent/src/tools/files/README.md#图片读取)的 `files.view_images@1` 承担：原权限／路径／附件选择先约束全字节读取，固定严格解码程序只收字节，不收用户路径或 Provider 状态；固定子程序和启动环境隔离目录 preload 与别名配置。Windows 原 Job owner 提供512MiB和单进程限制，取消后核原 wait／tree；退出无法确认时结算 unknown、保 owner／图片名额并拒绝后续读取，不无限等待缺失证明。监督进程隔离崩溃与资源，不把它称为文件／网络 OS 沙箱。Service 保护实际处理资产及 native 依赖根；其他平台资格独立核实。
 
 图片结果保存原 Execution 的不可变 Artifact，沿既有 `modelImages` 与两协议交接，当前运行、历史、Fork和冷读保原出处；单次批次只对该准确版本接纳最多10张／每张8MiB／整批16MiB，其他工具仍为4张；批次先约束完整有序路径及输入原件revision，串行读取并在全部解码成功后才交付视觉结果，已归档本地图及其授权复看按 32 MiB 原 PNG 单帧预算交付，不再以会话总量拒绝；分段不伪造原工具调用或重复其效果。当前权限、未知投递、供应商明确拒绝与可恢复证据见[完整正文 owner](../../packages/agent/src/model-body/README.md#工具视觉结果)。不修改其他图片入口。Native 的计数、缩略图和折叠从准确原成功回执派生，窗口预览缓存不承担历史保存或授权。上传原件与实际视觉结果均沿原 Blob／引用／显式无引用 GC，不新增会过期的历史图片缓存；原协议和既有工具版本保持。
@@ -313,7 +315,7 @@ Web 后台目录复用现有 `BackgroundExecutionQuery/Page`，仅增加 Cookie 
 
 Native [新对话 Main](../../apps/desktop/electron/conversation.ts)只编排现有创建、私有草稿、permission controller、caller journal 与 input caller。全局准备模型只读观察独立于选中 Session，不授予 Settings 写权限；准备页选择 Workspace 只查询同代次／Store 已观察规范目录的 Git，有限结果不含路径或控制句柄。显式首次分支切换核实际根／HEAD／脏文件、全部活动工作和 trusted Main 的 Profile／制品保护根，不重启 Service。热首次链的原创建身份与新输入 Command 分别固定，权限 controller 不接管阅读选择；额外宿主 read scopes 仍需明确确认。私有原草稿在创建 POST 前保存，输入 journal 在输入 POST 前保存；未知创建／权限／输入仅原 GET，冷行不授予续写资格。UI 的等待消息按实际原 Command，或 sourceIds 加准确原 Run 证明接管，不从文本推导来源。公开 API、私有 SQLite 格式与运行授权保持。已保存草稿的消费与原回执同事务提交；选中草稿读取可带本进程有界、非持久的准确消费凭据，仅用于诊断保存的修订核对，不把其他写入者的空正文视作本次消费，也不授予命令执行权。负责行为和限定验证见 [Native owner](../../apps/desktop/README.md#native-新对话准备与首次发送)。
 
-Native 首发工作树在 [Main](../../apps/desktop/electron/conversation-worktree.ts)保全明确发送意图，由具备对应私有能力的[配套 Service](../../apps/service/src/desktop-startup-worktree-coordinator.ts)监管 Git 和补偿。Store 在 Git 开始前发表会话目录与已发送的用户消息。移交前的候选根只限本次首发准备，模型上下文等待实际 Run。Store 原子提交当前执行根、准确首条输入受理与尝试所有权移交，提交后由原 Runtime 启动首轮并接管同一消息。取消和冷恢复均核原尝试与主体。普通工具、公开命令和模型协议沿原版本。[Store 执行根与事务](../../packages/agent/src/storage/README.md#当前会话执行根)
+Native 首发工作树在 [Main](../../apps/desktop/electron/conversation-worktree.ts)保全明确发送意图，由具备对应私有能力的[配套 Service](../../apps/service/src/desktop-startup-worktree-coordinator.ts)监管 Git 和补偿。Store 在 Git 开始前发表会话目录与已发送的用户消息。移交前的候选根只限本次首发准备，模型上下文等待实际 Run。Store 原子提交当前执行根、准确首条输入受理与尝试所有权移交，提交后由原 Runtime 启动首轮并接管同一消息。默认工作树目录由配套 Service 在首次提交时读取当前 Store 的偏好并核实，原目标随该次尝试封存。取消和冷恢复均核原尝试、目录与主体。普通工具、公开命令和模型协议沿原版本。[Store 执行根与事务](../../packages/agent/src/storage/README.md#当前会话执行根)
 
 桌面首发的 Git 命令详情沿原尝试的私有回执读取。展示使用同一工作进程的命令参数构造及原目录核验事实。配套 Service 在执行中只读观察原门闩的有界快照，为同一主体的桌面界面提供输出。配套 Service 在核实原进程状态后保存输出和实际退出码；快照更新不参与归属或结果裁决。[会话执行工作树](../../apps/service/README.md#会话执行工作树)
 
@@ -571,7 +573,9 @@ Desktop Main在应用存续期内触发本地定时任务，调度元数据属de
 
 ### 显式模型协议与私有 continuation
 
-Web Search 的原生搜索由现有模型请求执行，普通搜索沿 Tool 审批链执行；一次请求绑定一个已获准的账户和路线。可以证明发送前未派发时才沿原规则重试，已交给服务端但结果未确认的查询不会自动改用其他提供商或在重开时补发。富证据使用原 Execution 的 Artifact 权限，`web_search_evidence` 读取重新核主体、Session 与 Store；公开 ModelOutput 和 Trajectory 使用原合同。各项 SDK、SQLite、Service、客户端与真实账户验收分别见 [Web Search 流程](../development/flows/web-queries.md)。 普通搜索基于用户已有的官方 DeepSeek 模型连接选择，绑定原账户来源和凭据引用；旧独立搜索配置不提供新派发权限。
+Web Search 的原生搜索由现有模型请求执行，普通搜索沿 Tool 审批链执行；一次请求绑定一个已获准的账户和路线。可以证明发送前未派发时才沿原规则重试，已交给服务端但结果未确认的查询不会自动改用其他提供商或在重开时补发。富证据使用原 Execution 的 Artifact 权限，`web_search_evidence` 读取重新核主体、Session 与 Store；公开 ModelOutput 和 Trajectory 使用原合同。各项 SDK、SQLite、Service、客户端与真实账户验收分别见 [Web Search 流程](../development/flows/web-queries.md)。新 Responses Run 的普通搜索绑定已选模型连接，独立搜索请求只带查询及既有搜索指令。Chat Completions 的普通搜索基于用户已有的官方 DeepSeek 模型连接选择，绑定原账户来源和凭据引用。旧独立搜索配置不提供新派发权限。
+
+普通搜索无每轮次数上限。外部派发前按原 Tool Execution 登记去重，历史预留也继续阻止其对应执行被重派。实现和历史记录兼容见[普通网页搜索](../../packages/agent/src/tools/web-search/README.md)。
 
 默认宿主的 OpenAI/compatible 连接可显式选择 Responses；旧配置缺省仍为 Chat Completions。协议冻结在实际 Run 绑定与公开非秘密 metadata 中；定时任务继续复用同一选择和 Agent Loop，不另建模型执行器。Responses 由官方 SDK 传输，单次零内部重试、`store:false`，错误不回退其他协议。
 

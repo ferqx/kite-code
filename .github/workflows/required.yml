@@ -153,10 +153,12 @@ jobs:
         id: native-deps
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y build-essential bubblewrap
       - run: bun run test:runtime:fault
+        env:
+          KITE_TEST_SCOPE: required-agent
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/runtime-fault.log "{0}"
       - name: Collect the independent bounded diagnostic
         if: "!cancelled() && steps.native-deps.outcome == 'success'"
-        run: bun run scripts/runtime/unified-soak.ts --profile=ci --output=dist/unified-evidence/unified-soak-ci.json
+        run: bun run scripts/runtime/unified-soak.ts --profile=desktop-ci --output=dist/unified-evidence/unified-soak-ci.json
       - name: Preserve bounded diagnostic soak evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

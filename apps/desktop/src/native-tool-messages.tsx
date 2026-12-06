@@ -50,7 +50,7 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   'task.list': [['1'], '列出子 Agent'],
   'task.interrupt': [['1'], '停止子 Agent'],
   'planning.read': [['1'], '读取计划'],
-  'planning.write': [['1'], '编写计划'],
+  'planning.write': [['1'], '保存方案'],
   'planning.review': [['1'], '请求计划审阅'],
   [PLAN_PROGRESS_TOOL]: [['1'], '更新计划'],
   'mcp.source.register': [['1'], '添加 MCP 服务'],
@@ -82,7 +82,7 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   'browser.structured.pointer': [['1'], '操作网页图像'],
 };
 const exploration = new Set(['files.read']);
-const standalone = new Set(['task.spawn', 'task.follow_up', 'planning.review']);
+const standalone = new Set(['task.spawn', 'task.follow_up']);
 // Request targets are also used to validate a saved call. Only filter the displayed value.
 const hiddenMcpTargets = new Set([
   'mcp.sources.list',
@@ -142,7 +142,7 @@ export function agentMessageDeliveryLabel(
 ): string | undefined {
   if (fact.definitionId !== 'task.message' || fact.definitionVersion !== '1') return undefined;
   if (fact.agentMessageAccepted && fact.status === 'succeeded')
-    return fact.target && /^a[1-9][0-9]{0,18}$/u.test(fact.target) ? '已发送' : '已入队';
+    return fact.target && /^a[1-9][0-9]{0,18}$/u.test(fact.target) ? '已发送' : undefined;
   if (fact.status === 'outcome_unknown') return '投递结果未知';
   if (fact.status === 'cancelled') return '已取消';
   if (fact.status === 'failed') return '失败';
@@ -547,6 +547,7 @@ export function desktopToolMessage(
       | 'mcpSearch'
       | 'fileMissing'
       | 'fileCreated'
+      | 'planWriteFile'
       | 'images'
       | 'reinspectedImages'
       | 'imageSourcesListed'
@@ -624,6 +625,7 @@ export function desktopToolMessage(
     role: 'tool',
     text:
       planRead ||
+      fact.planWriteFile ||
       agentControl ||
       verifiedNativeAgentUnstartedSpawn(fact) ||
       fact.agentDispatchAcceptanceUnknown ||
@@ -915,6 +917,10 @@ export function liveToolMessages(
             execution.id,
           ),
           executionUnconfirmed,
+          ...(execution.definitionId === 'planning.review' &&
+          cards.some((card) => card.kind === 'plan_review')
+            ? { presentation: 'standalone' as const }
+            : {}),
           ...(mcpLogin ? { mcpLogin } : {}),
           toolStopping: !executionUnconfirmed && execution.cancelRequestedAt !== null,
           ...(run

@@ -76,6 +76,11 @@ import {
   nativeModelPreferenceChannel,
 } from '../src/native-model-preference-bridge';
 import {
+  type NativePlanModeBridge,
+  type NativePlanModeReply,
+  nativePlanModeChannel,
+} from '../src/native-plan-mode';
+import {
   nativePreviewLayoutChannel,
   nativePreviewPresentationChannel,
   type OfficePreviewFrameClosed,
@@ -271,6 +276,7 @@ const bridge: NativeBridge &
   NativeBrowserBridge &
   NativeThemeBridge &
   NativeModelPreferenceBridge &
+  NativePlanModeBridge &
   NativeWindowBridge &
   NativeWindowMenuBridge &
   NativeStartupBridge = {
@@ -514,6 +520,24 @@ const bridge: NativeBridge &
     if (reply.value !== null && !isNativeRecommendedModel(reply.value))
       throw Error('model_preference_invalid');
     return reply.value;
+  },
+  async readPlanMode(storeId, sessionId) {
+    const reply = (await ipcRenderer.invoke(nativePlanModeChannel, {
+      action: 'read',
+      storeId,
+      sessionId,
+    })) as NativePlanModeReply;
+    if (!reply.ok) throw Error(reply.code);
+    return reply.active;
+  },
+  async rememberPlanMode(storeId, sessionId, active) {
+    const reply = (await ipcRenderer.invoke(nativePlanModeChannel, {
+      action: 'remember',
+      storeId,
+      sessionId,
+      active,
+    })) as NativePlanModeReply;
+    if (!reply.ok) throw Error(reply.code);
   },
   async rememberRecommendedModel(storeId, choice) {
     if (!isNativeRecommendedModel(choice)) throw Error('model_preference_invalid');

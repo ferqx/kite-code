@@ -24,22 +24,22 @@
 
 | 工作流 | 触发、输入与证据 |
 | --- | --- |
-| [Required](../.github/workflows/required.yml) | 所有 PR 对合并 SHA，push 到 main、compact、man、el-refactor 对 push SHA。`quality`、`unit`、`compaction-contract`、`runtime-e2e`、`runtime-fault-soak` 保留；`protected-branch` 仅适用于 man ref。八个 `unit (N/8)` 分片全部成功才通过 `unit`。桌面作业分别上报 `Desktop client (windows-2025)`、`Desktop client (macos-15)`，各自归档窗口截图、断言报告和执行日志。原 TUI 聚合及四个 TUI 状态名退出现行 Required。fault 失败后仍按原条件收集有界诊断，缺证据会导致失败。 |
+| [Required](../.github/workflows/required.yml) | 所有 PR 对合并 SHA，push 到 main、compact、man、el-refactor 对 push SHA。`quality`、`unit`、`compaction-contract`、`runtime-e2e`、`runtime-fault-soak` 保留；`protected-branch` 仅适用于 man ref。八个 `unit (N/8)` 分片全部成功才通过 `unit`。桌面作业分别上报 `Desktop client (windows-2025)`、`Desktop client (macos-15)`，各自归档窗口截图、断言报告和执行日志。原 TUI 聚合、专属用例及含真实 TUI 的 Terminal 资格测试不进入 Required。单测与 fault 共用六项桌面范围；fault 失败后仍按原条件收集有界诊断，缺证据会导致失败。 |
 | [Execution Boundary Artifact Conformance](../.github/workflows/execution-boundary-conformance.yml) | 相关路径 PR / 手动，三 OS。四个共用整文件，macOS/Linux optional 和 macOS native protection 各回所属主机。原 `execution-boundary-negative-conformance-<os>` 改含执行日志；此前消费其中 `platform.json` 的人改取下一行产物。 |
 | [Platform Capability Probe](../.github/workflows/platform-capability-probe.yml) | 相关路径 PR / 手动，三 OS。构建当前 checkout 的 Terminal，搬出源码运行，诊断校验并归档 `platform-capability-<os>/platform.json`。手动运行额外执行 formal verifier。 |
-| [OSS Release Candidate](../.github/workflows/release-candidate.yml) | 所有 PR / main push / 手动。PR 使用贡献者 head 仓库及 SHA，保留三个 `candidate-<target>`、安装/升级、Terminal/Native/Desktop 与 formal 断言。合并 SHA 与 head 的二进制不可互作证据；本次只去掉执行边界工作流对同一 merge SHA 的重复构建。现有 formal 会拒绝当前 packet，PR 也会显示 release 失败。 |
-| [Runtime stdio smoke](../.github/workflows/runtime-stdio-smoke.yml) / [Runtime transport qualification](../.github/workflows/runtime-transport-qualification.yml) | 各自按路径 PR / 手动，三 OS。前者保留 stdio 与 paired 生命周期日志；后者核 Service 恢复、锁、交接。Windows 目录记录解码各主机均执行，实际 NT 目录句柄仅 Windows 执行。 |
+| [OSS Release Candidate](../.github/workflows/release-candidate.yml) | main push / 手动，不随 PR 触发。保留三个 `candidate-<target>`、安装/升级、Terminal/Native/Desktop 与 formal 断言。合并 SHA 与 head 的二进制不可互作证据；本次只去掉执行边界工作流对同一 merge SHA 的重复构建。现有 formal 会拒绝未满足资格的 packet，不把桌面 PR 通过当作正式发布通过。 |
+| [Runtime stdio smoke](../.github/workflows/runtime-stdio-smoke.yml) / [Runtime transport qualification](../.github/workflows/runtime-transport-qualification.yml) | stdio 按路径 PR / 手动，保留 stdio 与 paired 生命周期日志。完整 transport 仅手动，保留三端 Service 恢复、锁、交接及 Terminal 调用方资格。Windows 目录记录解码各主机均执行，实际 NT 目录句柄仅 Windows 执行。 |
 | [Session Log ACL Smoke](../.github/workflows/session-log-acl-smoke.yml) / [MCP native keyring smoke](../.github/workflows/mcp-native-keyring-smoke.yml) | ACL 使用相关路径 PR / 手动并保留证据；keyring 用相关路径 PR、main push 或手动触发，各平台实际访问其凭据后端。 |
 | [MCP conformance](../.github/workflows/mcp-conformance.yml) | 相关改动 PR 和手动运行 `MCP protocol and authentication`。隔离本机 HTTP 服务、固定模型与真实 SDK 产生 `mcp-conformance.json`；Linux 核查十个协议、权限与认证整文件。macOS 单独跑资源与提示整文件，要求默认 stdio 的真实连接、完整模型内容和持久记录实际通过。各自归档 JUnit 并检查计数、缺项、跳过和失败。 |
 | [Runtime Resilience Qualification](../.github/workflows/runtime-resilience-qualification.yml) | 仅手动；Linux 固定八轮、至少 60 分钟、原验证器和原报告。单次 CI 诊断以及多次强杀的 replay smoke 各有独立证据范围。 |
 
 ### 本地清单与 Required 的边界
 
-`bun run test --list` 对应原来的完整本地计划，含十个 workspace、mini-review、isolated unified-agent 与十三个显式根文件。`KITE_TEST_SCOPE=required-agent bun run test --list` 列出 Linux Required 的实际文件；加上 `KITE_UNIT_SHARD=0/8` 选择其中一份，去掉 `--list` 实跑。本次清点为本地 1,445 个文件、Required 1,299 个。两者相差 146 个：CLI 61、UI 的 TUI 专属目录 62、独立 Web 11、桌面窗口 4、根隔离用例 8。八份合起来覆盖所选范围，并保留原来的隔离／独占策略。Web 资产哈希、终端目录记录解码、MCP 的私有记录及制品读回仍有独立合同。Service HTTP/paired/lifecycle 与 Client SSE 继续由六文件 `test:e2e` 验证，六文件 `test:runtime:fault` 继续检查故障与恢复。[默认计划](../scripts/unified-test-plan.ts) · [根命令](../package.json)
+`bun run test --list` 对应原来的完整本地计划，含十个 workspace、mini-review、isolated unified-agent 与十三个显式根文件。`KITE_TEST_SCOPE=required-agent bun run test --list` 列出 Linux Required 的实际文件；加上 `KITE_UNIT_SHARD=0/8` 选择其中一份，去掉 `--list` 实跑。以该清单为准；排除 TUI 专属目录、非桌面调用方验证和已有独立作业的实窗用例，保留 Agent、Service 或 Client 的共有回归。归在 Agent 目录但实际通过 80×24 PTY 启动 TUI 的原会话恢复用例，保留在完整本地计划与手动 transport；不影响 Service 的无界面恢复检查。八份合起来覆盖所选范围，并保留原来的隔离／独占策略。Web 资产哈希、终端目录记录解码、MCP 的私有记录及制品读回仍有独立合同。Service HTTP/paired/lifecycle 与 Client SSE 继续由六文件 `test:e2e` 验证，六文件 `test:runtime:fault` 继续检查故障与恢复。[默认计划](../scripts/unified-test-plan.ts) · [根命令](../package.json)
 
 TUI 专项旅程和界面回归移出 Required 的独立分片与 Linux 默认范围；本地 `bun run test:tui:system --list` 和 `bun run test:tui:system` 仍枚举、诊断同一批用例。独立 Web 客户端不计入本轮桌面验收。供 Agent 使用的网络工具、公共 Client SDK、Terminal 安装与资产、跨调用方恢复和故障处理继续按原合同验证。
 
-仍有三处会实际触及终端界面。打包故障／长跑报告固定含 [`tui_lifecycle_churn`](../scripts/runtime/unified-soak-cases.ts)，必须观察 PTY、输入、退出与焦点循环。按路径触发的 [transport qualification](../.github/workflows/runtime-transport-qualification.yml) 仍核旧调用方的操作与冷恢复，包含显式的 TUI 整文件。发布候选仍要求 [Windows 已安装 TUI](fixtures/unified-agent/windows-installed-tui.qualification.ts) 与 [Terminal/Native 注册切换](fixtures/unified-agent/native-terminal-split.qualification.ts)。这些结果继续约束各自的传输、生命周期或发布声明。拆除其中任何必需证据都需要单独修订对应合同。
+桌面 PR 的混合故障诊断使用 `desktop-ci`，固定覆盖长程回放、子 Agent 取消恢复、模型瞬态流、MCP、SIGKILL 恢复、存储及日志故障六项，并保留持续负载、资源、过程身份和退出证据。正式七项仍要求 [`tui_lifecycle_churn`](../scripts/runtime/unified-soak-cases.ts)；六项报告不可转作发布资格。完整 [transport qualification](../.github/workflows/runtime-transport-qualification.yml) 单独手动运行，发布候选的 [Windows 已安装 TUI](fixtures/unified-agent/windows-installed-tui.qualification.ts) 与 [Terminal/Native 注册切换](fixtures/unified-agent/native-terminal-split.qualification.ts) 继续只在正式资格流程内核验。
 
 ## MCP 返回与认证
 

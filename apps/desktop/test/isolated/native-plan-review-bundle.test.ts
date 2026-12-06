@@ -408,12 +408,6 @@ test.skipIf(process.platform !== 'darwin')(
               }),
             );
           }
-          if (previous === 'read_plan') {
-            assert.ok(value && typeof value.plan_ref === 'string');
-            const pointer = pointers.get(sessionId)!;
-            pointer.planRef = value.plan_ref;
-            pointer.progressRef = value.progress_ref as string | null;
-          }
           if (previous === 'request_plan_review') {
             assert.ok(value);
             assert.ok(typeof value.decision === 'string');
@@ -473,9 +467,6 @@ test.skipIf(process.platform !== 'darwin')(
               content: `approved ${sessionId} exact effect\n雪🙂`,
             };
           } else if (previous === 'write_file' && value?.path) {
-            name = 'read_plan';
-            input = {};
-          } else if (previous === 'read_plan') {
             const reader = await openSqliteStore({
               dataRoot: profile.dataRoot,
               profile: profile.profile,

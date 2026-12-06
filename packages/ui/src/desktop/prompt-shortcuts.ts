@@ -7,6 +7,7 @@ export type PromptShortcut = {
   tag?: string;
   detail?: string;
   standalone?: boolean;
+  wholeDraft?: boolean;
   commit?: (draft: string) => boolean;
   insert?: string;
   action?: () => void;

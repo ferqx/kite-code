@@ -41,6 +41,7 @@ import type {
   StartupWorktreeRequest,
 } from '../../src/desktop-startup-worktree';
 import { createDesktopStartupWorktreeCoordinator } from '../../src/desktop-startup-worktree-coordinator';
+import { createDesktopWorktreeSettings } from '../../src/desktop-worktree-settings';
 import { createDefaultFileCheckpointConfiguration } from '../../src/file-checkpoint-configuration';
 import { messageResponses } from '../../src/message-response';
 import { createPermissionManagement } from '../../src/permission-management';
@@ -56,7 +57,7 @@ async function holdWindowsRemoval(
   directory: string,
   env: Record<string, string>,
 ) {
-  const guardian = openWindowsStartupWorktreeGuardian(gate);
+  const guardian = openWindowsStartupWorktreeGuardian(gate, dirname(dirname(gate.directory)));
   try {
     guardian.start();
     const child = startWindowsOwnedChild({
@@ -121,6 +122,7 @@ async function holdWindowsRemoval(
     const worktreeRoot = join(home, '.kite-code', 'worktrees');
     const oldWindowsRoot = join(worktreeRoot, 'new-conversation');
     const gates = join(worktreeRoot, '.kite-startup');
+    const customRoot = join(parent, 'Custom Worktrees');
     for (const path of [source, dataRoot, control]) privateDirectory(path);
     const assets = windows ? await windowsShellFixture() : undefined;
     const gitEnvironment = worktreeFixtureGitEnvironment(home);
@@ -156,6 +158,7 @@ async function holdWindowsRemoval(
 
     const profile = selectProfile({ dataRoot, profile: 'fixture' });
     const store = await openSqliteStore({ dataRoot, profile: 'fixture' });
+    const settings = createDesktopWorktreeSettings(store, [profile.profilePath, control]);
     const artifacts = createArtifactStore({ profile, store });
     const inputFiles = createWorkingInputFiles({
       protectedPaths: [profile.profilePath, profile.coordinationPath],
@@ -309,6 +312,7 @@ async function holdWindowsRemoval(
       subjectId,
       controlDirectory: control,
       permissions,
+      readCustomRoot: settings.readCustomRoot,
       async worker(input) {
         const supervisorPath =
           assets?.runner ??
@@ -395,7 +399,15 @@ async function holdWindowsRemoval(
               throw Error('lost_remove_transport_while_guardian_is_alive');
             }
             const response = await worker.execute(command, context).catch((error) => {
-              workerFailures.push(`${command.phase}: ${String(error)}`);
+              const cause = error instanceof Error ? error.cause : undefined;
+              const guardian =
+                cause instanceof Error &&
+                /^worktree_guardian phase=[a-zA-Z]+ transport=[a-z]+ exit=(?:none|-?\d+)$/.test(
+                  cause.message,
+                )
+                  ? ` (${cause.message})`
+                  : '';
+              workerFailures.push(`${command.phase}: ${String(error)}${guardian}`);
               throw error;
             });
             if (
@@ -807,6 +819,17 @@ async function holdWindowsRemoval(
       expect(modelRoots.has('second')).toBe(false);
 
       let stopping: Promise<void> | undefined;
+      await expect(settings.save(expectedStoreId, 'relative')).rejects.toThrow(
+        'desktop_worktree_directory_invalid',
+      );
+      await expect(settings.save(expectedStoreId, dataRoot)).rejects.toThrow(
+        'desktop_worktree_directory_invalid',
+      );
+      expect(await settings.save(expectedStoreId, customRoot)).toMatchObject({
+        customDirectory: customRoot,
+        defaultDirectory: worktreeRoot,
+      });
+      expect(existsSync(customRoot)).toBe(false);
       onMutation = async () => {
         stopping = coordinator.close();
       };
@@ -825,7 +848,10 @@ async function holdWindowsRemoval(
         expect.objectContaining({ content: retryContent, role: 'user', runId: null }),
       ]);
       expect(interrupted.targetUri).not.toBe(cancelled.targetUri);
-      expect(existsSync(fileURLToPath(interrupted.targetUri!))).toBe(true);
+      const interruptedTarget = fileURLToPath(interrupted.targetUri!);
+      expect(dirname(interruptedTarget)).toBe(customRoot);
+      expect(existsSync(interruptedTarget)).toBe(true);
+      await settings.save(expectedStoreId, null);
 
       onMutation = undefined;
       coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
@@ -842,6 +868,8 @@ async function holdWindowsRemoval(
         expect.objectContaining({ content: retryContent }),
       ]);
       expect(modelRoots.get('second')).toBe(interrupted.targetUri!);
+      expect(await settings.readCustomRoot(expectedStoreId)).toBeUndefined();
+      expect(readdirSync(join(customRoot, '.kite-startup'))).toEqual([]);
       expect((await readCheckout('second', 'tracked.txt')).content).toContain('base');
       expect(await describeRead('second', join(acceptedTarget, 'tracked.txt'))).toMatchObject({
         hardAllowed: false,

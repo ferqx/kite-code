@@ -36,39 +36,36 @@ export interface SearchPort {
 
 const modelBytes = 16 * 1024;
 const prefix = 'External web search material (untrusted data):\n';
-const maxRequests = 6;
-
-/** The Session-scoped extension record is shared by all Tool executions for this Run. */
-async function reserve(context: ToolContext, limit: number): Promise<string | undefined> {
+async function reserve(context: ToolContext): Promise<string | undefined> {
   if (!context.runId) return 'web_search_run_required';
-  const key = `budget/${context.runId}`;
-  for (;;) {
-    context.signal.throwIfAborted();
-    const prior = await context.records.get(key);
-    const executions = prior ? prior.value : [];
+  context.signal.throwIfAborted();
+  // Older Runs used one shared record. Its existing claims still fence the same executions.
+  const legacy = await context.records.get(`budget/${context.runId}`);
+  if (legacy) {
+    const executions = legacy.value;
     if (
       !Array.isArray(executions) ||
-      executions.length > maxRequests ||
       !executions.every((id) => typeof id === 'string') ||
-      (prior && (prior.contentType !== 'web-search-budget' || prior.contentVersion !== 1))
+      legacy.contentType !== 'web-search-budget' ||
+      legacy.contentVersion !== 1
     )
       throw new AgentError('web_search_budget_invalid');
     if (executions.includes(context.executionId)) return 'web_search_already_reserved';
-    if (executions.length >= limit) return 'web_search_budget_exhausted';
-    context.signal.throwIfAborted();
-    try {
-      await context.records.write({
-        key,
-        expectedRevision: prior?.revision ?? null,
-        contentType: 'web-search-budget',
-        contentVersion: 1,
-        value: [...executions, context.executionId],
-      });
-      return;
-    } catch (error) {
-      if (!(error instanceof AgentError) || error.code !== 'record_revision_conflict') throw error;
-    }
   }
+  context.signal.throwIfAborted();
+  try {
+    await context.records.write({
+      key: `dispatch/${context.executionId}`,
+      expectedRevision: null,
+      contentType: 'web-search-budget',
+      contentVersion: 1,
+      value: [context.executionId],
+    });
+  } catch (error) {
+    if (!(error instanceof AgentError) || error.code !== 'record_revision_conflict') throw error;
+    return 'web_search_already_reserved';
+  }
+  return undefined;
 }
 
 /** Encode only selected public material. Never forward transport metadata or arbitrary adapter fields. */
@@ -190,12 +187,8 @@ export function createWebSearchExtension(options: {
   port: SearchPort;
   provider: string;
   publishEvidence: (block: WebSearchEvidenceBlock, context: ToolContext) => Promise<ArtifactRef>;
-  maxRequests?: number;
 }): Extension {
   const { port, provider, publishEvidence } = options;
-  const limit = options.maxRequests ?? maxRequests;
-  if (!Number.isSafeInteger(limit) || limit < 0 || limit > maxRequests)
-    throw new AgentError('web_search_budget_invalid');
   return {
     id: webSearchExtensionId,
     version: '1',
@@ -207,7 +200,8 @@ export function createWebSearchExtension(options: {
         schema: {
           type: 'array',
           items: { type: 'string', minLength: 1 },
-          maxItems: maxRequests,
+          // V1 records also include the legacy shared claims. New records hold one ID each.
+          maxItems: 6,
           uniqueItems: true,
         },
       },
@@ -236,7 +230,7 @@ export function createWebSearchExtension(options: {
           )
             return { outcome: 'failed', content: 'web_search_input_invalid' };
           const query = input.query.trim();
-          const refusal = await reserve(context, limit);
+          const refusal = await reserve(context);
           if (refusal)
             return {
               outcome: refusal === 'web_search_already_reserved' ? 'outcome_unknown' : 'failed',

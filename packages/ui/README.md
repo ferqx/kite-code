@@ -356,6 +356,10 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 桌面会话的标题栏、正文与输入区留白、消息气泡、刻度和新对话控件使用同一套基础样式。正文和输入区保留 740px 最大宽度，随分栏可用空间自然收缩。标题栏与输入区的实测高度继续决定正文和刻度的可用空间。
 
+独立工具记录和无最终回复的 Trace 轮次遇到下一条顶层用户消息时，由[会话共享样式](src/desktop/style.css)保留普通消息间距。方案审阅卡独立显示，和同一 Run 中紧邻的正文或工具记录共用轮内块间距。最终回复的尾部留白由回复容器保留，使长短历史在复制行后使用同一间距。复制和时间由真实消息的元数据决定。工作树失败后的发送占位、折叠开合及持久历史由 [Windows 实窗夹具](../../apps/desktop/test/native-startup-worktree-electron-runner.fixture.ts)核对。
+
+已挂载的内容读取器可以加入 [SessionPage](src/desktop/SessionPage.tsx) 同一次首次显示，读取结束或组件卸载时释放等待。已可读的页面直接接收后续内容，切换会话后由新页面自己的读取和布局决定首次显示。
+
 [SessionPage](src/desktop/SessionPage.tsx)为主会话启用[消息导航](src/desktop/ConversationMessageNavigation.tsx)。刻度来自已挂载的主输入，沿用消息展示身份，发送占位交给持久消息时保留同一刻度。正文 viewport 高度不足时才挂载刻度条。刻度条在标题栏和输入区之间居中，高度最多为可读空间的 50%。内部复用 ScrollArea 的纵向渐隐，隐藏原生滚动条；刻度溢出时可独立滚动。正文阅读位置或可用高度变化时显示对应的当前刻度，键盘操作期间保持焦点刻度可见。点击刻度写入原正文滚动区并保存阅读锚点，历史补入、缓存恢复与回到最新消息沿用 [Conversation](src/desktop/Conversation.tsx) 的阅读状态。
 
 `Composer.confirmFullPermission`是可选宿主确认port：提供时使用宿主异步确认及AbortSignal，只有准确当前scope／权限／回调与严格true才调用原权限变更；取消、失效与卸载退休确认，失败显示有限可重试说明。没有port的Web／共享调用保留原DOM确认及风险文案。普通模式菜单的原门控保持，仅本地完全访问确认在途禁止重复选择。[权限DOM回归](test/isolated/permissions-dom.test.tsx)核宿主与Web两条路径；Native专用自绘浮层与原有权限命令分离，实际身份／窗口和像素资格归[Desktop owner](../../apps/desktop/README.md#固定-renderer-布局收敛2026-11-02)。
@@ -375,6 +379,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 `useSessionTabs`把明确关闭浏览器标签与scope变化／组件卸载分开。关闭回执失败时只合并回准确原标签，保留后来选择、标题及其他标签改动；同 scope 往返也不能接纳旧 owner 回执。关闭结果未确认时恢复原标签和关闭控件。最后一页因关闭而收起时，只为同一次失败恢复展开一次。后续新开标签和其他页面的选择一起保留。后两者只结束界面观察，由Native Pane撤下呈现，Main继续持有网页；私有restore可交付同scope的全部存活页及activeId，保留旧单page消费形式。恢复清单不授控制权，迟到或错误scope不发布。不同网址的Agent新页保留已有标签，后台会话不因恢复清单抢占当前选择；明确Tab X交宿主核准确当前scope并关闭原页，活动操作的结果与资源清理另核，不把控制权移给替代页。实现和真实资格归[Desktop owner](../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)。
 
 [SessionPage](src/desktop/SessionPage.tsx)的可选`tabsScopeKey`独立持有标签model、选中页、展开意图及已处理请求的展示身份，缺省沿原readingKey。Native以已知Store／当前选择意图提供稳定scope；正文读取、Caller generation或暂时缺少selection不应重建同一会话的标签，实际Store／会话变化仍重置展示。正文Conversation与历史readingKey、恢复准入browserRestoreKey和宿主权限均保持独立，稳定tab scope不恢复旧reader或操作资格。
+
+配置 `onOpenMessageLink` 的宿主通过会话正文的链接上下文接收网页地址。`browserTabRequest.onOpen` 获得 [SessionTabs](src/desktop/SessionTabs.tsx) 选定的会话消息浏览标签 ID。通过面板入口自动创建的默认空白页可以接收消息链接，显式新增及 Agent 恢复的普通网页标签各自保留。宿主按原 ID 恢复页面时也恢复消息链接的目标，实际导航和权限由宿主负责。
 
 [SessionTabs](src/desktop/SessionTabs.tsx)只在宿主fresh restore明确返回`reveal:true`且准确activeId存在于本次页面列表时，投影一次展示恢复意图。SessionPage等读取与恢复结算、准确browser tab仍存在且页面未被covered／其他详情面板替代后，才恢复原右栏并选择该页；普通restore不自动打开。按scope／page记录已处理意图，用户主动收起优先于迟到或重复reveal，A→B→A不复活旧请求；关闭原tab后也不展开另一页。该字段不保存截图或授予网页控制。[tab展示回归](test/isolated/desktop-session-page-render.test.tsx)、[标签生命周期](test/isolated/desktop-session-tabs.test.tsx)与[Native完整Root回归](../../apps/desktop/test/isolated/native-browser-restore-root-dom.test.tsx)在2026-10-30完整三文件24项449断言通过，覆盖selection暂不可见、fresh恢复、完整Root重挂载、旧请求与用户关闭；UI／Desktop类型通过。JSDOM和受控宿主证据不代替真实Electron连续画面，实机资格归上述Desktop owner。
 
@@ -543,6 +549,8 @@ SessionPage 的可选 `covered` 保留主panel树、尺寸和阅读实例，以o
 
 [Code Block](src/desktop/components/ui/code-block.tsx)与[Trace](src/desktop/components/ui/trace.tsx)使用官方 shadcn/ui 的 Radix 源码结构，分别适配现有 Button、Hugeicons 和语义 token。[MarkdownCodeBlock](src/desktop/MarkdownCodeBlock.tsx)只接块级代码，保留原 `pre > code`、语言类、缩进与换行；保持单个代码容器，显式语言按token高亮，不拆行；Mermaid图表使用同一标题与准确源码复制，正文仍走固定Markdown parser与安全规则。语言标题和复制操作由 Code Block parts 组合，表格身份保持。[Markdown 回归](test/markdown.test.tsx)和[代码块回归](test/isolated/desktop-code-block.test.tsx)核语言、准确复制、原安全限制与复制资格。 CodeBlock的Header／Footer间距通过同父前置／后续兄弟关系决定，取消3条无界group-has样式规则，避免长消息分批追加时将整个agent-turn反复标为样式失效；保留default／sm及现有Shell／Markdown的最终padding覆盖，源码复制与读取准入不参与这些选择器。
 
+[会话摘要的计划](src/desktop/PlanExecutionProgress.tsx)沿 [shadcn/ui Plan 组合](https://ui.shadcn.com/docs/ai-elements/radix/plan)使用 [Registry Trace](src/desktop/components/shadcn/trace.tsx) 的默认折叠入口、箭头和步骤行。计划标题、已完成数和步骤状态来自宿主已核实的快照。
+
 [Clipboard context 与 hook](src/desktop/clipboard.tsx)复用原消息复制生命周期；Conversation 提供宿主 port，正文内的代码复制同时消费原 `copyText` 资格，包含自定义正文 reader 子树。预览或未核实最终回复不提供代码复制，已核实正文关闭后撤销；停用、换文或换 port 的迟到结果失效，已完成反馈沿原两秒截止时间保留。复制不从 DOM 重建文本，不新开宿主或业务接口。
 
 [ToolActivity](src/desktop/ToolActivity.tsx) 的可选 `childAgent` 只消费宿主交付的准确身份和名称，不接收子任务生命周期或新鲜度。Trace 复用彩色图标、14px 单行名称和来自原 Message 的静态工具标题；子任务完成、失败、中断或后续工作不改写历史操作，Trace 状态与运行动画只按该次工具调用的原事实显示，不从子任务派生。图标与 [ApprovalHeader](src/desktop/ApprovalHeader.tsx) 共用 `ChildAgentIcon` 的稳定身份分配，图形使用 Phosphor 的 16 个轮廓，超出图形库范围按首次创建序号显示；已识别的子 Agent 行使用原生共享 Button，整行调用准确 `childDetail.onOpen`，没有折叠入口、独立详情按钮或回执内容，旧 `expanded=true` 也不挂载原正文 reader。缺少详情回调时禁用整行，普通工具和真实工具失败、取消、结果未知仍沿原披露路径，不建立执行或导航 authority。[消息 DOM 回归](test/isolated/desktop-agent-activity.test.tsx)核创建／继续操作在旧生命周期输入变化后文字、ARIA、DOM 和原工具状态不变，保文本选择、直接导航、旧展开隔离与真实工具失败边界；宿主关联和窗口证据归 [Desktop owner](../../apps/desktop/README.md#native-当前会话环境信息与子详情)。
@@ -684,6 +692,8 @@ P3 的 `InteractionCard` 直接消费生成的 Interaction：真实来源 Sessio
 
 `PlanReviewDraft` 按原计划身份保存选择和意见。桌面待审与历史共用 [PlanReviewPanel](src/plan-review.tsx)，计划正文沿原会话消息展开，标题行的展开按钮保留键盘焦点。待审时，原输入框位置显示独立的审阅面板。跳过和实施组成标题旁的决定组，下方回复框承接发送按钮并复用 [PromptEditor](src/desktop/PromptEditor.tsx) 的中文输入、回车发送和草稿作用域。文字回复、实施和跳过共用问答的[提交锁](src/answer-form.tsx)。[Composer](src/desktop/Composer.tsx)同期隐藏普通输入和队列，恢复时保留队列开合。实施和文字回复可在[答复序列化](src/plan-review-answer.ts)中请求将原文同时保存为用户消息。服务保存回执和原执行接收仍沿原身份核对。完整原附件可在原消息展开核对。宿主生命周期、Main 读取证明和实窗验证归 [Desktop owner](../../apps/desktop/README.md#native-计划入口与完整审核)。
 
+桌面主输入启用计划回调后，Composer 使用普通斜杠菜单和发送入口识别 `/plan`，处理命令时沿原编辑器规则保留输入法、附件和引用。宿主提供当前标记、草稿范围及提交回执，Composer 在权限选择器旁显示可移除的「计划」。 [Desktop 计划入口](../../apps/desktop/README.md#native-计划入口与完整审核)
+
 
 `InteractionCard` 的 `onReadAttachment` 是可选宿主回调，只接受原公开 reference 的准确 Store、Session、scope 和元数据。大审批附件在完整读取、SHA-256 与严格 UTF-8 校验成功后展示全文；缺 reader、加载中或失败时保留原卡并禁用回答。取消读取、替换卡片、切换身份或卸载只释放视图等待，迟到正文不能成为另一卡的已读证明。组件仅在当前视图保存正文，重复键盘/点击同步抑制，不把正文存入控制器验证集合。无附件的原审批行为保持不变。
 
@@ -787,7 +797,7 @@ TUI Markdown 根布局约束实际正文列宽，普通及流式回复的长段�
 
 共享 [completeRunReplies](src/run-reply-copy.ts)仅对准确 completed 且非 active 的 Run 建立最终回复资格，排除带原压缩身份的 assistant 消息；Native 最终复制与 Web 整轮复制均不包含压缩摘要。完整模型消息仍可能是候选或维护输出，不能先于真实 Run 完成显示为最终结果。回归见[最终回复复制](test/run-reply-copy.test.ts)与[Native 实际链路](../../apps/desktop/test/isolated/native-transcript-dom.test.tsx)。
 
-桌面 [Conversation](src/desktop/Conversation.tsx) 的压缩状态复用工具行的 `TraceLine`、`TraceIcon` 和 `TraceTitle`。段落压缩图标和工具图标共用尺寸与左边线。「正在压缩上下文」转为「已压缩上下文」时沿用同一行和图标。等待受理及摘要期间，压缩文字使用共享 Shimmer 并遵循减少动态效果。已发布的前后 token 估算在同一个 `TraceTitle` 中静态显示。状态、数值、单位和压缩前用量继承相同会话字号，压缩后的数值用字重强调。可访问文案和悬停提示沿用原统计的完整数值。失败状态由 `TraceTitle` 用错误色显示具体原因。段落压缩图标继续继承普通状态行颜色和对齐。独立压缩行接在回复后时，消息行的边距提供两侧留白，省去前一轮和最终回复额外的尾部边距。[桌面浏览器回归](../../apps/desktop/test/prompt-send-browser-runner.fixture.ts)核对短、长会话中连续压缩记录两侧的实际间距。
+桌面 [Conversation](src/desktop/Conversation.tsx) 的压缩状态复用工具行的 `TraceLine`、`TraceIcon` 和 `TraceTitle`。段落压缩图标和工具图标共用尺寸与左边线。「正在压缩上下文」转为「已压缩上下文」时沿用同一行和图标。等待受理及摘要期间，压缩文字使用共享 Shimmer 并遵循减少动态效果。已发布的前后 token 估算在同一个 `TraceTitle` 中静态显示。状态、数值、单位和压缩前用量继承相同会话字号，压缩后的数值用字重强调。可访问文案和悬停提示沿用原统计的完整数值。失败状态由 `TraceTitle` 用错误色显示具体原因。段落压缩图标继续继承普通状态行颜色和对齐。独立压缩行接在回复后时，消息行的边距提供两侧留白，省去前一轮和最终回复额外的尾部留白。[桌面浏览器回归](../../apps/desktop/test/prompt-send-browser-runner.fixture.ts)核对短、长会话中连续压缩记录两侧的实际间距。
 
 宿主可以为临时压缩行与对应持久消息提供相同 `presentationKey`，使原 MessageGroup 在状态接管时保留 DOM。它仅是渲染身份，真实消息、来源、正文读取和复制仍使用 `id`；每次压缩须独立标识，跨 Store／Session／Run 不复用。实际热进度与持久事实合并和回归归 [Native owner](../../apps/desktop/README.md#原轮次阅读聚合与问答回执)。
 

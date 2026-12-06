@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
-import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AuthorizationRequest, ToolContext, ToolDefinition } from '../extensions';
 import { canonicalJson } from '../json';
 import type { CapabilityDescription } from '../permissions';
 import { dispatchScopeLeaves } from '../permissions/dispatch-scope';
 import { AgentError, type Json } from '../storage/types';
 import { createWorkspaceFiles, type FileBaseline, type WorkspaceFiles } from './files';
+import { fileChangePreview } from './files-diff';
 import { createFileTools } from './files-tools';
+import { planVersionFileName } from './session-output-path';
 
 export interface EditablePlanFile {
   path: string;
@@ -27,7 +29,7 @@ export function withPlanFileTools(options: {
   write(
     request: Pick<AuthorizationRequest, 'sessionId' | 'executionId' | 'signal'>,
     input: Json,
-  ): Promise<void>;
+  ): Promise<{ path: string; planRef?: string }>;
 }) {
   const root = resolve(options.profilePath);
   function candidate(input: Json) {
@@ -120,8 +122,9 @@ export function withPlanFileTools(options: {
         definitionId: request.definitionId,
         definitionVersion: request.definitionVersion,
         revision: selected.revision,
-        effects: [read ? 'read' : 'external'],
+        effects: [read ? 'read' : 'record_write'],
         safeRead: read,
+        ...(!read ? { internalRecordOnly: true as const } : {}),
         hardAllowed: true,
       };
     },
@@ -145,6 +148,7 @@ export function withPlanFileTools(options: {
                   if ((await target(context, input, native))?.revision !== selected.revision)
                     throw new AgentError('file_dispatch_scope_changed');
                   const name = basename(selected.current.path);
+                  let planRef: string | undefined;
                   async function mutate(
                     base: FileBaseline | null,
                     transform: (text: string) => string,
@@ -159,7 +163,7 @@ export function withPlanFileTools(options: {
                     if ((await target(context, input, native))?.revision !== selected!.revision)
                       throw new AgentError('file_dispatch_scope_changed');
                     const body = transform(prior.content);
-                    await options.write(context, {
+                    const published = await options.write(context, {
                       planId: selected!.current.planId,
                       expectedVersion: selected!.current.version,
                       title: selected!.current.title,
@@ -168,10 +172,15 @@ export function withPlanFileTools(options: {
                       fileBase: prior.baseline as unknown as Json,
                     });
                     try {
-                      const after = await native.read(name, { signal: context.signal });
+                      const next = planVersionFileName(selected!.current.version + 1);
+                      if (published.path !== join(dirname(selected!.current.path), next))
+                        throw new AgentError('file_publish_outcome_unknown');
+                      const after = await native.read(next, { signal: context.signal });
                       if (after.content !== body)
                         throw new AgentError('file_publish_outcome_unknown');
-                      return { ...after, path: selected!.current.path };
+                      planRef = published.planRef;
+                      const snapshot = { ...after, path: published.path };
+                      return { ...snapshot, change: fileChangePreview(null, snapshot) };
                     } catch {
                       throw new AgentError(
                         'file_publish_outcome_unknown',
@@ -221,9 +230,12 @@ export function withPlanFileTools(options: {
                       throw new AgentError('plan_file_operation_unavailable');
                     },
                   });
-                  return await createFileTools(adapter, { missingRead: 'error' })
+                  const result = await createFileTools(adapter, { missingRead: 'error' })
                     .find((definition) => definition.id === tool.id)!
                     .execute(input, context);
+                  if (result.outcome !== 'succeeded' || !planRef) return result;
+                  const content = JSON.parse(result.content);
+                  return { ...result, content: JSON.stringify({ ...content, plan_ref: planRef }) };
                 } catch (error) {
                   return {
                     outcome: context.signal.aborted ? 'cancelled' : 'failed',

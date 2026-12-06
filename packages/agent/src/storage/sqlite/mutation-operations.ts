@@ -205,6 +205,21 @@ export function assertMutationIntent(
   execution: Record<string, string | number | bigint | null>,
 ): void {
   const source = decode(execution.decision_source_json);
+  if (source.kind === 'completion_decision' && source.review === true) {
+    const ref = object(source.requirement);
+    if (
+      execution.kind !== 'tool' ||
+      execution.adapter_id !== 'planning.review' ||
+      execution.definition_version !== '1' ||
+      ref.extensionId !== 'builtin.planning' ||
+      ref.requirementId !== 'plan.required' ||
+      ref.runId !== execution.run_id ||
+      ref.sessionId !== execution.session_id ||
+      ref.originStoreId !== execution.origin_store_id
+    )
+      throw new AgentError('completion_tool_unavailable');
+    return;
+  }
   if (source.kind === 'completion_decision') {
     const ref = object(source.requirement) as unknown as RequirementRef,
       selected = policy(db, String(execution.origin_store_id), ref);

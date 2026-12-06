@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
@@ -67,14 +67,7 @@ for (const fault of [
         async *stream(request) {
           requests.push(structuredClone(request));
           if (step < 2) {
-            let input: Json = { path };
-            if (step === 1) {
-              const read = (await store.listExecutions('s')).find(
-                (e) => e.definitionId === 'files.read',
-              )!;
-              const result = JSON.parse(String(object(read.result).content));
-              input = { path, content: 'Requested plan', base: result.baseline };
-            }
+            const input = step === 0 ? { path } : { path, content: 'Requested plan' };
             yield {
               type: 'tool_call',
               id: step === 0 ? 'read-plan' : 'write-plan',
@@ -164,6 +157,7 @@ for (const fault of [
         input: {},
       });
       path = String(object(views[0]!.payload).path);
+      const revisedPath = join(dirname(path), 'plan-v2.md');
       active = true;
       runtime.invokeActionFromTool = async (input) => {
         invokes++;
@@ -202,7 +196,7 @@ for (const fault of [
           input.write.key === 'plan.current'
         ) {
           conflicted = true;
-          expect(readFileSync(path, 'utf8')).toBe('Requested plan');
+          expect(readFileSync(revisedPath, 'utf8')).toBe('Requested plan');
           await writeRecord(input);
         }
         return writeRecord(input);
@@ -286,17 +280,26 @@ for (const fault of [
               : 'The supplied plan version no longer matches the expected version. Read the current plan before deciding on another authorized update.'
           }`,
         );
+      } else if (fault === 'succeeded') {
+        const saved = JSON.parse(content);
+        expect(saved.plan_ref).toMatch(/^plan\.state\.[a-f0-9]{64}$/);
+        expect(JSON.parse(next.content)).toMatchObject({
+          path: revisedPath,
+          plan_ref: saved.plan_ref,
+        });
       } else expect(next.content).toContain(content);
       expect(JSON.stringify([rows, requests])).not.toContain(privateMarker);
       const interactions = (await runtime.listInteractions({ expectedStoreId, sessionId: 's' }))
         .interactions;
       expect(interactions.filter((card) => card.state === 'pending')).toEqual([]);
       expect(interactions).toHaveLength(fault === 'approval' || fault === 'cancelled' ? 1 : 0);
+      expect(readFileSync(path, 'utf8')).toBe('Original plan');
       if (fault === 'succeeded') {
         expect(action!.status).toBe('succeeded');
         expect(tool.status).toBe('succeeded');
         expect(result.outcome).toBe('succeeded');
-        expect(readFileSync(path, 'utf8')).toBe('Requested plan');
+        expect(JSON.parse(content).path).toBe(revisedPath);
+        expect(readFileSync(revisedPath, 'utf8')).toBe('Requested plan');
       } else if (fault === 'denied' || fault === 'domain' || fault === 'approval') {
         expect(action!.status).toBe('failed');
         expect(tool.status).toBe('failed');
@@ -307,22 +310,20 @@ for (const fault of [
               ? 'approval_denied'
               : 'plan_version_conflict',
         );
-        expect(readFileSync(path, 'utf8')).toBe(
-          fault === 'domain' ? 'Concurrent plan' : 'Original plan',
-        );
+        if (fault === 'domain') expect(readFileSync(revisedPath, 'utf8')).toBe('Concurrent plan');
+        else expect(existsSync(revisedPath)).toBe(false);
       } else if (fault === 'cancelled') {
         expect(action!.status).toBe('cancelled');
         expect(action!.authorization?.dispatched).toBe(false);
-        expect(readFileSync(path, 'utf8')).toBe('Original plan');
+        expect(existsSync(revisedPath)).toBe(false);
         expect(content).toContain('cancelled before dispatch');
       } else {
         expect(tool.status).toBe('outcome_unknown');
         expect(result.outcome).toBe('outcome_unknown');
         expect(content).toContain('Do not repeat');
         expect(content).not.toContain('not executed');
-        expect(readFileSync(path, 'utf8')).toBe(
-          fault === 'throw' ? 'Original plan' : 'Requested plan',
-        );
+        if (fault === 'throw') expect(existsSync(revisedPath)).toBe(false);
+        else expect(readFileSync(revisedPath, 'utf8')).toBe('Requested plan');
         if (fault === 'unknown') expect(content).toContain(String(object(action!.result).content));
       }
     } finally {

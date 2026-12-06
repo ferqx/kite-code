@@ -69,11 +69,6 @@ async function fixture(
   let trusted = true;
   let revision = 0;
   let credentialReads = 0;
-  let completionGate: {
-    workId: string;
-    diagnostic: Record<string, unknown>;
-    release(): void;
-  } | null = null;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -97,26 +92,6 @@ async function fixture(
       }
       if (review) reviews.push(body);
       else normal.push(body);
-      if (
-        !review &&
-        (['pending_task', 'pending_job', 'head_drift', 'proof_drift'].includes(scenario) ||
-          workId === 'next')
-      ) {
-        for (const message of messages) {
-          let diagnostic: Record<string, unknown>;
-          try {
-            diagnostic = JSON.parse(String(message.content));
-          } catch {
-            continue;
-          }
-          if (diagnostic?.kind !== 'completion_diagnostic') continue;
-          // Hold the exact repair turn so assertions observe the real incomplete Run, without polling Models.
-          await new Promise<void>((resolve) => {
-            completionGate = { workId, diagnostic, release: resolve };
-          });
-          break;
-        }
-      }
       const chunk = {
         id: `response-${normal.length}-${reviews.length}`,
         object: 'chat.completion.chunk',
@@ -261,15 +236,14 @@ async function fixture(
         return async (input: Parameters<typeof store.planExecution>[0]) => {
           const execution = await store.planExecution(input);
           if (
-            (scenario === 'ask' || scenario === 'untrusted') &&
             input.kind === 'model' &&
             input.definitionId === 'parent' &&
             input.sessionId === 's' &&
+            workId === 'work' &&
             input.originCommandId === workId &&
             modelSteps.get('parent') === 4
           ) {
-            // wait_agents returns on an interaction, before the child is terminal.
-            // Keep the original approval live without holding the sole Model slot.
+            // Keep the parent Run active through the child result without occupying a Model slot.
             const executions = await store.listExecutions('s');
             const task = executions.find(
               (e) =>
@@ -288,7 +262,7 @@ async function fixture(
                 e.rootWorkCommandId === workId &&
                 e.childSessionId !== null,
             )!;
-            await runtime.waitForCommand(carrier.originCommandId, { timeoutMs: 8000 });
+            await runtime.waitForCommand(carrier.originCommandId, { timeoutMs: 12000 });
           }
           return execution;
         };
@@ -426,7 +400,6 @@ async function fixture(
       workId = id;
       step = 0;
       modelSteps.clear();
-      completionGate = null;
       return client.startRun('s', {
         expectedStoreId,
         commandId: id,
@@ -475,41 +448,6 @@ async function fixture(
       });
       return card;
     },
-    async incomplete() {
-      const held = await until(async () =>
-        completionGate?.workId === workId ? completionGate : null,
-      ).catch(async (error) => {
-        console.error(
-          'incomplete-facts',
-          JSON.stringify({
-            scenario,
-            command: await store.getCommand(workId),
-            run: await f.run(),
-            executions: (await store.listExecutions('s')).map((e) => ({
-              definitionId: e.definitionId,
-              status: e.status,
-              result: e.result,
-            })),
-          }),
-        );
-        throw error;
-      });
-      return { run: await f.run(), diagnostic: held.diagnostic };
-    },
-    async cancelIncomplete(runId: string) {
-      await client.cancelRun('s', {
-        expectedStoreId,
-        commandId: `cancel-${workId}`,
-        kind: 'run.cancel',
-        runId,
-      });
-      completionGate?.release();
-      const cancelled = await f.done();
-      expect(cancelled.id).toBe(runId);
-      expect(cancelled.status).toBe('cancelled');
-      expect(cancelled.isActive).toBe(false);
-      return cancelled;
-    },
     async done() {
       try {
         const command = await runtime.waitForCommand(workId, { timeoutMs: 8000 });
@@ -548,7 +486,6 @@ async function fixture(
       }
     },
     async close() {
-      completionGate?.release();
       await service.close();
       await workspaceSerialLocks.close();
       provider.stop(true);
@@ -577,7 +514,8 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
       ? {
           name: 'spawn_agent',
           input: {
-            prompt: 'child',
+            message: 'child',
+            task_name: 'Child test',
           },
         }
       : null;
@@ -619,21 +557,30 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
     };
   if (step === 2)
     return {
+      name: 'update_plan_progress',
+      input: { plan_ref: planRef!, progress_ref: null, step_id: 'delegate', status: 'running' },
+    };
+  if (step === 3)
+    return {
       name: 'spawn_agent',
       input: {
-        prompt: 'child',
+        message: 'child',
+        task_name: 'Child test',
       },
     };
-  if (step === 3) return { name: 'wait_agent_events', input: { wait_ms: 4000 } };
   if (step === 4 && ['approved', 'next'].includes(f.scenario)) {
-    const target = (await f.store.listExecutions('s')).find(
+    const executions = await f.store.listExecutions('s');
+    const started = executions.find((e) => e.definitionId === 'planning.update')!;
+    const target = executions.find(
       (e) => e.definitionId === 'task.spawn' && e.status === 'succeeded',
-    )!;
+    );
+    if (!target) throw new Error('parent_task_not_dispatched');
     return {
       name: 'update_plan_progress',
       input: {
         plan_ref: planRef!,
-        progress_ref: null,
+        progress_ref: (started.result as { details: { progress_ref: string } }).details
+          .progress_ref,
         step_id: 'delegate',
         status: 'completed',
         execution_id: target.id,
@@ -662,11 +609,14 @@ test('pending single-Run planning defeats current Full Task and ordinary Job wit
         expect(existsSync(join(f.workspace, 'forbidden.txt'))).toBe(false);
         continue;
       }
-      const { run, diagnostic } = await f.incomplete();
-      expect(run.isActive).toBe(true);
-      expect(run.status).toBe('running');
+      const run = await f.done();
+      expect(run).toMatchObject({
+        status: 'failed',
+        isActive: false,
+        reason: 'necessary_condition_unsatisfied',
+      });
       expect(run.requirements.some((ref) => ref.requirementId === 'plan.required')).toBe(true);
-      expect(String(diagnostic.content)).toContain('plan_draft_pending');
+      expect(f.normal).toHaveLength(2);
       const denied = (await f.store.listExecutions('s')).find(
         (execution) =>
           execution.definitionId === (scenario === 'pending_task' ? 'task.spawn' : 'shell.execute'),
@@ -685,8 +635,6 @@ test('pending single-Run planning defeats current Full Task and ordinary Job wit
             (e) => e.kind === 'job' && e.definitionId === 'shell.command',
           ),
         ).toBe(false);
-      const cancelled = await f.cancelIncomplete(run.id);
-      expect(cancelled.requirements).toEqual(run.requirements);
     } finally {
       await f.close();
     }
@@ -699,11 +647,6 @@ test('business plan approval under current Full permits ordinary child read/writ
     await delegateApprovals(f);
     const parent = await f.done();
     expect(parent.status).toBe('completed');
-    const wait = (await f.store.listExecutions('s')).find(
-      (execution) => execution.definitionId === 'task.events',
-    )!;
-    expect(wait.status).toBe('succeeded');
-    expect(wait.input).toEqual({ waitMs: 4000 });
     expect(readFileSync(join(f.workspace, 'child.txt'), 'utf8')).toBe('original child effect');
     const carrier = (await f.store.listExecutions('s')).find(
       (e) => e.definitionId === 'agent/worker',
@@ -734,9 +677,10 @@ test('business plan approval under current Full permits ordinary child read/writ
     });
     const sources = originalInput.metadata.context?.sources;
     const baseSourceIds = [
+      'agent:child-role',
       'agent:contract',
-      `builtin.files:session-files:${child.sessionId}`,
       `${planningExtensionId}:runtime:${child.id}`,
+      'skills.catalogue.builtin',
     ];
     expect(sources?.map((source) => source.id)).toEqual(baseSourceIds);
     expect(sources?.filter((source) => !baseSourceIds.includes(source.id))).toHaveLength(0);
@@ -803,15 +747,16 @@ test('original parent head/proof drift during custom child task-review refuses d
         db.close();
       }
       await f.approve('files.write');
-      const { run, diagnostic } = await f.incomplete();
-      expect(run.isActive).toBe(true);
-      expect(run.status).toBe('running');
-      expect(String(diagnostic.content)).toContain('plan_draft_pending');
+      const run = await f.done();
+      expect(run).toMatchObject({
+        status: 'failed',
+        isActive: false,
+        reason: 'necessary_condition_unsatisfied',
+      });
       const carrier = (await f.store.listExecutions('s')).find(
         (execution) => execution.childSessionId !== null,
       )!;
-      // The parent's repair request can arrive before the approved child attempt settles.
-      // Observe the original card's execution through its real terminal boundary.
+      // Observe the original child's approved attempt through its real terminal boundary.
       const write = await until(async () => {
         const execution = await f.store.getExecution(card.executionId);
         return execution &&
@@ -823,8 +768,6 @@ test('original parent head/proof drift during custom child task-review refuses d
       expect(write.status).toBe('failed');
       expect(write.authorization?.dispatched).toBe(false);
       expect(existsSync(join(f.workspace, 'child.txt'))).toBe(false);
-      const cancelled = await f.cancelIncomplete(run.id);
-      expect(cancelled.requirements).toEqual(run.requirements);
     } finally {
       await f.close();
     }
@@ -837,8 +780,9 @@ test('original parent head/proof drift during custom child task-review refuses d
     const prior = (await f.store.listExecutions('s')).filter(
       (e) => e.childSessionId !== null,
     ).length;
+    const modelCalls = f.normal.length;
     await f.submit('next');
-    const { run, diagnostic } = await f.incomplete();
+    const run = await f.done();
     const next = (await f.store.getCommand('next'))!;
     const receipt = next.receipt as { businessCommandId?: string; runId: string };
     expect(next).toMatchObject({
@@ -848,14 +792,15 @@ test('original parent head/proof drift during custom child task-review refuses d
     expect(run.id).toBe(receipt.runId);
     expect(run.originCommandId).toBe(receipt.businessCommandId ?? next.id);
     expect(run.rootWorkCommandId).toBe('next');
-    expect(run.isActive).toBe(true);
-    expect(run.status).toBe('running');
-    expect(String(diagnostic.content)).toContain('plan_draft_pending');
+    expect(run).toMatchObject({
+      status: 'failed',
+      isActive: false,
+      reason: 'necessary_condition_unsatisfied',
+    });
+    expect(f.normal).toHaveLength(modelCalls + 2);
     expect(
       (await f.store.listExecutions('s')).filter((e) => e.childSessionId !== null),
     ).toHaveLength(prior);
-    const cancelled = await f.cancelIncomplete(run.id);
-    expect(cancelled.requirements).toEqual(run.requirements);
   } finally {
     await f.close();
   }

@@ -31,6 +31,7 @@ Object.assign(globalThis, globals);
 bootstrap.window.close();
 
 const sentinel = 'RAW_TOOL_RECEIPT_SENTINEL';
+const mailBody = '请核对待处理事项。';
 const original = JSON.stringify({
   path: sentinel,
   input: { path: sentinel },
@@ -571,8 +572,13 @@ function fixture(mode: Mode, testDiagnostics = false) {
                                   ? ('outcome_unknown' as const)
                                   : ('succeeded' as const),
                             resultRevision: '1',
-                            ...(mode === 'mail' ? { agentMessageAccepted: true as const } : {}),
-                            target: 'README.md',
+                            ...(mode === 'mail'
+                              ? {
+                                  agentMessageAccepted: true as const,
+                                  agentMessageBody: { text: mailBody, truncated: false },
+                                }
+                              : {}),
+                            target: isMail ? 'parent' : 'README.md',
                             ...(isImage
                               ? {
                                   images: Array.from({ length: imageCount }, (_, i) => ({
@@ -830,9 +836,15 @@ for (const mode of ['mail', 'mail-unverified', 'mail-failed', 'mail-unknown'] as
       await f.settlePresentation();
       expect(f.host.textContent).toContain(content);
       if (mode === 'mail') {
-        expect(f.host.querySelector('.tool-activity')?.textContent).toContain('发送');
+        const row = f.host.querySelector('.tool-activity');
+        expect(row?.textContent).toBe('发给主 Agent');
+        expect(row?.getAttribute('aria-label')).toBe('发给主 Agent');
+        expect(row?.querySelector('[aria-label="原消息"]')).toBeNull();
         await f.toggle();
-        expect(f.host.querySelector('.tool-detail')?.textContent).toBe('消息已提交');
+        expect(row?.querySelector('[aria-label="原消息"] .tool-detail')?.textContent).toBe(
+          mailBody,
+        );
+        expect(row?.textContent).not.toContain(content);
         expect(f.host.querySelectorAll('.conversation .message.assistant')).toHaveLength(1);
         expect(f.host.querySelector('.conversation .message.assistant')?.textContent).toContain(
           content,

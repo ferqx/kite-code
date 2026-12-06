@@ -411,7 +411,7 @@ Git 工作树错误沿[Main 工具事实](electron/tool-message-fact.ts)核原�
 
 调整组头状态后，在关闭诊断的独立 Electron 制品复跑两项错峰任务。默认折叠、展开和第一项结束后均显示「工作中」，第二项结束后在原按钮更新为「已完成」。53 张过程截图覆盖原组、按钮和展开选择的延续。冷重开默认折叠仍显示「已完成」，展开可以看到两项的终态。混合成功与失败、取消与结果未知另由 [Native DOM 回归](test/isolated/native-session-navigation-dom.test.tsx)核实。实窗证据为 `dist/acceptance/agent-group-header-0ed551c4-9017-4bff-a793-cb11f4b903d9/report.json`。
 
-回执保留准确子会话和派发 Execution。续作任务显示本次已保存指令的摘要，子 Agent 仍复用其会话和图标身份。显式点击回执的请求只消费一次定位，从准确派发已结算的子 Run 选择最终回复。无法取得失败派发的最终答复时可定位其原委派。子详情仍读取完整会话历史，轮询和标签切换保留用户自行滚动的阅读位置。发给子 Agent 的工具行按原 Tool 回执显示「已发送」，发给直接父级的受理回执显示「已入队」，实际接收从收件人的「Agent 来信」呈现。Main 核实原内置创建或续作 Tool 的持久受理回执，明确的 `accepted: null` 在原工具行显示「受理结果未知」，热读和冷读均使用同一投影。执行记录保留原终态，报告接纳仍由实际派发和来源决定。原调用确实因正文误填在 `parameters.message` 而在参数校验阶段被拒绝时，创建工具行显示「未启动」、可核实的任务名及固定原因。[桌面实测记录](../../tests/e2e/live/model/collaboration-codex-native-cases.md)
+回执保留准确子会话和派发 Execution。续作任务显示本次已保存指令的摘要，子 Agent 仍复用其会话和图标身份。显式点击回执的请求只消费一次定位，从准确派发已结算的子 Run 选择最终回复。无法取得失败派发的最终答复时可定位其原委派。子详情仍读取完整会话历史，轮询和标签切换保留用户自行滚动的阅读位置。发给子 Agent 的工具行按原 Tool 回执显示「已发送」，发给直接父级的受理回执显示「发给主 Agent」，实际接收从收件人的「Agent 来信」呈现。Main 核实原内置创建或续作 Tool 的持久受理回执，明确的 `accepted: null` 在原工具行显示「受理结果未知」，热读和冷读均使用同一投影。执行记录保留原终态，报告接纳仍由实际派发和来源决定。原调用确实因正文误填在 `parameters.message` 而在参数校验阶段被拒绝时，创建工具行显示「未启动」、可核实的任务名及固定原因。[桌面实测记录](../../tests/e2e/live/model/collaboration-codex-native-cases.md)
 
 Main 仅从同一 Store 中核实的原内置 Tool、Run 和保存回执提取补充工作、续作、查询和停止所需的展示字段。目标名称来自同一父会话的原子身份，目录保留查询当时状态并仅在同一派发下显示历史结果。展开补充或续作指令使用原 Tool 的受限全文读取，冷开亦可核对原内容。能核实原 `files.read@5` 权限申请时，父子权限交集中的有效申请提供文件类型、操作和路径，审批仍绑定原观察。对应实窗证据记在[子 Agent 回归](../../tests/e2e/live/model/collaboration-codex-native-cases.md)。
 
@@ -526,7 +526,11 @@ accepted 后若原 Command 最终被权威拒绝，且完整冻结历史与 Run 
 
 用户先否定手写编辑体验并选择Milkdown，随后明确取消提示词输入中的Markdown渲染；当前已移除两套编辑内核，早期编辑验证不作为原生输入的验收。2026-11-07，Windows x64／Bun1.4.4／Chrome156.0.8078.80，`556398400`加当前工作树：13个完整定向文件211项／5385断言通过，覆盖原文输入、语法与缓存、公式、流式、复制、滚动、Native首发、真实transcript及正文读取；UI581／Desktop1283文件类型、UI Desktop构建、边界与测试归属通过。`bun apps/desktop/test/prompt-send-browser-runner.fixture.ts`四组深浅主题×1280／800px生产Native renderer页面核原文、不渲染输入、同文跨会话原生撤销隔离、撤销／重做、中文组合输入提交／取消、Enter／按钮立即发送、受理、历史接管、Agent同文回复、缓存返回和冷重开；用户与Agent的语义DOM及逐元素字体、行距、表格、公式样式一致。接管期间正文child/text变更为0，节点、尺寸、透明度和消息数量保持；首次与冷重开图像生成前后正文尺寸及阅读位置稳定。四组各补10种消息边缘场景：末尾标题外边距为0，独立标题仅保留气泡上下各8px内边距，标题后正文仍保留分隔线与间距。长消息在1000px窗口中气泡为360px，560px矮窗口中正文裁切区为264px；展开保持完整DOM，受理和历史接管不重置选择，收起及键盘访问隐藏内容保持操作可见，结果未知保留原始草稿和裁切区外恢复提示。实际体验验证只使用浏览器及隔离桥，不代表完整安装版Electron、真实Provider、系统断线或其他平台资格。额外旧内容夹具在与Markdown无关的设置页标题字重断言处失败：未修改的HEAD规则为500，旧断言要求600；该完整夹具未计入通过。本机原始证据已缺失。
 
-[网页链接入口](electron/external-links.ts)由 Main 为当前准确 renderer 注册新窗口处理：只将不带凭据的 HTTP／HTTPS 地址交给系统默认浏览器，始终拒绝创建新的应用窗口。延期投递前重核窗口与 renderer，拒绝本地文件、自定义协议和无效地址；浏览器启动失败显示“无法打开链接”，原聊天仍可阅读并再次点击。消息内标题／脚注继续由共享 Markdown 在原消息跳转，输入框编辑链接仍不导航。[Main 回归](test/isolated/native-main-scheduling-lifecycle.test.ts)核接线、地址拒绝、页面变化／关闭与失败重试；[Electron 回归](test/isolated/native-browser.test.ts)通过原 MessageContent 的鼠标点击、键盘 Enter 和消息内跳转核系统打开请求与原窗口保持。Main 更新需完全退出并重启客户端。
+[桌面会话](src/native.tsx)通过 `SessionPage.onOpenMessageLink` 接收用户消息、Agent 回复和网页来源的 HTTP／HTTPS 链接。`browserTabRequest` 在原会话和视图仍有效时选取该会话的消息浏览标签，沿 `browserRequest` 导航，由 Main 核验原会话、网址和控制资格。消息标签的 ID 随宿主原网页恢复，同一会话的后续链接复用它。消息内标题／脚注继续在原消息跳转，输入框编辑链接仍不导航。[Electron 回归](test/isolated/native-browser.test.ts)覆盖鼠标、键盘、面板收起和加载中的链接切换。
+
+2026-12-06 Windows x64／Electron 44.3.0 隔离窗口中，从默认空白页打开回复链接，收起面板后用 Enter 打开用户链接，再在第三个网页加载时用鼠标中键返回首个链接。依次核对同一标签 ID、目标地址和可见网页视图，系统浏览器请求计数保持原值。共享标签回归另核对手动新建页、关闭未确认后复用原页及会话切换。验证使用本地测试网页与原生浏览器桥接。
+
+[系统外链入口](electron/external-links.ts)仍处理未接入会话浏览面板的 renderer 新窗口请求。Main 只将不带凭据的 HTTP／HTTPS 地址交给系统默认浏览器，并拒绝创建应用窗口。延期投递前重核窗口与 renderer，拒绝本地文件、自定义协议和无效地址。浏览器启动失败显示“无法打开链接”。[Main 回归](test/isolated/native-main-scheduling-lifecycle.test.ts)核接线、地址拒绝、页面变化／关闭与失败重试。
 
 2026-11-02，Windows x64／Bun1.4.3／Electron44.3.0，`840f71b31`加本次链接修复：`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-main-scheduling-lifecycle.test.ts`为33项／388断言通过；`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-browser.test.ts`为1项及实际窗口断言通过，Desktop typecheck、定向Biome、边界、测试归属及文档检查通过。隔离夹具另启用真实系统打开，在可见回复上实际点击 Excalidraw，Main准确交出原GitHub地址，系统Chrome出现对应项目标题；全过程记录原聊天仅一条回复、相同页面地址和滚动位置，无脚本错误。Computer Use随后因无法可靠识别浏览器当前URL而停止，浏览器页面截图未完成核验；自动回归中的系统打开端口为替身，真实点击仅覆盖本机隔离组件窗口，不代表完整安装包或其他平台资格。生产renderer诊断常量保持关闭，未调用模型。本机原始证据已缺失。
 
@@ -1244,7 +1248,7 @@ Windows x64／Chrome 157 运行 `bun apps/desktop/test/markdown-content-browser-
 
 [元数据 reader](src/native-file-targets.ts)复用原32项扫描与所属 GET 释放，消息结果有 path 仅用于筛选请求，不授予行为；Main核准确原 Execution后只给成功的 Files read/write/edit 提供原 [ToolRow](../../packages/ui/src/desktop/ToolActivity.tsx)文件路径。完整历史不依赖 View 的近200项执行列表，未知格式／未核结果沿原正文保留。面板与工具行重复扫描同一封存结果时保持相同观察 ID，不相互撤销；历史文件元数据仍只以成功写入／编辑作为操作差异，不把读取算作变更；右侧Git列表独立读取整个仓库。失去当前scope即清元数据，刷新失败可显式重读，关正文只结束其 reader。
 
-[常规设置](src/native-general-settings.tsx)提供编辑器及 Windows 集成终端设置。常规和外观复用 [settings-row](src/native-tailwind.css) 沿设置页内容边缘排列，组内分隔线由各行绘制。设置分类页顶部显示标题和可用操作，目录与字段直接接在标题区之后。移除默认模型行后，常规不再请求模型配置，Main 移除该行专用的 `settings.general.models.read/close` 端口。
+[常规设置](src/native-general-settings.tsx)提供编辑器、[默认工作树目录](src/native-worktree-settings.tsx)及 Windows 集成终端设置。默认工作树目录由支持首发工作树的配套 Service 按当前 Store 提供，通过受限设置 IPC 读取和保存。「浏览」由 Main 打开原生文件夹选择器，取消后保留当前输入，选中的路径填回字段。用户保存后才更新偏好，空值恢复默认目录。字段保留校验失败的输入，回执丢失后读取已保存值。设置与已接纳尝试的归属见 [Service owner](../service/README.md#会话执行工作树)。常规和外观复用 [settings-row](src/native-tailwind.css) 沿设置页内容边缘排列，组内分隔线由各行绘制。设置分类页顶部显示标题和可用操作，目录与字段直接接在标题区之后。移除默认模型行后，常规不再请求模型配置，Main 移除该行专用的 `settings.general.models.read/close` 端口。
 
 ### Windows 集成终端 Shell
 
@@ -1444,6 +1448,8 @@ Chrome生产组件／编译CSS在浅1280／深780px核工具聚合200px、viewpo
 2026-10-23，macOS arm64／Bun 1.4.2，`8a8458800` 加本次工作树：[普通真实窗口 runner](../../tests/e2e/live/model/collaboration-unified-native-window.live.ts)使用 `testDiagnostics:false`、现有 `deepseek-v4-flash`／chat-completions／medium／4096，通过13次实际HTTP 200。两条多段引导从普通输入框发送，先受理再由原检查点应用；原 Command／Message／Run／selection、完整正文和准确来源逐项核对，下一份真实 ModelInput 及 Provider 请求各包含两条原文一次，原父 Run 的最终回复含两条核验码。28张阶段截图、174帧、canonical正文与回执保存在 `dist/acceptance/steer-process-live-window-20261023-3a9e5d9f.json.workspace`，报告为同名去掉 `.workspace` 的JSON。发送、接管、后续模型、完成与冷开相关41帧始终只有原父一段过程，无过程外引导或重复；实际检查了草稿清空、发送占位接管、终态默认折叠、展开原序全文及再次收起。`16-complete-steer-collapsed.png` 显示单个“用时10秒”和过程外最终回复，`17-cold-steer-1-expanded.png` 保留重开后的完整引导。冷开零新增Provider／Run／Execution／Command／Source／control，两个窗口正常退出，准确所属进程无残留。UI／Native及原首条输入接管七整文件117项／3007断言、八workspace typecheck、同源API、边界、测试归属、Biome与文档检查通过。该结果限本机普通候选与上述真实模型；时序门只延迟真实响应，不生成或改写模型内容。
 
 Native 主会话由 [desktopTranscript](src/native-transcript.ts)投影准确 Run、Model 和工具 Execution。当前 Model 的公开思考阶段供活动标题和原思考行使用。问答和审批等待与同一 Store／会话／Run／工具的原 Interaction 绑定，提交期沿原答案回执，未核实执行时停止活动提示。原 [ConversationTrace](../../packages/ui/src/desktop/ConversationTrace.tsx)保留各段及步骤的展示身份，并行工具取实际观察到的启动顺序。创建子 Agent 与计划审阅是独立行，等待、发送和其他子 Agent 工具归入链内。计划正文及已接收的决定在原会话计划卡内呈现，待审操作在会话底部。已保存审阅复用[交互历史读取](src/native-interaction-history.tsx)与附件核验。原执行接收同一修订的答复后，历史审阅才显示决定。多个已展开的审阅行使用各自的[只读句柄](electron/interaction-history-reads.ts)，切换会话后统一撤销原选中的读取与附件准入。轮次计时继续使用原 Run 的开始时间，正文、思考与回执各按原来源接管。相关取舍见[思维链呈现 Note](../../.agents/notes/implemented/feature/2026-11-21-native-conversation-trace.md)。
+
+[Native 投影](src/native-transcript.ts)按同一 Store、会话、Run 和原模型执行顺序定位自动重新送审。切换会话撤回旧的行内审阅读取，待当前视图恢复可读后继续核对。真实读取失败仍保留重试入口。 [原位置回归](test/isolated/native-transcript-dom.test.tsx)
 
 2026-11-21，Windows x64／Bun 1.4.4／Electron 44.3.0，`c7c9c4b2d` 加初版实现。隔离的普通源码构建连接真实 paired Service／SQLite 和可控本地模型。窗口暖流程观察了 96 个状态变化，包含初次与工具后的思考、问答提交、人工批准和拒绝、单条编辑等待审批、创建子 Agent 与计划审阅独立呈现，以及发送与等待子 Agent 在链内阅读。断开实际事件流后撤下「思考中」，重连新流后在原标题和思考正文恢复，原选区、输入焦点与草稿保留。结束摘要为「读取了文件查看了图片询问了用户运行了命令」。单条编写计划段结束后从「工具执行」进入，计划审阅在独立行保留计划和批准决定。
 
@@ -1911,6 +1917,10 @@ Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次
 普通窗口重载时，用离开前正在显示的 Store 和首发 Command 恢复原会话及工作树准备过程。两者须与 Main 返回的准备记录完全相符。已有会话的正常重载继续沿原选择逻辑。当前分支由准备页先展示，待 Service 返回已核实分支后接管，避免早期回执临时显示 `HEAD`。「更多设置」以当前 Store 和项目的 Git 探测结果为准。普通目录隐藏入口并重置工作树选择。有 Git 仓库但没有提交时，入口显示尚无可用提交。
 
 2026-12-05，[macOS arm64 普通开发窗口验证](test/native-startup-worktree-electron-runner.fixture.ts)使用隔离 Profile、真实 Git 项目与本机模拟模型服务。切换到另一分支、发送、行内取消、清理、重载 Renderer 恢复草稿、同会话重发和持久消息接管逐段验证。取消后只剩来源 Git 登记且模型请求数为零。重发后只有一条用户消息，旧取消记录与新成功记录均保留，标题及首轮请求均发生在指定提交的工作树登记完成以后。实测来源分支和未提交文件内容保持原状。[Main 回归](test/native-conversation-worktree.test.ts)另覆盖丢失回执、停止和受理竞争，[私有库回归](test/isolated/native-pending-attachment-store.test.ts)覆盖准确附件快照跨编辑和重开恢复。
+
+2026-12-06，Windows x64／Bun 1.4.4／Electron 44.3.0，在 `beeee0d53` 加本次差量运行[普通桌面实窗夹具](test/native-startup-worktree-electron-runner.fixture.ts)通过。实测常规设置读取默认值、拒绝相对路径并保留输入与控件位置、键盘保存、重开回读和恢复默认。实际 Git 在带空格的自定义目录登记并检出指定提交。取消、失败后重发、持久消息接管及重开后草稿恢复沿原流程逐段核对，模型请求使用本机模拟服务。
+
+同日在 Windows 实窗复验「浏览」和留空保存。实际打开系统文件夹选择器，取消后输入和焦点均保留。确认后路径填回字段，Store 仍保留已保存的值。手动输入、保存、留空后保存和重开回读由[实窗夹具](test/native-startup-worktree-electron-runner.fixture.ts)核对。
 
 同日，macOS arm64 普通 Electron 开发窗口用隔离 Profile、合成仓库和真实 Codex `gpt-6-luna`（中）验证关闭开关、当前分支、指定分支、分离 HEAD、无提交和普通目录、仅附件首发、Files 读写与持久检查点、行内取消后重载重发、Git 预检失败后重发、接纳后停止和应用冷开。取消与预检失败均核对后台释放原暂存文件、草稿原附件保留、同一准备会话用新 Command 接纳并读取附件。已存档证据核对实际模型请求、选定提交、文件字面值、分支旁停止、单条用户消息接管及冷开零重放。实际 `git_worktree use` 和 `exit` 后，标题栏及文字返回入口在原会话资料上复验通过，三次导航零新增模型调用。完整过程和截图位于 `dist/acceptance/worktree-fixtures/`。
 
@@ -2480,25 +2490,39 @@ renderer 的页面 Map 分别保存步骤与 JSON fallback 草稿，身份固定
 
 2026-11-07，macOS arm64／Bun1.4.4，最终源码3402文件／`2273a30b…a9ed` 的普通 `testDiagnostics:false` 制品，用现有本机登录的 `gpt-6-luna/medium` 实际完成三模式计划人答。原 Full 计划在待答时经普通权限控件切 Manual 再确认 Full，同卡／request／revision 保持，空 Enter 零回答、批准前零效果；批准后 Full 零权限卡，Auto 一次独立 low reviewer，Manual 原 Tool/Job 各一次。Auto 丢原202时实际显示 unknown、禁重复提交，随后准确原 Command GET 200恢复，原 POST 仍一次；5个原 journal 均 accepted。冷重开逐模式观察历史，43个 Execution／3 Run／5 Interaction／25 Command 全行摘要及3个唯一效果完全相同，冷 POST 为零。原生全树停止、注册移除及 broker 回收证明完整，Main60766正常 exit0，所属 Profile/制品进程无残留。55个原 PNG/DOM/SQL阶段与 `actual-report.json` 在本机 `/private/tmp/kite-luna-plan-business-observe-983cd353-21f4-4d3a-ad4a-87199f0264d3/evidence/native/`。Auto 一次错误计划 ID 被拒后模型读取原计划更正，原失败保留，不称所有模型参数均正确；这不提升其他平台或安装发行资格。
 
-显式自动测试模式的主输入以“先审核计划”明确选择本次任务，选择本身零业务 POST；普通启动及 `desktop:dev` 不提供此辅助选择。idle 保存原 `run.start`，活动任务保存准确 `afterRunId/contextSelectionId` 的 `input.follow_up`；两者只带闭合 `builtin.planning@1 {mode:'plan'}`，不改变当前原 Run。选择按原 Store/Workspace/Session 隔离，已知正回执后复位，失败或未知保留。默认 Service 负责装配原 Run 计划义务与必要条件，调用者不自报只读定义或批准权。
+普通 Native 与 `desktop:dev` 共用 [Composer](../../packages/ui/src/desktop/Composer.tsx) 的 `/plan` 命令与「计划」项。独立命令只切换当前设置，带正文的命令沿原发送检查。新对话按 Store 和工作区暂存，创建后以 Store 和 Session 保存客户端显示偏好。切换会话或重开时恢复原设置。默认 Planning 的主会话审核正式批准后，Main 用原答复 receipt 和对应 `planning.review` 成功结果关闭该会话的偏好。跳过、修订、取消和未核实结果保留设置，原答复 journal 防止重开后重复关闭。正在实施的原 Run、已经排队的内容和所选权限模式仍按各自原有作用域处理。命令结果未知时继续查询原申请。空闲时提交 `run.start`，活动任务中提交准确 `afterRunId/contextSelectionId` 的 `input.follow_up`，两者沿用 `builtin.planning@1 {mode:'plan'}`。默认 Service 负责装配计划义务与必要条件。 [普通输入框交互回归](test/isolated/conversation-interactions-browser.test.ts) [计划审核回归](test/isolated/native-plan-review-bundle.test.ts)
 
-共享 Plan 面板显示准确当前版本的完整正文、步骤和原材料。三种权限模式均等待用户明确业务答复；批准保留当前权限模式，不授权后续其他 Tools。普通客户端可显示工具主动请求的计划确认，不增加文字 slash 解析或普通“先审核计划”开关。修改要求作为原反馈由真实 `planning.review` ToolResult 交给下一 Model，新版继续独立审核。拒绝时，默认 Planning 工具返回简短用户拒绝说明并直接结束当前轮次，不再请求模型续答或重复批准；原 Tool 和回答记录保留，新消息仍可继续。“停止任务”固定当前已核实活动 Run 的原 Command，复用主输入停止的权限、历史与 caller 校准门禁；取消中和结果未知时不能换新命令补发。普通工具审批和补充问题保留主输入、权限选择和 Full 确认。计划审阅和特殊来源授权各用自己的回答区。权限切换不回答或替换业务卡；未知权限提交、读取失效与会话切换仍受原门禁和 Full 确认作用域约束。取消原 Run 不撤销已有事实，已派发 review 的未知结果及退出提示继续保留。
+共享 Plan 面板显示准确当前版本的完整正文、步骤和原材料。三种权限模式均等待用户明确业务答复；批准保留当前权限模式，不授权后续其他 Tools。普通客户端可以在 `/plan` 任务中审核计划，也会显示工具主动请求的计划确认。修改要求作为原反馈由真实 `planning.review` ToolResult 交给下一 Model，新版继续独立审核。拒绝时，默认 Planning 工具返回简短用户拒绝说明并直接结束当前轮次，不再请求模型续答或重复批准；原 Tool 和回答记录保留，新消息仍可继续。“停止任务”固定当前已核实活动 Run 的原 Command，复用主输入停止的权限、历史与 caller 校准门禁；取消中和结果未知时不能换新命令补发。普通工具审批和补充问题保留主输入、权限选择和 Full 确认。计划审阅和特殊来源授权各用自己的回答区。权限切换不回答或替换业务卡；未知权限提交、读取失效与会话切换仍受原门禁和 Full 确认作用域约束。取消原 Run 不撤销已有事实，已派发 review 的未知结果及退出提示继续保留。
 
 待审计划和[原审阅历史](src/native-interaction-history.tsx)复用[共享计划卡](../../packages/ui/src/plan-review.tsx)。[Native](src/native.tsx)按原交互身份在会话底部挂载待审组件，正文通过同一组件呈现在对应会话消息里。实施、跳过和专用回复留在原输入框位置，三种操作共用提交锁和附件读取证明。未核实完整附件时，底部提供定位原消息的入口。已保存答复留在原计划消息，历史同时读取原用户消息。
 
+计划卡按准确执行身份附在原工具位置。待答记录先抵达时，底部可直接审阅，原执行行进入消息流后在原位置显示正文。修订后由运行时接续送审的版本没有 Model 工具消息。冷读时，桌面通过同原轮成功审阅 Execution 在对应处理过程投影卡片，正文和答复仍从原交互历史核实。未成功形成审阅卡的调用沿普通工具结果显示。 [会话投影回归](test/isolated/native-transcript-dom.test.tsx)
+
+含计划审阅的冷历史先核对工具位置。已经挂载的[原审阅历史](src/native-interaction-history.tsx)将本次读取加入 `SessionPage` 的首次显示，读取结果一并接入首屏。实时审阅切到原回执时在同一消息位置按已观察的审阅身份暂留只读正文和展开状态。暂留预览使用与实时和历史方案相同的卡片尺寸。[首次显示回归](../../packages/ui/test/isolated/desktop-session-page-render.test.tsx)核对多个读取、已显示会话和切换代次。
+
 [待审判定](src/native-input.ts)在根会话有待审计划时隐藏主输入、队列及权限控件，原执行仍在等待时可跨越待审列表的暂时缺页。审阅期间暂停客户端的队列观察与操作，结束后重新读取原队列，恢复开合状态、主草稿及权限控件。实施使用 `approve` 和原文「开始实施此计划」，跳过使用 `deny`，专用回复使用 `revise` 和所输入的原文。带 `asUserMessage` 的答复和用户消息在[同一存储事务](../../packages/agent/src/storage/sqlite/interactions/README.md)落地。计划回复使用原 Interaction 身份保存的页面草稿。
 
-[计划进度读取](src/native-plan-progress.tsx)由 [Main](electron/native-caller.ts) 在当前根会话作用域调用 Planning 的只读查询，传给 renderer 的投影只有准确 Run、批准版本、原审阅 Execution 及步骤标题和状态。查询响应前后复核 Store、主体与会话阅读代次，renderer 淘汰旧视图中的迟到结果。同一会话临时断线保留已核对的步骤。原计划定位沿会话阅读视口展开准确工具消息，窄窗环境浮层随定位收起。
+[会话输入](src/native-input.ts)为普通消息声明可修订计划的能力。服务端只在会话已有计划时提供该能力。明确的修订仍从原标准输入发送，审阅沿原版卡片和会话底部面板，计划标签由会话的模式选择控制。
+
+2026-12-06，Windows 源码桌面窗使用 Codex `gpt-6-luna`／`medium`，首版获批后关闭「计划」。从普通输入要求更换标记，UI 显示 `plan-v2.md` 和新的实施审阅。确认前文件哈希保持首版，确认后登记步骤、更新并读回新内容。两个方案文件和各自的批准均已核验。实窗记录保存在 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796567704321/`。
+
+[计划进度读取](src/native-plan-progress.tsx)由 [Main](electron/native-caller.ts) 在当前根会话作用域调用 Planning 的只读查询，投影准确 Run、批准版本、原审阅 Execution 及步骤标题和状态。会话运行中以 Planning 工具的执行修订重新读取，实施完成前即可展示已保存的步骤。读取响应前后复核 Store、主体与会话代次。会话临时断线时保留已核对的步骤。轮次结束时，仍登记为进行中的步骤显示「待核实」，原记录及已保存的工具结果供核对。摘要中的方案行只承担步骤展开与收起。
 
 [实时工具投影](src/native-tool-messages.tsx)和[历史会话投影](src/native-transcript.ts)按原工具定义隐藏 `planning.update` 的过程行。原执行与进度回执继续供计划进度查询和轮次回看使用。
 
-「读取计划」的工具行使用[原回执投影](electron/tool-message-fact.ts)的文档路径或「暂无计划」状态。[工具渲染](src/native-tool-renderer.tsx)只呈现该行的摘要，计划正文在原审阅卡阅读。文档路径属于原读取回执，可以回看当时读取的文件位置。长路径只收缩目录部分，文件名和悬停可查的全路径保留。
+成功保存方案使用[原回执投影](electron/tool-message-fact.ts)显示「已保存方案」和准确的版本文件名，例如 `plan-v2.md`。方案行沿原工具身份使用审阅卡的文档图标。右侧预览从已观察的准确执行版本读取原保存正文，早期的 `plan.md` 回执仍沿原入口预览。历史「读取计划」显示文件名或「暂无计划」，预览长正文沿原消息的分块读取和校验。成功的跳过回执由[历史会话投影](src/native-transcript.ts)关联到原轮，原卡片显示「已跳过」，手动停止继续使用原轮提示。
 
-Windows 桌面的整合构建使用 OpenAI `gpt-6-luna`／`medium` 完成一次新的计划读取，共两次真实模型执行。在原会话历史、实时结果、820px 窄窗与冷重开中核对原文档位置和可见文件名。方案文件摘要保持一致，冷重开只读历史。
+2026-12-06，Windows 源码桌面窗口用本机 Codex `gpt-6-luna`／`medium` 实测创建 `plan-v1.md`，通过普通文件编辑保存 `plan-v2.md`，保留 v1 文件原字节。两版审阅卡分别展示原正文和修订正文。原执行记录含两次正式方案审阅及零工具审批。界面和 SQLite 核对证据位于本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796548088497/`。
+
+[文件预览和跳过提示的回归](test/isolated/native-history-presentation-dom.test.tsx)通过原回执核对工具行、右侧标签和终态显示。
+
+文件名预览交互调整前，Windows 桌面整合构建曾使用 OpenAI `gpt-6-luna`／`medium` 完成一次新的计划读取，共两次真实模型执行。原会话历史、实时结果、820px 窄窗与冷重开均能恢复原读取回执。方案文件摘要保持一致，冷重开只读历史。
 
 计划原文的历史读取在重连后等待当前会话重新取得读取资格。同一阅读选择暂存已结算的原交互，历史读柄仍按新的观察代次重建；点击计划标题时，尚未读取的长正文沿原计划附件入口核验，核验后展开原文。
 
-「会话摘要」在原计划获批后显示进度。已展开阅读的步骤随历史接管更新到终态，待收起步骤或环境卡再撤下。其他情况在原轮结果展示且历史查询成功后撤下。「查看执行步骤」跟随该轮摘要，冷打开仍从持久批准与进度读取。同一轮的多个已获批版本各自显示，计划正文仍从原审阅读取。产品规则见[桌面手册](../../docs/handbook/clients/desktop/README.md#会话与操作)，业务事实见[Planning owner](../../packages/agent/src/business/planning/README.md)。
+「会话摘要」在原计划获批后显示进度。结束后展开同一处计划步骤即可读取最近一次获批版本的持久进度，已展开的步骤随读数就地更新。计划正文可在会话内的原审阅卡查看。产品规则见[桌面手册](../../docs/handbook/clients/desktop/README.md#会话与操作)，业务事实见[Planning owner](../../packages/agent/src/business/planning/README.md)。
+
+2026-12-06，Windows 源码桌面窗口连接本机 paired Service 和真实 Codex `gpt-6-luna`／`medium`，在同一会话先后创建并批准两份独立计划。两个版本均先在摘要出现「进行中」，再写入并读取各自的文件。最终回复到达时，展开的项目继续显示并更新为 `1/1 已完成`。计划版本分别为 1、2，两个批准后输入区均关闭计划模式。界面取样和执行顺序保存在本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796545622443/`。
 
 2026-11-21，Windows x64 普通源码窗口使用 paired Service、SQLite 和本机受控模型验证了两项实际文件步骤。10 张截图和 22 次界面状态变化验证批准前隐藏进度、获批后定位原方案、断开并重建真实事件流、800px 级浅色窄窗、切换会话和原轮已完成两步但仍在收尾的阶段。进度列表在重连过程中连续保留，原计划重读成功。最终回复和历史入口接管后，打开的进度保留至收起。冷打开从历史入口核验并展开原长计划。两次窗口均退出 0，renderer 错误为零。实际步骤与回执见同目录的 `lifecycle-proof.json`。同版后继 Run 和迟到读数由 [Planning 回归](../../packages/agent/test/isolated/business/planning-progress-view.test.ts)及[计划进度 DOM 回归](test/isolated/native-plan-progress-dom.test.tsx)核对。
 
@@ -4166,6 +4190,8 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 ## 网页搜索（可选 Service 能力）
 
 配对 Service 宣告 `web_search_settings` 时，状态页显示模型原生搜索的优先级，以及 Service 从模型配置派生的 DeepSeek 备用状态。已配置时显示默认备用提供商；实际执行优先使用本次明确选用的模型所属的可用 DeepSeek 提供商。多个提供商无法唯一确定时提示按当前或默认模型选择；旧 Service 缺少派生信息时显示未报告。打开状态页只读取本地配置，不探测网络、不创建搜索账户，也不接收或保存密钥。管理入口跳到已有的“提供商与模型”。
+
+Responses 会话使用当前连接的网页搜索，DeepSeek 备用状态反映 Chat Completions 的配置。展开普通搜索的来源详情时，搜索服务显示该次执行证据中的提供商，例如 `Codex`。
 
 会话中的普通 `web.search@1` 工具可以展开查看本次执行的检索来源：标题、域名和已有的有限摘要。站点图标来自本次应用运行中同一会话手动打开的 HTTPS 页面所内嵌的 PNG；缺失时显示地球，不为图标访问网站。普通搜索行直接显示经过核验的查询，不重复折叠层。来源标题按原顺序自然换行，链接说明包含域名；打开“来源详情”可同时查看域名和已有摘要，超出首批的来源按需展开。只在打开工具时读取已保存的本地证据，不重发查询；收起或切换会话后不再轮询，迟到的数据不能填入其他卡片。等待读取或没有可展示的来源时留空。旧服务不支持查看来源时在展开区说明，读取失败时显示错误提示。来源不产生回答中的引用标号。
 

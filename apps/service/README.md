@@ -29,9 +29,11 @@
 
 位于客户端私有目录内的首发工作树使用已有 Files 和文件检查点。Service 核对当前执行根、同一 Store 中已接纳的准确首发记录、原根的物理身份以及来源仓库的双向 Git 登记，只在该检出目录内启用工作区文件访问。普通私有路径沿原保护拒绝，工作树内的文件读取执行单链接检查。[工作树首发回归](test/isolated/desktop-startup-worktree.test.ts)
 
-Windows x64 将新的首发目标直接放在 `~/.kite-code/worktrees/`，并在同级的 `.kite-startup` 管理目录保存操作记录。首发目标父目录和操作记录继续要求私有 ACL，并核验原目录身份。已保存的尝试沿其原目标和同级记录继续处理，包括仍在 `worktrees/new-conversation/` 下的旧尝试。固定守护进程先将 worker 纳入 Windows Job，再允许它启动。守护进程在配套 Service 意外退出后仍负责收束原 Job，并保存停止证据。后台结合原作业的停止证据、系统启动身份、Git 登记和文件物理身份结算清理。若守护进程本身在一次可能的仓库变更中意外退出，且缺少停止证据，后台保留现场，在核实系统已重新启动后继续处理。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Win32 对象生命周期](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
+[配套设置](src/desktop-worktree-settings.ts)将首发目录偏好保存在当前 Store 的私有宿主记录中，默认根为 `~/.kite-code/worktrees/`。保存时核验自定义目录的绝对路径、持久位置、可写性、物理路径与私有权限。尚不存在的目标须有可核验的直接父目录，保存偏好时不创建目录。提交首条输入时重新核验配置并封存目标，执行和恢复沿原尝试、原父目录身份及同级 `.kite-startup` 记录。Windows x64 继续要求目标根和操作记录使用私有 ACL，并恢复仍在 `worktrees/new-conversation/` 下的旧尝试。固定守护进程先将 worker 纳入 Windows Job，再允许它启动。守护进程在配套 Service 意外退出后仍负责收束原 Job，并保存停止证据。后台结合原作业的停止证据、系统启动身份、Git 登记和文件物理身份结算清理。若守护进程本身在一次可能的仓库变更中意外退出，且缺少停止证据，后台保留现场，在核实系统已重新启动后继续处理。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Win32 对象生命周期](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
 
 [真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)在 macOS 验证 Git 派发前可读取已发布的会话和用户消息，此时模型尚未调用。测试分别暂停失败后的工作副本回收和已取消的工作树准备，确认同一会话可在另一目录创建工作树并完成新输入的首轮。恢复旧尝试后，核对旧 Git 登记和工作副本释放，新工作树、附件和会话绑定仍可读。另核对固定提交、首轮沿用原消息 ID、取消和重启接管。Windows x64 的原生 Git 和普通 Electron 回归已接入[现有 Desktop CI](../../.github/workflows/required.yml)，本轮仍待实际 Windows 主机运行。Linux 配套宿主已接入，实机尚未验收。
+
+2026-12-06，Windows x64／Bun 1.4.4，在 `beeee0d53` 加本次差量运行上述 Service 回归。使用较短的隔离根时共 199 项断言通过。已验证旧目录兼容、自定义目录首次创建、Service 重启前恢复默认，以及重启后仍沿原目标接管已创建的工作树。较深的夹具路径曾在 Windows 旧尝试清理阶段超时。
 
 [执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、项目指令、权限及检查点。创建通知、Shell workdir、客户端阅读导航没有这种 authority。
 
@@ -151,7 +153,9 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 默认 FileRestore 的准确人工确认现由真实 `files.checkpoint.restore` Action owner 通过 `toolBehaviors.executionConfirmation` 在资源前发起，通用权限层不按恢复工具名称强制审批。三模式均保 owner 人答；当前 Restore Action 只有自身准确的 namespaced Job 载体，声明 steps 为空，原 once 只覆盖本调用，不额外运行默认 reviewer 或普通人卡。其他 owner 的有限封闭 Job 能力由通用确认合同约束。当前能力、信任、父子条件、原恢复摘要、quiescence、来源、取消及最终 SQL 仍核；不支持的独立权限挑战直接失败。2026-11-07 本轮 apply 复核补齐[默认消费者整文件](test/isolated/file-checkpoint-default.test.ts)三模式3项282断言：前置两Run仍Full，只在原Restore前切换模式；每例均只有一张准确once卡、一个Action载体，固定Provider始终8次，恢复与冷开无新Model或reviewer，原来源、完整字节、幂等与冷水位保持。源码外 NativeFileRecovery 配对先前3项95断言覆盖原once、三恢复范围、丢回复、漂移及冷读，后者不是Electron窗口。通用新确认／嵌套／等待／计时／模式五整文件57项405断言，完整边界归[权限 owner](../../packages/agent/src/permissions/README.md)与[Interaction owner](../../packages/agent/src/storage/sqlite/interactions/README.md)。
 
-Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短 Tool 结果并直接停止当前 root work，不再续答模型；revise 仍交模型按反馈修订，普通权限拒绝不改变语义。三模式和新输入恢复由[按 Run 配置回归](test/isolated/per-run-planning-configuration.test.ts)核验。默认装配提供准确原 Run 的计划批准要求与当前计划，不给 Agent 定义 planning/building 阶段；批准仍按原 Run、版本、digest 与 accepted Interaction，工具权限独立核验。步骤进度通过 `read_plan` 查询，不参与稳定计划来源摘要；不再注册独立执行回执检索工具。原记录由宿主保留，但存储历史不等于模型仍可查询。
+Planning 仅为计划模式。 默认 Planning 的原人答 deny 会保存简短 Tool 结果并直接停止当前 root work，不再续答模型；revise 仍交模型按反馈修订，普通权限拒绝不改变语义。三模式和新输入恢复由[按 Run 配置回归](test/isolated/per-run-planning-configuration.test.ts)核验。默认装配提供准确原 Run 的计划批准要求与当前计划，不给 Agent 定义 planning/building 阶段；批准仍按原 Run、版本、digest 与 accepted Interaction，工具权限独立核验。步骤进度在采用同轮压缩点后由运行时恢复，作为独立模型来源；不再注册独立执行回执检索工具。原记录由宿主保留，但存储历史不等于模型仍可查询。
+
+桌面普通输入可携带 Planning 的 `revision` 意图。Service 核同会话的已保存计划，再装配当轮修订、审阅及实施进度工具。真正修订前沿普通权限执行，选择编写新版的同一模型决策内也受计划实施门禁约束。恢复使用原轮封存的意图与工具集合。 [输入和权限装配](src/planning-configuration.ts)
 
 [审核模型装配](src/authorization-check-model.ts)复用当前选定模型的凭据和传输绑定，创建独立 low reasoning preset。普通 compatible 连接在模型已选用 reasoningEffort 时使用 low，已支持 reasoning 的登录 adapter 同样使用 low。默认 Shell 风险审核省略 `maxOutputTokens`。通用内置 checker 在接口支持时使用 `min(原设置,256)`。注入的自定义 checker 使用其自有设置。默认单次审核期限 8000ms，显式配置优先；实际审批检查总预算为其三倍，包含准备和排队，重试规则归[权限 owner](../../packages/agent/src/permissions/README.md#有界审批模型重试)。checker identity 按实际 checkOptions 与 Shell 风险合同摘要计算，`snapshot.authorizationCheckPreset` 封存真实设置与期限。活动旧 Run 如果无法重建原绑定，恢复明确失败。[Auto 回归](test/isolated/auto-configuration.test.ts)核通用设置与失败路径。[Windows Shell 回归](test/isolated/windows-shell-auto.test.ts)核默认审核省略输出上限、超时零派发和迟到结果。
 
@@ -253,6 +257,8 @@ Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell �
 
 HTTP 身份和 schema 准入、当前持久权限与来源读取、真实 transport 可用性属于宿主。业务执行、权限决定、Workflow 能力投影和 Runtime 准入属于 Agent。Source 编译前后复核、完整文件消费证明和不同持久摘要格式有独立合同，保留原检查；本轮精简理由见[实施决定](../../.agents/notes/implemented/simplification/2026-10-11-service-agent-default-composition.md)。
 
+[默认装配](src/configuration.ts)从用户 JSONC 顶层读取 `maxSubagents`，由 Runtime 在启动新轮次时封存。字段缺省时用 Runtime 默认值 3。同一 Service 统一计算名额占用，派发使用原父轮的上限。普通 CLI／TUI／Native 使用同一装配。[实际 SDK 请求回归](test/isolated/task-configuration.test.ts)
+
 Run 绑定与配置管理共用纯[模型参数校验](src/model-options.ts)，后者不再反向依赖默认装配；公开 `/configuration` 仍导出原 `parseModelPreset`。Files 默认捕获、Fork、Browser、Native 和离线恢复测试共用同一[本地 Provider](test/fixtures/file-checkpoint-provider.ts)，保持实际 SDK／HTTP、四步工具执行和各场景独立断言；该有限夹具声明自己的模型窗口，自动压缩仍由压缩测试单独验证。同 owner 算法复用与独立证明的取舍见[新架构精简决定](../../.agents/notes/implemented/simplification/2026-10-16-owner-local-algorithm-reuse.md)。
 
 项目来源的专用答案 schema、可信 observer 和有限原决定 Query 已实施；当前证明与历史读取边界见[Source owner](#项目来源决定的有限历史事实)，本片取舍与已完成的有限验收见[Source 决定](../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。
@@ -325,7 +331,7 @@ SSE 从单一扫描游标读取持久变更。未来、过期或格式错误的�
 
 | 隔离矩阵 | 核对范围 |
 | --- | --- |
-| 默认4个Model槽 | 4个实际父流、12个排队child；准确根取消后对应排队child没有向Provider派发 |
+| 默认4个Model槽 | 任意父子组合组成4个实际流，逐一对照 Runtime 的 Model dispatch；取消原根后，其已开始的 attached child 流停止，尚未开始的不再向 Provider 派发。确定排队的取消由 [Core 专项](../../packages/agent/test/isolated/child/runtime.test.ts) 单独验证。 |
 | 可信Host显式16槽 | 4个实际父流＋12个实际child流，并行正文读取与取消 |
 | 可信Host显式32槽 | 8个实际父流＋24个实际child流，追加30秒持续读取压力 |
 
@@ -566,6 +572,8 @@ HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 o
 
 当前子 Agent 冷恢复由 Core 在核准原 Store、child Session、carrier Execution 与 root work 后，把冻结的 `originalRun` 元数据传给 Host resolver，绑定原计划 Run；恢复不重复 initializer，也不以当前 active Run 猜测原身份。Run 内可信工具行为目录只登记本轮实际 Tool 及其内部 Job；runless FileRestore Action 的执行前确认保留在全局目录，不能混入普通父子 Run。
 
+默认宿主把显式 `/plan` 的交互完成规则封存在该 Run 的 Planning 记录。只进行问答或可信只读分析时允许结束。开始处理方案或尝试实施后继续核原条件，但不会由 Planning 再发完成纠正请求。程序化 `requirePlan` 仍使用严格策略。 [单次计划回归](test/isolated/per-run-planning-configuration.test.ts)
+
 批准记录为原 Run-specific immutable proof。子任务/嵌套 runless Job 的业务门禁核实际 parent chain/root work 和原父 Run；必要条件仍在最终原 record/control CAS 重核。下一 Run 不借用旧批准。源请求公共类型不新增 guessed Run 字段；实际 active approved Run 的贡献只提供信息，不授权限。完整大计划封存为原 review Execution Artifact，原 accepted request/hash/UTF8/plan digest/proof/seal revision 由 [Planning owner](../../packages/agent/src/business/planning/README.md)负责核对；丢失或变化不继续批准。
 
 [per-Run 默认测试](test/isolated/per-run-planning-configuration.test.ts)和[真实 parent/child 测试](test/isolated/per-run-planning-child.test.ts)覆盖实际 Service/SQLite/SDK/固定 Provider、Full 预批准零写/Job/child、只读分析、选定方式与当前权限交集、真实步骤回执/完成、same-Session next Run 拒借及冷策略变化前零 vault；最终 child 派发前仅增原 parent head revision 保 JSON 的外部 SQL 漂移也拒绝零写。Planning leaf/Artifact 与相关业务三文件现为 50 项/454 断言；Task 默认报告与规划相关九文件现为 48 项/747 断言。TUI 文件/Plan 相关十九文件 119/1063 保留四个真实 80×24 单次入口/排队/草稿/约143KB完整计划/回答丢回执窗口；客户端强杀后的普通 Work/Planning intent 和正式旧入口/平台资格继续验证。
@@ -616,9 +624,11 @@ Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 M
 
 旧 Run 保留原 manifest/definitions 与文件绑定，单纯禁用后续 Tool 配置不等于全局撤权；当前 mode/trust/allowlist 的变化仍会在派发前生效。新 Run 重读配置并封存新目录。默认每次授权允许集合包含实际已选中的静态能力和纯缓存 MCP 动态 Tool/Task Job 目录，不为未注册定义补授权；读取该集合不打开连接。非 Run Action 根据原 Execution/Command 取得准确 Store、Session 与宿主主体，再读取同一控制事实，不采用当前 UI 选择或全局猜测。
 
-[默认权限配置测试](test/isolated/permission-configuration.test.ts) 使用实际默认 resolver、SDK、Service HTTP、SQLite Worker、安全文件 leaf 和本机兼容 Model 端点，证明新默认 Auto、请求批准和 Full 在可信 Workspace 中的 Files 写入零审核／零审批卡，未信任 Workspace 在 Full/default 下仍拒绝且零派发；显式注入任务审核器的拒绝和 ask_user 单次批准、待批切换模式与撤信任仍沿原合同。另核旧 manifest 与当前撤权区别、新 Run 目录变化、最终授权后的 trust CAS、HTTP 模式收紧、可信 Permissions 上限以及错误 builtin version 在 Provider I/O 前拒绝。早期与 default configuration 和 assembly HTTP 的组合记录为 12 项测试、105 条断言通过；当前三策略消费者的原完整回归见[进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11shell-三策略与旧模式退役)；未调用付费模型、用户 keychain 或旧数据。历史记录：2026-10-30 macOS／Bun 1.4.2 当时工作树，[默认 Auto 测试](test/isolated/auto-configuration.test.ts)6 项、86 断言通过：单模型槽、完整 task、新旧 SDK route、system 指引实际传入 SDK、单次批准、有效 ask_user 原卡回退、Provider/闭合输出失败交回下一 Model且无卡／零文件效果、真实拒绝以及撤权/取消；默认权限配置完整文件 11 项、150 断言通过。测试使用受控本地 Model 端点，按正式 main 装配真实 ArtifactStore，避免把缺内容能力的人工回退误判为 reviewer 成功，不替代真实模型语义或客户端体验验收。会话 same_command 与原 epoch 清除已接入下述授权目录；正式入口切换仍按完整客户端资格核对。
+[默认权限配置测试](test/isolated/permission-configuration.test.ts) 使用实际默认 resolver、SDK、Service HTTP、SQLite Worker、安全文件 leaf 和本机兼容 Model 端点。在可信 Workspace 内，Auto 对实际 Files 写入执行一次工具审核，请求批准和 Full 直接执行该工作区写入。未信任 Workspace 仍拒绝且零派发；显式注入任务审核器的拒绝和 ask_user 单次批准、待批切换模式与撤信任仍沿原合同。另核旧 manifest 与当前撤权区别、新 Run 目录变化、最终授权后的 trust CAS、HTTP 模式收紧、可信 Permissions 上限以及错误 builtin version 在 Provider I/O 前拒绝。早期与 default configuration 和 assembly HTTP 的组合记录为 12 项测试、105 条断言通过；当前三策略消费者的原完整回归见[进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11shell-三策略与旧模式退役)；未调用付费模型、用户 keychain 或旧数据。历史记录：2026-10-30 macOS／Bun 1.4.2 当时工作树，[默认 Auto 测试](test/isolated/auto-configuration.test.ts)6 项、86 断言通过：单模型槽、完整 task、新旧 SDK route、system 指引实际传入 SDK、单次批准、有效 ask_user 原卡回退、Provider/闭合输出失败交回下一 Model且无卡／零文件效果、真实拒绝以及撤权/取消；默认权限配置完整文件 11 项、150 断言通过。测试使用受控本地 Model 端点，按正式 main 装配真实 ArtifactStore，避免把缺内容能力的人工回退误判为 reviewer 成功，不替代真实模型语义或客户端体验验收。会话 same_command 与原 epoch 清除已接入下述授权目录；正式入口切换仍按完整客户端资格核对。
 
-默认进程装配唯一全局 `@kite-ai/agent/planning` 业务 Extension，其目录、空闲 Action 与只读 Query 不依赖前台 Run。JSONC `tools` 只选择实际注册的 planning Tool ID 和支持版本，不授予权限或 requirements。可信 `PlanningOptions` 仅提供 `requirePlan` 与 `completionGuidance`；原专用 validation、waiver 和允许执行模式配置不再存在。`planning.read` 是准确只读；write/update/review 保留真实记录效果，并由 owner 的可信分类提供权限元数据。显式宿主 Permissions 的独立硬拒绝与人工条件继续生效。空闲 Action 仍以 `kind:job`、`builtin.planning/<action>` 和准确版本，读取当前根模式、信任及实际能力；不靠目录可见取得权限。每个新 Run 封存实际非秘密 option/definition 与 Planning policy，未登记 `plan.required` 的普通 Run 不因写计划自动增加实施审批；显式 review 先登记原 Run 门禁，再请求人答。[Planning 默认配置测试](test/isolated/planning-configuration.test.ts)用本机 compatible 端点与 SQLite/Core，验证首次 Provider 请求前初始化、准确用户 plan review、真实私有文件 receipt 完成 progress、无额外 Model/Run 的空闲 Action/Query、错误版本在 Provider I/O 前拒绝。这证明默认装配与便携业务路径，不等于正式 UI、外部 validator 或平台发行资格。
+[单轮计划回归](test/isolated/per-run-planning-configuration.test.ts)核对三种模式均等待用户批准计划。该场景在计划获批前没有工具审核，获批后 Auto 模式仅为实际文件写入发起一次 `authorization.check`，检查请求和派发回执绑定同一写入执行。
+
+默认进程装配唯一全局 `@kite-ai/agent/planning` 业务 Extension，其目录、空闲 Action 与只读 Query 不依赖前台 Run。JSONC `tools` 只选择实际注册的 planning Tool ID 和支持版本，不授予权限或 requirements。可信 `PlanningOptions` 仅提供 `requirePlan` 与 `completionGuidance`；原专用 validation、waiver 和允许执行模式配置不再存在。新模型目录隐藏旧 `planning.read`，保留冻结目录和已保存回执的兼容。write/update/review 保留真实记录效果，并由 owner 的可信分类提供权限元数据。显式宿主 Permissions 的独立硬拒绝与人工条件继续生效。空闲 Action 仍以 `kind:job`、`builtin.planning/<action>` 和准确版本，读取当前根模式、信任及实际能力；不靠目录可见取得权限。每个新 Run 封存实际非秘密 option/definition 与 Planning policy，未登记 `plan.required` 的普通 Run 不因写计划自动增加实施审批；显式 review 先登记原 Run 门禁，再请求人答。[Planning 默认配置测试](test/isolated/planning-configuration.test.ts)用本机 compatible 端点与 SQLite/Core，验证首次 Provider 请求前初始化、准确用户 plan review、真实私有文件 receipt 完成 progress、无额外 Model/Run 的空闲 Action/Query、错误版本在 Provider I/O 前拒绝。这证明默认装配与便携业务路径，不等于正式 UI、外部 validator 或平台发行资格。
 
 
 默认 Task 角色为 `general／explore`；[task-configuration](src/task-configuration.ts)令省略或显式 `general` 等价，模型 schema 只列这两个值，不接受旧名别称。`general` 继承父选中集合但不暴露根专属创建、邮箱等待与 `ask_user`；`explore` 按 [Task owner](../../packages/agent/src/extensions/task/README.md#身份权限和预设)的准确绑定收缩，并提供消息、Shell 停止、执行证据和网页能力，仍与父工具及当前权限相交。准确内置 `task.events@1` 仅在主 Agent 模型目录及调用入口开放；子 Agent 发送成功后直接继续工作或结束，缺少父级决定时交回完整待决事实，不另等收件确认。内部静态注册不授予子模型调用资格。默认共享工作区，无 fork 参数和新增任务模板；可信宿主自定义注册及 Skills／MCP 继承策略保持。
@@ -679,9 +689,9 @@ Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 M
 
 默认 Planning 装配调用 Planning owner 的可信 gate 与通用 `createBusinessPermissionPolicy`，封存 `builtin.business.permissions` 的 current/gate，执行范围只读取 current；Service 的 `readPlanningPermissionState` 只提供原 Runtime／Store／Run／Execution／parent／报告绑定核验后的真实状态。原单次转发工厂与重复 options 已删除，没有保留兼容 shim。当前策略先判定、required=false 零 Planning 读取、fresh state 与原 constraint/grant/revision 顺序保持；Core／SQL 的派发和完成最终复核继续独立。
 
-Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父 Tool／命令／Session／Store／定义版本及完整 input 绑定的持久 Action 终态读取公开反馈。普通失败保留原原因及有限 code，不再只给 `plan_file_write_failed`；缺记录、非终态、错绑定、宿主异常与已派发取消保 unknown，只有确有未派发证明的取消才说明未发布修改。[实际链回归](test/isolated/file-checkpoint-plan-feedback.test.ts)核真实人工拒绝、版本冲突、发布后 CAS、取消、观察缺失及私有异常，原因到原 Tool 和下一 Model，未改变授权或 Action 协议。
+Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父 Tool／命令／Session／Store／定义版本及完整 input 绑定的持久 Action 终态读取公开反馈和新版本文件路径。文件适配器核对并读取该版本后回传路径，原文件是修订来源。普通失败保留原原因及有限 code；缺记录、非终态、错绑定、宿主异常与已派发取消保 unknown。只有确有未派发证明的取消才说明未发布修改。 [实际链回归](test/isolated/file-checkpoint-plan-feedback.test.ts)
 
-摘要指引保留修改路径及已知 Agent／Run 归属、原 receipt／Shell key、验证结果与未知效果。计划进度仍经 `read_plan` 找回，原操作结果只能通过已有允许的读取工具及保留的准确引用恢复。旧工具正文不会因存库自动重新注入，引用和正文都丢失时报告证据不足，不重放操作。摘要校验不证明任意多轮语义完全保真。
+摘要指引保留修改路径及已知 Agent／Run 归属、原 receipt／Shell key、验证结果与未知效果。计划进度由 Runtime 从原记录恢复，随压缩后的下一次正常请求提供，原操作结果只能通过已有允许的读取工具及保留的准确引用恢复。旧工具正文不会因存库自动重新注入，引用和正文都丢失时报告证据不足，不重放操作。摘要校验不证明任意多轮语义完全保真。
 
 ## 只读授权观察
 
@@ -1280,7 +1290,11 @@ MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或
 
 ## 网页搜索与模型配置
 
-每个 Run 优先选择有资格且获准的原生路由。普通搜索从用户层官方 DeepSeek 配置派生，在实际请求时从模型凭据库解析原提供商的凭据。搜索只接受明确选用的模型连接、明确声明的默认连接或唯一可用连接。普通模型的列表顺序回退不作为搜索账户选择。配置读取、保存和恢复不探测提供商。旧独立搜索条目保留在本地，不能成为新的派发依据；账户来源变化时也不能重绑旧 Run。[选择规则](src/web-search-configuration.ts) · [路由与恢复验证](test/isolated/web-search-routing.test.ts)
+OpenAI API Run 优先选择有资格且获准的原生路由。DeepSeek 备用搜索从用户层官方 DeepSeek 配置派生，在实际请求时从模型凭据库解析原提供商的凭据。备用搜索只接受明确选用的模型连接、明确声明的默认连接或唯一可用连接。普通模型的列表顺序回退不作为搜索账户选择。配置读取、保存和恢复不探测提供商。旧独立搜索条目保留在本地，不能成为新的派发依据；账户来源变化时也不能重绑旧 Run。[选择规则](src/web-search-configuration.ts) · [路由与恢复验证](test/isolated/web-search-routing.test.ts)
+
+Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用可信本机绑定。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 审核。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。恢复已经封存的 DeepSeek Run 时按原摘要核对，新 Responses Run 走当前连接。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [Codex 请求与证据](test/isolated/codex-connection.test.ts) · [账户选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
+
+普通搜索按获准的 Tool Execution 派发，Service 不为每个 Run 设置搜索次数上限。派发去重、历史预留兼容和 SQLite 回归见[普通网页搜索](../../packages/agent/src/tools/web-search/README.md)。
 
 
 ### 会话内注册用户技能

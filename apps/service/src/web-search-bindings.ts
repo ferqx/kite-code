@@ -11,30 +11,45 @@ import {
   type WebSearchUsage,
 } from '@kite-ai/agent/tools/web-search';
 import { openAIWebSearchModelCapability, runOpenAIWebSearch } from '@kite-ai/ai/sdk';
+import { CODEX_BASE_URL, type createCodexLocalSource } from './codex-auth';
 import { parseModelPreset } from './model-options';
+import { providerModelFetch, safeProviderEndpoint } from './model-providers';
 import { modelRequestCompression } from './model-request-compression';
 import { resolveModelTransport } from './model-transport';
 import {
   automaticWebSearchConfiguration,
   freezeWebSearchProvider,
 } from './web-search-configuration';
-import { createWebSearchProviderPort, type WebSearchProviderOptions } from './web-search-providers';
 import {
+  createWebSearchProviderPort,
+  WebSearchProviderError,
+  type WebSearchProviderOptions,
+} from './web-search-providers';
+import {
+  codexSearchRoute,
   inheritedSearchRoute,
   nativeSearchIdentity,
+  responsesSearchRoute,
   type SearchRoute,
   selectSearchRoute,
 } from './web-search-route';
 
 type Vaults = Omit<Parameters<typeof freezeWebSearchProvider>[1], 'user'>;
 type Scope = { expectedStoreId: string; subjectId: string; sessionId: string; workspaceId: string };
-type Frozen = ReturnType<typeof freezeWebSearchProvider>;
+type PortBinding = Pick<
+  WebSearchProviderOptions,
+  'adapter' | 'baseURL' | 'modelId' | 'maxResults' | 'resolveApiKey'
+>;
+
+const usesResponses = (model: ModelConfiguration) =>
+  model.provider === 'codex' || model.protocol === 'responses';
 
 /** Only the user layer can assign a paid connection. The unchanged resolver owns its credential. */
 export function createSearchBindings(
   options: Vaults & {
     runtime(): AgentRuntime;
     fetch?: typeof fetch;
+    localCodex?: ReturnType<typeof createCodexLocalSource>;
     allowNative(scope: Scope): Promise<boolean>;
     qualified(scope: Scope & { bindingDigest: string }): Promise<boolean>;
   },
@@ -113,10 +128,116 @@ export function createSearchBindings(
             connection: { kind: 'provider', providerAlias: selectedUserModel },
           })
         : undefined;
-    return { settings, external, configured, native: owner ? candidate : undefined, owner };
+    return {
+      settings,
+      external,
+      configured,
+      native: owner ? candidate : undefined,
+      owner,
+      selectedUserModel,
+    };
+  }
+  async function codexCandidate(
+    model: ModelConfiguration,
+    scope: Scope,
+    modelFetch?: typeof fetch,
+  ) {
+    const { localCodex } = options;
+    const alias = model.providerName;
+    if (!localCodex || model.baseURL !== CODEX_BASE_URL || typeof alias !== 'string') return;
+    const identity = (await localCodex.binding(alias, modelFetch)).continuationIdentity.value;
+    const route = codexSearchRoute(model, options.profileAccessKey, scope.subjectId, identity);
+    const { reasoningEffort } = parseModelPreset(model.options);
+    const searchPort: SearchPort = {
+      async search(query, context) {
+        context.signal.throwIfAborted();
+        const credentials = await localCodex.binding(alias, modelFetch).catch(() => {
+          throw new WebSearchProviderError('search_credential_unavailable');
+        });
+        if (credentials.continuationIdentity.value !== identity)
+          throw new WebSearchProviderError('search_credential_unavailable');
+        return port(
+          {
+            adapter: route.adapter,
+            baseURL: CODEX_BASE_URL,
+            modelId: model.model,
+            resolveApiKey: async () => credentials.apiKey,
+          },
+          (request) =>
+            runOpenAIWebSearch({
+              ...request,
+              preset: { reasoningEffort },
+              codex: credentials,
+            }),
+        ).search(query, context);
+      },
+    };
+    return { route, port: searchPort };
+  }
+  async function modelSearchCandidate(
+    model: ModelConfiguration,
+    userAlias: string | undefined,
+    scope: Scope,
+    modelFetch: typeof fetch = globalThis.fetch,
+  ) {
+    if (model.provider === 'codex') return codexCandidate(model, scope, modelFetch);
+    const provider = model.provider;
+    const credentialRef = model.credentialRef;
+    if (
+      !userAlias ||
+      !model.baseURL ||
+      (provider !== 'openai' && provider !== 'compatible') ||
+      (provider === 'openai' && !credentialRef)
+    )
+      return;
+    let baseURL: string;
+    try {
+      baseURL = safeProviderEndpoint(model.baseURL);
+    } catch {
+      return;
+    }
+    const official = provider === 'openai' && baseURL === 'https://api.openai.com/v1';
+    const preset = parseModelPreset(model.options);
+    if (
+      official &&
+      openAIWebSearchModelCapability(model.model, preset.reasoningEffort) === 'unsupported'
+    )
+      return;
+    const route = responsesSearchRoute(
+      model,
+      options.profileAccessKey,
+      scope.subjectId,
+      official ? 'OpenAI' : userAlias,
+    );
+    return {
+      route,
+      port: port(
+        {
+          adapter: route.adapter,
+          baseURL,
+          modelId: model.model,
+          resolveApiKey: async () => {
+            if (!credentialRef) return;
+            const key = await options.modelVault.resolve(credentialRef);
+            if (!key) throw new WebSearchProviderError('search_credential_unavailable');
+            return key;
+          },
+        },
+        (request) =>
+          runOpenAIWebSearch({
+            ...request,
+            provider,
+            preset,
+            fetch: modelRequestCompression(
+              { provider, protocol: 'responses', baseURL },
+              providerModelFetch(baseURL, scope.sessionId, options.fetch ?? modelFetch),
+            ),
+          }),
+      ),
+    };
   }
   function port(
-    frozen: Frozen,
+    frozen: PortBinding,
     openaiSearch: WebSearchProviderOptions['openaiSearch'] = (request) =>
       runOpenAIWebSearch({ ...request, fetch: options.fetch }),
   ): SearchPort {
@@ -159,6 +280,7 @@ export function createSearchBindings(
       parent?: SearchRoute | null;
       restore?: { route: SearchRoute | null };
       nativeAllowed: boolean;
+      modelFetch?: typeof fetch;
     }) {
       // An old manifest had no search permission. A frozen off route persists across restarts.
       if (input.restore && (!input.restore.route || input.restore.route.kind === 'none'))
@@ -166,6 +288,10 @@ export function createSearchBindings(
           route: input.restore.route ?? { kind: 'none' as const, reason: 'disabled' as const },
         };
       const frozen = input.restore?.route;
+      // Existing DeepSeek Runs keep their exact original route on recovery.
+      const useModelSearch =
+        usesResponses(input.model) &&
+        !(frozen?.kind === 'provider' && frozen.adapter === 'deepseek-search');
       // A recovery already owns an exact route. Revalidate that provider and its complete digest below.
       const c = candidates(
         input.user,
@@ -183,19 +309,33 @@ export function createSearchBindings(
         (await options.qualified({ ...input.scope, bindingDigest: c.native.bindingDigest }))
           ? c.native
           : undefined;
+      const modelSearch =
+        useModelSearch &&
+        frozen?.kind !== 'native' &&
+        input.enabled &&
+        c.settings.mode !== 'disabled'
+          ? await modelSearchCandidate(
+              input.model,
+              c.selectedUserModel,
+              input.scope,
+              input.modelFetch,
+            )
+          : undefined;
       const route = selectSearchRoute({
         settings: c.settings,
         enabled: input.enabled,
         parent: input.parent,
         native,
-        provider: c.external,
+        provider: useModelSearch ? modelSearch?.route : c.external,
       });
       if (frozen && !isDeepStrictEqual(frozen, route))
         throw new AgentError('recovery_configuration_changed', 'Original binding changed: search.');
-      if (route.kind === 'provider' && c.configured) {
+      const searchPort =
+        route.kind === 'provider' && (modelSearch?.port ?? (c.configured && port(c.configured)));
+      if (route.kind === 'provider' && searchPort) {
         const extension = createWebSearchExtension({
           provider: route.providerId,
-          port: port(c.configured),
+          port: searchPort,
           publishEvidence: (block, ctx) =>
             options.runtime().publishWebSearchEvidence(
               {
@@ -259,13 +399,42 @@ export function createSearchBindings(
       }
       return { route };
     },
-    test(
+    async test(
       user: JsonObject,
       model: ModelConfiguration | undefined,
       scope: Scope,
       selectedModelId?: string,
     ) {
       const c = candidates(user, model, scope, selectedModelId);
+      if (model && usesResponses(model) && c.settings.mode !== 'disabled' && !c.native) {
+        const original = await modelSearchCandidate(model, c.selectedUserModel, scope);
+        if (!original) throw new AgentError('web_search_route_unavailable');
+        return {
+          route: 'provider' as const,
+          provider: original.route.providerId,
+          bindingDigest: original.route.bindingDigest,
+          async search(query: string, signal: AbortSignal, executionId: string) {
+            const transport = await resolveModelTransport();
+            try {
+              const actual = await modelSearchCandidate(
+                model,
+                c.selectedUserModel,
+                scope,
+                transport.fetch,
+              );
+              if (actual?.route.bindingDigest !== original.route.bindingDigest)
+                throw new AgentError('web_search_route_unavailable');
+              const result = await actual.port.search({ query }, { signal, executionId });
+              return {
+                observed: result.kind === 'results' || result.searchPerformed,
+                sources: result.kind === 'results' ? result.items : result.sources,
+              };
+            } finally {
+              await transport.close();
+            }
+          },
+        };
+      }
       const choice =
         c.native && c.owner
           ? {

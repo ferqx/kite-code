@@ -23,6 +23,7 @@ import {
 } from './launch-identity';
 import { requireUnelevatedWindowsUser } from './windows-shell';
 import {
+  windowsStartupWorktreeGuardianExit as outcome,
   type WindowsStartupWorktreeLaunch,
   windowsStartupWorktreeLaunchBytes,
 } from './windows-startup-worktree';
@@ -117,10 +118,12 @@ function verifyInvocation(launch: WindowsStartupWorktreeLaunch) {
     (request.phase === 'create' || request.phase === 'remove') !== desktopStartup ||
     desktopStartup !== !!launch.gate ||
     (launch.gate &&
-      (launch.gate.token !== request.operationToken ||
+      (!request.plan ||
+        launch.gate.token !== request.operationToken ||
         launch.env[desktopStartupWorktreeGateEnvironment] !== launch.gate.directory))
   )
     throw Error('worktree_guardian_input_invalid');
+  return request.plan;
 }
 
 async function readOutput(stream: AsyncIterable<Uint8Array>, limit: number) {
@@ -169,30 +172,59 @@ async function removeScratch(scratch: ReturnType<typeof launchIdentity>) {
   }
 }
 
+let failureExit: number = outcome.invocation;
+
 async function run() {
   const stop = new AbortController();
   const interrupted = new Promise<undefined>((resolve) =>
     stop.signal.addEventListener('abort', () => resolve(undefined), { once: true }),
   );
   const launch = await readInvocation(() => stop.abort());
-  verifyInvocation(launch);
-  requireUnelevatedWindowsUser();
+  const plan = verifyInvocation(launch);
+  failureExit = outcome.unelevatedToken;
+  try {
+    requireUnelevatedWindowsUser();
+  } catch (error) {
+    if (error instanceof Error && error.message === 'windows_native_shell_elevated')
+      failureExit = outcome.elevatedToken;
+    throw error;
+  }
+  failureExit = outcome.identity;
   await verifyLaunchIdentitiesAsync([launch.executable, launch.worker], stop.signal);
+  failureExit = outcome.scratch;
   privateDirectory(launch.stateRoot);
-  const gate = launch.gate && openWindowsStartupWorktreeGuardian(launch.gate);
+  failureExit = outcome.gate;
+  const gate =
+    launch.gate && openWindowsStartupWorktreeGuardian(launch.gate, dirname(plan!.targetPath));
   let scratch: ReturnType<typeof launchIdentity> | undefined;
   let started = false;
   let stopped = false;
   let output: Buffer | undefined;
+  const cleanup = async () => {
+    try {
+      try {
+        if (stopped) gate?.finish();
+        if (scratch && (!started || stopped)) await removeScratch(scratch);
+      } finally {
+        gate?.release();
+      }
+    } catch (error) {
+      failureExit = outcome.cleanup;
+      throw error;
+    }
+  };
   try {
+    failureExit = outcome.scratch;
     scratch = launchIdentity(
       realpathSync.native(mkdtempSync(join(launch.stateRoot, 'startup-git-'))),
     );
     stop.signal.throwIfAborted();
+    failureExit = outcome.gate;
     gate?.start();
     started = true;
     let owner: WindowsOwnedChild;
     try {
+      failureExit = outcome.jobAdmission;
       owner = startWindowsOwnedChild({
         executable: launch.executable.canonical,
         argv: launch.argv,
@@ -211,6 +243,7 @@ async function run() {
       stopped = true;
       throw error;
     }
+    failureExit = outcome.workerResult;
     const streams = Promise.allSettled([
       readOutput(owner.stdout, limits.frameBytes + 1),
       readOutput(owner.stderr, 0),
@@ -226,14 +259,10 @@ async function run() {
     if (exit === 0 && outcomes.every((result) => result.status === 'fulfilled'))
       output = outcomes[0].status === 'fulfilled' ? outcomes[0].value : undefined;
   } finally {
-    try {
-      if (stopped) gate?.finish();
-      if (scratch && (!started || stopped)) await removeScratch(scratch);
-    } finally {
-      gate?.release();
-    }
+    await cleanup();
   }
   if (!output || stop.signal.aborted) throw Error('worktree_guardian_output_unavailable');
+  failureExit = outcome.output;
   await new Promise<void>((resolve, reject) => {
     process.stdout.write(output, (error) => (error ? reject(error) : resolve()));
   });
@@ -243,7 +272,7 @@ process.stdout.on('error', () => {});
 try {
   await run();
 } catch {
-  process.exitCode = 125;
+  process.exitCode = failureExit;
 } finally {
   process.stdin.destroy();
 }

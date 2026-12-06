@@ -17,6 +17,12 @@ import {
   startupWorktreeReceiptSchema,
   startupWorktreeRequestSchema,
 } from './desktop-startup-worktree';
+import {
+  type DesktopWorktreeSettingsPort,
+  desktopWorktreeSaveSchema,
+  desktopWorktreeSettingsPath,
+  desktopWorktreeSettingsSchema,
+} from './desktop-worktree-settings';
 import { createEventWatermark } from './event-watermark';
 import { listenFetch } from './fetch-listener';
 import { type HostStatusSource, unavailableHostStatus } from './host-status';
@@ -114,6 +120,7 @@ export interface ServiceOptions {
   desktopShell?: DesktopShellSettingsPort;
   /** Operator-initiated first sends are available only on the paired Desktop host. */
   startupWorktree?: StartupWorktreePort;
+  desktopWorktreeSettings?: DesktopWorktreeSettingsPort;
   /** Paired Desktop only. Registry secrets do not enter public configuration or actions. */
   registryMcpCredential?: RegistryMcpCredentialPort;
   registryPackageConfiguration?: RegistryPackageConfigurationPort;
@@ -1865,6 +1872,28 @@ export async function startService(options: ServiceOptions) {
   });
   app.get('/health/live', (context) => context.json({ status: closing ? 'draining' : 'live' }));
   app.get('/v1/server', async (context) => context.json(await serverInfo()));
+  if (options.desktopWorktreeSettings) {
+    const settings = options.desktopWorktreeSettings;
+    app.on(['GET', 'PUT'], desktopWorktreeSettingsPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      const query = new URL(context.req.url).searchParams;
+      if (context.req.method === 'GET') {
+        const storeId = desktopWorktreeSettingsSchema.shape.storeId.safeParse(query.get('storeId'));
+        if (!storeId.success || query.size !== 1) throw new HttpFailure('invalid_request', 400);
+        return context.json(await settings.read(storeId.data));
+      }
+      if (query.size) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, desktopWorktreeSaveSchema, 32768);
+      try {
+        return context.json(await settings.save(input.expectedStoreId, input.directory));
+      } catch (error) {
+        if (error instanceof AgentError && error.code === 'desktop_worktree_directory_invalid')
+          throw new HttpFailure(error.code, 400);
+        throw error;
+      }
+    });
+  }
   if (options.desktopShell) {
     const settings = options.desktopShell;
     app.on(['GET', 'PUT'], desktopShellSettingsPath, async (context) => {

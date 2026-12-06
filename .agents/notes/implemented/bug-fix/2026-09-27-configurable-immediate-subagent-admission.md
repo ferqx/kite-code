@@ -24,6 +24,8 @@ Status: implemented
 
 ## Historical relationships
 
+当前统一 Runtime 的[子 Agent 并发决定](../architecture/2026-12-06-live-child-agent-concurrency.md)取代下述系统提示与累计预算做法，保留轮次冻结和超额立即拒绝的行为。
+
 决策者：用户确认子 Agent 上限默认 3、超限立即拒绝，并保留 `code` 写者安全限制
 
 现行依据：[执行手册](../../../../docs/handbook/features/execution.md)、[配置手册](../../../../docs/handbook/features/models-and-configuration.md)、[Service owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/docs/runtime-application.md)、[Host owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-host/docs/execution-lifecycle.md)、[Kernel owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/agent-kernel/docs/scheduling-authorization.md)。本决策替代 [Agent Note 0104](../feature/2026-08-13-bounded-concurrent-subagent-dispatch.md) 的固定批次上限和新建子任务等待并发位的范围；保留其兼容任务并发、身份隔离、审批交互与写者安全边界。

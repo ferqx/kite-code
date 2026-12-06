@@ -61,11 +61,16 @@ async function waitFor<T>(read: () => Promise<T | undefined>, label: string): Pr
   throw Error(`Timed out waiting for ${label}`);
 }
 
-async function nativeWindow(userData: string): Promise<{ browser: Browser; page: Page }> {
+async function nativeWindow(
+  userData: string,
+  signal: AbortSignal,
+): Promise<{ browser: Browser; page: Page }> {
   const deadline = Date.now() + operationTimeout;
   let browser: Browser | undefined;
+  let maxPageCount = 0;
   try {
     while (Date.now() < deadline) {
+      signal.throwIfAborted();
       if (!browser) {
         try {
           const port = readFileSync(join(userData, 'DevToolsActivePort'), 'utf8').split('\n')[0];
@@ -75,12 +80,25 @@ async function nativeWindow(userData: string): Promise<{ browser: Browser; page:
           continue;
         }
       }
-      for (const page of browser.contexts()[0]?.pages() ?? []) {
-        if (await page.getByText(projectName, { exact: true }).first().isVisible())
+      const pages = browser.contexts()[0]?.pages() ?? [];
+      maxPageCount = Math.max(maxPageCount, pages.length);
+      for (const page of pages) {
+        const locator = page.getByText(projectName, { exact: true });
+        if (await locator.first().isVisible()) {
+          signal.throwIfAborted();
           return { browser, page };
+        }
       }
       await Bun.sleep(100);
     }
+    signal.throwIfAborted();
+    console.error(
+      JSON.stringify({
+        stage: 'startup_worktree_window_timeout',
+        devtoolsAttached: browser !== undefined,
+        maxPageCount,
+      }),
+    );
     throw Error('isolated_native_window_unavailable');
   } catch (error) {
     await browser?.close();
@@ -90,6 +108,10 @@ async function nativeWindow(userData: string): Promise<{ browser: Browser; page:
 
 async function verifyWindow(root: string, ordinaryProject: string) {
   const fixtureHome = join(root, 'home');
+  const defaultPlaceholder = windows
+    ? join(fixtureHome, '.kite-code', 'worktrees')
+    : '~/.kite-code/worktrees';
+  const customWorktreeDirectory = join(root, 'Custom Worktrees');
   assert.equal(realpathSync.native(homedir()), fixtureHome);
   const project = join(root, 'project');
   const emptyProject = join(root, 'empty-project');
@@ -250,17 +272,20 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       return child;
     },
   });
+  const earlyDesktopExit = desktop.then((exitCode) => {
+    throw Error(`isolated_native_startup_exited_${exitCode}`);
+  });
+  const windowProbeAbort = new AbortController();
+  let windowProbe: ReturnType<typeof nativeWindow> | undefined;
   let child: Awaited<typeof launched.promise> | undefined;
   let window: Awaited<ReturnType<typeof nativeWindow>> | undefined;
   let reader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   try {
-    child = await Promise.race([
-      launched.promise,
-      desktop.then(() => {
-        throw Error('isolated_native_startup_failed');
-      }),
-    ]);
-    window = await nativeWindow(userData);
+    child = await Promise.race([launched.promise, earlyDesktopExit]);
+    windowProbe = nativeWindow(userData, windowProbeAbort.signal);
+    // Prefer the dev control channel's startup rejection or early exit over a misleading
+    // missing-window timeout. Once the window wins, the normal UI assertions are unchanged.
+    window = await Promise.race([windowProbe, earlyDesktopExit]);
     const { page } = window;
     page.setDefaultTimeout(operationTimeout);
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -268,6 +293,81 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const history = await openSqliteStore({ ...profile, mode: 'readonly' });
     reader = history;
     const attempts = () => history.listStartupWorktrees({ expectedStoreId: storeId, subjectId });
+    async function openWorktreeSettings() {
+      await page.bringToFront();
+      await page.getByRole('button', { name: '打开设置', exact: true }).press('Enter');
+      const settingsPage = await waitFor(
+        async () =>
+          window?.browser
+            .contexts()[0]
+            ?.pages()
+            .find((candidate) => /\/settings\.html(?:$|[?#])/u.test(candidate.url())),
+        'native settings page',
+      );
+      const dialog = settingsPage.getByRole('dialog', { name: '设置', exact: true });
+      await dialog.waitFor();
+      await dialog.getByRole('button', { name: '常规', exact: true }).click();
+      const directory = dialog.getByRole('textbox', { name: '默认工作树目录', exact: true });
+      await directory.waitFor();
+      await waitFor(
+        async () => (await directory.isEditable()) || undefined,
+        'worktree settings read',
+      );
+      return { dialog, directory, settingsPage };
+    }
+    const { dialog, directory, settingsPage } = await openWorktreeSettings();
+    assert.equal(await directory.inputValue(), '');
+    assert.equal(await directory.getAttribute('placeholder'), defaultPlaceholder);
+    await dialog.getByRole('button', { name: '浏览', exact: true }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: '恢复默认', exact: true }).count(), 0);
+    const saveDirectory = dialog.getByRole('button', { name: '保存', exact: true });
+    await directory.fill('relative');
+    const beforeError = await saveDirectory.boundingBox();
+    await directory.press('Enter');
+    await dialog.getByText('请选择可写的本机私有目录，或在已有目录下指定一个新目录。').waitFor();
+    assert.equal(await directory.inputValue(), 'relative');
+    assert.equal(await directory.getAttribute('aria-invalid'), 'true');
+    assert.deepEqual(await saveDirectory.boundingBox(), beforeError);
+    assert.equal(await history.readDesktopWorktreeDirectory(storeId), null);
+    await directory.fill(customWorktreeDirectory);
+    assert.equal(await directory.getAttribute('aria-invalid'), 'false');
+    await directory.press('Enter');
+    await waitFor(
+      async () =>
+        (await history.readDesktopWorktreeDirectory(storeId)) === customWorktreeDirectory ||
+        undefined,
+      'custom worktree directory save',
+    );
+    await waitFor(async () => (await directory.isEditable()) || undefined, 'save to settle');
+    assert.equal(existsSync(customWorktreeDirectory), false);
+    await settingsPage.screenshot({ path: join(root, 'worktree-settings.png') });
+    await dialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+
+    const reopened = await openWorktreeSettings();
+    assert.equal(await reopened.directory.inputValue(), customWorktreeDirectory);
+    await reopened.directory.clear();
+    assert.equal(await reopened.directory.getAttribute('placeholder'), defaultPlaceholder);
+    assert.equal(await history.readDesktopWorktreeDirectory(storeId), customWorktreeDirectory);
+    await reopened.dialog.getByRole('button', { name: '保存', exact: true }).click();
+    await waitFor(
+      async () =>
+        ((await reopened.directory.isEditable()) &&
+          (await history.readDesktopWorktreeDirectory(storeId)) === null) ||
+        undefined,
+      'settings restore the default worktree directory',
+    );
+    assert.equal(await reopened.directory.inputValue(), '');
+    await reopened.directory.fill(customWorktreeDirectory);
+    await reopened.directory.press('Enter');
+    await waitFor(
+      async () =>
+        (await history.readDesktopWorktreeDirectory(storeId)) === customWorktreeDirectory ||
+        undefined,
+      'custom worktree directory restored',
+    );
+    await reopened.dialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+    await reopened.dialog.waitFor({ state: 'hidden' });
     const draft = page.getByRole('textbox', { name: '新对话草稿' });
     if (!(await draft.isVisible()))
       await page.getByRole('button', { name: '新对话', exact: true }).click();
@@ -476,6 +576,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     }
     async function verifyPendingHistory() {
       await selectedSession.waitFor();
+      // Hovering the selected row shows its actions in the spinner's place.
+      await page.mouse.move(0, 0);
       await message.getByText(prompt, { exact: true }).waitFor();
       const disclosure = activity.getByRole('button', { name: '正在创建工作树', exact: true });
       await disclosure.waitFor();
@@ -526,6 +628,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await draft.fill(independentPrompt);
     await page.screenshot({ path: join(root, 'independent-draft-during-worktree.png') });
     await originalSession.click();
+    // Hovering a session row swaps its spinner for the row actions.
+    await page.mouse.move(0, 0);
     await verifyPendingHistory();
 
     const sessionDraft = page.getByRole('textbox', { name: '当前会话私有草稿' });
@@ -873,6 +977,22 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       async () => (await sessionDraft.inputValue()) === failurePrompt || undefined,
       'the editable failed-session draft',
     );
+    const failureToggle = page.getByRole('button', { name: failedLabel, exact: true });
+    const failedPreparation = activity.filter({ has: failureToggle });
+    const retryBubble = page.locator('.message.user .user-message-body').filter({
+      hasText: failureRetryPrompt,
+    });
+    const assertRetrySpacing = async () => {
+      await failedPreparation.scrollIntoViewIfNeeded();
+      const [tool, bubble] = await Promise.all([
+        failedPreparation.boundingBox(),
+        retryBubble.boundingBox(),
+      ]);
+      assert.ok(tool && bubble);
+      const gap = bubble.y - (tool.y + tool.height);
+      assert.ok(Math.abs(gap - 32) < 0.5, `Expected 32px after the failed worktree, got ${gap}px`);
+      assert.equal(await failedPreparation.locator('.message-meta').count(), 0);
+    };
     await observeUserMessageFrames();
     await sessionDraft.fill(failureRetryPrompt);
     await waitFor(
@@ -880,6 +1000,17 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       'same-session send becomes enabled after failure',
     );
     await send.click();
+    await retryBubble.waitFor();
+    const failureDetails = failedPreparation.getByRole('region', { name: 'Git 执行日志' });
+    await failureDetails.waitFor();
+    await assertRetrySpacing();
+    await failureToggle.click();
+    await failureDetails.waitFor({ state: 'hidden' });
+    await assertRetrySpacing();
+    await failureToggle.click();
+    await failureDetails.waitFor();
+    await assertRetrySpacing();
+    await page.screenshot({ path: join(root, 'worktree-failure-spacing.png') });
     await activity.getByText(createdLabel, { exact: true }).waitFor();
     await waitFor(
       async () => calls.some(({ title, failureRetry }) => !title && failureRetry) || undefined,
@@ -893,6 +1024,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
         undefined,
       'the retried first run to open a fresh, editable draft',
     );
+    await assertRetrySpacing();
     const failureRetryFrames = await userMessageFrames();
     await sessionDraft.fill(laterDraft);
     await ordinarySession.click();
@@ -918,7 +1050,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.ok(failureRetry.targetUri);
     assert.ok(failureRetry.source);
     const failedPath = resolveDefaultWorktreeTarget({
-      defaultRoot: join(fixtureHome, '.kite-code', 'worktrees'),
+      defaultRoot: customWorktreeDirectory,
       sourceCwd: fileURLToPath(failureRetry.source.rootUri),
       sessionId: failure.sessionId,
       key: worktreeDigest([storeId, failure.commandId]),
@@ -967,7 +1099,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       [project, originalRetryTarget, retryTarget].map((path) => realpathSync.native(path)).sort(),
     );
     for (const target of [originalRetryTarget, retryTarget]) {
-      assert.equal(dirname(target), join(fixtureHome, '.kite-code', 'worktrees'));
+      assert.equal(dirname(target), customWorktreeDirectory);
       assert.equal(git(target, 'rev-parse', 'HEAD'), topic);
       assert.equal(readFileSync(join(target, 'test.txt'), 'utf8'), 'topic\n');
     }
@@ -978,12 +1110,14 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       async () => (await sessionDraft.inputValue()) === laterDraft || undefined,
       'the later draft to be restored after returning to its session',
     );
+    await assertRetrySpacing();
     await page.screenshot({ path: join(root, 'after-worktree-failure-retry.png') });
     const modelCallCount = calls.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText(failureRetryReply, { exact: true }).waitFor();
     await followup.waitFor();
     assert.deepEqual(await historyOrder(), expectedHistory);
+    await assertRetrySpacing();
     assert.equal(await sessionDraft.inputValue(), laterDraft);
     assert.equal(calls.length, modelCallCount);
     console.log(
@@ -1009,8 +1143,10 @@ async function verifyWindow(root: string, ordinaryProject: string) {
   } finally {
     lease?.release();
     finishFailureReply.resolve();
+    windowProbeAbort.abort();
     child?.kill();
-    await window?.browser.close().catch(() => {});
+    const probedWindow = window ?? (await windowProbe?.catch(() => undefined));
+    await probedWindow?.browser.close().catch(() => {});
     await reader?.close();
     await desktop.catch(() => {});
     provider.stop(true);

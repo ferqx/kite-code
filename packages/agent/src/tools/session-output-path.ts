@@ -20,9 +20,18 @@ export function isSessionOutputPath(value: unknown): value is string {
 }
 
 export function isManagedWorkingFilePath(value: unknown): value is string {
+  return isSessionOutputPath(value) || isPlanWorkingFilePath(value);
+}
+
+export function isPlanWorkingFilePath(value: unknown): value is string {
   return (
-    isSessionOutputPath(value) ||
-    (typeof value === 'string' &&
-      /^files\/[a-f0-9]{64}\/[a-f0-9]{64}\/plans\/[a-f0-9]{64}\/plan\.md$/.test(value))
+    typeof value === 'string' &&
+    /^files\/[a-f0-9]{64}\/[a-f0-9]{64}\/plans\/[a-f0-9]{64}\/plan(?:-v[1-9][0-9]{0,15})?\.md$/.test(
+      value,
+    )
   );
+}
+
+export function planVersionFileName(version: number) {
+  return `plan-v${version}.md`;
 }

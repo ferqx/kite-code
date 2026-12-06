@@ -45,6 +45,8 @@ Status: implemented
 
 ## Consequences
 
+[交互计划的完成决定](2026-12-06-interactive-planning-conversation-completion.md)补充了后来开放的桌面 `/plan`，以及纯问答收尾和模型调用次数的边界。原精确计划审批及实际派发约束继续适用。
+
 权限模式与计划批准可以独立改变。普通 Native 没有文字 `/plan` 解析，其“先审核计划”仅为隔离 Diagnostic 入口，普通构建关闭；普通 Native 使用已启用 Planning 工具主动 review，TUI 保留真正 `/plan`。Native 等计划／问题时保留独立权限与停止入口；未知答案只查原 Command，不重投。该能力不让任意扩展直接 I/O 自动取得派发权，也不对未提供 controlReads 的自定义 adapter 冒称 SQL 原子保证。
 
 2026-11-07，macOS arm64／Bun1.4.4，`fb4bebd0` 加本次工作树：确认／嵌套／等待／计时／模式五整文件57项405断言；信息／SQL安全等四整文件53项973断言；默认消费者与信息25项316断言；Planning三整文件30项323断言、Service三整文件12项202断言；Native bundle／工具栏／配对恢复20项594断言通过。全仓6543文件／9项目类型检查通过。新私有模型报告的文件名日期沿用自有命名，实际运行日期按原时间戳核对。

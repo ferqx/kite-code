@@ -107,13 +107,13 @@ export function nativeTextIntent(
     expectedStoreId: selection.storeId,
     commandId,
     content,
-    ...(plan
-      ? {
-          extensionInputs: [
-            { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'plan' } },
-          ],
-        }
-      : {}),
+    extensionInputs: [
+      {
+        extensionId: 'builtin.planning',
+        definitionVersion: '1',
+        input: { mode: plan ? 'plan' : 'revision' },
+      },
+    ],
   };
   const next = {
     ...base,

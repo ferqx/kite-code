@@ -306,17 +306,20 @@ test('the packaged soak probe has no runtime import of the build-time TypeScript
   expect(imports.map((entry) => entry.path)).not.toContain('typescript');
 });
 
+const requiredDesktopScope = process.env.KITE_TEST_SCOPE === 'required-agent';
+
 test.skipIf(process.platform === 'win32')(
   'source-free candidate runs actual Service/Client completion cancellation reconnect and SIGKILL original recovery',
   async () => {
     const root = mkdtempSync(join(tmpdir(), 'kite-unified-soak-evidence-'));
     try {
       const output = join(root, 'report.json');
-      const report = await runUnifiedSoak(['--profile=ci', `--output=${output}`]);
+      const profile = requiredDesktopScope ? 'desktop-ci' : 'ci';
+      const report = await runUnifiedSoak([`--profile=${profile}`, `--output=${output}`]);
       if (report.status !== 'passed')
         console.error(JSON.stringify({ diagnostic: 'ci_failed_report', report }));
       expect(report.status).toBe('passed');
-      expect(verifyUnifiedSoakReport(report, report.source, false)).toEqual([]);
+      expect(verifyUnifiedSoakReport(report, report.source, false, profile)).toEqual([]);
       expect(JSON.parse(readFileSync(output, 'utf8'))).toEqual(report);
       expect(statSync(output).mode & 0o777).toBe(0o600);
       expect(report.attempts[0]?.lifecycle.completedCycles).toBe(2);
@@ -337,7 +340,7 @@ test.skipIf(process.platform === 'win32')(
         ),
       ).toBe(true);
       expect(verifyUnifiedSoakReport(report, report.source, true)).toContain(
-        'formal_duration_invalid',
+        requiredDesktopScope ? 'case_matrix_missing' : 'formal_duration_invalid',
       );
       if (['darwin', 'linux'].includes(process.platform)) {
         const mcp = report.attempts[0]!.cases!.find((item) => item.caseId === 'mcp_churn')!;
@@ -351,14 +354,14 @@ test.skipIf(process.platform === 'win32')(
         Object.assign(alteredMcp.points![1]!.mcpStdioHandoff!.cold, {
           originalOutputUnchanged: false,
         });
-        expect(verifyUnifiedSoakReport(reseal(altered), report.source, false)).toContain(
+        expect(verifyUnifiedSoakReport(reseal(altered), report.source, false, profile)).toContain(
           'mcp_stdio_handoff_cold_invalid',
         );
         const foreign = structuredClone(report);
         const foreignMcp = foreign.attempts[0]!.cases!.find((item) => item.caseId === 'mcp_churn')!;
         foreignMcp.points![1]!.mcpStdioHandoff!.callExecutionId =
           foreignMcp.points![1]!.mcpStdioHandoff!.connectExecutionId;
-        expect(verifyUnifiedSoakReport(reseal(foreign), report.source, false)).toContain(
+        expect(verifyUnifiedSoakReport(reseal(foreign), report.source, false, profile)).toContain(
           'mcp_stdio_handoff_invalid',
         );
       }
@@ -495,7 +498,7 @@ test('actual invalid qualification argv performs no report-directory or Profile 
   }
 });
 
-test.skipIf(process.platform === 'win32')(
+test.skipIf(process.platform === 'win32' || requiredDesktopScope)(
   'qualification emits blocked evidence after actual bounded warmup and SIGKILL recovery instead of consuming the full formal budget',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-soak-preflight-')));
@@ -583,6 +586,28 @@ function matrixPacket() {
   });
   return reseal(report);
 }
+test('desktop diagnostic requires the six runtime cases and cannot qualify a release', () => {
+  const report = matrixPacket();
+  report.profile = 'desktop-ci';
+  report.attempts[0]!.cases = report.attempts[0]!.cases!.filter(
+    ({ caseId }) => caseId !== 'tui_lifecycle_churn',
+  );
+  expect(verifyUnifiedSoakReport(reseal(report), null, false, 'desktop-ci')).toEqual([]);
+  expect(verifyUnifiedSoakReport(reseal(report), null, true, 'desktop-ci')).toContain(
+    'case_matrix_missing',
+  );
+  expect(verifyUnifiedSoakReport(reseal(report), null, false)).toContain('case_matrix_missing');
+
+  const shortened = structuredClone(report);
+  shortened.attempts[0]!.cases!.pop();
+  expect(verifyUnifiedSoakReport(reseal(shortened), null, false, 'desktop-ci')).toContain(
+    'case_matrix_missing',
+  );
+  expect(verifyUnifiedSoakReport(reseal(matrixPacket()), null, false, 'desktop-ci')).toContain(
+    'case_matrix_missing',
+  );
+});
+
 test('v2 matrix has fixed nested seven cases; legacy diagnostic never upgrades to formal', () => {
   expect(verifyUnifiedSoakReport(matrixPacket(), null, false)).toEqual([]);
   expect(verifyUnifiedSoakReport(packet(), null, true)).toContain('legacy_report_not_formal');

@@ -51,6 +51,7 @@ import {
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
 import { createDesktopShellEnvironments } from './desktop-shell';
 import { createDesktopStartupWorktreeCoordinator } from './desktop-startup-worktree-coordinator';
+import { createDesktopWorktreeSettings } from './desktop-worktree-settings';
 import { startService } from './index';
 import type { McpEnvironmentReader } from './mcp-launch-configuration';
 import { assertMcpSourceStdioAssetsClosed } from './mcp-source-configuration';
@@ -431,7 +432,16 @@ export async function assembleProcessService(
     const desktopPair = runtime && isDesktopPairedStartup(startup);
     const permissions = permissionManagement?.(runtime);
     const desktopShellSettings = runtime && store && desktopShell?.settings(store);
-    if (desktopPair && runtime && permissions && desktopStartupWorktreeHostAvailable(shell)) {
+    const desktopWorktreeSettings =
+      desktopPair && store && permissions && desktopStartupWorktreeHostAvailable(shell)
+        ? createDesktopWorktreeSettings(store, [
+            selected.profilePath,
+            selected.coordinationPath,
+            ...runtimeAssets,
+            ...shell!.host!.protectedRoots,
+          ])
+        : undefined;
+    if (desktopWorktreeSettings && runtime && permissions) {
       const qualifiedShell = shell!;
       startupWorktree = createDesktopStartupWorktreeCoordinator({
         runtime,
@@ -439,6 +449,7 @@ export async function assembleProcessService(
         controlDirectory: selected.coordinationPath,
         permissions,
         shellSelection: desktopShellSettings ? desktopShellSettings.selection : undefined,
+        readCustomRoot: desktopWorktreeSettings.readCustomRoot,
         worker: (input) =>
           createDesktopStartupWorktreeWorker({ ...input, options: qualifiedShell }),
       });
@@ -467,6 +478,7 @@ export async function assembleProcessService(
         webSearchTest: runtime ? webSearchTest?.(runtime) : undefined,
         permissionManagement: permissions,
         startupWorktree: startupWorktree?.port,
+        desktopWorktreeSettings,
         diagnosticSource,
         readyPluginMcp,
         skillCatalogue,

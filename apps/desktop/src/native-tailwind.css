@@ -295,6 +295,31 @@ html[data-platform="macos"][data-theme="dark"] .kite-client.shell {
 .kite-client .settings-row [data-slot="select-trigger"] {
   min-width: 130px;
 }
+.kite-client .desktop-settings .settings-worktree-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-block: 14px;
+}
+.kite-client .desktop-settings .settings-worktree-controls,
+.kite-client .desktop-settings .settings-worktree-field {
+  display: flex;
+  gap: 8px;
+}
+.kite-client .desktop-settings .settings-worktree-controls {
+  flex-wrap: wrap;
+}
+.kite-client .desktop-settings .settings-worktree-field {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.kite-client .desktop-settings .settings-worktree-field > input {
+  min-width: 0;
+}
+.kite-client .desktop-settings .settings-worktree-row > p {
+  margin: 0;
+  font-size: 12px;
+}
 .kite-client .settings-hint {
   margin-top: 18px;
 }

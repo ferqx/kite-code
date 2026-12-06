@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { observeOwnerCheck } from '../../../src/storage/sqlite/owner-check';
 import {
   isStorageRequestSettled,
   markStorageRequestSettled,
@@ -96,4 +97,50 @@ test('original request lifetime evidence survives Worker transfer without trusti
       deserializeStorageError(serializeStorageError(new AggregateError([ended], 'outer failure'))),
     ),
   ).toBe(false);
+});
+
+test('SQLite owner mismatch keeps its exact denial and a path-free site across the Worker', () => {
+  const mismatch = new Error('windows_acl_owner_mismatch');
+  const denial = new Error('windows_path_security_denied', { cause: mismatch });
+  let observed: unknown;
+  try {
+    observeOwnerCheck('format-publish', 'marker-temp', () => {
+      throw denial;
+    });
+  } catch (error) {
+    observed = error;
+  }
+  expect(observed).toBe(denial);
+  const revived = deserializeStorageError(structuredClone(serializeStorageError(observed)));
+  expect(revived).toMatchObject({
+    message: 'windows_path_security_denied',
+    cause: {
+      message: 'windows_acl_owner_mismatch',
+      cause: { message: 'sqlite_owner_check stage=format-publish object=marker-temp' },
+    },
+  });
+  const unrelated = new Error('windows_path_security_denied', {
+    cause: new Error('windows_other'),
+  });
+  expect(() =>
+    observeOwnerCheck('after-open', 'wal', () => {
+      throw unrelated;
+    }),
+  ).toThrow();
+  expect((unrelated.cause as Error).cause).toBeUndefined();
+});
+
+test('SQLite diagnostic cannot replace a denial with an immutable cause', () => {
+  const mismatch = new Error('windows_acl_owner_mismatch');
+  Object.defineProperty(mismatch, 'cause', { value: undefined });
+  const denial = new Error('windows_path_security_denied', { cause: mismatch });
+  let observed: unknown;
+  try {
+    observeOwnerCheck('after-open', 'wal', () => {
+      throw denial;
+    });
+  } catch (error) {
+    observed = error;
+  }
+  expect(observed).toBe(denial);
 });

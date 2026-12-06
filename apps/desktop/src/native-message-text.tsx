@@ -1,5 +1,5 @@
 import type { Message } from '@kite-ai/client';
-import { Button, useConversationReadActive } from '@kite-ai/ui/desktop';
+import { Button, Spinner, useConversationReadActive } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
@@ -31,6 +31,7 @@ export function NativeMessageText({
   active = true,
   childHandle,
   projectText,
+  readOnOpen = false,
 }: {
   bridge: NativeBridge;
   generation: number;
@@ -43,13 +44,14 @@ export function NativeMessageText({
   active?: boolean;
   childHandle?: string;
   projectText?: (text: string) => string | undefined;
+  readOnOpen?: boolean;
 }) {
   const readActive = useConversationReadActive();
   const { id, sessionId, seq, deferredText } = message;
   const byteLength = Number(deferredText?.bytes);
   const sha256 = deferredText?.sha256;
   const canRead = active && available && readActive;
-  const [attempt, setAttempt] = useState(0);
+  const [attempt, setAttempt] = useState(readOnOpen ? 1 : 0);
   const [page, setPage] = useState(0);
   const [state, setState] = useState<{ text?: string; loading?: boolean; failed?: boolean }>({});
   const [inViewport, setInViewport] = useState(false);
@@ -186,17 +188,29 @@ export function NativeMessageText({
   ]);
   const complete =
     state.text === undefined ? undefined : projectText ? projectText(state.text) : state.text;
-  const previewText = projectText ? message.content : message.content.slice(0, 360);
+  const previewText = readOnOpen
+    ? undefined
+    : projectText
+      ? message.content
+      : message.content.slice(0, 360);
   const start = page * displayCharacters;
   const safeBoundary = (position: number) =>
     complete && /[\uD800-\uDBFF]/.test(complete[position - 1] ?? '') ? position - 1 : position;
   const pageText = complete?.slice(safeBoundary(start), safeBoundary(start + displayCharacters));
   return (
     <>
-      <pre ref={preview} className="tool-detail">
-        {pageText ?? previewText}
-      </pre>
-      {!automatic && state.text === undefined && (
+      {(pageText ?? previewText) !== undefined && (
+        <pre ref={preview} className="tool-detail">
+          {pageText ?? previewText}
+        </pre>
+      )}
+      {readOnOpen && canRead && state.text === undefined && !state.failed && (
+        <Spinner aria-label="读取文件" />
+      )}
+      {readOnOpen && (state.failed || (state.text !== undefined && complete === undefined)) && (
+        <p role="status">无法读取已保存的计划。</p>
+      )}
+      {!automatic && state.text === undefined && (!readOnOpen || state.failed) && (
         <Button
           variant="ghost"
           disabled={!available || !readActive || !!state.loading}

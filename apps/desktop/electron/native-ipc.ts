@@ -28,6 +28,7 @@ import {
   type NativeThemePreference,
   type NativeWindowAppearance,
   type NativeWindowAppearanceReply,
+  type NativeWorktreeSettingsFacts,
   nativeChannel,
   nativeClipboardChannel,
   nativeStartupDiagnosticSaveChannel,
@@ -41,6 +42,7 @@ import {
   type NativeModelPreferenceReply,
   nativeModelPreferenceChannel,
 } from '../src/native-model-preference-bridge';
+import { type NativePlanModeReply, nativePlanModeChannel } from '../src/native-plan-mode';
 import {
   type NativePreviewLayoutReply,
   nativePreviewLayoutChannel,
@@ -67,7 +69,7 @@ import {
 import { LocalFilePreview } from './local-file-preview';
 import { LocalPreviewSubmissions, localPreviewRequestContent } from './local-preview-submit';
 import { parseNativeMcpOperation, parseNativeUserMcpOperation } from './mcp-input';
-import type { nativeModelPreferences } from './model-preference';
+import type { nativeDisplayPreferences, nativeModelPreferences } from './model-preference';
 import type { NativeCaller } from './native-caller';
 import type { NativeRootWindow as BrowserWindow } from './native-root-window';
 import { officeInteractionControlScript } from './office-preview-interaction';
@@ -266,6 +268,9 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'interactions.close': ['viewGeneration'],
   'settings.general.shell.read': [],
   'settings.general.shell.save': ['preference'],
+  'settings.general.worktree.read': [],
+  'settings.general.worktree.pick': [],
+  'settings.general.worktree.save': ['directory'],
   'settings.models.read': ['scope', 'afterCommandId'],
   'input.models.read': [],
   'conversation.models.read': [],
@@ -371,7 +376,13 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   ],
   'messages.close': ['readId'],
   'messages.text': ['viewSelection', 'historyEpoch', 'messageId', 'offset'],
-  'execution.result': ['viewSelection', 'historyEpoch', 'executionId', 'resultRevision'],
+  'execution.result': [
+    'viewSelection',
+    'historyEpoch',
+    'executionId',
+    'resultRevision',
+    'planMessageId',
+  ],
   submit: [
     'sessionId',
     'intent',
@@ -660,6 +671,14 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'settings.skills.search' && !isSkillMarketplaceQuery(input.query))
     throw Error('invalid_skill_marketplace_query');
+  if (
+    method === 'settings.general.worktree.save' &&
+    input.directory !== null &&
+    (typeof input.directory !== 'string' ||
+      input.directory.length < 1 ||
+      input.directory.length > 4096)
+  )
+    throw Error('invalid_native_request');
   if (method === 'settings.skills.install' && !isSkillMarketplaceSelection(input.selection))
     throw Error('invalid_skill_marketplace_selection');
   if (
@@ -1538,6 +1557,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (
     method === 'execution.result' &&
     (!resourceId(input.executionId) ||
+      (input.planMessageId !== undefined && !resourceId(input.planMessageId)) ||
       !sequence(input.resultRevision) ||
       !Number.isSafeInteger(input.viewSelection) ||
       Number(input.viewSelection) < 0 ||
@@ -1902,6 +1922,41 @@ export function registerNativeModelPreferenceIpc(options: {
   return () => options.ipcMain.removeHandler(nativeModelPreferenceChannel);
 }
 
+export function registerNativePlanModeIpc(options: {
+  ipcMain: IpcMain;
+  window: () => BrowserWindow | undefined;
+  rendererUrl: string;
+  preferences: () => ReturnType<typeof nativeDisplayPreferences<boolean>>;
+}) {
+  options.ipcMain.handle(nativePlanModeChannel, (event, payload: unknown): NativePlanModeReply => {
+    try {
+      assertNativeSender(event, options.window(), options.rendererUrl);
+      const input = record(payload);
+      const { action, storeId, sessionId, active } = input;
+      const id = /^[A-Za-z0-9_.:/-]{1,128}$/;
+      if (
+        typeof storeId !== 'string' ||
+        typeof sessionId !== 'string' ||
+        !id.test(storeId) ||
+        !id.test(sessionId)
+      )
+        throw Error('plan_mode_invalid');
+      const key = JSON.stringify([storeId, sessionId]);
+      if (action === 'read') {
+        exact(input, ['action', 'storeId', 'sessionId']);
+        return { ok: true, active: options.preferences().read(key) === true };
+      }
+      exact(input, ['action', 'storeId', 'sessionId', 'active']);
+      if (action !== 'remember' || typeof active !== 'boolean') throw Error('plan_mode_invalid');
+      options.preferences().remember(key, active);
+      return { ok: true, active };
+    } catch {
+      return { ok: false, code: 'plan_mode_unavailable' };
+    }
+  });
+  return () => options.ipcMain.removeHandler(nativePlanModeChannel);
+}
+
 /** Original window-only theme operation; it never opens the business caller. */
 export function registerNativeThemeIpc(options: {
   ipcMain: IpcMain;
@@ -2060,6 +2115,11 @@ export function registerNativeIpc(options: {
     caller: NativeCaller,
     preference?: NativeShellPreference,
   ) => Promise<NativeShellSettingsFacts>;
+  desktopWorktreeSettings?: (
+    caller: NativeCaller,
+    directory?: string | null,
+  ) => Promise<NativeWorktreeSettingsFacts>;
+  pickDesktopWorktreeDirectory?: (caller: NativeCaller) => Promise<string | undefined>;
   pickWorkspace?: (
     generation: number,
     caller: NativeCaller,
@@ -2582,6 +2642,24 @@ export function registerNativeIpc(options: {
           caller,
           request.method === 'settings.general.shell.save' ? request.preference : undefined,
         );
+      } else if (
+        request.method === 'settings.general.worktree.read' ||
+        request.method === 'settings.general.worktree.save'
+      ) {
+        if (!options.desktopWorktreeSettings) throw Error('desktop_worktree_settings_unavailable');
+        caller.assertGeneration(request.generation);
+        value = await options.desktopWorktreeSettings(
+          caller,
+          request.method === 'settings.general.worktree.save' ? request.directory : undefined,
+        );
+      } else if (request.method === 'settings.general.worktree.pick') {
+        if (!options.pickDesktopWorktreeDirectory)
+          throw Error('desktop_worktree_settings_unavailable');
+        caller.assertGeneration(request.generation);
+        const directoryPath = await options.pickDesktopWorktreeDirectory(caller);
+        assertNativeSender(event, options.window(), options.rendererUrl);
+        caller.assertGeneration(request.generation);
+        value = directoryPath ? { kind: 'settings.general.worktree.picked', directoryPath } : null;
       } else if (request.method === 'workspace.pick') {
         if (!options.pickWorkspace) throw Error('native_host_operation_unavailable');
         const picked = await options.pickWorkspace(request.generation, caller);

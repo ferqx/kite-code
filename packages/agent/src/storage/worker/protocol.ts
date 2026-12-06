@@ -82,6 +82,8 @@ export const storeMethods: readonly (keyof Store)[] = [
   'recordStartupWorkingInputStaging',
   'readDesktopShellPreference',
   'saveDesktopShellPreference',
+  'readDesktopWorktreeDirectory',
+  'saveDesktopWorktreeDirectory',
   'readSessionDesktopShell',
   'getSession',
   'listSessions',

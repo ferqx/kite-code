@@ -22,6 +22,8 @@ const secondAssignment = 'verify the usage input';
 const childReportPrefix = 'Child result source (untrusted data; no additional authorization):\n';
 const directoryQuery = 'Inspect the settled child directory';
 type SdkMessage = { role: string; content: string | null; tool_call_id?: string };
+type TaskCall = { name: string; input: Json };
+type CapacityProbe = (messages: readonly SdkMessage[]) => TaskCall[];
 
 function childAssignment(messages: readonly SdkMessage[]) {
   return messages.find(
@@ -51,6 +53,7 @@ function endpoint(
   childFinal?: Promise<void>,
   childReportText = role === 'explore' ? explorationReport : 'actual task response',
   secondChildFinal?: Promise<void>,
+  capacityProbe?: CapacityProbe,
 ) {
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
@@ -87,11 +90,15 @@ function endpoint(
         (body.tools as { function: { name: string } }[] | undefined)?.map(
           (tool) => tool.function.name,
         ) ?? [];
-      let call: { name: string; input: Json } | undefined;
-      if (parent && messages[cut]!.content === directoryQuery) {
+      let call: TaskCall | undefined;
+      const probeCalls =
+        capacityProbe && body.model === 'parent' && names.includes('spawn_agent')
+          ? capacityProbe(messages)
+          : null;
+      if (!probeCalls && parent && messages[cut]!.content === directoryQuery) {
         if (names.includes('list_agents') && results.length === 0)
           call = { name: 'list_agents', input: {} };
-      } else if (parent && !report && names.includes('spawn_agent')) {
+      } else if (!probeCalls && parent && !report && names.includes('spawn_agent')) {
         const calls: { name: string; input: Json }[] = [
           {
             name: 'spawn_agent',
@@ -113,28 +120,27 @@ function endpoint(
         call = { name: 'read_file', input: { path: secondChild ? 'usage.txt' : 'input.txt' } };
       }
       if (child && !call) await (secondChild ? secondChildFinal : childFinal);
+      const toolCalls = probeCalls ?? (call ? [call] : []);
       const reportText = secondChild ? secondExplorationReport : childReportText;
       const chunk = (delta: unknown, reason: string | null) =>
         `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
       return new Response(
         chunk(
-          call
+          toolCalls.length
             ? {
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: `call-${requests.length}`,
-                    type: 'function',
-                    function: { name: call.name, arguments: JSON.stringify(call.input) },
-                  },
-                ],
+                tool_calls: toolCalls.map((toolCall, index) => ({
+                  index,
+                  id: `call-${requests.length}${index ? `-${index}` : ''}`,
+                  type: 'function',
+                  function: { name: toolCall.name, arguments: JSON.stringify(toolCall.input) },
+                })),
               }
             : {
                 content: child ? reportText : 'actual task response',
               },
           null,
         ) +
-          chunk({}, call ? 'tool_calls' : 'stop') +
+          chunk({}, toolCalls.length ? 'tool_calls' : 'stop') +
           'data: [DONE]\n\n',
         { headers: { 'content-type': 'text/event-stream' } },
       );
@@ -157,6 +163,7 @@ async function fixture(
     childReportText?: string;
     secondChildFinal?: Promise<void>;
     omitWaitTool?: boolean;
+    capacityProbe?: CapacityProbe;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'kite-default-task-'));
@@ -172,6 +179,7 @@ async function fixture(
       options.childFinal,
       options.childReportText,
       options.secondChildFinal,
+      options.capacityProbe,
     ),
     b = endpoint();
   const configurationPath = join(profile.profilePath, 'config.jsonc');
@@ -547,6 +555,150 @@ test('the default service sends short naming guidance to the parent and stores s
     }
   }
 }, 20000);
+
+test('active Runs retain their global child limit while new Runs use the changed limit', async () => {
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const capacity = (limit: number, available: number) =>
+    `Child Agent concurrency limit: ${limit}. Available slots: ${available}.`;
+  const spawn = (name: string, assignment: string): TaskCall => ({
+    name: 'spawn_agent',
+    input: { task_name: name, message: assignment },
+  });
+  const requests: (readonly SdkMessage[])[] = [];
+  const otherRequests: (readonly SdkMessage[])[] = [];
+  let changeLimit: (limit: number) => void;
+  const f = await fixture({
+    childFinal: first.promise,
+    secondChildFinal: second.promise,
+    capacityProbe(messages) {
+      if (
+        messages.some(
+          ({ content }) =>
+            content === 'Try another root session' ||
+            content === 'New task: Try another root session',
+        )
+      ) {
+        otherRequests.push(messages);
+        return otherRequests.length === 1 ? [spawn('Other root', firstAssignment)] : [];
+      }
+      requests.push(messages);
+      switch (requests.length) {
+        case 1:
+          return [spawn('First', firstAssignment)];
+        case 2:
+          // The first child is live. The old limit still admits one of these concurrent requests.
+          changeLimit(1);
+          return [spawn('Second', secondAssignment), spawn('Also second', secondAssignment)];
+        default:
+          return [];
+      }
+    },
+  });
+  changeLimit = (maxSubagents) =>
+    writeFileSync(f.configurationPath, JSON.stringify({ ...f.configuration, maxSubagents }));
+  try {
+    changeLimit(2);
+    await f.submit();
+    expect((await f.done()).status).toBe('applied');
+    expect(requests).toHaveLength(3);
+    for (const [index, limit, available] of [
+      [0, 2, 2],
+      [1, 2, 1],
+      [2, 2, 0],
+    ] as const) {
+      const messages = requests[index]!;
+      expect(messages.at(-1)?.role).toBe('user');
+      expect(messages.at(-1)?.content).toContain(capacity(limit, available));
+      expect(
+        messages.filter(({ content }) =>
+          JSON.stringify(content)?.includes('Child Agent concurrency limit:'),
+        ),
+      ).toHaveLength(1);
+      expect(messages.filter(({ role }) => role === 'system')).toEqual(
+        requests[0]!.filter(({ role }) => role === 'system'),
+      );
+    }
+    const spawnResults = (messages: readonly SdkMessage[]) =>
+      messages
+        .filter(({ role }) => role === 'tool')
+        .map(
+          ({ content }) =>
+            JSON.parse(content!.split('\n').at(-1)!) as {
+              accepted: boolean;
+              error?: { code: string; message: string };
+            },
+        );
+    expect(spawnResults(requests[2]!).filter(({ accepted }) => accepted)).toHaveLength(2);
+    const rejected = {
+      accepted: false,
+      error: {
+        code: 'child_capacity_full',
+        message: expect.stringContaining('concurrency slots are occupied'),
+      },
+    };
+    expect(spawnResults(requests[2]!).filter(({ accepted }) => !accepted)).toMatchObject([
+      rejected,
+    ]);
+    const parentRequests = f.a.requests.filter(({ model }) => model === 'parent');
+    const spawnDefinitions = parentRequests.map(({ tools }) =>
+      (tools as { function: { name: string } }[]).find(
+        (tool) => tool.function.name === 'spawn_agent',
+      ),
+    );
+    expect(spawnDefinitions[0]).toBeDefined();
+    for (const definition of spawnDefinitions) expect(definition).toEqual(spawnDefinitions[0]);
+    const carriers = () =>
+      f.store
+        .listExecutions('s')
+        .then((rows) => rows.filter(({ childSessionId }) => childSessionId !== null));
+    expect(await carriers()).toHaveLength(2);
+    const other = { ...f.base, sessionId: 'other' };
+    await f.runtime.createSession({
+      ...other,
+      commandId: 'create-other',
+      workspaceId: 'w',
+      title: 'other',
+    });
+    await f.runtime.submitCommand({
+      ...other,
+      commandId: 'cross-root',
+      request: { kind: 'run.start', content: 'Try another root session' },
+    });
+    expect((await f.done('cross-root')).status).toBe('applied');
+    expect(otherRequests).toHaveLength(2);
+    expect(otherRequests[0]?.at(-1)?.content).toContain(capacity(1, 0));
+    expect(spawnResults(otherRequests[1]!)).toMatchObject([rejected]);
+    expect(
+      (await f.store.listExecutions(other.sessionId)).filter(
+        ({ childSessionId }) => childSessionId !== null,
+      ),
+    ).toHaveLength(0);
+    first.resolve();
+    second.resolve();
+    await until(
+      async () => (await carriers()).every(({ status }) => status === 'succeeded') || undefined,
+    );
+    await f.submit('after-release');
+    expect((await f.done('after-release')).status).toBe('applied');
+    expect(requests.at(-1)?.at(-1)?.content).toContain(capacity(1, 1));
+    const childRequests = f.a.requests.filter(({ model }) => model === 'child-v1');
+    expect(childRequests.length).toBeGreaterThan(0);
+    expect(
+      childRequests.every(
+        ({ messages }) =>
+          !(messages as SdkMessage[]).some(
+            ({ content }) =>
+              typeof content === 'string' && content.includes('Child Agent concurrency limit:'),
+          ),
+      ),
+    ).toBe(true);
+  } finally {
+    first.resolve();
+    second.resolve();
+    await f.close();
+  }
+}, 20_000);
 
 test('a parent without the selected creation tool receives no child naming guidance', async () => {
   const f = await fixture();

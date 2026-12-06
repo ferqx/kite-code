@@ -85,7 +85,11 @@ HTTP 400 或兼容供应商的流内拒绝在尚无模型输出、未使用供�
 
 ## 原生 Web Search
 
-Service/Agent 冻结实际路由并在授权后才向中立请求附上 `nativeWebSearch`。适配器再校验精确官方 OpenAI API 端点、显式 API key、Responses、模型及所需推理设置。适配器接受 `gpt-6.2-astra`、默认／low／medium／high 的 `gpt-5`，以及未指定推理强度的 `gpt-6-luna`。Luna 的其他强度或相似模型名保留未知状态；使用原生搜索仍需在当前连接完成观察到搜索的资格测试。原生搜索须同时满足上述连接与模型条件。逐查询审批不使用服务端路线。
+Service/Agent 冻结实际路由并在授权后才向中立请求附上 `nativeWebSearch`。OpenAI 主模型请求的原生搜索校验精确官方 API 端点、显式 API key、Responses、模型及所需推理设置。适配器接受 `gpt-6.2-astra`、默认／low／medium／high 的 `gpt-5`，以及未指定推理强度的 `gpt-6-luna`。Luna 的其他强度或相似模型名保留未知状态；原生搜索须在当前连接完成观察到搜索的资格测试。逐查询审批使用普通工具路线。
+
+独立 Codex 搜索使用受信本机登录绑定与固定 Codex Responses 端点。请求携带唯一的 `web_search` 工具和自动工具选择，按同一次流实际观察到的搜索终态判定成功。请求遵循 Codex 端点的参数约束，沿用 60 秒时限和 2 MiB 流式响应上限。[Codex 工具定义](https://github.com/openai/codex/blob/main/codex-rs/tools/src/tool_spec.rs) · [Service 回归](../../apps/service/test/isolated/codex-connection.test.ts)
+
+受信宿主也可为当前已配置的 Responses 连接创建专用的逐查询搜索绑定。该绑定只接受单次独立查询请求，使用当前端点和模型，拒绝重定向。兼容服务使用自动工具选择，按同样的搜索事件确认成功。普通主模型请求仍沿原生搜索的资格和权限条件。[OpenAI Responses 的 `web_search`](https://developers.openai.com/api/docs/guides/tools-web-search?api-mode=responses) · [OpenAI 与兼容端点回归](../../apps/service/test/isolated/web-search-native-binding.test.ts)
 
 真实 SDK 以 `store:false` 宣告服务端工具，本地同名函数独立改名、复原；只有本地调用交回 Agent。搜索开始、结束、已检索 URL 和正文引用分别观察，失败／不完整不是成功。正文位置必须对应实际输出块；两个可能的字符单位产生不同可行锚点时只保留链接。原生 v2 私有历史按输出索引保存，并把工具 dialect、回传序列化器和原有连接身份一起散列；存储、账户、模型、搜索模式或文本投影不匹配时使用普通对话。它不是 ModelOutput 或 Trajectory 的新格式。
 

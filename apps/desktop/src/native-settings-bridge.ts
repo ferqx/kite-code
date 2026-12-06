@@ -50,6 +50,7 @@ export type NativeSettingsState = {
   readonly webSearchSessionId?: string;
   readonly canReadWebSearch: boolean;
   readonly windowsShell: boolean;
+  readonly canConfigureWorktrees?: boolean;
   readonly editor: DesktopEditor;
   readonly appearance: NativeThemePreference;
   readonly theme: 'light' | 'dark';
@@ -117,6 +118,9 @@ const methodNames = [
   'state',
   'settings.general.shell.read',
   'settings.general.shell.save',
+  'settings.general.worktree.read',
+  'settings.general.worktree.pick',
+  'settings.general.worktree.save',
   'settings.providers.read',
   'settings.providers.close',
   'settings.providers.remove.confirm',
@@ -178,6 +182,8 @@ const releaseMethods: ReadonlySet<string> = new Set([
 ]);
 const resultKinds: ReadonlySet<string> = new Set([
   'settings.general.shell',
+  'settings.general.worktree',
+  'settings.general.worktree.picked',
   'settings.providers',
   'settings.providers.remove.confirmed',
   'settings.providers.directory',
@@ -371,6 +377,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
       'webSearchSessionId',
       'canReadWebSearch',
       'windowsShell',
+      'canConfigureWorktrees',
       'editor',
       'appearance',
       'theme',
@@ -398,6 +405,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
           v.webSearchSessionId)) &&
     typeof v.canReadWebSearch === 'boolean' &&
     typeof v.windowsShell === 'boolean' &&
+    (v.canConfigureWorktrees === undefined || typeof v.canConfigureWorktrees === 'boolean') &&
     editor(v.editor) &&
     theme(v.appearance) &&
     (v.theme === 'light' || v.theme === 'dark') &&
@@ -415,7 +423,8 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
     text(value.method) &&
     methods.has(value.method) &&
     count(value.generation) &&
-    (value.method !== 'state' || keys(value, ['method', 'generation'])) &&
+    ((value.method !== 'state' && value.method !== 'settings.general.worktree.pick') ||
+      keys(value, ['method', 'generation'])) &&
     (!value.method.startsWith('settings.plugins.') || isNativePluginRequest(value))
   );
 }
@@ -502,6 +511,8 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v.value)) return false;
   return typeof v.value.kind === 'string'
     ? resultKinds.has(v.value.kind) &&
+        (v.value.kind !== 'settings.general.worktree.picked' ||
+          (keys(v.value, ['kind', 'directoryPath']) && text(v.value.directoryPath))) &&
         (v.value.kind !== 'settings.plugins.mcp' ||
           v.value.python === undefined ||
           isNativePluginPythonPreparation(v.value.python)) &&

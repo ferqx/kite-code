@@ -24,6 +24,7 @@ import {
 import { renderNativeToolGroup } from '../../src/native-tool-renderer';
 import {
   desktopTranscript,
+  insertNativePlanReviewHistory,
   nativePendingInputMessage,
   useNativeRuns,
 } from '../../src/native-transcript';
@@ -228,25 +229,31 @@ const tool = (id: string): NativeToolMessageFact => ({
   target: `${id}.txt`,
 });
 
-test('an expanded plan-read receipt shows only its bound document location, including during cold lookup', async () => {
+test.each([
+  'read',
+  'write',
+] as const)('an expanded plan-%s receipt only shows the filename and previews the exact receipt', async (operation) => {
   const f = fixture();
+  const definitionId = `planning.${operation}`;
   const body = '原计划不在读取工具中展开';
   const request = {
     ...message('call', 'assistant', '1', ''),
-    toolCalls: [{ id: 'read-plan', name: 'planning.read', arguments: '{}' }],
+    toolCalls: [{ id: 'plan-call', name: definitionId, arguments: '{}' }],
   };
   const receipt = {
     ...message('plan-file', 'tool', '2', body),
-    toolCallId: 'read-plan',
+    toolCallId: 'plan-call',
     sourceIds: ['e-plan-file'],
   };
   const fact: NativeToolMessageFact = {
     ...tool('plan-file'),
-    definitionId: 'planning.read',
+    definitionId,
     definitionVersion: '1',
-    target: '/owned/session/plan.md',
+    target: 'plan.md',
+    ...(operation === 'read' ? { planReadFile: true } : { planWriteFile: true }),
   };
   let bodyReads = 0;
+  const opened: NativeToolMessageFact[] = [];
   const render = async (tools: NativeToolMessageFact[]) => {
     const model = desktopTranscript({
       messages: [request, receipt],
@@ -276,6 +283,7 @@ test('an expanded plan-read receipt shows only its bound document location, incl
             observationUnavailable: false,
             diagnostics: false,
             hasDeferredText: () => true,
+            openPlanFile: (entry) => opened.push(entry),
             renderOriginal: () => {
               bodyReads++;
               return body;
@@ -287,10 +295,19 @@ test('an expanded plan-read receipt shows only its bound document location, incl
   };
   try {
     await render([]);
-    expect(f.host.textContent).toContain('读取计划');
+    expect(f.host.textContent).toContain(operation === 'read' ? '读取计划' : '保存方案');
     expect(f.host.textContent).not.toContain(body);
     await render([fact]);
-    expect(f.host.querySelector('.tool-step-target')?.textContent).toBe(fact.target!);
+    expect(f.host.querySelector('.tool-step-title')?.textContent).toBe(
+      operation === 'read' ? '读取计划' : '已保存方案',
+    );
+    expect(f.host.querySelector('.tool-edit-heading')).toBeNull();
+    const file = f.host.querySelector<HTMLButtonElement>(
+      '.tool-step-target button, button.file-link',
+    )!;
+    expect(file.textContent).toBe('plan.md');
+    await act(async () => file.click());
+    expect(opened).toEqual([fact]);
     expect(f.host.textContent).not.toContain(body);
     expect(bodyReads).toBe(0);
     expect(f.host.querySelector('button.tool-activity-summary')).toBeNull();
@@ -886,6 +903,90 @@ test('unmet completion conditions retain their saved output after the temporary 
   } finally {
     await f.close();
   }
+});
+
+test('plan completion failure distinguishes unsaved progress from already saved tool results', () => {
+  const transcript = desktopTranscript({
+    messages: [message('result', 'tool', '1', '已写入文件')],
+    runs: [{ ...run(), status: 'failed', reason: 'plan_progress_unconfirmed' }],
+    executions: [],
+    tools: [tool('result')],
+    storeId: 'store',
+    sessionId: 's',
+    clientStartedAt: 1000,
+  });
+  expect(transcript.messages.some((entry) => entry.id === 'result')).toBe(true);
+  const notice = transcript.messages.find((entry) => entry.systemKind === 'turn_failure');
+  expect(notice?.failure?.reasonCode).toBe('plan_progress_unconfirmed');
+  expect(notice?.text).toContain('已有工具结果已保留');
+});
+
+test('settled runtime review keeps its original position without duplicating model review receipts', () => {
+  const saved = [
+    { ...message('revise', 'assistant', '1', '已保存新版'), sourceIds: ['model-revise'] },
+    { ...message('reply', 'assistant', '3', '已执行'), sourceIds: ['model-reply'] },
+    { ...message('regular-review', 'tool', '4', ''), sourceIds: ['regular'] },
+  ];
+  const first: DesktopMessage = {
+    id: 'revise',
+    role: 'assistant',
+    text: '已保存新版',
+    turnId: 'turn',
+    settled: true,
+  };
+  const reply: DesktopMessage = {
+    id: 'reply',
+    role: 'assistant',
+    text: '已执行',
+    turnId: 'turn',
+    settled: true,
+  };
+  const models: DesktopMessage[] = [first, reply];
+  const review = (id: string): NativeToolExecution => ({
+    id,
+    kind: 'tool',
+    originStoreId: 'store',
+    sessionId: 's',
+    runId: 'r',
+    definitionId: 'planning.review',
+    definitionVersion: '1',
+    status: 'succeeded',
+    authorization: { dispatched: true },
+    cancelRequestedAt: null,
+    resultRevision: '1',
+  });
+  const model = (id: string): NativeToolExecution => ({
+    ...review(id),
+    kind: 'model',
+    definitionId: 'model',
+  });
+  const executions = [
+    model('model-revise'),
+    review('automatic'),
+    { ...review('other-store'), originStoreId: 'elsewhere' },
+    model('model-reply'),
+    review('regular'),
+  ];
+  insertNativePlanReviewHistory(models, saved, executions, 'store', 's');
+  insertNativePlanReviewHistory(models, saved, executions, 'store', 's');
+  expect(models.map(({ id }) => id)).toEqual(['revise', 'native-execution:automatic', 'reply']);
+  expect(models[1]).toMatchObject({
+    role: 'tool',
+    toolName: 'planning.review',
+    turnId: 'turn',
+    settled: true,
+  });
+  const cancelled = desktopTranscript({
+    messages: saved.slice(0, 1),
+    runs: [{ ...run(), status: 'cancelled' }],
+    tools: [],
+    executions: [{ ...review('automatic'), planReviewSkipped: true }],
+    storeId: 'store',
+    sessionId: 's',
+  });
+  expect(cancelled.messages.find((entry) => entry.systemKind === 'turn_terminal')).toMatchObject({
+    suppressStopNotice: true,
+  });
 });
 
 test('ordinary model request limits explain the rejection without claiming an image failed', () => {

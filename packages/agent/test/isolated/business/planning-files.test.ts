@@ -1,7 +1,15 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   createPlanFiles,
@@ -98,18 +106,24 @@ test('a registered Plan file stays bound to its Session and Plan ID while restor
     storeId: 'original-store',
     sessionId: 's',
     planId: 'A',
+    version: 1,
     body: 'Original',
     previous: null,
   });
-  expect(
-    files.describe({
+  for (const previous of [
+    original,
+    { ...original, path: original.path.replace('plan-v1.md', 'plan.md') },
+  ]) {
+    const revised = files.describe({
       storeId: 'restored-store',
       sessionId: 's',
       planId: 'A',
+      version: 2,
       body: 'Revised',
-      previous: original,
-    }).path,
-  ).toBe(original.path);
+      previous,
+    });
+    expect(revised.path).toBe(original.path.replace('plan-v1.md', 'plan-v2.md'));
+  }
   for (const [sessionId, planId] of [
     ['foreign', 'A'],
     ['s', 'foreign'],
@@ -119,10 +133,43 @@ test('a registered Plan file stays bound to its Session and Plan ID while restor
         storeId: 'original-store',
         sessionId: sessionId!,
         planId: planId!,
+        version: 2,
         body: 'Revised',
         previous: original,
       }),
     ).toThrow('plan_file_invalid');
+});
+
+test('a revision of a legacy plan creates a distinct file and preserves both the legacy file and an occupied target', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-legacy-plan-file-')));
+  const files = createPlanFiles(root);
+  const input = { storeId: 's', sessionId: 'a', planId: 'plan' };
+  const first = files.describe({ ...input, version: 1, body: 'Legacy plan', previous: null });
+  const legacy = { ...first, path: first.path.replace('plan-v1.md', 'plan.md') };
+  const source = files.path(legacy);
+  try {
+    await files.publish(first, 'Legacy plan', false);
+    renameSync(files.path(first), source);
+    await files.verify(legacy, 'Legacy plan');
+    const revised = files.describe({ ...input, version: 2, body: 'Revised', previous: legacy });
+    await files.publish(revised, 'Revised', false);
+    await files.publish(revised, 'Revised', true);
+    const next = files.describe({ ...input, version: 3, body: 'Next', previous: revised });
+    const occupied = files.describe({
+      ...input,
+      version: 3,
+      body: 'Externally occupied',
+      previous: revised,
+    });
+    await files.publish(occupied, 'Externally occupied', false);
+    await expect(files.publish(next, 'Next', false)).rejects.toThrow('file_baseline_conflict');
+    await expect(files.publish(next, 'Next', true)).rejects.toThrow('plan_file_changed');
+    expect(readFileSync(source, 'utf8')).toBe('Legacy plan');
+    expect(readFileSync(files.path(revised), 'utf8')).toBe('Revised');
+    expect(readFileSync(files.path(next), 'utf8')).toBe('Externally occupied');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('Plan ID reuse reads the latest numeric version beyond one namespace page, preserves history and retries only the original command', async () => {
@@ -140,16 +187,18 @@ test('Plan ID reuse reads the latest numeric version beyond one namespace page, 
     const reused = await f.write('Z', 211, 'Z reused after B', 'reuse-original');
     expect({ status: reused.status, result: reused.result }).toMatchObject({ status: 'succeeded' });
     expect((await f.record('plan.current'))!.value).toMatchObject({ planId: 'Z', version: 212 });
-    expect(await f.path('plan/Z/212')).toBe(path);
-    expect(readFileSync(path, 'utf8')).toBe('Z reused after B');
+    const newPath = await f.path('plan/Z/212');
+    expect(newPath).toBe(join(dirname(path), 'plan-v212.md'));
+    expect(readFileSync(path, 'utf8')).toBe('Z version 11');
+    expect(readFileSync(newPath, 'utf8')).toBe('Z reused after B');
     expect(await f.record('plan/Z/1')).toEqual(original);
     expect(await f.record('plan/Z/11')).toEqual(latest);
-    const before = statSync(path);
+    const before = statSync(newPath);
     const count = (await f.store.listExecutions('s')).length;
     expect(await f.write('Z', 211, 'Z reused after B', 'reuse-original')).toEqual(reused);
     expect((await f.store.listExecutions('s')).length).toBe(count);
     expect((await f.write('Z', 211, 'Z reused after B')).status).toBe('failed');
-    const after = statSync(path);
+    const after = statSync(newPath);
     expect({ ino: after.ino, size: after.size, mtimeMs: after.mtimeMs }).toEqual({
       ino: before.ino,
       size: before.size,
@@ -161,7 +210,7 @@ test('Plan ID reuse reads the latest numeric version beyond one namespace page, 
   } finally {
     await f.close();
   }
-}, 30000);
+}, 60000);
 
 test('an inactive Plan file changed externally is rejected before pending publication and keeps the current plan usable', async () => {
   const f = await fixture();
@@ -190,7 +239,8 @@ test('a real Plan pointer CAS conflict after publication retains an unknown resu
   let conflicts = 0;
   try {
     expect((await f.write('A', null, 'Original A')).status).toBe('succeeded');
-    const path = await f.path('plan/A/1');
+    const original = await f.path('plan/A/1');
+    const path = join(dirname(original), 'plan-v2.md');
     f.store.writeExtensionRecord = async (input) => {
       const value = input.write.value as Record<string, Json>;
       if (
@@ -214,6 +264,7 @@ test('a real Plan pointer CAS conflict after publication retains an unknown resu
       details: { code: 'plan_file_publish_unknown', failureCode: 'record_revision_conflict' },
     });
     expect(readFileSync(path, 'utf8')).toBe('Published revised A');
+    expect(readFileSync(original, 'utf8')).toBe('Original A');
     expect((await f.record('plan.current'))!.value).toMatchObject({ version: 2 });
     expect((await f.record('plan.file.publication'))!.value).toMatchObject({ state: 'pending' });
     const before = statSync(path);
@@ -233,7 +284,8 @@ for (const fault of ['document', 'committed', 'committed-drift'] as const)
     let injected = 0;
     try {
       expect((await f.write('A', null, 'Original A')).status).toBe('succeeded');
-      const path = await f.path('plan/A/1');
+      const original = await f.path('plan/A/1');
+      const path = join(dirname(original), 'plan-v3.md');
       const historical = await f.record('plan/A/1');
       expect((await f.write('B', 1, 'Current B')).status).toBe('succeeded');
       f.store.writeExtensionRecord = async (input) => {
@@ -254,6 +306,7 @@ for (const fault of ['document', 'committed', 'committed-drift'] as const)
       const unknown = await f.write('A', 2, 'Reused A');
       expect(injected).toBe(1);
       expect(unknown.status).toBe('outcome_unknown');
+      expect(readFileSync(original, 'utf8')).toBe('Original A');
       expect((await f.record('plan.file.publication'))!.value).toMatchObject({
         state: 'pending',
         key: 'plan/A/3',

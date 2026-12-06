@@ -99,6 +99,7 @@ export function PlanReviewPanel({
           : (submissionStatus ?? '等待审阅');
   const needsAttachment = attachment && completeContent === undefined;
   const pending = interaction.state === 'pending';
+  const answerInteraction = pending && (!nativeDocument || onAnswer !== undefined);
   const documentStatus = pending ? undefined : status;
   const document = (
     <>
@@ -200,11 +201,11 @@ export function PlanReviewPanel({
       className={[
         'plan-review',
         nativeDocument && 'plan-review-document-card',
-        pending && 'answer-interaction',
+        answerInteraction && 'answer-interaction',
       ]
         .filter(Boolean)
         .join(' ')}
-      data-answer-interaction={pending ? '' : undefined}
+      data-answer-interaction={answerInteraction ? '' : undefined}
       aria-label="计划审阅"
     >
       {!nativeDocument && (

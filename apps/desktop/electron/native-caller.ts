@@ -105,6 +105,7 @@ import type { ScheduledTaskRunner } from './scheduled-task-runner';
 import { NativeSessionManagement } from './session-management';
 import { NativeSkillCatalogueReads } from './skill-catalogue-reads';
 import type { createSkillMarketplace } from './skill-marketplace';
+import { nativePlanWriteFile } from './tool-message-fact';
 import { NativeToolMessages } from './tool-messages';
 import { invokeNativeTrace } from './trace-extensions';
 import { NativeTrajectory } from './trajectory';
@@ -334,9 +335,11 @@ export class NativeCaller {
     gitWorkerPath?: string,
     setUserSkillEnabled?: NativeCaller['setUserSkillEnabled'],
     startupWorktree?: import('./conversation-worktree').StartupWorktreePort,
+    closePlanMode?: (storeId: string, sessionId: string) => void,
   ) {
     this.setUserSkillEnabled = setUserSkillEnabled;
     this.clientStartedAt = clientStartedAt;
+    this.closePlanMode = closePlanMode;
     this.workspaceNamePreferences = workspaceNamePreferences;
     this.localFileReferences = localFileReferences;
     this.referenceProtectedRoots = protectedRoots;
@@ -398,7 +401,11 @@ export class NativeCaller {
         }
         this.changed();
       },
-      onInteractionSubmission: () => this.changed(),
+      onInteractionSubmission: (submission) => {
+        if (submission.phase === 'accepted' && submission.interaction.kind === 'plan_review')
+          this.reconcilePlanModeExit(submission.interaction.executionId);
+        this.changed();
+      },
       interactionAnswerJournal: {
         prepare: (submission, view) => this.requireAnswers().prepare(submission, view),
         finish: (submission) => this.requireAnswers().finish(submission),
@@ -1320,6 +1327,9 @@ export class NativeCaller {
         canReadWebSearchSettings:
           this.client.serverInfo!.capabilities.includes('web_search_settings'),
         canManageSessions: this.client.serverInfo!.capabilities.includes('sessions'),
+        ...(this.client.serverInfo!.capabilities.includes('desktop_startup_worktree')
+          ? { canConfigureWorktrees: true }
+          : {}),
       };
       this.workspaceDisplayNames.clear();
       if (this.workspaceNamePreferences) {
@@ -1382,6 +1392,87 @@ export class NativeCaller {
     this.scheduleDirectoryRefresh();
     this.scheduleSelectionRefresh(signal);
   }
+  private readonly planModeReads = new Map<string, { terminal: boolean }>();
+  private readonly closePlanMode?: (storeId: string, sessionId: string) => void;
+
+  private reconcilePlanModeExit(executionId: string, terminal = false) {
+    const closePlanMode = this.closePlanMode;
+    if (!closePlanMode || !this.answerJournal) return;
+    const inFlight = this.planModeReads.get(executionId);
+    if (inFlight) {
+      inFlight.terminal ||= terminal;
+      return;
+    }
+    const { storeId, subjectId } = this.client.serverInfo ?? {};
+    if (!storeId || !subjectId) return;
+    const journal = this.answerJournal;
+    let record: ReturnType<NativeAnswerJournal['getPlanModeExit']>;
+    try {
+      record = journal.getPlanModeExit(executionId);
+    } catch {
+      return; // An unreadable answer journal cannot confirm approval.
+    }
+    if (!record || record.intent.scope.storeId !== storeId || record.intent.subjectId !== subjectId)
+      return;
+    const { intent } = record;
+    const generation = this.generation;
+    const observation = { terminal };
+    this.planModeReads.set(executionId, observation);
+    void this.client
+      .getExecution(executionId, { signal: AbortSignal.timeout(8_000) })
+      .then((execution) => {
+        if (
+          this.closed ||
+          this.generation !== generation ||
+          execution.kind !== 'tool' ||
+          execution.id !== executionId ||
+          execution.originStoreId !== storeId ||
+          execution.sessionId !== intent.scope.sessionId ||
+          execution.runId !== intent.interaction.runId ||
+          execution.definitionId !== intent.interaction.definitionId ||
+          execution.definitionVersion !== intent.interaction.definitionVersion
+        )
+          return;
+        if (execution.status === 'failed' || execution.status === 'cancelled') {
+          journal.resolvePlanModeExit(record);
+          return;
+        }
+        const { result } = execution;
+        if (
+          execution.status !== 'succeeded' ||
+          !result ||
+          typeof result !== 'object' ||
+          Array.isArray(result)
+        )
+          return;
+        const { details } = result;
+        if (
+          details &&
+          typeof details === 'object' &&
+          !Array.isArray(details) &&
+          details.status === 'approved' &&
+          details.decision === 'approve'
+        ) {
+          closePlanMode(storeId, execution.sessionId);
+          journal.resolvePlanModeExit(record);
+          this.emit({
+            kind: 'planMode.closed',
+            generation,
+            storeId,
+            sessionId: execution.sessionId,
+          });
+        } else journal.resolvePlanModeExit(record);
+      })
+      .catch(() => {
+        // A later Store observation can retry this read. Never retry the answer.
+      })
+      .finally(() => {
+        this.planModeReads.delete(executionId);
+        if (!terminal && observation.terminal && !this.closed && this.generation === generation)
+          this.reconcilePlanModeExit(executionId, true);
+      });
+  }
+
   private observeExecution(view: SessionView) {
     if (view.session.id !== this.selected || view.storeId !== this.client.serverInfo?.storeId)
       return;
@@ -1389,6 +1480,12 @@ export class NativeCaller {
       this.acceptSessionDeletion(view.storeId, view.session.id, view.session.workspaceId);
       return;
     }
+    for (const execution of view.executions)
+      if (
+        execution.definitionId === 'planning.review' &&
+        ['succeeded', 'failed', 'cancelled'].includes(execution.status)
+      )
+        this.reconcilePlanModeExit(execution.id, true);
     const previous = this.executionObservation;
     if (
       previous &&
@@ -1428,6 +1525,20 @@ export class NativeCaller {
         resultRevision: execution.resultRevision,
         cancelRequestedAt: execution.cancelRequestedAt,
         parentExecutionId: execution.parentExecutionId,
+        ...(execution.kind === 'tool' &&
+        execution.definitionId === 'planning.review' &&
+        execution.definitionVersion === '1' &&
+        execution.authorization?.dispatched
+          ? {
+              authorization: { dispatched: true },
+              planReviewSkipped:
+                execution.status === 'succeeded' &&
+                execution.result !== null &&
+                typeof execution.result === 'object' &&
+                !Array.isArray(execution.result) &&
+                execution.result.planReviewSkipped === true,
+            }
+          : {}),
         shellExitCode: nativeShellExitCode(execution),
         modelRetry: execution.modelRetry,
         ...(execution.kind === 'model' && execution.status === 'failed'
@@ -1990,6 +2101,8 @@ export class NativeCaller {
               const executionChange =
                 change.sessionId === this.selected &&
                 (change.type.startsWith('run.') || change.type.startsWith('execution.'));
+              if (change.type === 'execution.finished')
+                this.reconcilePlanModeExit(change.objectId, true);
               const permissionChange = permissionChangeAffectsView(
                 change,
                 this.controller.permissionView,
@@ -3919,6 +4032,10 @@ export class NativeCaller {
       case 'settings.general.shell.read':
       case 'settings.general.shell.save':
         throw new ClientError('desktop_shell_settings_unavailable');
+      case 'settings.general.worktree.read':
+      case 'settings.general.worktree.pick':
+      case 'settings.general.worktree.save':
+        throw new ClientError('desktop_worktree_settings_unavailable');
       case 'settings.models.read':
         result = await this.configuration.read(request.afterCommandId);
         break;
@@ -4289,6 +4406,23 @@ export class NativeCaller {
         const verify = () => {
           this.assertGeneration(request.generation);
           const current = this.controller.snapshot;
+          const message = request.planMessageId
+            ? this.observedMessages.get(request.planMessageId)
+            : undefined;
+          const observed = request.planMessageId
+            ? message?.role === 'tool' &&
+              message.status === 'complete' &&
+              !message.originMessage &&
+              message.contentFormat !== 'unsupported' &&
+              message.sessionId === snapshot?.sessionId &&
+              !!message.runId &&
+              message.sourceIds?.length === 1 &&
+              message.sourceIds[0] === request.executionId
+            : current?.view.executions.some(
+                (execution) =>
+                  execution.id === request.executionId &&
+                  execution.resultRevision === request.resultRevision,
+              );
           if (
             !snapshot ||
             !current ||
@@ -4299,15 +4433,12 @@ export class NativeCaller {
             this.permissionUnavailable ||
             this.selection !== request.viewSelection ||
             this.historyEpoch !== request.historyEpoch ||
-            !current.view.executions.some(
-              (execution) =>
-                execution.id === request.executionId &&
-                execution.resultRevision === request.resultRevision,
-            )
+            !observed
           )
             throw new ClientError('native_selection_changed');
+          return message;
         };
-        verify();
+        const message = verify();
         const execution = await this.client.getExecution(request.executionId, {
           signal: AbortSignal.timeout(8_000),
         });
@@ -4318,7 +4449,20 @@ export class NativeCaller {
           execution.resultRevision !== request.resultRevision
         )
           throw new ClientError('native_selection_changed');
-        result = { kind: 'execution.result', result: execution.result };
+        if (request.planMessageId) {
+          const input = execution.toolInput;
+          if (
+            execution.originStoreId !== snapshot!.view.storeId ||
+            execution.runId !== message?.runId ||
+            !nativePlanWriteFile(execution) ||
+            !input ||
+            typeof input !== 'object' ||
+            Array.isArray(input) ||
+            typeof input.body !== 'string'
+          )
+            throw new ClientError('native_selection_changed');
+          result = { kind: 'execution.result', result: null, planBody: input.body };
+        } else result = { kind: 'execution.result', result: execution.result };
         break;
       }
       case 'messages.text': {
@@ -5031,6 +5175,13 @@ export class NativeCaller {
         result = saved
           ? await this.controller.lookupInteractionAnswer(saved.interaction)
           : await this.requireAnswers().lookup(request.commandId);
+        if (!saved && this.closePlanMode) {
+          const record = this.requireAnswers()
+            .records()
+            .find((row) => row.intent.request.commandId === request.commandId);
+          if (record?.planModeExit === 'pending')
+            this.reconcilePlanModeExit(record.intent.interaction.executionId);
+        }
         break;
       }
       case 'lookupPermission':
