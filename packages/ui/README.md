@@ -368,6 +368,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [SessionPage](src/desktop/SessionPage.tsx)的可选`tabsScopeKey`独立持有标签model、选中页、展开意图及已处理请求的展示身份，缺省沿原readingKey。Native以已知Store／当前选择意图提供稳定scope；正文读取、Caller generation或暂时缺少selection不应重建同一会话的标签，实际Store／会话变化仍重置展示。正文Conversation与历史readingKey、恢复准入browserRestoreKey和宿主权限均保持独立，稳定tab scope不恢复旧reader或操作资格。
 
+配置 `onOpenMessageLink` 的宿主通过会话正文的链接上下文接收网页地址。`browserTabRequest.onOpen` 获得 [SessionTabs](src/desktop/SessionTabs.tsx) 选定的会话消息浏览标签 ID。通过面板入口自动创建的默认空白页可以接收消息链接，显式新增及 Agent 恢复的普通网页标签各自保留。宿主按原 ID 恢复页面时也恢复消息链接的目标，实际导航和权限由宿主负责。
+
 [SessionTabs](src/desktop/SessionTabs.tsx)只在宿主fresh restore明确返回`reveal:true`且准确activeId存在于本次页面列表时，投影一次展示恢复意图。SessionPage等读取与恢复结算、准确browser tab仍存在且页面未被covered／其他详情面板替代后，才恢复原右栏并选择该页；普通restore不自动打开。按scope／page记录已处理意图，用户主动收起优先于迟到或重复reveal，A→B→A不复活旧请求；关闭原tab后也不展开另一页。该字段不保存截图或授予网页控制。[tab展示回归](test/isolated/desktop-session-page-render.test.tsx)、[标签生命周期](test/isolated/desktop-session-tabs.test.tsx)与[Native完整Root回归](../../apps/desktop/test/isolated/native-browser-restore-root-dom.test.tsx)在2026-10-30完整三文件24项449断言通过，覆盖selection暂不可见、fresh恢复、完整Root重挂载、旧请求与用户关闭；UI／Desktop类型通过。JSDOM和受控宿主证据不代替真实Electron连续画面，实机资格归上述Desktop owner。
 
 子详情标签通过 `SessionChildTabRequest.childAgentIdentity` 与环境卡、工具消息和审批共用 `ChildAgentIcon`。已核实的创建消息用同一身份配色渲染图标和整行标题。身份配色使用独立的深浅主题色槽，异常状态沿共享语义色呈现。后续操作行保留中性色。重命名和同一子会话的不同任务沿用原图标。标签去重及读取按原 Session／Execution 处理，缺身份时使用通用图标。

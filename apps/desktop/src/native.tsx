@@ -33,7 +33,6 @@ import {
   SessionSummaryOverview,
   splitPromptReferences,
   type TrajectoryViewState,
-  WebLinkContext,
   WorktreePreparationActivity,
 } from '@kite-ai/ui/desktop';
 import {
@@ -8718,7 +8717,7 @@ function NativeDesktopContent({
               (execution.status === 'failed' || execution.status === 'cancelled'),
           )));
     return (
-      <WebLinkContext.Provider value={openNativeWebLink}>
+      <>
         {interruptedReply && <p className="message-label">已中断的回复片段</p>}
         <NativeModelOutputMessage
           key={JSON.stringify([
@@ -8780,7 +8779,7 @@ function NativeDesktopContent({
               : undefined
           }
         />
-      </WebLinkContext.Provider>
+      </>
     );
   };
   const readAgentMessageBody =
@@ -8889,14 +8888,12 @@ function NativeDesktopContent({
             );
         const reader = exact ? searchReader(executionId, live) : undefined;
         return (
-          <WebLinkContext.Provider value={openNativeWebLink}>
-            <NativeWebSearchToolDetails
-              key={reader?.scope ?? executionId}
-              headingQuery={model.target}
-              reader={reader}
-              unsupported={!selection?.canReadWebSearchEvidence}
-            />
-          </WebLinkContext.Provider>
+          <NativeWebSearchToolDetails
+            key={reader?.scope ?? executionId}
+            headingQuery={model.target}
+            reader={reader}
+            unsupported={!selection?.canReadWebSearchEvidence}
+          />
         );
       },
       hasDeferredText: (model) => !!messagesById.get(model.id)?.deferredText,
@@ -9403,6 +9400,7 @@ function NativeDesktopContent({
       initialPresentationHoldMs={waitingForFirstReplyBody ? 250 : undefined}
       retainedPresentation={!!cachedComposer}
       renderMessageContent={renderNativeMessage}
+      onOpenMessageLink={openNativeWebLink}
       renderMessageAttachments={renderNativeAttachments}
       renderToolActivity={renderNativeTools}
       onOpenAgentResultChild={childReadAvailable ? openResultChild : undefined}
@@ -10730,7 +10728,7 @@ function NativeDesktopContent({
               requestId: webLinkRequest.requestId,
               createIfMissing: true,
               onOpen: (id) => {
-                setWebLinkRequest(undefined);
+                setWebLinkRequest((pending) => (pending === webLinkRequest ? undefined : pending));
                 if (
                   generation.current !== webLinkRequest.generation ||
                   selected.current !== webLinkRequest.sessionId ||

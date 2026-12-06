@@ -1282,7 +1282,9 @@ MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或
 
 OpenAI API Run 优先选择有资格且获准的原生路由。DeepSeek 备用搜索从用户层官方 DeepSeek 配置派生，在实际请求时从模型凭据库解析原提供商的凭据。备用搜索只接受明确选用的模型连接、明确声明的默认连接或唯一可用连接。普通模型的列表顺序回退不作为搜索账户选择。配置读取、保存和恢复不探测提供商。旧独立搜索条目保留在本地，不能成为新的派发依据；账户来源变化时也不能重绑旧 Run。[选择规则](src/web-search-configuration.ts) · [路由与恢复验证](test/isolated/web-search-routing.test.ts)
 
-Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用可信本机绑定。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 审核和预算。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。恢复已经封存的 DeepSeek Run 时按原摘要核对，新 Responses Run 走当前连接。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [Codex 请求与证据](test/isolated/codex-connection.test.ts) · [账户选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
+Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用可信本机绑定。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 审核。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。恢复已经封存的 DeepSeek Run 时按原摘要核对，新 Responses Run 走当前连接。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [Codex 请求与证据](test/isolated/codex-connection.test.ts) · [账户选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
+
+普通搜索按获准的 Tool Execution 派发，Service 不为每个 Run 设置搜索次数上限。派发去重、历史预留兼容和 SQLite 回归见[普通网页搜索](../../packages/agent/src/tools/web-search/README.md)。
 
 
 ### 会话内注册用户技能

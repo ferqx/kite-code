@@ -194,6 +194,11 @@ function MarkdownLink({
           if (!readActive || openWebLink) event.preventDefault();
           if (readActive) openWebLink?.(href);
         }}
+        onAuxClick={(event) => {
+          if (event.button !== 1) return;
+          if (!readActive || openWebLink) event.preventDefault();
+          if (readActive) openWebLink?.(href);
+        }}
       >
         {children}
       </a>

@@ -1050,7 +1050,7 @@ test('only an exact builtin Task message acknowledgment produces the submitted r
       status: 'completed',
       toolName: 'send_agent_message',
       text: '',
-      title: '发送 Agent 消息 · 已入队',
+      title: '发送 Agent 消息',
     });
   }
   const execution = f.executions.get('execution-mail-one')!;
@@ -1187,7 +1187,7 @@ test('Task message rows identify the exact recipient and provide the complete or
       message.id,
       receipt,
     ),
-  ).toMatchObject({ title: '发给主 Agent · 已入队', text: '' });
+  ).toMatchObject({ title: '发给主 Agent', text: '' });
   const request = {
     method: 'toolMessages.list',
     generation: f.scope.generation,

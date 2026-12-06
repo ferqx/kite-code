@@ -411,7 +411,7 @@ Git 工作树错误沿[Main 工具事实](electron/tool-message-fact.ts)核原�
 
 调整组头状态后，在关闭诊断的独立 Electron 制品复跑两项错峰任务。默认折叠、展开和第一项结束后均显示「工作中」，第二项结束后在原按钮更新为「已完成」。53 张过程截图覆盖原组、按钮和展开选择的延续。冷重开默认折叠仍显示「已完成」，展开可以看到两项的终态。混合成功与失败、取消与结果未知另由 [Native DOM 回归](test/isolated/native-session-navigation-dom.test.tsx)核实。实窗证据为 `dist/acceptance/agent-group-header-0ed551c4-9017-4bff-a793-cb11f4b903d9/report.json`。
 
-回执保留准确子会话和派发 Execution。续作任务显示本次已保存指令的摘要，子 Agent 仍复用其会话和图标身份。显式点击回执的请求只消费一次定位，从准确派发已结算的子 Run 选择最终回复。无法取得失败派发的最终答复时可定位其原委派。子详情仍读取完整会话历史，轮询和标签切换保留用户自行滚动的阅读位置。发给子 Agent 的工具行按原 Tool 回执显示「已发送」，发给直接父级的受理回执显示「已入队」，实际接收从收件人的「Agent 来信」呈现。Main 核实原内置创建或续作 Tool 的持久受理回执，明确的 `accepted: null` 在原工具行显示「受理结果未知」，热读和冷读均使用同一投影。执行记录保留原终态，报告接纳仍由实际派发和来源决定。原调用确实因正文误填在 `parameters.message` 而在参数校验阶段被拒绝时，创建工具行显示「未启动」、可核实的任务名及固定原因。[桌面实测记录](../../tests/e2e/live/model/collaboration-codex-native-cases.md)
+回执保留准确子会话和派发 Execution。续作任务显示本次已保存指令的摘要，子 Agent 仍复用其会话和图标身份。显式点击回执的请求只消费一次定位，从准确派发已结算的子 Run 选择最终回复。无法取得失败派发的最终答复时可定位其原委派。子详情仍读取完整会话历史，轮询和标签切换保留用户自行滚动的阅读位置。发给子 Agent 的工具行按原 Tool 回执显示「已发送」，发给直接父级的受理回执显示「发给主 Agent」，实际接收从收件人的「Agent 来信」呈现。Main 核实原内置创建或续作 Tool 的持久受理回执，明确的 `accepted: null` 在原工具行显示「受理结果未知」，热读和冷读均使用同一投影。执行记录保留原终态，报告接纳仍由实际派发和来源决定。原调用确实因正文误填在 `parameters.message` 而在参数校验阶段被拒绝时，创建工具行显示「未启动」、可核实的任务名及固定原因。[桌面实测记录](../../tests/e2e/live/model/collaboration-codex-native-cases.md)
 
 Main 仅从同一 Store 中核实的原内置 Tool、Run 和保存回执提取补充工作、续作、查询和停止所需的展示字段。目标名称来自同一父会话的原子身份，目录保留查询当时状态并仅在同一派发下显示历史结果。展开补充或续作指令使用原 Tool 的受限全文读取，冷开亦可核对原内容。能核实原 `files.read@5` 权限申请时，父子权限交集中的有效申请提供文件类型、操作和路径，审批仍绑定原观察。对应实窗证据记在[子 Agent 回归](../../tests/e2e/live/model/collaboration-codex-native-cases.md)。
 
@@ -526,7 +526,11 @@ accepted 后若原 Command 最终被权威拒绝，且完整冻结历史与 Run 
 
 用户先否定手写编辑体验并选择Milkdown，随后明确取消提示词输入中的Markdown渲染；当前已移除两套编辑内核，早期编辑验证不作为原生输入的验收。2026-11-07，Windows x64／Bun1.4.4／Chrome156.0.8078.80，`556398400`加当前工作树：13个完整定向文件211项／5385断言通过，覆盖原文输入、语法与缓存、公式、流式、复制、滚动、Native首发、真实transcript及正文读取；UI581／Desktop1283文件类型、UI Desktop构建、边界与测试归属通过。`bun apps/desktop/test/prompt-send-browser-runner.fixture.ts`四组深浅主题×1280／800px生产Native renderer页面核原文、不渲染输入、同文跨会话原生撤销隔离、撤销／重做、中文组合输入提交／取消、Enter／按钮立即发送、受理、历史接管、Agent同文回复、缓存返回和冷重开；用户与Agent的语义DOM及逐元素字体、行距、表格、公式样式一致。接管期间正文child/text变更为0，节点、尺寸、透明度和消息数量保持；首次与冷重开图像生成前后正文尺寸及阅读位置稳定。四组各补10种消息边缘场景：末尾标题外边距为0，独立标题仅保留气泡上下各8px内边距，标题后正文仍保留分隔线与间距。长消息在1000px窗口中气泡为360px，560px矮窗口中正文裁切区为264px；展开保持完整DOM，受理和历史接管不重置选择，收起及键盘访问隐藏内容保持操作可见，结果未知保留原始草稿和裁切区外恢复提示。实际体验验证只使用浏览器及隔离桥，不代表完整安装版Electron、真实Provider、系统断线或其他平台资格。额外旧内容夹具在与Markdown无关的设置页标题字重断言处失败：未修改的HEAD规则为500，旧断言要求600；该完整夹具未计入通过。本机原始证据已缺失。
 
-[网页链接入口](electron/external-links.ts)由 Main 为当前准确 renderer 注册新窗口处理：只将不带凭据的 HTTP／HTTPS 地址交给系统默认浏览器，始终拒绝创建新的应用窗口。延期投递前重核窗口与 renderer，拒绝本地文件、自定义协议和无效地址；浏览器启动失败显示“无法打开链接”，原聊天仍可阅读并再次点击。消息内标题／脚注继续由共享 Markdown 在原消息跳转，输入框编辑链接仍不导航。[Main 回归](test/isolated/native-main-scheduling-lifecycle.test.ts)核接线、地址拒绝、页面变化／关闭与失败重试；[Electron 回归](test/isolated/native-browser.test.ts)通过原 MessageContent 的鼠标点击、键盘 Enter 和消息内跳转核系统打开请求与原窗口保持。Main 更新需完全退出并重启客户端。
+[桌面会话](src/native.tsx)通过 `SessionPage.onOpenMessageLink` 接收用户消息、Agent 回复和网页来源的 HTTP／HTTPS 链接。`browserTabRequest` 在原会话和视图仍有效时选取该会话的消息浏览标签，沿 `browserRequest` 导航，由 Main 核验原会话、网址和控制资格。消息标签的 ID 随宿主原网页恢复，同一会话的后续链接复用它。消息内标题／脚注继续在原消息跳转，输入框编辑链接仍不导航。[Electron 回归](test/isolated/native-browser.test.ts)覆盖鼠标、键盘、面板收起和加载中的链接切换。
+
+2026-12-06 Windows x64／Electron 44.3.0 隔离窗口中，从默认空白页打开回复链接，收起面板后用 Enter 打开用户链接，再在第三个网页加载时用鼠标中键返回首个链接。依次核对同一标签 ID、目标地址和可见网页视图，系统浏览器请求计数保持原值。共享标签回归另核对手动新建页、关闭未确认后复用原页及会话切换。验证使用本地测试网页与原生浏览器桥接。
+
+[系统外链入口](electron/external-links.ts)仍处理未接入会话浏览面板的 renderer 新窗口请求。Main 只将不带凭据的 HTTP／HTTPS 地址交给系统默认浏览器，并拒绝创建应用窗口。延期投递前重核窗口与 renderer，拒绝本地文件、自定义协议和无效地址。浏览器启动失败显示“无法打开链接”。[Main 回归](test/isolated/native-main-scheduling-lifecycle.test.ts)核接线、地址拒绝、页面变化／关闭与失败重试。
 
 2026-11-02，Windows x64／Bun1.4.3／Electron44.3.0，`840f71b31`加本次链接修复：`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-main-scheduling-lifecycle.test.ts`为33项／388断言通过；`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-browser.test.ts`为1项及实际窗口断言通过，Desktop typecheck、定向Biome、边界、测试归属及文档检查通过。隔离夹具另启用真实系统打开，在可见回复上实际点击 Excalidraw，Main准确交出原GitHub地址，系统Chrome出现对应项目标题；全过程记录原聊天仅一条回复、相同页面地址和滚动位置，无脚本错误。Computer Use随后因无法可靠识别浏览器当前URL而停止，浏览器页面截图未完成核验；自动回归中的系统打开端口为替身，真实点击仅覆盖本机隔离组件窗口，不代表完整安装包或其他平台资格。生产renderer诊断常量保持关闭，未调用模型。本机原始证据已缺失。
 

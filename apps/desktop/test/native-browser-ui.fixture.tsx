@@ -32,6 +32,7 @@ declare global {
   interface Window {
     browserTabsFixture: {
       setScope(scope: string): void;
+      setMessageLinkOrigin(origin: string): void;
       draft(): string;
       readers(): { mounted: number; closed: number };
       holdNextClose(): void;
@@ -43,11 +44,14 @@ let holdClose = false;
 let failClose: (() => void) | undefined;
 function Fixture() {
   const [scope, setScope] = useState('session-a');
+  const [linkOrigin, setMessageLinkOrigin] = useState('');
+  const [linkRequest, setLinkRequest] = useState<{ requestId: number; url: string }>();
   // This isolated UI has no Core Caller. Each displayed Session owns a distinct
   // Root-local manual inventory; changing selection only withdraws its display.
-  const draft = scope === 'session-a' ? 'a'.repeat(32) : 'b'.repeat(32);
+  const draft = (linkOrigin ? 'c' : scope === 'session-a' ? 'a' : 'b').repeat(32);
   window.browserTabsFixture = {
     setScope,
+    setMessageLinkOrigin,
     draft: () => draft,
     readers: () => ({ mounted: mountedReaders, closed: closedReaders }),
     holdNextClose: () => {
@@ -66,13 +70,44 @@ function Fixture() {
       selected={scope}
       readingKey={scope}
       sessionLabel="会话标题"
+      onOpenMessageLink={
+        linkOrigin
+          ? (url) => setLinkRequest((prior) => ({ requestId: (prior?.requestId ?? 0) + 1, url }))
+          : undefined
+      }
+      browserTabRequest={
+        linkRequest && {
+          requestId: linkRequest.requestId,
+          createIfMissing: true,
+          onOpen: (id) => {
+            void window.kiteNative?.browserRequest?.({
+              action: 'navigate',
+              id,
+              draft,
+              input: linkRequest.url,
+            });
+          },
+        }
+      }
       messages={[
+        ...(linkOrigin
+          ? [
+              {
+                id: 'prompt-with-link',
+                role: 'user' as const,
+                settled: true,
+                text: `[用户链接](${linkOrigin}/message-two)`,
+              },
+            ]
+          : []),
         {
           id: 'reply-with-links',
           role: 'assistant',
           settled: true,
           finalReply: true,
-          text: '- [Excalidraw](https://github.com/excalidraw/excalidraw)\n- [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF)\n\n[跳转](#目标)\n\n## 目标\n\n链接后保留的回复。',
+          text: linkOrigin
+            ? `[回复链接](${linkOrigin}/message-one)\n\n[加载缓慢的链接](${linkOrigin}/slow-message-link)`
+            : '- [Excalidraw](https://github.com/excalidraw/excalidraw)\n- [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF)\n\n[跳转](#目标)\n\n## 目标\n\n链接后保留的回复。',
         },
       ]}
       loading={false}

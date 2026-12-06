@@ -173,6 +173,65 @@ try {
   assert.equal(page.url(), rendererUrl);
   assert.equal(electron.windows().length, 1);
   assert.equal(await page.getByText('链接后保留的回复。', { exact: true }).count(), 1);
+  const origin = await electron.evaluate(() => globalThis.browserTabsHostFixture.origin);
+  await page.evaluate((origin) => window.browserTabsFixture.setMessageLinkOrigin(origin), origin);
+  const replyLink = page.getByRole('link', { name: '回复链接', exact: true });
+  const promptLink = page.getByRole('link', { name: '用户链接', exact: true });
+  await replyLink.waitFor();
+  await browseToggle.click();
+  const messageTab = browserAside.getByRole('tab');
+  const messageTabId = await messageTab.getAttribute('id');
+  assert.ok(messageTabId);
+  await replyLink.click();
+  const checkMessageTab = async (title: string, path: string) => {
+    await browserAside.getByRole('tab', { name: title, exact: true }).waitFor();
+    await page.waitForFunction(
+      (url) => document.querySelector<HTMLInputElement>('#session-tabs input')?.value === url,
+      `${origin}/${path}`,
+    );
+    assert.equal(await messageTab.getAttribute('id'), messageTabId);
+    return electron!.evaluate(async ({ WebContentsView }, url) => {
+      const { window, rootView } = globalThis.browserTabsHostFixture;
+      const deadline = Date.now() + 6000;
+      do {
+        const views = window.contentView.children.filter(
+          (view): view is InstanceType<typeof WebContentsView> =>
+            view instanceof WebContentsView && view !== rootView,
+        );
+        if (views.some((view) => view.getVisible() && view.webContents.getURL() === url))
+          return views.length;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      } while (Date.now() < deadline);
+      throw Error('message_link_page_not_visible');
+    }, `${origin}/${path}`);
+  };
+  assert.equal(await checkMessageTab('Page One', 'message-one'), 1);
+  await browseToggle.click();
+  await browserAside.waitFor({ state: 'hidden' });
+  await promptLink.press('Enter');
+  assert.equal(await checkMessageTab('Page Two', 'message-two'), 1);
+  const slowLink = page.getByRole('link', { name: '加载缓慢的链接', exact: true });
+  await slowLink.click();
+  await page.waitForFunction(
+    (url) => document.querySelector<HTMLInputElement>('#session-tabs input')?.value === url,
+    `${origin}/slow-message-link`,
+  );
+  assert.equal(await messageTab.getAttribute('id'), messageTabId);
+  await replyLink.click({ button: 'middle' });
+  assert.equal(await checkMessageTab('Page One', 'message-one'), 1);
+  assert.equal(await browserAside.getByRole('tab').count(), 1);
+  assert.deepEqual(
+    await electron.evaluate(() => globalThis.browserTabsHostFixture.externalUrls),
+    externalUrls,
+  );
+  assert.equal(await electron.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length), 1);
+  console.log(
+    'browser_message_links_pass: single tab across mouse, keyboard, collapse and loading',
+  );
+  await browserAside.getByRole('button', { name: '关闭标签页：Page One', exact: true }).click();
+  await browserAside.waitFor({ state: 'hidden' });
+  await page.reload();
+  await browseToggle.waitFor();
   await page.getByRole('button', { name: '浏览面板', exact: true }).click();
   const rail = page.getByRole('complementary', { name: '浏览面板', exact: true });
   await rail.getByRole('tab').waitFor();
@@ -203,7 +262,6 @@ try {
     `browser_fixture_history_rail_width:${railWidth}`,
   );
   assert.equal(await rail.getByRole('button', { name: '后退', exact: true }).count(), 0);
-  const origin = await electron.evaluate(() => globalThis.browserTabsHostFixture.origin);
   const address = () => rail.getByRole('combobox', { name: '搜索或输入网址', exact: true });
   const blankLayout = await address().evaluate((input) => {
     const pane = input.closest('[data-new-tab]')!.getBoundingClientRect();
@@ -265,10 +323,11 @@ try {
   assert.ok(first.bounds.width > 100 && first.bounds.height > 100);
   await address().click();
   const suggestions = rail.getByRole('listbox', { name: '地址和搜索历史' });
-  await suggestions.getByRole('option', { name: `${origin}/one`, exact: true }).waitFor();
+  const lastAddress = suggestions.getByRole('option', { name: `${origin}/one`, exact: true });
+  await lastAddress.waitFor();
   await address().press('ArrowDown');
   const selected = await address().getAttribute('aria-activedescendant');
-  assert.ok(selected && (await suggestions.getByRole('option').getAttribute('id')) === selected);
+  assert.ok(selected && (await lastAddress.getAttribute('id')) === selected);
   await address().press('Escape');
   await suggestions.waitFor({ state: 'hidden' });
   assert.equal(await rail.isVisible(), true);

@@ -142,7 +142,7 @@ export function agentMessageDeliveryLabel(
 ): string | undefined {
   if (fact.definitionId !== 'task.message' || fact.definitionVersion !== '1') return undefined;
   if (fact.agentMessageAccepted && fact.status === 'succeeded')
-    return fact.target && /^a[1-9][0-9]{0,18}$/u.test(fact.target) ? '已发送' : '已入队';
+    return fact.target && /^a[1-9][0-9]{0,18}$/u.test(fact.target) ? '已发送' : undefined;
   if (fact.status === 'outcome_unknown') return '投递结果未知';
   if (fact.status === 'cancelled') return '已取消';
   if (fact.status === 'failed') return '失败';

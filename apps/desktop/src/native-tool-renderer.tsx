@@ -167,6 +167,7 @@ export function renderNativeToolGroup(
     return (
       !!fact &&
       (!!fact.agentDispatchAcceptanceUnknown ||
+        (fact.agentMessageAccepted && fact.status === 'succeeded') ||
         !!agentMessageDeliveryLabel(fact) ||
         !!verifiedNativeAgentControl(fact) ||
         !!verifiedNativeAgentUnstartedSpawn(fact))

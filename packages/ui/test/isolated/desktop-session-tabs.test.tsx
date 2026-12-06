@@ -445,6 +445,60 @@ test('opening the browser beside a tool waits for the same pending restore befor
   ]);
 });
 
+test('a link waits for the message tab close and reuses it if the host cannot confirm closing', async () => {
+  const close = Promise.withResolvers<void>();
+  const opened: string[] = [];
+  root = createRoot(document.body);
+  const show = (scope: string, requestId: number) =>
+    act(() =>
+      root!.render(
+        <SessionPage
+          workspaces={[]}
+          selected={scope}
+          readingKey={scope}
+          sessionLabel="Conversation"
+          messages={[]}
+          connected
+          connectionLabel=""
+          loading={false}
+          actions={{}}
+          browserTabRequest={{
+            requestId,
+            createIfMissing: true,
+            onOpen: (id) => opened.push(id),
+          }}
+          closeBrowser={() => close.promise}
+          renderBrowser={({ id }) => <section data-browser-id={id} />}
+        />,
+      ),
+    );
+  await show('a', 1);
+  const original = opened[0]!;
+  expect(browserIds()).toEqual([original]);
+  await click('新建标签页');
+  const manual = browserIds().find((id) => id !== original)!;
+  await show('a', 2);
+  expect(opened).toEqual([original, original]);
+  await act(() => {
+    const active = document.querySelector('[role="tab"][aria-selected="true"]');
+    active?.parentElement
+      ?.querySelector<HTMLButtonElement>('button[aria-label^="关闭标签页"]')
+      ?.click();
+  });
+  expect(browserIds()).toEqual([manual]);
+  await show('a', 3);
+  expect(opened).toEqual([original, original]);
+  await act(() => close.reject(Error('close_not_confirmed')));
+  expect(opened).toEqual([original, original, original]);
+  expect(browserIds()).toEqual([original, manual]);
+  await show('b', 4);
+  expect(browserIds()).toEqual([opened.at(-1)!]);
+  expect(opened.at(-1)).not.toBe(original);
+  await show('a', 5);
+  expect(opened.at(-1)).toBe(original);
+  expect(browserIds()).toEqual([original, manual]);
+});
+
 test('changes opens directly without creating a browser tab', async () => {
   mounted = closed = 0;
   root = createRoot(document.body);

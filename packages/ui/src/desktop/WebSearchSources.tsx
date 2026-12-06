@@ -22,6 +22,7 @@ function useSourceClick() {
   const open = useContext(WebLinkContext),
     active = useConversationReadActive();
   return (event: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (event.type === 'auxclick' && event.button !== 1) return;
     if (open || !active) event.preventDefault();
     if (active) open?.(url);
   };
@@ -38,7 +39,13 @@ function SourceList({ links, label }: { links: ReturnType<typeof webSearchLinks>
       <ul aria-label={label}>
         {links.map(({ url, title }) => (
           <li key={url}>
-            <a href={url} rel="noopener noreferrer" target="_blank" onClick={(e) => visit(e, url)}>
+            <a
+              href={url}
+              rel="noopener noreferrer"
+              target="_blank"
+              onClick={(e) => visit(e, url)}
+              onAuxClick={(e) => visit(e, url)}
+            >
               {title}
             </a>{' '}
             <small>{new URL(url).hostname}</small>
@@ -116,6 +123,7 @@ function SearchReceipt({
                     rel="noopener noreferrer"
                     target="_blank"
                     onClick={(e) => visit(e, url)}
+                    onAuxClick={(e) => visit(e, url)}
                     title={`${title} · ${domain}`}
                     aria-label={title === domain ? title : `${title}，${domain}`}
                   >

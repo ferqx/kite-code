@@ -65,7 +65,7 @@ void app.whenReady().then(async () => {
       response.end(
         '<!doctype html><title>Slow document</title><h1>Slow document</h1><script src="/pending-script"></script>',
       );
-    } else if (url.pathname === '/slow-response') {
+    } else if (url.pathname === '/slow-response' || url.pathname === '/slow-message-link') {
       slowScripts.add(response);
       response.on('close', () => slowScripts.delete(response));
     } else if (url.pathname === '/pending-script') {
@@ -76,8 +76,8 @@ void app.whenReady().then(async () => {
       const title = `Fixture Tab ${url.pathname.slice(5)}`;
       response.setHeader('content-type', 'text/html; charset=utf-8');
       response.end(`<!doctype html><title>${title}</title><h1>${title}</h1><input id="retained">`);
-    } else if (url.pathname === '/one' || url.pathname === '/two') {
-      const title = url.pathname === '/one' ? 'Page One' : 'Page Two';
+    } else if (['/one', '/two', '/message-one', '/message-two'].includes(url.pathname)) {
+      const title = url.pathname.endsWith('one') ? 'Page One' : 'Page Two';
       response.setHeader('content-type', 'text/html');
       response.end(
         `<html><head><title>${title}</title></head><body><h1>${title}</h1><input id="retained" aria-label="Retained form"><a id="next" href="/two">Next</a><a id="file" href="file:///C:/private.txt">File</a><a id="popup" href="/two" target="_blank">Popup</a><a id="download" href="/download">Download</a><div style="height:1000px">Reading content</div><h2 id="reading">Retained reading position</h2><div style="height:1000px">More content</div></body></html>`,
