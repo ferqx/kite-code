@@ -49,20 +49,31 @@ export const UNIFIED_EXCLUSIVE_TEST_FILES = [
   'tests/isolated/unified-agent/terminal-bundle.test.ts',
 ] as const;
 
-// Keep mixed runtime/release files intact. The client-specific cases outside their
-// own test directories have explicit owners in the full local or platform suites.
+// Keep formal Terminal qualification intact, but out of desktop Required.
+// Shared Service/Agent tests stay selected. The full local plan is unchanged.
 const deferredClientTests = new Set([
+  'apps/cli/test/caller-port.test.ts',
   'apps/cli/test/file-recovery-pty.test.ts',
+  'apps/cli/test/isolated/caller-auth-contract.test.ts',
+  'apps/cli/test/isolated/caller-kind-crash.test.ts',
+  'apps/cli/test/isolated/caller-port-host.test.ts',
+  'apps/cli/test/isolated/windows-tui-private-files.test.ts',
+  'apps/cli/test/mcp-display-labels.test.ts',
+  'apps/cli/test/mcp-retained-directory.test.ts',
+  'apps/cli/test/mcp-tools-port.test.ts',
   'apps/cli/test/isolated/file-candidate-windows-native.test.ts',
   'apps/desktop/test/isolated/native-browser.test.ts',
   'apps/desktop/test/isolated/native-electron.test.ts',
   'apps/desktop/test/isolated/native-image-display-bundle.test.ts',
   'apps/desktop/test/isolated/native-model-preference-electron.test.ts',
+  'tests/isolated/unified-agent/cli-registration-lifecycle.test.ts',
   'tests/isolated/unified-agent/development-tui.test.ts',
+  'tests/isolated/unified-agent/formal-terminal-entrypoints.test.ts',
   'tests/isolated/unified-agent/restored-tui-background.test.tsx',
   'tests/isolated/unified-agent/restored-tui-context-include.test.tsx',
   'tests/isolated/unified-agent/restored-tui-model-output.test.tsx',
   'tests/isolated/unified-agent/restored-web-model-output.test.ts',
+  'tests/isolated/unified-agent/terminal-bundle.test.ts',
   'tests/isolated/unified-agent/tui-startup-wait.test.ts',
   'tests/isolated/unified-agent/unified-soak-tui.test.ts',
   'tests/isolated/unified-agent/unified-tui-runner.test.ts',

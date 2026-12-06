@@ -166,6 +166,12 @@ test('required Agent Linux shards partition runtime and shared coverage while le
   const deferred = local.filter((file) => !selected.has(file));
   for (const file of [
     'apps/cli/test/file-recovery-pty.test.ts',
+    'apps/cli/test/isolated/windows-tui-private-files.test.ts',
+    'apps/cli/test/isolated/caller-kind-crash.test.ts',
+    'apps/cli/test/mcp-tools-port.test.ts',
+    'tests/isolated/unified-agent/formal-terminal-entrypoints.test.ts',
+    'tests/isolated/unified-agent/terminal-bundle.test.ts',
+    'tests/isolated/unified-agent/cli-registration-lifecycle.test.ts',
     'apps/cli/test/isolated/tui-caller-job-stop.test.ts',
     'apps/desktop/test/isolated/native-browser.test.ts',
     'apps/desktop/test/isolated/native-image-display-bundle.test.ts',
@@ -180,9 +186,6 @@ test('required Agent Linux shards partition runtime and shared coverage while le
   }
   for (const file of [
     'packages/agent/test/isolated/recovery/history-followup-owned-service.test.ts',
-    'apps/cli/test/isolated/windows-tui-private-files.test.ts',
-    'apps/cli/test/isolated/caller-kind-crash.test.ts',
-    'apps/cli/test/mcp-tools-port.test.ts',
     'apps/cli/test/mcp-source-mutation.test.ts',
     'apps/cli/test/file-candidate-windows-records.test.ts',
     'apps/service/test/isolated/responses-loop.test.ts',
@@ -194,8 +197,6 @@ test('required Agent Linux shards partition runtime and shared coverage while le
     'packages/ui/test/isolated/desktop-session-tabs.test.tsx',
     'tests/isolated/unified-agent/native-install-lifecycle.test.ts',
     'tests/isolated/unified-agent/restored-context.test.ts',
-    'tests/isolated/unified-agent/formal-terminal-entrypoints.test.ts',
-    'tests/isolated/unified-agent/terminal-bundle.test.ts',
     'tests/isolated/unified-agent/unified-soak.test.ts',
   ]) {
     expect(selected.has(file)).toBe(true);
