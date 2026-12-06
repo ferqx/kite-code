@@ -97,7 +97,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 公共控件自行负责图文对齐：[Select](src/desktop/components/ui/select.tsx)的箭头保持块级、不可收缩的14px图标，选项勾选由Radix `ItemIndicator asChild`直接挂到SVG；[DropdownMenu](src/desktop/components/ui/dropdown-menu.tsx)的单选与复选标记同样消费 `--ui-icon-size` 并在固定图标位中居中，消除行内SVG基线产生的额外高度。胶囊选择器的 `.pill-select-label` 使用 `text-align: start`，在宽控件与长名称截断时仍紧随前置图标；[TabsTrigger](src/desktop/components/ui/tabs.tsx)与[Badge](src/desktop/components/ui/badge.tsx)分别提供6px、4px图文间距。其他按钮、输入与控件行高继续由原组件维护。
 
-桌面的公共按钮、原生样式按钮、确认操作和标签触发器统一用[按钮标签](src/desktop/components/ui/button-label.tsx)对齐直接文本。侧栏导航、胶囊选择器和下拉触发器的文字槽也按字体度量居中。标签保留原行盒的最小高度，控件分别负责图标、截断和焦点。
+桌面的公共按钮、原生样式按钮、确认操作和标签触发器统一用[按钮标签](src/desktop/components/ui/button-label.tsx)对齐直接文本。标签保留原行盒的最小高度。下拉触发器、胶囊选择器、可截断的会话标签及侧栏名称使用完整行盒，以保留省略号和字形上下边缘。控件分别负责图标、截断和焦点。
 
 标签组采用胶囊圆角时，内部标签的选中底色和焦点轮廓也使用胶囊圆角。 [共享标签样式](src/desktop/style.css)
 

@@ -30,9 +30,7 @@
   min-inline-size: 0;
 }
 
-.button-label-text,
-.sidebar-navigation-row .nav-copy strong,
-[data-slot="select-trigger"] > span {
+.button-label-text {
   text-box: trim-both cap alphabetic;
 }
 
@@ -7974,6 +7972,8 @@ body {
   white-space: nowrap;
 }
 :is(.pill-select-label, .session-tab-label) > .button-label-text {
+  /* Ellipsis clips at the line box. Keep enough height for CJK glyphs and descenders. */
+  text-box: none;
   overflow: hidden;
   text-overflow: ellipsis;
 }
