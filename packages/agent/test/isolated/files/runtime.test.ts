@@ -57,7 +57,10 @@ function diagnoseWindowsRoot(root: string) {
 }
 
 test('fixed model uses ordinary UnifiedExecution file tools; read returns the exact persisted baseline, unknown/denied tools have no file I/O', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-runtime-')));
+  const temporary = mkdtempSync(join(tmpdir(), 'kite-files-runtime-'));
+  // Native Files checks each physical ancestor against the path we pass it.
+  const root =
+    process.platform === 'win32' ? realpathSync.native(temporary) : realpathSync(temporary);
   let files: ReturnType<typeof createWorkspaceFiles>;
   try {
     files = createWorkspaceFiles({ root });
