@@ -1135,6 +1135,46 @@ try {
     .catch(async (error) => {
       diagnostic('viewport-wait-failed', error);
       await observeTenthViewport('timeout');
+      if (process.platform === 'win32') {
+        const url = `${origin}/tab-10`;
+        const id = manyTabs.get(url)!;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const paint = await Promise.race([
+            electron!.evaluate(
+              async ({ webContents }, { id, url }) => {
+                const content = webContents.fromId(id);
+                if (!content || content.isDestroyed() || content.getURL() !== url) return null;
+                const throttling = content.getBackgroundThrottling();
+                const sample = await content.executeJavaScript(
+                  `(() => {
+                  if (location.href !== ${JSON.stringify(url)}) return null;
+                  return {
+                    paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime })),
+                    visibility: document.visibilityState,
+                    width: innerWidth,
+                    height: innerHeight,
+                    scale: devicePixelRatio,
+                  };
+                })()`,
+                );
+                return !content.isDestroyed() && content.getURL() === url
+                  ? { throttling, sample }
+                  : null;
+              },
+              { id, url },
+            ),
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), 500);
+            }),
+          ]);
+          writeSync(2, `browser_fixture_timeout_paint:${JSON.stringify(paint)}\n`);
+        } catch {
+          diagnostic('viewport-observation-failed');
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       throw error;
     });
   await observeTenthViewport('after-scroll');
