@@ -36,8 +36,10 @@ const output = path.join(artifact, 'dist');
 const sessionActionsOnly = process.argv.includes('--session-actions');
 const windowHeaderOnly = process.argv.includes('--window-header');
 const shellDetailsOnly = process.argv.includes('--shell-details');
+const permissionSwitchOnly = process.argv.includes('--permission-switch');
 const pageNavigationOnly = windowHeaderOnly || process.argv.includes('--page-navigation');
-const externalValidator = sessionActionsOnly || pageNavigationOnly || shellDetailsOnly;
+const externalValidator =
+  sessionActionsOnly || pageNavigationOnly || shellDetailsOnly || permissionSwitchOnly;
 const validatorFile = path.join(directory, '../../../packages/client/src/generated/validators.js');
 await build({
   root: path.dirname(directory),
@@ -140,7 +142,10 @@ declare global {
         attempts: number;
         same: boolean;
         focused: boolean;
+        permissionVisible: boolean;
         summary: string | null;
+        summaryExpanded: boolean | null;
+        summaryVisible: boolean;
         ring: string | null;
         unrelatedReads: string[];
         opacity: string;
@@ -177,7 +182,8 @@ try {
   const modelsOnly = process.argv.includes('--model-navigation');
   const composerOnly = process.argv.includes('--composer-handoff');
   const layoutOnly = process.argv.includes('--composer-layout');
-  const permissionOnly = process.argv.includes('--permission-stability');
+  const permissionAndForms = process.argv.includes('--permission-stability');
+  const permissionOnly = permissionAndForms || permissionSwitchOnly;
   const menuOnly = permissionOnly || process.argv.includes('--composer-menu');
   const auditOnly = process.argv.includes('--session-audit');
   const sidebarOnly = process.argv.includes('--sidebar-actions');
@@ -420,7 +426,7 @@ try {
     report.cases.push(
       ...(await verifyPageNavigation(browser, server.url.toString(), artifact, windowHeaderOnly)),
     );
-  if (permissionOnly) {
+  if (permissionAndForms) {
     report.cases.push(...(await verifyFormControlStyles(browser, server.url.toString(), artifact)));
     report.cases.push(...(await verifySwitchGeometry(browser, server.url.toString(), artifact)));
   }
@@ -526,7 +532,7 @@ try {
         await page.keyboard.press('Escape');
         await page.getByRole('menu').waitFor({ state: 'hidden' });
         const popoverRefreshFrames = [];
-        for (const overlay of ['permission', 'model', 'attachment']) {
+        for (const overlay of permissionSwitchOnly ? [] : ['permission', 'model', 'attachment']) {
           const trigger =
             overlay === 'permission'
               ? '[data-permission-trigger]'
@@ -586,6 +592,8 @@ try {
         if (width === 1440) {
           await page.locator('.summary-context-meter meter').waitFor({ state: 'visible' });
           await page.getByText('暂无变更', { exact: true }).waitFor();
+          await page.locator('[data-kind="mcpTools"] summary').click();
+          await page.getByText('fixture-tool', { exact: true }).waitFor({ state: 'visible' });
         }
         const beforePermission = await editor.evaluate((node) => {
           const style = getComputedStyle(node);
@@ -593,8 +601,14 @@ try {
           const viewport = document.querySelector('.conversation-viewport')!;
           const trigger = document.querySelector('[data-permission-trigger]')!;
           const summary = document.querySelector('.session-summary-overview');
+          const meter = document.querySelector('.summary-context-meter meter');
+          const details = document.querySelector<HTMLDetailsElement>(
+            '[data-kind="mcpTools"] details',
+          );
+          const sessionRow = document.querySelector('.session-row');
           const ring = document.querySelector('.composer-context-usage');
           const model = document.querySelector('[data-model-trigger]');
+          const painted = { checkOpacity: true, checkVisibilityCSS: true };
           const unrelatedReads: string[] = [];
           const fixture = window.sessionShellFixture;
           const request = fixture.bridge.request;
@@ -747,16 +761,22 @@ try {
                   viewport === document.querySelector('.conversation-viewport') &&
                   trigger === button &&
                   model === document.querySelector('[data-model-trigger]') &&
+                  sessionRow === document.querySelector('.session-row') &&
                   summary === document.querySelector('.session-summary-overview') &&
+                  meter === document.querySelector('.summary-context-meter meter') &&
+                  details === document.querySelector('[data-kind="mcpTools"] details') &&
                   ring === document.querySelector('.composer-context-usage'),
                 focused: button === document.activeElement,
+                permissionVisible: button.checkVisibility(painted),
                 summary: summary?.textContent ?? null,
+                summaryExpanded: details?.open ?? null,
+                summaryVisible: summary?.checkVisibility(painted) ?? false,
                 ring: ring?.getAttribute('aria-label') ?? null,
                 unrelatedReads,
                 opacity: style.opacity,
                 color: style.color,
                 visible: style.visibility,
-                disabled: current.disabled,
+                disabled: current.disabled || current.readOnly,
                 value: current.value,
                 scroll: viewport.scrollTop,
                 messages: viewport.querySelectorAll('[data-message-id]').length,
@@ -773,16 +793,22 @@ try {
           return {
             opacity: style.opacity,
             color: style.color,
+            permissionVisible: trigger.checkVisibility(painted),
             scroll: viewport.scrollTop,
             messages: viewport.querySelectorAll('[data-message-id]').length,
             summary: summary?.textContent ?? null,
+            summaryExpanded: details?.open ?? null,
+            summaryVisible: summary?.checkVisibility(painted) ?? false,
             ring: ring?.getAttribute('aria-label') ?? null,
           };
         });
+        assert(beforePermission.permissionVisible);
         assert(beforePermission.scroll > 0);
         if (width === 1440) {
+          assert(beforePermission.summaryVisible);
           assert(beforePermission.summary?.includes('上下文'));
           assert(beforePermission.summary?.includes('变更'));
+          assert.equal(beforePermission.summaryExpanded, true);
           assert(beforePermission.ring?.includes('2.1%'));
         }
         const permissionFrames: ReturnType<Window['permissionSwitch']['sample']>[] = [];
@@ -828,6 +854,12 @@ try {
         }
         await permission.click();
         await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
+        await permission.and(page.locator('[aria-busy="true"]')).waitFor();
+        assert.equal(
+          await editor.isEditable(),
+          true,
+          'permission switching keeps the draft editable',
+        );
         await checkPermission('工作区内修改', true, true, false, 1);
         await page.screenshot({
           path: path.join(artifact, `${theme}-${width}-permission-pending.png`),
@@ -865,12 +897,20 @@ try {
         await permission.click();
         await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
         await checkPermission('工作区内修改', false, false, false, 2);
+        await permission.click();
+        await page.getByRole('menuitemradio', { name: /自动审核/ }).click();
+        await checkPermission('自动审核', true, true, false, 3);
+        await page.evaluate(() => window.permissionSwitch.release(true));
+        await checkPermission('自动审核', false, false, false, 3);
         const transitionFrames = await page.evaluate(() => window.permissionSwitch.finishTrace());
         assert(transitionFrames.length >= permissionFrames.length);
         for (const frame of transitionFrames) {
           assert(frame.same && !frame.disabled && frame.visible === 'visible');
+          assert(frame.permissionVisible, 'the permission button remains painted');
           assert(frame.label && ['工作区内修改', '自动审核', '完全访问'].includes(frame.label));
           assert.equal(frame.summary, beforePermission.summary);
+          assert.equal(frame.summaryExpanded, beforePermission.summaryExpanded);
+          assert.equal(frame.summaryVisible, beforePermission.summaryVisible);
           assert.equal(frame.ring, beforePermission.ring);
           assert.equal(frame.scroll, beforePermission.scroll);
           assert.equal(frame.messages, beforePermission.messages);

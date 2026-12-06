@@ -1731,6 +1731,8 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 
 ## 原会话输入区权限与停止
 
+维护权限选择器、会话读取或摘要时，以[会话权限切换](../../docs/handbook/clients/desktop/README.md#会话权限切换)为产品约定。回执确认后直接恢复选择资格。等待和冲突回读保持在权限范围内，避免通用写入的整页等待状态和整份会话回读。默认测试同时核界面连续绘制和主进程所需读取次数，允许调整实现并保留这两项行为。临时将权限等待接回页面通用忙碌状态时，浏览器回归在草稿可编辑断言处失败。 [必跑浏览器回归](test/isolated/permission-switch-browser.test.ts) · [主进程回归](test/native-permissions.test.ts)
+
 普通 [Native 页面](src/native.tsx)将 `permission.mode` 的等待状态留在原 [Composer](../../packages/ui/src/desktop/Composer.tsx) 的权限触发器。触发器保留焦点，使用 `aria-busy`、`aria-disabled` 和原事件门禁防止重复选择。编辑、导航和阅读使用各自的控制，发送等到当前权限选择确认。`unknown/failed` 继续沿原结果和准确查询入口处理，项目读取信任申请与显式测试诊断沿原入口显示。
 
 已有会话确认权限选择后，Native 在原触发器立即显示目标模式。[Main](electron/native-caller.ts)通过[控制器](src/controller.ts)将 SDK 核验的原命令保存回执直接合并进同一有效观察，并用新权限版本解锁。原命令的通知无论先到、后到或缺失，常规成功只需原写入，保留会话 View、摘要读取、Git 检查和既有阅读位置。其他位置的模式变更、冲突或回执不能补齐当前观察时，只读取当前会话的权限模式。读取短暂失败时随原会话后台退避，切换会话、信任变化或连接替换撤销该读取。明确写入失败时恢复已确认模式并用 Toast 反馈，回读后可重选。未知结果沿原命令查询。项目读取信任和工作区、连接、执行的变更仍沿各自准入处理。[交互过程验证](test/session-shell-browser-runner.fixture.ts) · [成功、冲突和原命令查询回归](test/native-permissions.test.ts)
