@@ -3143,7 +3143,12 @@ try {
         { kind: 'execute', title: '已运行', footer: /^成功$/, success: true },
         { kind: 'execute-large', title: '已运行', footer: /^成功$/, success: true },
         { kind: 'execute-model-late', title: '已运行', footer: /^成功$/, success: true },
-        { kind: 'execute-failed', title: '已运行', footer: /失败.*退出码 7/, success: false },
+        {
+          kind: 'execute-failed',
+          title: '命令执行失败',
+          footer: /^已执行 · 非零退出 · 退出码 7$/,
+          success: false,
+        },
         { kind: 'execute-unknown', title: '运行命令', footer: /结果未知/, success: false },
         { kind: 'execute-rejected', title: '运行命令', footer: null, success: false },
         { kind: 'execute-live', title: '已运行', footer: /^成功$/, success: true },
@@ -3603,11 +3608,16 @@ try {
             'Native read 原输出\n第二行 👩\nNative stderr\n',
             'Native read output order/content differs',
           );
-        if (entry.kind === 'execute-failed')
+        if (entry.kind === 'execute-failed') {
+          assert.equal(
+            await item.locator(':scope > .tool-activity-summary').getAttribute('data-status'),
+            null,
+          );
           assert.ok(
             output.includes('NATIVE_REAL_FAILURE_REASON'),
             'Native actual failure reason hidden',
           );
+        }
         if (entry.kind === 'execute-unknown')
           assert.ok(
             output.includes('NATIVE_OUTCOME_UNKNOWN_REASON'),
@@ -4267,7 +4277,12 @@ try {
       const cases = [
         { scenario: 'execute-running', title: '运行命令', footer: /执行中/, success: false },
         { scenario: 'execute-success', title: '已运行', footer: /^成功$/, success: true },
-        { scenario: 'execute-failed', title: '已运行', footer: /失败.*退出码 7/, success: false },
+        {
+          scenario: 'execute-failed',
+          title: '命令执行失败',
+          footer: /^已执行 · 非零退出 · 退出码 7$/,
+          success: false,
+        },
         { scenario: 'execute-unknown', title: '运行命令', footer: /结果未知/, success: false },
         { scenario: 'execute-rejected', title: '运行命令', footer: null, success: false },
         { scenario: 'launch-accepted', title: '已请求运行', footer: /已受理/, success: false },

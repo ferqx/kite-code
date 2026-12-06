@@ -5464,10 +5464,6 @@ body {
   height: 14px;
   flex: none;
 }
-.kite-client .shell-output[data-status="failed"] .shell-result,
-.kite-client .shell-output[data-status="unknown"] .shell-result {
-  color: var(--destructive);
-}
 .kite-client .tool-activity .diff-output {
   max-height: none;
   overflow: visible;

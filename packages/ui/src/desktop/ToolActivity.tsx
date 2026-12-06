@@ -213,7 +213,33 @@ function shellCommand(message: Message): string | undefined {
     : undefined;
 }
 
+function shellCommandFailureTitle(message: Message): string | undefined {
+  const operation = shellOperation(message);
+  const jobStatus = message.shell?.jobStatus;
+  if (
+    (operation !== 'execute' && operation !== 'launch') ||
+    message.dispatchCommitted === false ||
+    message.approval?.state === 'rejected' ||
+    message.decisionRefresh ||
+    (message.status !== 'failed' && message.status !== 'completed') ||
+    jobStatus === 'outcome_unknown' ||
+    ['planned', 'dispatching', 'running'].includes(jobStatus ?? '')
+  )
+    return;
+  if (
+    operation === 'execute' &&
+    message.status === 'failed' &&
+    (message.shell?.timedOut || message.toolResult?.terminationReason === 'timed_out')
+  )
+    return '命令执行超时';
+  if (jobStatus === 'failed' || (operation === 'execute' && message.status === 'failed'))
+    return '命令执行失败';
+  return message.status === 'failed' ? '命令启动失败' : undefined;
+}
+
 function shellTitle(message: Message): string {
+  const failureTitle = shellCommandFailureTitle(message);
+  if (failureTitle) return failureTitle;
   const operation = shellOperation(message);
   const action = {
     execute: '运行命令',
@@ -232,7 +258,6 @@ function shellTitle(message: Message): string {
       ['planned', 'dispatching', 'running'].includes(message.shell?.jobStatus ?? ''))
   )
     return action;
-  if (operation === 'execute' && message.status === 'failed') return '已运行';
   if (
     message.status === 'completed' &&
     message.shell &&
@@ -1291,6 +1316,7 @@ export function ToolActivity({
   );
   if (grouped) ask = undefined;
   const shell = !grouped && isShellMessage(message);
+  const shellFailureTitle = shell ? shellCommandFailureTitle(message) : undefined;
   const managedShell = !grouped ? shellSnapshot(message) : undefined;
   const read = !grouped && ['read_file', 'read_mcp_resource'].includes(message.toolName ?? '');
   const missingFile =
@@ -1361,7 +1387,9 @@ export function ToolActivity({
   const summaryTraceStatus =
     running || pendingReview
       ? 'running'
-      : !grouped && (inTrace ? toolTextFailed(message) : traceStatus(message) === 'error')
+      : !grouped &&
+          !shellFailureTitle &&
+          (inTrace ? toolTextFailed(message) : traceStatus(message) === 'error')
         ? 'error'
         : messages.some((item) => traceStatus(item) === 'pending')
           ? 'pending'
@@ -1399,6 +1427,7 @@ export function ToolActivity({
   const showTarget = ask || shell || !ownSummaryTitle || (!canExpand && message.settled);
   const label =
     webFetchBatch?.label ??
+    shellFailureTitle ??
     ownSummaryTitle ??
     (imageOnly
       ? imageCount && !issues.length && !running
@@ -1572,7 +1601,7 @@ export function ToolActivity({
         aria-label={
           agent
             ? `${agent.name} · ${childOperationLabel}`
-            : `${label}${!grouped && !statusInTitle && accessibleStatus ? ` · ${accessibleStatus}` : ''}`
+            : `${label}${!grouped && !statusInTitle && !shellFailureTitle && accessibleStatus ? ` · ${accessibleStatus}` : ''}`
         }
       >
         {directTraceDetails && canExpand ? (

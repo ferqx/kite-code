@@ -206,6 +206,9 @@ test('numeric Shell receipts keep one command and expanded output through pollin
       shell: { command, jobStatus: 'failed', output: 'one\ntwo\n', exitCode: 1 },
     });
     expect(f.host.querySelector('.shell-output')).toBe(output);
+    expect(f.host.querySelector('button.tool-activity-summary')).toBe(row);
+    expect(row.querySelector('.tool-activity-title')?.textContent).toBe('命令执行失败');
+    expect(row.getAttribute('data-status')).toBeNull();
     expect(output.textContent).toContain('退出码 1');
     expect(output.textContent).not.toContain('读取结果未提供');
     expect(project([failed])[0]).toMatchObject({ shell: { operation: 'read', output: 'two\n' } });
@@ -213,6 +216,10 @@ test('numeric Shell receipts keep one command and expanded output through pollin
     expect(project([starter, legacy])[0]?.shell?.output).toBe('legacy\n');
     await act(async () => f.root.render(null));
     expect((await render([starter, running, failed]))[0]?.shell?.output).toBe('one\ntwo\n');
+    expect(f.host.querySelectorAll('.shell-activity')).toHaveLength(1);
+    const reopened = f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
+    expect(reopened.querySelector('.tool-activity-title')?.textContent).toBe('命令执行失败');
+    expect(reopened.getAttribute('data-status')).toBeNull();
   } finally {
     await f.close();
   }
@@ -3861,7 +3868,8 @@ for (const [name, long, laterRows] of [
       expect(row.querySelector('.shell-output')).toBe(output);
       expect(output?.querySelector('.shell-command-text')?.textContent).toBe(command);
       expect(f.host.ownerDocument.activeElement).toBe(button);
-      expect(label()).toBe('运行了命令');
+      expect(label()).toBe('命令执行失败');
+      expect(button.getAttribute('data-status')).toBeNull();
       manager.observeShellJobFinished(scope, job.id, '4');
       await render(undefined, 5); // warm hint stays, recent projection no longer contains the Job
       expect(result()).toBe('已执行 · 非零退出 · 退出码 7');

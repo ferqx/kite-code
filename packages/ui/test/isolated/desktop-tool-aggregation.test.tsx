@@ -467,7 +467,7 @@ test('completed tool actions use past tense and only successful Skill reads show
   }
 });
 
-test('failed Shell summaries retain the executed label, command, accessible failure and original error output', async () => {
+test('a running Shell row settles in place with a neutral failure title and original error output', async () => {
   await withConversation(async ({ host, render, click }) => {
     const message: Message = {
       ...tool('failed-command', 'failed'),
@@ -475,22 +475,28 @@ test('failed Shell summaries retain the executed label, command, accessible fail
       target: 'pwd; ls; git status --short',
       toolResult: { ok: false, stderr: 'Original execution error', exitCode: 1 },
     };
-    await render([message]);
+    await render([{ ...message, status: 'running', settled: false, toolResult: undefined }]);
     await click(summary(host));
     const row = host.querySelector('.shell-activity')!;
     const button = row.querySelector<HTMLButtonElement>('.tool-activity-summary')!;
-    expect(button.textContent).toBe(`已运行${message.target}`);
-    expect(button.getAttribute('data-status')).toBe('error');
-    expect(button.querySelector('.tool-activity-title')?.textContent).toBe('已运行');
-    expect(button.textContent).not.toContain('运行失败');
-    expect(row.getAttribute('aria-label')).toContain('失败');
+    expect(button.textContent).toBe(`运行命令${message.target}`);
+    expect(button.getAttribute('data-status')).toBe('running');
     await click(button);
+    button.focus();
+    const viewport = row.querySelector('.shell-output-viewport');
+    expect(viewport).not.toBeNull();
+    await render([message]);
+    expect(row.querySelector('.tool-activity-summary')).toBe(button);
+    expect(row.querySelector('.shell-output-viewport')).toBe(viewport);
+    expect(host.ownerDocument.activeElement).toBe(button);
+    expect(host.querySelectorAll('.shell-activity')).toHaveLength(1);
+    expect(button.textContent).toBe(`命令执行失败${message.target}`);
+    expect(button.getAttribute('data-status')).toBeNull();
+    expect(row.getAttribute('aria-label')).toBe('命令执行失败');
     expect(host.querySelector('.shell-output-viewport')?.textContent).toContain(
       'Original execution error',
     );
-    expect(host.querySelector('.shell-result')?.textContent).toContain('失败');
-    expect(row.querySelector('.tool-activity-summary') === button).toBe(true);
-    expect(button.textContent).toBe(`已运行${message.target}`);
+    expect(host.querySelector('.shell-result')?.textContent).toBe('失败 · 退出码 1');
   });
 });
 
@@ -621,7 +627,12 @@ test('approval rows use icons and preserve independent execution outcomes', () =
           }
           expect(root.querySelector('.tool-step-status,.tool-activity-state')).toBeNull();
           if (item.result) {
-            expect(root.body.textContent).not.toContain(item.result);
+            if (item.result === '失败' && root.querySelector('.shell-activity')) {
+              expect(root.querySelector('.tool-activity-title')?.textContent).toBe('命令执行失败');
+              expect(
+                root.querySelector('.tool-activity-summary')?.getAttribute('data-status'),
+              ).toBeNull();
+            } else expect(root.body.textContent).not.toContain(item.result);
             expect(
               root.querySelector('.tool-activity, .tool-activity-step')?.getAttribute('aria-label'),
             ).toContain(item.result);
@@ -724,12 +735,14 @@ test('Shell result cards distinguish process outcomes from acceptance, reads, wa
     shell: NonNullable<Message['shell']>;
     status?: Message['status'];
     text?: string;
+    title?: string;
     label: string;
     success?: boolean;
     body?: string;
     reason?: string;
   }[] = [
     { shell: { operation: 'launch', accepted: true }, label: '已受理' },
+    { shell: { operation: 'launch' }, status: 'failed', title: '命令启动失败', label: '失败' },
     {
       shell: { operation: 'execute', jobStatus: 'failed', stdout: '{"errors":4}', exitCode: 1 },
       status: 'failed',
@@ -782,6 +795,7 @@ test('Shell result cards distinguish process outcomes from acceptance, reads, wa
     {
       shell: { operation: 'execute', jobStatus: 'cancelled', timedOut: true, exitCode: 143 },
       status: 'failed',
+      title: '命令执行超时',
       label: '执行超时 · 退出码 143',
     },
     {
@@ -863,7 +877,13 @@ test('Shell result cards distinguish process outcomes from acceptance, reads, wa
     );
     try {
       const root = dom.window.document;
-      expect(root.querySelector('.tool-activity-summary')?.textContent).not.toContain(item.label);
+      if (item.title) {
+        expect(root.querySelector('.tool-activity-summary')?.textContent).toBe(item.title);
+        expect(
+          root.querySelector('.tool-activity-summary')?.getAttribute('data-status'),
+        ).toBeNull();
+      } else
+        expect(root.querySelector('.tool-activity-summary')?.textContent).not.toContain(item.label);
       expect(root.querySelector('.shell-result')?.textContent).toBe(item.label);
       if (item.label.startsWith('已执行 · 非零退出'))
         expect(root.querySelector('.shell-output')?.getAttribute('data-status')).toBe('failed');
