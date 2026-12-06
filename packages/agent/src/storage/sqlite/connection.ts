@@ -21,6 +21,7 @@ import { defaultWindowsPathSecurity, privateDirectory } from '../../platform/win
 import { initializeDefaultSqliteEngine, type SqliteEngineSelection } from '../../sqlite-engine';
 import { constants, Database } from './driver';
 import { matchingSchema, supportedSchemas } from './migrations';
+import { type FileCheckStage, observeOwnerCheck } from './owner-check';
 export const FORMAT_MAJOR = 1;
 export class StoreOpenError extends Error {
   readonly code: string;
@@ -29,15 +30,22 @@ export class StoreOpenError extends Error {
     this.code = code;
   }
 }
-function validateFiles(access: ProfileAccess): void {
+function validateFiles(access: ProfileAccess, stage: FileCheckStage): void {
   // The caller already holds shared profile use before any data-unit inspection.
   assertNoSymlinkPath(access.profilePath);
-  for (const suffix of ['', '-wal', '-shm']) {
+  for (const [suffix, kind] of [
+    ['', 'database'],
+    ['-wal', 'wal'],
+    ['-shm', 'shm'],
+  ] as const) {
     assertNoSymlinkPath(access.databasePath + suffix);
-    if (existsSync(access.databasePath + suffix)) privateRegular(access.databasePath + suffix);
+    if (existsSync(access.databasePath + suffix))
+      privateRegular(access.databasePath + suffix, stage, kind);
   }
   if (existsSync(access.profilePath)) {
-    defaultWindowsPathSecurity()?.verifyDirectory(access.profilePath);
+    observeOwnerCheck(stage, 'profile-directory', () =>
+      defaultWindowsPathSecurity()?.verifyDirectory(access.profilePath),
+    );
     const stat = lstatSync(access.profilePath);
     if (
       !stat.isDirectory() ||
@@ -54,7 +62,7 @@ function validateProfileFormat(access: ProfileAccess, baseline?: URL): void {
   const path = join(access.profilePath, 'profile.json');
   assertNoSymlinkPath(path);
   if (!existsSync(path)) return;
-  privateRegular(path);
+  privateRegular(path, 'format-read', 'marker');
   if (lstatSync(path).size > 1024)
     throw new StoreOpenError('store_incompatible', 'Unsupported profile format.');
   // Read failures describe access/assets, not the profile's format. Keep them
@@ -84,7 +92,7 @@ function publishProfileFormat(profilePath: string): void {
   assertNoSymlinkPath(path);
   const checksum = supportedSchemas().at(-1)!.checksum;
   if (existsSync(path)) {
-    privateRegular(path);
+    privateRegular(path, 'format-publish', 'marker');
     if (JSON.parse(readFileSync(path, 'utf8')).schemaChecksum === checksum) return;
   }
   const temporary = join(profilePath, `.profile-${randomUUID()}.tmp`);
@@ -97,7 +105,9 @@ function publishProfileFormat(profilePath: string): void {
         mode: 0o600,
       },
     );
-    defaultWindowsPathSecurity()?.secureFile(temporary);
+    observeOwnerCheck('format-publish', 'marker-temp', () =>
+      defaultWindowsPathSecurity()?.secureFile(temporary),
+    );
     // Windows flushes the newly written marker through a writable handle.
     const file = openSync(temporary, 'r+');
     try {
@@ -124,17 +134,19 @@ export function openDatabase(
   engine?: SqliteEngineSelection | null,
 ): Database {
   if (engine === undefined) initializeDefaultSqliteEngine();
-  validateFiles(access);
+  validateFiles(access, 'before-open');
   validateProfileFormat(access);
   if (readOnly && !existsSync(access.databasePath))
     throw new StoreOpenError('store_not_found', 'Profile has no Store.');
   if (existsSync(access.databasePath)) preflight(access.databasePath);
   if (!readOnly) {
-    privateDirectory(access.profilePath);
+    observeOwnerCheck('create', 'profile-directory', () => privateDirectory(access.profilePath));
     if (!existsSync(access.databasePath)) {
       try {
         if (process.platform === 'win32')
-          defaultWindowsPathSecurity()!.createFile(access.databasePath);
+          observeOwnerCheck('create', 'database', () =>
+            defaultWindowsPathSecurity()!.createFile(access.databasePath),
+          );
         else writeFileSync(access.databasePath, '', { flag: 'wx', mode: 0o600 });
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
@@ -160,17 +172,21 @@ export function openDatabase(
       chmodSync(access.databasePath, 0o600);
       publishProfileFormat(access.profilePath);
     }
-    validateFiles(access);
+    validateFiles(access, 'after-open');
     if (existsSync(join(access.profilePath, 'profile.json')))
-      privateRegular(join(access.profilePath, 'profile.json'));
+      privateRegular(join(access.profilePath, 'profile.json'), 'after-open', 'marker');
     return database;
   } catch (error) {
     database.close(true);
     throw error;
   }
 }
-function privateRegular(path: string): void {
-  defaultWindowsPathSecurity()?.verifyFile(path);
+function privateRegular(
+  path: string,
+  stage: Parameters<typeof observeOwnerCheck>[0],
+  kind: Parameters<typeof observeOwnerCheck>[1],
+): void {
+  observeOwnerCheck(stage, kind, () => defaultWindowsPathSecurity()?.verifyFile(path));
   const stat = lstatSync(path);
   if (
     !stat.isFile() ||
@@ -188,12 +204,12 @@ export type StorePreflight =
 
 export function preflightDatabase(access: ProfileAccess, baseline: URL): StorePreflight {
   initializeDefaultSqliteEngine();
-  validateFiles(access);
+  validateFiles(access, 'preflight');
   validateProfileFormat(access, baseline);
   const journal = `${access.databasePath}-journal`;
   assertNoSymlinkPath(journal);
   if (existsSync(journal)) {
-    privateRegular(journal);
+    privateRegular(journal, 'preflight', 'journal');
     throw new StoreOpenError('store_journal_present', 'Store rollback journal requires recovery.');
   }
   if (!existsSync(access.databasePath)) return { status: 'absent' };
@@ -203,7 +219,7 @@ export function preflightDatabase(access: ProfileAccess, baseline: URL): StorePr
 /** Existing Store only. No initialization, migration, or write to its contents. */
 export function openStorePublicationConnection(access: ProfileAccess): Database {
   assertProfileAccess(access);
-  validateFiles(access);
+  validateFiles(access, 'publication');
   return new Database(
     access.databasePath,
     constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_NOFOLLOW,
@@ -214,7 +230,7 @@ function preflight(
   path: string,
   baseline = new URL('../migrations/0001-baseline.sql', import.meta.url),
 ): StorePreflight {
-  privateRegular(path);
+  privateRegular(path, 'preflight', 'database');
   const database = new Database(
     path,
     constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_NOFOLLOW,
