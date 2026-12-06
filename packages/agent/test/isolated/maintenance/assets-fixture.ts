@@ -61,8 +61,10 @@ function retainLegacyDatabaseFixture(
             ?.count !== 0)
       )
         throw Error('legacy_fixture_requires_empty_db6_additions');
-      if (version === target) return;
       db.run('BEGIN IMMEDIATE');
+      // The current Desktop writer creates these indexes even on DB6/7. Historical DB5/6 did not have them.
+      db.run('DROP INDEX IF EXISTS caller_intents_pending');
+      db.run('DROP INDEX IF EXISTS caller_intents_invalid');
       if (version === 7) db.run('DROP TABLE mcp_intents');
       if (target === 5) {
         db.run('DROP TABLE configuration_intents');
