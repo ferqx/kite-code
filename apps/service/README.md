@@ -327,7 +327,7 @@ SSE 从单一扫描游标读取持久变更。未来、过期或格式错误的�
 
 | 隔离矩阵 | 核对范围 |
 | --- | --- |
-| 默认4个Model槽 | 4个实际父流、12个排队child；准确根取消后对应排队child没有向Provider派发 |
+| 默认4个Model槽 | 任意父子组合组成4个实际流，逐一对照 Runtime 的 Model dispatch；取消原根后，其已开始的 attached child 流停止，尚未开始的不再向 Provider 派发。确定排队的取消由 [Core 专项](../../packages/agent/test/isolated/child/runtime.test.ts) 单独验证。 |
 | 可信Host显式16槽 | 4个实际父流＋12个实际child流，并行正文读取与取消 |
 | 可信Host显式32槽 | 8个实际父流＋24个实际child流，追加30秒持续读取压力 |
 

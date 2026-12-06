@@ -370,29 +370,21 @@ for (const stage of [
         expect(
           roots.every((view) => view.runs.some((run) => run.isActive && run.status === 'running')),
         ).toBe(true);
-        expect(
-          roots.every((view) =>
-            view.executions.some(
-              (execution) => execution.kind === 'model' && execution.status === 'dispatching',
-            ),
-          ),
-        ).toBe(true);
+        const dispatching = (view: (typeof roots)[number]) =>
+          view.executions.some(
+            (execution) => execution.kind === 'model' && execution.status === 'dispatching',
+          );
         const children = await Promise.all(
           items.map((item) => client.getView(item.execution.childSessionId!)),
         );
         if (stage.slots > 4) {
+          expect(roots.every(dispatching)).toBe(true);
           expect(
             children.every((view) =>
               view.runs.some((run) => run.isActive && run.status === 'running'),
             ),
           ).toBe(true);
-          expect(
-            children.every((view) =>
-              view.executions.some(
-                (execution) => execution.kind === 'model' && execution.status === 'dispatching',
-              ),
-            ),
-          ).toBe(true);
+          expect(children.every(dispatching)).toBe(true);
           expect(
             children.every((view) =>
               view.messages.some(
@@ -401,14 +393,20 @@ for (const stage of [
             ),
           ).toBe(true);
         } else {
-          expect(
-            children.every(
-              (view) =>
-                !view.executions.some(
-                  (execution) => execution.kind === 'model' && execution.status === 'dispatching',
-                ),
-            ),
-          ).toBe(true);
+          // The shared semaphore does not promise parent-first acquisition.
+          const childLabels = children.map((view, index) => {
+            const match = /^Load child ([0-2])$/.exec(view.session.title);
+            expect(match).not.toBeNull();
+            return `${items[index]!.session.id}-child-${match![1]}`;
+          });
+          expect(new Set(childLabels).size).toBe(stage.roots * 3);
+          const liveModels = [
+            ...roots.filter(dispatching).map((view) => view.session.id),
+            ...childLabels.filter((_, index) => dispatching(children[index]!)),
+          ];
+          expect(liveModels.sort()).toEqual([...source.active.keys()].sort());
+          expect(liveModels).toHaveLength(stage.slots);
+          expect(childLabels.some((label) => !source.started.has(label))).toBe(true);
         }
       };
       await verifyPublicHealth();
@@ -553,6 +551,9 @@ for (const stage of [
       }
       const fdDuring = await descriptors(host.pid);
       const detached = items.filter((item) => item.session.id === 'root-1');
+      const startedAttachedChildren = () =>
+        [...source.started].filter((label) => label.startsWith('root-0-child-')).sort();
+      const attachedBeforeStop = startedAttachedChildren();
       await client.cancelCommand('root-0', {
         expectedStoreId: storeId,
         commandId: 'cancel-attached-root',
@@ -574,8 +575,13 @@ for (const stage of [
               item.execution.status !== 'dispatching',
           );
       }, 'attached-children-stopped');
-      if (stage.slots === 4)
-        expect([...source.started].some((label) => label.startsWith('root-0-child-'))).toBe(false);
+      if (stage.slots === 4) {
+        expect(startedAttachedChildren()).toEqual(attachedBeforeStop);
+        await until(
+          () => attachedBeforeStop.every((label) => source.canceled.has(label)),
+          'attached-provider-streams-stopped',
+        );
+      }
       await client.cancelCommand('root-1', {
         expectedStoreId: storeId,
         commandId: 'cancel-detached-parent',
