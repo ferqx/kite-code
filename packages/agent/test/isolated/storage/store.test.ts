@@ -1,12 +1,23 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { semanticDigest } from '../../../src/json';
 import { acquireProfileAccess, resolveProfile } from '../../../src/platform/profile';
-import { privateDirectory } from '../../../src/platform/windows-path-security';
+import {
+  defaultWindowsPathSecurity,
+  privateDirectory,
+} from '../../../src/platform/windows-path-security';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
 
@@ -54,6 +65,27 @@ async function rejects(promise: Promise<unknown>, code: string) {
   }
 }
 describe('real unified SQLite Store', () => {
+  test('publishes the format marker privately and reopens it unchanged', async () => {
+    const options = fixture();
+    const { profilePath } = resolveProfile(options);
+    const writer = await openSqliteStore(options);
+    stores.push(writer);
+    const marker = join(profilePath, 'profile.json');
+    if (process.platform === 'win32') defaultWindowsPathSecurity()!.verifyFile(marker);
+    const original = readFileSync(marker, 'utf8');
+    expect(JSON.parse(original)).toEqual({
+      formatMajor: 1,
+      schemaChecksum: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(readdirSync(profilePath).filter((name) => name.startsWith('.profile-'))).toEqual([]);
+    const { storeId } = await writer.getMetadata();
+    await writer.close();
+    stores.pop();
+    const reader = await openSqliteStore({ ...options, mode: 'readonly' });
+    stores.push(reader);
+    expect((await reader.getMetadata()).storeId).toBe(storeId);
+    expect(readFileSync(marker, 'utf8')).toBe(original);
+  });
   test('short writer contention admits the original command once after the competing transaction releases', async () => {
     const { store, options, expectedStoreId } = await setup();
     const competing = new Database(join(options.dataRoot, options.profile, 'core.db'));

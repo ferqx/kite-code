@@ -97,23 +97,20 @@ function publishProfileFormat(profilePath: string): void {
   }
   const temporary = join(profilePath, `.profile-${randomUUID()}.tmp`);
   try {
-    writeFileSync(
-      temporary,
-      JSON.stringify({ formatMajor: FORMAT_MAJOR, schemaChecksum: checksum }),
-      {
-        flag: 'wx',
-        mode: 0o600,
-      },
-    );
-    observeOwnerCheck('format-publish', 'marker-temp', () =>
-      defaultWindowsPathSecurity()?.secureFile(temporary),
-    );
-    // Windows flushes the newly written marker through a writable handle.
-    const file = openSync(temporary, 'r+');
-    try {
-      fsyncSync(file);
-    } finally {
-      closeSync(file);
+    const marker = JSON.stringify({ formatMajor: FORMAT_MAJOR, schemaChecksum: checksum });
+    if (process.platform === 'win32') {
+      // Establish the private descriptor at CREATE_NEW, then verify and flush that same handle.
+      observeOwnerCheck('format-publish', 'marker-temp', () =>
+        defaultWindowsPathSecurity()!.writePrivateFile(temporary, Buffer.from(marker, 'utf8')),
+      );
+    } else {
+      writeFileSync(temporary, marker, { flag: 'wx', mode: 0o600 });
+      const file = openSync(temporary, 'r+');
+      try {
+        fsyncSync(file);
+      } finally {
+        closeSync(file);
+      }
     }
     renameSync(temporary, path);
     if (process.platform !== 'win32') {
