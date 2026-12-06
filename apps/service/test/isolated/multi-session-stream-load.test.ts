@@ -48,7 +48,8 @@ function provider() {
           function: {
             name: 'spawn_agent',
             arguments: JSON.stringify({
-              prompt: `load-root-${root} child-index-${index}`,
+              task_name: `Load child ${index}`,
+              message: `load-root-${root} child-index-${index}`,
             }),
           },
         }));
