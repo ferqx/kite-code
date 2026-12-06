@@ -48,7 +48,7 @@ import { isTuiRunActive } from '../src/tui/presentation/selectors';
 import { projectOutputBlockTimeline } from '../src/tui/presentation/timeline';
 import { TuiUserInputProvider } from '../src/tui/provider';
 import { type Action, eventReducer as canonicalEventReducer } from '../src/tui/reducers';
-import type { RunStatusSnapshot } from '../src/tui/run-status';
+import { deriveRunStatusSnapshot, type RunStatusSnapshot } from '../src/tui/run-status';
 import StatsLine from '../src/tui/StatsLine';
 import StatusBar from '../src/tui/StatusBar';
 import type {
@@ -673,6 +673,22 @@ describe('StatusBar', () => {
       />,
     );
     expect(lastFrame()).toContain('Cancelling');
+  });
+
+  test('shows required background waiting instead of active model work', () => {
+    const { lastFrame } = render(
+      <StatusBar
+        runStatus={fakeRunStatus({
+          phase: 'working',
+          verb: 'Waiting',
+          note: 'background results',
+          waiting: 'background',
+        })}
+        running
+      />,
+    );
+    expect(lastFrame()).toContain('Waiting · background results');
+    expect(lastFrame()).not.toContain('Working');
   });
 });
 
@@ -1810,6 +1826,51 @@ describe('InputBlock', () => {
     expect(frame.match(/Choose a scope/g)).toHaveLength(1);
   });
 
+  test('submits option ids for validation and semantic text for Agent context', async () => {
+    const submitted: unknown[] = [];
+    let resolved: { answer: string; answers?: Record<string, string> } | undefined;
+    const provider = fakeProvider();
+    provider.setActionSink((action) => {
+      submitted.push(action);
+    });
+    const question = fakeQuestion({
+      questions: [
+        {
+          id: 'scope',
+          question: 'Choose a scope',
+          options: [{ id: 'small', label: 'Small' }],
+          allow_free_text: true,
+        },
+      ],
+    });
+    const { stdin } = render(
+      <InputBlock
+        interactionId="ask-scope"
+        question={question}
+        provider={provider}
+        onResolved={(answer, answers) => {
+          resolved = { answer, answers };
+        }}
+      />,
+    );
+
+    stdin.write('\r');
+    for (let attempt = 0; attempt < 50 && resolved === undefined; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(submitted).toContainEqual({
+      type: 'input',
+      interactionId: 'ask-scope',
+      text: 'Choose a scope: Small',
+      answers: { scope: 'small' },
+    });
+    expect(resolved).toEqual({
+      answer: 'Choose a scope: Small',
+      answers: { scope: 'Small' },
+    });
+  });
+
   test('hides the multi-question test prefix from the current title', () => {
     const question = fakeQuestion({
       questions: [
@@ -2272,6 +2333,79 @@ describe('InputLine', () => {
     await Promise.resolve();
 
     expect(submitted).toEqual(['/help', '/clear']);
+    view.unmount();
+  });
+
+  test('restores a submitted prompt when asynchronous steering rejects it', async () => {
+    let restore!: () => void;
+    const view = render(
+      <InputLine
+        mode="prompt"
+        onSubmit={(_value, restoreSubmittedInput) => {
+          restore = restoreSubmittedInput;
+        }}
+        workspace={process.cwd()}
+      />,
+    );
+
+    view.stdin.write('keep this guidance');
+    await Promise.resolve();
+    view.stdin.write('\r');
+    await Promise.resolve();
+    expect(view.lastFrame()).not.toContain('keep this guidance');
+
+    restore();
+    await waitForFrameText(view.lastFrame, 'keep this guidance');
+    view.unmount();
+  });
+
+  test('restores rejected guidance without overwriting a newer draft', async () => {
+    let restore!: () => void;
+    const view = render(
+      <InputLine
+        mode="prompt"
+        onSubmit={(_value, restoreSubmittedInput) => {
+          restore = restoreSubmittedInput;
+        }}
+        workspace={process.cwd()}
+      />,
+    );
+
+    view.stdin.write('first guidance');
+    await Promise.resolve();
+    view.stdin.write('\r');
+    await Promise.resolve();
+    view.stdin.write('new draft');
+    await Promise.resolve();
+    restore();
+    await waitForFrameText(view.lastFrame, 'first guidance');
+
+    expect(view.lastFrame()).toContain('new draft');
+    view.unmount();
+  });
+
+  test('parent-owned draft restoration preserves submitted input history', async () => {
+    const props = {
+      mode: 'prompt' as const,
+      onSubmit: () => {},
+      workspace: process.cwd(),
+    };
+    const view = render(<InputLine {...props} />);
+    view.stdin.write('history item');
+    await Promise.resolve();
+    view.stdin.write('\r');
+    await Promise.resolve();
+
+    view.rerender(
+      <InputLine
+        {...props}
+        restoreRequest={{ revision: 1, value: 'restored rejected guidance' }}
+      />,
+    );
+    await waitForFrameText(view.lastFrame, 'restored rejected guidance');
+    view.stdin.write('\u001B[A');
+    await waitForFrameText(view.lastFrame, 'history item');
+    expect(view.lastFrame()).not.toContain('restored rejected guidance');
     view.unmount();
   });
 });
@@ -4238,7 +4372,7 @@ describe('BlockRenderer', () => {
     expect(frame.split('\n').filter((l) => l.trim())).toHaveLength(1);
   });
 
-  test('text block with thoughtElapsedMs renders merged Thought header above content (ADR-0026)', () => {
+  test('text block with thoughtElapsedMs renders merged Thought header above content', () => {
     const block = {
       id: 1,
       kind: 'text',
@@ -5862,6 +5996,63 @@ describe('App', () => {
     expect(lines[secondQueuedLine + 1]?.trim()).toBe('');
   });
 
+  test('background waiting accepts steering input and whole-run cancellation', async () => {
+    const submitted: string[] = [];
+    const actions: Action[] = [];
+    let aborted = 0;
+    const authority = activeRuntimeAuthority(
+      2,
+      'run-required-background',
+      'turn-required-background',
+    );
+    const state = fakeState({
+      activeSessionId: 'session-a',
+      runPromptPresented: true,
+      runtimeAuthority: {
+        ...authority,
+        currentRun: {
+          ...authority.currentRun!,
+          status: 'waiting',
+          waitingReason: { kind: 'required_background', taskIds: ['task-required'] },
+        },
+      },
+    });
+    const view = render(
+      <App
+        state={state}
+        dispatch={(action) => actions.push(action)}
+        onToggleReason={noop}
+        provider={fakeProvider()}
+        onAbort={() => aborted++}
+      >
+        <InputLine mode="prompt" onSubmit={(value) => submitted.push(value)} workspace="/test" />
+      </App>,
+    );
+
+    expect(deriveRunStatusSnapshot(state).waiting).toBe('background');
+    expect(view.lastFrame()).toContain('Waiting · background results');
+    expect(view.lastFrame()).toContain('❯');
+    expect(view.lastFrame()).not.toContain('Waiting for response...');
+    view.stdin.write('check the latest child result');
+    await Promise.resolve();
+    view.stdin.write('\r');
+    await Promise.resolve();
+    expect(submitted).toEqual(['check the latest child result']);
+    expect(state.runtimeAuthority?.currentRun).toEqual(
+      expect.objectContaining({
+        runId: 'run-required-background',
+        status: 'waiting',
+        waitingReason: { kind: 'required_background', taskIds: ['task-required'] },
+      }),
+    );
+
+    view.stdin.write('\u0003');
+    await Promise.resolve();
+    expect(actions).toContainEqual({ type: 'CTRL_C' });
+    expect(aborted).toBe(1);
+    view.unmount();
+  });
+
   test('keeps the Working status when a queued prompt appears', async () => {
     const initial = fakeState({
       activeSessionId: 'session-a',
@@ -6941,6 +7132,27 @@ describe('App', () => {
 // ── SubAgent block rendering ──
 
 describe('SubAgentBlock rendering', () => {
+  test('distinguishes creation, reconciliation waiting, and interruption', () => {
+    const block = {
+      id: 1,
+      kind: 'subagent' as const,
+      subagentId: 'child-status',
+      role: 'review' as const,
+      task: '检查状态',
+      status: 'creating' as const,
+      summary: '',
+      toolCallCount: 0,
+      durationMs: 0,
+      steps: [],
+    };
+    const { lastFrame, rerender } = render(<SubAgentBlock block={block} />);
+    expect(lastFrame()).toContain('创建中');
+    rerender(<SubAgentBlock block={{ ...block, status: 'suspended' }} />);
+    expect(lastFrame()).toContain('等待结果核对');
+    expect(lastFrame()).not.toContain('等待你的批准');
+    rerender(<SubAgentBlock block={{ ...block, status: 'interrupted' }} />);
+    expect(lastFrame()).toContain('已中断');
+  });
   test('renders running subagent block with steps', () => {
     const block = {
       id: 1,

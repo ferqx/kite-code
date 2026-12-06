@@ -24,45 +24,42 @@ Kite Code 使用多种模型帮助你理解代码、修改文件、运行命令�
 
 ## 快速开始
 
-需要先安装 [Bun](https://bun.sh/)。
+使用 Bun 1.4.4 安装锁定依赖、构建 workspace 并启动开发版桌面窗口。
 
 ```bash
-bun install
-bun run tui
+bun install --frozen-lockfile
+bun run build
+bun run desktop:dev
 ```
 
-源码开发命令会通过stdio启动同build、由TUI parent持有的App Server，不构建Web资产，也不发现共享进程。`/status`只显示transport、
-profile、build、App Server版本与已验证的配对状态；TUI退出后Session仍持久保留。
-首次启动时，按照界面引导配置模型Provider。
+桌面窗口使用 Electron 自带的 Node.js 启动配套 Service，安装版自带该运行时。源码仓库继续用 Bun 管理依赖、构建和测试。安装步骤见[桌面手册](docs/handbook/clients/desktop/README.md)，源码启动见[本地开发](docs/development/local-development.md)。
 
-Headless CLI：
+要在终端非交互执行任务，先构建 Terminal 候选，再启动 CLI。
 
 ```bash
+bun run release:build
 bun run agent run \
   --workspace . \
   --trust-workspace \
   --task "检查并修复测试"
 ```
 
-完整参数以 `bun run agent --help` 为准。
+当前参数以 `bun run agent --help` 为准。Shell 能否使用取决于平台和候选。当前证据与限制见[平台支持](docs/active/execution-platform-support.md)和[实施进度](docs/plans/unified-agent-refactor-v1-progress.md)。
 
 ## 本地 Service 与 Web
 
-不打开TUI时，可使用以下命令构建Web assets、显式启动App Server daemon并打印稳定的loopback根地址：
+`bun run server` 显式启动选定候选的本机 daemon 并打印只读 Web 地址。`bun run agent server start|status|stop|restart` 管理这个显式 daemon；`bun run agent web` 只发现已有实例。Browser 经 Cookie Gateway 使用同一公共只读 API；关闭视图不取消活动 Run。
 
-```bash
-bun run server
-```
-
-daemon根地址就是Web入口；同一origin提供`/v1`与`/api-docs`。默认TUI/CLI各有配套stdio App Server并共享durable
-`kite-session.sqlite` facts；它们不打开Web端口。访问daemon的`/`会建立HttpOnly只读Browser session。显式daemon生命周期为
-`bun run agent server start|status|stop`；`bun run agent web`只发现已运行daemon。
-`bun run --cwd apps/kite-web dev`仍只是前端开发用的Vite asset server。
+开发时先执行 `bun run build`，再使用 `web:dev`、`cli:dev` 或 `tui:dev`，它们固定明确的 `development` profile。Web 前台 launcher 退出时关闭其所属 Service。当前行为由[Web](apps/web/README.md)与[CLI/TUI](apps/cli/README.md)负责；profile 和制品选择见[本地开发](docs/development/local-development.md)。
 
 ## 文档
 
 - [产品手册](docs/handbook/README.md)：共享概念、各客户端指南、命令与问题处理。
-- [TUI 手册](docs/handbook/clients/tui/README.md) · [Web 手册](docs/handbook/clients/web/README.md)
+- [桌面手册](docs/handbook/clients/desktop/README.md) · [Web 手册](docs/handbook/clients/web/README.md) · [TUI 手册](docs/handbook/clients/tui/README.md)
 - [CLI](docs/handbook/cli/README.md) · [Server](docs/handbook/server/README.md) · [能力对照](docs/handbook/capabilities.md)
 - [开发文档](docs/development/README.md)：架构、模块入口和验证。
 - [有效计划](docs/plans/README.md)
+
+## 通用 Agent V1.3 当前入口
+
+根 build、typecheck、默认测试、CLI/TUI 和 release 工具已选择十个当前 workspace（含纯 Trajectory 协议与 Trace SDK）。正式 `agent` / `tui` 前先运行 `bun run build` 与 `bun run release:build`；开发入口保持明确 development profile。当前行为及资格限制见[实施进度](docs/plans/unified-agent-refactor-v1-progress.md)与[release control](docs/active/release-control.md)。完整 V1.3 与三平台发布资格仍在实施。

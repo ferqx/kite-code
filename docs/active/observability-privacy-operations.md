@@ -1,10 +1,10 @@
 # 本地无正文 Observability 与运营边界
 
 状态：active
-读取时机：修改本地结构化指标、health/status、alert、kill switch、incident runbook 或退出 flush 时。
-验证：`bun test tests/observability`、`bun run scripts/operations/rehearse-agent-incident.ts`、
+读取时机：修改本地结构化指标、health/status、alert、kill switch、incident runbook、Trace 外发授权或退出 flush 时。
+验证：`bun test ./tests/integration/observability`、`bun run scripts/operations/rehearse-agent-incident.ts`、
 `bun run typecheck`、`bun run check:core-boundary`。
-相关：ADR-0056、ADR-0063、ADR-0069、Phase 3。
+相关：[Agent Note 0056](../../.agents/notes/implemented/architecture/2026-07-30-metadata-first-data-boundaries.md)、[Agent Note 0063](../../.agents/notes/implemented/process/2026-08-02-no-content-observability-and-single-maintainer-operations.md)、[Agent Note 0069](../../.agents/notes/implemented/process/2026-08-04-first-release-terminal-scope.md)、Phase 3。
 
 当前运营范围只有本地 metadata-only 结构化状态、health/status、disable-only kill switch、incident
 runbook 与本地 rehearsal。项目不建立 external cohort、长期服务等级/error-budget 资格、分阶段运营
@@ -12,7 +12,25 @@ runbook 与本地 rehearsal。项目不建立 external cohort、长期服务等�
 当前版本不包含 synthetic evaluation cassette。reporter、metric、status 与 observability artifact 都不能读取
 Production Model Artifact 或任何未来实验输入，也不能把 Runtime restore/replay authority 当作 telemetry consent。
 
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
+[独立本地 rehearsal](../../scripts/operations/rehearse-agent-incident.ts)与同目录 metadata/evidence 工具保留，依赖通用发布脚本而非旧 Runtime。合成回放仍标记 `synthetic_contract_only`、`operationsReady=false` 与 evidence `not_run`；恢复源码和受控测试不恢复 cohort、长期 SLO 或任何运营资格。
+
+## 用户授权的 Trace 产品通道
+
+[Service TraceHost](../../apps/service/src/trace-extensions/README.md)是独立产品通道，明确安装、数据范围、metadata／Evidence、原身份、历史、精确 HTTP Origin、私网和用途凭据分别授权后才消费，不从工具审批、Full 模式、项目配置或运营 reporter 继承权限。默认事件使用每安装稳定的不可逆引用，无正文、路径、自由异常或原身份；完整材料另经原 typed owner、准确事件／版本与当前 grant，按用户显式 full 内容选择读取，撤权封住后续块与发送。
+
+闭合 Evidence enum 增加 `tool_input` 不扩大既有 manifest 或已存 grant：新种类必须先声明并显式重新授权，原 batch／lease 继续核当前种类许可和 epoch。第一方轨迹的闭合 display（含有界公开消息／操作摘要）、完整公开参数、typed 工具结果及压缩 accounting 不自动变成 Trace metadata；display 在第三方 schema 与 Service 投影中排除，timing、usage 与原身份仍各自通过原 allowlist／grant。工作台的筛选、展开、原始内容或含材料导出也不授予外发，私有 binding／reasoning／transport 不因页面命名为“原始”开放。[负向与兼容回归](../../apps/service/test/isolated/trajectory-workbench-compat.test.ts)覆盖旧授权不扩种类及压缩 metadata 不旁路。
+
+Kite 桌面会话手动展开思考时，读取已观察到的原会话消息及其 Model Execution 对应的公开 `output.reasoning`，用于当前窗口阅读。原模型输出授权与读取租约仍生效，私有 continuation、凭据、压缩内部思考与观测和第三方 Trace 通道各自保有原数据边界。实现归 [Desktop owner](../../apps/desktop/README.md#会话消息渲染验证)。
+
+可靠消费库只复制已获准安全 envelope；原 Store／GC 删除只影响尚未复制事实和未取得材料，不撤回已复制队列／自包含 OTel spool，也不回退旧 ACK。取消任务／撤权仍停止未发送项，未知在途结果保留。OTel 私有持久接受与远端 full／partial／permanent／transient／unconfirmed 分开报告；任何状态都不授予 Runtime 重放权。当前参考集成、官方版本／映射锁定和本机接收端证据归 [OTel owner](../../apps/service/src/trace-integrations/opentelemetry/README.md)。下文运营 metric／health／reporter 的无正文、默认关闭及无远程 transport 约束继续独立适用。
+
 ## 数据与启用边界
+
+Native 待发送图片、文件副本与路径引用是私有草稿，由 [Desktop 附件 owner](../../apps/desktop/README.md#待发送附件的本机恢复)按准确范围与容量保存在固定 profile 的受保护存储中。恢复不调用模型、不扩大本机路径权限；正文、文件名、路径、原始字节和自由异常不得进入 metric、health、诊断日志或外发 Trace。删除与核销只影响准确对应条目，不授予请求重放权限。
+
+现有 `~/.kite-code/kite-code.jsonc` 的 provider.apiKey 仅由 Service 用户源在私有宿主解析，列表不访问凭据后端，公开配置与模型/Run snapshot 只使用 opaque reference。替换 key 写入用户级 `user-models` OS namespace 后保存引用，未修改明文不自动迁移。paired launcher 的有限环境只补充宿主 HOME（Windows 同时 USERPROFILE）以保持用户目录一致，仍不继承模型凭据环境变量。用户目录、key、endpoint 与原配置正文不得进入下述 metric、health/status、诊断 stderr 或运营 artifact。
 
 `observabilityMetrics=false`，普通 CLI/TUI 入口没有 artifact telemetry authority 或默认网络 transport。
 project 配置只能关闭观测能力，不能开启远程发送、提供 endpoint secret 或扩大 release ceiling。仓库中
@@ -25,7 +43,7 @@ Workspace/Store authority identity 不属于诊断输入，也不得写入 Runti
 stderr）、Session Logger、metric、health/status、report 或 observability artifact。canonical Runtime Event
 本身是否持久化只由 Runtime Store contract 决定，不由 observability 规则删除。
 
-ADR-0143 允许用户本地 TUI/CLI 的 closed presentation event 保留 reasoning、工具参数/结果与普通路径；该
+[Agent Note 0143](../../.agents/notes/implemented/bug-fix/2026-08-26-local-runtime-presentation-fidelity.md) 允许用户本地 TUI/CLI 的 closed presentation event 保留 reasoning、工具参数/结果与普通路径；该
 产品展示面不是 observability。其正文可以进入 canonical Runtime Session history 并由 History Client 回放，
 但不得复制到本节定义的 metric、health、diagnostic stderr、reporter 或运营 artifact。
 
@@ -35,6 +53,7 @@ allowlist 只接受有限 metric/attribute 枚举与有限数值；单样本 can
 metric、日志、报告或 artifact。未知 route/capability 只能折叠为固定低基数 alias，不能携带原值。
 运行时权限切换的 `interaction_mode.changed` 是 Runtime Store 审计事实，不产生 observability metric 或
 属性；其 user source 与时间戳不得通过观测通道外发。
+当前 Native 启动报告由 Service 的[闭合诊断 codec](../../apps/service/src/startup-diagnostic.ts)和 paired 私有管道交接，只接受实际 `data_unavailable/opening_store` 分类与阶段，拒绝未知字段。报告保有限版本、null 格式号和固定处理提示，不含原异常、stderr、路径、身份、bootstrap 或正文；Main 的系统对话框路径仅用于本次独占新文件写入，不进入诊断对象或 renderer，具体 owner 归[桌面启动保存](../../apps/desktop/README.md#原启动诊断保存)。
 TUI 历史会话打开的 `NODE_DEBUG=kite-session` 是显式 opt-in 的本地诊断，不是 metric 或远程 transport。
 它只允许输出固定 admission/replay stage 和闭集 failure code；即使本地启用，也不得输出 thread/session ID、
 Workspace/Store path、Project digest、事件正文或原始异常。cleanup failure 使用同一约束，且只作为 primary

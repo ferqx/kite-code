@@ -1,0 +1,108 @@
+.kite-client.native-settings-floating {
+  --settings-inset-top: 20px;
+  --settings-inset-bottom: 20px;
+  --settings-width: min(1016px, calc(100vw - 32px));
+  --settings-height: min(
+    732px,
+    calc(100dvh - var(--settings-inset-top) - var(--settings-inset-bottom))
+  );
+  --settings-centered-top: calc(
+    (100dvh - var(--settings-height) + var(--settings-inset-top) - var(--settings-inset-bottom)) /
+    2
+  );
+  --settings-top: var(--settings-centered-top);
+  --settings-titlebar-height: 48px;
+  --settings-radius: 20px;
+}
+/* The native traffic lights sit above the renderer's content, including at minimum height. */
+:root:is([data-settings-macos], [data-native-window][data-platform="macos"])
+  .kite-client.native-settings-floating {
+  --settings-inset-top: 52px;
+  --settings-inset-bottom: 24px;
+}
+/* Lay out the dialog on a device pixel before painting its navigation. */
+@supports (top: round(nearest, 1px, 1px)) {
+  :root[data-platform="windows"] .kite-client.native-settings-floating {
+    --settings-top: max(
+      var(--settings-inset-top),
+      round(nearest, var(--settings-centered-top), var(--settings-device-pixel, 1px))
+    );
+  }
+}
+.native-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+.native-settings-backdrop {
+  background: rgb(18 18 18 / 16%);
+}
+.kite-client.native-settings-floating {
+  box-sizing: border-box;
+  position: fixed;
+  inset: var(--settings-top) auto auto 50%;
+  translate: -50% 0;
+  z-index: 51;
+  width: var(--settings-width);
+  height: var(--settings-height);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--settings-radius);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 30%);
+}
+@supports (backdrop-filter: blur(1px)) {
+  @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+    :root {
+      --settings-backdrop-blur: blur(4px);
+    }
+    .kite-client.native-settings-floating {
+      background: transparent;
+    }
+    html:not([data-native-settings-view]) .native-settings-backdrop {
+      backdrop-filter: var(--settings-backdrop-blur);
+    }
+    /* Blur the app without re-compositing its translucent native sidebar. */
+    html[data-native-settings-painted] #root {
+      filter: var(--settings-backdrop-blur);
+    }
+  }
+}
+@media (forced-colors: none) {
+  [data-theme="dark"] .kite-client.native-settings-floating {
+    --background: #1f1f1f;
+    --page-background: var(--background);
+    --sidebar: #191919;
+    --card: #2a2a2a;
+    --accent: #3b3b3b;
+    --border: #303030;
+    --scrollbar-thumb: #6d6d6d;
+    --scrollbar-thumb-hover: #818181;
+  }
+  [data-theme="dark"]
+    .kite-client.native-settings-floating
+    .native-settings-rail
+    .sidebar-navigation-action[aria-pressed="true"] {
+    background-color: var(--accent);
+  }
+  [data-theme="dark"]
+    .kite-client.native-settings-floating
+    :is(.ui-form-control, .settings-provider-form input) {
+    --input: #6d6d6d;
+    --ring: var(--foreground);
+  }
+}
+.kite-client.native-settings-discard {
+  z-index: 53;
+  max-width: min(420px, calc(100vw - 36px));
+}
+.native-settings-discard-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

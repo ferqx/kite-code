@@ -1,0 +1,1001 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { lstat, mkdir, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { AgentError, type AgentRuntime } from '@kite-ai/agent';
+import type { Json } from '@kite-ai/agent/extensions';
+import {
+  type DesktopStartupWorktreeWorker,
+  disposeStartupWorktreeGate,
+  fenceStartupWorktreeGate,
+  initializeStartupWorktreeGate,
+  inspectWorktreeSource,
+  isDesktopStartupWorktreeRoot,
+  parseGitWorktreeInput,
+  readStartupWorktreeGitProgress,
+  releaseRecordedWorktreeLock,
+  removeOwnedEmptyWorktreeDirectory,
+  requestStartupWorktreeStop,
+  resolveDefaultWorktreeTarget,
+  type StartupWorktreeCleanup,
+  type StartupWorktreeGate,
+  type StartupWorktreeGitResults,
+  sameWorktreePathIdentity,
+  sameWorktreeRepositoryAnchor,
+  tryAcquireStartupWorktreeLease,
+  validateWorktreePlan,
+  type WorktreeFrame,
+  type WorktreePlan,
+  worktreeCreateGitArguments,
+  worktreeDigest,
+  worktreePathIdentity,
+} from '@kite-ai/agent/permissions/shell';
+import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
+import type {
+  AdvanceStartupWorktree,
+  DesktopShellBackend,
+  StartupWorktreeAttempt,
+  StartupWorktreeScope,
+} from '@kite-ai/agent/storage';
+import { defaultWindowsPathSecurity } from '@kite-ai/agent/windows-path-security';
+import {
+  type StartupWorktreeAttemptView,
+  type StartupWorktreePort,
+  startupWorktreeGitResultsSchema,
+} from './desktop-startup-worktree';
+import type { PermissionManagementPort } from './permission-management';
+import { inspectExecutionRoot } from './session-execution-root';
+import { createWorktreeHost } from './worktree-host';
+
+interface Mutation {
+  token: string;
+  plan: WorktreePlan;
+}
+interface Evidence {
+  anchor?: ReturnType<typeof inspectWorktreeSource>;
+  parent?: { path: string; identity: ReturnType<typeof worktreePathIdentity> };
+  trustRevision?: string;
+  branch?: string;
+  customRoot?: string;
+  create?: Mutation;
+  remove?: Mutation;
+  allocation?: StartupWorktreeCleanup['allocation'];
+  gitResults?: StartupWorktreeGitResults;
+  cleanup?: { outcome: 'retained'; reason: 'worktree_allocation_unverified' };
+}
+interface CoordinatorOptions {
+  runtime: AgentRuntime;
+  subjectId: string;
+  controlDirectory: string;
+  permissions: Pick<PermissionManagementPort, 'readTrust'>;
+  shellSelection?: () => Promise<DesktopShellBackend>;
+  readCustomRoot?(storeId: string): Promise<string | undefined>;
+  worker(input: {
+    source: string;
+    sessionId: string;
+    signal: AbortSignal;
+    customRoot?: string;
+  }): Promise<DesktopStartupWorktreeWorker>;
+}
+type OwnedChange = AdvanceStartupWorktree['change'];
+type WithoutOwner<T> = T extends OwnedChange ? Omit<T, 'ownerId'> : never;
+
+function facts(record: StartupWorktreeAttempt): Evidence {
+  return (record.evidence ?? {}) as unknown as Evidence;
+}
+
+function code(error: unknown, fallback: string) {
+  const known = (error as { code?: unknown } | null)?.code;
+  return typeof known === 'string' && /^[a-z][a-z0-9_]{1,80}$/.test(known) ? known : fallback;
+}
+
+function gitResult(frame: WorktreeFrame) {
+  if (frame.businessOutcome === 'failed')
+    throw new AgentError(code(frame.details, 'worktree_worker_failed'));
+  return frame;
+}
+
+function terminal(record: StartupWorktreeAttempt) {
+  return ['accepted', 'failed', 'cancelled'].includes(record.state);
+}
+
+function branchFromList(frame: WorktreeFrame, source: string, baseOid: string): string | undefined {
+  const entry = registration(frame, source);
+  const name = entry?.head === baseOid ? entry.branch : undefined;
+  return typeof name === 'string' && name.startsWith('refs/heads/') ? name.slice(11) : undefined;
+}
+
+function registration(frame: WorktreeFrame, target: string) {
+  const entries = frame.details.worktrees;
+  if (!Array.isArray(entries)) throw new AgentError('worktree_protocol_error');
+  return entries.find(
+    (entry): entry is Record<string, Json> =>
+      !!entry &&
+      typeof entry === 'object' &&
+      !Array.isArray(entry) &&
+      typeof entry.path === 'string' &&
+      sameDirectoryPath(entry.path, target),
+  );
+}
+
+function planFrom(frame: WorktreeFrame, target?: string) {
+  if (
+    frame.businessOutcome !== 'prepared' ||
+    !validateWorktreePlan(frame.plan) ||
+    (target !== undefined && !sameDirectoryPath(frame.plan.targetPath, target))
+  )
+    throw new AgentError('worktree_protocol_error');
+  return frame.plan;
+}
+
+function parentFrom(plan: WorktreePlan) {
+  return (plan.evidence as unknown as { parent: NonNullable<Evidence['parent']> }).parent;
+}
+
+function verifyParent(parent: Evidence['parent'], target: string) {
+  if (parent) defaultWindowsPathSecurity()?.verifyScopeDirectory(parent.path);
+  if (
+    !parent ||
+    !contains(parent.path, dirname(target)) ||
+    !sameWorktreePathIdentity(parent.identity, worktreePathIdentity(parent.path), false)
+  )
+    throw new AgentError('worktree_target_changed');
+}
+
+function contains(parent: string, child: string) {
+  const path = relative(parent, child);
+  return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
+}
+
+function sameDirectoryPath(left: string, right: string) {
+  return process.platform === 'win32'
+    ? isAbsolute(left) && isAbsolute(right) && relative(left, right) === ''
+    : left === right;
+}
+
+async function secureDirectory(path: string) {
+  const windows = defaultWindowsPathSecurity();
+  if (windows) {
+    windows.verifyScopeDirectory(path);
+    return;
+  }
+  if ((await realpath(path)) !== path) throw new AgentError('worktree_target_changed');
+  const item = await lstat(path);
+  if (
+    !item.isDirectory() ||
+    item.isSymbolicLink() ||
+    item.uid !== process.getuid?.() ||
+    (item.mode & 0o022) !== 0
+  )
+    throw new AgentError('worktree_target_changed');
+}
+
+async function ensureDirectory(path: string, allowWindowsScope = false) {
+  const windows = defaultWindowsPathSecurity();
+  if (windows) {
+    windows.verifyScopeDirectory(dirname(path));
+    if (allowWindowsScope && existsSync(path)) windows.verifyScopeDirectory(path);
+    else windows.createDirectory(path);
+    return;
+  }
+  try {
+    await mkdir(path, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  await secureDirectory(path);
+}
+
+async function targetEntryExists(path: string) {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function gateFor(mutation: Mutation): StartupWorktreeGate {
+  return {
+    directory: join(dirname(mutation.plan.targetPath), '.kite-startup', mutation.token),
+    token: mutation.token,
+  };
+}
+
+/** Paired Service owns all work following the durable submit, independently of HTTP or windows. */
+export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOptions) {
+  const { runtime, subjectId } = options;
+  const ownerId = randomUUID();
+  const service = new AbortController();
+  const jobs = new Map<string, AbortController>();
+  const drives = new Map<string, { lane: 'preparation' | 'cleanup'; task: Promise<void> }>();
+  const retry = new Map<string, { due: number; delay: number }>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let running: Promise<void> | undefined;
+  let wake = false;
+  let lease: ReturnType<typeof tryAcquireStartupWorktreeLease>;
+  const scope = (expectedStoreId: string, commandId: string): StartupWorktreeScope => ({
+    expectedStoreId,
+    commandId,
+    subjectId,
+  });
+  const recordScope = (record: StartupWorktreeAttempt) => scope(record.storeId, record.commandId);
+  const read = async (record: StartupWorktreeAttempt) => {
+    const latest = await runtime.getStartupWorktree(recordScope(record));
+    if (!latest) throw new AgentError('startup_worktree_missing');
+    return latest;
+  };
+  function receipt(record: StartupWorktreeAttempt): StartupWorktreeAttemptView {
+    const evidence = facts(record);
+    const progress =
+      !evidence.gitResults &&
+      evidence.create &&
+      jobs.has(record.commandId) &&
+      validateWorktreePlan(evidence.create.plan)
+        ? readStartupWorktreeGitProgress(gateFor(evidence.create))
+        : undefined;
+    const live = progress && startupWorktreeGitResultsSchema.safeParse(progress.results);
+    const gitResults = evidence.gitResults ?? (live?.success ? live.data : undefined);
+    const branch = evidence.branch ?? record.startBranch;
+    const phase =
+      record.state === 'queued' || record.state === 'ready'
+        ? 'creating'
+        : record.state === 'cleaning' && record.cancellationCommandId && jobs.has(record.commandId)
+          ? 'cancelling'
+          : record.state;
+    return {
+      storeId: record.storeId,
+      workspaceId: record.workspaceId,
+      sessionId: record.sessionId,
+      creationCommandId: record.creationCommandId,
+      commandId: record.commandId,
+      revision: record.revision,
+      phase,
+      ...(record.startBranch ? { startBranch: record.startBranch } : {}),
+      ...(branch ? { branch } : {}),
+      ...(live?.success && progress && { gitProgressRevision: progress.revision }),
+      ...(record.targetUri && record.baseOid
+        ? {
+            gitCommands: {
+              ...worktreeCreateGitArguments(
+                evidence.create?.plan.targetPath ?? fileURLToPath(record.targetUri),
+                record.baseOid,
+              ),
+              verified: !!record.identity,
+              ...(gitResults && { results: gitResults }),
+            },
+          }
+        : {}),
+      ...(record.code ? { code: record.code } : {}),
+    };
+  }
+
+  function change(record: StartupWorktreeAttempt, operation: WithoutOwner<OwnedChange>) {
+    return runtime.advanceStartupWorktree({
+      ...recordScope(record),
+      expectedRevision: record.revision,
+      change: { ...operation, ownerId },
+    });
+  }
+
+  function evidence(value: Evidence) {
+    return value as unknown as Json;
+  }
+
+  async function trust(record: StartupWorktreeAttempt) {
+    const permission = await options.permissions.readTrust({
+      ...recordScope(record),
+      workspaceId: record.workspaceId,
+    });
+    if (!permission.trusted) throw new AgentError('workspace_untrusted');
+    if (
+      facts(record).trustRevision !== undefined &&
+      facts(record).trustRevision !== permission.revision
+    )
+      throw new AgentError('workspace_trust_changed');
+    return permission;
+  }
+
+  async function inspectSource(record: StartupWorktreeAttempt) {
+    const workspace = await runtime.getWorkspace(record.workspaceId);
+    if (!workspace) throw new AgentError('workspace_missing');
+    defaultWindowsPathSecurity()?.verifyScopeDirectory(fileURLToPath(workspace.rootUri));
+    const source = await inspectExecutionRoot(workspace.rootUri);
+    if (
+      record.source &&
+      (record.source.rootUri !== source.rootUri ||
+        record.source.identity.dev !== source.identity.dev ||
+        record.source.identity.ino !== source.identity.ino)
+    )
+      throw new AgentError('worktree_root_changed');
+    const anchor = inspectWorktreeSource(source.root);
+    if (anchor.kind === 'bare' || !sameDirectoryPath(anchor.root, source.root))
+      throw new AgentError('not_git_repository');
+    const previous = facts(record).anchor;
+    if (previous && !sameWorktreeRepositoryAnchor(previous, anchor))
+      throw new AgentError('worktree_root_changed');
+    return { source, anchor };
+  }
+
+  function token(record: StartupWorktreeAttempt, phase: string) {
+    return worktreeDigest([record.storeId, record.commandId, ownerId, record.revision, phase]);
+  }
+
+  async function list(
+    record: StartupWorktreeAttempt,
+    worker: DesktopStartupWorktreeWorker,
+    signal: AbortSignal,
+  ) {
+    return gitResult(
+      await worker.execute(
+        {
+          phase: 'list',
+          operationToken: token(record, 'list'),
+          input: { action: 'list' },
+        },
+        { signal },
+      ),
+    );
+  }
+
+  async function prepareCreate(
+    record: StartupWorktreeAttempt,
+    worker: DesktopStartupWorktreeWorker,
+    source: string,
+    signal: AbortSignal,
+  ) {
+    const ref =
+      record.baseOid ?? (record.startBranch ? `refs/heads/${record.startBranch}` : 'HEAD');
+    const input = parseGitWorktreeInput({
+      action: 'create',
+      key: worktreeDigest(record.commandId),
+      baseRef: ref,
+    });
+    if (!input) throw new AgentError('worktree_invalid_branch');
+    const savedTarget = record.targetUri ? fileURLToPath(record.targetUri) : undefined;
+    const defaultRoot = savedTarget ? dirname(savedTarget) : worker.defaultRoot;
+    const target = resolveDefaultWorktreeTarget({
+      defaultRoot,
+      sourceCwd: source,
+      sessionId: record.sessionId,
+      key: worktreeDigest([record.storeId, record.commandId]),
+    });
+    if (savedTarget && !sameDirectoryPath(target, savedTarget))
+      throw new AgentError('worktree_target_changed');
+    const plan = planFrom(
+      gitResult(
+        await worker.execute(
+          {
+            phase: 'prepare_create',
+            operationToken: token(record, 'prepare_create'),
+            input,
+            resolvedTarget: { path: target, defaultRoot },
+          },
+          { signal },
+        ),
+      ),
+      savedTarget,
+    );
+    if (!plan.baseOid || (record.baseOid && plan.baseOid !== record.baseOid) || plan.newBranch)
+      throw new AgentError('worktree_protocol_error');
+    return plan;
+  }
+
+  async function preflight(record: StartupWorktreeAttempt) {
+    const [permission, { source, anchor }, customRoot] = await Promise.all([
+      trust(record),
+      inspectSource(record),
+      options.readCustomRoot?.(record.storeId),
+    ]);
+    const worker = await options.worker({
+      source: source.root,
+      sessionId: record.sessionId,
+      signal: service.signal,
+      customRoot,
+    });
+    const initial = await list(record, worker, service.signal);
+    const plan = await prepareCreate(record, worker, source.root, service.signal);
+    const branch = record.startBranch ?? branchFromList(initial, source.root, plan.baseOid!);
+    if (
+      !sameDirectoryPath(plan.commonDir, anchor.commonDir) ||
+      !sameDirectoryPath(plan.sourceRoot, source.root) ||
+      (customRoot && !sameDirectoryPath(dirname(plan.targetPath), customRoot)) ||
+      !sameWorktreeRepositoryAnchor(anchor, inspectWorktreeSource(source.root))
+    )
+      throw new AgentError('worktree_root_changed');
+    return {
+      source: { rootUri: source.rootUri, identity: source.identity },
+      targetUri: pathToFileURL(plan.targetPath).href,
+      baseOid: plan.baseOid!,
+      trustRevision: permission.revision,
+      evidence: evidence({
+        anchor,
+        parent: parentFrom(plan),
+        trustRevision: permission.revision,
+        ...(customRoot ? { customRoot } : {}),
+        ...(branch ? { branch } : {}),
+      }),
+    };
+  }
+
+  function fenced(mutation?: Mutation) {
+    if (!mutation) return;
+    if (!validateWorktreePlan(mutation.plan)) throw new AgentError('worktree_protocol_error');
+    const state = fenceStartupWorktreeGate(gateFor(mutation));
+    if (state.state === 'busy') throw new AgentError('startup_worktree_process_busy');
+    return state.journal;
+  }
+
+  function hasMutationCheckpoint(journal: ReturnType<typeof fenced>) {
+    return !!(
+      journal?.allocation ||
+      journal?.repositoryLockStarted ||
+      journal?.repositoryLock ||
+      journal?.frame
+    );
+  }
+
+  function releaseLock(record: StartupWorktreeAttempt, mutation?: Mutation) {
+    const journal = fenced(mutation);
+    if (journal?.repositoryLock) {
+      const anchor = inspectWorktreeSource(fileURLToPath(record.source!.rootUri));
+      if (!facts(record).anchor || !sameWorktreeRepositoryAnchor(facts(record).anchor!, anchor))
+        throw new AgentError('worktree_root_changed');
+      releaseRecordedWorktreeLock(anchor.commonDir, journal.repositoryLock);
+    }
+    return journal;
+  }
+
+  async function retainGitResults(
+    record: StartupWorktreeAttempt,
+    gitResults: StartupWorktreeGitResults | undefined,
+  ) {
+    const saved = facts(record);
+    if (!gitResults || saved.gitResults) return record;
+    const parsed = startupWorktreeGitResultsSchema.safeParse(gitResults);
+    if (!parsed.success) return record;
+    for (const result of Object.values(parsed.data)) if (result) delete result.running;
+    return change(record, {
+      kind: 'record',
+      evidence: evidence({ ...saved, gitResults: parsed.data }),
+    });
+  }
+
+  async function runMutation(
+    worker: DesktopStartupWorktreeWorker,
+    phase: 'create' | 'remove',
+    mutation: Mutation,
+    signal: AbortSignal,
+    cleanup?: StartupWorktreeCleanup,
+  ) {
+    const gate = gateFor(mutation);
+    signal.throwIfAborted();
+    initializeStartupWorktreeGate(gate);
+    signal.throwIfAborted();
+    try {
+      await worker.execute(
+        {
+          phase,
+          operationToken: mutation.token,
+          plan: mutation.plan,
+          planDigest: worktreeDigest(mutation.plan),
+        },
+        {
+          signal,
+          gate,
+          cleanup,
+          writableRoot: dirname(mutation.plan.targetPath),
+          repositoryWriteRoot: mutation.plan.commonDir,
+        },
+      );
+    } catch {
+      // This receipt can be lost after launch. Only the fenced worker journal decides the result.
+    }
+  }
+
+  async function beginCreate(record: StartupWorktreeAttempt) {
+    const abort = new AbortController();
+    const signal = AbortSignal.any([service.signal, abort.signal]);
+    jobs.set(record.commandId, abort);
+    try {
+      const [, { source }] = await Promise.all([trust(record), inspectSource(record)]);
+      const target = fileURLToPath(record.targetUri!);
+      const parent = dirname(target);
+      const { parent: originalParent, customRoot } = facts(record);
+      verifyParent(originalParent, target);
+      const worker = await options.worker({
+        source: source.root,
+        sessionId: record.sessionId,
+        signal,
+        customRoot,
+      });
+      if (customRoot) {
+        if (!sameDirectoryPath(parent, customRoot)) throw new AgentError('worktree_target_changed');
+      } else {
+        // Old Windows attempts can remain in the former startup directory.
+        if (!isDesktopStartupWorktreeRoot(parent, worker.defaultRoot))
+          throw new AgentError('worktree_target_changed');
+        const namespace = dirname(worker.defaultRoot);
+        await secureDirectory(dirname(namespace));
+        await ensureDirectory(namespace, true);
+        if (!sameDirectoryPath(dirname(parent), namespace))
+          await ensureDirectory(dirname(parent), true);
+      }
+      await ensureDirectory(parent);
+      await ensureDirectory(join(parent, '.kite-startup'));
+      const plan = await prepareCreate(record, worker, source.root, signal);
+      verifyParent(originalParent, target);
+      const create = { token: token(record, 'create'), plan };
+      const prepared = await change(record, {
+        kind: 'record',
+        evidence: evidence({ ...facts(record), create }),
+      });
+      await trust(prepared);
+      if ((await read(prepared)).state === 'creating')
+        await runMutation(worker, 'create', create, signal);
+    } finally {
+      jobs.delete(record.commandId);
+    }
+  }
+
+  async function verifyTarget(
+    record: StartupWorktreeAttempt,
+    signal: AbortSignal,
+    expected: { dev: string; ino: string },
+  ) {
+    const { source } = await inspectSource(record);
+    const target = fileURLToPath(record.targetUri!);
+    const checked = inspectWorktreeExecutionRoot(source.root, target);
+    if (
+      !sameDirectoryPath(checked.path, target) ||
+      checked.identity.dev !== expected.dev ||
+      checked.identity.ino !== expected.ino
+    )
+      throw new AgentError('worktree_target_changed');
+    const worker = await options.worker({
+      source: source.root,
+      sessionId: record.sessionId,
+      signal,
+    });
+    const item = registration(await list(record, worker, signal), target);
+    if (item?.head !== record.baseOid || item?.detached !== true || item?.locked || item?.prunable)
+      throw new AgentError('worktree_target_changed');
+    return checked.identity;
+  }
+
+  async function noOccupancy(record: StartupWorktreeAttempt, target: string) {
+    const occupancy = await createWorktreeHost(() => runtime, {
+      sessionId: record.sessionId,
+      targetUri: record.targetUri!,
+    }).readRegisteredWorkspaceRoots();
+    if (occupancy.roots.some((path) => contains(target, path) || contains(path, target)))
+      throw new AgentError('worktree_occupied');
+  }
+
+  async function inspectCleanupTarget(record: StartupWorktreeAttempt) {
+    const signal = service.signal;
+    const { source } = await inspectSource(record);
+    const target = fileURLToPath(record.targetUri!);
+    const worker = await options.worker({
+      source: source.root,
+      sessionId: record.sessionId,
+      signal,
+      customRoot: facts(record).customRoot,
+    });
+    const registered = registration(await list(record, worker, signal), target);
+    return { target, worker, registered };
+  }
+
+  async function cleanup(record: StartupWorktreeAttempt) {
+    const create = releaseLock(record, facts(record).create);
+    record = await retainGitResults(record, create?.gitResults);
+    const old = facts(record);
+    releaseLock(record, old.remove);
+    if (old.create && record.targetUri) {
+      const signal = service.signal;
+      const { target, worker, registered } = await inspectCleanupTarget(record);
+      const allocation = old.allocation ?? create?.allocation;
+      if (
+        !allocation &&
+        !old.remove &&
+        create &&
+        !hasMutationCheckpoint(create) &&
+        (registered || (await targetEntryExists(target)))
+      ) {
+        // Legacy workers could leave a checkout without entering the gate. The fenced
+        // journal cannot prove ownership of any remaining directory or Git entry.
+        await change(await read(record), {
+          kind: 'settled',
+          evidence: evidence({
+            ...old,
+            cleanup: { outcome: 'retained', reason: 'worktree_allocation_unverified' },
+          }),
+        });
+        return;
+      }
+      let current: ReturnType<typeof worktreePathIdentity> | undefined;
+      try {
+        current = worktreePathIdentity(target);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      if (current || registered) {
+        if (!current || !allocation || !sameWorktreePathIdentity(allocation, current, false))
+          throw new AgentError('worktree_target_changed');
+        await noOccupancy(record, target);
+        await runtime.cleanupStartupWorktreeWorkingInputs({ ...recordScope(record), ownerId });
+        if (!registered) {
+          removeOwnedEmptyWorktreeDirectory(target, allocation);
+        } else {
+          const input = parseGitWorktreeInput({
+            action: 'remove',
+            key: worktreeDigest(record.commandId),
+            path: target,
+          })!;
+          const cleanup = {
+            allocation,
+            baseOid: record.baseOid!,
+            partial: !old.allocation && create?.frame?.details.mutation !== 'completed',
+          };
+          const plan = planFrom(
+            gitResult(
+              await worker.execute(
+                {
+                  phase: 'prepare_remove',
+                  operationToken: token(record, 'prepare_remove'),
+                  input,
+                },
+                { signal, cleanup },
+              ),
+            ),
+            target,
+          );
+          if (!old.anchor || !sameDirectoryPath(plan.commonDir, old.anchor.commonDir))
+            throw new AgentError('worktree_root_changed');
+          await noOccupancy(record, target);
+          if (old.remove) disposeStartupWorktreeGate(gateFor(old.remove));
+          const remove = { token: token(record, 'remove'), plan };
+          record = await change(record, { kind: 'record', evidence: evidence({ ...old, remove }) });
+          await runMutation(worker, 'remove', remove, signal, cleanup);
+          const removal = releaseLock(record, remove);
+          if (removal?.frame?.businessOutcome !== 'succeeded')
+            throw new AgentError(code(removal?.frame?.details, 'worktree_cleanup_retry'));
+        }
+      }
+    }
+    const remaining = facts(record);
+    if (remaining.remove) disposeStartupWorktreeGate(gateFor(remaining.remove));
+    if (remaining.create) disposeStartupWorktreeGate(gateFor(remaining.create));
+    await change(await read(record), { kind: 'settled' });
+  }
+
+  async function loseAdmission(record: StartupWorktreeAttempt, error: unknown) {
+    const latest = await read(record);
+    if (terminal(latest) || latest.state === 'cleaning') return;
+    await change(latest, { kind: 'cleaning', reason: code(error, 'worktree_creation_failed') });
+  }
+
+  async function drive(initial: StartupWorktreeAttempt) {
+    let record = initial;
+    if (record.ownerId && record.ownerId !== ownerId) {
+      const old = facts(record);
+      if (record.cancellationCommandId && old.create)
+        requestStartupWorktreeStop(gateFor(old.create));
+      const receipt = fenced(old.create);
+      fenced(old.remove);
+      const resumableDispatch =
+        record.state === 'creating' &&
+        !old.allocation &&
+        !old.remove &&
+        !hasMutationCheckpoint(receipt)
+          ? old.create
+          : undefined;
+      const priorTarget = resumableDispatch && (await inspectCleanupTarget(record));
+      const targetRemains =
+        priorTarget && (priorTarget.registered || (await targetEntryExists(priorTarget.target)));
+      record = await change(record, { kind: 'reclaim', priorOwnerId: initial.ownerId! });
+      // Cold takeover may continue the same frozen intent only when the fenced original
+      // has no mutation checkpoint and there is no remaining directory or registration.
+      if (resumableDispatch) {
+        if (targetRemains) {
+          await change(record, { kind: 'cleaning', reason: 'worktree_creation_failed' });
+          return;
+        }
+        disposeStartupWorktreeGate(gateFor(resumableDispatch));
+        const { create: _old, ...withoutDispatch } = old;
+        record = await change(record, { kind: 'record', evidence: evidence(withoutDispatch) });
+      }
+    }
+    if (record.state === 'cleaning') {
+      if (!record.ownerId) record = await change(record, { kind: 'claimCleanup' });
+      await cleanup(record);
+      return;
+    }
+    try {
+      if (record.state === 'queued') record = await change(record, { kind: 'creating' });
+      if (record.state === 'creating') {
+        if (!facts(record).create) await beginCreate(record);
+        record = await read(record);
+        if (record.state !== 'creating') return;
+        const create = facts(record).create;
+        const result = releaseLock(record, create);
+        if (
+          create &&
+          result?.frame?.businessOutcome === 'failed' &&
+          result.frame.details.code === 'worktree_busy' &&
+          result.frame.details.mutation === 'not_started' &&
+          !result.allocation
+        ) {
+          // The repository writer is separate from this attempt. A fenced worker
+          // with no allocation can prepare again after the other writer releases it.
+          disposeStartupWorktreeGate(gateFor(create));
+          const { create: _old, ...withoutDispatch } = facts(record);
+          await change(record, { kind: 'record', evidence: evidence(withoutDispatch) });
+          throw new AgentError('startup_worktree_process_busy');
+        }
+        record = await retainGitResults(record, result?.gitResults);
+        if (result?.frame?.businessOutcome !== 'succeeded' || !result.allocation)
+          throw new AgentError(code(result?.frame?.details, 'worktree_creation_failed'));
+        await trust(record);
+        const identity = await verifyTarget(record, service.signal, result.allocation);
+        record = await change(record, {
+          kind: 'ready',
+          identity,
+          evidence: evidence({ ...facts(record), allocation: result.allocation }),
+        });
+      }
+      if (record.state === 'ready') {
+        const abort = new AbortController();
+        const signal = AbortSignal.any([service.signal, abort.signal]);
+        jobs.set(record.commandId, abort);
+        try {
+          await trust(record);
+          const create = facts(record).create;
+          if (create && facts(record).allocation) disposeStartupWorktreeGate(gateFor(create));
+          if (record.request?.files?.length) {
+            await runtime.prepareWorkingInputs(
+              {
+                ...recordScope(record),
+                targetSessionId: record.sessionId,
+                files: record.request.files,
+                signal,
+              },
+              { startupWorktreeCommandId: record.commandId, ownerId },
+            );
+          }
+          await verifyTarget(record, signal, record.identity!);
+          await trust(record);
+          signal.throwIfAborted();
+          await runtime.commitStartupWorktree({
+            ...recordScope(record),
+            expectedRevision: record.revision,
+            ownerId,
+          });
+        } finally {
+          jobs.delete(record.commandId);
+        }
+      }
+    } catch (error) {
+      if (service.signal.aborted || code(error, '') === 'startup_worktree_changed') return;
+      if (code(error, '') === 'startup_worktree_process_busy') throw error;
+      await loseAdmission(record, error);
+    }
+  }
+
+  async function attempts(expectedStoreId: string, sessionId?: string, pendingOnly = false) {
+    let afterSeq: string | undefined;
+    const active: StartupWorktreeAttempt[] = [];
+    const settled: StartupWorktreeAttempt[] = [];
+    for (;;) {
+      const page = await runtime.listStartupWorktrees({
+        expectedStoreId,
+        subjectId,
+        sessionId,
+        pendingOnly,
+        afterSeq,
+        limit: 200,
+      });
+      for (const record of page) {
+        if (record.storeId !== expectedStoreId) continue;
+        if (terminal(record)) settled.push(record);
+        else active.push(record);
+      }
+      if (settled.length > 512) settled.splice(0, settled.length - 512);
+      if (page.length < 200) {
+        if (pendingOnly) return active;
+        const current = active.slice(-512);
+        const history = settled.slice(Math.max(0, settled.length + current.length - 512));
+        return [...history, ...current].sort((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : 1));
+      }
+      afterSeq = page.at(-1)!.seq;
+    }
+  }
+
+  async function sweep() {
+    const { storeId } = await runtime.getMetadata();
+    lease ??= tryAcquireStartupWorktreeLease(
+      options.controlDirectory,
+      worktreeDigest([storeId, subjectId]),
+    );
+    if (!lease) return;
+    const pending = await attempts(storeId, undefined, true);
+    const current = new Map(pending.map(({ commandId, state }) => [commandId, state]));
+    for (const id of retry.keys()) if (!current.has(id)) retry.delete(id);
+    // A durably cancelled drive can still be winding down. Count it in the
+    // cleanup lane so a new preparation can run under the same Git writer lock.
+    const occupied = new Set(
+      [...drives].map(([id, { lane }]) => (current.get(id) === 'cleaning' ? 'cleanup' : lane)),
+    );
+    for (const record of pending) {
+      if (service.signal.aborted) return;
+      const { commandId, state } = record;
+      const lane = state === 'cleaning' ? 'cleanup' : 'preparation';
+      if (
+        state === 'reserved' ||
+        occupied.has(lane) ||
+        drives.has(commandId) ||
+        (retry.get(commandId)?.due ?? 0) > Date.now()
+      )
+        continue;
+      occupied.add(lane);
+      const task = drive(record)
+        .then(
+          () => {
+            retry.delete(commandId);
+          },
+          () => {
+            const delay = Math.min((retry.get(commandId)?.delay ?? 250) * 2, 30_000);
+            retry.set(commandId, { due: Date.now() + delay, delay });
+          },
+        )
+        .finally(() => {
+          drives.delete(commandId);
+          schedule();
+        });
+      drives.set(commandId, { lane, task });
+    }
+  }
+
+  function schedule() {
+    if (service.signal.aborted) return;
+    if (running) {
+      wake = true;
+      return;
+    }
+    clearTimeout(timer);
+    running = sweep()
+      .catch(() => {})
+      .finally(() => {
+        running = undefined;
+        if (service.signal.aborted) return;
+        const timeout = wake ? 0 : 1000;
+        wake = false;
+        timer = setTimeout(schedule, timeout);
+        timer.unref();
+      });
+  }
+
+  async function failReservation(
+    record: StartupWorktreeAttempt,
+    reason: string,
+    preparedInput?: Extract<OwnedChange, { kind: 'cleaning' }>['preparedInput'],
+  ) {
+    try {
+      // A failure for a reservation must not revoke an already admitted input.
+      await change(record, { kind: 'cleaning', reason, preparedInput });
+    } catch (error) {
+      if (code(error, '') !== 'startup_worktree_changed') throw error;
+    }
+    schedule();
+    return { attempts: [receipt(await read(record))] };
+  }
+
+  const port: StartupWorktreePort = async (input) => {
+    if (service.signal.aborted) throw new AgentError('service_draining');
+    const { expectedStoreId } = input;
+    if ((await runtime.getMetadata()).storeId !== expectedStoreId)
+      throw new AgentError('store_identity_mismatch');
+    if (input.operation === 'reserve') {
+      const { operation: _operation, ...reservation } = input;
+      const record = await runtime.reserveStartupWorktree(
+        {
+          ...reservation,
+          title: input.title ?? '',
+          subjectId,
+        },
+        options.shellSelection,
+      );
+      return { attempts: [receipt(record)] };
+    }
+    if (input.operation === 'lookup') {
+      if (input.commandId) {
+        const match = await runtime.getStartupWorktree(scope(expectedStoreId, input.commandId));
+        return {
+          attempts:
+            match?.storeId === expectedStoreId &&
+            (!input.sessionId || match.sessionId === input.sessionId)
+              ? [receipt(match)]
+              : [],
+        };
+      }
+      return { attempts: (await attempts(expectedStoreId, input.sessionId)).map(receipt) };
+    }
+    const identity = scope(expectedStoreId, input.commandId);
+    if (input.operation === 'cancel') {
+      const record = await runtime.cancelStartupWorktree({
+        ...identity,
+        cancellationCommandId: `cancel-${worktreeDigest([expectedStoreId, subjectId, input.commandId])}`,
+      });
+      if (record.state === 'cleaning' && record.cancellationCommandId) {
+        const create = facts(record).create;
+        if (!create || !requestStartupWorktreeStop(gateFor(create)))
+          jobs.get(record.commandId)?.abort();
+        retry.delete(record.commandId);
+      }
+      schedule();
+      return { attempts: [receipt(record)] };
+    }
+    const record = await runtime.getStartupWorktree(identity);
+    if (!record || record.storeId !== expectedStoreId)
+      throw new AgentError('startup_worktree_not_found');
+    if (input.operation === 'failPreparation') {
+      if (record.state !== 'reserved') return { attempts: [receipt(record)] };
+      return failReservation(record, input.reason);
+    }
+    if (record.state !== 'reserved') {
+      if (record.request && worktreeDigest(record.request) !== worktreeDigest(input.request))
+        throw new AgentError('startup_worktree_intent_conflict');
+      schedule();
+      return { attempts: [receipt(record)] };
+    }
+    let prepared: Awaited<ReturnType<typeof preflight>>;
+    try {
+      prepared = await preflight(record);
+    } catch (error) {
+      if (service.signal.aborted) throw new AgentError('service_draining');
+      return failReservation(record, code(error, 'worktree_creation_failed'), input.request);
+    }
+    try {
+      const admitted = await runtime.admitStartupWorktree({
+        ...identity,
+        ...prepared,
+        request: input.request,
+      });
+      schedule();
+      return { attempts: [receipt(admitted)] };
+    } catch (error) {
+      if (
+        ![
+          'input_file_invalid',
+          'input_file_scope_denied',
+          'input_image_invalid',
+          'input_image_scope_mismatch',
+          'invalid_input_request',
+          'startup_worktree_invalid',
+          'session_not_found',
+          'startup_worktree_target_conflict',
+          'workspace_removed',
+          'workspace_untrusted',
+          'workspace_trust_changed',
+        ].includes(code(error, ''))
+      )
+        throw error;
+      return failReservation(record, code(error, 'worktree_creation_failed'));
+    }
+  };
+
+  return {
+    port,
+    start: schedule,
+    async close() {
+      service.abort();
+      clearTimeout(timer);
+      await running;
+      await Promise.all([...drives.values()].map(({ task }) => task));
+      lease?.release();
+      lease = undefined;
+    },
+  };
+}

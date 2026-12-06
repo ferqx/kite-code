@@ -1,0 +1,110 @@
+.native-browser-address-bar {
+  flex: none;
+}
+
+.native-browser-page[data-new-tab] {
+  overflow: auto;
+  padding-block-end: 24px;
+  scroll-padding-block: 16px;
+}
+.native-browser-page[data-new-tab]::before {
+  content: "";
+  flex: 0 0 clamp(20px, min(46%, calc(100% - 230px)), 360px);
+}
+.native-browser-page[data-new-tab]
+  > :is(.native-browser-address-bar, .native-browser-new-tab-files) {
+  flex: none;
+  width: min(calc(100% - 40px), 680px);
+  margin-inline: auto;
+}
+.native-browser-page[data-new-tab] .native-browser-toolbar {
+  grid-template-columns: minmax(0, 1fr);
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  gap: 6px;
+  padding: 0;
+}
+.native-browser-new-tab-search-icon {
+  grid-area: 1 / 1;
+  z-index: 1;
+  justify-self: start;
+  width: 16px;
+  height: 16px;
+  margin-inline-start: 16px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.kite-client .native-browser-page[data-new-tab] .native-browser-toolbar .native-browser-address {
+  grid-area: 1 / 1;
+  height: auto;
+  min-block-size: 48px;
+  padding-block: 8px;
+  padding-inline: 42px 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 14%, var(--background));
+}
+.native-browser-page[data-new-tab] .native-browser-surface {
+  display: none;
+}
+
+.native-browser-new-tab-files .output-references {
+  margin-block-start: 28px;
+}
+.native-browser-new-tab-files :where(.output-references) > h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+}
+.native-browser-new-tab-files :where(.output-references[data-layout="tiles"]) > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 104px), 1fr));
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.native-browser-new-tab-files :where(.output-references[data-layout="tiles"]) > ul > li {
+  display: flex;
+}
+.native-browser-new-tab-files .output-reference-link {
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-block-size: 104px;
+  padding: 12px 8px;
+  border-radius: 12px;
+  background: var(--control-hover);
+  overflow: visible;
+}
+.native-browser-new-tab-files .output-reference-link:hover {
+  background: var(--control-selected);
+}
+.native-browser-new-tab-files .output-reference-link > svg:first-child {
+  inline-size: min(100%, 44px);
+  block-size: 44px;
+}
+.native-browser-new-tab-files .output-reference-name {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  inline-size: 100%;
+  gap: 3px;
+  line-height: 1.25;
+  text-align: center;
+}
+.native-browser-new-tab-files .output-reference-tile-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  max-inline-size: 100%;
+  overflow: clip;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.native-browser-new-tab-files .output-reference-source {
+  max-width: 100%;
+  font-size: 11px;
+}

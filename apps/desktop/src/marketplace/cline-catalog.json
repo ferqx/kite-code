@@ -1,0 +1,428 @@
+{
+  "version": 1,
+  "generatedAt": "2026-09-18T20:15:28.359Z",
+  "entries": [
+    {
+      "id": "agent-browser",
+      "type": "plugin",
+      "name": "Agent Browser",
+      "tagline": "Web and Electron browser automation via the agent-browser CLI skill",
+      "description": "Bundles the official `agent-browser` skill so agents can drive a real browser and Electron apps from the terminal: navigate pages, snapshot the accessibility tree into stable refs, click and type, extract DOM data, take screenshots, and do visual QA. The skill points at version-matched CLI docs so instructions never drift.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/agent-browser",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/agent-browser",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/agent-browser.svg",
+      "tags": ["software"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["agent-browser"],
+        "command": "cline plugin install agent-browser"
+      }
+    },
+    {
+      "id": "agents-squad",
+      "type": "plugin",
+      "name": "Agents Squad",
+      "tagline": "Background subagents with presets, skills, and shared handoffs",
+      "description": "Registers tools for starting, listing, messaging, polling, and coordinating background subagents. Ships agent presets, bundled skills, and a handoff store so subagents can pass notes back to the parent session.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/agents-squad",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/agents-squad",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/agents-squad.svg",
+      "tags": ["software", "productivity"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["agents-squad"],
+        "command": "cline plugin install agents-squad"
+      }
+    },
+    {
+      "id": "background-terminal",
+      "type": "plugin",
+      "name": "Background Terminal",
+      "tagline": "Long-running shell jobs with polling and cleanup tools",
+      "description": "Registers `start_background_command`, `get_background_command`, and `delete_background_command`. Jobs write metadata and logs under the Cline data directory so an agent can start long-lived work, poll output, and clean up later.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/background-terminal",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/background-terminal",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/background-terminal.svg",
+      "tags": ["software"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["background-terminal"],
+        "command": "cline plugin install background-terminal"
+      }
+    },
+    {
+      "id": "branch-protector",
+      "type": "plugin",
+      "name": "Branch Protector",
+      "tagline": "A hook that blocks protected branch pushes unless explicitly allowed",
+      "description": "Registers a `beforeTool` hook that inspects `run_commands` calls. A `git push` on `main`, `master`, or `release/*` is skipped unless the command includes `--force-allow`. A guardrail, not a replacement for host-side branch protection.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/branch-protector",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/branch-protector",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/branch-protector.svg",
+      "tags": ["software", "security"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["branch-protector"],
+        "command": "cline plugin install branch-protector"
+      }
+    },
+    {
+      "id": "clickhouse-data-analyst",
+      "type": "plugin",
+      "name": "ClickHouse Data Analyst",
+      "tagline": "ClickHouse data analyst skill with supporting analysis and ClickHouse sub-skills",
+      "description": "Bundles the `data-analyst` skill and its supporting ClickHouse sub-skills. Provides an elicitation-first workflow for answering analytics questions against ClickHouse: connection setup, data dictionary lookup, safe SQL, analysis, plotting, and artifact management, including local file analysis with chDB.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/clickhouse-data-analyst",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/clickhouse-data-analyst",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/clickhouse-data-analyst.svg",
+      "tags": ["data", "databases"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["clickhouse-data-analyst"],
+        "command": "cline plugin install clickhouse-data-analyst"
+      }
+    },
+    {
+      "id": "env-blocker",
+      "type": "plugin",
+      "name": "Env Blocker",
+      "tagline": "A hook that blocks reads of secret .env files",
+      "description": "Registers a `beforeTool` hook that blocks `read_files` and `run_commands` attempts to read `.env` style secret files, while leaving template files such as `.env.example`, `.env.sample`, and `.env.template` readable.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/env-blocker",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/env-blocker",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/env-blocker.svg",
+      "tags": ["security", "software"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["env-blocker"],
+        "command": "cline plugin install env-blocker"
+      }
+    },
+    {
+      "id": "gitignore-read-files-guard",
+      "type": "plugin",
+      "name": "Gitignore Read Files Guard",
+      "tagline": "A hook that blocks file access to .gitignore ignored paths",
+      "description": "Registers a `beforeTool` hook for file-reading and file-editing tools. If a requested path matches workspace `.gitignore` rules, the hook skips the tool call. Applies only to Cline tool calls; it does not change filesystem permissions.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/gitignore-read-files-guard",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/gitignore-read-files-guard",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/gitignore-read-files-guard.svg",
+      "tags": ["security", "software"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["gitignore-read-files-guard"],
+        "command": "cline plugin install gitignore-read-files-guard"
+      }
+    },
+    {
+      "id": "goal",
+      "type": "plugin",
+      "name": "Goal",
+      "tagline": "Completion nudges for active goals",
+      "description": "Adds a slash command and a completion tool that keep Cline focused on finishing the goals you set, nudging the agent when a goal is still open.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/goal",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/goal",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/goal.svg",
+      "tags": ["productivity"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["goal"],
+        "command": "cline plugin install goal"
+      }
+    },
+    {
+      "id": "intercom-support-triage-slack",
+      "type": "plugin",
+      "name": "Intercom Support Triage",
+      "tagline": "Intercom conversation triage tools for support workflows",
+      "description": "Registers `fetch_intercom_conversations` and `post_slack_summary`. Fetch recent Intercom conversations, classify them, then post grouped Slack blocks with links back to Intercom. Built for support triage workflows.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/intercom-support-triage-slack",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/intercom-support-triage-slack",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/intercom-support-triage-slack.svg",
+      "tags": ["business", "productivity"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["intercom-support-triage-slack"],
+        "env": [
+          {
+            "name": "INTERCOM_API_TOKEN",
+            "required": true,
+            "description": "Intercom access token used to fetch conversations.",
+            "url": "https://developers.intercom.com"
+          },
+          {
+            "name": "SLACK_BOT_TOKEN",
+            "required": true,
+            "description": "Slack bot token used to post triage summaries.",
+            "url": "https://api.slack.com/apps"
+          },
+          {
+            "name": "SLACK_CHANNEL",
+            "required": false,
+            "description": "Default Slack channel to post to, unless a tool call overrides it."
+          }
+        ],
+        "command": "cline plugin install intercom-support-triage-slack"
+      }
+    },
+    {
+      "id": "jev-browser",
+      "type": "plugin",
+      "name": "Jev Browser",
+      "tagline": "Fast browser goal execution with Jev through Vercel AI Gateway",
+      "description": "Gives the agent an isolated Playwright Chromium browser and delegates bounded browser goals to `typesafe-ai/jev` through Vercel AI Gateway. `jev_run` takes a URL and a goal, observes the DOM, picks one offered action per step in a fast loop, and returns before/after screenshots plus a JSONL trace. Includes manual `jev_actions`, console and network logs, a localhost live viewer, optional video recording, a navigation allowlist, and an injected safety rule that stops for consequential actions. Chromium is downloaded automatically on first load.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/jev-browser",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/jev-browser",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/jev-browser.svg",
+      "tags": ["software", "research"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["jev-browser"],
+        "env": [
+          {
+            "name": "AI_GATEWAY_API_KEY",
+            "required": true,
+            "description": "Vercel AI Gateway key used for Jev evaluations and the text helper model. Can also be set as gateway.apiKey in ~/.cline/plugins/cline-jev-browser.config.json.",
+            "url": "https://vercel.com/docs/ai-gateway"
+          },
+          {
+            "name": "JEV_TEXT_MODEL",
+            "required": false,
+            "description": "Optional Gateway text model ID used to generate typed field values. Defaults to google/gemini-2.5-flash-lite."
+          }
+        ],
+        "notes": "Restart Cline after installing. On Linux, Chromium needs system browser libraries and a working sandbox (unprivileged user namespaces).",
+        "command": "cline plugin install jev-browser"
+      }
+    },
+    {
+      "id": "linear",
+      "type": "plugin",
+      "name": "Linear",
+      "tagline": "Linear SDK scripting skill for issue, project, team, cycle, and comment workflows",
+      "description": "Bundles the `linear-sdk-scripting` skill, which guides agents through Linear work from the terminal by writing small Node scripts against the official `@linear/sdk`: reading, creating, updating, closing, and commenting on issues across teams, projects, and cycles.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/linear",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/linear",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/linear.svg",
+      "tags": ["productivity", "software"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["linear"],
+        "env": [
+          {
+            "name": "LINEAR_API_KEY",
+            "required": true,
+            "description": "Linear personal API key used when executing Linear actions.",
+            "url": "https://linear.app/settings/api"
+          }
+        ],
+        "command": "cline plugin install linear"
+      }
+    },
+    {
+      "id": "mac-notify",
+      "type": "plugin",
+      "name": "Mac Notify",
+      "tagline": "macOS notifications when a Cline run completes",
+      "description": "Registers an `afterRun` hook. On macOS, successful runs trigger a native notification with a short completion summary. Other platforms no-op.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/mac-notify",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/mac-notify",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/mac-notify.svg",
+      "tags": ["productivity"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["mac-notify"],
+        "command": "cline plugin install mac-notify"
+      }
+    },
+    {
+      "id": "nanobanana",
+      "type": "plugin",
+      "name": "Nano Banana",
+      "tagline": "Image generation through OpenRouter and Gemini image models",
+      "description": "Registers `generate_image`, which sends a text prompt to an image-capable Gemini model through OpenRouter. Accepts an output path, aspect ratio, and image size, then writes the returned image files inside the workspace root. Paths that escape the workspace are refused.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/nanobanana",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/nanobanana",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/nanobanana.svg",
+      "tags": ["creative"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["nanobanana"],
+        "env": [
+          {
+            "name": "OPENROUTER_API_KEY",
+            "required": true,
+            "description": "OpenRouter API key used for image generation.",
+            "url": "https://openrouter.ai/keys"
+          },
+          {
+            "name": "IMAGE_MODEL",
+            "required": false,
+            "description": "Optional override for the default image model."
+          }
+        ],
+        "command": "cline plugin install nanobanana"
+      }
+    },
+    {
+      "id": "speak",
+      "type": "plugin",
+      "name": "Speak",
+      "tagline": "Speaks completed Cline replies with ElevenLabs text to speech",
+      "description": "Registers a conversational response rule and an `afterRun` hook. When a Cline turn completes, the final assistant reply is handed to a detached local worker that sends it to ElevenLabs, plays the returned audio locally, and cleans up. Playback runs outside the hook timeout so it never blocks Cline.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/speak",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/speak",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/speak.svg",
+      "tags": ["productivity"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["speak"],
+        "env": [
+          {
+            "name": "ELEVENLABS_API_KEY",
+            "required": true,
+            "description": "ElevenLabs API key used for text to speech.",
+            "url": "https://elevenlabs.io/app/settings/api-keys"
+          }
+        ],
+        "command": "cline plugin install speak"
+      }
+    },
+    {
+      "id": "typescript-lsp",
+      "type": "plugin",
+      "name": "TypeScript LSP",
+      "tagline": "TypeScript language service goto_definition support",
+      "description": "Registers `goto_definition(file, line)`. The tool loads the workspace TypeScript project and resolves definitions using the TypeScript language service, giving the agent precise definition lookup instead of relying only on text search.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/typescript-lsp",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/typescript-lsp",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/typescript-lsp.svg",
+      "tags": ["software"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["typescript-lsp"],
+        "command": "cline plugin install typescript-lsp"
+      }
+    },
+    {
+      "id": "web-search",
+      "type": "plugin",
+      "name": "Web Search",
+      "tagline": "Exa-backed web search as a Cline tool",
+      "description": "Adds a web_search tool backed by Exa so the agent can discover current URLs, docs, and recent facts mid-task.",
+      "author": {
+        "name": "Cline",
+        "url": "https://cline.bot"
+      },
+      "homepage": "https://github.com/cline/plugins/tree/main/plugins/web-search",
+      "repo": "https://github.com/cline/plugins/tree/main/plugins/web-search",
+      "icon": "https://cline.github.io/marketplace/icons/plugin/web-search.svg",
+      "tags": ["research", "software"],
+      "license": "Apache-2.0",
+      "verified": true,
+      "featured": true,
+      "install": {
+        "args": ["web-search"],
+        "env": [
+          {
+            "name": "EXA_API_KEY",
+            "required": true,
+            "description": "Exa API key used for search.",
+            "url": "https://exa.ai"
+          }
+        ],
+        "command": "cline plugin install web-search"
+      }
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+.kite-client .session-view {
+  anchor-name: --native-toast-viewport;
+}
+
+.native-toast {
+  position: fixed;
+  position-anchor: --native-toast-viewport;
+  top: calc(anchor(top, var(--native-titlebar-height, 0px)) + 16px);
+  left: anchor(center, 50%);
+  z-index: 12;
+  width: max-content;
+  max-width: calc(anchor-size(width, 100vw) - 32px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.native-management-dialog > .native-toast {
+  position: absolute;
+  inset: auto auto calc(100% + 12px) 50%;
+  max-width: calc(100vw - 32px);
+}
+
+.native-toast-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 520px;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover, var(--background));
+  color: var(--popover-foreground, var(--foreground));
+  box-shadow: 0 4px 18px rgb(0 0 0 / 12%);
+  font-size: 13px;
+  line-height: 1.5;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.native-toast-card p {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.native-toast-close {
+  flex: none;
+}
+.native-toast-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 45%;
+  max-height: 180px;
+  overflow: auto;
+}
+.native-toast-actions button {
+  flex: none;
+  max-width: 100%;
+  min-height: 32px;
+  height: auto;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

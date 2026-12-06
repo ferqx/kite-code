@@ -1,0 +1,131 @@
+{
+  "officeCliRevision": "5fbf766408a9d55f02dc94874e48634999c854c2",
+  "pdfRevision": "1780c5e5a552fd4d1c9d6a7b0cab26b0c2bef064",
+  "sharedFiles": [
+    {
+      "path": "LICENSE",
+      "bytes": 11375,
+      "sha256": "7e282402a5a6db33995fe638bb3fe79013f9884d8f7d15a42e481c1e86aadda1"
+    },
+    {
+      "path": "NOTICE",
+      "bytes": 455,
+      "sha256": "3a4715b268e148a8e9566f5e835f766f5c95c3da4d6e5ddd908806a258a2f07b"
+    },
+    {
+      "path": "THIRD-PARTY-NOTICES.txt",
+      "bytes": 2179,
+      "sha256": "7e79e54cddf05f25681198429eb42e1401c1c53a3b29bf63744dc09411c029d8"
+    }
+  ],
+  "skills": {
+    "docx": {
+      "directory": "docx",
+      "name": "docx",
+      "description": "Create, inspect, or revise editable Word documents (.docx) in Kite. Use for reports, letters, memos, proposals, document templates, tracked changes, comments, headers, footers, and tables of contents.",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 41289,
+          "sha256": "8353b5c7f1ea10749475567e067fdefd8f5a4e8e6689d4354b5524bb182c3ad5"
+        }
+      ]
+    },
+    "pdf": {
+      "directory": "pdf",
+      "name": "pdf",
+      "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+      "files": [
+        {
+          "path": "FORMS.md",
+          "bytes": 13071,
+          "sha256": "6d60ca79718050f02e76216c7a4479c79f381dacfe765b0cd0074552105cd4b8"
+        },
+        {
+          "path": "LICENSE.txt",
+          "bytes": 11357,
+          "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+        },
+        {
+          "path": "REFERENCE.md",
+          "bytes": 16724,
+          "sha256": "07af9a8f59e77e88fe9b238a403348244f38a4771c54911c412716d8f88f0ea9"
+        },
+        {
+          "path": "SKILL.md",
+          "bytes": 10890,
+          "sha256": "81538749329dee1a6869333c8a688898b99f616bc075ed66d551ca1b9281e62d"
+        },
+        {
+          "path": "scripts/check_bounding_boxes.py",
+          "bytes": 2774,
+          "sha256": "0ced522402dd7b3c82a0be9518cf4e485fa9cc0467d7beab6ddb04cb36fcc3e1"
+        },
+        {
+          "path": "scripts/check_fillable_fields.py",
+          "bytes": 268,
+          "sha256": "1fe10b9980a5493c9bbec8c20630c603eaa475b45403751c08f26738736647b8"
+        },
+        {
+          "path": "scripts/convert_pdf_to_images.py",
+          "bytes": 1008,
+          "sha256": "7f58e292a67e18a8ff000d30bad2469389546731f7e8a698cc1d0aed001ea15d"
+        },
+        {
+          "path": "scripts/create_validation_image.py",
+          "bytes": 1258,
+          "sha256": "8fa9fd7962c9f940045b81cf6b991e7c1057c1838e3f9cc6d305007a222ffebf"
+        },
+        {
+          "path": "scripts/extract_form_field_info.py",
+          "bytes": 4300,
+          "sha256": "bb235b36f497bbb1c7c6821cecf527bbba7213520de11219da99f7b13a38c109"
+        },
+        {
+          "path": "scripts/extract_form_structure.py",
+          "bytes": 3945,
+          "sha256": "6814e3fe8f78c2b16d766c132b5a727ff7a31b71d76a7d46bd6e40fe50bc97c5"
+        },
+        {
+          "path": "scripts/fill_fillable_fields.py",
+          "bytes": 3819,
+          "sha256": "d140872c2e92e41b1e05370ae8d270c5b7f5ebdf55d9905f03bc974a9c708ff5"
+        },
+        {
+          "path": "scripts/fill_pdf_form_with_annotations.py",
+          "bytes": 3235,
+          "sha256": "8a56e063a49ed53c0b0e1d312ecf8023af76816ed139486ec3b539873de202fd"
+        }
+      ]
+    },
+    "pptx": {
+      "directory": "pptx",
+      "name": "pptx",
+      "description": "Create, inspect, or revise editable PowerPoint presentations (.pptx) in Kite. Use for slide decks, presentation layouts, templates, speaker notes, charts, and edits to slides or selected shapes.",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 42337,
+          "sha256": "17c391a2c96cb347e859f3afb0fe84551bf5540a05a3d88a1ccb8548f039b502"
+        }
+      ]
+    },
+    "xlsx": {
+      "directory": "xlsx",
+      "name": "xlsx",
+      "description": "Create, inspect, or revise editable Excel workbooks (.xlsx) in Kite. Use for spreadsheet data, formulas, charts, pivot tables, dashboards, templates, and CSV or TSV imports into Excel.",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 35494,
+          "sha256": "799450bbcd2414234a727f2cbdbc6f22b89b8a423bc89cfbdadc8bb02f4d9f63"
+        },
+        {
+          "path": "verify-sum.ts",
+          "bytes": 6029,
+          "sha256": "96a3a39303a5e8414bd9f2e017ccfcae14bee1357f72435711c30beaf4dd4c22"
+        }
+      ]
+    }
+  }
+}

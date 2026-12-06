@@ -7,8 +7,9 @@
  * weakening restricted-mode Shell admission when no sandbox backend exists.
  */
 
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
 import { createMockModelServer } from '../harness/fixtures';
@@ -42,8 +43,8 @@ describe('TUI PTY System — Tool Approve', () => {
     server.setResponses([
       {
         message: {
-          reasoning_content: 'The user wants a tool approved. I will run a command.',
-          content: 'I will run a quick command for you.',
+          reasoning_content: 'The user wants an external file written after approval.',
+          content: 'I will write the requested external file.',
           tool_calls: [
             {
               id: 'call_1',
@@ -84,19 +85,26 @@ describe('TUI PTY System — Tool Approve', () => {
   // ── Approve (Enter) → Tool Executes → Agent Continues ─────────
 
   test(
-    'approve (Enter, default "Yes") triggers tool execution and agent continues',
+    'approve (Enter, default "Only this time") triggers tool execution and agent continues',
     async () => {
-      await submitUserMessage(tui, server, 'Run a command for me', { timeout: 15000 });
+      await submitUserMessage(tui, server, 'Write the external approval marker file', {
+        timeout: 15000,
+      });
 
       // Wait for approval block to render
       await waitForText(() => tui.viewport(), '工具授权', 15000);
+      await waitForText(() => tui.viewport(), '仅此次', 15000);
 
       const beforeOutput = tui.viewport();
       expect(screenContains(beforeOutput, '工具授权')).toBe(true);
-      expect(screenContains(beforeOutput, '允许一次')).toBe(true);
+      expect(screenContains(beforeOutput, '仅此次')).toBe(true);
       expect(screenContains(beforeOutput, '拒绝')).toBe(true);
+      expect(screenContains(beforeOutput, 'files.write')).toBe(true);
+      expect(screenContains(beforeOutput, approvalMarkerPath)).toBe(true);
+      expect(existsSync(approvalMarkerPath)).toBe(false);
+      expect(server.getWorkRequestCount()).toBe(1);
 
-      // Approve the tool ("允许一次" is default selected at index 0, press Enter)
+      // Approve the tool ("仅此次" is default selected at index 0, press Enter)
       const executionFrames = tui.markScreen();
       tui.write('\r');
       // The fixture serves the follow-up only after seeing the marker in the
@@ -109,16 +117,27 @@ describe('TUI PTY System — Tool Approve', () => {
       console.log('  output after approve (last 1500 chars):', clean.slice(-1500));
 
       const executionHistory = tui.screenFramesSince(executionFrames).join('\n');
-      // The filesystem assertion and follow-up model request prove execution.
-      // File contents stay outside the closed Runtime Client presentation surface.
-      expect(screenContains(executionHistory, 'TUI_APPROVAL_EXECUTED')).toBe(false);
+      // The qualified Files receipt presents the original written line. Its
+      // visible text, exact disk bytes and one dispatched Tool agree.
+      expect(screenContains(executionHistory, 'TUI_APPROVAL_EXECUTED')).toBe(true);
+      expect(clean.match(/TUI_APPROVAL_EXECUTED/g) ?? []).toHaveLength(1);
       expect(screenContains(executionHistory, 'exit: error')).toBe(false);
       expect(screenContains(executionHistory, '已取消')).toBe(false);
       expect(screenContains(executionHistory, 'cancelled')).toBe(false);
       expect(readFileSync(approvalMarkerPath, 'utf8')).toBe('TUI_APPROVAL_EXECUTED\n');
       expect(screenContains(afterOutput, 'APPROVAL_FLOW_COMPLETE')).toBe(true);
       expect(clean.match(/APPROVAL_FLOW_COMPLETE/g) ?? []).toHaveLength(1);
-      expect(clean.match(/Workspace file changed\./g) ?? []).toHaveLength(1);
+      expect(clean.match(/External file changed\./g) ?? []).toHaveLength(1);
+
+      expect(server.getWorkRequestCount()).toBe(2);
+      using database = new Database(workspace.databasePath, { readonly: true });
+      expect(
+        database
+          .query("SELECT adapter_id,call_id,state,dispatched FROM execution WHERE kind='tool'")
+          .all(),
+      ).toEqual([
+        { adapter_id: 'files.write', call_id: 'call_1', state: 'succeeded', dispatched: 1 },
+      ]);
 
       // TUI should recover — prompt visible
       expect(screenContains(afterOutput, '❯')).toBe(true);
