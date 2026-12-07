@@ -237,6 +237,7 @@ export interface ComposerProps {
     language: 'zh' | 'en';
     signal: AbortSignal;
   }) => Promise<boolean>;
+  fullPermissionRequest?: { pending: boolean; open(language: 'zh' | 'en'): Promise<void> };
   permissionDisabled?: boolean;
   permissionPending?: boolean;
   sessionLoading?: boolean;
@@ -268,6 +269,7 @@ function canConfirmFull(props: ComposerProps) {
     !props.readGate?.permission &&
     !props.permissionDisabled &&
     !props.permissionPending &&
+    !props.fullPermissionRequest?.pending &&
     (!props.promptHidden || props.permissionWhenPromptHidden === true)
   );
 }
@@ -845,6 +847,11 @@ export function Composer(incoming: ComposerProps) {
     const original = current.current;
     if (fullConfirmation.current || !currentFullPermission(original, original)) return;
     setFullPermissionError(false);
+    if (original.fullPermissionRequest) {
+      setPermissionMenuOpen(false);
+      await original.fullPermissionRequest.open(permissionLanguage);
+      return;
+    }
     if (!original.confirmFullPermission) {
       setConfirmingFullScope(original.fullPermissionScope ?? '');
       return;
@@ -933,6 +940,7 @@ export function Composer(incoming: ComposerProps) {
         ? '正在读取缓存用量'
         : '暂无缓存用量数据'
       : `缓存命中率 ${cacheHitPercentage}%，缓存命中 ${props.cacheMetrics!.cacheHitTokens} / ${cacheTokenTotal} tokens`;
+  const fullPermissionPending = confirmingFull || props.fullPermissionRequest?.pending;
   const permissionControl = (props.permission || props.sessionLoading) &&
     props.onPermissionChange && (
       <DropdownMenu
@@ -941,6 +949,7 @@ export function Composer(incoming: ComposerProps) {
           if (
             !open ||
             (!fullConfirmation.current &&
+              !current.current.fullPermissionRequest?.pending &&
               !current.current.permissionDisabled &&
               !current.current.permissionPending &&
               !current.current.readOnly &&
@@ -962,12 +971,12 @@ export function Composer(incoming: ComposerProps) {
             readOnly={props.readGate?.permission}
             aria-disabled={props.permissionPending || undefined}
             aria-busy={
-              confirmingFull || props.permissionPending || props.sessionLoading || undefined
+              fullPermissionPending || props.permissionPending || props.sessionLoading || undefined
             }
             aria-label={`${permissionText.name}${permissionLanguage === 'zh' ? '：' : ': '}${permissionLabel}${props.permissionPending ? (permissionLanguage === 'zh' ? '，切换中' : ', changing') : ''}`}
             title={permissionLabel}
             disabled={
-              confirmingFull ||
+              fullPermissionPending ||
               !props.permission ||
               (props.permissionDisabled && !props.permissionPending)
             }
@@ -999,6 +1008,7 @@ export function Composer(incoming: ComposerProps) {
             onValueChange={(value) => {
               if (
                 fullConfirmation.current ||
+                current.current.fullPermissionRequest?.pending ||
                 current.current.permissionDisabled ||
                 current.current.permissionPending ||
                 current.current.readOnly ||
@@ -1026,6 +1036,7 @@ export function Composer(incoming: ComposerProps) {
                     disabled={
                       props.permissionDisabled ||
                       props.permissionPending ||
+                      fullPermissionPending ||
                       props.readOnly ||
                       props.readGate?.permission ||
                       !props.permission
@@ -1049,7 +1060,7 @@ export function Composer(incoming: ComposerProps) {
         </DropdownMenuContent>
       </DropdownMenu>
     );
-  const fullPermissionDialog = !props.confirmFullPermission && (
+  const fullPermissionDialog = !props.confirmFullPermission && !props.fullPermissionRequest && (
     <FullPermissionConfirmationDialog
       language={permissionLanguage}
       open={confirmingFullScope !== null}

@@ -3906,6 +3906,199 @@ test('original current-Session permission menu uses the observed command, preser
   }
 });
 
+test.each([
+  'confirm',
+  'cancel',
+  'permission conflict',
+] as const)('Native Full confirmation survives tool and approval refreshes until %s', async (decision) => {
+  const fixtureStoreId = 'store';
+  const f = fixture(true, true, 'auto', {
+    runs: [
+      {
+        id: 'active-run',
+        configuration: chatRunConfiguration(),
+        sessionId: 'a',
+        originStoreId: fixtureStoreId,
+        originCommandId: 'original-command',
+        status: 'running',
+        isActive: true,
+        createdAt: 1,
+        finishedAt: null,
+        reason: null,
+      } as Run,
+    ],
+  });
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const requests: { id: string; decide: (accepted: boolean) => void }[] = [];
+  const cancelled: string[] = [];
+  const request = bridge.request.bind(bridge);
+  const mutations: Extract<NativeRequest, { method: 'permission.mode' }>[] = [];
+  let phase: 'ready' | 'refreshing' | 'tool' | 'approval' = 'ready';
+  Object.assign(bridge, {
+    confirmFullPermission(
+      input: import('../../src/native-bridge').NativeFullPermissionConfirmationRequest,
+    ) {
+      return new Promise<boolean>((decide) => requests.push({ id: input.requestId, decide }));
+    },
+    cancelFullPermissionConfirmation(id: string) {
+      cancelled.push(id);
+    },
+  });
+  bridge.request = async (input) => {
+    if (input.method === 'permission.mode') {
+      mutations.push(input);
+      return request({ ...input, observationId: 1 });
+    }
+    const value = await request(input);
+    if (input.method !== 'state' || !value || !('selection' in value) || !value.selection)
+      return value;
+    if (phase === 'refreshing')
+      return {
+        ...value,
+        selection: {
+          ...value.selection,
+          viewLoading: true,
+          permissionUnavailable: true,
+          permissions: undefined,
+        },
+      };
+    if (phase === 'ready') return value;
+    const selection = value.selection;
+    const execution = {
+      id: 'held-tool',
+      sessionId: 'a',
+      runId: 'active-run',
+      originStoreId: fixtureStoreId,
+      kind: 'tool',
+      definitionId: 'shell',
+      definitionVersion: '1',
+      status: phase === 'approval' ? 'planned' : 'succeeded',
+      result: null,
+      resultRevision: '0',
+      cancelRequestedAt: null,
+    } as Execution;
+    const approval = {
+      id: 'new-approval',
+      originStoreId: fixtureStoreId,
+      sessionId: 'a',
+      presentationSessionId: 'a',
+      ancestry: ['a'],
+      runId: 'active-run',
+      executionId: execution.id,
+      attempt: 1,
+      kind: 'approval',
+      definitionId: 'shell',
+      definitionVersion: '1',
+      inputDigest: 'digest',
+      policyRevision: 'policy',
+      requiredRefs: [],
+      request: { command: 'Get-Location' },
+      answer: null,
+      revision: '1',
+      acceptedDecisionRevision: null,
+      state: 'pending',
+    } as Interaction;
+    return {
+      ...value,
+      selection: {
+        ...selection,
+        viewGeneration: selection.viewGeneration + (phase === 'tool' ? 1 : 2),
+        permissions: selection.permissions && {
+          ...selection.permissions,
+          observationId: 31,
+          mode: {
+            ...selection.permissions.mode,
+            revision:
+              phase === 'approval' && decision === 'permission conflict'
+                ? '1'
+                : selection.permissions.mode.revision,
+          },
+        },
+        runs: selection.runs.map((run) =>
+          phase === 'approval' ? { ...run, status: 'waiting_interaction' } : run,
+        ),
+        executions: [execution],
+        interactions: phase === 'approval' ? [approval] : [],
+      },
+    };
+  };
+  const permission = () => f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
+  async function chooseFull() {
+    await act(async () => {
+      permission().focus();
+      permission().dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    });
+    await act(async () => {
+      f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[2]!.click();
+    });
+  }
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('Original A');
+    await f.edit('retained draft', '当前会话私有草稿');
+    await chooseFull();
+    expect(requests).toHaveLength(1);
+    const beforeUpdate = requests[0]!;
+    expect(cancelled).toEqual([]);
+    expect(mutations).toHaveLength(0);
+
+    const originalPermission = permission();
+    const originalDraft = f.input('当前会话私有草稿');
+    for (const next of ['refreshing', 'tool', 'refreshing'] as const) {
+      phase = next;
+      await f.refreshFacts();
+      expect(requests).toEqual([beforeUpdate]);
+      expect(cancelled).toEqual([]);
+      expect(mutations).toHaveLength(0);
+      expect(permission()).toBe(originalPermission);
+      expect(f.input('当前会话私有草稿')).toBe(originalDraft);
+      expect(permission().getAttribute('aria-busy')).toBe('true');
+      expect(permission().getAttribute('aria-label')).toBe('Permission: Auto');
+    }
+
+    // The user can make the original decision while Main is still refreshing.
+    if (decision !== 'cancel') await act(async () => beforeUpdate.decide(true));
+    expect(mutations).toHaveLength(0);
+    expect(f.host.querySelector('[aria-label="approval new-approval"]')).toBeNull();
+    phase = 'approval';
+    await f.refreshFacts();
+    if (decision === 'cancel') {
+      expect(f.host.querySelectorAll('[aria-label="approval new-approval"]')).toHaveLength(1);
+      expect(permission().getAttribute('aria-busy')).toBe('true');
+      expect(cancelled).toEqual([]);
+      await act(async () => beforeUpdate.decide(false));
+    }
+    await f.until(
+      () => permission()?.disabled === false && permission().dataset.readGated !== 'true',
+    );
+    expect(f.host.querySelectorAll('[aria-label="approval new-approval"]')).toHaveLength(1);
+    expect(f.input('当前会话私有草稿')).toBe(originalDraft);
+    expect(promptValue(originalDraft)).toBe('retained draft');
+    expect(requests).toEqual([beforeUpdate]);
+    expect(cancelled).toEqual([]);
+    if (decision === 'confirm') {
+      expect(mutations).toHaveLength(1);
+      expect(mutations[0]).toMatchObject({ observationId: 31, mode: 'full', makeDefault: false });
+      expect(permission().getAttribute('aria-label')).toBe('Permission: Full');
+    } else {
+      expect(mutations).toHaveLength(0);
+      expect(permission().getAttribute('aria-label')).toBe('Permission: Auto');
+      if (decision === 'permission conflict') {
+        expect(f.host.body.textContent).toContain('权限状态已变化，请按最新模式重新选择。');
+      }
+      await chooseFull();
+      expect(requests).toHaveLength(2);
+      expect(requests[1]!.id).not.toBe(beforeUpdate.id);
+      await act(async () => requests[1]!.decide(false));
+      expect(mutations).toHaveLength(0);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test('a held permission change preserves the send icon while genuine input submission shows sending', async () => {
   const f = fixture(true);
   const bridge = f.dom.window.kiteNative! as NativeBridge;

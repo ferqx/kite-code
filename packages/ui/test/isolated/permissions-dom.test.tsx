@@ -580,19 +580,36 @@ test('Composer keeps ordinary permission menu changes direct, including leaving 
   }
 });
 
-for (const unavailable of ['disabled', 'permissionPending'] as const)
-  test(`Composer ${unavailable} prevents full confirmation while preserving ordinary menu choices`, async () => {
-    const f = await composerPermissionFixture();
-    try {
-      await f.show({ [unavailable]: true });
-      expect(f.trigger().disabled).toBe(false);
-      await f.chooseFull();
-      expect(f.requests).toHaveLength(0);
-      expect(f.changes).toEqual([]);
-      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-      await f.choosePermission('accept_edits');
-      expect(f.changes).toEqual(['accept_edits']);
-    } finally {
-      await f.close();
-    }
-  });
+test('Composer disabled prevents full confirmation while preserving ordinary menu choices', async () => {
+  const f = await composerPermissionFixture();
+  try {
+    await f.show({ disabled: true });
+    expect(f.trigger().disabled).toBe(false);
+    await f.chooseFull();
+    expect(f.requests).toHaveLength(0);
+    expect(f.changes).toEqual([]);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await f.choosePermission('accept_edits');
+    expect(f.changes).toEqual(['accept_edits']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Composer holds permission choices until the pending switch has settled', async () => {
+  const f = await composerPermissionFixture();
+  try {
+    await f.show({ permissionPending: true });
+    expect(f.trigger().disabled).toBe(false);
+    expect(f.trigger().getAttribute('aria-disabled')).toBe('true');
+    await f.openMenu();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(f.requests).toHaveLength(0);
+    expect(f.changes).toEqual([]);
+    await f.show();
+    await f.choosePermission('accept_edits');
+    expect(f.changes).toEqual(['accept_edits']);
+  } finally {
+    await f.close();
+  }
+});

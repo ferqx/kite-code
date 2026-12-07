@@ -128,7 +128,10 @@ import { NativeOperationDiff } from './native-file-changes';
 import { NativeFilePreviewStatus } from './native-file-preview-status';
 import { NativeFileRecoveryPanel } from './native-file-recovery';
 import { useNativeFileTargets } from './native-file-targets';
-import { confirmNativeFullPermission } from './native-full-permission-confirmation';
+import {
+  confirmNativeFullPermission,
+  useNativeSessionFullPermission,
+} from './native-full-permission-confirmation';
 import { type HistoryState, NativeHistory } from './native-history';
 import { NativeImageGalleryProvider } from './native-image-gallery';
 import {
@@ -3976,19 +3979,59 @@ function NativeDesktopContent({
       );
     return receipt;
   }
+  const permissionSwitchReady =
+    !!selection &&
+    !selection.viewLoading &&
+    historyState.phase === 'complete' &&
+    !permissionChanging &&
+    !hasUnresolvedPermission &&
+    !permissionFailed;
+  const fullPermissionRequest = useNativeSessionFullPermission({
+    confirm: confirmFullPermission,
+    scope:
+      displayedSelection &&
+      !displayedSelection.session.parentSessionId &&
+      displayedSelection.session.deletedAt === null &&
+      !settingsOpen
+        ? JSON.stringify([permissionScope, viewIntent.current])
+        : undefined,
+    revision: permissionFacts
+      ? JSON.stringify([
+          permissionFacts.mode.scopeSessionId,
+          permissionFacts.mode.mode,
+          permissionFacts.mode.revision,
+          permissionFacts.mode.defaultRevision,
+          permissionFacts.trust.revision,
+        ])
+      : undefined,
+    ready:
+      permissionSwitchReady &&
+      !pending &&
+      !inputQueue.busy &&
+      !permissionWriting.current &&
+      !!composerPermission &&
+      composerPermission !== 'full',
+    unavailable:
+      !!permissionFailed ||
+      (!selection?.viewLoading && !permissionFacts) ||
+      hasUnresolvedPermission ||
+      historyState.phase === 'unavailable',
+    apply: () => void switchPermissionMode('full'),
+    onError: (reason) =>
+      showOperationMessage(
+        reason === 'dialog' ? '权限确认未完成，请重试。' : '权限状态已变化，请按最新模式重新选择。',
+      ),
+  });
   async function switchPermissionMode(mode: PermissionMode) {
     if (
       !permissionScope ||
       !permissionFacts ||
       !selection ||
+      !permissionSwitchReady ||
       writing.current ||
       permissionWriting.current ||
-      historyState.phase !== 'complete' ||
       selected.current !== selection.session.id ||
-      mode === composerPermission ||
-      permissionChanging ||
-      hasUnresolvedPermission ||
-      permissionFailed
+      mode === composerPermission
     )
       return;
     const choice = { scope: permissionScope, mode };
@@ -11034,14 +11077,7 @@ function NativeDesktopContent({
                   permissionWhenPromptHidden:
                     !waitingForPlanReview && hasPendingRootBusinessInteraction,
                   permission: displayedPermission,
-                  fullPermissionScope: JSON.stringify([
-                    state.generation,
-                    selection.storeId,
-                    selection.session.id,
-                    selection.viewSelection,
-                    state.historyEpoch ?? 0,
-                  ]),
-                  confirmFullPermission,
+                  fullPermissionRequest,
                   permissionDisabled:
                     pending ||
                     !!permissionFailed ||
