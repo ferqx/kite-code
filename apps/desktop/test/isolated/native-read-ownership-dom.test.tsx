@@ -1904,14 +1904,12 @@ test('same-scope observation recovery preserves an outstanding complete history 
     await f.notify();
     expect(f.calls.filter((request) => request.method === 'messages.close')).toHaveLength(closed);
     await act(async () => heldSelection.resolve(originalState()));
-    // A second scheduled observation must reuse the original scan while its read is slow.
+    // Once Main reports recovery, the held history scan must not trigger another select.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 1300));
     });
     expect(reads).toBe(1);
-    expect(f.calls.filter((request) => request.method === 'select').length).toBeGreaterThanOrEqual(
-      3,
-    );
+    expect(f.calls.filter((request) => request.method === 'select')).toHaveLength(2);
     expect(
       f.calls
         .filter((request) => request.method === 'select')
