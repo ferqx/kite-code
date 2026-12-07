@@ -197,7 +197,7 @@ export async function runLiveSessionAnomalies(options: {
       (options.codex ? markers : markers.slice(0, 6)).map((marker) => [
         marker,
         marker === 'ANOMALY_TOOL_CRASH'
-          ? `${marker}\n\nUse exec_command exactly once, with cmd ${JSON.stringify("printf '%s\\n' ANOMALY_TOOL_CRASH >> effects/ANOMALY_TOOL_CRASH.txt; sleep 45")} and yield_time_ms 30000. Do not call any other tool or retry. The path is relative to this temporary workspace.`
+          ? `${marker}\n\nUse exec_command exactly once, with cmd ${JSON.stringify("printf '%s\\n' ANOMALY_TOOL_CRASH >> effects/ANOMALY_TOOL_CRASH.txt; sleep 45")} and wait_ms 30000. Do not call any other tool or retry. The path is relative to this temporary workspace.`
           : `${marker}\n\nThis is one explicitly authorized isolated file task. Use write_file exactly once with path ${JSON.stringify(`effects/${marker}.txt`)}, content exactly ${JSON.stringify(marker)}, and base null. Do not call any other tool, create a child, ask a question, or touch another path. After its actual successful result, reply briefly DONE ${marker}. Do not retry a failed write.${marker.endsWith('_CONTINUE') ? ' This is a new independent task. Do not resume, repeat, or complete any previous interrupted task.' : ''}`,
       ]),
     );

@@ -30,7 +30,6 @@ nativeTest(
       results: string[];
     }[] = [];
     const issued = new Set<string>();
-    const childResults = new Set<string>();
     let callSequence = 0;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
@@ -76,13 +75,28 @@ nativeTest(
             );
           calls.push({
             name: 'exec_command',
-            input: { cmd: `printf '${marker}_EXECUTED\\n'`, yield_time_ms: 3000 },
+            input: { cmd: `printf '${marker}_EXECUTED\\n'`, wait_ms: 3000 },
           });
-        } else if (names.length && marker === 'DEV_SHELL_PARENT' && childResults.size < 2) {
-          calls.push({ name: 'wait_agent', input: { timeout_ms: 3000 } });
-        } else if (names.length && marker !== 'DEV_SHELL_PARENT') {
-          assert.ok(results.some((result) => result.includes(`${marker}_EXECUTED`)));
-          childResults.add(marker);
+        } else if (names.length && issued.has(marker)) {
+          const receipts = results.flatMap((result) => {
+            try {
+              const parsed = JSON.parse(result);
+              return parsed && Number.isSafeInteger(parsed.session_id) ? [parsed] : [];
+            } catch {
+              return [];
+            }
+          });
+          const latest = receipts.at(-1);
+          assert.ok(latest, `missing Shell receipt for ${marker}: ${JSON.stringify(results)}`);
+          if (!latest.terminal || latest.has_more)
+            calls.push({
+              name: 'poll_command',
+              input: { session_id: latest.session_id, wait_ms: 1000 },
+            });
+          else {
+            assert.equal(latest.status, 'succeeded');
+            assert.ok(receipts.some((receipt) => receipt.output === `${marker}_EXECUTED\n`));
+          }
         }
         for (const call of calls) assert.ok(names.includes(call.name), `missing ${call.name}`);
         const responseId = ++callSequence;
@@ -187,6 +201,7 @@ nativeTest(
         kind: 'run.start',
         content: 'DEV_SHELL_PARENT',
       });
+      // The default catalog delivers child completion without a wait_agent call.
       const deadline = Date.now() + 15000;
       let view = await client.getView('s');
       const childExecutions = (actual: typeof view) =>
@@ -237,15 +252,33 @@ nativeTest(
         );
         expect(foreground).toHaveLength(1);
         expect(foreground[0]!.status).toBe('succeeded');
-        expect(foreground[0]!.result).toMatchObject({
+        const starter = foreground[0]!.result;
+        expect(starter).toMatchObject({
           outcome: 'succeeded',
-          details: {
-            status: 'succeeded',
-            terminal: true,
-            has_more: false,
-            output: `${marker}_EXECUTED\n`,
-          },
+          details: { ref: { executionId: commands[0]!.id }, session_id: expect.any(Number) },
         });
+        const reads = actual.executions.filter((entry) => entry.definitionId === 'shell.read');
+        for (const read of reads) {
+          expect(read.result).toMatchObject({
+            outcome: 'succeeded',
+            details: { ref: { executionId: commands[0]!.id } },
+          });
+        }
+        const terminal = [starter, ...reads.map((entry) => entry.result)];
+        expect(terminal).toContainEqual(
+          expect.objectContaining({
+            details: expect.objectContaining({
+              status: 'succeeded',
+              terminal: true,
+              has_more: false,
+            }),
+          }),
+        );
+        expect(terminal).toContainEqual(
+          expect.objectContaining({
+            details: expect.objectContaining({ output: `${marker}_EXECUTED\n` }),
+          }),
+        );
       }
       for (const marker of [
         'DEV_SHELL_PARENT',

@@ -149,7 +149,7 @@ export async function runGitWorktreeNativePreflight(options: GitWorktreeNativePr
           type: 'tool_call',
           id: 'native-preflight-call',
           name: 'exec_command',
-          arguments: JSON.stringify({ cmd: command, ...scope, yield_time_ms: 10000 }),
+          arguments: JSON.stringify({ cmd: command, ...scope, wait_ms: 10000 }),
         },
         { type: 'finish', reason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 } },
       ],

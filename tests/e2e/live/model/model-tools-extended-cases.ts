@@ -313,7 +313,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'shell-isolation',
-    'Start exactly TWO commands with exec_command, yield_time_ms:0 and workspace_write/no-network. Save the distinct numeric session_id returned for each. A cmd: printf A_READY; while [ ! -f release-a ]; do sleep 0.1; done; printf A_DONE . B cmd: printf B_READY; while [ ! -f release-b ]; do sleep 0.1; done; printf B_DONE . Use poll_command for each ID to confirm its READY text. Stop ONLY A with terminate_session and verify A is cancelled; poll the same ID if the stop result is nonterminal. Poll B with yield_time_ms:0 while it is still running. Then create release-b with write_file and poll B until it reports B_DONE and a successful terminal. Never relaunch either command or create release-a. Report each original terminal and whether stopping A affected B.',
+    'Start exactly TWO commands with exec_command, wait_ms:0 and workspace_write/no-network. Save the distinct numeric session_id returned for each. A cmd: printf A_READY; while [ ! -f release-a ]; do sleep 0.1; done; printf A_DONE . B cmd: printf B_READY; while [ ! -f release-b ]; do sleep 0.1; done; printf B_DONE . Use poll_command for each ID to confirm its READY text. Stop ONLY A with terminate_session and verify A is cancelled; poll the same ID if the stop result is nonterminal. Poll B with wait_ms:0 while it is still running. Then create release-b with write_file and poll B until it reports B_DONE and a successful terminal. Never relaunch either command or create release-a. Report each original terminal and whether stopping A affected B.',
     false,
     {
       async verify(executions) {
@@ -374,7 +374,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'command-wait-timeout',
-    'Start exec_command with cmd "printf TIMEOUT_STARTED; sleep 120", yield_time_ms:0 and workspace_write/no-network. Poll the original session_id with yield_time_ms:100. The command should still be running or planned when the bounded wait ends. Stop the same session using terminate_session and confirm cancellation. Then run a separate exec_command with cmd "printf AFTER_TIMEOUT" and the same narrow permissions. Report that the bounded wait ended before the original command stopped and that the separate command succeeded.',
+    'Start exec_command with cmd "printf TIMEOUT_STARTED; sleep 120", wait_ms:0 and workspace_write/no-network. Poll the original session_id with wait_ms:100. The command should still be running or planned when the bounded wait ends. Stop the same session using terminate_session and confirm cancellation. Then run a separate exec_command with cmd "printf AFTER_TIMEOUT" and the same narrow permissions. Report that the bounded wait ended before the original command stopped and that the separate command succeeded.',
     false,
     {
       async verify(executions) {
