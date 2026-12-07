@@ -220,7 +220,7 @@ test('guidance uses Main-owned complete queued input, rejects stale scope and co
   expect(await owner.prepareSteer(defer)).toEqual({ deferred: true });
   const prepared = await owner.prepareSteer({ ...request, observationId: resumed.observationId });
   expect(prepared).toMatchObject({
-    sessionId: 'session',
+    scope,
     intent: {
       kind: 'input.steer',
       queuedInputCommandId: 'first',

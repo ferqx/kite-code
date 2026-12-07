@@ -269,7 +269,9 @@ for (const scenario of [
         observationId: observed.observationId,
         targetCommandId: 'queued-question',
       });
-      await journal.prepare('root', prepared.intent);
+      assert.ok(!('deferred' in prepared), 'guidance was deferred instead of accepted');
+      assert.equal(prepared.scope.sessionId, 'root');
+      await journal.prepare(prepared.scope.sessionId, prepared.intent);
       await journal.submit(prepared.intent.commandId);
       events.push({ event: 'guidance_accepted', at: Date.now(), text: prepared.intent.commandId });
       return prepared.intent.commandId;

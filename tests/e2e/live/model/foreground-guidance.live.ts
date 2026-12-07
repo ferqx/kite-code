@@ -223,7 +223,12 @@ const server = Bun.serve({
         }
         if (body.method === 'input.queue.steer') {
           const prepared = await queue.prepareSteer(body);
-          await journal.prepare(prepared.sessionId, prepared.intent);
+          if ('deferred' in prepared)
+            return Response.json({
+              kind: 'input.queue.deferred',
+              targetCommandId: body.targetCommandId,
+            });
+          await journal.prepare(prepared.scope.sessionId, prepared.intent);
           await journal.submit(prepared.intent.commandId);
           chronology.push({ event: 'guidance_accepted', at: Date.now(), value: prepared.intent });
           return Response.json(
