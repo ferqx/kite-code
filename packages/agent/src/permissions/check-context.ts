@@ -30,6 +30,8 @@ export function createPermissionCheckContextReader(options: {
   readonly subjectId: string;
   readonly originStoreId: string;
   readonly inspectFileTarget?: (request: AuthorizationRequest) => Promise<Json | null>;
+  readonly markdown?: boolean;
+  readonly readApprovedPlan?: (sessionId: string, signal: AbortSignal) => Promise<Json | null>;
 }): (request: AuthorizationRequest) => Promise<AuthorizationCheckContext> {
   return async (request) => {
     const signal = request.signal;
@@ -40,6 +42,7 @@ export function createPermissionCheckContextReader(options: {
       return result;
     };
     const unknown = (reason: string): AuthorizationCheckContext => ({
+      ...(options.markdown ? { reviewInput: 'task_authorization_markdown' } : {}),
       task: { availability: 'unknown', reason, trustedAsAuthority: false },
       plan: null,
       rejectionReasons: [],
@@ -129,9 +132,14 @@ export function createPermissionCheckContextReader(options: {
       rootUserTask: content(root.request),
     };
     let plan: Json | null = null;
+    const approvedPlan =
+      options.markdown && options.readApprovedPlan
+        ? await read(() => options.readApprovedPlan!(session.id, signal))
+        : null;
     task.planAvailability = 'not_selected';
     // The existing readonly Run port enforces selected Extension and current Store.
     if (
+      !options.markdown &&
       object(run.configuration)?.extensions &&
       Array.isArray(object(run.configuration)?.extensions) &&
       (object(run.configuration)!.extensions as Json[]).some(
@@ -206,10 +214,11 @@ export function createPermissionCheckContextReader(options: {
       ? await read(() => options.inspectFileTarget!(request))
       : null;
     return {
-      reviewInput: 'task_authorization',
+      reviewInput: options.markdown ? 'task_authorization_markdown' : 'task_authorization',
       ...(currentFileTarget ? { currentFileTarget } : {}),
       task,
       plan,
+      ...(approvedPlan ? { approvedPlan } : {}),
       rejectionReasons: [...new Set(rejectionReasons)],
     };
   };

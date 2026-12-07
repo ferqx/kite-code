@@ -12,6 +12,7 @@ import {
   type Json,
   type RequirementRef,
 } from '../types';
+import { filter, selected } from './context-selection-operations';
 import { executionBehaviorManifest } from './execution-behavior-manifest';
 import { verifyHostControlReads } from './host-control-dispatch';
 import type { SqliteOperations } from './operations';
@@ -718,7 +719,7 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
       db.identity(input.expectedStoreId);
       if (input.origin !== undefined && !['current', 'all'].includes(input.origin))
         throw new AgentError('interaction_filter_invalid');
-      const session = db.row('SELECT id FROM session WHERE id=?', input.sessionId);
+      const session = db.row('SELECT * FROM session WHERE id=?', input.sessionId);
       if (!session) throw new AgentError('session_not_found');
       let result: unknown;
       if (method === 'getInteraction') {
@@ -742,8 +743,10 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
         result = row ? record(row) : null;
       } else {
         if (
-          input.state !== undefined &&
-          !['pending', 'answered', 'cancelled'].includes(input.state)
+          (input.state !== undefined &&
+            !['pending', 'answered', 'cancelled'].includes(input.state)) ||
+          (input.kind !== undefined &&
+            !['approval', 'question', 'plan_review'].includes(input.kind))
         )
           throw new AgentError('interaction_filter_invalid');
         const limit = input.limit ?? 50;
@@ -754,13 +757,34 @@ export function callInteraction(db: SqliteOperations, method: string, args: unkn
           (input.afterId?.length ?? 0) > 128
         )
           throw new AgentError('interaction_filter_invalid');
+        if (
+          input.toolResultInSelection !== undefined &&
+          input.toolResultInSelection !== session.context_selection_id
+        )
+          throw new AgentError('context_selection_changed');
+        const toolResults =
+          input.toolResultInSelection === undefined
+            ? undefined
+            : filter(selected(db, session), 'm.seq');
         const rows = db.rows(
-          `SELECT * FROM interaction WHERE ${input.origin === 'all' ? '' : 'origin_store_id=? AND '}(session_id=? OR presentation_session_id=?) AND id>?${input.state ? ' AND state=?' : ''} ORDER BY id LIMIT ?`,
+          `SELECT * FROM interaction WHERE ${input.origin === 'all' ? '' : 'origin_store_id=? AND '}(session_id=? OR presentation_session_id=?) AND id>?${input.state ? ' AND state=?' : ''}${input.kind ? ' AND kind=?' : ''}${
+            toolResults
+              ? `
+            AND session_id=? AND execution_id IN (
+              SELECT json_extract(m.source_json,'$.sourceIds[0]') FROM message m
+              WHERE m.session_id=? AND m.role='tool' AND m.status='complete'
+                AND m.fork_source_message_id IS NULL AND json_array_length(m.source_json,'$.sourceIds')=1
+                AND ${toolResults.sql}
+            )`
+              : ''
+          } ORDER BY id LIMIT ?`,
           ...(input.origin === 'all' ? [] : [input.expectedStoreId]),
           input.sessionId,
           input.sessionId,
           input.afterId ?? '',
           ...(input.state ? [input.state] : []),
+          ...(input.kind ? [input.kind] : []),
+          ...(toolResults ? [input.sessionId, input.sessionId, ...toolResults.args] : []),
           limit + 1,
         );
         result = {

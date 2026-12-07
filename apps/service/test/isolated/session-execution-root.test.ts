@@ -21,9 +21,9 @@ import type { ToolContext } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { chinesePagedPdf, simplePdf } from '../../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { parseShellModelFeedback } from '../../../../tests/fixtures/unified-agent/shell-model-feedback';
 import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { planningSnapshotDigest } from '../../src/planning-configuration';
@@ -101,15 +101,15 @@ async function exerciseRootSwitch(
     ? [
         ['git_worktree', { action: 'use', path: target }],
         [
-          'shell_execute',
+          'exec_command',
           {
             background: true,
-            command:
-              'while [ ! -f release-old-shell ]; do sleep 0.05; done; pwd; pwd > "$KITE_OUTPUT_DIR/late.txt"',
+            wait_ms: 0,
+            cmd: 'while [ ! -f release-old-shell ]; do sleep 0.05; done; pwd; pwd > "$KITE_OUTPUT_DIR/late.txt"',
           },
         ],
         ['git_worktree', { action: 'exit' }],
-        ['shell_wait', {}],
+        ['poll_command', {}],
       ]
     : onWindows
       ? [
@@ -142,8 +142,8 @@ async function exerciseRootSwitch(
           ['git_worktree', { action: 'use', path: target }],
           ['read_file', { path: 'where.txt' }],
           [
-            'shell_execute',
-            { command: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
+            'exec_command',
+            { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
           ],
           ['git_worktree', { action: 'list' }],
           [
@@ -157,8 +157,8 @@ async function exerciseRootSwitch(
           ['git_worktree', { action: 'exit' }],
           ['read_file', { path: 'where.txt' }],
           [
-            'shell_execute',
-            { command: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
+            'exec_command',
+            { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
           ],
         ];
   let index = 0;
@@ -171,11 +171,9 @@ async function exerciseRootSwitch(
       const body = (await request.json()) as { messages: { role: string; content: unknown }[] };
       let review: Record<string, unknown> | undefined;
       try {
-        const value = JSON.parse(
-          String(body.messages.filter((row) => row.role === 'user').at(-1)?.content ?? ''),
+        review = fixtureReviewRequest(
+          body.messages.filter((row) => row.role === 'user').at(-1)?.content,
         );
-        if (value.purpose === 'shell_risk' || value.purpose === 'authorization_check')
-          review = value;
       } catch {}
       if (review) reviews.push(review);
       else requests.push(body);
@@ -207,7 +205,7 @@ async function exerciseRootSwitch(
         expect(originalJob?.status, JSON.stringify(originalJob?.result)).toBe('running');
         expect(originalJob?.authorization?.dispatched).toBe(true);
       }
-      if (background && call?.[0] === 'shell_wait') {
+      if (background && call?.[0] === 'poll_command') {
         const originalJob = (await store!.listExecutions('s')).find(
           (row) => row.definitionId === 'shell.command',
         );
@@ -220,10 +218,12 @@ async function exerciseRootSwitch(
         });
         expect((await runtime!.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe('2');
         const previous = body.messages.filter((row) => row.role === 'tool');
-        const launched = previous.find((row) => String(row.content).includes('shell_id'));
-        const shellId = parseShellModelFeedback(String(launched?.content ?? '')).shellId;
-        expect(shellId).toBeTruthy();
-        call[1] = { shell_id: shellId, wait_ms: 10000 };
+        const launched = previous.find((row) => String(row.content).includes('"session_id"'));
+        const { session_id: sessionId } = JSON.parse(String(launched?.content)) as {
+          session_id: number;
+        };
+        expect(Number.isSafeInteger(sessionId) && sessionId > 0).toBe(true);
+        call[1] = { session_id: sessionId, wait_ms: 10000 };
         writeFileSync(join(target, 'release-old-shell'), 'release after exit');
       }
       const delta = call
@@ -280,7 +280,7 @@ async function exerciseRootSwitch(
           { id: 'files.read' },
           { id: 'shell.execute' },
           ...(onWindows ? [{ id: 'files.view_images' }] : []),
-          ...(background ? [{ id: 'shell.wait' }] : []),
+          ...(background ? [{ id: 'shell.read' }] : []),
         ],
       }),
     );

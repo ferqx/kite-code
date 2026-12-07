@@ -21,7 +21,7 @@ import type {
 } from '../../extensions';
 import { readModelExecutionId } from '../../model-identifier';
 import { modelReference, readModelReference } from '../../model-reference';
-import { AgentError } from '../../storage/types';
+import { AgentError, type InteractionRecord } from '../../storage/types';
 import { fileBaselineReference } from '../../tools/files-tools';
 import type { PlanFile, PlanFiles } from './files';
 
@@ -223,7 +223,7 @@ async function proofValid(
   context: ConditionReadContext,
   value: Record<string, Json>,
   request: Json,
-  ref: Ref,
+  ref: Pick<Ref, 'runId' | 'sessionId' | 'originStoreId'>,
 ) {
   const proof = object(value.proof);
   const interaction = await context.getInteraction?.(string(proof.interactionId));
@@ -2602,6 +2602,73 @@ export function createPlanningValidation(
       })) === expected
     );
   }
+  /** Historical scope evidence for review. The live Planning gate still uses readPlanningState. */
+  async function readApprovedPlanReview(
+    read: ConditionReadContext,
+    interaction: InteractionRecord,
+  ): Promise<Json | null> {
+    const { runId, sessionId, originStoreId } = interaction;
+    const { planId, version, digest: expected } = object(interaction.request);
+    if (
+      !runId ||
+      read.sessionId !== sessionId ||
+      interaction.definitionId !== 'planning.review' ||
+      typeof planId !== 'string' ||
+      typeof version !== 'string' ||
+      !/^[1-9]\d*$/u.test(version) ||
+      typeof expected !== 'string' ||
+      interaction.answer?.kind !== 'plan_review' ||
+      interaction.answer.decision !== 'approve' ||
+      Object.hasOwn(interaction.answer, 'mode')
+    )
+      return null;
+    const bound = await read.getExecution(interaction.executionId);
+    if (
+      bound?.status !== 'succeeded' ||
+      bound.definitionId !== 'planning.review' ||
+      bound.definitionVersion !== '1'
+    )
+      return null;
+    const suffix = `${encodeURIComponent(planId)}/${version}`;
+    const approval = decode(await read.records.get(`run/${runId}/approval/${suffix}`));
+    const current = decode(await read.records.get(`approval.current/${suffix}`));
+    if (
+      !approval ||
+      !current ||
+      approval.kind !== 'plan_approval' ||
+      approval.runId !== runId ||
+      object(approval.proof).interactionId !== interaction.id ||
+      canonical(approval) !== canonical(current)
+    )
+      return null;
+    const saved = await read.records.get(`plan/${suffix}`);
+    const plan = decode(saved);
+    if (
+      !saved ||
+      plan?.kind !== 'plan_document' ||
+      plan.planId !== planId ||
+      String(plan.version) !== version ||
+      !(await matchesPlanDigest(plan, expected))
+    )
+      return null;
+    const sealed = await sealedRequest(read, plan, saved, approval);
+    if (
+      !sealed ||
+      canonical(sealed) !== canonical(approval.request!) ||
+      !(await proofValid(read, approval, sealed, { runId, sessionId, originStoreId }))
+    )
+      return null;
+    return {
+      sessionId,
+      planId,
+      version: plan.version!,
+      digest: expected,
+      approvalId: interaction.id,
+      title: plan.title!,
+      body: plan.body!,
+      steps: plan.steps!,
+    };
+  }
   async function readPlanningState(
     read: ConditionReadContext,
     identity: { runId: string; originStoreId: string },
@@ -2832,15 +2899,9 @@ export function createPlanningValidation(
             request &&
             execution?.originStoreId &&
             (await proofValid({ ...context, sessionId }, immutable, request, {
-              extensionId: planningExtensionId,
-              definitionVersion: '1',
-              requirementId: 'plan.required',
-              recordKey: `run/${run.id}/plan.required`,
-              revision: '1',
               runId: run.id,
               sessionId,
               originStoreId: execution.originStoreId,
-              phase: 'both',
             }))
           )
             approval = immutable;
@@ -3050,6 +3111,7 @@ export function createPlanningValidation(
     conditions,
     initializeRequirements,
     permissionGate,
+    readApprovedPlanReview,
     readPlanningState,
     sourcesFor,
   };

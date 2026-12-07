@@ -19,6 +19,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { modelIdentifier } from '../../../../packages/agent/src/model-identifier';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
@@ -283,7 +284,7 @@ test.skipIf(process.platform !== 'darwin' || !historicalCandidate)(
           const reviews = body.messages.flatMap((message) => {
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {
-              const value = JSON.parse(message.content);
+              const value = fixtureReviewRequest(message.content);
               return ['shell_risk', 'authorization_check'].includes(value?.purpose) ? [value] : [];
             } catch {
               return [];
@@ -336,31 +337,43 @@ test.skipIf(process.platform !== 'darwin' || !historicalCandidate)(
               assert.equal(sessionId, agentId);
               assert.equal(review.policy.appliesToExecutionId, executionId);
               assert.equal(review.requireApproval, false);
-              assert.equal(review.authorizationContext.availability, 'available');
-              assert.deepEqual(review.authorizationContext.actor, {
-                participant: 'child',
-                parentSessionId: 'collaboration',
-                rootSessionId: 'collaboration',
-                sessionId,
-                runId,
-              });
-              assert.deepEqual(
-                review.authorizationContext.taskInputs.map(
-                  ({ source, sessionId, content }: Record<string, unknown>) => ({
-                    source,
-                    sessionId,
-                    content,
-                  }),
-                ),
-                [
-                  {
-                    source: 'user',
-                    sessionId: 'collaboration',
-                    content: 'Follow up: NATIVE_COLLAB_FOLLOW',
-                  },
-                  { source: 'delegation', sessionId, content: 'CHILD_A_FOLLOWUP' },
-                ],
-              );
+              if (review.markdown) {
+                assert.deepEqual(review.actor, {
+                  participant: 'child',
+                  parentSessionId: 'collaboration',
+                  rootSessionId: 'collaboration',
+                  sessionId,
+                  runId,
+                });
+                assert.match(review.markdown, /> Follow up: NATIVE_COLLAB_FOLLOW/u);
+                assert.match(review.markdown, /> CHILD_A_FOLLOWUP/u);
+              } else {
+                assert.equal(review.authorizationContext.availability, 'available');
+                assert.deepEqual(review.authorizationContext.actor, {
+                  participant: 'child',
+                  parentSessionId: 'collaboration',
+                  rootSessionId: 'collaboration',
+                  sessionId,
+                  runId,
+                });
+                assert.deepEqual(
+                  review.authorizationContext.taskInputs.map(
+                    ({ source, sessionId, content }: Record<string, unknown>) => ({
+                      source,
+                      sessionId,
+                      content,
+                    }),
+                  ),
+                  [
+                    {
+                      source: 'user',
+                      sessionId: 'collaboration',
+                      content: 'Follow up: NATIVE_COLLAB_FOLLOW',
+                    },
+                    { source: 'delegation', sessionId, content: 'CHILD_A_FOLLOWUP' },
+                  ],
+                );
+              }
               fileReview = { executionId, sessionId, runId };
               delta = {
                 content: JSON.stringify({

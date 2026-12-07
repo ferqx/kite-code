@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  authorizationCheckInput,
+  authorizationCheckText,
+  authorizationConversationHasBodies,
   withoutTaskProjectionMarker,
 } from '../../authorization-check-input';
 import {
@@ -399,6 +400,7 @@ export function ensureAuthorizationCheck(
           'priorEffects',
           'priorUserInputs',
           'questionAnswers',
+          'conversation',
         ]) {
           if (Object.hasOwn(savedContext, field)) currentContext[field] = savedContext[field]!;
           else delete currentContext[field];
@@ -506,6 +508,8 @@ export function prepareAuthorizationCheck(
     )
       throw new AgentError('authorization_check_binding_invalid');
     verifyModelBody(db, input.input, check);
+    if (!request.body && authorizationConversationHasBodies(payload))
+      throw new AgentError('authorization_check_binding_invalid');
     if (!request.body && !Array.isArray(request.messages))
       throw new AgentError('authorization_check_binding_invalid');
     const context = payload.decisionContext;
@@ -516,6 +520,7 @@ export function prepareAuthorizationCheck(
       !bodyReference(payload.rootWorkRequest) &&
       !bodyReference(targetPayload.input) &&
       !bodyReference(targetPayload.source) &&
+      !authorizationConversationHasBodies(payload) &&
       (context === null ||
         (!!context &&
           typeof context === 'object' &&
@@ -526,9 +531,7 @@ export function prepareAuthorizationCheck(
       inlinePayload &&
       !(request.messages as Json[]).some((message) => {
         const value = object(message);
-        return (
-          value.role === 'user' && value.content === canonicalJson(authorizationCheckInput(payload))
-        );
+        return value.role === 'user' && value.content === authorizationCheckText(payload);
       })
     )
       throw new AgentError('authorization_check_binding_invalid');

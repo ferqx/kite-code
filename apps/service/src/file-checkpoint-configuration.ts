@@ -196,6 +196,31 @@ export function createDefaultFileCheckpointConfiguration(options: {
     };
   }
 
+  async function isOrdinaryWorkspaceMutation(request: AuthorizationRequest): Promise<boolean> {
+    const write = request.definitionId === 'files.write' && request.definitionVersion === '3';
+    const edit = request.definitionId === 'files.edit' && request.definitionVersion === '2';
+    const input = object(request.input);
+    if (request.kind !== 'tool' || (!write && !edit) || typeof input?.path !== 'string')
+      return false;
+    const runtime = options.runtime();
+    const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
+    const native = createWorkspaceFiles(await workspaceFileOptions(runtime, root, binding));
+    try {
+      await native.inspectIdentity(native.relativePath(input.path));
+      request.signal.throwIfAborted();
+      return true;
+    } catch (error) {
+      request.signal.throwIfAborted();
+      if (error instanceof AgentError && error.code === 'file_root_changed')
+        throw new AgentError('execution_root_changed');
+      // ENOENT here is a missing parent under the verified no-follow chain.
+      // Only the native create-only write can create that suffix at dispatch.
+      return write && error instanceof AgentError && error.code === 'ENOENT';
+    } finally {
+      await native.close();
+    }
+  }
+
   async function scope(context: ReadContext) {
     const runtime = options.runtime();
     if (!context.readExecutionGroupSafety) fail('checkpoint_scope_unavailable');
@@ -1067,7 +1092,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     },
   });
   const fileScopeDescription =
-    'Paths are relative to the fixed workspace root or absolute, never relative to Shell cwd. Files read_file/write_file/edit_file use the current permission mode. Auto reads ordinary workspace files directly; ordinary external text reads are privately captured first, known missing files return without review, and existing bytes are released only after automatic authorization; writes and edits request automatic authorization; Request Approval allows workspace operations and requests user approval for ordinary external paths; Full allows ordinary paths subject to inherited policy. Files has no filesystem or network request parameter. A separate permitted tool still requires its own existing authorization; never bypass a real refusal, protected resource or unknown outcome. Parent/child permissions, selected tools, Planning and OS/native restrictions still apply. Exact saved attachments are immutable; current Plan files follow their separate declared scope. External files are outside workspace checkpoints and do not contribute project instructions.';
+    'Paths are relative to the fixed workspace root or absolute, never relative to Shell cwd. Files read_file/write_file/edit_file use the current permission mode. Auto allows verified ordinary workspace reads, writes and edits directly. External writes and edits request automatic authorization. Ordinary external text reads are privately captured first; known missing files return without review, and existing bytes are released only after automatic authorization. Request Approval allows workspace operations and requests user approval for ordinary external paths. Full allows ordinary paths subject to inherited policy. Files has no filesystem or network request parameter. A separate permitted tool still requires its own existing authorization; never bypass a real refusal, protected resource or unknown outcome. Parent/child permissions, selected tools, Planning and OS/native restrictions still apply. Exact saved attachments are immutable; current Plan files follow their separate declared scope. External files are outside workspace checkpoints and do not contribute project instructions.';
   const reinspectionScope = async (ctx: ToolContext) => {
     const runtime = options.runtime(),
       e = await runtime.getExecution(ctx.executionId);
@@ -1352,6 +1377,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
         },
       }),
     ],
+    isOrdinaryWorkspaceMutation,
     isPlanFileEdit: planFiles.isPlanFileEdit,
     async inspectReviewTarget(
       request: import('@kite-ai/agent/extensions').AuthorizationRequest,

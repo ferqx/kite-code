@@ -112,12 +112,12 @@ const permissionCopy = {
     accept_edits: {
       label: '工作区内修改',
       menuLabel: '工作区内修改',
-      detail: '允许工作区写入；外部写入和联网须批准',
+      detail: '直接读写普通工作区文件，外部文件和联网须批准',
     },
     auto: {
       label: '自动审核',
       menuLabel: '自动审核',
-      detail: '模型审核安全性；明确拒绝不会执行并说明原因',
+      detail: '直接读写可核实的普通工作区文件，外部修改由模型审核',
     },
     full: {
       label: '完全访问',
@@ -133,12 +133,12 @@ const permissionCopy = {
     accept_edits: {
       label: 'Request Approval',
       menuLabel: 'Request Approval',
-      detail: 'Allow workspace writes; approve external writes and internet access',
+      detail: 'Allow ordinary workspace files. Approve external file access and internet use.',
     },
     auto: {
       label: 'Auto',
       menuLabel: 'Automatic check',
-      detail: 'Review safety; rejected actions do not execute and include a reason',
+      detail: 'Allow verified workspace file operations. Review external changes automatically.',
     },
     full: {
       label: 'Full',

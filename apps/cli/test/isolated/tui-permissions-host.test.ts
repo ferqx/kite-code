@@ -10,6 +10,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import {
   parseShellModelFeedback,
@@ -50,7 +51,7 @@ test('built Service and actual PTY permission controls preserve exact grants and
       const review = body.messages.some((message) => {
         if (message.role !== 'user') return false;
         try {
-          const purpose = JSON.parse(message.content).purpose;
+          const purpose = fixtureReviewRequest(message.content)?.purpose;
           riskReview = purpose === 'shell_risk';
           return riskReview || purpose === 'authorization_check';
         } catch {

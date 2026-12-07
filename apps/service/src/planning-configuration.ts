@@ -6,7 +6,12 @@ import {
   type PlanningState,
   planningExtensionId,
 } from '@kite-ai/agent/planning';
-import type { CommandRecord, ExecutionRecord, RunRecord } from '@kite-ai/agent/storage';
+import type {
+  CommandRecord,
+  ExecutionRecord,
+  InteractionRecord,
+  RunRecord,
+} from '@kite-ai/agent/storage';
 
 export type PlanningIntent = { readonly mode: 'plan' | 'revision' } | null;
 const object = (value: Json | undefined): value is Record<string, Json> =>
@@ -72,6 +77,73 @@ export function readPlanningIntent(snapshot: Json): PlanningIntent {
 
 type Planning = Pick<ReturnType<typeof createPlanningValidation>, 'readPlanningState'>;
 type PlanningRunIdentity = { runId: string; sessionId: string };
+
+/** Select the latest approved document from this Session's own accepted plan reviews. */
+export async function readLatestApprovedPlan(
+  runtime: AgentRuntime,
+  planning: Pick<ReturnType<typeof createPlanningValidation>, 'readApprovedPlanReview'>,
+  sessionId: string,
+  expectedStoreId: string,
+  subjectId: string,
+  signal: AbortSignal,
+): Promise<Json | null> {
+  const session = await runtime.getSession(sessionId);
+  if (!session) throw new AgentError('session_not_found');
+  const candidates: { interaction: InteractionRecord; version: number }[] = [];
+  let afterId: string | undefined;
+  do {
+    signal.throwIfAborted();
+    const page = await runtime.listInteractions({
+      expectedStoreId,
+      sessionId,
+      afterId,
+      kind: 'plan_review',
+      state: 'answered',
+      toolResultInSelection: session.contextSelectionId,
+      limit: 100,
+    });
+    for (const interaction of page.interactions) {
+      if (
+        interaction.sessionId !== sessionId ||
+        interaction.subjectId !== subjectId ||
+        !interaction.runId ||
+        !interaction.acceptedDecisionRevision ||
+        interaction.answer?.kind !== 'plan_review' ||
+        interaction.answer.decision !== 'approve' ||
+        !object(interaction.request)
+      )
+        continue;
+      const version = Number(interaction.request.version);
+      if (Number.isSafeInteger(version) && version > 0) candidates.push({ interaction, version });
+    }
+    afterId = page.nextAfterId ?? undefined;
+  } while (afterId);
+  // Planning document versions increase across all plan IDs in this Session.
+  for (const { interaction } of candidates.sort((a, b) => b.version - a.version)) {
+    signal.throwIfAborted();
+    const evidence = await planning.readApprovedPlanReview(
+      {
+        sessionId,
+        getRun: (id) => runtime.getRun(id),
+        getExecution: (id) => runtime.getExecution(id),
+        getInteraction: (interactionId) =>
+          runtime.getInteraction({ expectedStoreId, sessionId, interactionId }),
+        records: {
+          get: (key) =>
+            runtime.readRunExtensionRecord({
+              sessionId,
+              runId: interaction.runId!,
+              extensionId: planningExtensionId,
+              key,
+            }),
+        },
+      },
+      interaction,
+    );
+    if (evidence) return evidence;
+  }
+  return null;
+}
 
 /** A fresh report admission proves its protected qualification and actual human continue cause. */
 export async function readContinuedReportOrigin(

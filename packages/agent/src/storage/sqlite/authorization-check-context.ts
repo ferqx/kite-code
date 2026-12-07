@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { authorizationCheckContexts } from '../../authorization-check-input';
+import {
+  authorizationCheckContexts,
+  usesMarkdownAuthorizationInput,
+} from '../../authorization-check-input';
 import { canonicalJson } from '../../json';
 import { AgentError, type Json } from '../types';
 import { authorizationRecordedMutations } from './authorization-check-mutations';
 import { authorizationRecordedReads } from './authorization-check-reads';
-import { authorizationUserEvidence } from './authorization-check-user-evidence';
+import {
+  authorizationConversation,
+  authorizationUserEvidence,
+} from './authorization-check-user-evidence';
 import { executionAuthorizationObservation } from './authorization-review';
 import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
@@ -97,7 +103,8 @@ export function usesTaskAuthorizationInput(request: Json): boolean {
     contexts.length > 0 &&
     contexts.every(
       (context) =>
-        context.reviewInput === 'task_authorization' &&
+        (context.reviewInput === 'task_authorization' ||
+          context.reviewInput === 'task_authorization_markdown') &&
         object(context.task)?.availability === 'available',
     )
   );
@@ -244,6 +251,15 @@ export function authorizationTaskContext(
     taskInputs.some((input) => object(input)?.commandId === target.root_work_command_id) &&
     assignment !== null &&
     taskInputs.some((input) => object(input)?.commandId === assignment);
+  const markdown = checkRequest !== undefined && usesMarkdownAuthorizationInput(checkRequest);
+  const conversation =
+    markdown &&
+    complete &&
+    authorizationCheckContexts(checkRequest).every(
+      (context) => object(context.task)?.availability === 'available',
+    )
+      ? authorizationConversation(db, current)
+      : null;
   const manifest = ownRun ? parse(ownRun.config_json) : undefined;
   const snapshot = object(manifest?.snapshot);
   // A child role wraps the Service snapshot once. Service's own `configuration`
@@ -271,17 +287,18 @@ export function authorizationTaskContext(
         (definition.id === 'shell.execute' || definition.id === 'shell.launch')
       );
     });
-  const recordedReads = complete
-    ? authorizationRecordedReads(
-        db,
-        target,
-        taskInputs,
-        workspaceRoot,
-        cwd,
-        String(origin.subject_id),
-        canonicalWorkspace ? cwd : undefined,
-      )
-    : [];
+  const recordedReads =
+    complete && !markdown
+      ? authorizationRecordedReads(
+          db,
+          target,
+          taskInputs,
+          workspaceRoot,
+          cwd,
+          String(origin.subject_id),
+          canonicalWorkspace ? cwd : undefined,
+        )
+      : [];
   const guidance = object(hostSnapshot?.readOnlyTaskSource);
   const validGuidance =
     guidance?.id === 'builtin.task:read-only-assignment' &&
@@ -319,18 +336,19 @@ export function authorizationTaskContext(
       ...(check?.decision === 'reject' ? { reason: check.reason } : {}),
     });
   }
-  const sameOperation = operationKey
-    ? db.rows(
-        `SELECT e.* FROM execution e WHERE e.origin_store_id=? AND e.root_work_command_id=? AND e.root_work_seq=? AND e.id<>? AND e.dispatched=1 AND e.kind IN ('tool','job') AND e.session_id IN (${sessionIds.map(() => '?').join(',')}) AND (EXISTS (SELECT 1 FROM execution c JOIN command p ON p.id=c.origin_command_id WHERE c.parent_execution_id=e.id AND p.kind='authorization.check' AND json_extract(p.request_json,'$.input.operationKey')=?) OR EXISTS (SELECT 1 FROM command p WHERE p.id=json_extract(e.dispatch_authorization_json,'$.policyEvidenceId') AND p.kind='authorization.policy' AND json_extract(p.request_json,'$.input.operationKey')=?)) ORDER BY e.rowid`,
-        target.origin_store_id!,
-        target.root_work_command_id!,
-        target.root_work_seq!,
-        target.id!,
-        ...sessionIds,
-        operationKey,
-        operationKey,
-      )
-    : [];
+  const sameOperation =
+    operationKey && !markdown
+      ? db.rows(
+          `SELECT e.* FROM execution e WHERE e.origin_store_id=? AND e.root_work_command_id=? AND e.root_work_seq=? AND e.id<>? AND e.dispatched=1 AND e.kind IN ('tool','job') AND e.session_id IN (${sessionIds.map(() => '?').join(',')}) AND (EXISTS (SELECT 1 FROM execution c JOIN command p ON p.id=c.origin_command_id WHERE c.parent_execution_id=e.id AND p.kind='authorization.check' AND json_extract(p.request_json,'$.input.operationKey')=?) OR EXISTS (SELECT 1 FROM command p WHERE p.id=json_extract(e.dispatch_authorization_json,'$.policyEvidenceId') AND p.kind='authorization.policy' AND json_extract(p.request_json,'$.input.operationKey')=?)) ORDER BY e.rowid`,
+          target.origin_store_id!,
+          target.root_work_command_id!,
+          target.root_work_seq!,
+          target.id!,
+          ...sessionIds,
+          operationKey,
+          operationKey,
+        )
+      : [];
   const priorEffects: Json[] = [];
   for (const row of sameOperation) {
     if (
@@ -385,12 +403,12 @@ export function authorizationTaskContext(
       version: snapshot?.roleVersion ?? null,
       guidance: validGuidance ? guidance!.content! : null,
     },
-    ...(complete ? authorizationUserEvidence(db, current) : {}),
+    ...(markdown ? { conversation } : complete ? authorizationUserEvidence(db, current) : {}),
     refusals,
     ...(recordedReads.length ? { recordedReads } : {}),
     effectEvidenceScope: 'same_operation_only',
     priorEffects,
-    ...(checkRequest
+    ...(checkRequest && !markdown
       ? authorizationRecordedMutations(db, target, checkRequest, workspaceRoot)
       : {}),
     effectEvidenceNote:

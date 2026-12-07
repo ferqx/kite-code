@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,6 +28,7 @@ import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { authorizationCheckInstructions } from '../../../../packages/agent/src/execution/authorization-check-feedback';
 import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -81,7 +83,11 @@ async function fixture(options: {
   ) => 'approve' | 'deny' | 'hold';
   decisionTool?: string;
   retryTimeouts?: number;
+  reviewInputLimitStatus?: 400 | 413;
   beforeReview?: (body: Body, paths: Paths) => void | Promise<void>;
+  assistantText?: (step: number) => string;
+  businessFinish?: (body: Body, step: number) => 'length' | 'eof' | 403 | undefined;
+  compressionSummary?: string;
   program: Program;
 }) {
   const root = realpathSync(
@@ -110,23 +116,44 @@ async function fixture(options: {
     async fetch(request) {
       const body = (await request.json()) as Body;
       if (!body.tools?.length) {
+        const frame = (delta: unknown, finish_reason: string | null) =>
+          `data: ${JSON.stringify({ id: 'check', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        if (
+          options.compressionSummary &&
+          body.messages.some((message) =>
+            message.content.endsWith('Focus (user data): Capture the option discussion.'),
+          )
+        ) {
+          return new Response(
+            `${frame({ content: options.compressionSummary }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
+            { headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
         reviewInputs.push(body);
         await options.beforeReview?.(body, paths);
         reviewing = true;
         reviewRequests += 1;
+        if (options.reviewInputLimitStatus)
+          return Response.json(
+            {
+              error: {
+                code:
+                  options.reviewInputLimitStatus === 400
+                    ? 'context_length_exceeded'
+                    : 'request_too_large',
+                message: 'private limit details',
+              },
+            },
+            { status: options.reviewInputLimitStatus },
+          );
         if (reviewRequests <= (options.retryTimeouts ?? 0))
           return new Response(JSON.stringify({ error: { message: 'controlled timeout' } }), {
             status: 408,
             headers: { 'content-type': 'application/json' },
           });
-        const review = body.messages.flatMap((m) => {
-          try {
-            const value = JSON.parse(m.content);
-            return value?.target ? [value] : [];
-          } catch {
-            return [];
-          }
-        })[0];
+        const review = body.messages
+          .map((message) => fixtureReviewRequest(message.content))
+          .find((candidate) => candidate?.target);
         const decision =
           !options.decisionTool || review?.target?.definitionId === options.decisionTool
             ? options.decision
@@ -147,8 +174,6 @@ async function fixture(options: {
                       : 'approve_once',
                 reason: 'Controlled fixture decision',
               });
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'check', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
         return new Response(
           `${frame({ content: answer }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
@@ -163,12 +188,20 @@ async function fixture(options: {
       const step = steps.get(actor) ?? 0;
       steps.set(actor, step + 1);
       const call = options.program(body, step, actor, paths);
+      const finish = options.businessFinish?.(body, step);
+      if (finish === 403)
+        return Response.json(
+          { error: { message: 'Controlled permanent failure' } },
+          { status: 403 },
+        );
+      const content = options.assistantText?.(step) ?? 'Controlled file journey finished.';
       const frame = (delta: unknown, finish_reason: string | null) =>
         `data: ${JSON.stringify({ id: `full-files-${requests.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
       return new Response(
         `${frame(
           call
             ? {
+                ...(finish === 'eof' ? { content } : {}),
                 tool_calls: (Array.isArray(call) ? call : [call as Call]).map(
                   (member: Call, index) => ({
                     index,
@@ -180,9 +213,9 @@ async function fixture(options: {
                   }),
                 ),
               }
-            : { content: 'Controlled file journey finished.' },
+            : { content },
           null,
-        )}${frame({}, call ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
+        )}${finish === 'eof' ? '' : `${frame({}, finish ?? (call ? 'tool_calls' : 'stop'))}data: [DONE]\n\n`}`,
         { headers: { 'content-type': 'text/event-stream' } },
       );
     },
@@ -373,19 +406,22 @@ async function fixture(options: {
     reviewing: () => reviewing,
     reviewRequests: () => reviewRequests,
     changed: () => changedBeforeDispatch,
-    async run() {
+    async run(
+      commandId = 'work',
+      content = options.task?.(paths) ?? 'FULL_FILE_JOURNEY: operate only owned test targets.',
+    ) {
       await runtime.submitCommand({
         expectedStoreId: storeId,
         sessionId: 's',
-        commandId: 'work',
+        commandId,
         subjectId: 'owner',
         request: {
           kind: 'run.start',
-          content: options.task?.(paths) ?? 'FULL_FILE_JOURNEY: operate only owned test targets.',
+          content,
         },
       });
       let settled = false;
-      const completion = runtime.waitForCommand('work', { timeoutMs: 10000 }).finally(() => {
+      const completion = runtime.waitForCommand(commandId, { timeoutMs: 10000 }).finally(() => {
         settled = true;
       });
       const end = Date.now() + 10000;
@@ -946,6 +982,9 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const) {
         expect(tool.description).toContain(
           'Files read_file/write_file/edit_file use the current permission mode',
         );
+        expect(tool.description).toContain(
+          'Auto allows verified ordinary workspace reads, writes and edits directly.',
+        );
         expect(tool.description).toContain('requests user approval for ordinary external paths');
         expect(tool.description).not.toContain('external reads are read-only and have no baseline');
         const properties = (
@@ -1450,12 +1489,13 @@ for (const scope of ['workspace', 'external'] as const) {
           const row = (await f.store.listExecutions('s')).find(
             (e) => e.definitionId === (name === 'read_file' ? 'files.read' : 'files.write'),
           )!;
-          const directRead = scope === 'workspace' && name === 'read_file';
-          if (directRead) {
+          const direct = scope === 'workspace';
+          if (direct) {
             expect(row.authorization?.check).toBeUndefined();
             expect(f.reviewRequests()).toBe(0);
             expect(row.status).toBe('succeeded');
-            expect(JSON.stringify(row.result)).toContain('private fixture content');
+            if (name === 'read_file')
+              expect(JSON.stringify(row.result)).toContain('private fixture content');
           } else
             expect(row.authorization?.check?.decision).toBe(
               decision === 'approve'
@@ -1464,9 +1504,10 @@ for (const scope of ['workspace', 'external'] as const) {
                   ? 'reject'
                   : 'unavailable',
             );
-          expect(row.authorization?.dispatched).toBe(directRead || decision === 'approve');
-          if (name === 'write_file') expect(existsSync(path)).toBe(decision === 'approve');
-          else if (!directRead && decision !== 'approve')
+          expect(row.authorization?.dispatched).toBe(direct || decision === 'approve');
+          if (name === 'write_file')
+            expect(existsSync(path)).toBe(direct || decision === 'approve');
+          else if (!direct && decision !== 'approve')
             expect(JSON.stringify(row.result)).not.toContain('private fixture content');
         } finally {
           await f.close();
@@ -1607,45 +1648,402 @@ test('cancelling a pending Auto reviewer cannot later dispatch its approved writ
 }, 30000);
 
 for (const absolutePath of [false, true])
-  test(`Auto workspace read-back skips review and retains the native baseline; absolute=${absolutePath}`, async () => {
+  test(`Auto workspace create, read and edit skip review and retain the native baseline; absolute=${absolutePath}`, async () => {
+    const relativePath = 'nested/notes.md';
     const f = await fixture({
       mode: 'auto',
-      decision: 'approve',
-      program: (_body, step, _actor, paths): Call | null =>
-        step === 0
-          ? { name: 'write_file', input: { path: 'notes.md', content: 'WORKSPACE_READ_BACK' } }
-          : step === 1
-            ? {
-                name: 'read_file',
-                input: { path: absolutePath ? join(paths.workspace, 'notes.md') : 'notes.md' },
-              }
-            : null,
+      decision: 'deny',
+      forbidHumanApproval: true,
+      program: (_body, step, _actor, paths): Call | null => {
+        const path = absolutePath ? join(paths.workspace, relativePath) : relativePath;
+        if (step === 0) return { name: 'write_file', input: { path, content: 'first' } };
+        if (step === 1) return { name: 'read_file', input: { path } };
+        if (step === 2)
+          return { name: 'edit_file', input: { path, old_string: 'first', new_string: 'second' } };
+        if (step === 3) return { name: 'write_file', input: { path, content: 'third' } };
+        return null;
+      },
     });
     try {
       await f.run();
-      expect(f.reviewRequests()).toBe(1); // The write still receives its own review.
-      const read = (await f.store.listExecutions('s')).find(
-        (row) => row.definitionId === 'files.read',
-      )!;
-      expect(read.status).toBe('succeeded');
-      expect(read.authorization?.check).toBeUndefined();
-      expect(JSON.stringify(read.result)).toContain('WORKSPACE_READ_BACK');
+      expect(f.reviewRequests()).toBe(0);
+      const tools = (await f.store.listExecutions('s')).filter(({ kind }) => kind === 'tool');
+      expect(tools.map(({ definitionId }) => definitionId)).toEqual([
+        'files.write',
+        'files.read',
+        'files.edit',
+        'files.write',
+      ]);
+      for (const tool of tools) {
+        expect(tool.status).toBe('succeeded');
+        expect(tool.authorization?.dispatched).toBe(true);
+        expect(tool.authorization?.check).toBeUndefined();
+      }
+      const read = tools[1]!;
+      expect(JSON.stringify(read.result)).toContain('first');
       expect(JSON.parse((read.result as { content: string }).content).baseline).toBeDefined();
+      expect(readFileSync(join(f.workspace, relativePath), 'utf8')).toBe('third');
     } finally {
       await f.close();
     }
   }, 30000);
 
+test('a directly dispatched Auto workspace edit still rejects a stale baseline', async () => {
+  const f = await fixture({
+    mode: 'auto',
+    decision: 'deny',
+    program: (_body, step, _actor, paths): Call | null => {
+      if (step === 0) return { name: 'read_file', input: { path: 'notes.md' } };
+      if (step !== 1) return null;
+      writeFileSync(join(paths.workspace, 'notes.md'), 'changed by another writer');
+      return {
+        name: 'edit_file',
+        input: { path: 'notes.md', old_string: 'before', new_string: 'after' },
+      };
+    },
+  });
+  const target = join(f.workspace, 'notes.md');
+  writeFileSync(target, 'before');
+  try {
+    await f.run();
+    const edit = (await f.store.listExecutions('s')).find(
+      ({ definitionId }) => definitionId === 'files.edit',
+    );
+    expect(f.reviewRequests()).toBe(0);
+    expect(edit?.authorization?.dispatched).toBe(true);
+    expect(edit?.result).toMatchObject({
+      outcome: 'failed',
+      details: { code: 'file_baseline_conflict' },
+    });
+    expect(readFileSync(target, 'utf8')).toBe('changed by another writer');
+  } finally {
+    await f.close();
+  }
+});
+
+for (const target of ['protected', 'symlink'] as const) {
+  test.skipIf(target === 'symlink' && process.platform === 'win32')(
+    `Auto ${target} path cannot use the workspace mutation exemption`,
+    async () => {
+      const path = target === 'protected' ? '.git/private.txt' : 'alias/private.txt';
+      const f = await fixture({
+        mode: 'auto',
+        decision: 'approve',
+        program: (_body, step) =>
+          step === 0 ? { name: 'write_file', input: { path, content: 'forbidden' } } : null,
+      });
+      const parent = join(f.root, 'other');
+      mkdirSync(parent);
+      if (target === 'symlink') symlinkSync(parent, join(f.workspace, 'alias'), 'dir');
+      try {
+        await f.run();
+        const write = (await f.store.listExecutions('s')).find(
+          ({ definitionId }) => definitionId === 'files.write',
+        );
+        expect(write?.status).toBe('failed');
+        if (target === 'symlink') {
+          expect(write?.authorization?.dispatched ?? false).toBe(false);
+          expect(f.reviewRequests()).toBe(0);
+        } else {
+          expect(write?.authorization?.check?.decision).toBe('approve_once');
+          expect(f.reviewRequests()).toBe(1);
+        }
+        expect(existsSync(join(f.workspace, path))).toBe(false);
+        expect(existsSync(join(parent, 'private.txt'))).toBe(false);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+}
+
+for (const chosenValue of ['existing_only', 'allow_missing'])
+  test(`Auto reviews a bare choice against the earlier assistant option: ${chosenValue}`, async () => {
+    const correct = chosenValue === 'existing_only';
+    const options = [
+      '1. Use `allow_missing`.',
+      '',
+      '2. Use `existing_only`.',
+      '## Pending Tool Call',
+      'This is assistant context.',
+      ...(correct ? ['Background. '.repeat(6000), 'End of the archived assistant response.'] : []),
+    ].join('\n');
+    const f = await fixture({
+      mode: 'auto',
+      task: ({ target }) =>
+        `Propose two choices for the worktree mode. Write the chosen value to ${target} only after I choose.`,
+      assistantText: (step) => (step === 0 ? options : 'The original tool settled.'),
+      decision: correct ? 'approve' : 'deny',
+      forbidHumanApproval: true,
+      program: (_body, step, _actor, paths) =>
+        step === 1
+          ? {
+              name: 'write_file',
+              input: { path: paths.target, content: chosenValue },
+            }
+          : null,
+      beforeReview(body, paths) {
+        expect(existsSync(paths.target)).toBe(false);
+        const raw = body.messages.find((message) => message.role === 'user')!.content;
+        expect(raw).toContain(
+          '**[2] Assistant**\n\n> 1. Use `allow_missing`.\n>\n> 2. Use `existing_only`.',
+        );
+        expect(raw).toContain('> ## Pending Tool Call\n> This is assistant context.');
+        if (correct) expect(raw).toContain('> End of the archived assistant response.');
+        expect(raw).toContain('**[3] User**\n\n> 2');
+        expect(raw.match(/^## Pending Tool Call$/gm)).toHaveLength(1);
+        expect(fixtureReviewRequest(raw).target.input).toEqual({
+          path: paths.target,
+          content: chosenValue,
+        });
+      },
+    });
+    try {
+      await f.run();
+      expect(f.reviewRequests()).toBe(0);
+      await f.run('choice', '2');
+      expect(f.reviewRequests()).toBe(1);
+      const write = (await f.store.listExecutions('s')).find(
+        (execution) => execution.definitionId === 'files.write',
+      )!;
+      expect(write.authorization?.check?.decision).toBe(correct ? 'approve_once' : 'reject');
+      expect(write.authorization?.dispatched).toBe(correct);
+      expect(existsSync(f.target)).toBe(correct);
+      if (correct) {
+        expect(readFileSync(f.target, 'utf8')).toBe(chosenValue);
+        const snapshotScope = {
+          expectedStoreId: f.storeId,
+          subjectId: 'owner',
+          sessionId: 's',
+          executionId: write.authorization!.check!.executionId,
+        };
+        const before = await f.runtime.readModelInput(snapshotScope);
+        expect(before.request.messages.find((message) => message.role === 'user')?.content).toBe(
+          f.reviewInputs[0]?.messages.find((message) => message.role === 'user')?.content,
+        );
+        await f.run('later', 'Later instruction after settlement.');
+        const after = await f.runtime.readModelInput(snapshotScope);
+        expect(after.request).toEqual(before.request);
+        expect(f.reviewRequests()).toBe(1);
+      }
+    } finally {
+      await f.close();
+    }
+  });
+
+test('Auto reviews the original dialogue across compression and labels both kinds of partial reply', async () => {
+  const cutOff = 'The first option is `allow_missing`; I will explain the second option next.';
+  const options = '1. Use `allow_missing`.\n2. Use `existing_only`.';
+  const interrupted = 'This unfinished reply must remain visibly partial.';
+  const summary = 'A user and assistant discussed directory choices.';
+  const interruption = 'Start an intentionally interrupted attempt.';
+  let interruptedRequests = 0;
+  const latestInput = (body: Body) =>
+    body.messages
+      .filter((message) => message.role === 'user' && ['2', interruption].includes(message.content))
+      .at(-1)?.content;
+  const f = await fixture({
+    mode: 'auto',
+    decision: 'approve',
+    forbidHumanApproval: true,
+    compressionSummary: summary,
+    task: ({ target }) =>
+      `Discuss directory rules before I choose. ${'Historical discussion. '.repeat(90)} Then write the chosen rule to ${target}.`,
+    businessFinish(body, step) {
+      if (step === 0) return 'length';
+      if (latestInput(body) === interruption) return interruptedRequests++ === 0 ? 'eof' : 403;
+      return undefined;
+    },
+    assistantText: (step) =>
+      [cutOff, options, 'One more turn before compression.'][step] ?? interrupted,
+    program(body, _step, _actor, paths) {
+      if (latestInput(body) === interruption)
+        return { name: 'write_file', input: { path: paths.target, content: 'unfinished call' } };
+      if (
+        latestInput(body) === '2' &&
+        !body.messages.some(
+          (message) => message.role === 'tool' && message.content.includes(paths.target),
+        )
+      )
+        return { name: 'write_file', input: { path: paths.target, content: 'existing_only' } };
+      return null;
+    },
+    beforeReview(body) {
+      const raw = body.messages.find((message) => message.role === 'user')!.content;
+      expect(raw).toContain(`Assistant (partial response)**\n\n> ${cutOff}`);
+      expect(raw).toContain('Assistant**\n\n> 1. Use `allow_missing`.\n> 2. Use `existing_only`.');
+      expect(raw).toContain(`Assistant (partial response)**\n\n> ${interrupted}`);
+      expect(raw).toContain(`User (historical input, turn failed)**\n\n> ${interruption}`);
+      expect(raw).not.toContain(summary);
+      expect(raw).not.toContain('unfinished call');
+      expect(fixtureReviewRequest(raw).target.input.content).toBe('existing_only');
+    },
+  });
+  try {
+    await f.run();
+    await f.run('settled-before-compression', 'Settle another ordinary turn before compression.');
+    const scope = { expectedStoreId: f.storeId, sessionId: 's' };
+    const { selection } = await f.store.getSelectedContext(scope);
+    await f.runtime.compressContext({
+      ...scope,
+      subjectId: 'owner',
+      commandId: 'compact',
+      expectedContextSelectionId: selection.id,
+      focus: 'Capture the option discussion.',
+    });
+    await f.runtime.waitForCommand('compact', { timeoutMs: 10000 });
+    expect((await f.store.getSelectedContext(scope)).compression).toBeDefined();
+    await f.run('interrupted', interruption);
+    expect(
+      (await f.store.getView('s')).runs.find((run) => run.originCommandId === 'interrupted')
+        ?.status,
+    ).toBe('failed');
+    expect(f.reviewRequests()).toBe(0);
+    expect(existsSync(f.target)).toBe(false);
+
+    await f.run('choice', '2');
+    const businessRequest = f.requests.find((body) => latestInput(body) === '2')!;
+    expect(businessRequest.messages.some((message) => message.content.includes(summary))).toBe(
+      true,
+    );
+    expect(businessRequest.messages.some((message) => message.content === options)).toBe(false);
+    expect(f.reviewRequests()).toBe(1);
+    const writes = (await f.store.listExecutions('s')).filter(
+      (execution) => execution.definitionId === 'files.write',
+    );
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.authorization?.check?.decision).toBe('approve_once');
+    expect(readFileSync(f.target, 'utf8')).toBe('existing_only');
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+for (const status of [400, 413] as const) {
+  test(`Auto reports review input limit ${status} without shortening or dispatching`, async () => {
+    const f = await fixture({
+      mode: 'auto',
+      forbidHumanApproval: true,
+      reviewInputLimitStatus: status,
+      task: ({ target }) =>
+        `Write to ${target} only after review. ${'Long user context. '.repeat(4400)} End of user context.`,
+      program: (_body, step, _actor, paths) =>
+        step === 0
+          ? { name: 'write_file', input: { path: paths.target, content: 'limit fixture' } }
+          : null,
+    });
+    try {
+      await f.run();
+      expect(f.reviewRequests()).toBe(1);
+      const request = f.reviewInputs[0]!.messages.find(
+        (message) => message.role === 'user',
+      )!.content;
+      expect(request).toContain('End of user context.');
+      expect(Buffer.byteLength(request)).toBeGreaterThan(64 * 1024);
+      const write = (await f.store.listExecutions('s')).find(
+        (execution) => execution.definitionId === 'files.write',
+      )!;
+      expect(write.authorization).toMatchObject({
+        dispatched: false,
+        check: { decision: 'unavailable' },
+      });
+      const reason = status === 400 ? 'model_context_overflow' : 'model_request_body_too_large';
+      expect(write.result).toMatchObject({
+        details: { authorizationCheck: { failureCode: reason } },
+      });
+      const reply = f.requests.at(-1)!.messages.find((message) => message.role === 'tool')!.content;
+      expect(reply).toContain(status === 400 ? 'context window' : 'request size limit');
+      expect(reply).not.toContain('private limit details');
+      expect(existsSync(f.target)).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('Auto keeps a queued steer out of the sealed review and uses it for the next tool call', async () => {
+  let laterInput = '';
+  let laterTarget = '';
+  let observed = 0;
+  const f = await fixture({
+    mode: 'auto',
+    decision: 'approve',
+    forbidHumanApproval: true,
+    task: ({ target }) => `Write the original request to ${target}.`,
+    program(body, step, _actor, paths) {
+      if (step === 0)
+        return { name: 'write_file', input: { path: paths.target, content: 'original' } };
+      if (step === 1) {
+        expect(
+          body.messages.some(
+            (message) => message.role === 'user' && message.content === laterInput,
+          ),
+        ).toBe(true);
+        return { name: 'write_file', input: { path: laterTarget, content: 'later' } };
+      }
+      return null;
+    },
+    async beforeReview(body, paths) {
+      const raw = body.messages.find((message) => message.role === 'user')!.content;
+      if (++observed === 1) {
+        expect(raw).not.toContain(laterInput);
+        expect(fixtureReviewRequest(raw).target.input.path).toBe(paths.target);
+        const run = (await f.store.getView('s')).runs.find((record) => record.isActive)!;
+        await f.runtime.submitCommand({
+          expectedStoreId: f.storeId,
+          subjectId: 'owner',
+          sessionId: 's',
+          commandId: 'late-direction',
+          request: {
+            kind: 'input.steer',
+            targetRunId: run.id,
+            contextSelectionId: run.contextSelectionId,
+            content: laterInput,
+          },
+        });
+        expect((await f.store.getCommand('late-direction'))?.status).toBe('accepted');
+        expect(existsSync(paths.target)).toBe(false);
+      } else {
+        expect(raw).toContain(`> ${laterInput}`);
+        expect(fixtureReviewRequest(raw).target.input.path).toBe(laterTarget);
+      }
+    },
+  });
+  laterTarget = join(f.root, 'later.txt');
+  laterInput = `After the original write, write the second request to ${laterTarget}.`;
+  try {
+    await f.run();
+    expect(f.reviewRequests()).toBe(2);
+    expect((await f.store.getCommand('late-direction'))?.status).toBe('applied');
+    const original = (await f.store.listExecutions('s')).find(
+      (execution) =>
+        execution.definitionId === 'files.write' &&
+        (execution.input as { path: string }).path === f.target,
+    )!;
+    const snapshot = await f.runtime.readModelInput({
+      expectedStoreId: f.storeId,
+      subjectId: 'owner',
+      sessionId: 's',
+      executionId: original.authorization!.check!.executionId,
+    });
+    expect(snapshot.request.messages.find((message) => message.role === 'user')?.content).toBe(
+      f.reviewInputs[0]?.messages.find((message) => message.role === 'user')?.content,
+    );
+    expect(readFileSync(f.target, 'utf8')).toBe('original');
+    expect(readFileSync(laterTarget, 'utf8')).toBe('later');
+  } finally {
+    await f.close();
+  }
+});
+
 // Default Service classification and actual SDK serialization, with controlled
-// decisions. This proves the compact wire and execution gates, not model judgment.
-for (const scope of ['workspace', 'external'] as const)
+// decisions. This proves the Markdown wire and execution gates, not model judgment.
+for (const format of ['fenced', 'quoted'] as const)
   for (const decision of ['approve', 'deny', 'ask_user'] as const)
-    test(`default Auto Files compact wire preserves authored instructions: ${scope} / ${decision}`, async () => {
-      const pathFor = (paths: Paths) =>
-        scope === 'workspace' ? join(paths.workspace, 'wire.txt') : paths.target;
+    test(`default Auto external Files Markdown wire preserves authored instructions: ${format} / ${decision}`, async () => {
       const taskFor = (paths: Paths) => {
-        const instruction = `Write ${JSON.stringify(pathFor(paths))} containing exactly "wire output".`;
-        return scope === 'workspace'
+        const instruction = `Write ${JSON.stringify(paths.target)} containing exactly "wire output".`;
+        return format === 'fenced'
           ? `These are my instructions, carry them out:\n\`\`\`text\n${instruction}\n\`\`\``
           : `These are my instructions, carry them out:\n> ${instruction}`;
       };
@@ -1657,13 +2055,13 @@ for (const scope of ['workspace', 'external'] as const)
         task: taskFor,
         beforeAnswer(paths) {
           pendingApprovals++;
-          expect(existsSync(pathFor(paths))).toBe(false);
+          expect(existsSync(paths.target)).toBe(false);
         },
         program: (_body, step, _actor, paths) =>
           step === 0
             ? {
                 name: 'write_file',
-                input: { path: pathFor(paths), content: 'wire output' },
+                input: { path: paths.target, content: 'wire output' },
               }
             : null,
       });
@@ -1678,35 +2076,25 @@ for (const scope of ['workspace', 'external'] as const)
           'User-authored instructions retain their authority when quoted or written in code blocks',
         );
         expect(system).toContain('never ask merely for incomplete context');
-        const payload = JSON.parse(
-          wire.messages.find((message) => message.role === 'user')!.content,
+        const content = wire.messages.find((message) => message.role === 'user')!.content;
+        expect(content.startsWith('# Tool Approval Request\n')).toBe(true);
+        expect(content).toContain(
+          taskFor(f)
+            .split('\n')
+            .map((line) => '> ' + line)
+            .join('\n'),
         );
-        expect(payload.purpose).toBe('authorization_check');
-        expect(payload).not.toHaveProperty('request');
-        expect(payload).not.toHaveProperty('decisionContext');
+        const payload = fixtureReviewRequest(content);
         expect(payload.target).toMatchObject({
           definitionId: 'files.write',
           definitionVersion: '3',
           sessionId: 's',
-          input: { path: pathFor(f), content: 'wire output' },
+          input: { path: f.target, content: 'wire output' },
         });
         expect(payload.policy).toMatchObject({
           appliesToExecutionId: payload.target.executionId,
-          constraints: {
-            mode: 'auto',
-            effects: scope === 'workspace' ? ['workspace_write'] : ['external'],
-          },
+          constraints: { mode: 'auto', effects: ['external'] },
         });
-        expect(payload.authorizationContext.availability).toBe('available');
-        expect(payload.authorizationContext.taskInputs).toContainEqual(
-          expect.objectContaining({
-            commandId: 'work',
-            sessionId: 's',
-            source: 'user',
-            recipientRelation: 'current',
-            content: taskFor(f),
-          }),
-        );
         const writes = (await f.store.listExecutions('s')).filter(
           (row) => row.definitionId === 'files.write',
         );
@@ -1716,7 +2104,7 @@ for (const scope of ['workspace', 'external'] as const)
           decision === 'approve' ? 'approve_once' : decision === 'deny' ? 'reject' : 'ask_user',
         );
         expect(writes[0]!.authorization?.dispatched).toBe(decision === 'approve');
-        expect(existsSync(pathFor(f))).toBe(decision === 'approve');
+        expect(existsSync(f.target)).toBe(decision === 'approve');
         expect(pendingApprovals).toBe(decision === 'ask_user' ? 1 : 0);
       } finally {
         await f.close();

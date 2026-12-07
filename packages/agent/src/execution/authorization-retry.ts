@@ -2,8 +2,10 @@ import {
   ModelAccessError,
   type ModelAdapter,
   ModelAttemptError,
+  ModelContextOverflowError,
   type ModelEvent,
   type ModelRequest,
+  ModelRequestLimitError,
 } from '@kite-ai/ai';
 import { AgentError, type Json } from '../storage/types';
 
@@ -13,6 +15,8 @@ export function authorizationModelFailureCode(error: unknown): string {
     (error instanceof ModelAccessError && error.code === 'model_payment_required')
   )
     return error.code;
+  if (ModelContextOverflowError.isInstance(error) || ModelRequestLimitError.isInstance(error))
+    return error.message;
   return 'model_failed';
 }
 

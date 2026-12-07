@@ -22,6 +22,7 @@ import {
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import {
   defaultConfiguration,
@@ -34,13 +35,13 @@ function reviewRequest(body: Record<string, unknown>) {
   if (Array.isArray(body.tools)) return undefined;
   const messages = body.messages as { role: string; content: string }[];
   try {
-    const payload = JSON.parse(
+    const payload = fixtureReviewRequest(
       messages
         .slice()
         .reverse()
         .find((message) => message.role === 'user')?.content ?? '{}',
     );
-    if (payload.purpose === 'authorization_check' || payload.purpose === 'shell_risk')
+    if (payload)
       return payload as {
         purpose: 'authorization_check' | 'shell_risk';
         target?: { definitionId: string; input?: { path?: string } };

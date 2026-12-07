@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { loopbackModelEnvironment } from '../../../../tests/fixtures/loopback-model-environment';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
@@ -76,13 +77,13 @@ export async function recoveryProfile(
           const messages = body.messages as OriginalMessage[];
           let input: Record<string, unknown> | undefined;
           try {
-            const candidate = JSON.parse(
+            const candidate = fixtureReviewRequest(
               (messages
                 .slice()
                 .reverse()
                 .find((message) => message.role === 'user')?.content as string) ?? '',
             );
-            if (candidate.purpose === 'authorization_check') input = candidate;
+            if (candidate?.purpose === 'authorization_check') input = candidate;
           } catch {}
           if (input) reviews.push({ body, input });
           else calls++;

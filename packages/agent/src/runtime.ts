@@ -13,7 +13,12 @@ import {
 } from '@kite-ai/ai';
 import { trajectoryAttributesSchemas } from '@kite-ai/trajectory';
 import type { ArtifactContentStore, ArtifactReadInput } from './artifact-port';
-import { authorizationCheckInput, authorizationReadBodies } from './authorization-check-input';
+import {
+  authorizationCheckText,
+  authorizationConversationHasBodies,
+  authorizationReadBodies,
+  usesMarkdownAuthorizationInput,
+} from './authorization-check-input';
 import {
   type AuthorizationCheckOutput,
   authorizationCheckAnswer,
@@ -1969,7 +1974,9 @@ export class AgentRuntime {
     const checkRequest = decision.check.request;
     const usesBehavior = !!timing.behavior.prepareReview;
     const requestBody =
-      !usesBehavior && Buffer.byteLength(canonicalJson(checkRequest)) > 64 * 1024
+      !usesBehavior &&
+      !usesMarkdownAuthorizationInput(checkRequest) &&
+      Buffer.byteLength(canonicalJson(checkRequest)) > 64 * 1024
         ? await this.publishBody(scope, checkRequest, 'authorization-check-request')
         : undefined;
     const fact = await this.options.store.ensureAuthorizationCheck({
@@ -2067,6 +2074,7 @@ export class AgentRuntime {
           > | null;
           const body =
             context?.modelInput ||
+            authorizationConversationHasBodies(fact.input as Record<string, Json>) ||
             authorizationReadBodies(fact.input as Record<string, Json>) ||
             Buffer.byteLength(canonicalJson(value)) > 64 * 1024
               ? await this.publishBody(checkScope, value)
@@ -3800,7 +3808,7 @@ export class AgentRuntime {
           canonicalJson(message.sourceIds as unknown as Json) === canonicalJson(check.sourceIds)
         ) {
           let content = semanticReviewContent(message.content);
-          if (check) {
+          if (content.startsWith('{')) {
             const payload = JSON.parse(content) as Record<string, Json>;
             if (Object.hasOwn(payload, 'decisionContext'))
               content = canonicalJson({
@@ -13429,7 +13437,7 @@ export class AgentRuntime {
   }
   private async expandAuthorizationCheckRequest(
     request: ModelRequest,
-    scope: ToolScope,
+    scope: StandaloneScope,
     sourceIds: [string, string],
   ): Promise<ModelRequest> {
     const messages = [];
@@ -13453,7 +13461,7 @@ export class AgentRuntime {
         continue;
       }
       if (payload.review) {
-        messages.push({ ...message, content: canonicalJson(authorizationCheckInput(payload)) });
+        messages.push({ ...message, content: authorizationCheckText(payload) });
         continue;
       }
       const compact =
@@ -13480,7 +13488,35 @@ export class AgentRuntime {
       if (!compact) payload.decisionContext = semanticReviewContext(payload.decisionContext!);
       if (compact) {
         const authorization = payload.authorizationContext as Record<string, Json>;
-        const work = 'run' in scope ? scope.run : scope.command;
+        const work = scope.command;
+        if (authorizationConversationHasBodies(payload)) {
+          for (const entry of authorization.conversation as Record<string, Json>[]) {
+            const archived = entry.archived as Record<string, Json> | undefined;
+            if (!archived) continue;
+            const output = modelOutputReference(archived.output);
+            if (
+              !output ||
+              typeof archived.executionId !== 'string' ||
+              output.head.scope.kind !== 'execution' ||
+              output.head.scope.id !== archived.executionId ||
+              output.head.subjectId !== scope.command.subjectId
+            )
+              throw new AgentError('authorization_check_context_unavailable');
+            const restored = await readModelOutput(
+              output,
+              {
+                storeId: output.head.storeId,
+                sessionId: output.head.sessionId,
+                subjectId: scope.command.subjectId,
+                executionId: archived.executionId,
+              },
+              (reference) => this.readBody(reference, scope.signal, work.originStoreId),
+              scope.signal,
+            );
+            entry.content = restored.content;
+            delete entry.archived;
+          }
+        }
         if (Array.isArray(authorization.recordedReads))
           for (const entry of authorization.recordedReads) {
             if (!entry || typeof entry !== 'object' || Array.isArray(entry))
@@ -13537,7 +13573,7 @@ export class AgentRuntime {
       const sourceBody = !compact && bodyReference(source?.sourceBody);
       if (sourceBody)
         target.source = jsonBody(await this.readBody(sourceBody.reference, scope.signal));
-      messages.push({ ...message, content: canonicalJson(authorizationCheckInput(payload)) });
+      messages.push({ ...message, content: authorizationCheckText(payload) });
     }
     return { ...request, messages };
   }

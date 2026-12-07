@@ -18,6 +18,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { Git } from '../../../../packages/agent/src/tools/git-worktree/git';
 import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import {
   closeWorktreeFixture,
@@ -310,8 +311,8 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
       let authorization: Record<string, unknown> | undefined;
       for (const value of users) {
         try {
-          const decoded = JSON.parse(value);
-          if (decoded.purpose === 'authorization_check') authorization = decoded;
+          const decoded = fixtureReviewRequest(value);
+          if (decoded?.purpose === 'authorization_check') authorization = decoded;
         } catch {}
       }
       for (const content of worktreeToolContents(body.messages)) consumedToolContents.add(content);

@@ -20,6 +20,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -81,7 +82,7 @@ async function fixture(
           .slice()
           .reverse()
           .find((message) => message.role === 'user')?.content;
-        review = JSON.parse(String(content)).purpose === 'authorization_check';
+        review = fixtureReviewRequest(content)?.purpose === 'authorization_check';
       } catch {}
       const call: Call = review
         ? null

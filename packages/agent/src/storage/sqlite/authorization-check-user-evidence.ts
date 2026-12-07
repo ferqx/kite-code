@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import type { Json } from '../types';
 import { originalCompressionInput } from './compression-inputs';
+import { historyOnlyCompression } from './compression-operations';
+import { selected as contextSelection, filter } from './context-selection-operations';
+import { messageOriginRow } from './fork-operations';
+import { verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -37,7 +41,11 @@ function selectedSources(db: SqliteOperations, target: Row) {
   return { model, sources: canonicalJson(sources) };
 }
 
-function questionSelections(request: Json, accepted: Json): Json[] | undefined {
+function questionSelections(
+  request: Json,
+  accepted: Json,
+  includeOptions: boolean,
+): Json[] | undefined {
   const schema = object(object(request)?.schema);
   const form = Array.isArray(schema?.oneOf) ? object(schema.oneOf[0]) : undefined;
   const questions = object(form?.properties);
@@ -65,6 +73,15 @@ function questionSelections(request: Json, accepted: Json): Json[] | undefined {
     if (!selectedOptions.length && text === undefined) return;
     result.push({
       question: question.title,
+      ...(includeOptions
+        ? {
+            options: options.flatMap((option) =>
+              typeof option?.title === 'string' && typeof option.description === 'string'
+                ? [{ label: option.title, description: option.description }]
+                : [],
+            ),
+          }
+        : {}),
       ...(selectedOptions.length ? { selectedOptions } : {}),
       ...(text === undefined ? {} : { text }),
     });
@@ -72,12 +89,13 @@ function questionSelections(request: Json, accepted: Json): Json[] | undefined {
   return result.length ? result : undefined;
 }
 
-function acceptedQuestions(db: SqliteOperations, model: Row, sources: string): Json[] {
+function acceptedQuestions(db: SqliteOperations, model: Row, sources?: string): Json[] {
   const evidence: Json[] = [];
   const seen = new Set<string>();
   for (const row of db.rows(
     `SELECT i.*,e.intent_json,e.root_work_command_id,a.id AS command_id,a.seq AS command_seq,
-            a.request_json AS answer_request,a.request_digest AS answer_digest
+            a.request_json AS answer_request,a.request_digest AS answer_digest,
+            m.id AS answer_message_id,q.id AS question_message_id
      FROM execution e
      JOIN run r ON r.id=e.run_id AND r.session_id=e.session_id AND r.origin_store_id=e.origin_store_id
        AND r.root_work_command_id=e.root_work_command_id AND r.root_work_seq=e.root_work_seq
@@ -97,8 +115,15 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources: string): J
        AND json_extract(a.receipt_json,'$.decisionRevision')=CAST(i.revision AS TEXT)
        AND json_extract(a.receipt_json,'$.outcome')='answer_saved'
        AND json_type(a.receipt_json,'$.cancelled')='false'
+     JOIN message m ON m.session_id=e.session_id AND m.run_id=e.run_id
+       AND m.role='tool' AND m.status='complete' AND json_extract(m.source_json,'$.toolCallId')=e.call_id
+       AND json_extract(m.source_json,'$.sourceIds')=json_array(e.id)
+       AND json_extract(m.source_json,'$.content')=json_extract(e.result_json,'$.content')
+     LEFT JOIN message q ON ${sources === undefined ? '1' : '0'} AND q.session_id=e.session_id
+       AND q.run_id=e.run_id AND q.role='assistant' AND q.status='complete' AND q.seq<m.seq
+       AND json_extract(q.source_json,'$.sourceIds')=json_array(json_extract(e.decision_source_json,'$.modelExecutionId'))
      WHERE e.session_id=? AND e.root_session_id=? AND e.origin_store_id=? AND e.completed_cursor<?
-       AND e.id IN (SELECT value FROM json_each(?) WHERE type='text')
+       AND ${sources === undefined ? '1' : "e.id IN (SELECT value FROM json_each(?) WHERE type='text')"}
        AND e.kind='tool' AND e.adapter_id='ask_user' AND e.definition_version='1'
        AND e.state='succeeded' AND e.dispatched=1 AND e.cancel_requested=0
        AND i.kind='question' AND i.state='answered' AND i.accepted_decision_revision=i.revision
@@ -106,17 +131,13 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources: string): J
          WHERE json_extract(binding.value,'$.extensionId')='builtin.ask-user'
            AND json_extract(binding.value,'$.id')=e.adapter_id
            AND json_extract(binding.value,'$.version')=e.definition_version)
-       AND EXISTS (SELECT 1 FROM message m WHERE m.session_id=e.session_id AND m.run_id=e.run_id
-         AND m.role='tool' AND m.status='complete' AND json_extract(m.source_json,'$.toolCallId')=e.call_id
-         AND json_extract(m.source_json,'$.sourceIds')=json_array(e.id)
-         AND json_extract(m.source_json,'$.content')=json_extract(e.result_json,'$.content'))
      ORDER BY a.seq`,
     model.subject_id!,
     model.session_id!,
     model.root_session_id!,
     model.origin_store_id!,
     model.completed_cursor!,
-    sources,
+    ...(sources === undefined ? [] : [sources]),
   )) {
     const id = String(row.id);
     if (seen.has(id) || row.input_digest !== hash(parse(row.intent_json))) continue;
@@ -142,7 +163,9 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources: string): J
     )
       continue;
     const answer = object(parse(row.answer_json));
-    const questions = answer?.kind === 'question' && questionSelections(request, answer.answers!);
+    const questions =
+      answer?.kind === 'question' &&
+      questionSelections(request, answer.answers!, sources === undefined);
     if (!questions) continue;
     seen.add(id);
     const sameWork = row.root_work_command_id === model.root_work_command_id;
@@ -153,6 +176,13 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources: string): J
       sessionId: String(row.session_id),
       runId: String(row.run_id),
       sequence: String(row.command_seq),
+      ...(sources === undefined
+        ? {
+            answerMessageId: String(row.answer_message_id),
+            questionMessageId:
+              row.question_message_id === null ? null : String(row.question_message_id),
+          }
+        : {}),
       source: 'user',
       questionSource: 'assistant',
       workRelation: sameWork ? 'current' : 'prior',
@@ -161,6 +191,154 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources: string): J
     });
   }
   return evidence;
+}
+
+/** Freeze visible conversation at the issuing Model's output, outside its compressed input window. */
+export function authorizationConversation(db: SqliteOperations, target: Row): Json | null {
+  const issuing = selectedSources(db, target);
+  if (!issuing) return null;
+  const { model } = issuing;
+  const session = db.row('SELECT * FROM session WHERE id=?', model.session_id!);
+  const run = db.row('SELECT context_selection_id FROM run WHERE id=?', model.run_id!);
+  if (!session || !run || run.context_selection_id !== session.context_selection_id) return null;
+  const selection = contextSelection(db, session);
+  const { sql, args } = filter(selection, 'm.seq');
+  const anchor = db.row(
+    `SELECT seq FROM message m WHERE session_id=? AND run_id=? AND role='assistant'
+       AND status='complete' AND fork_source_message_id IS NULL AND ${sql}
+       AND json_extract(source_json,'$.sourceIds')=json_array(?)`,
+    model.session_id!,
+    model.run_id!,
+    ...args,
+    model.id!,
+  );
+  if (!anchor) return null;
+  const entries: { sequence: bigint; material: Json }[] = [];
+  const subjectId = String(model.subject_id);
+  const positions = new Map<string, bigint>();
+  const rootSessions = new Set([String(model.root_session_id)]);
+  for (const row of db.rows(
+    `SELECT m.*,json_extract(reply.result_json,'$.finishReason') AS finish_reason,
+         origin_run.status AS input_run_status
+       FROM message m
+       LEFT JOIN message original ON original.id=m.fork_source_message_id
+       LEFT JOIN run origin_run ON m.role='user' AND origin_run.id=coalesce(original.run_id,m.run_id)
+         AND origin_run.session_id=coalesce(original.session_id,m.session_id)
+         AND origin_run.origin_store_id=? AND origin_run.is_active=0
+       LEFT JOIN execution reply ON m.role='assistant' AND reply.kind='model' AND reply.state='succeeded'
+         AND reply.session_id=coalesce(original.session_id,m.session_id)
+         AND reply.run_id=coalesce(original.run_id,m.run_id) AND reply.origin_store_id=?
+         AND reply.id=json_extract(m.source_json,'$.sourceIds[0]')
+         AND json_array_length(m.source_json,'$.sourceIds')=1
+       WHERE m.session_id=? AND m.seq<=? AND m.role IN ('user','assistant','tool')
+       AND m.status IN ('complete','incomplete') AND ${sql} AND ${historyOnlyCompression('m')}
+       ORDER BY m.seq`,
+    model.origin_store_id!,
+    model.origin_store_id!,
+    model.session_id!,
+    anchor.seq!,
+    ...args,
+  )) {
+    // Historical tool bodies stay private. Only a confirmed questionnaire below uses their positions.
+    if (row.role === 'tool') {
+      positions.set(String(row.fork_source_message_id ?? row.id), BigInt(row.seq!));
+      continue;
+    }
+    const original = row.fork_source_message_id ? messageOriginRow(db, row, subjectId) : row;
+    if (row.fork_source_message_id) rootSessions.add(String(original.session_id));
+    const source = object(parse(original.source_json));
+    if (!source || typeof source.content !== 'string') return null;
+    const sequence = BigInt(row.seq!);
+    positions.set(String(original.id), sequence);
+    if (row.role === 'user') {
+      const proof = originalCompressionInput(db, row, subjectId);
+      if (!proof) return null;
+      if (proof.duplicateOfMessageId || !source.content) continue;
+      entries.push({
+        sequence,
+        material: {
+          messageId: String(row.id),
+          role: row.fork_source_message_id
+            ? 'inherited_user'
+            : session.parent_id
+              ? 'delegation'
+              : 'user',
+          ...(['interrupted', 'cancelled', 'failed'].includes(String(row.input_run_status))
+            ? { historicalRunStatus: String(row.input_run_status) }
+            : {}),
+          content: source.content,
+        },
+      });
+      continue;
+    }
+    if (!source.content && source.modelOutput === undefined) continue;
+    const outputId =
+      Array.isArray(source.sourceIds) && source.sourceIds.length === 1
+        ? source.sourceIds[0]
+        : undefined;
+    let archived: Json | undefined;
+    if (source.modelOutput !== undefined) {
+      const output =
+        typeof outputId === 'string' &&
+        db.row(
+          `SELECT e.* FROM execution e JOIN command c ON c.id=e.origin_command_id
+         WHERE e.id=? AND e.kind='model' AND e.session_id=? AND e.run_id=?
+           AND c.subject_id=? AND c.session_id=e.session_id AND c.origin_store_id=e.origin_store_id`,
+          outputId,
+          original.session_id!,
+          original.run_id!,
+          subjectId,
+        );
+      if (!output) return null;
+      const descriptor = verifyModelOutput(db, source.modelOutput, output);
+      if (descriptor.contentBytes === '0') continue;
+      if (String(Buffer.byteLength(source.content)) !== descriptor.contentBytes) {
+        archived = { executionId: outputId!, output: source.modelOutput };
+      }
+    }
+    if (!source.content && !archived) continue;
+    entries.push({
+      sequence,
+      material: {
+        messageId: String(row.id),
+        role: 'assistant',
+        ...(row.status === 'incomplete' || row.finish_reason === 'length' ? { partial: true } : {}),
+        ...(archived ? { archived } : { content: source.content }),
+      },
+    });
+  }
+  for (const root of rootSessions) {
+    const inherited = root !== model.root_session_id;
+    const scope = inherited ? { ...model, session_id: root, root_session_id: root } : model;
+    for (const item of acceptedQuestions(db, scope)) {
+      const question = object(item)!;
+      const answerPosition = positions.get(String(question.answerMessageId));
+      if (answerPosition === undefined) continue;
+      const questionPosition = positions.get(String(question.questionMessageId));
+      if (questionPosition === undefined) continue;
+      if (inherited) {
+        const copiedAnswer = db.row(
+          'SELECT * FROM message WHERE session_id=? AND seq=? AND fork_source_message_id=?',
+          model.session_id!,
+          answerPosition,
+          String(question.answerMessageId),
+        );
+        if (!copiedAnswer) return null;
+        messageOriginRow(db, copiedAnswer, subjectId);
+      }
+      const material = { interactionId: question.interactionId!, questions: question.questions! };
+      entries.push(
+        { sequence: questionPosition, material: { ...material, role: 'structured_question' } },
+        {
+          sequence: answerPosition,
+          material: { ...material, role: inherited ? 'inherited_answer' : 'structured_answer' },
+        },
+      );
+    }
+  }
+  return entries
+    .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
+    .map(({ material }) => material);
 }
 
 /** A cached task approval may not predate or omit an accepted clarification seen by the actor. */

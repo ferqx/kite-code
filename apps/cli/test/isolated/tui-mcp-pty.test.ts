@@ -12,6 +12,7 @@ import {
   requiresInteractionAttachment,
 } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import type { CLIServiceArtifact } from '../../host';
 import { verifyTerminalBundle } from '../../host/terminal-artifact';
@@ -51,8 +52,8 @@ test('80x24 source-free MCP selection and clear preserve original pending work a
       const review = body.messages.some((message) => {
         if (message.role !== 'user' || !message.content) return false;
         try {
-          const payload = JSON.parse(message.content);
-          if (payload.purpose !== 'authorization_check') return false;
+          const payload = fixtureReviewRequest(message.content);
+          if (payload?.purpose !== 'authorization_check') return false;
           reviewTargets.push(payload.target?.definitionId);
           return true;
         } catch {

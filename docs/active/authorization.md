@@ -11,13 +11,15 @@
 
 ## 当前 V1.3 正式授权
 
+默认通用 Auto 审核使用 [Markdown 请求](../../packages/agent/src/permissions/README.md#默认通用-auto-审核请求)。Core 根据发起当前调用的业务模型和实际被选会话核对对话来源，按截至该调用的持久顺序收录用户正文、助手回复和已核实问答。当前生效的计划须匹配本会话批准记录的 ID、版本和摘要，以及当前选区中该次审阅的工具结果位置。首次审核封存原材料、请求正文与准确目标，恢复和历史读取沿原封存；旧检查若缺少当前对话或已批准计划，不能替代新请求。最终派发仍核现行策略和准确目标，独立 Shell 审核及工具独立人工确认沿各自合同。
+
 三策略与 Shell 命令分析由 [Agent 独立权限模块](../../packages/agent/src/permissions/README.md)负责，正式宿主通过 `@kite-ai/agent/permissions` 与 `/permissions/shell` 装配。Service 保留接口、身份核对和当前宿主事实读取，不解释 Shell AST、签发命令摘要或实现模式分支；执行接纳、真实审核与最终控制 revision 复核仍归原 Core。模块与解析依赖 owner 的迁移不改变已有审批、恢复或系统沙箱合同。
 
 计划业务人答和 Tool 权限分别满足。`/plan` 或 Planning 显式 review 在三模式均要原准确计划的人答，不选择 mode 或派生权限 ceiling；答复期间单纯模式切换不替换原卡或重答，信息接纳保原 stamp 并独立核当前控制 CAS。工具 owner 可在资源前沿原 approval once 声明单次执行确认，仅消费准确当前调用及已冻结封闭内部 Job 的普通挑战；每一策略参与方须明确支持，硬拒绝、当前能力与信任、来源、父子上限、取消和最终 SQL 仍核验。信息 receipt 不得转换成该证明；准确步骤一次消费、不跨 Run／兄弟复用，持资源时不等人。负责合同与最终验证归[权限 owner](../../packages/agent/src/permissions/README.md)、[Interaction owner](../../packages/agent/src/storage/sqlite/interactions/README.md)和[Planning owner](../../packages/agent/src/business/planning/README.md)。
 
 能力身份以真实注册的 kind／定义／版本为准，Service 在同一注册项绑定所属描述器；普通权限和 Planning 共用路由，Model 使用静态描述，不向 Shell／Files／Task 广播请求。动态事实若改写身份则失败关闭，不能通过合并顺序覆盖另一能力的效果或硬限制。注册描述只提供事实，审批决定、工具交集与最终派发证明保持独立；具体装配及分支回归归[Service owner](../../apps/service/README.md#默认装配与业务规则归属)。
 
-能力描述可接收本次已经读取、校验的 policy 隔离副本，不能修改原授权判定，也不凭宿主根偏好重新推断模式。原 Files 工具对普通外部绝对文件按当前模式授权：请求批准先人批、有效 Full 直接执行；Auto 写入／编辑仍先自动审核，普通工作区读取免模型审核，普通外部文本在全部硬门禁后先隔离读取，实际缺失直接反馈、存在正文通过审核与最终派发后才释放同一快照。独立人工要求不提前读取，预读不产生 ToolResult、公开 Artifact 或正文日志；拒绝、取消、技术失败丢弃快照。执行仍须核最终证明中所有实际父子权限叶与独立 Planning 业务门禁、准确能力与目标 revision；Full 不覆盖 trust、工具集合、硬限制或 Profile／运行资产保护。会话 Output／Plan／Input 的准确私有边界优先于通用外部适配，普通外部文件不纳入 Workspace checkpoint。原生 CAS、取消、发布未知与禁止重放合同保持，具体能力和验证范围归[权限 owner](../../packages/agent/src/permissions/README.md)与[Service 装配](../../apps/service/README.md#默认装配与业务规则归属)。
+能力描述可接收本次已经读取、校验的 policy 隔离副本，不能修改原授权判定，也不凭宿主根偏好重新推断模式。默认 Auto 的普通 Files 工作区读取、写入和编辑在原生范围核实后直接执行。工作区身份来自会话实际执行根，本方免审不覆盖 Planning、独立策略或父子权限上限。普通外部文件在请求批准下先人批，在有效 Full 下直接执行。Auto 下外部写入和编辑先自动审核，外部文本在全部硬门禁后先隔离读取，实际缺失直接反馈、存在正文通过审核与最终派发后释放原快照。独立人工要求不提前读取，预读不产生 ToolResult、公开 Artifact 或正文日志；拒绝、取消、技术失败丢弃快照。执行仍须核最终证明中所有实际父子权限叶与独立 Planning 业务门禁、准确能力与目标 revision；Full 不覆盖 trust、工具集合、硬限制或 Profile／运行资产保护。会话 Output／Plan／Input 的准确私有边界优先于通用外部适配，普通外部文件不纳入 Workspace checkpoint。原生 CAS、取消、发布未知与禁止重放合同保持，具体能力和验证范围归[权限 owner](../../packages/agent/src/permissions/README.md)与[Service 装配](../../apps/service/README.md#默认装配与业务规则归属)。
 
 Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外部解压及未知参数不能借 safeRead 绕过普通审核。该分类不再充当只读子角色的调用门禁。当前默认 explore 的只读要求作为冻结的可信任务指导传给子模型；Shell 继承父会话当前审批策略、权限交集和普通 OS 范围，不增加专属逐项语义审核或 OS 禁写／禁网上限。Full 下角色只读是任务约束，不是后端禁写保证；主会话 Planning 业务门禁仍独立。准确命令授权区分无截止时限与显式期限，同名 Model 不参与 Shell 描述。源码与回归归[权限 owner](../../packages/agent/src/permissions/README.md)。
 

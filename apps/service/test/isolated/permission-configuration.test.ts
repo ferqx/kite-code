@@ -20,6 +20,7 @@ import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createClient } from '@kite-ai/client';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -46,11 +47,13 @@ async function fixture(
     customTaskReview?: true;
     reviewDecision?: 'approve_once' | 'ask_user';
     ordinarySearch?: true;
+    externalWrite?: true;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-permission-')));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
+  const outputPath = options.externalWrite ? join(root, 'output.txt') : 'output.txt';
   const projectFile = 'packages/protocol/package.json';
   const projectBytes = '{"name":"xplatform-protocol","description":"Low-code protocol"}\n';
   const rejectionReason =
@@ -70,7 +73,7 @@ async function fixture(
         { name: 'read_file', input: { path: projectFile } },
         undefined,
       ]
-    : [{ name: 'write_file', input: { path: 'output.txt', content: 'exact first' } }, undefined];
+    : [{ name: 'write_file', input: { path: outputPath, content: 'exact first' } }, undefined];
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -80,14 +83,14 @@ async function fixture(
       let reviewing = false;
       let reviewedDefinition: string | undefined;
       try {
-        const input = JSON.parse(
+        const input = fixtureReviewRequest(
           messages
             .slice()
             .reverse()
             .find((message) => message.role === 'user')?.content ?? '',
         );
-        reviewing = ['authorization_check', 'shell_risk'].includes(input.purpose);
-        reviewedDefinition = input.target?.definitionId;
+        reviewing = !!input;
+        reviewedDefinition = input?.target?.definitionId;
       } catch {}
       if (reviewing) authReviews.push(body);
       else requests.push(body);
@@ -471,9 +474,10 @@ test('custom task-review keeps a rejected project placeholder write undispatched
   }
 });
 
-test('default Files follows Auto review while trusted Full/workspace bypass and untrusted scopes stay blocked', async () => {
+test('default workspace Files run directly in all modes while untrusted scopes stay blocked', async () => {
   for (const [mode, trusted] of [
     ['auto', true],
+    ['auto', false],
     ['accept_edits', true],
     ['full', true],
     ['full', false],
@@ -483,7 +487,6 @@ test('default Files follows Auto review while trusted Full/workspace bypass and 
     const f = await fixture(mode, trusted, false, undefined, undefined, undefined, {
       reviewDecision: 'approve_once',
     });
-    const expectedReviews = trusted && (mode === 'auto' || mode === null) ? 1 : 0;
     try {
       if (mode === null && trusted) await setManaged(f, 'auto');
       await f.run();
@@ -500,7 +503,7 @@ test('default Files follows Auto review while trusted Full/workspace bypass and 
         expect(execution.result).toMatchObject({
           details: { adapterAttempted: false, dispatchCommitted: false },
         });
-      expect(f.authReviews).toHaveLength(expectedReviews);
+      expect(f.authReviews).toHaveLength(0);
       expect(f.requests).toHaveLength(2);
       expect(
         (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
@@ -508,7 +511,7 @@ test('default Files follows Auto review while trusted Full/workspace bypass and 
       const original = await f.client.getCommand('work');
       expect(await f.run()).toEqual(original);
       expect(f.requests).toHaveLength(2);
-      expect(f.authReviews).toHaveLength(expectedReviews);
+      expect(f.authReviews).toHaveLength(0);
     } finally {
       await f.close();
     }
@@ -593,11 +596,6 @@ test('custom task-review and trusted injected policies follow a live root mode c
 
 test('custom task-review Run keeps actual selected definitions across JSONC disable, while current programmatic policy narrowing blocks its old card', async () => {
   const askUser = { id: 'ask_user', version: '1', extensionId: 'builtin.ask-user' };
-  const registerMcpSource = {
-    id: 'mcp.source.register',
-    version: '1',
-    extensionId: 'builtin.mcp.sources',
-  };
   for (const revoke of [false, true]) {
     const f = await fixture('auto', true, false, undefined, undefined, undefined, {
       customTaskReview: true,
@@ -621,11 +619,7 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
       const oldRun = await f.store.getRun(originalRun.id);
       expect(oldRun?.configuration).toEqual(originalRun.configuration);
       expect(oldRun?.configuration).toMatchObject({
-        tools: [
-          askUser,
-          { id: 'files.write', version: '3', extensionId: 'builtin.files' },
-          registerMcpSource,
-        ],
+        tools: [askUser, { id: 'files.write', version: '3', extensionId: 'builtin.files' }],
       });
       await f.run('new-work', 'New task: explicit file task');
       const command = await f.runtime.waitForCommand('new-work', { timeoutMs: 5000 });
@@ -635,7 +629,6 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
       const tools = request.tools as { type: string; function: { name: string } }[];
       expect(tools.map((tool) => ({ type: tool.type, name: tool.function.name }))).toEqual([
         { type: 'function', name: 'ask_user' },
-        { type: 'function', name: 'propose_mcp_source' },
       ]);
       const view = await f.client.getView('s'),
         newRun = (await f.store.getRun(receipt.runId))!;
@@ -652,7 +645,7 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
       });
       expect(newRun.status).toBe('completed');
       expect(newRun.configuration).toMatchObject({
-        tools: [askUser, registerMcpSource],
+        tools: [askUser],
       });
       const originalWrite = view.executions.find(
         (row) => row.runId === originalRun.id && row.definitionId === 'files.write',
@@ -1018,10 +1011,19 @@ test('default and injected hosts apply HTTP tightening before final dispatch in 
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const f = await fixture(injected === 'default' ? null : 'full', true, explicit, async () => {
-      entered = true;
-      await gate;
-    });
+    const f = await fixture(
+      injected === 'default' ? null : 'full',
+      true,
+      explicit,
+      async () => {
+        entered = true;
+        await gate;
+      },
+      undefined,
+      undefined,
+      { externalWrite: true },
+    );
+    const output = join(f.root, 'output.txt');
     try {
       if (injected === 'default') await setManaged(f, 'full');
       await f.run();
@@ -1030,14 +1032,14 @@ test('default and injected hosts apply HTTP tightening before final dispatch in 
       release();
       {
         const card = await f.pending();
-        expect(existsSync(join(f.workspace, 'output.txt'))).toBe(false);
+        expect(existsSync(output)).toBe(false);
         const original = await f.store.getCommand('work');
         const run = await f.store.getRun(card.runId!);
         expect(run?.originCommandId).toBe(original?.id);
         await f.approve(card);
       }
       await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
-      expect(readFileSync(join(f.workspace, 'output.txt'), 'utf8')).toBe('exact first');
+      expect(readFileSync(output, 'utf8')).toBe('exact first');
       expect(f.authReviews).toHaveLength(1);
       expect(
         (

@@ -39,7 +39,11 @@ import type { createMcpSourceConfiguration } from './mcp-source-configuration';
 import { mcpToolPermissionDescription } from './mcp-tool-permissions';
 import { isSupportedModelProvider } from './model-providers';
 import { createPermissionManagement, type PermissionManagementPort } from './permission-management';
-import { readBoundPlanningSuccessor, readPlanningPermissionState } from './planning-configuration';
+import {
+  readBoundPlanningSuccessor,
+  readLatestApprovedPlan,
+  readPlanningPermissionState,
+} from './planning-configuration';
 import { resolveSessionExecutionRoot } from './session-execution-root';
 import type { createTaskConfiguration } from './task-configuration';
 import type { createWebFetchConfiguration } from './web-fetch-configuration';
@@ -676,9 +680,8 @@ export function createDefaultPermissionConfiguration(options: {
         definitionVersion: string,
       ): Pick<CapabilityDescription, 'autoReview' | 'autoTimeoutScope'> => {
         if (!trusted) return {};
-        // No blanket Files exemption: only owner-proven ordinary workspace reads
-        // and private missing observations are safeRead. Other reads and mutations
-        // retain the normal reviewer and fail-closed timeout contract.
+        // The Files descriptor can exempt a verified workspace mutation. Calls
+        // still requiring the default reviewer stop on technical failure.
         if (
           extension === files.extension &&
           kind === 'tool' &&
@@ -702,7 +705,19 @@ export function createDefaultPermissionConfiguration(options: {
       const refine: RefineCapability | undefined = shellOwned
         ? refineShell
         : extension === files.extension
-          ? async (request, _view, policy) => files.describeRequest(request, policy)
+          ? async (request, _view, policy) => {
+              const scoped = await files.describeRequest(request, policy);
+              if (scoped) return scoped;
+              if (
+                trusted &&
+                defaultAutoReview &&
+                policy?.mode === 'auto' &&
+                policy.workspaceTrust &&
+                (await files.isOrdinaryWorkspaceMutation(request))
+              )
+                return { autoReview: 'none' };
+              return null;
+            }
           : extension === task.extension
             ? refineTask
             : undefined;
@@ -794,6 +809,19 @@ export function createDefaultPermissionConfiguration(options: {
           subjectId: command.subjectId,
           originStoreId: command.originStoreId,
           inspectFileTarget: files.inspectReviewTarget,
+          markdown: !!defaultAutoReview,
+          async readApprovedPlan(sessionId, signal) {
+            const runtime = options.readRuntime();
+            if (!runtime) throw new AgentError('planning_run_scope_unavailable');
+            return readLatestApprovedPlan(
+              runtime,
+              planning,
+              sessionId,
+              command.originStoreId,
+              command.subjectId,
+              signal,
+            );
+          },
         }),
         readPolicy: (request) =>
           currentPolicy(

@@ -15,6 +15,7 @@ const [candidate, home, control, storeId] = process.argv.slice(2) as [
 ];
 const cases = ['approved', 'rejected', 'manual', 'unavailable', 'stopped'] as const;
 const clarified = 'clarified';
+const direct = 'workspace';
 const records: {
   id: string;
   executionId: string;
@@ -243,10 +244,11 @@ try {
     assert.equal(target.originStoreId, storeId);
     assert.equal(target.sessionId, id);
     assert.equal(target.authorization!.dispatched, false);
-    assert.equal(existsSync(join(home, 'workspace', `auto-${id}.txt`)), false);
+    const externalPath = join(home, `auto-${id}.txt`);
+    assert.equal(existsSync(externalPath), false);
     assert.ok(pending.selection!.runs.some((run) => run.id === target.runId && run.isActive));
     await expandRun();
-    await page.locator('.tool-activity').getByText(`auto-${id}.txt`, { exact: true }).waitFor();
+    await page.locator('.tool-activity').getByText(externalPath, { exact: true }).waitFor();
     console.log(
       JSON.stringify({
         stage: 'original_check_observed',
@@ -290,7 +292,7 @@ try {
         )!;
         assert.equal(card.sessionId, id);
         assert.equal(card.originStoreId, storeId);
-        assert.equal(existsSync(join(home, 'workspace', `auto-${id}.txt`)), false);
+        assert.equal(existsSync(externalPath), false);
         const approval = page.getByRole('region', { name: '需要人工审批', exact: true });
         await approval.getByText('自动审核转人工', { exact: true }).waitFor();
         await page.screenshot({ path: join(home, `auto-${id}-fallback.png`) });
@@ -299,7 +301,7 @@ try {
         await request.waitFor();
         assert.deepEqual(JSON.parse((await request.textContent())!), card.request);
         await page.keyboard.press('Escape');
-        await approval.getByRole('button', { name: '仅此次', exact: true }).click();
+        await approval.getByRole('button', { name: '允许编辑', exact: true }).click();
       }
       await until(
         state,
@@ -331,12 +333,8 @@ try {
       assert.equal(original.authorization!.dispatched, false);
     } else await label('已人工批准');
     const effects = id === 'approved' || id === 'manual';
-    assert.equal(existsSync(join(home, 'workspace', `auto-${id}.txt`)), effects);
-    if (effects)
-      assert.equal(
-        readFileSync(join(home, 'workspace', `auto-${id}.txt`), 'utf8'),
-        `Actual ${id} effect\r\n雪🙂`,
-      );
+    assert.equal(existsSync(externalPath), effects);
+    if (effects) assert.equal(readFileSync(externalPath, 'utf8'), `Actual ${id} effect\r\n雪🙂`);
     await page.screenshot({ path: join(home, `auto-${id}-finished.png`) });
     records.push({
       id,
@@ -372,7 +370,7 @@ try {
     );
   };
   const rejected = (await until(reviewHeld, Boolean, 'review before the user answered'))!;
-  const path = join(home, 'workspace', 'auto-clarified.txt');
+  const path = join(home, 'auto-clarified.txt');
   assert.equal(existsSync(path), false);
   await releaseReview();
   const waiting = await until(
@@ -439,12 +437,56 @@ try {
     approvedId: approved.executionId,
   };
   console.log(JSON.stringify({ stage: 'clarification_answer_reviewed', ...clarification }));
+  await select(direct);
+  await selectNativeFixtureModel(page, 'fixed');
+  await modeRead('auto');
+  const workspacePath = join(home, 'workspace', 'auto-workspace.txt');
+  const draft = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
+  const task = 'NATIVE AUTO WORKSPACE original task';
+  const reviewStatus = () =>
+    page.locator('.tool-activity').getByRole('img', { name: /自动审核|自动审批/ });
+  const directFinal = () => page.getByText('Original workspace final', { exact: true });
+  assert.equal(existsSync(workspacePath), false);
+  await draft.fill(task);
+  await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
+  await page.getByText(task, { exact: true }).waitFor();
+  const directDone = await until(
+    async () => {
+      const view = (await state()).selection!;
+      assert.equal(view.interactions.length, 0);
+      assert.equal(await reviewStatus().count(), 0);
+      assert.ok(view.executions.every((entry) => !entry.authorization?.check));
+      return view;
+    },
+    (view) => view.runs.some((run) => !run.isActive && run.status === 'completed'),
+    'ordinary workspace write completed in Auto',
+  );
+  const [write] = directDone.executions.filter((execution) => execution.kind === 'tool');
+  assert.equal(directDone.executions.filter((execution) => execution.kind === 'tool').length, 1);
+  assert.equal(write?.status, 'succeeded');
+  assert.equal(write?.authorization?.dispatched, true);
+  assert.equal(readFileSync(workspacePath, 'utf8'), 'Actual workspace effect\r\n雪🙂');
+  await directFinal().waitFor();
+  await expandRun();
+  const created = page.locator('.tool-activity').getByText('创建了文件', { exact: true });
+  await created.waitFor();
+  assert.equal(await created.count(), 1);
+  assert.equal(await reviewStatus().count(), 0);
+  assert.equal(await directFinal().count(), 1);
+  await page.screenshot({ path: join(home, 'auto-workspace-finished.png') });
+  records.push({
+    id: direct,
+    executionId: write!.id,
+    runId: write!.runId!,
+    authorization: write!.authorization,
+  });
+  console.log(JSON.stringify({ stage: 'workspace_write_without_review', status: write?.status }));
   answerPosts = await app!.evaluate(
     () => (globalThis as typeof globalThis & { autoAnswerPosts: number }).autoAnswerPosts,
   );
   assert.equal(answerPosts, 2);
   const beforeCold = await (await fetch(`${control}/count`)).text();
-  assert.equal(beforeCold, '20');
+  assert.equal(beforeCold, '22');
   await app!.evaluate(({ app }) => app.quit());
   await app!.close();
   app = undefined;
@@ -456,6 +498,13 @@ try {
       (execution) => execution.id === record.executionId,
     )!;
     assert.deepEqual(original.authorization, record.authorization);
+    if (record.id === direct) {
+      await directFinal().waitFor();
+      assert.equal(await directFinal().count(), 1);
+      assert.equal(await reviewStatus().count(), 0);
+      coldReads++;
+      continue;
+    }
     await label(
       record.id === 'approved'
         ? '已自动批准'

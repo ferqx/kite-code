@@ -90,11 +90,12 @@ export interface CapabilityDescription extends CapabilityIdentity {
 }
 export interface AuthorizationCheckContext {
   /** Host contract: Core may project verified task inputs instead of the business Model window. */
-  readonly reviewInput?: 'task_authorization';
+  readonly reviewInput?: 'task_authorization' | 'task_authorization_markdown';
   /** Trusted host native identity observation; evidence only, never an execution grant. */
   readonly currentFileTarget?: Json;
   readonly task: Json;
   readonly plan: Json | null;
+  readonly approvedPlan?: Json;
   readonly rejectionReasons: readonly string[];
 }
 export interface PermissionPolicyOptions {

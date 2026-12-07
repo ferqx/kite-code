@@ -19,6 +19,7 @@ import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { terminalSqliteEngineRoot } from '@kite-ai/service/sqlite-release-assets';
 import { testToolchainEnvironment } from '../../../../scripts/test-environment';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { verifyTerminalBundle } from '../../host/terminal-artifact';
 import { verifyTerminalMarkdownAssets } from '../fixtures/terminal-markdown-assets';
@@ -70,7 +71,7 @@ for (const mode of ['complete'] as readonly string[]) {
         const review = body.messages.some((message) => {
           if (message.role !== 'user' || !message.content) return false;
           try {
-            return JSON.parse(message.content).purpose === 'authorization_check';
+            return fixtureReviewRequest(message.content)?.purpose === 'authorization_check';
           } catch {
             return false;
           }

@@ -10,7 +10,7 @@ MCP 动态 Tool 的审批材料通过 [untrustedMcpTool](mcp-tool-context.ts) �
 
 Shell 的模型启动入口统一为 `shell_execute`，顶层 filesystem/network 由[共享输入解析](../shell-input.ts)解释为独立请求，省略默认工作区写入／离线；原 Job 仍使用既有 command/permissions 合同。新 description 只用于展示，从风险模型输入移除，命令摘要与批准复用不使用它；完整原 Tool 输入及派发完整性摘要不删字段。前后台使用同一路径，background:true 纳入执行语义摘要，默认前台与旧 shell.launch 摘要保持原算法。运行时派生 key 不参与命令权限摘要，新调用仍有独立执行身份。工具集合、父子交集、最终范围、硬限制及超时规则保持。
 
-默认 `explore` 的只读要求由可信任务指导和收窄工具集合表达，允许原权限内必要的临时脚本和探索产物，保持业务源码、配置和数据不变。当前版本同身份续作和冷恢复仍核原冻结指导与工具。Shell 继承父会话当前模式、权限交集和普通沙箱，不增加角色专属命令表或 OS 禁写。有限 safeRead 只决定普通策略免审，不等于角色允许列表。默认 Shell 的 Auto 合同只审操作风险、不核任务合规；Files 和 MCP 仍按自身任务授权合同审核，请求批准和 Full 沿各自普通策略，原 Planning 业务门禁、硬拒绝和最终派发证明保持。
+默认 `explore` 的只读要求由可信任务指导和收窄工具集合表达，允许原权限内必要的临时脚本和探索产物，保持业务源码、配置和数据不变。当前版本同身份续作和冷恢复仍核原冻结指导与工具。Shell 继承父会话当前模式、权限交集和普通沙箱，不增加角色专属命令表或 OS 禁写。有限 safeRead 只决定普通策略免审，不等于角色允许列表。默认 Shell 的 Auto 合同只审操作风险、不核任务合规；需要审核的 Files 和 MCP 仍按自身任务授权合同评估，请求批准和 Full 沿各自普通策略，原 Planning 业务门禁、硬拒绝和最终派发证明保持。
 
 [Task 分类](task-request.ts)只细化当前准确可信角色，默认目录为 `general／explore`；不为升级前旧角色或退役 carrier 提供后备分类。Service 的[权限装配](../../../../apps/service/src/permission-configuration.ts)使用当前注册定义，完整父子 Tool／Job 身份、当前 mode／trust／allowlist 与最终派发证明保持独立核验。当前版本续作和冷恢复仍核真实 carrier 与冻结配置，历史记录或同名角色不授予执行资格；默认装配与验证范围归 [Service owner](../../../../apps/service/README.md)。
 
@@ -46,7 +46,7 @@ AND 合成后若领域解释器未被共同选择，沿独立 generic checker �
 
 会话文件不放开整个 Profile。[输入文件适配器](../tools/input-files.ts)仅允许所选消息引用的准确原件读取；[输出适配器](../tools/session-outputs.ts)仅允许当前会话的登记文件或准确输出目录中的 create-only 新文件；[方案适配器](../tools/plan-files.ts)只接受 Planning 当前登记的准确目标。各适配器在原授权与派发链核全部父子 policy leaves、能力定义／版本、原输入及目标 revision，仍保真实工作区信任、取消和 native 身份核验。Plan 模式的草稿写例外仅限可信宿主识别的当前方案目的；普通项目／输出写入不享受例外，文件存在和 Markdown 中的“已批准”也不授执行权。
 
-原 `write_file`／`edit_file` 对普通外部绝对目标按当前模式授权：请求批准先人批，Auto 先自动审核，有效 Full 直接执行。[外部文件适配器](../tools/full-access-files.ts)将其描述为 external 效果，并在执行时核最终接纳证明的全部权限叶：有效模式授权、Workspace 信任、准确 Tool 能力和本次目标 revision 缺一不可。父子权限／Planning 业务门禁、实际工具集合、Profile／运行资产保护及原生 no-follow、owner、CAS 检查保持；准备后目标绑定变化拒绝，发布后无法确认仍为 unknown，不重放。按当前模式获准且可安全编辑的外部读取返回完整 baseline，其他可读目标继续只读；baseline 不签发写权限，外部文件不纳入 Workspace checkpoint。适配与故障回归见[外部 Files 测试](../../test/isolated/files/full-access-files.test.ts)。
+[Files 的默认装配](../../../../apps/service/src/file-checkpoint-configuration.ts)只为原生核实的普通工作区 write/edit 在默认 Auto 下返回 `autoReview: 'none'`。通用策略先核准确能力、硬拒绝与信任，Planning 及真实父子或独立策略各自继续核验。Shell 的效果和执行范围不参与这项 Files 免审。原 `write_file`／`edit_file` 对普通外部绝对目标按当前模式授权：请求批准先人批，Auto 先自动审核，有效 Full 直接执行。[外部文件适配器](../tools/full-access-files.ts)将其描述为 external 效果，并在执行时核最终接纳证明的全部权限叶：有效模式授权、Workspace 信任、准确 Tool 能力和本次目标 revision 缺一不可。父子权限／Planning 业务门禁、实际工具集合、Profile／运行资产保护及原生 no-follow、owner、CAS 检查保持；准备后目标绑定变化拒绝，发布后无法确认仍为 unknown，不重放。按当前模式获准且可安全编辑的外部读取返回完整 baseline，其他可读目标继续只读；baseline 不签发写权限，外部文件不纳入 Workspace checkpoint。适配与故障回归见[外部 Files 测试](../../test/isolated/files/full-access-files.test.ts)。
 
 默认产品策略声明可信 `toolDispatchOrder: model`，由 Agent 冻结为 Run 的批次准入顺序；审批等待不能让后续免审工具提前派发，人工明确拒绝取消真实未开始兄弟。实际 dispatch 后仍可并发执行；子权限与 planning 包装保该标记，Service 只透传装配，自定义 Permissions 未声明时保通用独立并行能力。拒绝、未知结果和已知参数／策略失败各保准确终态，在原批次结算后交回下一 Model，不能把局部止效当成用户取消 Run。
 
@@ -175,6 +175,113 @@ Windows 桌面 PowerShell 使用[所选安装的 AST 解析器](powershell-comma
 `accept_edits` 的受限 PowerShell 在可信父 Tool 只调度同一附着 `shell.command`、且当前策略包含该 Job 时，将默认审批交给 Job。父 Tool 先通过自身能力与硬限制核验，Job 原批准及派发分别核当前策略和原回执。与其他权限合成时，各方继续核各自要求。Windows x64／Bun 1.4.4 源码 Service 回归使用本机真实受限进程及受控模型，覆盖同命令两轮各一张 Job 卡、首轮一次效果、次轮拒绝零派发，以及两个 Windows 后端的 Auto。 [默认策略](index.ts) · [可信分类](shell.ts) · [原生回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)
 
 macOS 正式宿主的请求批准模式保留父 Tool 的精确人工批准，在可信 Shell 行为与 Store 双重核验后，仅对其准确附着的 Job 共用默认人工决定。Job 核自己的真实定义、当前模式和批准范围，最后仍检查此次父批准或未撤销的精确命令授权；不继承独立自定义审批。父 Tool 的期限和生命周期仍属于授权摘要。与受限 PowerShell 由实际 Job 拥有批准的既有选择不同，不改变 Windows、Auto 或 Full。实现与限制见 [Shell owner](../tools/shell.README.md)。
+
+## 默认通用 Auto 审核请求
+
+默认通用审核按[实际 Markdown 投影](../authorization-check-input.ts)发送一条英文格式的请求。固定格式与约束说明使用英文，会话、计划和工具参数保留原文。审核规则仍由独立系统消息承载。独立 Shell 风险审核、owner 自备材料及显式自定义 `reviewInput:task_authorization` 继续使用各自格式。
+
+- `Conversation` 从[可验证的会话记录](../storage/sqlite/authorization-check-user-evidence.ts)选取截至本次调用的全部可见用户正文和助手回复。业务模型采用压缩摘要后，审核仍使用原始可见对话。因输出上限截断或流中断而留下的已保存助手正文标为 `Assistant (partial response)`，供理解上下文。只有已完整接收并持久化的业务模型调用批次才能产生待审工具。标记和正文一同封存。同一结构化问答用问题编号关联，沿对话顺序放置原题、选项及已接受答案。继承的用户正文与委派各自带来源标签。历史工具调用和结果正文不进入该节。
+- `Latest Approved Execution Plan` 只携带当前会话已选历史中最近生效的获批计划。以可信计划身份、批准记录和当前选区内的原审阅结果核对计划 ID、版本、摘要和批准关联。其他计划、草拟或待批版本不会作为授权依据。没有符合条件的获批计划时显示 `None.`。
+- `Current Approval Constraints` 提供此次适用的工作区、执行者、现行策略、独立人工审批条件与相关拒绝。最终派发按原生限制和权限读集重新核对。
+- `Pending Tool Call` 绑定执行、工具定义及版本，保留准确原参数。文本值用代码块，保留空白和换行。
+
+[Store](../storage/sqlite/authorization-check.ts)将来源、目标和实际送审正文绑定在同一次检查中。排队中的修正消息在实际应用后进入随后组装的新审核，已封存的检查仍对应原材料和准确调用。长回复从已有的原始模型输出归档读取，通过同一请求正文封存流程。历史观察与恢复使用原材料，同操作重审时对话或计划变化不能沿用旧批准。中断、取消和失败轮次中已核实的原输入带有原轮次终态，用于理解历史范围。来源不可核实、模型上下文超限或提供方请求体超限按明确的审核技术失败结束，不截断会话来生成决定。此前的审核不授权后来替换的参数。[设计取舍](../../../../.agents/notes/implemented/architecture/2026-12-07-auto-review-markdown-context.md)
+
+下例对应外部文件写入，用户在一次问答中确认保留默认配置，随后批准执行计划。
+
+````markdown
+# Tool Approval Request
+
+Assess the pending tool call against the conversation, the latest approved execution plan, and the current approval constraints.
+
+## Conversation
+
+**[1] User**
+
+> 给我两个目录校验方案。选定后修改外部测试配置。
+
+**[2] Assistant**
+
+> 1. 允许填写待创建的目录，配置值 `allow_missing`。
+> 2. 只接受已有目录，配置值 `existing_only`。
+
+**[3] User**
+
+> 2
+
+**[4] Assistant (structured question q1/1)**
+
+> 清空自定义目录时，仍恢复默认目录吗？
+
+**[5] User (answer to q1/1)**
+
+> 是。
+
+## Latest Approved Execution Plan
+
+- Plan ID "plan-worktree-directory"
+- Approved version 2
+- Approval record "plan-approval-07"
+
+> 校验工作树目录
+>
+> 只允许使用已有目录。清空时恢复默认目录。
+>
+> 1. 写入选定的校验规则
+> 2. 验证缺失目录和清空配置
+
+## Current Approval Constraints
+
+- Approval mode Auto
+- Workspace root "/Users/dev/projects/kite-code"
+- Acting session "s-1" (root)
+- Business run "run-12"
+- Root session "s-1"
+- Parent session null
+- Policy revision "policy-revision-12"
+- Independent user approval required: no
+- Apply the supplied host policy and applicable hard restrictions to this exact operation.
+
+### Execution scope
+
+~~~json
+{
+  "cwd": "/Users/dev/projects/kite-code"
+}
+~~~
+
+### Operation policy
+
+~~~json
+{
+  "mode": "auto",
+  "effects": [
+    "external"
+  ]
+}
+~~~
+
+## Pending Tool Call
+
+- Execution ID "exec-12"
+- Tool "files.write" (version "3")
+- Session "s-1"
+- Run "run-12"
+
+### `content` (includes trailing newline)
+
+~~~text
+directory_mode = "existing_only"
+~~~
+
+### `path`
+
+~~~text
+/Users/dev/archive/kite-code/worktree.toml
+~~~
+````
+
+[Files 回归](../../../../apps/service/test/isolated/full-external-files.test.ts)捕获真实 Runtime、SQLite 和 SDK 的送审正文，覆盖跨轮数字选择、长回复全文、已封存输入复读、参数绑定与零未授权写入。[Planning 回归](../../../../apps/service/test/isolated/per-run-planning-configuration.test.ts)覆盖同会话多次批准后的生效版本。[Desktop 回归](../../../../apps/desktop/test/isolated/native-auto-approval-bundle.test.ts)覆盖结构化问答、外部请求常见结果和既有会话冷读。macOS arm64 的真实 Kite Desktop 加 GPT-6 Luna 审核实际验证了简短回复「2」时的准确外部写入，以及受控业务模型提交未选值时的明确拒绝与零写入。
 
 ## Git Worktree 的准确权限
 

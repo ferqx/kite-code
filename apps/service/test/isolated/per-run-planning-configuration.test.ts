@@ -19,6 +19,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -72,7 +73,7 @@ async function fixture(
           .slice()
           .reverse()
           .find((message) => message.role === 'user')?.content;
-        review = JSON.parse(String(content)).purpose === 'authorization_check';
+        review = fixtureReviewRequest(content)?.purpose === 'authorization_check';
       } catch {}
       const call: Call = review ? null : await script(step++, f);
       const calls = Array.isArray(call) ? call : call ? [call] : [];
@@ -875,6 +876,127 @@ test('interactive Plan settles conversation and keeps a draft incomplete without
   }
 }, 20000);
 
+test('Auto Markdown selects the latest approved plan in the current history, including after rewind', async () => {
+  const f = await fixture(async (step, f): Promise<Call> => {
+    const selected = f.workId;
+    if (selected === 'after-draft' || selected === 'after-rewind')
+      return step === 0
+        ? {
+            name: 'write_file',
+            input: { path: join(f.root, `${selected}.txt`), content: 'current task' },
+          }
+        : null;
+    if (step === 0)
+      return {
+        name: 'write_plan',
+        input: {
+          plan_id: selected,
+          title: `Review ${selected}`,
+          body: `Approved body for ${selected}`,
+          steps: [{ id: 'a', title: `Deliver ${selected}` }],
+        },
+      };
+    if (selected === 'unapproved-draft') return null;
+    const run = await f.run();
+    const executions = (await f.store.listExecutions('s')).filter((row) => row.runId === run.id);
+    const details = (id: string) =>
+      (
+        executions.find((row) => row.definitionId === id)?.result as {
+          details?: Record<string, Json>;
+        }
+      )?.details;
+    const planRef = details('planning.write')!.plan_ref!;
+    if (step === 1) return { name: 'request_plan_review', input: { plan_ref: planRef } };
+    if (step === 2)
+      return {
+        name: 'update_plan_progress',
+        input: { plan_ref: planRef, progress_ref: null, step_id: 'a', status: 'running' },
+      };
+    if (step === 3)
+      return {
+        name: 'write_file',
+        input: { path: join(f.root, `${selected}.txt`), content: selected },
+      };
+    if (step === 4)
+      return {
+        name: 'update_plan_progress',
+        input: {
+          plan_ref: planRef,
+          progress_ref: details('planning.update')!.progress_ref!,
+          step_id: 'a',
+          status: 'completed',
+          execution_id: executions.find((row) => row.definitionId === 'files.write')!.id,
+        },
+      };
+    return null;
+  });
+  try {
+    await f.policy('auto');
+    const currentReviewPlan = () => {
+      const body = (f.reviews.at(-1)?.messages as { role: string; content: string }[]).find(
+        (message) => message.role === 'user',
+      )!.content;
+      return body
+        .split('## Latest Approved Execution Plan\n')[1]!
+        .split('## Current Approval Constraints')[0]!;
+    };
+    for (const id of ['first-plan', 'second-plan']) {
+      await f.submit(id);
+      const approval = await f.approvePlan();
+      expect((await f.done()).status).toBe('completed');
+      const planSection = currentReviewPlan();
+      expect(planSection).toContain(`Approval record ${JSON.stringify(approval.id)}`);
+      expect(planSection).toContain(`> Approved body for ${id}`);
+      expect(planSection.match(/^- Plan ID /gm)).toHaveLength(1);
+      if (id === 'second-plan') expect(planSection).not.toContain('first-plan');
+    }
+    expect(f.reviews).toHaveLength(2);
+    const latestApproved = currentReviewPlan();
+    await f.submit('unapproved-draft');
+    await f.done();
+    expect((await f.record('plan.current'))?.value).toMatchObject({ planId: 'unapproved-draft' });
+    expect(f.reviews).toHaveLength(2);
+    await f.submit('after-draft', false);
+    expect((await f.done()).status).toBe('completed');
+    expect(f.reviews).toHaveLength(3);
+    expect(currentReviewPlan()).toBe(latestApproved);
+
+    const firstRun = (await f.store.getView('s')).runs.find(
+      (run) => run.originCommandId === 'first-plan',
+    )!;
+    const history = await f.store.listMessages('s');
+    const checkpoint = history.filter((message) => message.runId === firstRun.id).at(-1)!;
+    const scope = { expectedStoreId: f.expectedStoreId, sessionId: 's' };
+    const { selection } = await f.store.getSelectedContext(scope);
+    await f.runtime.selectContext({
+      ...scope,
+      subjectId: 'user',
+      commandId: 'rewind-after-first-plan',
+      expectedContextSelectionId: selection.id,
+      boundary: { messageId: checkpoint.id, seq: checkpoint.seq },
+    });
+    await f.submit('after-rewind', false);
+    expect((await f.done()).status).toBe('completed');
+    expect(f.reviews).toHaveLength(4);
+    const planSection = currentReviewPlan();
+    expect(planSection).toContain('> Approved body for first-plan');
+    expect(planSection).not.toContain('second-plan');
+    expect(planSection.match(/^- Plan ID /gm)).toHaveLength(1);
+    const raw = (f.reviews.at(-1)!.messages as { role: string; content: string }[]).find(
+      (message) => message.role === 'user',
+    )!.content;
+    expect(raw).toContain('> New task: first-plan');
+    expect(raw).not.toContain('> New task: second-plan');
+    expect(
+      (await f.store.listMessages('s')).some(
+        (message) => message.content === 'New task: second-plan',
+      ),
+    ).toBe(true);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
 test('plan approval never overrides newly current Auto human decision or trust denial', async () => {
   let release!: () => void;
   const barrier = new Promise<void>((resolve) => {
@@ -912,7 +1034,7 @@ test('plan approval never overrides newly current Auto human decision or trust d
       (message) => message.role === 'user',
     );
     expect(reviewMessage).toBeDefined();
-    const payload = JSON.parse(reviewMessage!.content);
+    const payload = fixtureReviewRequest(reviewMessage!.content);
     expect(payload.purpose).toBe('authorization_check');
     expect(payload.target.definitionId).toBe('files.write');
   } finally {
@@ -1051,33 +1173,9 @@ test('Manual Auto and Full all wait for the original business plan decision and 
       const checks = executions.filter(
         (execution) => execution.kind === 'model' && execution.parentExecutionId === write!.id,
       );
-      const expectedChecks = mode === 'auto' ? 1 : 0;
-      expect(f.reviews).toHaveLength(expectedChecks);
-      expect(checks).toHaveLength(expectedChecks);
-      if (mode === 'auto') {
-        const check = checks[0]!;
-        expect((await f.store.getCommand(check.originCommandId))?.kind).toBe('authorization.check');
-        expect(write!.authorization?.check).toMatchObject({
-          executionId: check.id,
-          status: 'succeeded',
-          decision: 'approve_once',
-        });
-        const messages = f.reviews[0]!.messages as { role: string; content: string }[];
-        const payload = JSON.parse(
-          messages.filter((message) => message.role === 'user').at(-1)!.content,
-        );
-        expect(payload).toMatchObject({
-          purpose: 'authorization_check',
-          target: {
-            executionId: write!.id,
-            runId: run.id,
-            definitionId: 'files.write',
-            input: { path: 'after.txt' },
-          },
-        });
-      } else {
-        expect(write!.authorization?.check).toBeUndefined();
-      }
+      expect(f.reviews).toHaveLength(0);
+      expect(checks).toHaveLength(0);
+      expect(write!.authorization?.check).toBeUndefined();
     } finally {
       await f.close();
     }

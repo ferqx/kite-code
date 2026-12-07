@@ -1,4 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
+import {
+  authorizationCheckContexts,
+  usesMarkdownAuthorizationInput,
+} from '../../authorization-check-input';
 import type { PermissionDecision } from '../../extensions';
 import { canonicalJson } from '../../json';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
@@ -11,6 +15,7 @@ import {
   verifyAuthorizationBehaviorBinding,
   verifyAuthorizationCheckDispatch,
 } from './authorization-check';
+import { authorizationTaskContext } from './authorization-check-context';
 import { authorizationQuestionAnswers } from './authorization-check-user-evidence';
 import { assertCurrentChildPurpose } from './child-operations';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
@@ -1174,6 +1179,7 @@ export function resolveAutoAuthorization(
         input.operationKey,
       );
       let currentAnswers: string | undefined;
+      let currentConversation: string | undefined;
       for (const row of rows) {
         const original =
           row.parent_execution_id &&
@@ -1202,9 +1208,33 @@ export function resolveAutoAuthorization(
             !interveningEffect(db, original, checked.check, target)
           ) {
             const reviewed = checked.payload.authorizationContext;
+            const markdown =
+              !usesBehavior && usesMarkdownAuthorizationInput(decision.check.request);
+            if (markdown !== (reviewed != null && Object.hasOwn(obj(reviewed), 'conversation')))
+              continue;
+            if (markdown) {
+              const conversation = obj(reviewed!).conversation;
+              if (!Array.isArray(conversation)) continue;
+              currentConversation ??= canonicalJson(
+                obj(authorizationTaskContext(db, target, undefined, decision.check.request))
+                  .conversation ?? null,
+              );
+              if (canonicalJson(conversation) !== currentConversation) continue;
+              const approvedPlans = (request: Json) =>
+                authorizationCheckContexts(request).flatMap((context) =>
+                  context.approvedPlan ? [context.approvedPlan] : [],
+                );
+              if (
+                canonicalJson(approvedPlans(checked.payload.request!)) !==
+                canonicalJson(approvedPlans(decision.check.request))
+              )
+                continue;
+            }
             if (reviewed && obj(reviewed).availability === 'available') {
-              currentAnswers ??= canonicalJson(authorizationQuestionAnswers(db, target));
-              if (canonicalJson(obj(reviewed).questionAnswers ?? []) !== currentAnswers) continue;
+              if (!markdown) {
+                currentAnswers ??= canonicalJson(authorizationQuestionAnswers(db, target));
+                if (canonicalJson(obj(reviewed).questionAnswers ?? []) !== currentAnswers) continue;
+              }
             }
             source = { kind: 'check', id: String(row.id), targetExecutionId: String(original.id) };
             reason = 'reused_approval';

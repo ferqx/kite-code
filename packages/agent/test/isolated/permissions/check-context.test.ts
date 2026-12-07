@@ -189,6 +189,20 @@ test('foreign subject/Store/Session and runless callers receive no task, plan or
   }
 });
 
+test('an uncertain default Auto context retains its Markdown contract', async () => {
+  const { request } = fixture();
+  const read = createPermissionCheckContextReader({
+    readRuntime: () => null,
+    subjectId: 'alice',
+    originStoreId: 'store',
+    markdown: true,
+  });
+  expect(await read(request)).toMatchObject({
+    reviewInput: 'task_authorization_markdown',
+    task: { availability: 'unknown', reason: 'check_run_unavailable' },
+  });
+});
+
 test('a real runless operation reads its verified parent task without changing its own Run ID', async () => {
   const f = fixture();
   const parent = { ...f.execution, id: 'parent' };

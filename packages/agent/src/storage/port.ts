@@ -1329,6 +1329,9 @@ export interface Store {
       afterId?: string;
       limit?: number;
       state?: InteractionRecord['state'];
+      kind?: InteractionKind;
+      /** Require the interaction's settled Tool result in this exact current selection. */
+      toolResultInSelection?: string;
       origin?: 'current' | 'all';
     },
   ): Promise<InteractionPage>;

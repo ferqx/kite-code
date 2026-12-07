@@ -15,6 +15,7 @@ import { createDefaultProcessConfiguration } from '@kite-ai/service/configuratio
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { build } from 'vite';
+import { fixtureReviewRequest } from '../../../tests/fixtures/authorization-review-request';
 import { simplePdf } from '../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../tests/fixtures/test-filesystem';
 import { initializeLivePermissionFixture } from '../../service/test/fixtures/live-permission-fixture';
@@ -83,7 +84,7 @@ const provider = Bun.serve({
       call: { name: string; input: unknown } | null = null;
     const internal = texts.find((text) => {
       try {
-        return JSON.parse(text).purpose === 'authorization_check';
+        return fixtureReviewRequest(text)?.purpose === 'authorization_check';
       } catch {
         return false;
       }

@@ -68,6 +68,8 @@ Shell/Git classifier、文件工具策略、三模式测试与 active 文档；�
 
 ## Historical relationships
 
+2026-12-07，现行 [Auto 普通 Files 授权](../architecture/2026-12-07-auto-workspace-file-authorization.md)将本篇的普通工作区文件直接执行边界用于现行共享策略。Shell 和 Git 的现行规则由各自 owner 文档维护。
+
 适用范围更新（2026-09-27）：[Agent Note 0192](../bug-fix/2026-09-27-development-shell-read-visibility.md)将开发期 Native Shell 默认读取改为广泛只读；下文审批规则与显式外部 effects 分类仍适用，不能把历史 native read-scope 扩展描述当作当前机制。
 
 决策者：用户直接指令

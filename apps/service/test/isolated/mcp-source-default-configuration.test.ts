@@ -24,6 +24,7 @@ import {
   decodeMcpToolsSnapshots,
   readMcpToolDescriptor,
 } from '@kite-ai/client';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -167,7 +168,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
             .slice()
             .reverse()
             .find((message) => message.role === 'user');
-          review = JSON.parse(last?.content ?? '').purpose === 'authorization_check';
+          review = fixtureReviewRequest(last?.content)?.purpose === 'authorization_check';
         } catch {}
       }
       const actualStep = review ? -1 : step++;

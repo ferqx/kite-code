@@ -24,6 +24,8 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
+import { authorizationCheckInstructions } from '../../../../packages/agent/src/execution/authorization-check-feedback';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createRunModelAdapters } from '../../src/authorization-check-model';
@@ -116,8 +118,8 @@ async function fixture(
             .slice()
             .reverse()
             .find((message) => message.role === 'user')?.content;
-          const parsed = JSON.parse(content ?? '') as Record<string, unknown>;
-          if (parsed.purpose === 'authorization_check') payload = parsed;
+          const parsed = fixtureReviewRequest(content);
+          if (parsed?.purpose === 'authorization_check') payload = parsed;
         } catch {}
         let call: { name: string; arguments: string } | undefined;
         let content = 'finished';
@@ -436,8 +438,8 @@ async function fixture(
   return f;
 }
 
-test('default Auto delegates builtin file effects to their tool policy without a Shell risk check', async () => {
-  const f = await fixture('approve_once', { defaultBuiltinPolicy: true });
+test('default Auto performs an ordinary workspace write without a reviewer request', async () => {
+  const f = await fixture('reject', { defaultBuiltinPolicy: true });
   try {
     await f.run();
     await f.done();
@@ -500,7 +502,7 @@ test('a custom task policy retains the selected SDK reviewer, durable check and 
     expect(f.checks[0]!.body.tools ?? []).toEqual([]);
     expect(f.checks[0]!.body.messages).toContainEqual({
       role: 'system',
-      content: expect.stringContaining('Assess this operation independently'),
+      content: authorizationCheckInstructions,
     });
     expect(JSON.stringify(f.checks[0]!.payload)).toContain(task);
     expect(f.checks[0]!.payload.target).toMatchObject({

@@ -2880,7 +2880,7 @@ for (const effects of [['read'], ['read', 'external']])
         expect(system).toContain('do not default to approval');
         expect(system).toContain('does not require a separate prior-write receipt');
         expect(system).toContain(
-          'Auto routes workspace and external targets to the approval model',
+          'Default Auto allows verified ordinary workspace file operations directly',
         );
         expect(system).toContain('supplied current policy explicitly binds it to this operation');
         expect(system).toContain('only a concrete high-risk effect within the task');

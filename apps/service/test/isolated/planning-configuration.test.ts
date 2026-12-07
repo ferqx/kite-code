@@ -27,6 +27,7 @@ import { type PlanningOptions, planningExtensionId } from '@kite-ai/agent/planni
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -69,7 +70,7 @@ async function fixture(
         review = messages.some((message) => {
           if (message.role !== 'user') return false;
           try {
-            return JSON.parse(message.content).purpose === 'authorization_check';
+            return fixtureReviewRequest(message.content)?.purpose === 'authorization_check';
           } catch {
             return false;
           }

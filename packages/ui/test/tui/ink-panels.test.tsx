@@ -205,8 +205,8 @@ test('ordinary preferences and three permission choices retain useful descriptio
       '请求批准',
       '自动审核',
       '完全访问',
-      'Workspace writes are allowed.',
-      'model reviews commands',
+      'Workspace files are allowed.',
+      'Verified workspace file operations run directly.',
       'extremely dangerous',
       'Current',
       '/actual/workspace',
@@ -234,12 +234,12 @@ test('ordinary preferences and three permission choices retain useful descriptio
     Object.defineProperty(ui.stdout, 'rows', { value: 24, writable: true, configurable: true });
     ui.stdout.emit('resize');
     await tick();
-    expect(ui.lastFrame()).toContain('Workspace writes are allowed.');
-    expect(ui.lastFrame()).not.toContain('model reviews commands');
+    expect(ui.lastFrame()).toContain('Workspace files are allowed.');
+    expect(ui.lastFrame()).not.toContain('Verified workspace file operations run directly.');
     ui.stdin.write('\u001b[B');
     await tick();
-    expect(ui.lastFrame()).toContain('model reviews commands');
-    expect(ui.lastFrame()).not.toContain('Workspace writes are allowed.');
+    expect(ui.lastFrame()).toContain('Verified workspace file operations run directly.');
+    expect(ui.lastFrame()).not.toContain('Workspace files are allowed.');
     const pages = [ui.lastFrame()!];
     for (let page = 0; page < 3; page++) {
       expect(ui.lastFrame()!.split('\n').length).toBeLessThanOrEqual(24);

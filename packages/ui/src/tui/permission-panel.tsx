@@ -44,9 +44,9 @@ export function TuiPermissionPanel({ controller }: { controller: TuiController }
   }, [observed, pending]);
   const descriptions = {
     accept_edits: t(
-      'Workspace writes are allowed. External writes and internet access require approval.',
+      'Workspace files are allowed. External file access and internet use require approval.',
     ),
-    auto: t('The model reviews commands and denies unsafe operations with a reason.'),
+    auto: t('Verified workspace file operations run directly. The model reviews external changes.'),
     full: t('Access files and the network freely; extremely dangerous operations remain denied.'),
   };
   useInput((input, key) => {

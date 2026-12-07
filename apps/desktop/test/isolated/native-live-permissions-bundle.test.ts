@@ -18,6 +18,7 @@ import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
@@ -180,7 +181,7 @@ test.skipIf(process.platform !== 'darwin')(
             const review = body.messages.flatMap((message) => {
               if (message.role !== 'user' || typeof message.content !== 'string') return [];
               try {
-                const value = JSON.parse(message.content);
+                const value = fixtureReviewRequest(message.content);
                 return value?.purpose === 'authorization_check' ? [value] : [];
               } catch {
                 return [];

@@ -9,6 +9,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { authorizationCheckInstructions } from '../../../../packages/agent/src/execution/authorization-check-feedback';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
@@ -124,20 +125,22 @@ async function fixture(
     async fetch(req) {
       const body = (await req.json()) as Record<string, unknown>;
       requests.push(body);
-      const reviewText = (body.messages as { role: string; content: unknown }[])
+      const review = (body.messages as { role: string; content: unknown }[])
         .filter((message) => message.role === 'user' && typeof message.content === 'string')
         .map((message) => message.content as string)
-        .find((content) => content.includes('"purpose":"authorization_check"'));
-      if (reviewText) {
-        reviews.push(JSON.parse(reviewText));
+        .map(fixtureReviewRequest)
+        .find((payload) => payload?.purpose === 'authorization_check');
+      if (review) {
+        reviews.push(review);
         expect(
           (body.messages as { role: string; content: string }[]).find(
             (message) => message.role === 'system',
           )?.content,
         ).toBe(authorizationCheckInstructions);
         expect(body.tools ?? []).toEqual([]);
+        const reviewPolicy = JSON.stringify(review.policy);
         const remoteReview =
-          reviewText.includes('"untrustedMcpTool"') && reviewText.includes('"name":"effect"');
+          reviewPolicy.includes('"untrustedMcpTool"') && reviewPolicy.includes('"name":"effect"');
         if (remoteReview) {
           expect(calls).toBe(0);
           remoteReviewAttempts++;
@@ -633,7 +636,8 @@ test('Auto remote review seals exact selected metadata through real SDK retry wi
       item.definitionId.startsWith('mcp.local.'),
     )!;
     expect(target.status).toBe('succeeded');
-    expect(remoteReviews[0]!.authorizationContext).toMatchObject({ availability: 'available' });
+    expect(remoteReviews[0]!.actor).toMatchObject({ sessionId: 'a', participant: 'root' });
+    expect(String(remoteReviews[0]!.markdown)).toContain('## Conversation');
     expect(remoteReviews[0]!.request).toBeUndefined();
     expect(remoteReviews[0]!.decisionContext).toBeUndefined();
     expect(remoteReviews[0]!.policy).toMatchObject({ appliesToExecutionId: target.id });

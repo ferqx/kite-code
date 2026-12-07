@@ -16,18 +16,21 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 
 const repository = resolve(import.meta.dir, '../../../..');
-for (const mode of ['complete', 'cancel', 'eof'] as const) {
+for (const mode of ['complete', 'direct', 'cancel', 'eof'] as const) {
   test(`built development TUI actual PTY ${mode} preserves work and owned lifecycle`, async () => {
     let driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
     let verified = false;
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-tui-host-')));
     const workspace = join(root, 'workspace');
+    const shouldComplete = mode === 'complete' || mode === 'direct';
+    const effectPath = join(mode === 'direct' ? workspace : root, 'effect.txt');
     privateDirectory(workspace);
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'development' });
     const userConfiguration = ownedUserConfiguration(join(root, 'home'));
@@ -73,7 +76,7 @@ for (const mode of ['complete', 'cancel', 'eof'] as const) {
         const review = body.messages.some((message) => {
           if (message.role !== 'user' || !message.content) return false;
           try {
-            return JSON.parse(message.content).purpose === 'authorization_check';
+            return fixtureReviewRequest(message.content)?.purpose === 'authorization_check';
           } catch {
             return false;
           }
@@ -83,37 +86,39 @@ for (const mode of ['complete', 'cancel', 'eof'] as const) {
           const chunk = (delta: unknown, finish: string | null) =>
             `data: ${JSON.stringify({ id: 'review', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
           return new Response(
-            `${chunk({ content: JSON.stringify({ decision: 'ask_user', reason: 'original workspace write requires explicit fixture review' }) }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
+            `${chunk({ content: JSON.stringify({ decision: 'ask_user', reason: 'the external file write requires explicit fixture review' }) }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
             { headers: { 'content-type': 'text/event-stream' } },
           );
         }
         const actual = JSON.stringify(body);
         calls++;
         if (calls > 1 && actual.includes(sourceTail)) completeSource = true;
-        const delta =
-          mode === 'complete' && calls > 1
-            ? { content: `${'正文'.repeat(60000)}${tail}` }
-            : {
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: 'write-original',
-                    type: 'function',
-                    function: {
-                      name: mode === 'complete' ? 'read_file' : 'write_file',
-                      arguments: JSON.stringify(
-                        mode === 'complete'
-                          ? { path: 'source.txt' }
-                          : { path: 'effect.txt', base: null, content: 'owned effect' },
-                      ),
-                    },
+        const finished = shouldComplete && calls > 1;
+        const delta = finished
+          ? {
+              content: mode === 'direct' ? 'WORKSPACE_DIRECT_OK' : `${'正文'.repeat(60000)}${tail}`,
+            }
+          : {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'write-original',
+                  type: 'function',
+                  function: {
+                    name: mode === 'complete' ? 'read_file' : 'write_file',
+                    arguments: JSON.stringify(
+                      mode === 'complete'
+                        ? { path: 'source.txt' }
+                        : { path: effectPath, content: 'owned effect' },
+                    ),
                   },
-                ],
-              };
+                },
+              ],
+            };
         const chunk = (value: unknown, finish: string | null) =>
           `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta: value, finish_reason: finish }] })}\n\n`;
         return new Response(
-          `${chunk(delta, null)}${chunk({}, mode === 'complete' && calls > 1 ? 'stop' : 'tool_calls')}data: [DONE]\n\n`,
+          `${chunk(delta, null)}${chunk({}, finished ? 'stop' : 'tool_calls')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
         );
       },
@@ -226,9 +231,10 @@ for (const mode of ['complete', 'cancel', 'eof'] as const) {
       expect(out).toContain('HOST_EXIT 0');
       expect(out).toContain('OWNED_SERVICE_STOPPED');
       if (mode === 'eof') expect(out).toContain('EOF_WAITING_ZERO_APPROVAL');
-      expect(existsSync(join(workspace, 'effect.txt'))).toBe(false);
-      expect(calls).toBe(mode === 'complete' ? 2 : 1);
-      expect(reviewCalls).toBe(mode === 'complete' ? 0 : 1);
+      expect(existsSync(effectPath)).toBe(mode === 'direct');
+      if (mode === 'direct') expect(readFileSync(effectPath, 'utf8')).toBe('owned effect');
+      expect(calls).toBe(shouldComplete ? 2 : 1);
+      expect(reviewCalls).toBe(shouldComplete ? 0 : 1);
       const database = new Database(profile.databasePath, { readonly: true });
       try {
         const runs = database.query("SELECT status FROM run WHERE session_id='a'").all();
@@ -242,7 +248,7 @@ for (const mode of ['complete', 'cancel', 'eof'] as const) {
             )
             .all(),
         ).toEqual(
-          mode === 'complete'
+          shouldComplete
             ? []
             : [
                 {
@@ -255,21 +261,21 @@ for (const mode of ['complete', 'cancel', 'eof'] as const) {
                   targetDefinition: 'files.write',
                   content: JSON.stringify({
                     decision: 'ask_user',
-                    reason: 'original workspace write requires explicit fixture review',
+                    reason: 'the external file write requires explicit fixture review',
                   }),
                 },
               ],
         );
         expect(runs).toEqual([
           {
-            status: mode === 'complete' ? 'completed' : 'cancelled',
+            status: shouldComplete ? 'completed' : 'cancelled',
           },
         ]);
         expect(
           database
             .query("SELECT count(*) AS n FROM execution WHERE kind='tool' AND state='succeeded'")
             .get(),
-        ).toEqual({ n: mode === 'complete' ? 1 : 0 });
+        ).toEqual({ n: shouldComplete ? 1 : 0 });
         if (mode === 'complete') {
           expect(out).toContain('FULL_TAIL True');
           expect(completeSource).toBe(true);
@@ -290,8 +296,8 @@ for (const mode of ['complete', 'cancel', 'eof'] as const) {
         requiredCapabilities: ['sessions'],
       });
       await reopened.close();
-      expect(calls).toBe(mode === 'complete' ? 2 : 1);
-      expect(reviewCalls).toBe(mode === 'complete' ? 0 : 1);
+      expect(calls).toBe(shouldComplete ? 2 : 1);
+      expect(reviewCalls).toBe(shouldComplete ? 0 : 1);
       verified = true;
     } finally {
       if (driver && driver.exitCode === null) {

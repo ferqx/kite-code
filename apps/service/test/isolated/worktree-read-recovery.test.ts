@@ -216,6 +216,7 @@ native(
     const calls = [
       ['git_worktree', { action: 'use', path: target }],
       ['read_file', { path: 'where.txt' }],
+      ['write_file', { path: join(target, 'native-write.txt'), content: 'target' }],
       ['git_worktree', { action: 'exit' }],
       ['read_file', { path: 'where.txt' }],
     ] as const;
@@ -270,7 +271,7 @@ native(
             baseURL: `${provider.url.href}v1`,
           },
         ],
-        tools: [{ id: 'git.worktree' }, { id: 'files.read' }],
+        tools: [{ id: 'git.worktree' }, { id: 'files.read' }, { id: 'files.write' }],
       }),
     );
     const imports = [
@@ -355,20 +356,25 @@ native(
       expect(
         tools.map((row) => row.status),
         JSON.stringify(tools.map((row) => row.result)),
-      ).toEqual(['succeeded', 'succeeded', 'succeeded', 'succeeded']);
+      ).toEqual(['succeeded', 'succeeded', 'succeeded', 'succeeded', 'succeeded']);
       expect(tools.map((row) => row.definitionId)).toEqual([
         'git.worktree',
         'files.read',
+        'files.write',
         'git.worktree',
         'files.read',
       ]);
       expect(tools[1]?.id).toBe(ready.targetId);
       expect(JSON.stringify(tools[1]?.result)).toContain('RECOVERY_TARGET_FILE');
       expect(JSON.stringify(tools[1]?.result)).not.toContain('RECOVERY_SOURCE_FILE');
-      expect(JSON.stringify(tools[3]?.result)).toContain('RECOVERY_SOURCE_FILE');
+      expect(tools[2]?.authorization?.check).toBeUndefined();
+      expect(tools[2]?.authorization?.dispatched).toBe(true);
+      expect(readFileSync(join(target, 'native-write.txt'), 'utf8')).toBe('target');
+      expect(existsSync(join(source, 'native-write.txt'))).toBe(false);
+      expect(JSON.stringify(tools[4]?.result)).toContain('RECOVERY_SOURCE_FILE');
       expect((await f.runtime.getExecution(ready.modelId))?.result).toEqual(original?.result);
-      expect(rows.filter((row) => row.kind === 'model' && row.runId)).toHaveLength(5);
-      expect(requests).toHaveLength(5);
+      expect(rows.filter((row) => row.kind === 'model' && row.runId)).toHaveLength(6);
+      expect(requests).toHaveLength(6);
       expect(new Set(rows.filter((row) => row.runId).map((row) => row.runId)).size).toBe(1);
       expect(await f.runtime.getSessionExecutionRoot({ sessionId: 's' })).toMatchObject({
         epoch: '2',
@@ -381,8 +387,10 @@ native(
       expect(prefix(1)).not.toContain('RECOVERY_SOURCE_PROJECT_MARKER');
       expect(prefix(2)).toContain('RECOVERY_TARGET_PROJECT_MARKER');
       expect(prefix(2)).not.toContain('RECOVERY_SOURCE_PROJECT_MARKER');
-      expect(prefix(3)).toContain('RECOVERY_SOURCE_PROJECT_MARKER');
-      expect(prefix(3)).not.toContain('RECOVERY_TARGET_PROJECT_MARKER');
+      expect(prefix(3)).toContain('RECOVERY_TARGET_PROJECT_MARKER');
+      expect(prefix(3)).not.toContain('RECOVERY_SOURCE_PROJECT_MARKER');
+      expect(prefix(4)).toContain('RECOVERY_SOURCE_PROJECT_MARKER');
+      expect(prefix(4)).not.toContain('RECOVERY_TARGET_PROJECT_MARKER');
       expect(reviews).toBe(0);
       expect(existsSync(target)).toBe(true);
       expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('RECOVERY_TARGET_FILE\n');

@@ -17,6 +17,7 @@ import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { conversationSkillToolId } from '../../../service/src/conversation-skill-registration';
@@ -28,6 +29,7 @@ import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 const cases = ['approved', 'rejected', 'manual', 'unavailable', 'stopped'] as const;
 const clarified = 'clarified';
+const direct = 'workspace';
 const originalTask = (id: string) => `NATIVE AUTO ${id.toUpperCase()} original task`;
 
 test.skipIf(process.platform !== 'darwin')(
@@ -60,18 +62,8 @@ test.skipIf(process.platform !== 'darwin')(
         input: { path: string };
       };
       policy: { appliesToExecutionId: string };
-      authorizationContext: {
-        availability: string;
-        actor: { sessionId: string; runId: string };
-        taskInputs: { content: string; source: string; sessionId: string; runId: string }[];
-        questionAnswers?: {
-          interactionId: string;
-          executionId: string;
-          source: string;
-          workRelation: string;
-          questions: { question: string; selectedOptions?: { label: string }[] }[];
-        }[];
-      };
+      actor: { sessionId: string; runId: string };
+      markdown: string;
     }[] = [];
     const held = new Map<string, () => void>();
     const providerFailures: string[] = [];
@@ -119,7 +111,7 @@ test.skipIf(process.platform !== 'darwin')(
           name: 'Auto controls',
           rootUri: pathToFileURL(workspace).href,
         });
-        for (const id of [...cases, clarified])
+        for (const id of [...cases, clarified, direct])
           await seed.createSession({
             expectedStoreId: storeId,
             subjectId: 'local-user',
@@ -165,7 +157,7 @@ test.skipIf(process.platform !== 'darwin')(
           const review = body.messages.flatMap((message) => {
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {
-              const value = JSON.parse(message.content);
+              const value = fixtureReviewRequest(message.content);
               return value?.purpose === 'authorization_check' ? [value] : [];
             } catch {
               return [];
@@ -181,42 +173,20 @@ test.skipIf(process.platform !== 'darwin')(
             expect([...cases, clarified]).toContain(id);
             expect(original.target.definitionId).toBe('files.write');
             expect(original.target.definitionVersion).toBe('3');
-            expect(original.target.input.path).toBe(`auto-${id}.txt`);
+            expect(original.target.input.path).toBe(join(home, `auto-${id}.txt`));
             expect(original.policy.appliesToExecutionId).toBe(original.target.executionId);
-            expect(original.authorizationContext.availability).toBe('available');
-            expect(original.authorizationContext.actor).toMatchObject({
-              sessionId: id,
-              runId: original.target.runId,
-            });
-            expect(original.authorizationContext.taskInputs).toContainEqual(
-              expect.objectContaining({
-                content: originalTask(id),
-                source: 'user',
-                sessionId: id,
-                runId: original.target.runId,
-              }),
-            );
+            expect(original.markdown.startsWith('# Tool Approval Request\n')).toBe(true);
+            expect(original.actor).toMatchObject({ sessionId: id, runId: original.target.runId });
+            expect(original.markdown).toContain(`> ${originalTask(id)}`);
             const clarificationReview =
               id === clarified && reviews.some((review) => review.target.sessionId === clarified);
-            if (id === clarified)
-              expect(original.authorizationContext.questionAnswers ?? []).toEqual(
-                clarificationReview
-                  ? [
-                      expect.objectContaining({
-                        source: 'user',
-                        workRelation: 'current',
-                        questions: [
-                          expect.objectContaining({
-                            question: 'May I save a separate copy?',
-                            selectedOptions: [
-                              expect.objectContaining({ label: 'Save a separate copy' }),
-                            ],
-                          }),
-                        ],
-                      }),
-                    ]
-                  : [],
+            if (id === clarified) {
+              expect(original.markdown.includes('> May I save a separate copy?')).toBe(
+                clarificationReview,
               );
+              if (clarificationReview)
+                expect(original.markdown).toContain('> - Save a separate copy');
+            }
             reviews.push(original);
             await new Promise<void>((release) => held.set(id, release));
             delta = {
@@ -234,7 +204,7 @@ test.skipIf(process.platform !== 'darwin')(
                     }),
             };
           } else {
-            const id = [...cases, clarified].find((id) =>
+            const id = [...cases, clarified, direct].find((id) =>
               body.messages.some(
                 (message) => message.role === 'user' && message.content === originalTask(id),
               ),
@@ -285,7 +255,7 @@ test.skipIf(process.platform !== 'darwin')(
                     function: {
                       name: 'write_file',
                       arguments: JSON.stringify({
-                        path: `auto-${id}.txt`,
+                        path: id === direct ? 'auto-workspace.txt' : join(home, `auto-${id}.txt`),
                         content: `Actual ${id} effect\r\n雪🙂`,
                       }),
                     },
@@ -404,7 +374,7 @@ test.skipIf(process.platform !== 'darwin')(
         clarified,
         clarified,
       ]);
-      expect(bodies).toHaveLength(20);
+      expect(bodies).toHaveLength(22);
       expect(providerFailures).toEqual([]);
       const report = JSON.parse(readFileSync(join(home, 'auto-report.json'), 'utf8')) as {
         records: { id: string; executionId: string; runId: string; authorization: unknown }[];
@@ -419,13 +389,12 @@ test.skipIf(process.platform !== 'darwin')(
         coldReads: number;
       };
       expect(report.answerPosts).toBe(2);
-      expect(report.coldReads).toBe(6);
+      expect(report.coldReads).toBe(7);
       expect(reviews.at(-2)?.target.executionId).toBe(report.clarification.rejectedId);
       expect(reviews.at(-1)?.target.executionId).toBe(report.clarification.approvedId);
-      expect(reviews.at(-1)?.authorizationContext.questionAnswers?.[0]).toMatchObject({
-        executionId: report.clarification.questionId,
-        interactionId: report.clarification.interactionId,
-      });
+      expect(reviews.at(-1)?.markdown).toContain(
+        `User (answer to ${report.clarification.interactionId}/1)`,
+      );
       await withStoppedNativeStore(profile, async (copy) => {
         const cold = await openSqliteStore({
           dataRoot: copy.dataRoot,
@@ -449,8 +418,13 @@ test.skipIf(process.platform !== 'darwin')(
                   : 'succeeded',
             );
             expect(execution?.authorization?.dispatched).toBe(
-              record.id === 'approved' || record.id === 'manual',
+              record.id === 'approved' || record.id === 'manual' || record.id === direct,
             );
+            if (record.id === direct) {
+              expect(execution?.authorization?.check).toBeUndefined();
+              expect(execution?.authorization?.human).toBeUndefined();
+              continue;
+            }
             if (record.id === 'stopped')
               expect(execution?.authorization?.check?.status).toBe('cancelled');
             else

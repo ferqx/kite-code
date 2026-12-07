@@ -36,6 +36,10 @@ export const tuiChinese: Readonly<Record<string, string>> = {
     '只允许原会话中的这一准确命令；其他命令仍需审批。',
   'Question: original-schema JSON.': '问题：原 schema JSON。',
   Permissions: '权限',
+  'Workspace files are allowed. External file access and internet use require approval.':
+    '直接读写普通工作区文件，外部文件和联网须批准。',
+  'Verified workspace file operations run directly. The model reviews external changes.':
+    '直接读写可核实的普通工作区文件，外部修改由模型审核。',
   'Alt+S: skip optional answer': 'Alt+S：跳过可选回答',
   'Saved MCP prompts': '已保存 MCP prompts',
   'Saved MCP resources': '已保存 MCP resources',

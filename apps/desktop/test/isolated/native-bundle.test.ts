@@ -8,6 +8,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
@@ -154,7 +155,7 @@ test.skipIf(process.platform !== 'darwin')(
           const reviews = body.messages.flatMap((message) => {
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {
-              const value = JSON.parse(message.content);
+              const value = fixtureReviewRequest(message.content);
               return ['shell_risk', 'authorization_check'].includes(value?.purpose) ? [value] : [];
             } catch {
               return [];
@@ -189,18 +190,28 @@ test.skipIf(process.platform !== 'darwin')(
               });
               expect(review.policy.appliesToExecutionId).toBe(executionId);
               expect(review.requireApproval).toBe(false);
-              expect(review.authorizationContext).toMatchObject({
-                availability: 'available',
-                actor: { participant: 'root', sessionId, runId, rootSessionId: sessionId },
-                taskInputs: [
-                  expect.objectContaining({
-                    source: 'user',
-                    sessionId,
-                    runId,
-                    content: 'write one real bundled file',
-                  }),
-                ],
-              });
+              if (review.markdown) {
+                expect(review.actor).toMatchObject({
+                  participant: 'root',
+                  sessionId,
+                  runId,
+                  rootSessionId: sessionId,
+                });
+                expect(review.markdown).toContain('> write one real bundled file');
+              } else {
+                expect(review.authorizationContext).toMatchObject({
+                  availability: 'available',
+                  actor: { participant: 'root', sessionId, runId, rootSessionId: sessionId },
+                  taskInputs: [
+                    expect.objectContaining({
+                      source: 'user',
+                      sessionId,
+                      runId,
+                      content: 'write one real bundled file',
+                    }),
+                  ],
+                });
+              }
               fileReview = { executionId, sessionId, runId };
               answer = {
                 decision: 'approve_once',

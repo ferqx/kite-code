@@ -11,6 +11,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient, type ModelSettingsRequest } from '@kite-ai/client';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { CODEX_BASE_URL, createCodexLocalSource } from '../../src/codex-auth';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -799,7 +800,7 @@ test('the local login custom task-review checker preserves unsupported output-li
     const input = await f.client.getModelInput('s', check.id, { expectedStoreId: f.storeId });
     const payload = input.request.messages.find((message) => message.role === 'user')?.content;
     if (typeof payload !== 'string') throw Error('login_checker_payload_unavailable');
-    const review = JSON.parse(payload);
+    const review = fixtureReviewRequest(payload);
     const write = result.view.executions.find(
       (execution) => execution.definitionId === 'files.write',
     )!;
@@ -826,7 +827,7 @@ test('the local login custom task-review checker preserves unsupported output-li
       decision: 'approve_once',
       status: 'succeeded',
     });
-    expect(review.authorizationContext.executionBase).toMatchObject({
+    expect(review.executionBase ?? review.authorizationContext?.executionBase).toMatchObject({
       cwd: realpathSync(join(f.root, 'workspace')),
       source: hasNativeShell ? 'frozen_shell_configuration' : 'workspace_root',
     });

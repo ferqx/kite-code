@@ -5,7 +5,7 @@ import { inspectProcess } from '@kite-ai/service/daemon';
 import { ptyDeadline, spawnTuiPTY, terminateTuiTree } from './tui-pty';
 
 const input = JSON.parse(process.argv[2]!) as {
-  mode: 'complete' | 'cancel' | 'eof';
+  mode: 'complete' | 'direct' | 'cancel' | 'eof';
   root: string;
   workspace: string;
   dataRoot: string;
@@ -97,6 +97,11 @@ try {
     await key('\x1b');
     await key('\x11');
     console.log('FULL_TAIL True');
+  } else if (input.mode === 'direct') {
+    await wait('WORKSPACE_DIRECT_OK');
+    await wait('Idle');
+    assert.equal((await pty.projection()).text.includes('approval ['), false);
+    await key('\x11');
   } else if (input.mode === 'cancel') {
     await wait('approval [');
     // One native batch is repeated cancellation, while two independent presses
