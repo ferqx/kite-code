@@ -918,7 +918,7 @@ export function Composer(incoming: ComposerProps) {
   };
   const sendLoading = props.sendLoading ?? props.sending;
   const showStop =
-    !props.sending &&
+    (!props.sending || !sendLoading) &&
     props.active &&
     !!props.onCancel &&
     ((!props.draft.trim() &&

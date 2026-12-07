@@ -427,7 +427,15 @@ const bridge: NativeBridge = {
         highWaterSeq: request.upperSeq!,
       };
     if (request.method === 'background.open') return null;
-    const result = await transport.bridge.request(request);
+    let result = await transport.bridge.request(request);
+    if (request.method === 'state' && result && 'generation' in result && firstPreparation) {
+      const directory = await transport.bridge.request({
+        method: 'directory',
+        generation: result.generation,
+      });
+      if (directory && 'workspaces' in directory && 'sessions' in directory)
+        result = { ...result, directory, creationSubmissions: [firstPreparation] };
+    }
     if (
       withCompression &&
       request.method === 'directory' &&
@@ -722,6 +730,12 @@ const control = {
       phase: 'created',
     };
     transport.publish();
+  },
+  publishFirstInput() {
+    if (pending?.method !== 'conversation.send' || firstPreparation?.phase !== 'created')
+      throw Error('first_preparation_missing');
+    transport.registerSession(pending.creation.sessionId);
+    this.save();
   },
   rejectFirst() {
     if (pending?.method !== 'conversation.send' || !acknowledgeFirst)

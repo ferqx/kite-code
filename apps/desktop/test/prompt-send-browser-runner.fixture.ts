@@ -642,6 +642,8 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
             header: !!document.querySelector('.session-header'),
             value: input.value,
             submittedVisible: !!document.querySelector('.message.user.sending'),
+            sendBusy: form.querySelector('.composer-action')?.getAttribute('aria-busy') === 'true',
+            userMessages: document.querySelectorAll('.message.user').length,
             composerAttachments: form.querySelectorAll('.composer-attachment-name').length,
             attachmentMessages: [...document.querySelectorAll('.message.user')].filter((message) =>
               message.textContent?.includes('原草稿附件.pdf'),
@@ -691,11 +693,26 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
           `${theme}-${width}-${first ? 'first' : 'existing'}-input-sending.png`,
         ),
       });
+      if (first) {
+        await page.evaluate(() => window.promptSendFixture.publishFirstPreparation());
+        assert.equal(await page.locator('.composer-action').getAttribute('aria-busy'), 'true');
+        await page.evaluate(() => window.promptSendFixture.publishFirstInput());
+        await page.locator('.composer-action:not([aria-busy])').waitFor();
+        assert.equal(await page.locator('.message.user.sending').count(), 0);
+        assert.equal(await page.locator('.message.user').count(), 1);
+        assert.equal(await page.evaluate(() => window.promptSendFixture.phase()), 'sending');
+        assert.equal(await promptText(input), next);
+        await input.press('Enter');
+        assert.equal(
+          await page.evaluate(() => window.promptSendFixture.posts.length),
+          beforePosts + 1,
+        );
+      }
       await page.evaluate(() => window.promptSendFixture.accept());
       await page.locator('textarea[aria-label="当前会话私有草稿"]').waitFor();
       await page.locator('.composer-action:not([aria-busy])').waitFor();
       assert.equal(await promptText(input), next);
-      await page.evaluate(() => window.promptSendFixture.save());
+      if (!first) await page.evaluate(() => window.promptSendFixture.save());
       await page.evaluate(() => window.promptSendFixture.reply());
       await page.locator('.message.assistant').last().waitFor();
       if (attachmentSending)
@@ -717,6 +734,8 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
                 header: boolean;
                 value: string;
                 submittedVisible: boolean;
+                sendBusy: boolean;
+                userMessages: number;
                 composerAttachments: number;
                 attachmentMessages: number;
                 disabled: boolean;
@@ -740,6 +759,15 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
         JSON.stringify(frames, null, 2),
       );
       assert.ok(frames.length > 1);
+      if (first) {
+        const observed = frames.findIndex(
+          (frame) => frame.preparationPage && frame.userMessages === 1 && !frame.submittedVisible,
+        );
+        assert.ok(observed >= 0);
+        assert.ok(
+          frames.slice(observed).every((frame) => !frame.sendBusy && frame.userMessages === 1),
+        );
+      }
       assert.deepEqual(
         [...new Set(frames.map((frame) => frame.preparationPage))],
         first ? [true, false] : [false],
@@ -805,6 +833,8 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
       // Saved history can arrive before the submission promise resolves.
       await page.evaluate(() => window.promptSendFixture.save());
       await page.locator('.message.user[data-message-id^="saved-"]').nth(1).waitFor();
+      await page.locator('.composer-action:not([aria-busy])').waitFor();
+      assert.equal(await page.evaluate(() => window.promptSendFixture.phase()), 'sending');
       assert.equal(await promptText(input), '');
       await page.evaluate(() => window.promptSendFixture.accept());
       await page.waitForFunction(

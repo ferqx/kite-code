@@ -1119,7 +1119,6 @@ function NativeDesktopContent({
     commandId: string;
     created?: true;
   }>();
-  const sendLoading = sending && !firstSendProgress?.created;
   const firstWorktreeOwnsPreparation =
     !!firstSubmission?.worktree &&
     firstOpenPage.current === pageIntent.current &&
@@ -3331,10 +3330,11 @@ function NativeDesktopContent({
       ),
     compressionActive,
     historyEpoch: state?.historyEpoch ?? 0,
+    readOnly: pending,
     available:
       readingParent &&
       !waitingForPlanReview &&
-      !pending &&
+      (!pending || sending) &&
       historyState.phase === 'complete' &&
       !selection?.viewLoading &&
       !selection?.permissionUnavailable &&
@@ -6730,7 +6730,6 @@ function NativeDesktopContent({
   const confirmedFirstCreation =
     firstSubmission &&
     !firstSubmission.worktree &&
-    !firstSubmission.result &&
     state?.creationSubmissions.find(
       ({ input, phase }) =>
         phase === 'created' &&
@@ -6791,6 +6790,17 @@ function NativeDesktopContent({
             !session.parentSessionId,
         )
       : undefined;
+  const observedFirstPublication = useRef<string | undefined>(undefined);
+  // Bound ordinary first inputs publish their directory row only after application.
+  const firstPublished =
+    firstVisible &&
+    (observedFirstPublication.current === firstInputIdentity ||
+      (!!firstDirectorySession &&
+        !!confirmedFirstCreation &&
+        confirmedFirstCreation.input.firstInputCommandId === firstSubmission.commandId));
+  useLayoutEffect(() => {
+    if (firstPublished) observedFirstPublication.current = firstInputIdentity;
+  }, [firstPublished, firstInputIdentity]);
   const firstSaved =
     firstVisible &&
     (savedFirstInput.current === firstInputIdentity ||
@@ -7066,6 +7076,8 @@ function NativeDesktopContent({
       return next.size === previous.size ? previous : next;
     });
   }, [displayMessages, selection, withdrawnInputs]);
+  const queuedInputs = inputQueue.entries;
+  const [observedInputDelivery, setObservedInputDelivery] = useState<string>();
   const pendingInputModels = useMemo(
     () =>
       [...inputDeliveries].flatMap(([id, input]) => {
@@ -7074,6 +7086,7 @@ function NativeDesktopContent({
           input.storeId !== selection?.storeId ||
           input.sessionId !== selection.session.id ||
           withdrawnInputs.has(id) ||
+          queuedInputs?.some((item) => item.id === id) ||
           state?.callerSubmissions?.some(
             (row) =>
               row.scope.storeId === input.storeId &&
@@ -7121,6 +7134,7 @@ function NativeDesktopContent({
               observedPhases.some((phase) => phase === 'failed' || phase === 'rejected')
             ? 'failed'
             : input.phase === 'accepted' ||
+                id === observedInputDelivery ||
                 observedPhases.some(
                   (phase) => phase === 'accepted' || phase === 'applied' || phase === 'terminal',
                 )
@@ -7128,12 +7142,6 @@ function NativeDesktopContent({
               : input.phase === 'unknown' || observedPhases.includes('unknown')
                 ? 'unknown'
                 : 'sending';
-        if (
-          input.kind === 'input.follow_up' &&
-          phase === 'accepted' &&
-          !selection.runs.some((run) => run.originCommandId === id)
-        )
-          return [];
         return [
           {
             ...nativePendingInputMessage(id, input, phase, selection),
@@ -7149,6 +7157,8 @@ function NativeDesktopContent({
       state?.inputSubmissions,
       state?.callerSubmissions,
       withdrawnInputs,
+      queuedInputs,
+      observedInputDelivery,
     ],
   );
   const rejectedInputs = useMemo(() => {
@@ -7230,6 +7240,38 @@ function NativeDesktopContent({
         run.sessionId === firstSubmission.creation.sessionId &&
         run.originCommandId === firstSubmission.commandId,
     );
+  const displayedInputDelivery =
+    dispatchingInputDraft &&
+    (observedInputDelivery === dispatchingInputDraft.commandId ||
+      (selection &&
+        dispatchingInputDraft.key === imageScope(selection.storeId, selection.session.id) &&
+        (queuedInputs?.some(({ id }) => id === dispatchingInputDraft.commandId) ||
+          pendingInputModels.some(
+            ({ id, settled }) => id === dispatchingInputDraft.commandId && settled,
+          ) ||
+          displayMessages.some((message) =>
+            savedNativeInput(
+              message,
+              dispatchingInputDraft.commandId,
+              { storeId: selection.storeId, sessionId: selection.session.id },
+              selection,
+            ),
+          ))));
+  const displayedInputCommand = displayedInputDelivery
+    ? dispatchingInputDraft?.commandId
+    : undefined;
+  useLayoutEffect(() => {
+    if (displayedInputCommand && observedInputDelivery !== displayedInputCommand)
+      setObservedInputDelivery(displayedInputCommand);
+  }, [displayedInputCommand, observedInputDelivery]);
+  const firstInputConfirmed = firstPublished || firstSaved || !!firstRun;
+  // Keep the write and draft ownership until the IPC result. The spinner follows the
+  // same observed input as the transcript and queue, even when that result is still pending.
+  const sendLoading =
+    sending &&
+    !displayedInputDelivery &&
+    !firstSendProgress?.created &&
+    !(firstSendProgress?.commandId === firstSubmission?.commandId && firstInputConfirmed);
   const inputScope = preparing
     ? firstVisible && firstOpenPage.current === pageIntent.current
       ? firstSubmission.creation
@@ -7261,7 +7303,7 @@ function NativeDesktopContent({
     else if (
       (firstResult?.phase === 'failed' &&
         (!firstResult.worktree || firstResult.worktree.status === 'created')) ||
-      (firstResult?.phase === 'unknown' && !firstSubmission?.worktree && !firstSaved)
+      (firstResult?.phase === 'unknown' && !firstSubmission?.worktree && !firstInputConfirmed)
     )
       inputIssue = {
         id: firstResult.commandId,
@@ -7312,7 +7354,8 @@ function NativeDesktopContent({
     confirmedFirstReply.current !== firstInputIdentity &&
     (!firstSubmission.result ||
       firstSubmission.result.phase === 'sending' ||
-      firstSubmission.result.phase === 'accepted') &&
+      firstSubmission.result.phase === 'accepted' ||
+      (firstPublished && firstSubmission.result.phase === 'unknown')) &&
     !rejectedInputs.has(firstSubmission.commandId) &&
     !state?.callerUnavailable &&
     !state?.backgroundUnavailable &&
@@ -7576,7 +7619,9 @@ function NativeDesktopContent({
           kind: 'run.start',
           text: firstSubmission.text,
         },
-        firstSubmission.result?.phase ?? 'sending',
+        !firstSubmission.worktree && firstInputConfirmed
+          ? 'accepted'
+          : (firstSubmission.result?.phase ?? 'sending'),
         selection,
       );
       const ownTurn = pending.turnId
@@ -7636,6 +7681,7 @@ function NativeDesktopContent({
     displayMessages,
     firstVisible,
     firstSaved,
+    firstInputConfirmed,
     firstHasAttachments,
     firstWorktreeMessage,
     worktreeInSession,
@@ -9633,6 +9679,7 @@ function NativeDesktopContent({
                 !worktreePreparationEnded(displayedFirstWorktreeStatus) &&
                 (!firstSubmission.result ||
                   firstSubmission.result.phase === 'sending' ||
+                  (firstPublished && firstSubmission.result.phase === 'unknown') ||
                   firstInputAwaitingApplication)))
           ? [
               ...(firstSubmission.imageIds ?? []),
@@ -9887,7 +9934,9 @@ function NativeDesktopContent({
               status:
                 firstSendProgress?.commandId === pendingFirstReply &&
                 !firstSendProgress.created &&
-                !confirmedFirstCreation
+                !firstInputConfirmed &&
+                (!confirmedFirstCreation ||
+                  confirmedFirstCreation.input.firstInputCommandId !== undefined)
                   ? 'creating_session'
                   : 'preparing',
             }

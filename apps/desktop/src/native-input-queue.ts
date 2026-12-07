@@ -10,6 +10,7 @@ export function useNativeInputQueue({
   selection,
   historyEpoch,
   available,
+  readOnly = false,
   compressionActive,
   steeringAvailable = true,
   onEditText,
@@ -20,6 +21,7 @@ export function useNativeInputQueue({
   selection?: NativeSelection;
   historyEpoch: number;
   available: boolean;
+  readOnly?: boolean;
   compressionActive?: boolean;
   steeringAvailable?: boolean;
   onEditText: (text: string) => boolean;
@@ -149,7 +151,7 @@ export function useNativeInputQueue({
     refreshQueue();
   }
   async function perform(id: string, action: () => Promise<unknown>) {
-    if (lock.current || !enabled) return;
+    if (lock.current || !enabled || readOnly) return;
     lock.current = true;
     const originalScope = scope;
     setOperation({ scope, id });
@@ -169,6 +171,7 @@ export function useNativeInputQueue({
   }
   const blocked =
     !enabled ||
+    readOnly ||
     !observation ||
     !!current?.loading ||
     !!current?.error ||
@@ -297,10 +300,11 @@ export function useNativeInputQueue({
     : undefined;
   return {
     queue,
+    entries: observation?.entries,
     loading: !!current?.loading,
     busy,
     error: enabled ? current?.error : undefined,
-    submissions: enabled ? unresolved : [],
+    submissions: enabled && !readOnly ? unresolved : [],
     retry: refreshQueue,
     lookup: (commandId: string) => {
       if (!unresolved.some((item) => item.commandId === commandId)) return;

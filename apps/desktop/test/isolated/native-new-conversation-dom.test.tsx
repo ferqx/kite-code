@@ -2080,6 +2080,7 @@ test('an original pending input precedes its Run status and reply while saved us
     await f.click('Original A');
     await f.edit('original before its reply', '当前会话私有草稿');
     await f.click('发送明确的新轮次');
+    expect(f.host.querySelector('.composer-action')?.getAttribute('aria-busy')).toBe('true');
     const commandId = submitted!.intent.commandId;
     const active = {
       id: 'early-observed-run',
@@ -2098,6 +2099,13 @@ test('an original pending input precedes its Run status and reply while saved us
     assertUserFirst();
     expect(f.host.querySelector('.conversation-turn-notice')).toBeNull();
     expect(f.host.querySelector('.agent-turn-running')?.textContent).toMatch(/^进行中/);
+    expect(f.host.querySelector('.composer-action')?.hasAttribute('aria-busy')).toBe(false);
+    expect(f.host.querySelector('.composer-action')?.getAttribute('aria-label')).toBe('停止任务');
+    expect(f.host.querySelector('.message.user.sending')).toBeNull();
+    await f.publishMessages([], []);
+    expect(f.host.querySelector('.composer-action')?.hasAttribute('aria-busy')).toBe(false);
+    expect(f.host.querySelector('.message.user.sending')).toBeNull();
+    await f.publishMessages([], [active]);
     await act(async () => release?.());
     assertUserFirst();
     const reply: Message = {
@@ -2201,12 +2209,16 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
   const bridge = f.dom.window.kiteNative! as NativeBridge;
   const request = bridge.request;
   let queued: Extract<NativeRequest, { method: 'submit' }> | undefined;
+  let releaseQueueReceipt: (() => void) | undefined;
   let guided = false;
   let guideCount = 0;
   bridge.request = async (input) => {
     if (input.method === 'submit') {
       f.calls.push(input);
       queued = input;
+      await new Promise<void>((resolve) => {
+        releaseQueueReceipt = resolve;
+      });
       return { sessionId: input.sessionId, intent: input.intent, phase: 'accepted' };
     }
     if (input.method === 'input.queue.read')
@@ -2214,8 +2226,8 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
         kind: 'input.queue.observation',
         scope: {
           generation: 1,
-          viewSelection: 1,
-          historyEpoch: 0,
+          viewSelection: input.viewSelection,
+          historyEpoch: input.historyEpoch,
           storeId: 'store',
           sessionId: 'a',
           workspaceId: 'w',
@@ -2354,11 +2366,16 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
       content: body,
     });
     expect(guideCount).toBe(0);
+    expect(action()?.getAttribute('aria-busy')).toBe('true');
+    await f.publishMessages([initial], [run]);
+    await f.until(() => !!f.host.querySelector('[aria-label="引导发送排队消息"]'));
+    expect(action()?.hasAttribute('aria-busy')).toBe(false);
     expect(
       f.host.querySelector(`article[data-message-id="${queued!.intent.commandId}"]`),
     ).toBeNull();
-    await f.until(() => !!f.host.querySelector('[aria-label="引导发送排队消息"]'));
     await f.edit('下一条仍未发送的草稿', '当前会话私有草稿');
+    expect(action()?.disabled).toBe(true);
+    await act(async () => releaseQueueReceipt?.());
     await f.click('引导发送排队消息');
     expect(guideCount).toBe(1);
     await f.refreshFacts();
@@ -2707,6 +2724,43 @@ for (const phase of ['accepted', 'failed'] as const)
       await f.close();
     }
   });
+
+test('a first Session row with its applied input ends sending before the response', async () => {
+  const f = fixture(true, true, 'accept_edits', { provisionalFirst: true });
+  const action = () => f.host.querySelector<HTMLButtonElement>('.composer-action')!;
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('在 Workspace 中新建对话');
+    await f.edit('首条消息已保存');
+    await f.chooseModel();
+    await f.click('发送首条消息');
+    const original = f.host.querySelector('.message.user');
+    expect(original?.classList.contains('sending')).toBe(true);
+    expect(action().getAttribute('aria-busy')).toBe('true');
+    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在创建会话…');
+
+    await f.publishFirstCreation(true);
+    expect(action().getAttribute('aria-busy')).toBe('true');
+    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在创建会话…');
+    await f.edit('下一条草稿');
+
+    await f.publishFirstCreation(false, true);
+    expect(action().hasAttribute('aria-busy')).toBe(false);
+    expect(action().disabled).toBe(true);
+    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
+    expect(f.host.querySelector('.message.user')).toBe(original);
+    expect(original?.classList.contains('sending')).toBe(false);
+    expect(promptValue(f.input())).toBe('下一条草稿');
+
+    await f.resolve('accepted');
+    await f.until(() => !!f.input('当前会话私有草稿'));
+    expect(promptValue(f.input('当前会话私有草稿'))).toBe('下一条草稿');
+    expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
+    expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
 
 test('a confirmed first Session row is selected before its send receipt and prepared readers without moving the editor focus', async () => {
   for (const held of ['selection', 'models'] as const) {
