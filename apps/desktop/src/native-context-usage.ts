@@ -80,8 +80,9 @@ function forSelectedModel(
   contextWindowTokens: number | undefined,
 ): NativeContextUsage | undefined {
   if (!context || !modelId) return context;
-  if (context.modelId === modelId && context.contextWindowTokens !== undefined) return context;
   if (contextWindowTokens === undefined) return context.modelId === modelId ? context : undefined;
+  if (context.modelId === modelId && context.contextWindowTokens === contextWindowTokens)
+    return context;
   // The input and breakdown are local estimates of recorded content. Only the
   // denominator is model-specific; provider-reported input is never used here.
   return { ...context, modelId, contextWindowTokens };

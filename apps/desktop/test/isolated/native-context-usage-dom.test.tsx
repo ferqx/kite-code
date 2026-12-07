@@ -169,7 +169,11 @@ test('the ring uses the publication value from the latest scoped observation unt
       return page(request, 's', 240);
     },
   } as NativeBridge;
-  const render = (executionObservation: NativeExecutionObservation, messages = [message()]) =>
+  const render = (
+    executionObservation: NativeExecutionObservation,
+    messages = [message()],
+    modelContextWindow?: number,
+  ) =>
     act(async () =>
       f.root.render(
         <Harness
@@ -178,6 +182,7 @@ test('the ring uses the publication value from the latest scoped observation unt
           executionObservation={executionObservation}
           messages={messages}
           modelId="route"
+          modelContextWindow={modelContextWindow}
         />,
       ),
     );
@@ -196,6 +201,12 @@ test('the ring uses the publication value from the latest scoped observation unt
     await render(running);
     const ring = f.host.querySelector('.composer-context-usage')!;
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 240 / 500 tokens');
+    await render(observation);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
+    // A settings refresh can change capacity without changing the selected model ID
+    // or invalidating the published local input estimate.
+    await render(observation, [message()], 250);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 250 tokens');
     await render(observation);
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
     expect(requests).toHaveLength(1);
