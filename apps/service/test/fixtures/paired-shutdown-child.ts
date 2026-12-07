@@ -35,17 +35,18 @@ const running = runServiceProcess({
                 : [finish]
               : actor === 'parent' && stage === 0
                 ? [
-                    ...call('spawn_agent', { prompt: 'Original worker waits for mail' }).slice(
-                      0,
-                      -1,
-                    ),
                     ...call('spawn_agent', {
-                      prompt: 'Original leaf owns cleanup',
-                      preset: 'leaf',
+                      task_name: 'Mail observer',
+                      message: 'Original worker waits for mail',
+                    }).slice(0, -1),
+                    ...call('spawn_agent', {
+                      task_name: 'Cleanup owner',
+                      message: 'Original leaf owns cleanup',
+                      agent_type: 'leaf',
                     }),
                   ]
                 : actor === 'parent' && stage === 1
-                  ? call('wait_agent_events', { wait_ms: 180000 })
+                  ? call('fixture.wait_agent_events', {})
                   : actor === 'worker' && stage === 0
                     ? call('fixture.wait_agent_events', {})
                     : [finish];
@@ -76,11 +77,20 @@ const running = runServiceProcess({
       description: 'Owned generic mailbox observation for shutdown cancellation',
       inputSchema: { type: 'object', additionalProperties: false },
       async execute(_input, context) {
-        const waited = await context.operations.waitAgentEvents!({
-          afterSeq: '0',
-          waitMs: 180000,
-        });
-        return { outcome: 'succeeded', content: JSON.stringify(waited) };
+        // Existing mailbox events are not the shutdown signal. Advance the cursor
+        // until the original wait is cancelled or exhausts its fixture budget.
+        let afterSeq = '0';
+        const deadline = Date.now() + 180000;
+        for (;;) {
+          context.signal.throwIfAborted();
+          const waited = await context.operations.waitAgentEvents!({
+            afterSeq,
+            waitMs: Math.max(0, deadline - Date.now()),
+          });
+          if (waited.reason === 'timeout' || Date.now() >= deadline)
+            return { outcome: 'succeeded', content: JSON.stringify(waited) };
+          afterSeq = waited.nextSeq;
+        }
       },
     };
     const tasks = createTaskExtension({

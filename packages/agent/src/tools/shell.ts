@@ -185,6 +185,15 @@ async function sessionOutput(input: {
       4,
   );
   const output: string[] = [];
+  const streams = { stdout: [] as string[], stderr: [] as string[] };
+  let streamGap = false;
+  const saveOutput = (text: string, stream: string, gapLength: number) => {
+    output.push(text);
+    if (stream !== 'stdout' && stream !== 'stderr') return;
+    if (gapLength > 0) streamGap = true;
+    const data = text.slice(gapLength);
+    if (data) streams[stream].push(data);
+  };
   for (const part of page.items) {
     if (part.executionId !== ref.executionId) throw new AgentError('shell_output_conflict');
     const gap =
@@ -193,6 +202,7 @@ async function sessionOutput(input: {
         : '';
     const content = gap + part.content;
     const text = content.slice(offset);
+    const gapLength = Math.max(0, gap.length - offset);
     if (Buffer.byteLength(text) > remaining) {
       const characters: string[] = [];
       for (const character of text) {
@@ -202,11 +212,11 @@ async function sessionOutput(input: {
         remaining -= size;
         offset += character.length;
       }
-      output.push(characters.join(''));
+      saveOutput(characters.join(''), part.stream, gapLength);
       break;
     }
     remaining -= Buffer.byteLength(text);
-    output.push(text);
+    saveOutput(text, part.stream, gapLength);
     afterSeq = part.throughSeq;
     offset = 0;
   }
@@ -235,6 +245,9 @@ async function sessionOutput(input: {
       ...visible,
       ref: ref as unknown as Json,
       execution: execution as unknown as Json,
+      ...(streams.stdout.length ? { stdout: streams.stdout.join('') } : {}),
+      ...(streams.stderr.length ? { stderr: streams.stderr.join('') } : {}),
+      ...(hasMore || streamGap ? { truncated: true } : {}),
       outputStart,
       outputPosition: { afterSeq, offset },
     },

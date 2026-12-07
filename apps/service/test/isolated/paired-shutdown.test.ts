@@ -82,7 +82,7 @@ for (const mode of ['eof', 'SIGINT', 'SIGTERM'] as const)
           const worker = await observer!.getView(child.childSessionId);
           if (
             !parent.executions.some(
-              (e) => e.definitionId === 'task.events' && e.status === 'dispatching',
+              (e) => e.definitionId === 'fixture.wait_agent_events' && e.status === 'dispatching',
             ) ||
             !worker.executions.some(
               (e) => e.definitionId === 'fixture.wait_agent_events' && e.status === 'dispatching',

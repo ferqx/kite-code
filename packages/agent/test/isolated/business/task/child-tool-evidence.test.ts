@@ -65,7 +65,8 @@ async function sourceResults(
           };
         };
         expect(header.child).toEqual({
-          agentId: raw.details.childSessionId,
+          target: expect.stringMatching(/^a[1-9][0-9]*$/),
+          dispatch_id: execution!.id,
           runId: raw.details.runId,
           status: raw.details.status,
           outcome: raw.outcome,
@@ -140,7 +141,11 @@ async function sourceResults(
         expect(bytes.subarray(offset, offset + Buffer.byteLength(marker)).toString()).toBe(marker);
         offset += Buffer.byteLength(marker);
         expect(bytes.subarray(offset).toString()).toBe(raw.content);
-        return { message, payload: { kind: 'job_result', origin: header.origin, result: raw } };
+        return {
+          message,
+          child: header.child,
+          payload: { kind: 'job_result', origin: header.origin, result: raw },
+        };
       }),
   );
 }
@@ -178,13 +183,16 @@ test('child result Sources attribute actual read windows and isolate a same-Sess
   const correctedReport =
     'The requested current.ts window returns CURRENT; this read alone does not prove the entry connection.';
   const child = createFixedModel([
-    call('read_file', { path: 'legacy.ts', start_line: 2, max_lines: 2 }),
+    call('read_file', { path: 'legacy.ts', offset: 2, limit: 2 }),
     [{ type: 'text_delta', text: falseReport }, finish],
-    call('read_file', { path: 'current.ts', start_line: 2, max_lines: 1 }),
+    call('read_file', { path: 'current.ts', offset: 2, limit: 1 }),
     [{ type: 'text_delta', text: correctedReport }, finish],
   ]);
   const parentRequests: ModelRequest[] = [];
   let childId = '',
+    childTarget = '',
+    firstDispatch = '',
+    secondDispatch = '',
     firstRun = '',
     firstEvidenceExecution = '',
     firstSource = '';
@@ -199,25 +207,30 @@ test('child result Sources attribute actual read windows and isolate a same-Sess
       switch (stage) {
         case 0:
           events = call('spawn_agent', {
-            prompt: 'Read the legacy.ts implementation and report the current entry behavior.',
+            task_name: 'Source verification',
+            message: 'Read the legacy.ts implementation and report the current entry behavior.',
           });
           break;
         case 1:
-          childId = body.agent_id;
+          childTarget = body.target;
+          expect(childTarget).toMatch(/^a[1-9][0-9]*$/);
           expect(body.accepted).toBe(true);
-          events = call('wait_agent_events', { wait_ms: 10000 });
+          firstDispatch = body.dispatch_id;
+          events = call('wait_agent', { dispatch_ids: [firstDispatch] });
           break;
         case 2: {
-          expect(body.reason).toBe('events');
           const sources = await sourceResults(request, store);
           expect(sources).toHaveLength(1);
-          const { message, payload } = sources[0]!;
+          const { message, payload, child } = sources[0]!;
+          expect(child).toMatchObject({ target: childTarget, dispatch_id: firstDispatch });
           expect(message.role).toBe('user');
           expect(message.sourceIds).toHaveLength(1);
           firstSource = message.sourceIds![0]!;
           expect(payload.result.content).toBe(falseReport);
           expect(payload.result.outcome).toBe('succeeded');
           const evidence = payload.result.details.evidence;
+          childId = payload.result.details.childSessionId;
+          expect(childId).toBeString();
           expect(evidence).toMatchObject({
             kind: 'recorded_tool_evidence',
             sessionId: childId,
@@ -281,27 +294,29 @@ test('child result Sources attribute actual read windows and isolate a same-Sess
           expect(body.path).toBe('current.ts');
           expect(body.content).toBe(currentBody);
           events = call('follow_up_agent', {
-            agent_id: childId,
-            content:
+            target: childTarget,
+            message:
               'Read current.ts line 2 only and report that window; do not infer connectivity.',
           });
           break;
         case 5:
-          expect(body).toMatchObject({ agent_id: childId, accepted: true, mode: 'new_turn' });
-          events = call('wait_agent_events', { wait_ms: 10000 });
+          expect(body).toMatchObject({ target: childTarget, accepted: true });
+          secondDispatch = body.dispatch_id;
+          expect(secondDispatch).not.toBe(firstDispatch);
+          events = call('wait_agent', { dispatch_ids: [secondDispatch] });
           break;
         case 6: {
-          expect(body.reason).toBe('events');
           const sources = await sourceResults(request, store);
           expect(sources).toHaveLength(2);
           expect(
             sources.filter(({ message }) => message.sourceIds?.includes(firstSource)),
           ).toHaveLength(1);
-          const { message, payload } = sources.find(
+          const { message, payload, child } = sources.find(
             ({ payload }) => payload.result.content === correctedReport,
           )!;
           expect(message.sourceIds).toHaveLength(1);
           expect(message.sourceIds![0]).not.toBe(firstSource);
+          expect(child).toMatchObject({ target: childTarget, dispatch_id: secondDispatch });
           const evidence = payload.result.details.evidence;
           expect(evidence.sessionId).toBe(childId);
           expect(evidence.runId).not.toBe(firstRun);
@@ -484,15 +499,17 @@ test('large child lookup receipts retain complete originals while bounded eviden
       switch (parentCalls++) {
         case 0:
           events = call('spawn_agent', {
-            prompt: 'Collect the fixture candidate receipts and deliver the original report once.',
+            task_name: 'Receipt collection',
+            message: 'Collect the fixture candidate receipts and deliver the original report once.',
           });
           break;
-        case 1:
-          childId = JSON.parse(last!.content).agent_id;
-          events = call('wait_agent_events', { wait_ms: 20000 });
+        case 1: {
+          const receipt = JSON.parse(last!.content);
+          expect(receipt.accepted).toBe(true);
+          events = call('wait_agent', { dispatch_ids: [receipt.dispatch_id] });
           break;
+        }
         case 2: {
-          expect(JSON.parse(last!.content).reason).toBe('events');
           const sources = await sourceResults(request, store);
           expect(sources).toHaveLength(1);
           sourceId = sources[0]!.message.sourceIds![0]!;
@@ -500,6 +517,8 @@ test('large child lookup receipts retain complete originals while bounded eviden
           deliveredBody = payload.result.content;
           expect(payload.result).toMatchObject({ outcome: 'succeeded', content: finalBody });
           const evidence = payload.result.details.evidence;
+          childId = payload.result.details.childSessionId;
+          expect(childId).toBeString();
           expect(evidence).toMatchObject({
             kind: 'recorded_tool_evidence',
             sessionId: childId,
@@ -680,9 +699,9 @@ for (const registration of [
         ? 'Unverified child claim: no approval was requested.'
         : 'Unverified child claim: everything succeeded.';
     const child = createFixedModel([
-      call('shell_execute', { command: commands[0] }),
-      call('shell_execute', {
-        command: commands[1],
+      call('exec_command', { cmd: commands[0] }),
+      call('exec_command', {
+        cmd: commands[1],
         network: 'internet',
       }),
       [{ type: 'text_delta', text: report }, finish],
@@ -697,17 +716,23 @@ for (const registration of [
         switch (calls++) {
           case 0:
             events = call('spawn_agent', {
-              prompt: 'Inspect the exact controlled Shell receipts and report.',
+              task_name: 'Shell diagnostics',
+              message: 'Inspect the exact controlled Shell receipts and report.',
             });
             break;
-          case 1:
-            childId = JSON.parse(last!.content).agent_id;
-            events = call('wait_agent_events', { wait_ms: 10000 });
+          case 1: {
+            const receipt = JSON.parse(last!.content);
+            expect(receipt.accepted).toBe(true);
+            events = call('wait_agent', { dispatch_ids: [receipt.dispatch_id] });
             break;
+          }
           case 2: {
             const sources = await sourceResults(request, store);
             expect(sources).toHaveLength(1);
             const evidence = sources[0]!.payload.result.details.evidence;
+            childId = sources[0]!.payload.result.details.childSessionId;
+            expect(evidence.sessionId).toBe(childId);
+            expect(childId).toBeString();
             expect(evidence.shellReceipts).toHaveLength(trustedRegistration ? 2 : 0);
             expect(evidence.shellReceiptsOmitted).toBe(0);
             if (trustedRegistration) {
