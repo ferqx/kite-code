@@ -96,7 +96,8 @@ try {
   page.on('pageerror', (error) => console.error('renderer_error', error.message.slice(0, 300)));
   phase('root-ready');
   await nativeA.waitFor();
-  await openSessionTools(page);
+  await page.locator('.new-conversation-page').waitFor();
+  expect(await page.getByRole('button', { name: '会话工具', exact: true }).count()).toBe(0);
   let settingsPage = await openSettings(page);
   const settings = settingsPage.getByRole('region', { name: '提供商与模型设置' });
   await openConnectionModels(settingsPage, 'OpenAI-compatible');
@@ -324,7 +325,6 @@ try {
   process.kill(servicePid, 0);
   await page.reload();
   await nativeA.waitFor();
-  await openSessionTools(page);
   expect(await count()).toBe(1);
   process.kill(servicePid, 0);
   await closeNativeSettingsPage(application);
