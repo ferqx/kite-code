@@ -333,9 +333,18 @@ function readCompletionBatch(
   const consume = safeJson('consume.receipt_json');
   const adoption = safeJson('s.request_json');
   const subscription = safeJson('peer.after_turn_json');
+  const decision = safeJson('tool.decision_source_json');
+  const modelResult = safeJson('model.result_json');
+  // Sibling Tools are recorded concurrently. Use the bound Model's committed call
+  // order when it is provable; leave the existing ordering for older receipts.
   const rows = db.rows(
     `SELECT peer.id,peer.child_session_id,peer.state,child.title,
-      ${followUpReceiptAssignment('tool', 'peer')} AS follow_up_assignment
+      ${followUpReceiptAssignment('tool', 'peer')} AS follow_up_assignment,
+      (SELECT MIN(CAST(call.key AS INTEGER)) FROM json_each(${modelResult},'$.toolCalls') call
+       WHERE json_type(${modelResult},'$.toolCalls')='array'
+         AND json_extract(${safeJson('call.value')},'$.id')=tool.call_id
+         AND json_extract(${safeJson('call.value')},'$.name')=tool.adapter_id
+       HAVING COUNT(*)=1) AS call_position
       FROM run target
       JOIN command anchor ON anchor.id=target.origin_command_id AND anchor.agent_source_execution_id=?
       JOIN run parent ON parent.id=json_extract(${anchorRequest},'$.parentRunId')
@@ -360,6 +369,12 @@ function readCompletionBatch(
         AND tool.session_id=peer.session_id AND tool.origin_store_id=peer.origin_store_id
         AND tool.root_work_command_id=peer.root_work_command_id AND tool.root_work_seq=peer.root_work_seq
         AND tool.id=json_extract(${subscription},'$.sourceExecutionId')
+      LEFT JOIN execution model ON model.id=json_extract(${decision},'$.modelExecutionId')
+        AND model.kind='model' AND model.state='succeeded' AND model.dispatched=1
+        AND model.session_id=tool.session_id AND model.run_id=tool.run_id
+        AND model.origin_store_id=tool.origin_store_id AND model.origin_command_id=tool.origin_command_id
+        AND model.root_work_command_id=tool.root_work_command_id AND model.root_work_seq=tool.root_work_seq
+        AND model.step_id=tool.step_id
       JOIN context_snapshot s ON s.id=json_extract(${receipt},'$.sourceId') AND s.kind='result_ref'
         AND s.id=json_extract(${receipt},'$.receivedSourceId') AND s.inclusion='automatic'
         AND s.session_id=peer.session_id AND s.origin_store_id=peer.origin_store_id
@@ -378,7 +393,8 @@ function readCompletionBatch(
         AND ${consumeRequestMatchesSource('peer')}
       JOIN session child ON child.id=peer.child_session_id
       WHERE target.id=? AND ${agentCompletionWakeSql('anchor')}='after_parent_turn'
-      ORDER BY tool.rowid,peer.rowid`,
+      ORDER BY CASE WHEN call_position IS NOT NULL THEN model.rowid ELSE tool.rowid END,
+        call_position,tool.rowid,peer.rowid`,
     result.executionId,
     targetRunId,
   );

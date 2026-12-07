@@ -1715,6 +1715,35 @@ test('a continuation projects only siblings whose reports did not reach the orig
         ),
       ).toBe(false);
     }
+    // The exact calls were committed in the original response before parallel Tools
+    // created their rows. Reverse just the physical Tool row order, not the calls or receipts.
+    const orderDb = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+    try {
+      orderDb.exec('PRAGMA busy_timeout=5000');
+      const evidence = orderDb
+        .query(`SELECT tool.id, tool.rowid AS physical, call.key AS logical, child.title AS name
+          FROM execution peer JOIN session child ON child.id=peer.child_session_id
+          JOIN execution tool ON peer.parent_execution_id=tool.id
+          JOIN execution model ON model.id=json_extract(tool.decision_source_json,'$.modelExecutionId')
+          JOIN json_each(model.result_json,'$.toolCalls') call ON json_extract(call.value,'$.id')=tool.call_id
+          WHERE peer.session_id='root' AND child.title IN ('Child C2','Child C3') ORDER BY call.key`)
+        .all() as { id: string; physical: number; logical: number; name: string }[];
+      expect(evidence.map(({ name, logical }) => [name, logical])).toEqual([
+        ['Child C2', 1],
+        ['Child C3', 2],
+      ]);
+      const [c2, c3] = evidence;
+      if (c2!.physical < c3!.physical) {
+        const change = orderDb.query('UPDATE execution SET rowid=? WHERE id=?');
+        orderDb.transaction(() => {
+          change.run(-1, c2!.id);
+          change.run(c2!.physical, c3!.id);
+          change.run(c3!.physical, c2!.id);
+        })();
+      }
+    } finally {
+      orderDb.close();
+    }
     const displayed = (await f.store.listMessages('root')).filter(({ agentResult }) => agentResult);
     expect(displayed).toHaveLength(1);
     expect(displayed[0]).toMatchObject({
