@@ -2663,20 +2663,25 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
         ),
         primaryHeading,
       );
+      const selectedSettingsBackground = theme === 'dark' ? 'rgb(59, 59, 59)' : highlightBackground;
       const settingsGroup = page
         .locator('.native-settings-rail section.sidebar-navigation-list')
         .first();
       await expect(settingsGroup).toHaveCSS('row-gap', '2px');
-      await expectNavigationBackground(generalCategory, highlightBackground);
-      await expectPressBackground(generalCategory, highlightBackground, highlightBackground);
+      await expectNavigationBackground(generalCategory, selectedSettingsBackground);
+      await expectPressBackground(
+        generalCategory,
+        selectedSettingsBackground,
+        selectedSettingsBackground,
+      );
       await expectPressBackground(appearanceCategory, highlightBackground, transparent);
-      await expectNavigationBackground(generalCategory, highlightBackground);
+      await expectNavigationBackground(generalCategory, selectedSettingsBackground);
       await appearanceCategory.click();
       await expect(appearanceCategory).toHaveAttribute('aria-pressed', 'true');
-      await expectNavigationBackground(appearanceCategory, highlightBackground);
+      await expectNavigationBackground(appearanceCategory, selectedSettingsBackground);
       await expectNavigationBackground(generalCategory, transparent);
       await page.mouse.move(1100, 650);
-      await expectNavigationBackground(appearanceCategory, highlightBackground);
+      await expectNavigationBackground(appearanceCategory, selectedSettingsBackground);
       await expectNavigationColor(settingsLabels);
       await expectNavigationColor(settingsHeadings, headingColor);
       await page.locator('.native-settings-rail').screenshot({
@@ -2688,7 +2693,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expect(settingsBack).toHaveCSS('color', navigationColor);
       await settingsBack.click();
       await expect(appearanceCategory).toBeFocused();
-      await expectNavigationBackground(appearanceCategory, highlightBackground);
+      await expectNavigationBackground(appearanceCategory, selectedSettingsBackground);
       await expectNavigationColor(settingsLabels);
       await expectNavigationColor(settingsHeadings, headingColor);
       await expectCenteredNavigation(settingsActions);
