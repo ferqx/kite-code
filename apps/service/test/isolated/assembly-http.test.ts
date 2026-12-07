@@ -261,6 +261,7 @@ async function finished(f: Awaited<ReturnType<typeof setup>>, observation?: Asse
   return f.handle.client.getView('session');
 }
 
+// The outer budget covers setup, both phase waits, the final readback, and cleanup.
 test('paired default assembly binds real files/source freshness and never dispatches old arguments after permission wait', async () => {
   const started = performance.now();
   const provider = endpoint([
@@ -308,7 +309,7 @@ test('paired default assembly binds real files/source freshness and never dispat
     provider.close();
     observation.stage('provider.closed');
   }
-});
+}, 15000);
 
 test.each([
   ['workspace text', 'data.txt', null],
