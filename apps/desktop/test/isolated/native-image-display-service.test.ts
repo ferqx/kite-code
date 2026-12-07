@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { GifEncoder } from '../../../../packages/agent/node_modules/@napi-rs/canvas';
 import { imageDisplayContainer } from '../../electron/image-display-format';
@@ -22,6 +23,7 @@ import {
   OutputLibraryThumbnailCache,
   outputLibraryThumbnailEdge,
 } from '../../src/output-library-thumbnail-cache';
+import { bitmapSample, heicSample, svgSample, tiffSample } from '../image-file-formats.fixture';
 
 let directory: string, assets: ImageDisplayAssets, png: Buffer;
 const signal = () => new AbortController().signal;
@@ -105,11 +107,11 @@ test('library thumbnails survive a long scroll, favor recently viewed images and
   expect(cache.peek('31')).toHaveLength(1024 * 1024);
 });
 
-test('self-contained emitted codec decodes PNG JPEG WebP GIF without source-tree modules and leaves originals unchanged', async () => {
+test('self-contained codec decodes supported images, including AVIF, and preserves the originals', async () => {
   const codec = service();
   try {
     expect(assets.child.startsWith(tmpdir())).toBe(true);
-    for (const format of ['png', 'jpeg', 'webp', 'gif'] as const) {
+    for (const format of ['png', 'jpeg', 'webp', 'gif', 'avif'] as const) {
       const bytes = await sharp(png).toFormat(format).toBuffer(),
         original = hash(bytes);
       const result = await codec.render({
@@ -187,6 +189,132 @@ test('EXIF orientation, transparency and animation produce explicit static first
     await codec.dispose();
   }
 });
+
+test('BMP and SVG render bounded derivatives, and TIFF selects exact pages of different sizes', async () => {
+  const codec = service();
+  try {
+    const bmp = bitmapSample();
+    const bitmap = await codec.render({
+      source: { bytes: bmp },
+      mediaType: 'image/bmp',
+      edge: 512,
+      signal: signal(),
+    });
+    expect(bitmap).toMatchObject({ sourceWidth: 3, sourceHeight: 2, animated: false });
+    const invalid = Buffer.from(bmp);
+    invalid.writeInt32LE(65536, 18);
+    await expect(
+      codec.render({
+        source: { bytes: invalid },
+        mediaType: 'image/bmp',
+        edge: 512,
+        signal: signal(),
+      }),
+    ).rejects.toThrow('native_image_display_dimensions_exceeded');
+    const svg = await codec.render({
+      source: { bytes: svgSample },
+      mediaType: 'image/svg+xml',
+      edge: 512,
+      signal: signal(),
+    });
+    expect(svg).toMatchObject({ sourceWidth: 31, sourceHeight: 21, animated: false });
+    const tiff = tiffSample();
+    const input = {
+      source: { bytes: tiff },
+      mediaType: 'image/tiff' as const,
+      edge: 512 as const,
+      signal: signal(),
+    };
+    const first = await codec.render(input);
+    const second = await codec.render({ ...input, page: 2 });
+    expect(first).toMatchObject({
+      sourceWidth: 20,
+      sourceHeight: 10,
+      page: { index: 1, count: 2 },
+    });
+    expect(second).toMatchObject({
+      sourceWidth: 8,
+      sourceHeight: 16,
+      page: { index: 2, count: 2 },
+    });
+    expect(first.animated || second.animated).toBe(false);
+    const pixels = await sharp(second.bytes).raw().toBuffer();
+    expect(pixels[2]).toBeGreaterThan(240);
+    await expect(codec.render({ ...input, page: 0 })).rejects.toThrow(
+      'native_image_display_invalid',
+    );
+  } finally {
+    await codec.dispose();
+  }
+}, 15000);
+
+test('inline SVG ignores referenced local images and rejects entity declarations', async () => {
+  const codec = service();
+  try {
+    const external = join(directory, 'svg-external.png');
+    await writeFile(external, png);
+    const svg = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="20" height="20"><rect width="20" height="20" fill="blue"/><image width="20" height="20" xlink:href="${pathToFileURL(external).href}"/></svg>`,
+    );
+    const decode = (bytes: Uint8Array) =>
+      codec.render({ source: { bytes }, mediaType: 'image/svg+xml', edge: 512, signal: signal() });
+    const result = await decode(svg);
+    const pixels = await sharp(result.bytes).raw().toBuffer();
+    expect(pixels[0]).toBeLessThan(15);
+    expect(pixels[2]).toBeGreaterThan(240);
+    const entity = Buffer.from(
+      '<!DOCTYPE svg [<!ENTITY paint "red">]><svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect fill="&paint;"/></svg>',
+    );
+    await expect(decode(entity)).rejects.toThrow('native_image_display_format_unsupported');
+  } finally {
+    await codec.dispose();
+  }
+}, 15000);
+
+test('the packaged offline HEVC decoder renders a HEIC photo without changing the original', async () => {
+  const codec = service();
+  try {
+    const original = hash(heicSample);
+    const image = await codec.render({
+      source: { bytes: heicSample },
+      mediaType: 'image/heic',
+      edge: 512,
+      signal: signal(),
+    });
+    expect(image).toMatchObject({ sourceWidth: 24, sourceHeight: 16, frame: 'static' });
+    const pixels = await sharp(image.bytes).raw().toBuffer();
+    expect(pixels[0]).toBeGreaterThan(200);
+    expect(pixels[1]).toBeLessThan(65);
+    expect(pixels[2]).toBeLessThan(60);
+    expect(hash(heicSample)).toBe(original);
+  } finally {
+    await codec.dispose();
+  }
+}, 15000);
+
+test('GIF playback emits a bounded animated derivative and keeps the default first frame', async () => {
+  const codec = service();
+  const bytes = await readFile(new URL('../fixtures/media/playback.gif', import.meta.url));
+  const input = {
+    source: { bytes },
+    mediaType: 'image/gif' as const,
+    edge: 1024 as const,
+    signal: signal(),
+  };
+  try {
+    const first = await codec.render(input);
+    expect(first).toMatchObject({ frame: 'first', width: 112, height: 72 });
+    const motion = await codec.render({ ...input, animateGif: true });
+    expect(motion).toMatchObject({ frame: 'animated', width: 112, height: 72 });
+    const animated = await sharp(motion.bytes, { animated: true }).metadata();
+    expect(animated).toMatchObject({ pages: 2, pageHeight: 72, delay: [300, 300], loop: 0 });
+    await expect(codec.render({ ...input, animateGif: true, edge: 4096 })).rejects.toThrow(
+      'native_image_display_invalid',
+    );
+  } finally {
+    await codec.dispose();
+  }
+}, 10000);
 
 test('spoofed MIME, corrupt CRC, truncated PNG JPEG WebP GIF and unsupported SVG fail, then valid decode recovers', async () => {
   const codec = service();

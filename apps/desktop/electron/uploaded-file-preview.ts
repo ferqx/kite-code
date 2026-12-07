@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import type { AgentClient } from '@kite-ai/client';
+import { writeVerifiedFile } from './output-files';
 
 export type UploadedPreviewRequestSource = {
   name: string;
@@ -21,6 +22,15 @@ export class NativeUploadedFilePreview {
     check: () => void;
     verify: (signal: AbortSignal) => Promise<void>;
     read: (signal: AbortSignal) => Promise<Uint8Array>;
+    renderPdf: (
+      page: number,
+      signal: AbortSignal,
+    ) => ReturnType<AgentClient['renderLocalPdfSnapshot']>;
+    stream: (signal: AbortSignal) => Promise<{
+      reference: { size: string; hash: string };
+      content: AsyncIterable<Uint8Array>;
+      cancel: () => Promise<void>;
+    }>;
   };
   constructor(source: NativeUploadedFilePreview['source']) {
     this.source = source;
@@ -74,9 +84,15 @@ export class NativeUploadedFilePreview {
   }
 
   async materialize(destination: string, signal?: AbortSignal, flush = false) {
-    const bytes = await this.read(signal);
-    await writeFile(destination, bytes, { flag: 'wx', mode: 0o600, signal, flush });
-    this.check();
+    const signals = [this.abort.signal, AbortSignal.timeout(60_000)];
+    if (signal) signals.push(signal);
+    const streaming = AbortSignal.any(signals);
+    const check = () => {
+      streaming.throwIfAborted();
+      this.check();
+    };
+    check();
+    await writeVerifiedFile(destination, await this.source.stream(streaming), check, flush);
     return {
       name: this.name,
       size: this.source.reference.size,
@@ -85,20 +101,14 @@ export class NativeUploadedFilePreview {
     };
   }
 
-  async renderPdf(
-    page: number,
-    signal: AbortSignal,
-    render: (
-      bytes: Uint8Array,
-      hash: string,
-      page: number,
-      signal: AbortSignal,
-    ) => Promise<{ data: string; totalPages: number }>,
-  ) {
+  async renderPdf(page: number, signal: AbortSignal) {
     if (!Number.isSafeInteger(page) || page < 1) throw Error('invalid_native_request');
-    const bytes = await this.read(signal);
-    const result = await render(bytes, this.source.reference.hash, page, signal);
+    if (BigInt(this.source.reference.size) > 256n * 1024n * 1024n)
+      throw Error('preview_pdf_source_budget');
     this.check();
+    const result = await this.source.renderPdf(page, AbortSignal.any([signal, this.abort.signal]));
+    this.check();
+    signal.throwIfAborted();
     return result;
   }
 

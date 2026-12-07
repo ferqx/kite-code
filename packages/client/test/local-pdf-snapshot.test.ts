@@ -70,3 +70,33 @@ test('local snapshot uses authenticated loopback route and binds response page',
     server.stop(true);
   }
 });
+
+test('saved PDF requests identify the exact artifact without transmitting source bytes', async () => {
+  const { data: _, ...source } = input;
+  const saved = { ...source, refId: 'saved-ref' };
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname === '/v1/server') return Response.json(info);
+      expect(url.pathname).toBe('/v1/sessions/session/preview/pdf-snapshot');
+      expect(request.headers.get('authorization')).toBe('Bearer fixture');
+      expect(await request.json()).toEqual(saved);
+      return Response.json({
+        page: 1,
+        totalPages: 2,
+        mediaType: 'image/png',
+        data: 'iVBORw0KGgo=',
+      });
+    },
+  });
+  const client = createClient({ endpoint: server.url.href, token: 'fixture', expected });
+  try {
+    await client.connect();
+    expect(await client.renderLocalPdfSnapshot(saved)).toMatchObject({ page: 1, totalPages: 2 });
+  } finally {
+    client.disposeNetwork();
+    server.stop(true);
+  }
+});

@@ -1275,7 +1275,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 HTTP流的[传输owner](src/artifact-stream.ts)对正常EOF、客户端取消和异常next/return统一落定；清理未知保留原错误并使Service关闭失败，不把已closed generator的后续return成功当成首次清理成功。[故障回归](test/isolated/artifact-stream.test.ts)专门覆盖return和EOF-finally抛错、取消、背压及单次结算。
 
-本地文件只读预览使用内部 UI `POST /v1/sessions/:id/preview/pdf-snapshot`：Main 先授权并冻结原文件字节，Service 只接受受限 base64、SHA-256、Store/Session 与页码，不接收路径、不注册产物。请求体90MiB、解码64MiB、最多2个渲染、60秒取消；PDF 分页 Worker 在单次私有临时缓存渲染，finally清理，返回既有页图DTO。原生预览按页缓存已验证图片，避免缩略图与正文重复渲染。
+文件只读预览使用内部 UI `POST /v1/sessions/:id/preview/pdf-snapshot`。原路径由 Main 授权后提交受限 base64、SHA-256、Store／Session 和页码，请求体上限 90 MiB，解码上限 64 MiB。已保存附件使用同一入口提交原引用 ID 和摘要。Service 按当前主体、Store 与 Session 的精确引用读取已保存 PDF，源文件上限 256 MiB。两种输入共用最多两个并发读取与渲染、60 秒取消和原页图 DTO。原路径使用一次性私有缓存，附件使用原摘要的分页缓存。请求中没有文件路径字段，派生页不登记为产物。
 
 MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或所选动态目录解析之后，经 `mcp-tool-permissions.ts` 收束：不接受远端注解提供 safe-read 或默认 Auto 豁免；工作区写入需人工审批、Auto 需模型审批、有效 Full 直接执行。有明确证据的审批超时/断连最多重试两次（总计三次），耗尽或其他技术失败均未派发结束；拒绝、取消及非法输出不重试，重试只在原审批检查内，不重放 Tool；非 Tool 的连接 Job 与设置管理保原权限合同。
 

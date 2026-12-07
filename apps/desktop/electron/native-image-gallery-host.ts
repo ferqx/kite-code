@@ -131,10 +131,24 @@ export function createNativeImageGalleryHost(options: {
           action(input);
         return;
       }
+      if (input.type === 'animation') {
+        if (
+          input.id === state.selectedId &&
+          state.image.status === 'ready' &&
+          state.image.display?.key === input.sourceKey &&
+          (input.play
+            ? state.image.animation === 'available' || state.image.animation === 'error'
+            : state.image.animation === 'loading' || state.image.animation === 'playing')
+        )
+          action(input);
+        return;
+      }
       if (input.type === 'quality') {
         if (
           input.id === state.selectedId &&
           state.image.status === 'ready' &&
+          state.image.animation !== 'loading' &&
+          state.image.animation !== 'playing' &&
           state.image.display &&
           input.edge > state.image.display.edge
         )

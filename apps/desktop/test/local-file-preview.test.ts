@@ -159,51 +159,54 @@ test('Main-only original reference verifies source hash and never creates output
     await expect(handle.reference(hash)).rejects.toThrow('local_preview_released');
   }));
 
-test('large image snapshots stream beyond the old local limit without granting other files that budget', async () =>
-  fixture(async (root) => {
-    const path = join(root, 'large.unrecognized');
-    const file = await open(path, 'wx');
-    await file.write(Buffer.from('89504e470d0a1a0a', 'hex'));
-    await file.truncate(65 * 1024 * 1024);
-    await file.close();
-    const handle = await LocalFilePreview.create(
-      async (consume) => consume(path),
-      () => {},
-    );
-    const output = join(root, 'large-snapshot');
-    const result = await handle.materialize(output);
-    expect(result.size).toBe(String(65 * 1024 * 1024));
-    const { createHash } = await import('node:crypto');
-    const { createReadStream } = await import('node:fs');
-    const hashFile = async (name: string) => {
-      const hash = createHash('sha256');
-      for await (const chunk of createReadStream(name)) hash.update(chunk);
-      return hash.digest('hex');
-    };
-    expect(await hashFile(output)).toBe(await hashFile(path));
-    expect(result.sourceHash).toBe(await hashFile(path));
-    await expect(handle.read()).rejects.toThrow('local_preview_unavailable');
-    const textPath = join(root, 'large.png');
-    const text = await open(textPath, 'wx');
-    await text.truncate(65 * 1024 * 1024);
-    await text.close();
-    const textHandle = await LocalFilePreview.create(
-      async (consume) => consume(textPath),
-      () => {},
-    );
-    const textPreview = join(root, 'text-preview');
-    await expect(textHandle.materialize(textPreview)).rejects.toThrow(
-      'preview_office_source_budget',
-    );
-    await expect(access(textPreview)).rejects.toThrow();
-    const saved = join(root, 'saved.txt');
-    await savePreviewOriginal(
-      textHandle,
-      async () => saved,
-      () => {},
-    );
-    expect(await hashFile(saved)).toBe(await hashFile(textPath));
-  }));
+test(
+  'large snapshots stream while local PDF retains its byte-rendering budget',
+  async () =>
+    fixture(async (root) => {
+      const path = join(root, 'large.unrecognized');
+      const file = await open(path, 'wx');
+      await file.write(Buffer.from('89504e470d0a1a0a', 'hex'));
+      await file.truncate(65 * 1024 * 1024);
+      await file.close();
+      const handle = await LocalFilePreview.create(
+        async (consume) => consume(path),
+        () => {},
+      );
+      const output = join(root, 'large-snapshot');
+      const result = await handle.materialize(output);
+      expect(result.size).toBe(String(65 * 1024 * 1024));
+      const { createHash } = await import('node:crypto');
+      const { createReadStream } = await import('node:fs');
+      const hashFile = async (name: string) => {
+        const hash = createHash('sha256');
+        for await (const chunk of createReadStream(name)) hash.update(chunk);
+        return hash.digest('hex');
+      };
+      expect(await hashFile(output)).toBe(await hashFile(path));
+      expect(result.sourceHash).toBe(await hashFile(path));
+      await expect(handle.read()).rejects.toThrow('local_preview_unavailable');
+      const pdfPath = join(root, 'large.png');
+      const pdf = await open(pdfPath, 'wx');
+      await pdf.write('%PDF-1.7');
+      await pdf.truncate(65 * 1024 * 1024);
+      await pdf.close();
+      const pdfHandle = await LocalFilePreview.create(
+        async (consume) => consume(pdfPath),
+        () => {},
+      );
+      const pdfPreview = join(root, 'pdf-preview');
+      await expect(pdfHandle.materialize(pdfPreview)).rejects.toThrow('preview_pdf_source_budget');
+      await expect(access(pdfPreview)).rejects.toThrow();
+      const saved = join(root, 'saved.pdf');
+      await savePreviewOriginal(
+        pdfHandle,
+        async () => saved,
+        () => {},
+      );
+      expect(await hashFile(saved)).toBe(await hashFile(pdfPath));
+    }),
+  15_000,
+);
 
 test('Save As leaves the original intact and aborts on cancel or revoked access', async () =>
   fixture(async (root, path) => {

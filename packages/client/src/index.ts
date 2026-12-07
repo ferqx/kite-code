@@ -2009,15 +2009,14 @@ export class AgentClient {
       throw new ClientError('output_file_scope_mismatch');
     return result;
   }
-  /** Local UI snapshot only: never grants server-side filesystem access or publishes an Artifact. */
+  /** UI PDF page from local bytes or a verified session artifact reference. */
   async renderLocalPdfSnapshot(
     input: {
       expectedStoreId: string;
       sessionId: string;
       sourceHash: string;
       page: number;
-      data: string;
-    },
+    } & ({ data: string } | { refId: string }),
     signal?: AbortSignal,
   ) {
     const endpoint = new URL(this.endpoint);
@@ -2031,7 +2030,9 @@ export class AgentClient {
       !/^[a-f0-9]{64}$/.test(input.sourceHash) ||
       !Number.isSafeInteger(input.page) ||
       input.page < 1 ||
-      input.data.length > Math.ceil((64 * 1024 * 1024) / 3) * 4
+      ('data' in input
+        ? input.data.length > Math.ceil((64 * 1024 * 1024) / 3) * 4
+        : !/^[A-Za-z0-9_-]{1,128}$/.test(input.refId))
     )
       throw new ClientError('invalid_request');
     const generation = this.connectionGeneration;
@@ -2197,23 +2198,57 @@ export class AgentClient {
     options: { signal?: AbortSignal } = {},
   ) {
     const resolved = await this.resolveOutputFile(target, options);
-    const expected = resolved.reference,
-      generation = this.connectionGeneration;
+    return this.openArtifactStream(target.storeId, resolved.reference, options.signal);
+  }
+
+  /** The caller supplies the exact reference from an admitted user message. */
+  async readInputFileStream(
+    reference: NonNullable<import('./generated/api').InputFileReference['reference']>,
+    options: { signal?: AbortSignal } = {},
+  ) {
+    this.requireConnection();
+    const expected = structuredClone(reference);
+    if (
+      expected.subjectId !== this.serverInfo?.subjectId ||
+      expected.storeId !== this.serverInfo?.storeId ||
+      expected.scope.kind !== 'session' ||
+      expected.scope.id !== expected.sessionId ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(expected.id) ||
+      !/^(0|[1-9][0-9]*)$/.test(expected.size) ||
+      !/^[a-f0-9]{64}$/.test(expected.hash) ||
+      !expected.mediaType
+    )
+      throw new ClientError('artifact_metadata_mismatch');
+    return this.openArtifactStream(expected.storeId, expected, options.signal);
+  }
+
+  private async openArtifactStream<
+    Reference extends {
+      id: string;
+      storeId: string;
+      sessionId: string;
+      hash: string;
+      size: string;
+      mediaType: string;
+      scope: { kind: string; id: string };
+    },
+  >(storeId: string, expected: Reference, signal?: AbortSignal) {
+    const generation = this.connectionGeneration;
     const controller = new AbortController();
-    const abort = () => controller.abort(options.signal?.reason);
-    options.signal?.throwIfAborted();
-    options.signal?.addEventListener('abort', abort, { once: true });
+    const abort = () => controller.abort(signal?.reason);
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', abort, { once: true });
     this.controllers.add(controller);
     let response: Response | undefined;
     const cleanup = async () => {
       controller.abort();
       if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {});
       this.controllers.delete(controller);
-      options.signal?.removeEventListener('abort', abort);
+      signal?.removeEventListener('abort', abort);
     };
     try {
       const query = new URLSearchParams({
-        storeId: target.storeId,
+        storeId,
         scopeKind: expected.scope.kind,
         scopeId: expected.scope.id,
       });
@@ -2263,6 +2298,9 @@ export class AgentClient {
                   throw new ClientError('artifact_content_mismatch');
                 yield item.value;
               }
+              controller.signal.throwIfAborted();
+              if (generation !== client.connectionGeneration)
+                throw new ClientError('connection_superseded');
               if (size !== BigInt(expected.size))
                 throw new ClientError('artifact_content_mismatch');
             } finally {

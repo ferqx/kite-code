@@ -469,6 +469,20 @@ Desktop renderer的普通图标沿共享`--ui-icon-size:14px`，原16px的设置
 
 ## Markdown 与附件输入
 
+已保存的普通文件卡片使用原消息标识和准确附件引用打开右侧预览。本机路径引用由 Main 从同一条已保存用户消息的附件位置重新取原 URI，再沿消息路径的工作区、保护目录和会话读取检查建立只读句柄。副本源按 [Client 原件流](../../packages/client/README.md#文件上传)写入独立私有临时文件，逐块核对长度和 SHA-256，完整校验后才交给隔离渲染，撤销或失败清理暂存。上传 PDF 通过 [Service 原引用页读取](../service/README.md#办公文件交付与工作副本)避免 Main 将文件重新编码后逐页回传。
+
+右侧展示按内容识别 AVIF，并复用图片解码进程和显示副本。普通 ZIP 使用二进制文件提示。ZIP 中央目录检查仅用于识别 DOCX、XLSX 和 PPTX。CSV／TSV 表格按完整记录翻页，每页最多 200 行、10,000 个单元格，超长记录可转原文。大文本保留 2 MiB 全文渲染预算，超过预算后以 256 KiB 为读取窗口，处理 UTF-8 和带 BOM 的 UTF-16 字符边界。每一段沿原标签身份重新校验，预览导航仅接纳该文件生成的页地址。 [格式回归](test/isolated/static-file-preview.test.ts) · [实窗夹具](test/output-preview-electron.fixture.ts)
+
+Windows x64／Electron 44.3.0 隔离实窗验证了 2 MiB 以上日志的首屏和实际末行、快速切换时取消在途读取、CSV 跨页及关闭后草稿保留。该夹具运行正式预览宿主，使用合成文件和受控来源。附件发送接管、恢复和撤销另由 [输入附件回归](test/isolated/native-input-attachments-persistence-dom.test.tsx)验证。
+
+补充图片格式时沿用同一隔离解码进程。BMP 读取带索引或直接像素的未压缩位图及 RGB 位字段，在分配像素前校验行宽、调色板、位字段和字节范围。HEIC 以随包的 libheif WASM 读取主图，解码前限制为 6400 万像素。SVG 按实际 XML 根识别，图像输入限 2 MiB，按无基址的字节缓冲区栅格化。其预览资源只有生成的图像及控制界面，使用内部实体声明或无法栅格化时进入图片预览错误状态。TIFF 每次仅解码所选页，最多支持 500 页。页地址只在当前授权预览中有效，后一页取消旧请求，解码失败在页内重试。 [解码回归](test/isolated/native-image-display-service.test.ts) · [分页回归](test/isolated/static-file-preview.test.ts)
+
+Windows x64／Electron 44.3.0 隔离实窗以同一预览宿主打开了使用通用文件名和 MIME 的 BMP、SVG、HEIC 和 TIFF。逐一核对图片就绪与关闭、SVG 的静态图像及损坏文件错误、TIFF 在颜色和尺寸不同的两页间往返。关闭后草稿保持原值。独立构建的解码闭包搬迁回归通过。 [实窗夹具](test/output-preview-electron.fixture.ts) · [搬迁回归](test/isolated/native-image-display-bundle.test.ts)
+
+动态 GIF 从现有首帧按需进入播放。隔离图片进程只在点击后生成动图 WebP 显示副本，源文件不超过 16 MiB，每次最多 120 帧、合计 4800 万源像素，副本最长边 1024 像素。右侧全图副本和图片浮层分别绑定当前预览或已准入图片。停止会回到首帧，切换与关闭会取消迟到的动图任务。MP4 使用会话中已核实的私有快照，在独立预览视图里点按播放。字节范围只读取该预览的 MP4 资源，播放器依据实际编码决定能否播放，撤销来源或关闭时停止传输。 [范围回归](test/mp4-preview.test.ts) · [图片浮层回归](test/isolated/native-image-gallery-dom.test.tsx)
+
+Windows x64／Electron 44.3.0 隔离实窗使用 H.264／AAC 合成 MP4 验证了默认暂停、播放进度、定位到后续画面、隐藏暂停、切换后销毁原播放器，以及截断 MP4 的可见错误提示。动态 GIF 实窗在播放时采到不同帧，停止后回到首帧。图片浮层另核对切图期间只保留旧首帧，旧动图已释放。 [实窗夹具](test/output-preview-electron.fixture.ts) · [浮层切换回归](test/isolated/native-image-gallery-viewer-dom.test.tsx)
+
 桌面会话的主提示词输入框只绘制自身的细边框，键盘聚焦时通过既有边框颜色提示。150% 显示缩放的 Windows 实窗前后对照核对了深浅主题、鼠标点击、键盘输入、Tab 切换和失焦。聚焦时仍显示边色，输入框尺寸与草稿在这些操作中保持稳定。 [会话样式](src/native-content-theme.css)
 
 Office、Microsoft 365 和 PDF 的文件图标由 UI 的[文件格式映射](../../packages/ui/src/desktop/output-file-format.ts)统一选择。待发送、发送占位和历史消息共用同一文件卡。2026-11-24 在 Windows x64／Chrome 158 使用[附件浏览器夹具](test/image-previews-browser-runner.fixture.ts)的 `--office-attachments` 验证 15 种图标，覆盖 1280／390px 深浅主题下的添加、移除、投递占位、保存接管、横向浏览、切回、重开和失败。另通过正文文件引用与轮次产物浏览器回归。验证使用隔离的桌面渲染组件和受控回执。该夹具旧的 `--attachments` 图片场景缺少当前原生预览桥接，等待读取图片超时。
@@ -585,7 +599,7 @@ accepted 后若原 Command 最终被权威拒绝，且完整冻结历史与 Run 
 
 [窗口缩略图缓存](src/native-image-previews.ts)由附件 owner 按 bridge／generation／当前Store创建，输入区和历史正文共用。原图先完成当前读取与SHA核实，再按完整hash／媒体类型／字节数／转换版本复用派生结果；普通重绘、viewSelection和historyEpoch变化不失效派生内容，缓存不替代Main准入或原始校验。相同原图的在途请求合并，单个调用者取消不影响其他调用者，最后一个取消则取消活动解码申请或移除排队项。完成后只缓存派生Blob与尺寸；LRU最多128项，按缩略图编码字节＋宽×高×4估算合计32MiB。待转换原始输入包含活动项在内最多8项，通常合计32MiB；一张较大的已准入原图可以独占队列，不以缩略图缓存预算拒绝它。已显示URL的保留仍受原正文资源owner或草稿生命周期管理，不随派生LRU淘汰而撤销。清范围／卸载取消所有任务并清缓存；失败不缓存，迟到解码答复不能恢复已取消的结果。
 
-[显示任务适配器](src/native-image-preview-worker.ts)沿用可注入的任务接口，默认通过独立bytes-only桥把已准入原字节交给[Main显示服务](electron/image-display-service.ts)，Root不再用createImageBitmap或Canvas解码原图。[固定sharp子进程](electron/image-display-child.ts)输出保持比例、EXIF方向及透明度的WebP显示副本，缩略图长边512px，图库概览按视口／DPR及放大请求选择1024／2048／4096档；概览不足以显示当前细节时，再按稳定视口请求EXIF校正后的原图区域，单块显示副本最长2048px。原始大小按原图1:1坐标阅读；保留当前区域至新区域解码完成，最多当前／候选两块，快速滚动、切图和关闭取消旧请求。画质升级保留同一原图的缩放及阅读位置，区域失败在原位置重试。GIF和动态WebP统一使用首帧，卡片与图库标明“动画首帧”。显示副本不改变暂存、Artifact、SHA身份或模型请求中的原字节；预览失败仍不阻止已准备原图发送，历史卡片可重试。旧preload缺显示桥时明确不可用，不回退到Root解码原图。输出文件与本地图片链接使用同一解码服务及[受限区域资源](electron/image-display-region-resource.ts)：坐标只能选取当前已授权私有快照，不携带源路径；每次解码前后复核原权限和预览身份，原文件与Artifact不进入预览页面。区域裁切降低浏览器持有的像素量，不保证PNG等格式无需解码整幅源图。
+[显示任务适配器](src/native-image-preview-worker.ts)沿用可注入的任务接口，默认通过独立bytes-only桥把已准入原字节交给[Main显示服务](electron/image-display-service.ts)，Root不再用createImageBitmap或Canvas解码原图。[固定sharp子进程](electron/image-display-child.ts)输出保持比例、EXIF方向及透明度的WebP显示副本，缩略图长边512px，图库概览按视口／DPR及放大请求选择1024／2048／4096档；概览不足以显示当前细节时，再按稳定视口请求EXIF校正后的原图区域，单块显示副本最长2048px。原始大小按原图1:1坐标阅读；保留当前区域至新区域解码完成，最多当前／候选两块，快速滚动、切图和关闭取消旧请求。画质升级保留同一原图的缩放及阅读位置，区域失败在原位置重试。GIF和动态WebP的缩略图和默认概览使用首帧。可播放的 GIF 在图库提供播放与停止。显示副本不改变暂存、Artifact、SHA身份或模型请求中的原字节；预览失败仍不阻止已准备原图发送，历史卡片可重试。旧preload缺显示桥时明确不可用，不回退到Root解码原图。输出文件与本地图片链接使用同一解码服务及[受限区域资源](electron/image-display-region-resource.ts)：坐标只能选取当前已授权私有快照，不携带源路径；每次解码前后复核原权限和预览身份，原文件与Artifact不进入预览页面。区域裁切降低浏览器持有的像素量，不保证PNG等格式无需解码整幅源图。
 
 显示IPC只接受Root主frame的已拥有字节、媒体类型、档位及申请ID，不接受路径、URL或新读取权限；多窗口的取消和卸载各自隔离。[队列](electron/image-display-service.ts)同时只运行一个固定解码子进程，最多8项等待；字节来源的等待预算256MiB，可信Main快照沿64KiB管道读取，不在Main整源分配。取消、超时及关闭等待实际进程结束；退出无法确认后停止新解码。每图源字节最多256MiB，与当前输出收集单文件范围一致；独立安全边界为128MP、单边65535、30秒解码与最多16MiB编码副本，不复用模型工具的16MiB／32MP合同。sharp关闭缓存并限制并发，子进程仍可能在PNG解码时分配完整像素；这些措施和RSS观察都不是操作系统硬内存限制。
 

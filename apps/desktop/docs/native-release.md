@@ -18,6 +18,8 @@ Windows 构建预检和运行清单均要求 Chromium 的 `chrome_100_percent.pa
 
 图片原图浮层另有固定 `image-gallery.html`／renderer／专用 preload；它与权限确认复用原生模态底座，但只有当前图片展示和组内切换通道，没有通用应用、文件或网络读取桥。普通构建包含该入口及共享 CSS／字体，显式开发入口由同一受限 Vite 地址加载；旧 preload 需完整重启后取得新展示端口。构建闭包回归见 [全局浮层构建检查](../test/isolated/native-global-dialog-build.test.ts)，窗口行为与实际资格归 [Desktop owner](../README.md#markdown-与附件输入)。
 
+图片解码资产随 `image-display-codec` 打包。HEIC 所用的 libheif WASM 保存在单独的 `assets/libheif.cjs`，只从固定子进程目录按构建时摘要验证后加载。包内第三方声明记录锁定版本、来源和许可证。目标机离线解码沿用现有资源库存。 [构建入口](../scripts/build-image-display.ts) · [搬迁回归](../test/isolated/native-image-display-bundle.test.ts)
+
 交付图片的缩放浮层使用固定的 `preview-menu.html`、renderer 和专用 preload。它复用原生浮层底座，专用桥仅交换菜单展示状态和选项结果。普通构建打包入口与共享样式，开发构建通过受限 Vite 地址加载同一入口。 [浮层构建检查](../test/isolated/native-global-dialog-build.test.ts) · [预览工具栏](../README.md#预览工具栏与修改请求)
 
 当前 renderer 沿原桌面的 Vite/React/Tailwind 管线编译复用页面，CSS 与 Geist 字体是候选内的实际文件；Vite 输出保留 Main/preload/helper 的共同目录。新增 UI exports 在 workspace build 中产生实际 desktop/index.js 与 style.css，候选继续逐项核完整递归 manifest。macOS 源码外窗口范围与剩余迁移见[Desktop owner](../README.md#复用原桌面展示层)和[本片进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08复用原-pc-桌面展示层)，不替代完整 installed 或三平台资格。

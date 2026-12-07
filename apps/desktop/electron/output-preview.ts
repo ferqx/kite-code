@@ -5,11 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OutputFileSummary, OutputFileTarget } from '@kite-ai/client';
 import {
+  mp4PreviewMediaType,
   officeKindFromMediaType,
   pdfPreviewMediaType,
   previewUtf8,
+  svgPreviewMediaType,
   textPreviewByteLimit,
   textPreviewMediaType,
+  tiffPreviewMediaType,
+  zipPreviewMediaType,
 } from '@kite-ai/trajectory';
 import {
   app,
@@ -32,6 +36,8 @@ import {
 import {
   isNativeImageDisplayMediaType,
   type NativeImageDisplayMediaType,
+  nativeGifAnimationEdge,
+  nativeImageDisplayOutputByteLimit,
 } from '../src/native-image-display-bridge';
 import {
   type NativePreviewLayoutIdentity,
@@ -55,6 +61,7 @@ import { renderImageDisplay } from './image-display-service';
 import { imageDisplayViewportScript } from './image-display-viewport';
 import { isolatedOfficeDocumentCss } from './isolated-preview-chrome';
 import { localPdfRegionPixels } from './local-preview-submit';
+import { createMp4PreviewSource, mp4PreviewDocument, mp4PreviewResponse } from './mp4-preview';
 import { nativeContentBounds, watchNativeContentWindow } from './native-content-layout';
 import { waitForNativeFrame } from './native-frame-readiness';
 import { addNativeWindowView, focusNativeWindowContent } from './native-overlay-layer';
@@ -76,14 +83,19 @@ import {
 import { type OfficePreviewKind, readOfficeDescription } from './office-preview-trust';
 import { officePreviewZoomInstallScript } from './office-preview-zoom';
 import { NativeOfficeRequestView } from './office-request-view';
+import { createPagedTextPreview, delimitedPreviewType } from './paged-text-preview';
 import { createPdfPageCache } from './pdf-page-cache';
 import { type PdfTextLayer, pdfPreviewHtml, pdfPreviewInstallScript } from './pdf-preview';
 import { escapePreviewText, markdownPreview, previewDocument } from './static-file-preview';
+import { createTiffFilePreview } from './tiff-file-preview';
 
 /** Registered before app.ready; never a general filesystem or network scheme. */
 export function registerOutputPreviewScheme() {
   protocol.registerSchemesAsPrivileged([
-    { scheme: 'kite-preview', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+    {
+      scheme: 'kite-preview',
+      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+    },
     {
       scheme: officePreviewScheme,
       privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
@@ -217,18 +229,34 @@ export class NativeOutputPreview {
       }
       current();
       this.snapshotType ??= createPreviewSnapshotTypeCache();
+      const archive = file.mediaType === zipPreviewMediaType || /\.zip$/i.test(file.name);
       let mediaType: string | undefined = await this.snapshotType(
         source,
         Number(file.size),
         active.sourceHash!,
         active.abort.signal,
-      );
+      ).catch((error: unknown) => {
+        if (archive && error instanceof Error && error.message === 'preview_office_archive_invalid')
+          return zipPreviewMediaType;
+        throw error;
+      });
+      if (!mediaType && archive) mediaType = zipPreviewMediaType;
+      if (!mediaType && (file.mediaType === svgPreviewMediaType || /\.svg$/i.test(file.name)))
+        mediaType = svgPreviewMediaType;
+      if (!mediaType && (file.mediaType === mp4PreviewMediaType || /\.mp4$/i.test(file.name)))
+        mediaType = mp4PreviewMediaType;
       current();
       const kind = officeKindFromMediaType(mediaType ?? '');
       active.officeKind = kind;
       const office = kind ? officePreviews[kind] : undefined;
       let files: Resource[], entry: string;
       let hostedImageScript: string | undefined;
+      let animatedGif = false;
+      let videoSource: Awaited<ReturnType<typeof createMp4PreviewSource>> | undefined;
+      let textPages: Awaited<ReturnType<typeof createPagedTextPreview>> | undefined;
+      let firstTextPage: string | undefined;
+      let tiffPages: ReturnType<typeof createTiffFilePreview> | undefined;
+      const tableType = delimitedPreviewType(file.name, file.mediaType);
       let imageSource:
         | { mediaType: NativeImageDisplayMediaType; width: number; height: number }
         | undefined;
@@ -313,8 +341,38 @@ export class NativeOutputPreview {
           });
         }
         entry = 'index.html';
+      } else if (mediaType === mp4PreviewMediaType) {
+        videoSource = await createMp4PreviewSource(source, Number(file.size));
+        entry = 'index.html';
+        const html = Buffer.from(mp4PreviewDocument());
+        const path = join(active.directory, entry);
+        await writeFile(path, html, { flag: 'wx', mode: 0o600 });
+        files = [
+          {
+            path: entry,
+            absolutePath: path,
+            mimeType: 'text/html',
+            size: html.length,
+            sha256: digest(html),
+          },
+        ];
+      } else if (!mediaType && (Number(file.size) > textPreviewByteLimit || tableType)) {
+        textPages = await createPagedTextPreview(source, Number(file.size), tableType);
+        entry = textPages.initial;
+        try {
+          firstTextPage = await textPages.render(entry);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message === 'preview_text_encoding_unavailable' &&
+            filePreviewFormat(file.name, file.mediaType) === 'unknown'
+          )
+            throw Error('preview_format_unavailable');
+          throw error;
+        }
+        mediaType = tableType ?? 'text/plain';
+        files = [];
       } else if (!mediaType) {
-        if (BigInt(file.size) > BigInt(textPreviewByteLimit)) throw Error('preview_text_budget');
         const text = previewUtf8(await readFile(source));
         if (text === undefined) {
           const format = filePreviewFormat(file.name, file.mediaType);
@@ -343,54 +401,71 @@ export class NativeOutputPreview {
         ];
         entry = 'index.html';
       } else if (isNativeImageDisplayMediaType(mediaType)) {
-        const display = await renderImageDisplay({
-          source: { path: source },
-          mediaType,
-          edge: imageDisplayReadingEdge(
-            input.bounds,
-            screen.getDisplayMatching(input.window.getBounds()).scaleFactor,
-          ),
-          signal: active.abort.signal,
-        });
+        const displayType = mediaType;
+        const edge = imageDisplayReadingEdge(
+          input.bounds,
+          screen.getDisplayMatching(input.window.getBounds()).scaleFactor,
+        );
+        const render = (signal: AbortSignal, page?: number) =>
+          renderImageDisplay({
+            source: { path: source },
+            mediaType: displayType,
+            edge,
+            signal,
+            ...(page === undefined ? {} : { page }),
+          });
+        const display = await render(active.abort.signal);
         current();
         await input.verifyAccess?.();
         current();
-        imageSource = {
-          mediaType,
-          width: display.sourceWidth,
-          height: display.sourceHeight,
-        };
-        // Only the bounded display copy enters the manifest. The materialized original
-        // remains private and its hash/output identity is never replaced by this copy.
-        const image = join(active.directory, 'display-image');
-        await writeFile(image, display.bytes, { flag: 'wx', mode: 0o600 });
-        current();
-        active.hostedImage = !!active.target;
-        if (active.hostedImage) hostedImageScript = imageDisplayViewportScript(display, true);
-        const html = Buffer.from(imageDisplayDocument(display, active.hostedImage));
-        const path = join(active.directory, 'index.html');
-        await writeFile(path, html, { flag: 'wx', mode: 0o600 });
-        files = [
-          {
-            path: 'index.html',
-            absolutePath: path,
-            mimeType: 'text/html',
-            size: html.length,
-            sha256: digest(html),
-          },
-          {
-            path: 'image',
-            absolutePath: image,
-            mimeType: display.mimeType,
-            size: display.bytes.length,
-            sha256: digest(display.bytes),
-          },
-        ];
-        entry = 'index.html';
+        if (displayType === tiffPreviewMediaType) {
+          tiffPages = createTiffFilePreview(display, active.abort.signal, (page, signal) =>
+            render(signal, page),
+          );
+          files = [];
+          entry = tiffPages.initial;
+        } else {
+          imageSource = { mediaType, width: display.sourceWidth, height: display.sourceHeight };
+          animatedGif =
+            displayType === 'image/gif' &&
+            display.animated &&
+            Number(file.size) <= nativeImageDisplayOutputByteLimit;
+          active.hostedImage = !!active.target;
+          if (active.hostedImage) hostedImageScript = imageDisplayViewportScript(display, true);
+          // Only the bounded display copy enters the preview manifest.
+          const image = join(active.directory, 'display-image');
+          await writeFile(image, display.bytes, { flag: 'wx', mode: 0o600 });
+          current();
+          const html = Buffer.from(
+            imageDisplayDocument(display, active.hostedImage, { animateGif: animatedGif }),
+          );
+          const path = join(active.directory, 'index.html');
+          await writeFile(path, html, { flag: 'wx', mode: 0o600 });
+          files = [
+            {
+              path: 'index.html',
+              absolutePath: path,
+              mimeType: 'text/html',
+              size: html.length,
+              sha256: digest(html),
+            },
+            {
+              path: 'image',
+              absolutePath: image,
+              mimeType: display.mimeType,
+              size: display.bytes.length,
+              sha256: digest(display.bytes),
+            },
+          ];
+          entry = 'index.html';
+        }
       } else throw Error('preview_format_unavailable');
       current();
       const framed = !!office || active.pdf === true;
       const origin = framed ? newOfficePreviewOrigin() : `kite-preview://${randomUUID()}`;
+      const videoUrl = videoSource ? `${origin}/video.mp4` : undefined;
+      const animationUrl = animatedGif ? `${origin}/animation.webp` : undefined;
+      let gifBytes: Uint8Array | undefined;
       const regions = imageSource
         ? createImageDisplayRegionResource({
             origin,
@@ -407,22 +482,119 @@ export class NativeOutputPreview {
           file,
         ]),
       );
-      const accepts = (url: string) => manifest.has(url.split('#')[0]!) || !!regions?.accepts(url);
+      const textEntry = (url: string) => {
+        const path = url.slice(origin.length + 1).replace(/#preview-end$/, '');
+        return url.startsWith(`${origin}/`) && textPages?.allows(path) ? path : undefined;
+      };
+      const tiffEntry = (url: string) => {
+        const path = url.slice(origin.length + 1);
+        return url.startsWith(`${origin}/`) && tiffPages?.allows(path) ? path : undefined;
+      };
+      const acceptsNavigation = (url: string) => {
+        const page = tiffEntry(url);
+        return !!textEntry(url) || (page !== undefined && tiffPages?.allowsNavigation(page));
+      };
+      const accepts = (url: string) =>
+        manifest.has(url.split('#')[0]!) ||
+        url === videoUrl ||
+        url === animationUrl ||
+        !!regions?.accepts(url) ||
+        !!textEntry(url) ||
+        !!tiffEntry(url);
       const rootUrl = framed ? new URL(input.window.webContents.getURL()) : undefined;
       const frameAncestor = rootUrl?.protocol === 'file:' ? 'file:' : rootUrl?.origin;
       const resourcePolicy = framed
         ? `${officeCsp.replaceAll("'self'", origin)}; sandbox allow-scripts; frame-ancestors ${frameAncestor}`
-        : csp;
+        : videoUrl
+          ? csp.replace("media-src 'none'", `media-src ${origin}`)
+          : csp;
+      const textResourcePolicy = csp.replace(
+        "script-src 'self' 'unsafe-inline'",
+        "script-src 'none'",
+      );
       const respond = async (request: Request) => {
         const resource = manifest.get(request.url.split('#')[0]!);
+        const page = textEntry(request.url);
+        const tiff = tiffEntry(request.url);
+        const video = request.url === videoUrl;
+        const gif = request.url === animationUrl;
         if (
-          (!resource && !regions?.accepts(request.url)) ||
+          (!resource && !page && !tiff && !video && !gif && !regions?.accepts(request.url)) ||
           this.active !== active ||
-          request.method !== 'GET'
+          (request.method !== 'GET' && !(video && request.method === 'HEAD'))
         )
           return new Response(null, { status: 403 });
         try {
           current();
+          if (video && videoSource) {
+            await input.verifyAccess?.();
+            current();
+            return await mp4PreviewResponse(
+              videoSource,
+              request,
+              active.abort.signal,
+              resourcePolicy,
+            );
+          }
+          if (gif) {
+            const signal = AbortSignal.any([request.signal, active.abort.signal]);
+            await input.verifyAccess?.();
+            current();
+            signal.throwIfAborted();
+            const bytes =
+              gifBytes ??
+              (
+                await renderImageDisplay({
+                  source: { path: source },
+                  mediaType: 'image/gif',
+                  animateGif: true,
+                  edge: nativeGifAnimationEdge,
+                  signal,
+                })
+              ).bytes;
+            await input.verifyAccess?.();
+            current();
+            signal.throwIfAborted();
+            gifBytes = bytes;
+            return new Response(new Uint8Array(bytes).buffer, {
+              headers: {
+                'Content-Type': 'image/webp',
+                'Content-Security-Policy': csp,
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+              },
+            });
+          }
+          if (page && textPages) {
+            await input.verifyAccess?.();
+            const html =
+              page === entry && firstTextPage !== undefined
+                ? firstTextPage
+                : await textPages.render(page);
+            current();
+            return new Response(html, {
+              headers: {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Content-Security-Policy': textResourcePolicy,
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+              },
+            });
+          }
+          if (tiff && tiffPages) {
+            await input.verifyAccess?.();
+            const result = await tiffPages.read(tiff, request.signal);
+            await input.verifyAccess?.();
+            current();
+            return new Response(result.bytes ? new Uint8Array(result.bytes).buffer : result.html, {
+              headers: {
+                'Content-Type': result.bytes ? 'image/webp' : 'text/html; charset=utf-8',
+                'Content-Security-Policy': resourcePolicy,
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+              },
+            });
+          }
           if (!resource && regions) {
             const display = await regions.load(request.url, request.signal);
             current();
@@ -589,6 +761,18 @@ export class NativeOutputPreview {
           allowRunningInsecureContent: false,
         },
       });
+      const pauseMedia = () => {
+        if ((videoUrl || animationUrl) && !view.webContents.isDestroyed())
+          void view.webContents
+            .executeJavaScriptInIsolatedWorld(officeInteractionWorld, [
+              {
+                code: videoUrl
+                  ? 'document.getElementById("video")?.pause()'
+                  : 'document.getElementById("image-animation-toggle")?.dispatchEvent(new Event("kite-stop-motion"))',
+              },
+            ])
+            .catch(() => {});
+      };
       view.setVisible(false);
       active.view = view;
       view.webContents.once('render-process-gone', () => {
@@ -613,8 +797,12 @@ export class NativeOutputPreview {
         if (active.request) event.preventDefault();
       });
       view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      view.webContents.on('will-navigate', (event) => event.preventDefault());
-      view.webContents.on('will-frame-navigate', (event) => event.preventDefault());
+      view.webContents.on('will-navigate', (event) => {
+        if (!acceptsNavigation(event.url)) event.preventDefault();
+      });
+      view.webContents.on('will-frame-navigate', (event) => {
+        if (!event.isMainFrame || !acceptsNavigation(event.url)) event.preventDefault();
+      });
       view.webContents.on('will-redirect', (event) => event.preventDefault());
       view.webContents.on('will-attach-webview', (event) => event.preventDefault());
       let drawable = false;
@@ -765,6 +953,7 @@ export class NativeOutputPreview {
         const cssBounds = anchor?.layout ? projected?.bounds : anchor?.bounds;
         const next = cssBounds && nativeContentBounds(cssBounds, zoom, width, height);
         const withdrawing = !next && !!active.nativeBounds;
+        if (withdrawing) pauseMedia();
         active.nativeBounds = next;
         if (next) {
           const previous = view.getBounds();
@@ -807,6 +996,7 @@ export class NativeOutputPreview {
       const hide = () => {
         if (this.active !== active || active.abort.signal.aborted || view.webContents.isDestroyed())
           return;
+        pauseMedia();
         cancelPaint();
         drawable = false;
         active.presentation = undefined;

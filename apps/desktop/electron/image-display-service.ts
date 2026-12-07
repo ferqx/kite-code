@@ -6,11 +6,13 @@ import { dirname, isAbsolute, join } from 'node:path';
 import type { Writable } from 'node:stream';
 import {
   isNativeImageDisplayMediaType,
+  isNativeImageDisplayPageIndex,
   isNativeImageDisplayRegion,
   isNativeImageDisplayResultForRequest,
   type NativeImageDisplayMediaType,
   type NativeImageDisplayRegion,
   type NativeImageDisplayResult,
+  nativeGifAnimationEdge,
   nativeImageDisplayOutputByteLimit,
   nativeImageDisplaySourceByteLimit,
 } from '../src/native-image-display-bridge';
@@ -32,6 +34,9 @@ export interface ImageDisplayInput {
   edge: ImageDisplayCodecEdge;
   signal: AbortSignal;
   region?: NativeImageDisplayRegion;
+  /** Internal TIFF page selection. The image renderer IPC does not carry it. */
+  page?: number;
+  animateGif?: true;
 }
 declare const __KITE_DESKTOP_IMAGE_DISPLAY__: { relativePath: string; sha256: string };
 const error = (code: string) => Error(`native_image_display_${code}`);
@@ -212,6 +217,16 @@ export function createImageDisplayService(
       if (!isNativeImageDisplayMediaType(input.mediaType) || !isImageDisplayCodecEdge(input.edge))
         return Promise.reject(error('invalid'));
       if (
+        input.animateGif &&
+        (input.mediaType !== 'image/gif' || input.edge !== nativeGifAnimationEdge || input.region)
+      )
+        return Promise.reject(error('invalid'));
+      if (
+        input.page !== undefined &&
+        (input.mediaType !== 'image/tiff' || !isNativeImageDisplayPageIndex(input.page))
+      )
+        return Promise.reject(error('invalid'));
+      if (
         input.region !== undefined &&
         (!isNativeImageDisplayRegion(input.region) || input.edge > 2048)
       )
@@ -291,6 +306,8 @@ async function execute(
       String(input.edge),
       String(source.size),
       JSON.stringify(input.region ?? null),
+      String(input.page ?? 1),
+      ...(input.animateGif ? ['gif-animation'] : []),
     ],
     {
       cwd: dirname(asset.child),

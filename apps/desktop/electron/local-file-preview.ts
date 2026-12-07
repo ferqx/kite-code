@@ -2,13 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type BigIntStats, constants, statSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { filePreviewHeaderBytes, filePreviewHeaderType } from '@kite-ai/trajectory';
 import {
-  isNativeImageDisplayMediaType,
-  nativeImageDisplaySourceByteLimit,
-} from '../src/native-image-display-bridge';
+  filePreviewHeaderBytes,
+  filePreviewHeaderType,
+  pdfPreviewMediaType,
+} from '@kite-ai/trajectory';
 
 const localPreviewSourceLimit = 64 * 1024 * 1024;
+const localPreviewSnapshotLimit = 256 * 1024 * 1024;
 
 type Identity = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 const identity = (value: Identity) =>
@@ -176,11 +177,16 @@ export class LocalFilePreview {
         try {
           const stat = await source.stat({ bigint: true });
           if (identity(stat) !== this.baseline) throw Error('local_preview_changed');
-          const previewLimit = isNativeImageDisplayMediaType(this.mediaType)
-            ? nativeImageDisplaySourceByteLimit
-            : localPreviewSourceLimit;
+          const previewLimit =
+            this.mediaType === pdfPreviewMediaType
+              ? localPreviewSourceLimit
+              : localPreviewSnapshotLimit;
           if (!exportOriginal && stat.size > BigInt(previewLimit))
-            throw Error('preview_office_source_budget');
+            throw Error(
+              this.mediaType === pdfPreviewMediaType
+                ? 'preview_pdf_source_budget'
+                : 'preview_file_source_budget',
+            );
           const destinationFile = await open(destination, 'wx', 0o600);
           created = true;
           try {

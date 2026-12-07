@@ -5565,6 +5565,60 @@ export class NativeCaller {
       throw new ClientError('workspace_identity_unavailable');
     return { storeId, sessionId };
   }
+  localInputFilePreview(
+    request: Extract<NativeRequest, { method: 'input.file.preview' }>,
+    index: number,
+  ) {
+    const scope = this.messagePreviewScope(request.generation, request);
+    const attachment = () => {
+      const message = this.observedMessages.get(request.messageId);
+      if (
+        message?.role === 'user' &&
+        message.status === 'complete' &&
+        message.sessionId === scope.sessionId
+      )
+        return message.files?.[index];
+      return undefined;
+    };
+    const original = attachment();
+    if (
+      !this.localFileReferences ||
+      !original ||
+      original.reference ||
+      !original.uri.startsWith('file://')
+    )
+      throw new ClientError('local_preview_unavailable');
+    const path = fileURLToPath(original.uri);
+    const check = () => {
+      const current = this.messagePreviewScope(request.generation, request);
+      const file = attachment();
+      if (
+        current.storeId !== scope.storeId ||
+        current.sessionId !== scope.sessionId ||
+        !file ||
+        file.reference ||
+        file.name !== original.name ||
+        file.uri !== original.uri
+      )
+        throw new ClientError('local_preview_replaced');
+    };
+    return {
+      scope,
+      name: original.name,
+      check,
+      authorize: async (read: (path: string) => Promise<void>) => {
+        check();
+        await this.openMessageFile(
+          { ...request, method: 'messageFile.open', path, editor: 'vscode' },
+          async (_editor, verified) => {
+            check();
+            await read(verified);
+            check();
+          },
+        );
+      },
+    };
+  }
   uploadedFilePreview(request: Extract<NativeRequest, { method: 'input.file.preview' }>) {
     const scope = this.messagePreviewScope(request.generation, request);
     const subjectId = this.client.serverInfo?.subjectId;
@@ -5594,8 +5648,6 @@ export class NativeCaller {
       !/^(0|[1-9][0-9]*)$/.test(reference.size)
     )
       throw new ClientError('local_preview_unavailable');
-    if (BigInt(reference.size) > 64n * 1024n * 1024n)
-      throw new ClientError('local_preview_too_large');
     const identity = JSON.stringify(file);
     const check = () => {
       const current = this.messagePreviewScope(request.generation, request);
@@ -5636,6 +5688,18 @@ export class NativeCaller {
             { expectedReference: reference, signal },
           )
         ).content,
+      stream: (signal) => this.client.readInputFileStream(reference, { signal }),
+      renderPdf: (page, signal) =>
+        this.client.renderLocalPdfSnapshot(
+          {
+            expectedStoreId: scope.storeId,
+            sessionId: scope.sessionId,
+            sourceHash: reference.hash,
+            refId: reference.id,
+            page,
+          },
+          signal,
+        ),
     });
     return { scope, preview };
   }

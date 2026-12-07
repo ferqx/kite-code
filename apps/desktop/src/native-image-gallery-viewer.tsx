@@ -29,7 +29,13 @@ function CurrentGallery({
       revoke: (src) => URL.revokeObjectURL(src),
     }),
   );
-  const [saved, setSaved] = useState<{ id: string; revision: string; src?: string }>();
+  const [saved, setSaved] = useState<{
+    id: string;
+    revision: string;
+    src?: string;
+    sourceKey?: string;
+  }>();
+  const [motion, setMotion] = useState<{ id: string; revision: string; src: string }>();
   const retired = useRef(false);
   const [detail, setDetail] = useState<ImageGalleryPresentationProps['detail']>();
   const desiredDetail = useRef<
@@ -69,12 +75,35 @@ function CurrentGallery({
   }, [bridge, cache, state.sessionId, clearDetails]);
   const { selectedId, image } = state;
   const sourceKey = image.status === 'ready' ? image.display?.key : undefined;
+  const animation = image.status === 'ready' ? image.animation : undefined;
+  const animating = animation === 'loading' || animation === 'playing';
   // biome-ignore lint/correctness/useExhaustiveDependencies: exact selected source retires every crop even when IDs repeat.
   useLayoutEffect(() => {
     setDetail(undefined);
     return clearDetails;
-  }, [selectedId, sourceKey, clearDetails]);
+  }, [selectedId, sourceKey, animating, clearDetails]);
   const revision = image.status === 'ready' ? image.revision : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the animated derivative is identified by its revision, not its cloned bytes.
+  useLayoutEffect(() => {
+    if (retired.current || image.status !== 'ready' || image.animation !== 'playing') return;
+    try {
+      const src = URL.createObjectURL(
+        new Blob([image.bytes as Uint8Array<ArrayBuffer>], { type: image.mimeType }),
+      );
+      setMotion({ id: selectedId, revision: image.revision, src });
+      return () => URL.revokeObjectURL(src);
+    } catch {
+      if (sourceKey)
+        bridge.act({
+          sessionId: state.sessionId,
+          type: 'animation',
+          id: selectedId,
+          sourceKey,
+          play: false,
+        });
+      return undefined;
+    }
+  }, [selectedId, revision, animation, bridge, sourceKey, state.sessionId]);
   // Each new Main delivery re-admits its ready source, even if React coalesces
   // retry loading -> ready into one render with an unchanged Blob revision. The
   // cache still preserves URLs for duplicate ready/theme deliveries. Local retry
@@ -86,8 +115,14 @@ function CurrentGallery({
       cache.selecting();
       return;
     }
+    if (image.animation === 'playing') return;
     try {
-      setSaved({ id: selectedId, revision: image.revision, src: cache.admit(selectedId, image) });
+      setSaved({
+        id: selectedId,
+        revision: image.revision,
+        src: cache.admit(selectedId, image),
+        sourceKey: image.display?.key,
+      });
     } catch {
       setSaved({ id: selectedId, revision: image.revision });
     }
@@ -153,7 +188,11 @@ function CurrentGallery({
     }
   }, [delivery, sourceKey]);
   const matching =
-    image.status === 'ready' && saved?.id === selectedId && saved.revision === image.revision;
+    image.status === 'ready' &&
+    saved?.id === selectedId &&
+    (image.animation === 'playing'
+      ? saved.sourceKey === sourceKey
+      : saved.revision === image.revision);
   const src = matching ? saved.src : undefined;
   const status =
     image.status === 'ready' ? (matching ? (src ? 'ready' : 'error') : 'loading') : image.status;
@@ -164,8 +203,24 @@ function CurrentGallery({
       status={status}
       src={src}
       allowDownload={false}
-      detail={detail}
-      onDetailDemand={requestDetail}
+      animation={animation}
+      animationSrc={
+        animation === 'playing' && motion?.id === selectedId && motion.revision === revision
+          ? motion.src
+          : undefined
+      }
+      onAnimationChange={(play) => {
+        if (sourceKey)
+          bridge.act({
+            sessionId: state.sessionId,
+            type: 'animation',
+            id: selectedId,
+            sourceKey,
+            play,
+          });
+      }}
+      detail={animating ? undefined : detail}
+      onDetailDemand={animating ? undefined : requestDetail}
       onDetailCommit={(requestId) => {
         pinnedDetail.current = requestId;
         for (const [id, src] of detailUrls)
@@ -186,7 +241,7 @@ function CurrentGallery({
       }}
       display={image.status === 'ready' ? image.display : undefined}
       onDisplayDemand={(id, pixels) => {
-        if (image.status !== 'ready' || !image.display || id !== selectedId) return;
+        if (animating || image.status !== 'ready' || !image.display || id !== selectedId) return;
         const edge = nativeImageGalleryEdge(pixels);
         const previous = requestedQuality.current;
         if (

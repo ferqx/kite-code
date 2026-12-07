@@ -35,30 +35,79 @@ export function imageDisplayViewportScript(
     height: number;
   },
   hosted = false,
+  allowRegions = true,
 ) {
   return `(() => {
     const source = ${JSON.stringify({ sourceWidth, sourceHeight, width, height })};
     const toolbar = document.getElementById('image-toolbar');
     const toolbarHeight = () => ${hosted ? 'toolbar.offsetHeight' : imageDisplayToolbarHeight};
     const stage = document.getElementById('image-stage');
+    const overview = document.getElementById('image-overview');
     const status = document.getElementById('image-region-status');
     const retry = document.getElementById('image-region-retry');
     const label = document.getElementById('image-zoom-label');
     const zoom = document.getElementById('image-zoom');
+    const motionToggle = document.getElementById('image-animation-toggle');
+    const motionError = document.getElementById('image-animation-error');
     const currentOption = zoom?.querySelector('[value="current"]');
     const zoomOut = zoom?.querySelector('[value="out"]');
     const zoomIn = zoom?.querySelector('[value="in"]');
     const fitScale = () => Math.min(1, Math.max(1, innerWidth) / source.sourceWidth);
     const minimumScale = () => Math.min(0.01, fitScale());
     let scale = 1, fit = true, timer, serial = 0, candidate, current, last = '', retired = false;
+    let motion, pendingMotion;
     const position = (image) => {
       if (!image || !image.region) return;
       const r = image.region;
       Object.assign(image.style, { left: r.left * scale + 'px', top: r.top * scale + 'px', width: r.width * scale + 'px', height: r.height * scale + 'px' });
     };
     const discard = (image) => { if (image) { image.onload = image.onerror = null; image.removeAttribute('src'); image.remove(); } };
+    const stopMotion = () => {
+      if (!motion && !pendingMotion) return;
+      discard(motion);
+      discard(pendingMotion);
+      motion = pendingMotion = undefined;
+      overview.style.visibility = '';
+      motionToggle.textContent = '播放动图';
+      motionToggle.removeAttribute('aria-busy');
+      motionToggle.setAttribute('aria-pressed', 'false');
+      schedule();
+    };
+    if (motionToggle) {
+      motionToggle.addEventListener('kite-stop-motion', stopMotion);
+      motionToggle.onclick = async () => {
+        if (motion || pendingMotion) { stopMotion(); return; }
+        if (document.hidden || retired) return;
+        motionError.hidden = true;
+        const next = new Image();
+        next.alt = 'GIF 动图';
+        next.className = 'image-animation';
+        pendingMotion = next;
+        motionToggle.textContent = '取消播放';
+        motionToggle.setAttribute('aria-busy', 'true');
+        next.src = 'animation.webp';
+        try {
+          await next.decode();
+          if (pendingMotion !== next) return;
+          if (document.hidden || retired) { stopMotion(); return; }
+          pendingMotion = undefined;
+          motion = next;
+          overview.style.visibility = 'hidden';
+          serial++; last = ''; discard(candidate); discard(current); candidate = current = undefined;
+          status.hidden = true;
+          stage.append(next);
+          motionToggle.textContent = '停止动图';
+          motionToggle.removeAttribute('aria-busy');
+          motionToggle.setAttribute('aria-pressed', 'true');
+        } catch {
+          if (pendingMotion !== next) return;
+          stopMotion();
+          motionError.hidden = false;
+        }
+      };
+    }
     const request = (force = false) => {
-      if (retired || document.hidden) return;
+      if (!${allowRegions} || retired || document.hidden || motion) return;
       const base = Math.min(source.width / source.sourceWidth, source.height / source.sourceHeight);
       if (base >= 0.999 || scale * (window.devicePixelRatio || 1) <= base * 1.05) {
         last = ''; serial++; discard(candidate); candidate = undefined; discard(current); current = undefined; status.hidden = true; return;
@@ -125,10 +174,10 @@ export function imageDisplayViewportScript(
       else { if (zoomOut) zoomOut.disabled = scale <= minimumScale(); schedule(); }
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { clearTimeout(timer); serial++; last = ''; discard(candidate); candidate = undefined; discard(current); current = undefined; }
+      if (document.hidden) { stopMotion(); clearTimeout(timer); serial++; last = ''; discard(candidate); candidate = undefined; discard(current); current = undefined; }
       else schedule();
     });
-    addEventListener('pagehide', () => { retired = true; clearTimeout(timer); serial++; discard(candidate); discard(current); });
+    addEventListener('pagehide', () => { retired = true; stopMotion(); clearTimeout(timer); serial++; discard(candidate); discard(current); });
     layout(fitScale(), true); scrollTo(0, 0);
   })();`;
 }

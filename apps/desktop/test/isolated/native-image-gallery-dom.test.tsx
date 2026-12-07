@@ -7,6 +7,7 @@ import {
 import { JSDOM } from 'jsdom';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { NativeImageDisplayReply } from '../../src/native-image-display-bridge';
 import {
   NativeImageGalleryPresentation,
   NativeImageGalleryProvider,
@@ -136,6 +137,51 @@ function fixture() {
     },
   };
 }
+
+test('GIF gallery keeps the first frame for loading, stops on demand and drops a late animation', async () => {
+  const f = fixture();
+  const pending = Promise.withResolvers<NativeImageDisplayReply>();
+  const first = {
+    bytes: Uint8Array.of(1),
+    mimeType: 'image/webp' as const,
+    width: 2,
+    height: 2,
+    sourceWidth: 2,
+    sourceHeight: 2,
+    animated: true,
+    frame: 'first' as const,
+  };
+  try {
+    window.kiteNativeImageDisplay!.render = async (request) =>
+      request.animateGif ? pending.promise : { ok: true, value: first };
+    await f.render({ status: 'ready', blob: new Blob(['source'], { type: 'image/gif' }) });
+    await f.until(() => f.states.at(-1)?.image.status === 'ready');
+    const admitted = f.states.at(-1)!;
+    if (admitted.image.status !== 'ready') throw Error('missing first frame');
+    const action = {
+      type: 'animation' as const,
+      sessionId: admitted.sessionId,
+      id: '0',
+      sourceKey: admitted.image.display!.key,
+    };
+    await f.action({ ...action, play: true });
+    expect(f.states.at(-1)?.image).toMatchObject({ animation: 'loading', bytes: first.bytes });
+    await f.action({ ...action, play: false });
+    pending.resolve({ ok: true, value: { ...first, frame: 'animated', bytes: Uint8Array.of(2) } });
+    await f.until(() => f.states.at(-1)?.image.status === 'ready');
+    expect(f.states.at(-1)?.image).toEqual(admitted.image);
+    await f.action({ ...action, play: true });
+    await f.until(() => {
+      const image = f.states.at(-1)?.image;
+      return image?.status === 'ready' && image.animation === 'playing';
+    });
+    expect(f.states.at(-1)?.image).toMatchObject({ bytes: Uint8Array.of(2) });
+    await f.action({ ...action, play: false });
+    expect(f.states.at(-1)?.image).toEqual(admitted.image);
+  } finally {
+    await f.close();
+  }
+});
 
 test('Native gallery forwards only the selected derived bytes and scopes viewer actions and close to its presentation', async () => {
   const f = fixture();

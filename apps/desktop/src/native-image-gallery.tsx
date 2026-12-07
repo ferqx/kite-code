@@ -5,6 +5,8 @@ import {
 } from '@kite-ai/ui/desktop';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import {
+  nativeGifAnimationEdge,
+  nativeImageDisplayOutputByteLimit,
   nativeImageDisplaySourceByteLimit,
   renderNativeImageDisplay,
 } from './native-image-display-bridge';
@@ -24,6 +26,7 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
   const retired = useRef(false);
   const base = useRef<GalleryState | undefined>(undefined);
   const detailTask = useRef<AbortController | undefined>(undefined);
+  const animationTask = useRef<AbortController | undefined>(undefined);
   const [quality, setQuality] = useState<{ id: string; edge: 1024 | 2048 | 4096 }>();
   const current = useRef({ ...props, feedback });
   useLayoutEffect(() => {
@@ -35,7 +38,73 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
     const focused = owner.activeElement;
     const unsubscribe = port.watchActions((action) => {
       if (action.sessionId !== sessionId || retired.current) return;
+      if (action.type === 'animation') {
+        const admitted = base.current;
+        const source = current.current.blob;
+        if (
+          source?.type !== 'image/gif' ||
+          current.current.status !== 'ready' ||
+          current.current.selectedId !== action.id ||
+          revisions.get(source) !== action.sourceKey ||
+          admitted?.selectedId !== action.id ||
+          admitted.image.status !== 'ready' ||
+          admitted.image.display?.key !== action.sourceKey ||
+          !admitted.image.animation
+        )
+          return;
+        animationTask.current?.abort();
+        animationTask.current = undefined;
+        if (!action.play) {
+          port.present(admitted);
+          return;
+        }
+        detailTask.current?.abort();
+        detailTask.current = undefined;
+        const abort = new AbortController();
+        animationTask.current = abort;
+        const image = admitted.image;
+        const publish = (next: typeof image) => {
+          if (
+            !abort.signal.aborted &&
+            !retired.current &&
+            !document.hidden &&
+            animationTask.current === abort &&
+            base.current === admitted &&
+            current.current.selectedId === action.id &&
+            current.current.blob === source
+          )
+            port.present({ ...admitted, image: next });
+        };
+        publish({ ...image, animation: 'loading' });
+        void source
+          .arrayBuffer()
+          .then((buffer) => {
+            abort.signal.throwIfAborted();
+            return renderNativeImageDisplay({
+              bytes: new Uint8Array(buffer),
+              mediaType: 'image/gif',
+              edge: nativeGifAnimationEdge,
+              animateGif: true,
+              signal: abort.signal,
+            });
+          })
+          .then((result) =>
+            publish({
+              ...image,
+              mimeType: result.mimeType,
+              bytes: result.bytes,
+              revision: crypto.randomUUID(),
+              animation: 'playing',
+            }),
+          )
+          .catch(() => {
+            publish({ ...image, animation: 'error' });
+            if (animationTask.current === abort) animationTask.current = undefined;
+          });
+        return;
+      }
       if (action.type === 'detail') {
+        if (animationTask.current && !animationTask.current.signal.aborted) return;
         const admitted = base.current;
         const source = current.current.blob;
         if (
@@ -106,6 +175,8 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
       if (['close', 'unavailable', 'select', 'retry'].includes(action.type)) {
         detailTask.current?.abort();
         detailTask.current = undefined;
+        animationTask.current?.abort();
+        animationTask.current = undefined;
       }
       if (action.type === 'unavailable') {
         retired.current = true;
@@ -115,7 +186,7 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
       } else if (action.type === 'close') {
         retired.current = true;
         current.current.onSelectedIdChange(null);
-      } else if (action.type === 'quality') {
+      } else if (action.type === 'quality' && !animationTask.current) {
         if (action.id === current.current.selectedId)
           setQuality((previous) => ({
             id: action.id,
@@ -135,6 +206,7 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
       if (!owner.hidden) return;
       retired.current = true;
       detailTask.current?.abort();
+      animationTask.current?.abort();
       port.close(sessionId);
       current.current.onSelectedIdChange(null);
     };
@@ -143,6 +215,7 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
       owner.removeEventListener('visibilitychange', hide);
       unsubscribe();
       detailTask.current?.abort();
+      animationTask.current?.abort();
       port.close(sessionId);
       if (
         !owner.hidden &&
@@ -169,6 +242,8 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
     let active = true;
     detailTask.current?.abort();
     detailTask.current = undefined;
+    animationTask.current?.abort();
+    animationTask.current = undefined;
     base.current = undefined;
     const abort = new AbortController();
     const state = {
@@ -217,12 +292,17 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
             revision: `${admittedRevision}-${edge}`,
             mimeType: result.mimeType,
             bytes: result.bytes,
+            ...(blob.type === 'image/gif' &&
+            result.animated &&
+            blob.size <= nativeImageDisplayOutputByteLimit
+              ? { animation: 'available' as const }
+              : {}),
             display: {
               key: admittedRevision,
               sourceWidth: result.sourceWidth,
               sourceHeight: result.sourceHeight,
               edge,
-              frame: result.frame,
+              frame: result.animated ? 'first' : 'static',
             },
           });
         })

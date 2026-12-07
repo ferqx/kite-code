@@ -3,9 +3,22 @@ export const nativeImageDisplaySourceByteLimit = 256 * 1024 * 1024;
 export const nativeImageDisplayOutputByteLimit = 16 * 1024 * 1024;
 export const nativeImageDisplayPixelLimit = 128_000_000;
 export const nativeImageDisplayDimensionLimit = 65535;
+export const nativeImageDisplayPageLimit = 500;
+export const nativeGifAnimationEdge = 1024;
+export const nativeGifAnimationFrameLimit = 120;
+export const nativeGifAnimationPixelLimit = 48_000_000;
 export const nativeImageDisplayChannel = 'kite:image-display:render';
 export const nativeImageDisplayCancelChannel = 'kite:image-display:cancel';
-export type NativeImageDisplayMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+export type NativeImageDisplayMediaType =
+  | 'image/png'
+  | 'image/jpeg'
+  | 'image/webp'
+  | 'image/gif'
+  | 'image/avif'
+  | 'image/bmp'
+  | 'image/heic'
+  | 'image/svg+xml'
+  | 'image/tiff';
 export type NativeImageDisplayEdge = 512 | 1024 | 2048 | 4096;
 /** Rectangle in EXIF-oriented original pixels, not derivative/display coordinates. */
 export interface NativeImageDisplayRegion {
@@ -23,7 +36,8 @@ export interface NativeImageDisplayResult {
   sourceWidth: number;
   sourceHeight: number;
   animated: boolean;
-  frame: 'first' | 'static';
+  frame: 'first' | 'static' | 'animated';
+  page?: { index: number; count: number };
   region?: NativeImageDisplayRegion;
 }
 export interface NativeImageDisplayRequest {
@@ -32,6 +46,7 @@ export interface NativeImageDisplayRequest {
   mediaType: NativeImageDisplayMediaType;
   edge: NativeImageDisplayEdge;
   region?: NativeImageDisplayRegion;
+  animateGif?: true;
 }
 export type NativeImageDisplayReply =
   | { ok: true; value: NativeImageDisplayResult }
@@ -50,7 +65,17 @@ export const isNativeImageDisplayMediaType = (
   value === 'image/png' ||
   value === 'image/jpeg' ||
   value === 'image/webp' ||
-  value === 'image/gif';
+  value === 'image/gif' ||
+  value === 'image/avif' ||
+  value === 'image/bmp' ||
+  value === 'image/heic' ||
+  value === 'image/svg+xml' ||
+  value === 'image/tiff';
+export const isNativeImageDisplayPageIndex = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isSafeInteger(value) &&
+  value >= 1 &&
+  value <= nativeImageDisplayPageLimit;
 export const isNativeImageDisplayEdge = (value: unknown): value is NativeImageDisplayEdge =>
   value === 512 || value === 1024 || value === 2048 || value === 4096;
 export function isNativeImageDisplayRegion(value: unknown): value is NativeImageDisplayRegion {
@@ -81,25 +106,33 @@ export function nativeImageDisplayRegionFits(
 export function isNativeImageDisplayRequest(value: unknown): value is NativeImageDisplayRequest {
   return (
     record(value) &&
-    Object.keys(value).sort().join(',') ===
-      ('region' in value ? 'bytes,edge,id,mediaType,region' : 'bytes,edge,id,mediaType') &&
+    Object.keys(value)
+      .filter((key) => key !== 'region' && key !== 'animateGif')
+      .sort()
+      .join(',') === 'bytes,edge,id,mediaType' &&
     isNativeImageDisplayId(value.id) &&
     isNativeImageDisplayMediaType(value.mediaType) &&
     isNativeImageDisplayEdge(value.edge) &&
     (!('region' in value) || (isNativeImageDisplayRegion(value.region) && value.edge <= 2048)) &&
+    (!('animateGif' in value) ||
+      (value.animateGif === true &&
+        value.mediaType === 'image/gif' &&
+        !('region' in value) &&
+        value.edge === nativeGifAnimationEdge)) &&
     ArrayBuffer.isView(value.bytes) &&
     Object.prototype.toString.call(value.bytes) === '[object Uint8Array]' &&
     value.bytes.byteLength > 0 &&
-    value.bytes.byteLength <= nativeImageDisplaySourceByteLimit
+    value.bytes.byteLength <=
+      (value.animateGif ? nativeImageDisplayOutputByteLimit : nativeImageDisplaySourceByteLimit)
   );
 }
 export function isNativeImageDisplayResult(value: unknown): value is NativeImageDisplayResult {
   if (
     !record(value) ||
-    Object.keys(value).sort().join(',') !==
-      ('region' in value
-        ? 'animated,bytes,frame,height,mimeType,region,sourceHeight,sourceWidth,width'
-        : 'animated,bytes,frame,height,mimeType,sourceHeight,sourceWidth,width')
+    Object.keys(value)
+      .filter((key) => key !== 'region' && key !== 'page')
+      .sort()
+      .join(',') !== 'animated,bytes,frame,height,mimeType,sourceHeight,sourceWidth,width'
   )
     return false;
   const dimension = (v: unknown, max: number): v is number =>
@@ -123,18 +156,37 @@ export function isNativeImageDisplayResult(value: unknown): value is NativeImage
         value.width <= Math.min(2048, value.region.width) &&
         value.height <= Math.min(2048, value.region.height))) &&
     typeof value.animated === 'boolean' &&
-    value.frame === (value.animated ? 'first' : 'static')
+    (value.animated
+      ? value.frame === 'first' || value.frame === 'animated'
+      : value.frame === 'static') &&
+    (!('page' in value) ||
+      (!value.animated &&
+        record(value.page) &&
+        Object.keys(value.page).sort().join(',') === 'count,index' &&
+        isNativeImageDisplayPageIndex(value.page.index) &&
+        isNativeImageDisplayPageIndex(value.page.count) &&
+        value.page.index <= value.page.count))
   );
 }
 /** Bind a child/IPC result to the exact requested crop, never another viewport. */
 export function isNativeImageDisplayResultForRequest(
   value: unknown,
-  request: { edge: number; region?: NativeImageDisplayRegion },
+  request: {
+    edge: number;
+    region?: NativeImageDisplayRegion;
+    mediaType?: NativeImageDisplayMediaType;
+    page?: number;
+    animateGif?: boolean;
+  },
 ): value is NativeImageDisplayResult {
   if (
     !isNativeImageDisplayResult(value) ||
     value.width > request.edge ||
-    value.height > request.edge
+    value.height > request.edge ||
+    (value.frame === 'animated') !== !!request.animateGif ||
+    (request.mediaType === 'image/tiff'
+      ? value.page?.index !== (request.page ?? 1)
+      : value.page !== undefined)
   )
     return false;
   if (!request.region) return value.region === undefined;
@@ -153,6 +205,7 @@ export async function renderNativeImageDisplay(input: {
   edge: NativeImageDisplayEdge;
   signal?: AbortSignal;
   region?: NativeImageDisplayRegion;
+  animateGif?: true;
 }): Promise<NativeImageDisplayResult> {
   input.signal?.throwIfAborted();
   const bridge = typeof window === 'undefined' ? undefined : window.kiteNativeImageDisplay;
@@ -164,6 +217,7 @@ export async function renderNativeImageDisplay(input: {
     mediaType: input.mediaType,
     edge: input.edge,
     ...(input.region === undefined ? {} : { region: { ...input.region } }),
+    ...(input.animateGif ? { animateGif: true as const } : {}),
   };
   if (!isNativeImageDisplayRequest(request)) throw Error('native_image_display_invalid');
   const abort = () => bridge.cancel(id);

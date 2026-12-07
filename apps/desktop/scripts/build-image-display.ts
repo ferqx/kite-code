@@ -23,6 +23,13 @@ export async function buildImageDisplay(outdir: string) {
     return canonical;
   };
   const require = createRequire(join(root, 'package.json'));
+  const heifBundle = dependency(require.resolve('libheif-js/libheif-wasm/libheif-bundle.js'));
+  const heifAsset = join(target, 'assets', 'libheif.cjs');
+  await mkdir(dirname(heifAsset), { recursive: true });
+  await copyFile(heifBundle, heifAsset);
+  const heifHash = createHash('sha256')
+    .update(await readFile(heifAsset))
+    .digest('hex');
   const sharp = dependency(require.resolve('sharp'));
   const fromSharp = createRequire(sharp);
   const libc =
@@ -66,11 +73,16 @@ export async function buildImageDisplay(outdir: string) {
     format: 'cjs',
     naming: 'child.cjs',
     outdir: target,
+    define: { __KITE_LIBHEIF_SHA256__: JSON.stringify(heifHash) },
     plugins: [
       {
         name: 'image-display-private-sharp',
         setup(build) {
           build.onResolve({ filter: /^sharp$/ }, () => ({ path: sharp }));
+          build.onResolve({ filter: /^libheif-js\/libheif-wasm\/libheif-bundle\.js$/ }, () => ({
+            path: './assets/libheif.cjs',
+            external: true,
+          }));
           build.onLoad({ filter: /\.(?:mjs|cjs|js)$/ }, (input) => {
             const path = input.path.toLowerCase();
             if (path === nativeLoader.toLowerCase())
@@ -104,7 +116,7 @@ export async function buildImageDisplay(outdir: string) {
   const notices = terminalBundledNotices({
     repositoryRoot: repository,
     workspaceRoot: root,
-    names: ['sharp'],
+    names: ['sharp', 'libheif-js'],
   });
   await writeFile(
     join(target, 'THIRD_PARTY_BUNDLED.txt'),

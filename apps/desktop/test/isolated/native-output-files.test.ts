@@ -124,6 +124,29 @@ test('save streams chunks, commits only verified EOF and preserves prior destina
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('message file previews admit one attachment identity and no renderer filesystem paths', () => {
+  const request = {
+    method: 'input.file.preview' as const,
+    generation: 1,
+    viewSelection: 1,
+    historyEpoch: 0,
+    messageId: 'message',
+  };
+  expect(decodeNativeRequest({ ...request, fileIndex: 0 })).toEqual({ ...request, fileIndex: 0 });
+  expect(decodeNativeRequest({ ...request, referenceId: 'reference' })).toEqual({
+    ...request,
+    referenceId: 'reference',
+  });
+  for (const fields of [
+    {},
+    { fileIndex: -1 },
+    { fileIndex: 128 },
+    { fileIndex: 0, referenceId: 'reference' },
+    { fileIndex: 0, path: 'report.txt' },
+  ])
+    expect(() => decodeNativeRequest({ ...request, ...fields })).toThrow('invalid_native_request');
+});
 test('reference preparation is lazy, stable per chip and rejects identity replacement', async () => {
   const owner = new NativeInputFiles();
   let calls = 0;

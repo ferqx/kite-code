@@ -401,6 +401,20 @@ void app
                     async read() {
                       return bytes;
                     },
+                    async renderPdf() {
+                      throw Error('unexpected_pdf');
+                    },
+                    async stream() {
+                      return {
+                        reference: attachment.reference,
+                        content: {
+                          async *[Symbol.asyncIterator]() {
+                            yield bytes;
+                          },
+                        },
+                        async cancel() {},
+                      };
+                    },
                   }),
                 };
               },

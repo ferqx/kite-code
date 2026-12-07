@@ -66,14 +66,41 @@ export async function saveOutputFile(
   signal?: AbortSignal,
 ) {
   current();
-  const { reference, content, cancel } = await client.readOutputFileStream(target, { signal });
   const temporary = join(dirname(destination), `.kite-save-${randomUUID()}.tmp`);
+  await writeVerifiedFile(
+    temporary,
+    await client.readOutputFileStream(target, { signal }),
+    current,
+    true,
+  );
+  try {
+    current();
+    await rename(temporary, destination);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {});
+  }
+}
+
+export async function writeVerifiedFile(
+  destination: string,
+  {
+    reference,
+    content,
+    cancel,
+  }: {
+    reference: { size: string; hash: string };
+    content: AsyncIterable<Uint8Array>;
+    cancel: () => Promise<void>;
+  },
+  current: () => void,
+  flush = false,
+) {
   let file: FileHandle | undefined;
   let size = 0n;
   const hash = createHash('sha256');
   try {
     current();
-    file = await open(temporary, 'wx', 0o600);
+    file = await open(destination, 'wx', 0o600);
     for await (const chunk of content) {
       current();
       size += BigInt(chunk.byteLength);
@@ -88,13 +115,16 @@ export async function saveOutputFile(
     }
     if (String(size) !== reference.size || hash.digest('hex') !== reference.hash)
       throw Error('output_file_integrity_failed');
-    await file.sync();
+    if (flush) await file.sync();
     await file.close();
     current();
-    await rename(temporary, destination);
+  } catch (error) {
+    if (file) {
+      await file.close().catch(() => {});
+      await rm(destination, { force: true }).catch(() => {});
+    }
+    throw error;
   } finally {
     await cancel().catch(() => {});
-    await file?.close().catch(() => {});
-    await rm(temporary, { force: true }).catch(() => {});
   }
 }

@@ -16,6 +16,13 @@ const libraryImageTypes = {
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+  heic: 'image/heic',
+  heif: 'image/heic',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
 } as const;
 export function outputLibraryImageMediaType(file: Pick<OutputFileSummary, 'name' | 'mediaType'>) {
   if (isNativeImageDisplayMediaType(file.mediaType)) return file.mediaType;
@@ -132,14 +139,13 @@ export type NativeOutputRequest =
   | { method: 'outputs.library.thumbnail'; generation: number; target: OutputFileTarget }
   | { method: 'outputs.library.save'; generation: number; target: OutputFileTarget }
   | { method: 'outputs.library.remove'; generation: number; target: OutputFileTarget }
-  | {
+  | ({
       method: 'input.file.preview';
       generation: number;
       viewSelection: number;
       historyEpoch: number;
       messageId: string;
-      referenceId: string;
-    }
+    } & ({ referenceId: string; fileIndex?: never } | { fileIndex: number; referenceId?: never }))
   | { method: 'outputs.sources'; generation: number; scope: { storeId: string; sessionId: string } }
   | ({
       method: 'localPreview.submit';

@@ -157,7 +157,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'input.references.search': ['expectedStoreId', 'workspaceId', 'sessionId', 'query'],
   'input.references.resolve': ['expectedStoreId', 'workspaceId', 'sessionId', 'ids'],
   'input.image.open': ['readId', 'messageId', 'index', 'viewSelection', 'historyEpoch'],
-  'input.file.preview': ['messageId', 'referenceId', 'viewSelection', 'historyEpoch'],
+  'input.file.preview': ['messageId', 'referenceId', 'fileIndex', 'viewSelection', 'historyEpoch'],
   'input.image.read': ['readId', 'offset'],
   'input.image.close': ['readId'],
   'scheduled.list': [],
@@ -886,9 +886,14 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       Number(input.viewSelection) < 1 ||
       !Number.isSafeInteger(input.historyEpoch) ||
       Number(input.historyEpoch) < 0 ||
-      ![input.messageId, input.referenceId].every(
-        (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id),
-      ))
+      typeof input.messageId !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(input.messageId) ||
+      (input.fileIndex === undefined
+        ? typeof input.referenceId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input.referenceId)
+        : input.referenceId !== undefined ||
+          !Number.isSafeInteger(input.fileIndex) ||
+          Number(input.fileIndex) < 0 ||
+          Number(input.fileIndex) >= 128))
   )
     throw Error('invalid_native_request');
   if (method === 'scheduled.save') {
@@ -2329,6 +2334,20 @@ export function registerNativeIpc(options: {
         localFiles.get(request.handleId)?.release();
         localFiles.delete(request.handleId);
         value = null;
+      } else if (request.method === 'input.file.preview' && request.fileIndex !== undefined) {
+        const original = caller.localInputFilePreview(request, request.fileIndex);
+        const file = await LocalFilePreview.create(original.authorize, () => {
+          assertNativeSender(event, options.window(), options.rendererUrl);
+          original.check();
+        });
+        registerLocalFile(file);
+        value = {
+          kind: 'input.file.preview',
+          handleId: file.id,
+          name: original.name,
+          mediaType: file.mediaType,
+          ...original.scope,
+        };
       } else if (request.method === 'input.file.preview') {
         const { scope, preview: candidate } = caller.uploadedFilePreview(request);
         await candidate.verifyAccess();
@@ -2373,9 +2392,11 @@ export function registerNativeIpc(options: {
           },
           materialize: (path, signal) => file.materialize(path, signal),
           renderPdfPage: (page, signal) =>
-            file.renderPdf(page, signal, (bytes, hash, page, signal) =>
-              caller.renderLocalPreviewPdf(request.generation, bytes, hash, page, signal),
-            ),
+            file instanceof NativeUploadedFilePreview
+              ? file.renderPdf(page, signal)
+              : file.renderPdf(page, signal, (bytes, hash, page, signal) =>
+                  caller.renderLocalPreviewPdf(request.generation, bytes, hash, page, signal),
+                ),
           verifyAccess: () =>
             file.verifyAccess().catch((error) => {
               file.release();

@@ -35,6 +35,7 @@ export type NativeImageGalleryImage =
       mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
       bytes: Uint8Array;
       detail?: NativeImageGalleryDetail;
+      animation?: 'available' | 'loading' | 'playing' | 'error';
       /** Derived display pixels; original identity and oriented dimensions preserve zoom. */
       display?: {
         key: string;
@@ -64,6 +65,7 @@ export type NativeImageGalleryAction = { sessionId: string } & (
       region: NativeImageDisplayRegion | null;
     }
   | { type: 'quality'; id: string; edge: 1024 | 2048 | 4096 }
+  | { type: 'animation'; id: string; sourceKey: string; play: boolean }
   | { type: 'retry' | 'close' }
   | { type: 'unavailable' }
 );
@@ -103,6 +105,13 @@ export function isNativeImageGalleryAction(input: unknown): input is NativeImage
       Object.keys(input).sort().join(',') === 'edge,id,sessionId,type' &&
       nativeImageGalleryId(input.id) &&
       [1024, 2048, 4096].includes(input.edge as number)
+    );
+  if (input.type === 'animation')
+    return (
+      Object.keys(input).sort().join(',') === 'id,play,sessionId,sourceKey,type' &&
+      nativeImageGalleryId(input.id) &&
+      nativeImageGallerySessionId(input.sourceKey) &&
+      typeof input.play === 'boolean'
     );
   return input.type === 'select'
     ? Object.keys(input).sort().join(',') === 'id,sessionId,type' && nativeImageGalleryId(input.id)
@@ -160,6 +169,14 @@ export function isNativeImageGalleryPresentation(
   )
     return false;
   const detail = image.detail;
+  if (
+    'animation' in image &&
+    (!record(display) ||
+      display.frame !== 'first' ||
+      image.mimeType !== 'image/webp' ||
+      !['available', 'loading', 'playing', 'error'].includes(image.animation as string))
+  )
+    return false;
   if (detail !== undefined) {
     if (
       !record(detail) ||
@@ -200,6 +217,7 @@ export function isNativeImageGalleryPresentation(
         'status',
         ...(display ? ['display'] : []),
         ...(detail ? ['detail'] : []),
+        ...('animation' in image ? ['animation'] : []),
       ]
         .sort()
         .join(',') &&

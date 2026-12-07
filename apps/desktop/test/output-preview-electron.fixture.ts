@@ -1,41 +1,55 @@
 /** Explicit isolated fixture only. Exercises actual Electron views and converter, not product debug UI. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { officePreviewMediaTypes } from '@kite-ai/trajectory';
-import { app, BaseWindow, nativeImage, WebContentsView } from 'electron';
-import type { NativeRootWindow } from '../electron/native-root-window';
+import { app, nativeImage, type WebContentsView, type WebFrameMain } from 'electron';
+import JSZip from 'jszip';
+import { createNativeRootWindow, getNativeRootView } from '../electron/native-root-window';
 import { NativeOutputPreview, registerOutputPreviewScheme } from '../electron/output-preview';
+import { bitmapSample, heicSample, svgSample, tiffSample } from './image-file-formats.fixture';
 
 registerOutputPreviewScheme();
 const directory = process.env.KITE_PREVIEW_FIXTURE_DIRECTORY!;
 app.setPath('userData', join(directory, 'profile'));
 void app.whenReady().then(async () => {
   await mkdir(directory, { recursive: true });
-  const root = new BaseWindow({ width: 1000, height: 700, show: true });
-  const primary = new WebContentsView({
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  const root = createNativeRootWindow({
+    width: 1000,
+    height: 700,
+    show: true,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
   });
-  root.contentView.addChildView(primary);
-  primary.setBounds({ x: 0, y: 0, width: 1000, height: 700 });
+  const primary = getNativeRootView(root);
+  assert.ok(primary);
   const html = join(directory, 'host.html');
   await writeFile(
     html,
     '<!doctype html><meta http-equiv="Content-Security-Policy" content="frame-src kite-office-preview:"><textarea id="draft">keep draft</textarea><p>conversation retained</p>',
   );
-  await primary.webContents.loadFile(html);
-  const window = root as NativeRootWindow;
-  Object.defineProperty(window, 'webContents', { value: primary.webContents });
+  await root.loadFile(html);
+  const window = root;
   const preview = new NativeOutputPreview();
+  const bounds = { x: 500, y: 80, width: 480, height: 560, radius: 0 };
+  function present(id: string) {
+    const view = root.contentView.children.find((view) => view !== primary) as WebContentsView;
+    assert.ok(view);
+    view.webContents.setBackgroundThrottling(false);
+    preview.present({ previewId: id, generation: 1, presentationRevision: 1, bounds });
+    return view;
+  }
   async function observe(stage: string, view: WebContentsView) {
-    await view.webContents.executeJavaScript(
-      'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
-    );
     await new Promise((resolve) => setTimeout(resolve, 500));
     await writeFile(
       join(directory, `${stage}.png`),
-      (await view.webContents.capturePage()).toPNG(),
+      (await view.webContents.capturePage(undefined, { stayAwake: true })).toPNG(),
     );
     await writeFile(
       join(directory, 'stage.json'),
@@ -82,7 +96,7 @@ void app.whenReady().then(async () => {
         };
       },
     });
-    const view = root.contentView.children.at(-1) as WebContentsView;
+    const view = present('text');
     assert.notEqual(view, primary);
     assert.deepEqual(
       await view.webContents.executeJavaScript(
@@ -130,6 +144,378 @@ void app.whenReady().then(async () => {
     assert.equal(view.webContents.isDestroyed(), false);
     preview.close('text');
     assert.equal(root.contentView.children.length, 1);
+    const large = `首段\n${'123456789\n'.repeat(220_000)}文件末尾\n`;
+    await preview.open({
+      id: 'paged-log',
+      generation: 1,
+      target,
+      bounds: { x: 500, y: 80, width: 480, height: 600 },
+      window,
+      check() {},
+      async materialize(path) {
+        await writeFile(path, large);
+        return {
+          ...target,
+          name: '运行日志.log',
+          mediaType: 'text/plain',
+          size: String(Buffer.byteLength(large)),
+          ownerRunId: 'run',
+          publishedAt: new Date().toISOString(),
+        };
+      },
+    });
+    const paged = present('paged-log');
+    assert.match(
+      await paged.webContents.executeJavaScript(
+        'document.querySelector("pre").textContent.slice(0,10)',
+      ),
+      /首段/,
+    );
+    await observe('log-first', paged);
+    const loaded = once(paged.webContents, 'did-finish-load', {
+      signal: AbortSignal.timeout(5_000),
+    });
+    void paged.webContents
+      .executeJavaScript('document.querySelector(\'nav a[href$="#preview-end"]\').click()')
+      .catch(() => {}); // The original document can go away before returning a value.
+    await loaded;
+    assert.match(
+      await paged.webContents.executeJavaScript(
+        'document.querySelector("pre").textContent.slice(-20)',
+      ),
+      /文件末尾/,
+    );
+    await paged.webContents.executeJavaScript('location.href="text-999999.html"');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.match(paged.webContents.getURL(), /text-8\.html#preview-end$/);
+    assert.equal(
+      await paged.webContents.executeJavaScript(
+        'document.getElementById("preview-end").getBoundingClientRect().bottom <= innerHeight',
+      ),
+      true,
+    );
+    await observe('log-last', paged);
+    assert.equal(
+      await primary.webContents.executeJavaScript('document.querySelector("textarea").value'),
+      'keep draft',
+    );
+    preview.close('paged-log');
+    assert.equal(root.contentView.children.length, 1);
+    snapshots.push('log-first.png', 'log-last.png');
+    const started = Promise.withResolvers<void>();
+    const stale = preview
+      .open({
+        id: 'slow',
+        generation: 1,
+        target,
+        bounds,
+        window,
+        check() {},
+        materialize(_path, signal) {
+          started.resolve();
+          return new Promise((_, reject) => {
+            if (signal.aborted) reject(signal.reason);
+            else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        },
+      })
+      .then(
+        () => false,
+        () => true,
+      );
+    await started.promise;
+    const csv = `"first,cell",second\n${'one,two\n'.repeat(199)}last,record\n`;
+    await preview.open({
+      id: 'csv',
+      generation: 1,
+      target,
+      bounds,
+      window,
+      check() {},
+      async materialize(path) {
+        await writeFile(path, csv);
+        return { name: '表格.csv', mediaType: 'text/csv', size: String(Buffer.byteLength(csv)) };
+      },
+    });
+    assert.equal(await stale, true);
+    const table = present('csv');
+    assert.equal(
+      await table.webContents.executeJavaScript('document.querySelector("td").textContent'),
+      'first,cell',
+    );
+    const sourceControlX =
+      'document.querySelector(\'nav a[href="text-0.html"]\').getBoundingClientRect().x';
+    const firstSourceControlX = await table.webContents.executeJavaScript(sourceControlX);
+    await observe('csv-first', table);
+    const tableLoaded = once(table.webContents, 'did-finish-load', {
+      signal: AbortSignal.timeout(5_000),
+    });
+    void table.webContents
+      .executeJavaScript('document.querySelector(\'nav a[href="table-1.html"]\').click()')
+      .catch(() => {});
+    await tableLoaded;
+    assert.equal(
+      await table.webContents.executeJavaScript('document.querySelector("td").textContent'),
+      'last',
+    );
+    assert.equal(await table.webContents.executeJavaScript(sourceControlX), firstSourceControlX);
+    await observe('csv-second', table);
+    preview.close('csv');
+    assert.equal(root.contentView.children.length, 1);
+    snapshots.push('csv-first.png', 'csv-second.png');
+    const zip = await new JSZip()
+      .file('notes.txt', 'archive entry')
+      .generateAsync({ type: 'nodebuffer' });
+    for (const [name, bytes] of [
+      ['archive.docx', zip],
+      ['damaged.zip', zip.subarray(0, 30)],
+    ] as const) {
+      await assert.rejects(
+        preview.open({
+          id: 'zip',
+          generation: 1,
+          target,
+          bounds,
+          window,
+          check() {},
+          async materialize(path) {
+            await writeFile(path, bytes);
+            return { name, mediaType: 'application/octet-stream', size: String(bytes.length) };
+          },
+        }),
+        /preview_format_unavailable/,
+      );
+      assert.equal(root.contentView.children.length, 1);
+    }
+    if (process.env.KITE_PREVIEW_TEST_MEDIA === '1') {
+      async function openMedia(id: string, extension: string) {
+        const bytes = await readFile(join(directory, `playback.${extension}`));
+        await preview.open({
+          id,
+          generation: 1,
+          target,
+          bounds,
+          window,
+          check() {},
+          async materialize(path) {
+            await writeFile(path, bytes);
+            return {
+              name: '样本.bin',
+              mediaType: 'application/octet-stream',
+              size: String(bytes.length),
+            };
+          },
+        });
+        return present(id);
+      }
+      const movie = await openMedia('mp4', 'mp4');
+      const movieContents = movie.webContents;
+      const metadata = await movie.webContents.executeJavaScript(`(async () => {
+        const video = document.getElementById('video');
+        await Promise.race([
+          video.readyState >= 1 ? Promise.resolve() : new Promise((resolve,reject) => {
+            video.addEventListener('loadedmetadata', resolve, {once:true});
+            video.addEventListener('error', () => reject(Error('video error '+video.error?.code)), {once:true});
+          }),
+          new Promise((_,reject) => setTimeout(() => reject(Error('video metadata timeout '+video.error?.code)), 6000))
+        ]);
+        return [video.videoWidth,video.videoHeight,video.paused,video.duration];
+      })()`);
+      assert.deepEqual(metadata, [160, 96, true, 3]);
+      await observe('mp4-ready', movie);
+      await movie.webContents.executeJavaScript(
+        `
+        (async () => {
+          const video = document.getElementById('video');
+          video.muted = true;
+          await video.play();
+          const deadline = performance.now() + 5000;
+          while (video.currentTime < 0.25) {
+            if (performance.now() > deadline) throw Error('MP4 did not advance');
+            await new Promise(resolve => setTimeout(resolve, 40));
+          }
+          video.pause();
+          video.currentTime = 2;
+          while (video.seeking || video.readyState < 2) {
+            if (performance.now() > deadline) throw Error('MP4 seek did not finish');
+            await new Promise(resolve => setTimeout(resolve, 40));
+          }
+        })()
+      `,
+        true,
+      );
+      assert.equal(
+        await movie.webContents.executeJavaScript('document.getElementById("video").currentTime'),
+        2,
+      );
+      await observe('mp4-seeked', movie);
+      await movie.webContents.executeJavaScript('document.getElementById("video").play()', true);
+      preview.present({ previewId: 'mp4', generation: 1, presentationRevision: 2, bounds: null });
+      await movie.webContents.executeJavaScript(`(async () => {
+        const deadline = performance.now() + 2500;
+        while (!document.getElementById('video').paused) {
+          if (performance.now() > deadline) throw Error('hidden MP4 did not pause');
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+      })()`);
+      const motion = await openMedia('gif', 'gif');
+      assert.equal(movieContents.isDestroyed(), true);
+      await observe('gif-still', motion);
+      await motion.webContents.executeJavaScript(`(async () => {
+        const button = document.getElementById('image-animation-toggle');
+        button.click();
+        const deadline = performance.now() + 6000;
+        while (button.getAttribute('aria-pressed') !== 'true') {
+          if (performance.now() > deadline) throw Error('GIF playback did not start');
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+      })()`);
+      const frameHashes = new Set();
+      for (let index = 0; index < 8 && frameHashes.size < 2; index++) {
+        frameHashes.add(
+          createHash('sha256')
+            .update((await motion.webContents.capturePage()).toPNG())
+            .digest('hex'),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.equal(frameHashes.size, 2);
+      await observe('gif-playing', motion);
+      await motion.webContents.executeJavaScript(
+        'document.getElementById("image-animation-toggle").click()',
+      );
+      assert.equal(
+        await motion.webContents.executeJavaScript(
+          'document.querySelector(".image-animation") === null',
+        ),
+        true,
+      );
+      preview.close('gif');
+      assert.equal(root.contentView.children.length, 1);
+      snapshots.push('mp4-ready.png', 'mp4-seeked.png', 'gif-still.png', 'gif-playing.png');
+      const damaged = (await readFile(join(directory, 'playback.mp4'))).subarray(0, 32);
+      await preview.open({
+        id: 'bad-mp4',
+        generation: 1,
+        target,
+        bounds,
+        window,
+        check() {},
+        async materialize(path) {
+          await writeFile(path, damaged);
+          return { name: 'damaged.mp4', mediaType: 'video/mp4', size: String(damaged.length) };
+        },
+      });
+      const failed = present('bad-mp4');
+      await failed.webContents.executeJavaScript(`(async () => {
+        const failure = document.getElementById('video-error');
+        const deadline = performance.now() + 5000;
+        while (failure.hidden) {
+          if (performance.now() > deadline) throw Error('video failure not displayed');
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+      })()`);
+      assert.equal(
+        await failed.webContents.executeJavaScript(
+          'getComputedStyle(document.getElementById("video")).visibility',
+        ),
+        'hidden',
+      );
+      await observe('mp4-failure', failed);
+      preview.close('bad-mp4');
+      assert.equal(root.contentView.children.length, 1);
+      snapshots.push('mp4-failure.png');
+    }
+    if (process.env.KITE_PREVIEW_TEST_IMAGE_FORMATS === '1') {
+      async function navigate(view: WebContentsView, selector: string) {
+        const loaded = once(view.webContents, 'did-finish-load', {
+          signal: AbortSignal.timeout(8_000),
+        });
+        void view.webContents
+          .executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`)
+          .catch(() => {});
+        await loaded;
+      }
+      async function imageWidth(view: WebContentsView) {
+        return view.webContents.executeJavaScript(`(async () => {
+          const image = document.getElementById("image-overview");
+          await image.decode();
+          return Number(image.dataset.sourceWidth);
+        })()`);
+      }
+      for (const [id, bytes, mediaType, width] of [
+        ['bmp', bitmapSample(), 'image/bmp', 3],
+        ['svg', svgSample, 'image/svg+xml', 31],
+        ['heic', heicSample, 'image/heic', 24],
+        ['tiff', tiffSample(), 'image/tiff', 20],
+      ] as const) {
+        const opened = await preview.open({
+          id,
+          generation: 1,
+          target,
+          bounds,
+          window,
+          check() {},
+          async materialize(path) {
+            await writeFile(path, bytes);
+            return {
+              name: '源文件.bin',
+              mediaType: 'application/octet-stream',
+              size: String(bytes.length),
+            };
+          },
+        });
+        assert.equal(opened.status, 'ready');
+        assert.equal('mediaType' in opened && opened.mediaType, mediaType);
+        const picture = present(id);
+        assert.equal(await imageWidth(picture), width);
+        await observe(`${id}-display`, picture);
+        if (id === 'svg') {
+          assert.equal(
+            await picture.webContents.executeJavaScript(
+              'document.querySelectorAll(\'pre, a[href^="text-"]\').length',
+            ),
+            0,
+          );
+          const url = picture.webContents.getURL();
+          await picture.webContents.executeJavaScript('location.href="text-0.html"');
+          assert.equal(picture.webContents.getURL(), url);
+          assert.equal(await imageWidth(picture), width);
+        }
+        if (id === 'tiff') {
+          await navigate(picture, 'a[href="tiff-2.html"]');
+          assert.equal(await imageWidth(picture), 8);
+          await observe('tiff-second', picture);
+          await navigate(picture, 'a[href="tiff-1.html"]');
+          assert.equal(await imageWidth(picture), width);
+        }
+        preview.close(id);
+        assert.equal(root.contentView.children.length, 1);
+        snapshots.push(`${id}-display.png`);
+      }
+      snapshots.push('tiff-second.png');
+      await assert.rejects(
+        preview.open({
+          id: 'malformed-svg',
+          generation: 1,
+          target,
+          bounds,
+          window,
+          check() {},
+          async materialize(path) {
+            const bytes = Buffer.from('<broken-markup>');
+            await writeFile(path, bytes);
+            return {
+              name: 'broken.svg',
+              mediaType: 'application/octet-stream',
+              size: String(bytes.length),
+            };
+          },
+        }),
+        /native_image_display_format_unsupported/,
+      );
+      assert.equal(root.contentView.children.length, 1);
+    }
     const sources: string[] = process.env.KITE_PREVIEW_FIXTURE_SOURCES
       ? JSON.parse(process.env.KITE_PREVIEW_FIXTURE_SOURCES)
       : process.env.KITE_PREVIEW_FIXTURE_SOURCE
@@ -173,7 +559,7 @@ void app.whenReady().then(async () => {
           };
         },
       };
-      const openOffice = async (input: typeof request) => {
+      const openOffice = async (input: typeof request): Promise<WebFrameMain> => {
         const prepared = await preview.open(input);
         if (prepared.status !== 'frame') throw Error('expected preview frame');
         assert.equal(prepared.mediaType, expectedType);

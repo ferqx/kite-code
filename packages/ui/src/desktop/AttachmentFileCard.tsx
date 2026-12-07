@@ -59,6 +59,28 @@ export function AttachmentCard({ name, media, preview, remove, children }: Attac
   );
 }
 
-export function AttachmentFileCard({ name, children }: { name: string; children?: ReactNode }) {
-  return <AttachmentCard name={name}>{children}</AttachmentCard>;
+export function AttachmentFileCard({
+  name,
+  preview,
+  children,
+}: {
+  name: string;
+  preview?: AttachmentCardProps['preview'];
+  children?: ReactNode;
+}) {
+  return (
+    <AttachmentCard name={name}>
+      {preview && (
+        <NativeButton
+          type="button"
+          className="composer-file-preview-trigger"
+          aria-label={preview.label}
+          aria-busy={preview.busy || undefined}
+          disabled={preview.disabled}
+          onClick={preview.open}
+        />
+      )}
+      {children}
+    </AttachmentCard>
+  );
 }

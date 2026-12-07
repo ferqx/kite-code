@@ -1,3 +1,4 @@
+import { filePreviewHeaderType, hasSvgPreviewRoot } from '@kite-ai/trajectory';
 import {
   isNativeImageDisplayEdge,
   type NativeImageDisplayEdge,
@@ -17,17 +18,25 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   return value >>> 0;
 });
 
-export function imageDisplaySignature(data: Buffer): 'png' | 'jpeg' | 'webp' | 'gif' | undefined {
+type DisplayFormat = 'png' | 'jpeg' | 'webp' | 'gif' | 'avif' | 'bmp' | 'svg' | 'heic' | 'tiff';
+
+export function imageDisplaySignature(data: Buffer): DisplayFormat | undefined {
   if (data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'png';
   if (data[0] === 255 && data[1] === 216) return 'jpeg';
   if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP')
     return 'webp';
   if (['GIF87a', 'GIF89a'].includes(data.toString('ascii', 0, 6))) return 'gif';
+  const type = filePreviewHeaderType(data);
+  if (type === 'image/avif') return 'avif';
+  if (type === 'image/tiff') return 'tiff';
+  if (type === 'image/bmp') return 'bmp';
+  if (type === 'image/heic') return 'heic';
+  if (!type && hasSvgPreviewRoot(data.subarray(0, 32 * 1024))) return 'svg';
   return undefined;
 }
 
 /** Container validation runs in the codec process, before native pixel decoding. */
-export function imageDisplayContainer(bytes: Uint8Array): 'png' | 'jpeg' | 'webp' | 'gif' {
+export function imageDisplayContainer(bytes: Uint8Array): DisplayFormat {
   if (!bytes.length) invalid();
   if (bytes.length > nativeImageDisplaySourceByteLimit)
     throw Error('native_image_display_source_too_large');
@@ -107,6 +116,8 @@ export function imageDisplayContainer(bytes: Uint8Array): 'png' | 'jpeg' | 'webp
     }
     return invalid();
   }
+  // libheif validates the remaining boxes and sample boundaries during decode.
+  if (format) return format;
   throw Error('native_image_display_format_unsupported');
 }
 

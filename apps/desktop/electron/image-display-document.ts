@@ -20,6 +20,12 @@ export function imageDisplayDocument(
     animated: boolean;
   },
   hosted = false,
+  options?: {
+    navigation?: string;
+    overview?: string;
+    allowRegions?: boolean;
+    animateGif?: boolean;
+  },
 ) {
   return `<!doctype html><html lang="zh-CN" class="kite-file-preview-chrome${hosted ? ' hosted-image' : ''}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
 ${isolatedPreviewChromeCss}
@@ -35,12 +41,18 @@ body{margin:0;font:13px/1.4 var(--office-font);background:var(--office-backgroun
 #image-zoom{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font:inherit;--border:var(--office-border);--card:var(--office-card);--foreground:var(--office-foreground);--scrollbar-thumb:color-mix(in srgb,var(--foreground) 10%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,var(--foreground) 18%,transparent)}
 .image-messages{display:grid;min-width:0;font-size:12px;line-height:16px;color:var(--office-muted)}
 .image-messages:not(:has([role=note],[role=status]:not([hidden]))){display:none}
+.image-document-navigation{display:flex;flex:none;align-items:center;gap:8px;font-size:12px;white-space:nowrap}
+.image-document-navigation a{color:inherit;text-underline-offset:3px}
+.image-document-navigation [aria-disabled="true"]{color:var(--office-muted)}
 #image-region-retry{border:0;border-radius:6px;padding:1px 4px;min-height:22px;background:transparent;color:inherit;font:inherit;text-decoration:underline;cursor:pointer}
 #image-region-retry:hover{background:var(--office-hover)}#image-region-retry:focus-visible{outline:1px solid var(--office-foreground)}
+#image-animation-toggle{border:1px solid var(--office-border);border-radius:999px;color:inherit;background:var(--office-card);padding:2px 9px;min-height:24px;white-space:nowrap;font:inherit;cursor:pointer}
+#image-animation-toggle:hover{background:var(--office-hover)}
+.image-animation{position:absolute;inset:0;width:100%;height:100%}
 #image-stage{position:relative;margin:${imageDisplayToolbarHeight}px auto 0}#image-overview{position:absolute;inset:0;width:100%;height:100%;max-width:none}.image-region{position:absolute;pointer-events:none;max-width:none}
 /* The host owns zoom on deliveries. Reserve space in the image only for an actual note or retry. */
 .hosted-image #image-toolbar{height:auto;min-height:0;padding:0;position:sticky;top:0;left:0;width:100vw}
-.hosted-image #image-toolbar:has([role=note],[role=status]:not([hidden])){padding:2px 8px}
+.hosted-image #image-toolbar:has([role=note],[role=status]:not([hidden]),#image-animation-toggle){padding:2px 8px}
 .hosted-image #image-stage{margin:0 auto}
 </style>
 <div id="image-toolbar">${
@@ -51,6 +63,6 @@ body{margin:0;font:13px/1.4 var(--office-font);background:var(--office-backgroun
 <select id="image-zoom" data-slot="native-select" aria-label="图片缩放"><optgroup label=""><option value="fit">适合宽度</option><option value="out">缩小</option><option value="in">放大</option>
 ${[0.5, 0.75, 1, 1.25, 1.5, 2].map((scale) => `<option value="${scale}">${scale === 1 ? '100% 原始大小' : `${scale * 100}%`}</option>`).join('')}
 <option value="current" hidden></option></optgroup></select></label></div>`
-  }<div class="image-messages">${image.animated ? '<span role="note">动画图片 · 首帧预览</span>' : ''}<span id="image-region-status" role="status" hidden>高清暂不可用 <button id="image-region-retry" type="button">重试</button></span></div></div>
-<div id="image-stage"><img id="image-overview" src="image" width="${image.width}" height="${image.height}" data-source-width="${image.sourceWidth}" data-source-height="${image.sourceHeight}" alt="图片预览"></div>${hosted ? '' : `<script>${imageDisplayViewportScript(image)}</script>`}</html>`;
+  }${options?.navigation ?? ''}${options?.animateGif ? '<button id="image-animation-toggle" type="button" aria-pressed="false">播放动图</button>' : ''}<div class="image-messages">${image.animated && !options?.animateGif ? '<span role="note">动画图片 · 首帧预览</span>' : ''}<span id="image-region-status" role="status" hidden>高清暂不可用 <button id="image-region-retry" type="button">重试</button></span><span id="image-animation-error" role="status" hidden>无法播放此动图</span></div></div>
+<div id="image-stage"><img id="image-overview" src="${options?.overview ?? 'image'}" width="${image.width}" height="${image.height}" data-source-width="${image.sourceWidth}" data-source-height="${image.sourceHeight}" alt="图片预览"></div>${hosted ? '' : `<script>${imageDisplayViewportScript(image, false, options?.allowRegions)}</script>`}</html>`;
 }

@@ -1,4 +1,8 @@
-import { officeKindFromMediaType, pdfPreviewMediaType } from '@kite-ai/trajectory';
+import {
+  officeKindFromMediaType,
+  pdfPreviewMediaType,
+  svgPreviewMediaType,
+} from '@kite-ai/trajectory';
 
 export function previewOfficeKind(name: string, mediaType = '') {
   const known = officeKindFromMediaType(mediaType);
@@ -17,11 +21,21 @@ export function filePreviewFormat(name: string, mediaType = '') {
   const extension = /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase();
   const office = previewOfficeKind(name, mediaType);
   if (office) return office === 'pdf' ? 'pdf' : 'office';
-  if (/^image\/(png|jpeg|webp|gif)$/.test(mediaType)) return 'image';
+  if (
+    mediaType === svgPreviewMediaType ||
+    /^image\/(png|jpeg|webp|gif|avif|bmp|heic|heif)$/.test(mediaType)
+  )
+    return 'image';
   if (mediaType === 'text/markdown') return 'markdown';
   if (mediaType === 'application/json') return 'code';
   if (!mediaType || mediaType === 'application/octet-stream') {
-    if (extension && ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) return 'image';
+    if (
+      extension &&
+      ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp', 'heic', 'heif', 'svg'].includes(
+        extension,
+      )
+    )
+      return 'image';
     if (extension && ['md', 'markdown'].includes(extension)) return 'markdown';
   }
   if (
@@ -62,7 +76,6 @@ export function filePreviewFormat(name: string, mediaType = '') {
       'yml',
       'toml',
       'xml',
-      'svg',
     ].includes(extension)
   )
     return 'code';

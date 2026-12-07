@@ -55,6 +55,8 @@ Files 的 observation 沿原 Tool 结果交给 [Agent 子取证预览](../../pac
 
 Desktop 办公文件预览仍由 Main 校验当前会话、文件及源版本。交付列表的内容识别只提供类型提示，Main 按原来源校验完整快照，再选择对应的受限预览。PDF 页接口使用原归档权限和实际 PDF 内容，OOXML 继续在沙箱核完整容器和解压预算。 [类型识别边界](../../packages/agent/src/business/output-collection.README.md#存储与读取)文件卡的系统打开入口只接受原产物目标，Main 验证当前窗口和准入，按支持的文件格式将独立校验副本交给系统应用。沙箱 iframe 的资源地址仅绑定本次预览和准确子帧，取消／替换撤销资源资格。宿主将命中预览的触控板缩放增量单向传给该帧，接收侧核对直属父窗口，缩放只改变预览比例。选区只作描述证据，明确发送仍走可信输入和原命令身份。 [预览机制与验证](../../apps/desktop/README.md#预览工具栏与修改请求)
 
+用户消息的普通附件经 Main 核对原消息和附件身份后预览。配对 Service 可按已保存附件的原会话引用和摘要为 Desktop 生成 PDF 页图，沿用附件读取主体和范围。该读取只返回派生页图及文字层。 [附件私有存储边界](private-artifact-storage.md)
+
 Plan 切回先前 ID 时仅从同 Session 已封存版本解析该目标文件，核原登记、摘要与实际基线，再沿原 publication／current CAS 保存新版本；不因文件存在而覆盖或恢复旧批准。Service 上传正文 reader 归现有 HTTP 关闭取消域，原 admission 持有至调用结算；关闭触发的提前结束不构成完整上传，已进入发布的原调用不因关闭重放。准确失败窗口与回归分别归上述 Planning owner 及 [Service owner](../../apps/service/README.md)。
 
 Service 的最终 listener 关闭位于 Runtime、已接纳 HTTP 资源、正文流及 Artifact/Store 全部结算之后；客户端未消费的已完成响应不继续保活进程。该传输收尾不替代原 Job 停止证明，不提前结束读取或发布，也不释放失败 drain 的资源。实现与真实背压回归归 [Service owner](../../apps/service/README.md)，取舍归[原子关闭决定](../../.agents/notes/implemented/architecture/2026-10-02-atomic-service-shutdown.md)。

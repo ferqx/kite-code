@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { terminalBundledNotices } from '../../../../scripts/release/terminal-dependencies';
 import { buildImageDisplay } from '../../scripts/build-image-display';
+import { heicSample } from '../image-file-formats.fixture';
 
 // Real Electron Root/isolated preload/IPC/Main/child, without a Service, model or user profile.
 // Linux needs its graphical test environment; the pure codec suite remains independent.
@@ -28,6 +29,7 @@ test.skipIf(!available)(
         .toBuffer();
       const originalHash = sha256(source);
       await writeFile(join(directory, 'source.png'), source);
+      await writeFile(join(directory, 'source.heic'), heicSample);
       await writeFile(
         join(directory, 'index.html'),
         '<!doctype html><html><body><div id="root"></div></body></html>',
@@ -46,7 +48,7 @@ test.skipIf(!available)(
         `import {app,BrowserWindow,ipcMain} from 'electron';
 import {join} from 'node:path';import {readFile,writeFile} from 'node:fs/promises';import {pathToFileURL} from 'node:url';
 import {createNativeImageDisplayHost} from ${JSON.stringify(host)};
-import {disposeImageDisplay} from ${JSON.stringify(service)};
+import {disposeImageDisplay,renderImageDisplay} from ${JSON.stringify(service)};
 const root=app.getAppPath();app.setPath('userData',join(root,'fixture-profile'));app.on('window-all-closed',()=>{});
 app.whenReady().then(async()=>{let window;let host;try{
 window=new BrowserWindow({show:false,webPreferences:{preload:join(root,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
@@ -55,7 +57,8 @@ const bytes=await readFile(join(root,'source.png'));
 const reply=await window.webContents.executeJavaScript('window.kiteNativeImageDisplay.render({id:"probe",bytes:new Uint8Array('+JSON.stringify([...bytes])+'),mediaType:"image/png",edge:512})');
 const region={left:12,top:8,width:24,height:16};
 const roi=await window.webContents.executeJavaScript('window.kiteNativeImageDisplay.render({id:"roi-probe",bytes:new Uint8Array('+JSON.stringify([...bytes])+'),mediaType:"image/png",edge:2048,region:'+JSON.stringify(region)+'})');
-await writeFile(join(root,'reply.json'),JSON.stringify(reply.ok?{ok:true,width:reply.value.width,height:reply.value.height,mimeType:reply.value.mimeType,bytes:reply.value.bytes.byteLength,roi:roi.ok?{width:roi.value.width,height:roi.value.height,sourceWidth:roi.value.sourceWidth,sourceHeight:roi.value.sourceHeight,region:roi.value.region}:roi}:reply));
+const heic=await renderImageDisplay({source:{path:join(root,'source.heic')},mediaType:'image/heic',edge:512,signal:new AbortController().signal});
+await writeFile(join(root,'reply.json'),JSON.stringify(reply.ok?{ok:true,width:reply.value.width,height:reply.value.height,mimeType:reply.value.mimeType,bytes:reply.value.bytes.byteLength,heic:{width:heic.width,height:heic.height},roi:roi.ok?{width:roi.value.width,height:roi.value.height,sourceWidth:roi.value.sourceWidth,sourceHeight:roi.value.sourceHeight,region:roi.value.region}:roi}:reply));
 host.dispose();await disposeImageDisplay();window.destroy();app.exit(reply.ok&&roi.ok?0:2);
 }catch(error){await writeFile(join(root,'reply.json'),JSON.stringify({error:String(error),stack:error?.stack}));host?.dispose();await disposeImageDisplay().catch(()=>{});window?.destroy();app.exit(3);}});`,
       );
@@ -98,7 +101,7 @@ host.dispose();await disposeImageDisplay();window.destroy();app.exit(reply.ok&&r
         const expected = terminalBundledNotices({
           repositoryRoot: resolve(import.meta.dir, '../../../..'),
           workspaceRoot: resolve(import.meta.dir, '../..'),
-          names: ['sharp'],
+          names: ['sharp', 'libheif-js'],
         });
         for (const pkg of expected.packages) {
           expect(notices).toContain(`${pkg.name} ${pkg.version}`);
@@ -143,6 +146,7 @@ host.dispose();await disposeImageDisplay();window.destroy();app.exit(reply.ok&&r
               height: 48,
               mimeType: 'image/webp',
               bytes: expect.any(Number),
+              heic: { width: 24, height: 16 },
               roi: {
                 width: 24,
                 height: 16,
@@ -153,6 +157,7 @@ host.dispose();await disposeImageDisplay();window.destroy();app.exit(reply.ok&&r
             },
           });
           expect(sha256(await readFile(join(directory, 'source.png')))).toBe(originalHash);
+          expect(sha256(await readFile(join(directory, 'source.heic')))).toBe(sha256(heicSample));
         } finally {
           if (timer) clearTimeout(timer);
           if (!closed) child.kill('SIGKILL');

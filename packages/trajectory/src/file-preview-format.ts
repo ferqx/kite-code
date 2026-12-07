@@ -1,5 +1,8 @@
 export const pdfPreviewMediaType = 'application/pdf';
 export const zipPreviewMediaType = 'application/zip';
+export const svgPreviewMediaType = 'image/svg+xml';
+export const tiffPreviewMediaType = 'image/tiff';
+export const mp4PreviewMediaType = 'video/mp4';
 export const officePreviewMediaTypes = {
   word: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   excel: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -31,6 +34,47 @@ export function filePreviewHeaderType(bytes: Uint8Array) {
     )
       return 'image/gif';
     if (start === 0x504b0304 || start === 0x504b0506) return zipPreviewMediaType;
+    if (
+      start === 0x49492a00 ||
+      start === 0x4d4d002a ||
+      start === 0x49492b00 ||
+      start === 0x4d4d002b
+    )
+      return tiffPreviewMediaType;
+    if (view.getUint16(0) === 0x424d && bytes.byteLength >= 18) {
+      const offset = view.getUint32(10, true);
+      const headerSize = view.getUint32(14, true);
+      if ([12, 40, 52, 56, 108, 124].includes(headerSize) && offset >= 14 + headerSize)
+        return 'image/bmp';
+    }
+    if (
+      start >= 16 &&
+      start <= bytes.byteLength &&
+      start <= filePreviewHeaderBytes &&
+      view.getUint32(4) === 0x66747970 &&
+      start % 4 === 0
+    ) {
+      let heic = false;
+      let mp4 = false;
+      for (let offset = 8; offset < start; offset += offset === 8 ? 8 : 4) {
+        const brand = view.getUint32(offset);
+        if (brand === 0x61766966 || brand === 0x61766973) return 'image/avif';
+        if (
+          [0x68656963, 0x68656978, 0x6865696d, 0x68656973, 0x68657663, 0x68657678].includes(brand)
+        )
+          heic = true; // heic, heix, heim, heis, hevc, hevx
+        if (
+          [
+            0x69736f6d, 0x69736f32, 0x69736f35, 0x69736f36, 0x6d703431, 0x6d703432, 0x61766331,
+            0x4d345620,
+          ].includes(brand)
+        )
+          mp4 = true; // isom, iso2, iso5, iso6, mp41, mp42, avc1, M4V
+      }
+      if (heic) return 'image/heic';
+      const major = view.getUint32(8);
+      if (mp4 && major !== 0x4d344120 && major !== 0x71742020) return mp4PreviewMediaType;
+    }
   }
   const end = Math.min(filePreviewHeaderBytes, bytes.byteLength);
   let at = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
@@ -46,6 +90,35 @@ export function filePreviewHeaderType(bytes: Uint8Array) {
   )
     return pdfPreviewMediaType;
   return undefined;
+}
+
+/** Recognize an XML SVG root within a bounded prefix, without following XML resources. */
+export function hasSvgPreviewRoot(bytes: Uint8Array) {
+  const encoding =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? 'utf-16be'
+        : 'utf-8';
+  try {
+    let text = new TextDecoder(encoding, { fatal: true })
+      .decode(bytes, { stream: true })
+      .trimStart();
+    if (text.startsWith('<?xml')) {
+      const end = text.indexOf('?>');
+      if (end === -1) return false;
+      text = text.slice(end + 2).trimStart();
+    }
+    while (text.startsWith('<!--')) {
+      const end = text.indexOf('-->');
+      if (end === -1) return false;
+      text = text.slice(end + 3).trimStart();
+    }
+    // The complete XML still goes through the isolated codec.
+    return /^<svg(?=[\s/>])/u.test(text) || /^<!DOCTYPE\s+svg\b/u.test(text);
+  } catch {
+    return false;
+  }
 }
 
 /** Interpret the ordinary ZIP footer without expanding entries. The input may be only the tail. */
@@ -65,8 +138,8 @@ export function previewZipDirectory(tail: Uint8Array, fileSize = tail.byteLength
   const offset = view.getUint32(end + 16, true);
   const size = view.getUint32(end + 12, true);
   if (
-    !count ||
     count > 20000 ||
+    (!count && size !== 0) ||
     count !== view.getUint16(end + 8, true) ||
     offset + size !== fileSize - tail.byteLength + end
   )
@@ -121,6 +194,14 @@ export function officeTypeFromZipDirectory(directory: Uint8Array, count: number)
 
 export const textPreviewByteLimit = 2 * 1024 * 1024;
 
+export function isReadablePreviewText(text: string) {
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code < 32 && code !== 9 && code !== 10 && code !== 13) return false;
+  }
+  return true;
+}
+
 export function previewUtf8(bytes: Uint8Array): string | undefined {
   try {
     const encoding =
@@ -130,11 +211,7 @@ export function previewUtf8(bytes: Uint8Array): string | undefined {
           ? 'utf-16be'
           : 'utf-8';
     const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-    for (let index = 0; index < text.length; index++) {
-      const code = text.charCodeAt(index);
-      if (code < 32 && code !== 9 && code !== 10 && code !== 13) return undefined;
-    }
-    return text;
+    return isReadablePreviewText(text) ? text : undefined;
   } catch {
     return undefined;
   }

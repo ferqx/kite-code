@@ -17,6 +17,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { NativeBridge } from './native-bridge';
 import { nativeImageDisplaySourceByteLimit } from './native-image-display-bridge';
 import type { NativeImageOriginalScope, NativeImagePreviews } from './native-image-previews';
+import type { NativeLocalAttachmentTarget, NativeUploadTarget } from './native-output-files';
 
 type Props = {
   bridge: NativeBridge;
@@ -25,6 +26,8 @@ type Props = {
   historyEpoch: number;
   message: Message;
   readAvailable: boolean;
+  openFile?: (file: NativeUploadTarget | NativeLocalAttachmentTarget) => void;
+  localFileReferences?: boolean;
   previews: NativeImagePreviews;
   images?: readonly ImageDescriptor[];
   childHandle?: string;
@@ -546,9 +549,42 @@ export function NativeUserImages(props: Props) {
         count={(props.message.files?.length ?? 0) + (images?.length ?? 0)}
         className="native-user-images"
       >
-        {props.message.files?.map((file, index) => (
-          <AttachmentFileCard name={file.name} key={`${index}/${file.uri}`} />
-        ))}
+        {props.message.files?.map((file, index) => {
+          const reference = file.reference;
+          const openFile = props.message.status === 'complete' ? props.openFile : undefined;
+          return (
+            <AttachmentFileCard
+              name={file.name}
+              key={`${index}/${file.uri}`}
+              preview={
+                openFile &&
+                (reference || (props.localFileReferences && file.uri.startsWith('file://')))
+                  ? {
+                      label: `预览 ${file.name}`,
+                      disabled: !readAvailable,
+                      open: () =>
+                        openFile(
+                          reference
+                            ? {
+                                key: JSON.stringify(['upload', reference.id]),
+                                messageId: props.message.id,
+                                referenceId: reference.id,
+                                name: file.name,
+                                mediaType: reference.mediaType,
+                              }
+                            : {
+                                key: JSON.stringify(['attachment', props.message.id, index]),
+                                messageId: props.message.id,
+                                fileIndex: index,
+                                name: file.name,
+                              },
+                        ),
+                    }
+                  : undefined
+              }
+            />
+          );
+        })}
         {images?.map((image, index) => (
           <NativeUserImage
             {...props}

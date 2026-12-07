@@ -102,6 +102,9 @@ export interface ImageGalleryPresentationProps {
   onDetailError?: (requestId: string) => void;
   onDetailRetry?: () => void;
   onDisplayDemand?: (id: string, pixels: number) => void;
+  animation?: 'available' | 'loading' | 'playing' | 'error';
+  animationSrc?: string;
+  onAnimationChange?: (play: boolean) => void;
 }
 
 /** Native may supply its existing full-window transparent presentation host. */
@@ -278,6 +281,9 @@ export function ImageGallerySurface({
   onDetailCommit,
   onDetailError,
   onDetailRetry,
+  animation,
+  animationSrc,
+  onAnimationChange,
 }: ImageGalleryPresentationProps) {
   const index = images.findIndex((image) => image.id === selectedId);
   const image = images[index];
@@ -285,6 +291,7 @@ export function ImageGallerySurface({
   const [committed, setCommitted] = useState<GalleryBuffer>();
   const committedRef = useRef<GalleryBuffer | undefined>(undefined);
   const [failedToken, setFailedToken] = useState<number>();
+  const [decodedAnimation, setDecodedAnimation] = useState<string>();
   const [zoom, setZoom] = useState(1);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const content = useRef<HTMLDivElement>(null);
@@ -496,11 +503,28 @@ export function ImageGallerySurface({
         <div className="image-gallery-toolbar">
           <span className="image-gallery-caption" aria-live="polite">
             <span title={caption.name}>{caption.name}</span>
-            {caption.display?.frame === 'first' && <span>动画首帧</span>}
+            {caption.display?.frame === 'first' && !animation && <span>动画首帧</span>}
+            {animation === 'error' && <span>无法播放此动图</span>}
             <span>
               {caption.index + 1} / {caption.total}
             </span>
           </span>
+          {animation && onAnimationChange && (
+            <NativeButton
+              className="image-gallery-control image-gallery-animation-control"
+              type="button"
+              disabled={committed?.id !== selectedId}
+              aria-busy={animation === 'loading' || undefined}
+              aria-pressed={animation === 'playing'}
+              onClick={() => onAnimationChange(animation !== 'loading' && animation !== 'playing')}
+            >
+              {animation === 'loading'
+                ? '取消播放'
+                : animation === 'playing'
+                  ? '停止动图'
+                  : '播放动图'}
+            </NativeButton>
+          )}
           {allowDownload &&
             (ready ? (
               <a
@@ -550,6 +574,15 @@ export function ImageGallerySurface({
         <div className="image-gallery-viewport" ref={viewportRef} aria-busy={!ready && !failed}>
           {buffers.map((buffer) => {
             const displayed = buffer === committed;
+            const motion =
+              displayed &&
+              ready &&
+              animation === 'playing' &&
+              animationSrc &&
+              localImageSource(animationSrc)
+                ? animationSrc
+                : undefined;
+            const motionReady = !!motion && decodedAnimation === motion;
             let size: CSSProperties | undefined;
             if (
               displayed &&
@@ -576,11 +609,24 @@ export function ImageGallerySurface({
                   className="image-gallery-image"
                   src={buffer.src}
                   alt={buffer.name}
+                  style={motionReady ? { visibility: 'hidden' } : undefined}
                   draggable={false}
                   decoding="async"
                   onLoad={(event) => commit(buffer, event.currentTarget)}
                   onError={() => fail(buffer)}
                 />
+                {motion && (
+                  <img
+                    key={motion}
+                    className="image-gallery-animation"
+                    src={motion}
+                    alt={buffer.name}
+                    draggable={false}
+                    style={motionReady ? undefined : { visibility: 'hidden' }}
+                    onLoad={() => setDecodedAnimation(motion)}
+                    onError={() => onAnimationChange?.(false)}
+                  />
+                )}
                 {displayed &&
                   status === 'ready' &&
                   buffer.id === selectedId &&

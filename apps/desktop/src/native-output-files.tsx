@@ -430,7 +430,7 @@ export function useNativeOutputFiles(input: {
       return target(file);
     },
     recentOrder: recentScopes.get(key),
-    openUpload: async (file: NativeRecentUpload) => {
+    openUpload: async (file: NativeUploadTarget | NativeLocalAttachmentTarget) => {
       const { bridge, generation, viewSelection, historyEpoch } = input;
       if (
         !bridge ||
@@ -451,7 +451,9 @@ export function useNativeOutputFiles(input: {
           viewSelection,
           historyEpoch,
           messageId: file.messageId,
-          referenceId: file.referenceId,
+          ...('referenceId' in file
+            ? { referenceId: file.referenceId }
+            : { fileIndex: file.fileIndex }),
         });
         if (
           !result ||
@@ -466,7 +468,7 @@ export function useNativeOutputFiles(input: {
           result.storeId !== input.storeId ||
           result.sessionId !== input.sessionId ||
           result.name !== file.name ||
-          result.mediaType !== file.mediaType
+          ('referenceId' in file && result.mediaType !== file.mediaType)
         ) {
           if (uploadHandles.current.get(file.key) !== result.handleId)
             void bridge
@@ -481,7 +483,7 @@ export function useNativeOutputFiles(input: {
           value: {
             target: {
               kind: 'local-preview',
-              uploaded: true,
+              ...('referenceId' in file ? { uploaded: true as const } : {}),
               handleId: result.handleId,
               storeId: result.storeId,
               sessionId: result.sessionId,
@@ -492,12 +494,9 @@ export function useNativeOutputFiles(input: {
             requestId,
           },
         });
-      } catch (error) {
+      } catch {
         if (currentUploadView.current === uploadView && sequence.current === requestId) {
-          const tooLarge = error instanceof Error && error.message === 'local_preview_too_large';
-          operationHandlers.current.onError?.(
-            tooLarge ? '上传文件超过 64 MiB，无法预览' : '无法打开上传文件的预览，请重试',
-          );
+          operationHandlers.current.onError?.('无法打开附件预览，请检查文件后重试');
         }
       } finally {
         openingUploads.current.delete(pending);
@@ -1054,14 +1053,24 @@ function recentContentKey(storeId: string, sessionId: string, name: string, hash
   return hash ? JSON.stringify([storeId, sessionId, name, hash]) : undefined;
 }
 
-export interface NativeRecentUpload {
+export interface NativeUploadTarget {
   key: string;
-  pathKey?: string;
-  contentKey?: string;
   messageId: string;
   referenceId: string;
   name: string;
   mediaType: string;
+}
+
+export interface NativeLocalAttachmentTarget {
+  key: string;
+  messageId: string;
+  fileIndex: number;
+  name: string;
+}
+
+export interface NativeRecentUpload extends NativeUploadTarget {
+  pathKey?: string;
+  contentKey?: string;
   size: string;
   publishedAt: string;
 }

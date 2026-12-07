@@ -8897,6 +8897,8 @@ function NativeDesktopContent({
         viewSelection={selection.viewSelection ?? selection.viewGeneration}
         historyEpoch={state.historyEpoch ?? 0}
         message={message}
+        openFile={outputFiles.openUpload}
+        localFileReferences={state.localFileReferences}
         readAvailable={
           !selection.viewLoading && historyState.phase === 'complete' && !directory?.unavailable
         }

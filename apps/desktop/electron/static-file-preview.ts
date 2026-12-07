@@ -80,7 +80,10 @@ export function markdownPreview(text: string): string {
   };
   return previewDocument(render(tree as Node), 'markdown');
 }
-export function previewDocument(body: string, kind: 'text' | 'markdown' = 'text'): string {
+export function previewDocument(
+  body: string,
+  kind: 'text' | 'markdown' | 'table' = 'text',
+): string {
   return `<!doctype html><html class="kite-file-preview-chrome"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
 ${isolatedPreviewChromeCss}
 html{background:var(--office-background)}
@@ -102,6 +105,10 @@ blockquote{margin-inline:0;border-inline-start:3px solid var(--office-muted)}
 table{margin:0;border-collapse:collapse}
 :is(th,td){border-block-end:1px solid var(--office-border);padding:6px 10px;text-align:start}
 th{font-weight:600}
+.preview-pages{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;background:var(--office-background);padding-block:6px;margin-block-end:12px}
+.preview-pages a{color:var(--office-foreground);text-underline-offset:3px}
+.preview-pages [aria-disabled="true"]{color:var(--office-muted)}
+.table td{min-width:3ch;vertical-align:top;white-space:pre-wrap}
 hr{border:0;border-block-start:1px solid var(--office-border)}
 </style></head><body class="${kind}">${body}</body></html>`;
 }

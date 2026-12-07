@@ -48,6 +48,43 @@ test('PDF snapshot validates store/session/hash before renderer and preserves ca
   await expect(previews.renderPdfSnapshot(input, owner.signal)).rejects.toThrow();
 });
 
+test('saved PDF references are session scoped and checked before consuming bytes', async () => {
+  const { data: _, ...source } = input;
+  const saved = { ...source, refId: 'saved-ref' };
+  expect(PdfSnapshotRequest.safeParse(saved).success).toBe(true);
+  expect(PdfSnapshotRequest.safeParse({ ...saved, data: input.data }).success).toBe(false);
+  let started = 0;
+  const previews = createOutputPreviews(
+    {
+      ...runtime,
+      async readArtifactStream(request) {
+        expect(request).toMatchObject({
+          expectedStoreId: input.expectedStoreId,
+          sessionId: input.sessionId,
+          subjectId: 'test',
+          refId: 'saved-ref',
+          scope: { kind: 'session', id: input.sessionId },
+        });
+        return {
+          reference: { hash: '0'.repeat(64), size: String(bytes.length) },
+          content: {
+            async *[Symbol.asyncIterator]() {
+              started++;
+              yield bytes;
+            },
+          },
+        };
+      },
+    } as AgentRuntime,
+    '/unused',
+    'test',
+  );
+  await expect(previews.renderPdfSnapshot(saved, new AbortController().signal)).rejects.toThrow(
+    'output_preview_snapshot_invalid',
+  );
+  expect(started).toBe(0);
+});
+
 test('PDF UI text layer is optional, bounded and never accepts style markup', () => {
   const page = { page: 1, totalPages: 1, mediaType: 'image/png', data: 'iVBORw0KGgo=' };
   expect(schemas.OutputPdfPage.safeParse(page).success).toBe(true);

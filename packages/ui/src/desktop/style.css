@@ -9822,6 +9822,20 @@ body {
   width: 16px;
   height: 16px;
 }
+.image-gallery-animation-control {
+  width: auto;
+  padding-inline: 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.image-gallery-animation {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 .image-gallery-control:hover:not(:disabled),
 .image-gallery-zoom-reset:hover:not(:disabled),
 .image-gallery-retry:hover {
@@ -9934,6 +9948,21 @@ body {
   outline-offset: -2px;
 }
 .kite-client .composer-image-preview-trigger:disabled {
+  cursor: default;
+}
+.kite-client .composer-file-preview-trigger {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.kite-client .composer-file-preview-trigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.kite-client .composer-file-preview-trigger:disabled {
   cursor: default;
 }
 @media (max-width: 480px) {

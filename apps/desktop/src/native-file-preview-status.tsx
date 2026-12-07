@@ -20,11 +20,15 @@ export function filePreviewFailure(error?: unknown): PreviewFailure {
       return { message: '无法读取文件信息', retry: true, sourceUnavailable: true };
     case 'preview_format_unavailable':
       return { message: '暂不支持预览二进制文件' };
-    case 'preview_text_budget':
-      return { message: '文本过大，无法预览' };
+    case 'native_image_display_format_unsupported':
+      return { message: '暂不支持此图片的编码或结构' };
     case 'preview_text_encoding_unavailable':
       return { message: '暂不支持此文本编码' };
     case 'preview_image_budget':
+    case 'native_image_display_dimensions_exceeded':
+    case 'native_image_display_source_too_large':
+    case 'preview_file_source_budget':
+    case 'preview_pdf_source_budget':
     case 'preview_office_archive_budget':
     case 'preview_office_source_budget':
       return { message: '文件超出预览大小限制' };

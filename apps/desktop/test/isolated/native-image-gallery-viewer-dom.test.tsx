@@ -156,6 +156,43 @@ test('loading never borrows an unadmitted cached target; current image and capti
   expect(caption()).toContain('first.png');
 });
 
+test('switching away from a playing GIF retires the motion before the next image decodes', async () => {
+  await mount();
+  const state = ready();
+  const staticGif = {
+    status: 'ready' as const,
+    revision: 'still',
+    mimeType: 'image/webp' as const,
+    bytes: Uint8Array.of(1),
+    display: {
+      key: 'exact',
+      edge: 1024 as const,
+      sourceWidth: 1200,
+      sourceHeight: 800,
+      frame: 'first' as const,
+    },
+    animation: 'available' as const,
+  };
+  await receive({ ...state, image: staticGif });
+  await decode();
+  const first = displayed()!;
+  await receive({
+    ...state,
+    image: { ...staticGif, revision: 'animated', bytes: Uint8Array.of(2), animation: 'playing' },
+  });
+  const motion = document.querySelector<HTMLImageElement>('.image-gallery-animation')!;
+  expect(motion).not.toBeNull();
+  const motionSrc = motion.src;
+  expect(first.style.visibility).toBe('');
+  await act(async () => motion.dispatchEvent(new dom.window.Event('load')));
+  expect(displayed()).toBe(first);
+  expect(first.style.visibility).toBe('hidden');
+  await receive({ ...ready('b'), image: { status: 'loading' } });
+  expect(document.querySelector('.image-gallery-animation')).toBeNull();
+  expect(first.style.visibility).toBe('');
+  expect(revoked).toContain(motionSrc);
+});
+
 test('retry retires a failed target without breaking the old image, and close/session/hidden dispose every URL', async () => {
   await mount();
   await receive(ready('a'));

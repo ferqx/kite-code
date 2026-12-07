@@ -20,35 +20,68 @@ export function createOutputPreviews(
         sessionId: string;
         sourceHash: string;
         page: number;
-        data: string;
-      },
+      } & ({ data: string } | { refId: string }),
       signal: AbortSignal,
     ) {
       signal.throwIfAborted();
       if ((await runtime.getMetadata()).storeId !== input.expectedStoreId)
         throw new AgentError('store_identity_mismatch');
-      if (!(await runtime.getSession(input.sessionId))) throw new AgentError('session_not_found');
+      const originalSession = await runtime.getSession(input.sessionId);
+      if (!originalSession || originalSession.deletedAt) throw new AgentError('session_not_found');
       if (snapshots >= 2) throw new AgentError('output_preview_busy');
-      const bytes = Buffer.from(input.data, 'base64');
-      if (
-        bytes.length > 64 * 1024 * 1024 ||
-        bytes.toString('base64') !== input.data ||
-        createHash('sha256').update(bytes).digest('hex') !== input.sourceHash
-      )
-        throw new AgentError('output_preview_snapshot_invalid');
       snapshots++;
       let temporary: string | undefined;
       try {
         signal.throwIfAborted();
-        temporary = await mkdtemp(join(await realpath(tmpdir()), 'kite-pdf-snapshot-'));
+        let bytes: Buffer;
+        if ('refId' in input) {
+          const read = await runtime.readArtifactStream({
+            expectedStoreId: input.expectedStoreId,
+            sessionId: input.sessionId,
+            subjectId,
+            refId: input.refId,
+            scope: { kind: 'session', id: input.sessionId },
+            signal,
+          });
+          if (
+            read.reference.hash !== input.sourceHash ||
+            BigInt(read.reference.size) > 256n * 1024n * 1024n
+          )
+            throw new AgentError('output_preview_snapshot_invalid');
+          bytes = Buffer.allocUnsafe(Number(read.reference.size));
+          let offset = 0;
+          for await (const chunk of read.content) {
+            signal.throwIfAborted();
+            if (offset + chunk.byteLength > bytes.length)
+              throw new AgentError('output_preview_snapshot_invalid');
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          if (offset !== bytes.length || filePreviewHeaderType(bytes) !== pdfPreviewMediaType)
+            throw new AgentError('output_preview_snapshot_invalid');
+        } else {
+          bytes = Buffer.from(input.data, 'base64');
+          if (
+            bytes.length > 64 * 1024 * 1024 ||
+            bytes.toString('base64') !== input.data ||
+            createHash('sha256').update(bytes).digest('hex') !== input.sourceHash
+          )
+            throw new AgentError('output_preview_snapshot_invalid');
+          temporary = await mkdtemp(join(await realpath(tmpdir()), 'kite-pdf-snapshot-'));
+        }
         const result = await readCachedPdf(
           bytes,
           { pages: String(input.page), mode: 'image', textLayer: true },
-          { profilePath: temporary, storeId: input.expectedStoreId, sourceHash: input.sourceHash },
+          {
+            profilePath: temporary ?? profilePath,
+            storeId: input.expectedStoreId,
+            sourceHash: input.sourceHash,
+          },
           signal,
         );
         signal.throwIfAborted();
-        if (!(await runtime.getSession(input.sessionId))) throw new AgentError('session_not_found');
+        const session = await runtime.getSession(input.sessionId);
+        if (!session || session.deletedAt) throw new AgentError('session_not_found');
         const image = result.pages[0];
         if (!image?.image || image.number !== input.page)
           throw new AgentError('output_preview_failed');

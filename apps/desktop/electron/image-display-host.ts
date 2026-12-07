@@ -85,6 +85,7 @@ export function createNativeImageDisplayHost(options: {
         mediaType: input.mediaType,
         edge: input.edge,
         ...(input.region === undefined ? {} : { region: input.region }),
+        ...(input.animateGif ? { animateGif: true } : {}),
         signal: controller.signal,
       };
       const value = await (options.render ?? renderImageDisplay)(request);
