@@ -40,11 +40,12 @@ const diagnostic = (kind: string, error?: unknown) => {
     })}\n`,
   );
 };
+const driverTimeoutMs = process.env.GITHUB_ACTIONS === 'true' ? 120_000 : 60_000;
 const timeout = setTimeout(() => {
   writeSync(2, 'browser_fixture_timeout\n');
   diagnostic('driver-timeout');
   process.exit(1);
-}, 60000);
+}, driverTimeoutMs);
 try {
   electron = await _electron.launch({
     executablePath: executable,

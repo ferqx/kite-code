@@ -9,6 +9,11 @@ import { ensureWindowsElectronPermissions } from '../../../../scripts/developmen
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { prepareMacosElectronRuntime } from '../../scripts/macos-electron-runtime';
 
+// Hosted runners get more time for the whole scenario. Stage assertions keep their limits.
+const hostedCi = process.env.GITHUB_ACTIONS === 'true';
+const browserDriverWatchdogMs = hostedCi ? 135_000 : 75_000;
+const browserScenarioTimeoutMs = hostedCi ? 150_000 : 90_000;
+
 function phaseLogger() {
   const started = performance.now();
   return (name: string) =>
@@ -99,62 +104,66 @@ beforeAll(
   { timeout: 180_000 },
 );
 
-test('real sandboxed manual browser owners preserve exact pages across scope changes without exposing app authority', async () => {
-  if (!fixture) throw Error('browser_fixture_not_prepared');
-  const { directory, desktop, runtime } = fixture;
-  const stage = phaseLogger();
-  stage('spawn-driver');
-  const child = Bun.spawn(
-    [
-      realpathSync(Bun.which('node')!),
-      join(directory, 'driver.mjs'),
-      join(desktop, 'package.json'),
-      directory,
-      runtime.executable,
-      runtime.resize ? 'macos-resize' : 'stock',
-    ],
-    { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' },
-  );
-  const timer = setTimeout(() => {
-    stage('driver-watchdog');
-    child.kill();
-  }, 75000);
-  // Keep collecting the original diagnostics while making them visible before
-  // the driver exits or either inherited pipe closes.
-  const relay = async (
-    stream: ReadableStream<Uint8Array>,
-    output: NodeJS.WriteStream,
-    name: 'stdout' | 'stderr',
-  ) => {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder();
-    let text = '';
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        output.write(value);
-        text += decoder.decode(value, { stream: true });
+test(
+  'real sandboxed manual browser owners preserve exact pages across scope changes without exposing app authority',
+  async () => {
+    if (!fixture) throw Error('browser_fixture_not_prepared');
+    const { directory, desktop, runtime } = fixture;
+    const stage = phaseLogger();
+    stage('spawn-driver');
+    const child = Bun.spawn(
+      [
+        realpathSync(Bun.which('node')!),
+        join(directory, 'driver.mjs'),
+        join(desktop, 'package.json'),
+        directory,
+        runtime.executable,
+        runtime.resize ? 'macos-resize' : 'stock',
+      ],
+      { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' },
+    );
+    const timer = setTimeout(() => {
+      stage('driver-watchdog');
+      child.kill();
+    }, browserDriverWatchdogMs);
+    // Keep collecting the original diagnostics while making them visible before
+    // the driver exits or either inherited pipe closes.
+    const relay = async (
+      stream: ReadableStream<Uint8Array>,
+      output: NodeJS.WriteStream,
+      name: 'stdout' | 'stderr',
+    ) => {
+      const reader = stream.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          output.write(value);
+          text += decoder.decode(value, { stream: true });
+        }
+        stage(`${name}-eof`);
+        return text + decoder.decode();
+      } finally {
+        reader.releaseLock();
       }
-      stage(`${name}-eof`);
-      return text + decoder.decode();
+    };
+    try {
+      const [code, out, err] = await Promise.all([
+        child.exited.then((code) => {
+          stage(`child-exit:${code}`);
+          return code;
+        }),
+        relay(child.stdout, process.stdout, 'stdout'),
+        relay(child.stderr, process.stderr, 'stderr'),
+      ]);
+      if (code !== 0) throw Error(`browser_fixture_failed:${code}\n${out}\n${err}`);
+      expect(out).toContain('browser_electron_pass');
     } finally {
-      reader.releaseLock();
+      clearTimeout(timer);
+      child.kill();
     }
-  };
-  try {
-    const [code, out, err] = await Promise.all([
-      child.exited.then((code) => {
-        stage(`child-exit:${code}`);
-        return code;
-      }),
-      relay(child.stdout, process.stdout, 'stdout'),
-      relay(child.stderr, process.stderr, 'stderr'),
-    ]);
-    if (code !== 0) throw Error(`browser_fixture_failed:${code}\n${out}\n${err}`);
-    expect(out).toContain('browser_electron_pass');
-  } finally {
-    clearTimeout(timer);
-    child.kill();
-  }
-}, 90000);
+  },
+  browserScenarioTimeoutMs,
+);
