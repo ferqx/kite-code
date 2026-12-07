@@ -775,6 +775,8 @@ test('new conversations start with the summary closed unless both columns fit', 
       });
       const panel = document.querySelector<HTMLElement>('.client-main-panel')!;
       expect(panel.dataset.environmentMode).toBe(width >= 1236 ? 'docked' : 'closed');
+      expect(panel.querySelector('.session-header')).toBeNull();
+      expect(panel.style.getPropertyValue('--session-header-height')).toBe('0px');
       await act(() => root!.unmount());
       root = undefined;
     }

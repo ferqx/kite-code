@@ -1634,8 +1634,9 @@ function SessionPageContent({
   const headerSessionLabel = sessionHeaderLabel(props.sessionLabel);
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
   const headerInWindow = sessionHeaderHost !== undefined;
-  const headerOverlay = historyVisible && !welcoming && !props.beforeConversation;
-  // The same mounted header/footer keep their measurements across a session switch.
+  const showSessionHeader = !standalonePage && !preparingConversation;
+  const headerOverlay = showSessionHeader && historyVisible && !props.beforeConversation;
+  // Update the measurements when the preparation page switches to a session.
   // ResizeObserver also covers a new title wrapping or a changed composer height before paint.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Composer mounting changes geometry before message layout effects resume.
   const prepareConversationLayout = useCallback(() => {
@@ -1644,8 +1645,9 @@ function SessionPageContent({
     const height = headerElement.current?.getBoundingClientRect().height ?? 0;
     const footer = historyVisible ? footerElement.current : null;
     const footerBounds = footer?.getBoundingClientRect();
-    if (headerInWindow || height > 0)
-      panel.style.setProperty('--session-header-height', `${headerInWindow ? 0 : height}px`);
+    if (!showSessionHeader || headerInWindow || height > 0)
+      panel.style.setProperty('--session-header-height', `${height}px`);
+    else panel.style.removeProperty('--session-header-height');
     panel.style.setProperty('--conversation-footer-height', `${footerBounds?.height ?? 0}px`);
     const composer = alignSummaryToComposer ? composerInFooter(footer) : undefined;
     if (composer && footerBounds) {
@@ -1657,7 +1659,7 @@ function SessionPageContent({
     } else {
       panel.style.removeProperty('--conversation-composer-top-inset');
     }
-  }, [historyVisible, hasComposer, headerInWindow, alignSummaryToComposer]);
+  }, [historyVisible, hasComposer, headerInWindow, showSessionHeader, alignSummaryToComposer]);
   useLayoutEffect(() => {
     const header = headerElement.current;
     const footer = historyVisible ? footerElement.current : null;
@@ -1743,8 +1745,6 @@ function SessionPageContent({
         <div className="breadcrumb">
           {props.scheduledTasks ? null : props.workbench ? (
             <strong>工作台</strong>
-          ) : preparingConversation ? (
-            <strong>新对话</strong>
           ) : headerSessionLabel === props.sessionLabel ? (
             <strong>{props.sessionLabel}</strong>
           ) : (
@@ -1974,7 +1974,7 @@ function SessionPageContent({
                   data-header-overlay={headerOverlay || undefined}
                   data-environment-mode={hasSummary ? environmentMode : undefined}
                 >
-                  {!standalonePage &&
+                  {showSessionHeader &&
                     (headerInWindow
                       ? sessionHeaderHost &&
                         !props.covered &&

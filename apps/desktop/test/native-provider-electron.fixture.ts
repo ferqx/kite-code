@@ -495,7 +495,7 @@ try {
   await closeNativeSettingsPage(app!);
   await page.getByRole('button', { name: '在 Providers 中新建对话', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await page.locator('.session-header').getByText('新对话', { exact: true }).waitFor();
+  await page.locator('.new-conversation-page').waitFor();
   await openSessionTools(page);
   assert.equal(Number(await (await fetch(`${control}/count`)).text()), beforeCreate);
   assert.equal(await page.getByRole('textbox', { name: '新对话草稿', exact: true }).count(), 1);

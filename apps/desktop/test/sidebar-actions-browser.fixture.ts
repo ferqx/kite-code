@@ -1484,8 +1484,8 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await expect(editor).toHaveValue('Keep this draft');
       await expect(page.getByText('Reply a', { exact: true })).toBeVisible();
       await page.evaluate(() => window.sessionShellFixture.resume());
-      await frame.getByText('新对话', { exact: true }).waitFor();
       await page.locator('.new-conversation-page').waitFor();
+      await expect(frame.locator('.session-header')).toHaveCount(0);
       await row('Renamed A').waitFor({ state: 'hidden' });
       assert.equal(await page.getByText('Reply a', { exact: true }).count(), 0);
       assert.deepEqual(errors, []);
@@ -1526,12 +1526,16 @@ async function verifyObservedSessionDeletion(
     await expect(back).toBeDisabled();
 
     const frames = await page.evaluate(async () => {
-      const samples: { page: string; oldReply: boolean }[] = [];
+      const samples: { page: string; oldReply: boolean; header: boolean }[] = [];
       while (samples.length < 30) {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const oldReply = !!document.querySelector('article.message[data-message-id="m-b"]');
         const newConversation = !!document.querySelector('.new-conversation-page');
-        samples.push({ page: newConversation ? 'new' : oldReply ? 'session' : 'empty', oldReply });
+        samples.push({
+          page: newConversation ? 'new' : oldReply ? 'session' : 'empty',
+          oldReply,
+          header: !!document.querySelector('.session-header'),
+        });
         if (samples.length === 5) window.sessionShellFixture.deleteSessionFromService('b');
       }
       return samples;
@@ -1539,6 +1543,7 @@ async function verifyObservedSessionDeletion(
     const phases = [...new Set(frames.map((sample) => sample.page))];
     assert.deepEqual(phases, ['session', 'new']);
     assert.ok(frames.every((sample) => sample.oldReply === (sample.page === 'session')));
+    assert.ok(frames.every((sample) => sample.header === (sample.page === 'session')));
     assert.ok(
       frames
         .slice(frames.findIndex((sample) => sample.page === 'new'))

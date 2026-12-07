@@ -638,6 +638,8 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
             formStyle = getComputedStyle(form);
           state.frames.push({
             same: input === original,
+            preparationPage: !!form.closest('.new-conversation-page'),
+            header: !!document.querySelector('.session-header'),
             value: input.value,
             submittedVisible: !!document.querySelector('.message.user.sending'),
             composerAttachments: form.querySelectorAll('.composer-attachment-name').length,
@@ -711,6 +713,8 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
               observing: boolean;
               frames: {
                 same: boolean;
+                preparationPage: boolean;
+                header: boolean;
                 value: string;
                 submittedVisible: boolean;
                 composerAttachments: number;
@@ -736,6 +740,11 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
         JSON.stringify(frames, null, 2),
       );
       assert.ok(frames.length > 1);
+      assert.deepEqual(
+        [...new Set(frames.map((frame) => frame.preparationPage))],
+        first ? [true, false] : [false],
+      );
+      assert.ok(frames.every((frame) => frame.header === !frame.preparationPage));
       const firstVisibleFrame = frames.find((frame) => frame.submittedVisible);
       assert.equal(
         firstVisibleFrame?.value,
