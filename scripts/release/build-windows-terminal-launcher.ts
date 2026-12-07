@@ -1,6 +1,15 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { retainWindowsCandidateFiles } from '../../packages/agent/src/platform/windows-candidate-files';
 import {
@@ -8,6 +17,7 @@ import {
   privateDirectory,
 } from '../../packages/agent/src/platform/windows-path-security';
 import { windowsElectronBootstrapFiles } from './windows-electron-bootstrap';
+import { embedWindowsExecutableIcon } from './windows-executable-icon';
 
 const pendingLauncherBuilds = new Set<object>();
 
@@ -356,6 +366,7 @@ export function copyWindowsSystemExecutable(
   source: string,
   target: string,
   kind: 'console' | 'electron' = 'console',
+  kiteIcon = false,
 ): void {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('windows_terminal_launcher_platform_unsupported');
@@ -379,7 +390,20 @@ export function copyWindowsSystemExecutable(
     const bytes = readFileSync(source);
     if (bytes.length !== stat.size) throw Error('windows_terminal_launcher_content_changed');
     sourcePin.verify();
-    const sealed = sealWindowsSystemImportSearch(Buffer.from(bytes), kind);
+    let sealed = sealWindowsSystemImportSearch(bytes, kind);
+    if (kiteIcon) {
+      const scratch = join(dirname(target), `.windows-icon-${randomUUID()}`);
+      privateDirectory(scratch);
+      const image = join(scratch, 'electron.exe');
+      try {
+        security.writePrivateArtifactFile(image, sealed);
+        embedWindowsExecutableIcon(image);
+        sealed = readFileSync(image);
+      } finally {
+        if (existsSync(image)) unlinkSync(image);
+        rmdirSync(scratch);
+      }
+    }
     security.writePrivateArtifactFile(target, sealed);
     targetPin = retainWindowsCandidateFiles(dirname(target), [basename(target)]);
     security.verifyFile(target);
@@ -735,8 +759,17 @@ export async function buildWindowsTerminalLauncher(
     const security = defaultWindowsPathSecurity()!;
     const launchers = desktop ? ['kite-desktop.exe'] : ['kite.exe', 'kite-tui.exe'];
     if (input.kind === 'native') launchers.push('kite-desktop.exe');
-    for (const launcher of launchers)
-      security.copyPrivateFile(output, join(input.outdir, launcher));
+    for (const launcher of launchers) {
+      const target = join(input.outdir, launcher);
+      if (launcher === 'kite-desktop.exe') {
+        embedWindowsExecutableIcon(output);
+        const branded = readFileSync(output);
+        verifyLauncher(branded);
+        security.writePrivateArtifactFile(target, branded);
+      } else {
+        security.copyPrivateFile(output, target);
+      }
+    }
     succeeded = true;
     result = Object.freeze({
       root: realpathSync(input.outdir),

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { retainWindowsCandidateFiles } from '@kite-ai/agent/artifact-access';
 import { defaultWindowsPathSecurity, privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type {
@@ -116,7 +116,7 @@ async function buildFrontdoors(
 /** Release-build-only fixed source; installed callers never compile or select these sources. */
 export const windowsNativeCandidateBuildPort: WindowsNativeCandidateBuildPort = Object.freeze({
   copyElectronExecutable(source: string, target: string) {
-    copyWindowsSystemExecutable(source, target, 'electron');
+    copyWindowsSystemExecutable(source, target, 'electron', basename(target) === 'electron.exe');
   },
   buildFrontdoors,
 });
