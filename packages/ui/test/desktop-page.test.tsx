@@ -305,15 +305,33 @@ test('scheduled tasks is a first-class page below workbench without inventing sa
       scheduledTasks={{ tasks: [], workspaces: base.workspaces }}
     />,
   );
-  expect(html.match(/<h1\b[^>]*>定时任务<\/h1>/g)).toHaveLength(1);
-  expect(html).toContain('<span>工作台</span>');
-  expect(html).toContain('<span>定时任务</span>');
-  expect(html.indexOf('<span>工作台</span>')).toBeLessThan(html.indexOf('<span>定时任务</span>'));
-  expect(html).toContain('暂无定时任务');
-  expect(html).toContain('>新建</button>');
-  expect(html).toContain('aria-haspopup="dialog"');
-  expect(html).not.toContain('每日检查 CI');
-  expect(html).not.toContain('conversation-footer');
+  const dom = new JSDOM(html);
+  try {
+    const { document } = dom.window;
+    const navigation = document.querySelector('[aria-label="主要导航"]')!;
+    const names = (button: Element) =>
+      button.getAttribute('aria-label') ?? button.textContent?.trim();
+    const buttons = [...navigation.querySelectorAll('button')];
+    expect(buttons.map(names)).toEqual(['工作台', '定时任务']);
+    expect(buttons[0]!.hasAttribute('aria-current')).toBe(false);
+    expect(buttons[1]!.getAttribute('aria-current')).toBe('page');
+    const titles = [...document.querySelectorAll('h1')].filter(
+      (heading) => heading.textContent?.trim() === '定时任务',
+    );
+    expect(titles).toHaveLength(1);
+    const page = titles[0]!.closest('section')!;
+    expect(page.querySelector('h2')?.textContent?.trim()).toBe('暂无定时任务');
+    const create = [...page.querySelectorAll('button')].filter(
+      (button) => names(button) === '新建',
+    );
+    expect(create).toHaveLength(1);
+    expect(create[0]!.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(page.querySelector('[aria-label="定时任务列表"]')).toBeNull();
+    expect(page.textContent).not.toContain('每日检查 CI');
+    expect(document.querySelector('.conversation-footer')).toBeNull();
+  } finally {
+    dom.window.close();
+  }
 });
 
 test('tool groups keep their heading plain while individual rows retain freshness and failure facts', async () => {
