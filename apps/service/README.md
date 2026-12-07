@@ -1307,19 +1307,19 @@ Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用
 
 ## Agent Plugins 受管来源
 
-[Marketplace 目录](src/agent-marketplace.ts)负责各来源的发现、刷新、缓存和分发解析。它只向可信桌面 Host 提供服务。内置来源为 Claude Code、MCP Registry、ClawHub 和 skills.sh，HTTPS Git 自定义目录按路径自动识别，也可添加自定义 HTTPS Registry。按 Profile 和来源保存有效目录，失效或失败保留旧快照，首次离线用[随包数据](src/agent-marketplace-seed.ts)。刷新按源隔离，默认在 24 小时后尝试。Registry 按游标读取，按准确版本或 `latest` 解析单个安装候选。目录缓存保留可浏览元数据，不保存安装用的原始 Registry 声明或 Claude 内联配置。浏览、刷新、选择条目均不产生模型或运行时操作。见[目录回归](test/isolated/agent-marketplace.test.ts)。
+[Marketplace 目录](src/agent-marketplace.ts)负责各来源的发现、刷新、缓存和分发解析。它只向可信桌面 Host 提供服务。内置来源为 MCP Registry、ClawHub 和 skills.sh。旧 Profile 打开商店时清理退役内置来源的快照和停用偏好，已安装记录继续按原身份读取。自定义来源支持公开 HTTPS Git 市场与 HTTPS Registry。Git 市场由 Kite 索引定位 Agent Plugins 1.0 包。按 Profile 和来源保存有效目录，失效或失败保留旧快照，首次离线用[随包数据](src/agent-marketplace-seed.ts)。刷新按源隔离，默认在 24 小时后尝试。Registry 按游标读取，按准确版本或 `latest` 解析单个安装候选。目录缓存保留可浏览元数据，不保存安装用的原始 Registry 声明。浏览、刷新、选择条目均不产生模型或运行时操作。见[目录回归](test/isolated/agent-marketplace.test.ts)。
 
 Marketplace 的 [Git 索引](src/agent-marketplace-git.ts)与[插件暂存](src/agent-plugin-github.ts)从可信桌面环境读取 `HTTPS_PROXY` 和 `NO_PROXY`，小写优先，Git 使用原生代理及绕过规则。配置显式代理的 GitHub 插件暂存沿同一 Git 出口结算。无显式代理时保留原校验后的归档回退。GitHub 的轻量目录请求继续走 Electron 网络分区，自定义镜像可通过添加其 HTTPS Git 地址选择。Windows 实际 Git 回归经过受控 CONNECT 代理，核对准确目标、代理排除及失败结果的凭据隔离。跨网络下载及远程 MCP 仍需各自的实机证据。[Git 代理回归](test/isolated/agent-marketplace-git-proxy.test.ts)
 
 [公共技能来源](src/public-skill-sources.ts)按来源能力发现独立 Skill。ClawHub 缓存已读取的目录页，按游标续读；skills.sh 仅在用户搜索时查询。目录浏览按选中的启用来源返回结果，省略来源时选择第一个启用来源。远程搜索按来源和关键词缓存五分钟，限流后遵守 Retry-After。ClawHub 保存上游的多个分类，MCP Registry 从声明提取受支持的分发方式供目录筛选。ClawHub 条目以发布者和 slug 标识，安装按指定版本的文件清单核对路径、大小和 SHA-256。skills.sh 条目使用仓库和技能名标识，按固定提交保留唯一匹配标准声明的完整目录。两个来源都沿用受管插件的确认和发布流程。标准 Skill 以可解析的 YAML、有效名称和描述为导入依据。预览投影技能名称和描述。受管安装保留原始 SKILL.md 及资源，Agent 在使用技能时读取。
 
-首次打开旧 Profile 时清理已退役的 Codex 和 Anthropic Skills 目录快照及其来源停用设置。原 Codex 安装继续由受管插件 Store 按原身份管理，自定义 Git 市场仍可解析 Codex 格式。[旧配置回归](test/isolated/agent-marketplace.test.ts)
+旧 Profile 保留自定义 Git 来源身份、地址、版本、索引路径与开关状态，重新读取当前索引。旧目录缓存在迁移时清理。商店仍可管理已安装的旧包，也可读取已封存的 Skill。旧 MCP 声明格式停止解析，已有原生包继续从经过摘要核验的组件配置读取。[旧配置回归](test/isolated/agent-marketplace.test.ts) · [旧安装回归](test/isolated/agent-marketplace-installation.test.ts)
 
-[受管包加载](src/agent-plugin-package.ts)对声明了根 `plugin.json` 的包执行严格原生校验，并用独立入口兼容 Codex、Claude 的组件路径、标准 MCP 声明和受支持的 Claude 内联配置。归档校验按固定提交及精确包子目录保留普通文件。包可以同时报告可用组件和不支持项。受管记录保存来源条目 ID、提交及组件路径。商店安装文件位于 `agent-plugins/<插件 ID>/versions/<revision>-<content>`，同仓库的多个条目各自管理。启用与更新通过原子替换当前记录生效，旧版本的实际路径保持可读，直到插件被移除。重启后的 Skill 读回和 STDIO 准备分别按其准确封存及当前授权代次核验。旧仓库根包导入仍使用原目录和校验。见[安装回归](test/isolated/agent-marketplace-installation.test.ts)。
+[受管包加载](src/agent-plugin-package.ts)对 Git 来源的包校验 Agent Plugins 1.0 根 `plugin.json`，再从固定位置读取 MCP 和 Skill。归档校验按固定提交及精确包子目录保留普通文件。包可以同时报告可用组件和不支持项。受管记录保存来源条目 ID、提交及组件路径。商店安装文件位于 `agent-plugins/<插件 ID>/versions/<revision>-<content>`，同仓库的多个条目各自管理。启用与更新通过原子替换当前记录生效，旧版本的实际路径保持可读，直到插件被移除。重启后的 Skill 读回和 STDIO 准备分别按其准确封存及当前授权代次核验。旧仓库根包导入仍使用原目录和校验。见[安装回归](test/isolated/agent-marketplace-installation.test.ts)。
 
 [受管安装 Store](src/agent-plugin-store.ts)在发布活动记录时写入 Unix 毫秒时间。首次安装记录 `installedAt` 和 `updatedAt`，更新及回退保留已知的首次安装时间，并在最终切换时刷新 `updatedAt`。旧记录的历史时间保持未知。检查、暂存、启停及幂等读回沿用原时间。已安装投影读取活动记录，包内容和版本快照的摘要仍用于校验原文件。
 
-Codex 和 Claude 的兼容 MCP 声明使用 `cwd: "."` 时，解析为插件自身的根目录，进入现有工作目录和路径核验。使用 OpenAI Developers 上游固定提交的清单、服务器声明及原文件校验了完整 Skill 和 STDIO MCP 均可解析。试验仅处理原文件数据。已安装插件继续读取发布时保存的组件，并沿既有工作区来源确认和连接审批。[包解析回归](test/isolated/agent-plugin-package.test.ts) · [固定上游提交](https://github.com/openai/plugins/tree/981b02c0c44058b595f3b4180002c3ae3c806d40/plugins/openai-developers)
+原生包校验覆盖系统配置、组件路径和 Skill 声明。[包解析回归](test/isolated/agent-plugin-package.test.ts)
 
 用户选择删除插件运行数据时，[安装 Store](src/agent-plugin-store.ts)在撤下注册前记录本次准确的清理意图。若清理受阻，原插件保持已移除。随后安装同一插件时，Store 核实注册已撤下并完成原数据清理，才发布新的安装代次。意图随 Profile 保留，清理只读取该插件的规范目录。有可核实的现行注册时，用户再次明确卸载可更新或取消有效的旧意图。保留旧版安装目录下的数据时，Store 在撤下注册前将数据移至同一 Profile 的私有目录。两处目录均有数据时保留原安装及原数据，提示核对。凭据由独立的配置入口管理。[卸载回归](test/isolated/agent-marketplace-installation.test.ts)
 
@@ -1377,13 +1377,11 @@ Windows 原生凭据库另使用随机测试账户写入 7,432 字节的三项�
 
 Windows 隔离 Electron 44.3.0 通过实际配对 Service 连接受控 HTTPS Registry MCP，独立来源、连接 Action 和连接 Job 获准后先执行 `initialize`、初始化通知、GET 和 `tools/list`。本机合成模型请求工具后，原审批卡未获准时没有业务请求。单次批准只产生一个 `tools/call`，服务端核对准确工具名、有界参数及唯一的合成 API Key 标头。远端响应暂缓时，模型尚未收到结果。释放后，Core 保存原批准和成功的 Tool 执行，模型读到准确结果，Windows 原窗口显示对应最终回复。测试的回环证书及凭据库均由隔离配对 Service 装配，公开远程业务仍无通过证据。[实窗过程](../desktop/README.md#native-插件设置)
 
-2026-12-02 在 Windows 使用当日源码和隔离 Profile 实读 Codex 65 项、Claude 316 项，自定义 `anthropics/skills` 自动识别 Claude 后返回 5 项。MCP Registry 处理 800 页后收到末页，发布 78,799 项约 47 MB 的缓存。拒绝联网请求的新目录实例读取同一缓存约 576 毫秒，另确认 Context7 `4.9.2` 的精确版本。此段证据覆盖真实公开目录、Git 索引的无 checkout 回退和离线缓存。Desktop 主进程为此使用[目录 Worker](../desktop/README.md#native-插件设置)。实际插件执行与平台发布资格单独核对。
+2026-12-02 在 Windows 使用当日源码和隔离 Profile 实读 MCP Registry。目录处理 800 页后收到末页，发布 78,799 项约 47 MB 的缓存。拒绝联网请求的新目录实例读取同一缓存约 576 毫秒，另确认 Context7 `4.9.2` 的精确版本。此段证据覆盖真实公开目录和离线缓存。Desktop 主进程为此使用[目录 Worker](../desktop/README.md#native-插件设置)。实际插件执行与平台发布资格单独核对。
 
 Git 插件详情在同一提交下按包目录枚举普通文件，复用安装检查器定位组件元数据，返回组件名称、技能简介、格式支持状态和有限的原因码。预览和安装检查共用 MCP 格式判定，未读齐的元数据保留待核对状态。Registry 详情只从匹配版本的公开分发记录判断支持状态。组件预览受读取时间、文件数和字节预算约束，无法读齐时保留已识别的信息。[Git 目录读取](src/agent-marketplace-git.ts) · [组件预览](src/agent-marketplace.ts)
 
 打开 Registry 商店详情后，[目录适配器](src/agent-marketplace-adapters.ts)读取同一来源和准确服务名的 `/versions`，返回有界、去重的公开版本字符串，并过滤明确下架的记录。目录列表、后台刷新及缓存没有该次详情的数据，详情也不返回分发配置。请求失效时丢弃迟到结果，上游列表无法读取或核实时保留缓存摘要。显式检查安装仍读取所选条目的具体版本，更新继续读取同一条目的 `latest`。[目录回归](test/isolated/agent-marketplace.test.ts) · [Registry API](https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/api/generic-registry-api.md#core-endpoints)
-
-同一 Windows 主机用隔离 Profile 下载并验证 Codex `981b02c0c44058b595f3b4180002c3ae3c806d40` 和 Claude `9555ab2ea7f859f614e6302923fc9a4b559c3f99` 的真实归档。各选 10 个包含可用组件的插件，分别核对目录身份、提交、组件路径、安装记录及读回，共 20 个成功注册。样本覆盖纯 Skill、纯 MCP 和组合包，执行过程没有启动插件组件或调用模型。独立 Runtime 的连接与工具调用另行验收。
 
 Windows 隔离 Service 通过官方 Registry 固定 `io.github.modelcontextprotocol/server-memory` 2.2.2，核对工作区原来源批准后的 Windows guardian 启动、MCP 初始化、`tools/list`、9 个工具的 schema 编译和已发布目录读回。实际包的输入和输出均显式声明 JSON Schema 2020-12，原失败已在[所属 Worker](../../packages/agent/src/mcp/README.md)修复。验证未调用业务工具或模型。公开 Microsoft Learn 和 Cloudflare HTTPS 端点在该主机解析到基准测试地址段，Kite 的实际端口拒绝这些地址。受控 HTTPS 测试覆盖连接和授权，公开端点资格仍待验证。
 

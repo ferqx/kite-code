@@ -415,7 +415,15 @@ test('paired plugin switches and removal publish during a Run without cancelling
     const plugins = createAgentPluginStore(profile.profilePath);
     const install = (name: string, mcp: boolean) => {
       const files = new Map([
-        ['.codex-plugin/plugin.json', Buffer.from(JSON.stringify({ name, skills: './skills/' }))],
+        [
+          'plugin.json',
+          Buffer.from(
+            JSON.stringify({
+              $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+              name,
+            }),
+          ),
+        ],
         [
           `skills/${name}/SKILL.md`,
           Buffer.from(
@@ -425,16 +433,16 @@ test('paired plugin switches and removal publish during a Run without cancelling
       ]);
       if (mcp)
         files.set(
-          '.mcp.json',
+          'mcp.json',
           Buffer.from(
-            '{"mcpServers":{"docs":{"type":"http","url":"https://mcp.example.com/tools"}}}',
+            '{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"docs":{"type":"streamable-http","url":"https://mcp.example.com/tools"}}}',
           ),
         );
       return plugins.install({
         source: 'https://github.com/example/market',
         revision: '1'.repeat(40),
         files,
-        marketplace: { entryId: `codex:${name}`, options: { format: 'codex' } },
+        marketplace: { entryId: `git:${name}`, options: {} },
       });
     };
     const skillOnly = install('skill-only', false);
@@ -511,7 +519,7 @@ test('paired plugin switches and removal publish during a Run without cancelling
     const removed = await submit(removal);
     expect(removed.status, await removed.text()).toBe(204);
     plugins.finishMarketplaceRemoval(removal);
-    expect(plugins.marketplaceRegistration('codex:skill-only')).toEqual({ state: 'absent' });
+    expect(plugins.marketplaceRegistration('git:skill-only')).toEqual({ state: 'absent' });
     expect((await peer.getRun(run.id))?.isActive).toBe(true);
   } finally {
     await service?.close();
@@ -547,20 +555,25 @@ test('paired Marketplace withdrawal stops the original connection and preserves 
     });
     const owner = (await peer.acquireSessionOwner(sessionId, 'withdrawal-peer'))!;
     const plugins = createAgentPluginStore(profile.profilePath);
-    const entryId = 'codex:original';
+    const entryId = 'git:original';
     const plugin = plugins.install({
       source: 'https://github.com/example/market',
       revision: '1'.repeat(40),
       files: new Map([
-        ['.codex-plugin/plugin.json', Buffer.from('{"name":"original"}')],
         [
-          '.mcp.json',
+          'plugin.json',
           Buffer.from(
-            '{"mcpServers":{"docs":{"type":"http","url":"https://mcp.example.com/tools"}}}',
+            '{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"original"}',
+          ),
+        ],
+        [
+          'mcp.json',
+          Buffer.from(
+            '{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"docs":{"type":"streamable-http","url":"https://mcp.example.com/tools"}}}',
           ),
         ],
       ]),
-      marketplace: { entryId, options: { format: 'codex' } },
+      marketplace: { entryId, options: {} },
     });
     const source = plugins.mcpSources(workspaceId)[0]!;
     const serverId = managedPluginMcpServerId(plugin.id, source.name);
@@ -854,24 +867,29 @@ test('Marketplace snapshot preparation lets an existing conversation load before
     const { storeId: expectedStoreId } = service.bootstrap;
     if (!expectedStoreId) throw Error('expected_marketplace_store');
     const plugins = createAgentPluginStore(profile.profilePath);
-    const entryId = 'codex:proof-with-resources';
+    const entryId = 'git:proof-with-resources';
     const originalRevision = 'a'.repeat(40);
     const candidateRevision = 'b'.repeat(40);
     const input = (revision: string, extraFiles: number) => {
       const files = new Map([
-        ['.codex-plugin/plugin.json', Buffer.from('{"name":"proof","skills":"./custom/"}')],
         [
-          'custom/proof/SKILL.md',
+          'plugin.json',
+          Buffer.from(
+            '{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"proof"}',
+          ),
+        ],
+        [
+          'skills/proof/SKILL.md',
           Buffer.from('---\nname: proof\ndescription: Read resources\n---\nRead the resource.'),
         ],
       ]);
       for (let index = 0; index < extraFiles; index++)
-        files.set(`custom/proof/resource-${index}.txt`, Buffer.alloc(4096, index % 127));
+        files.set(`skills/proof/resource-${index}.txt`, Buffer.alloc(4096, index % 127));
       return {
         revision,
         source: 'https://github.com/example/market',
         files,
-        marketplace: { entryId, options: { format: 'codex' as const } },
+        marketplace: { entryId, options: {} },
       };
     };
     const original = plugins.install(input(originalRevision, 0));

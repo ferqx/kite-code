@@ -31,7 +31,6 @@ import {
   marketplaceCommit,
   marketplaceGitRef,
   marketplacePluginPath,
-  marketplaceRecord,
   normalizeMarketplaceRepository,
   parseMarketplaceJson,
   type ReadMarketplaceGitIndex,
@@ -49,9 +48,9 @@ import {
   marketplaceSourceSchema,
 } from './agent-marketplace-types';
 import {
+  type AgentPluginPackage,
   availableMcp,
-  inspectMarketplacePluginPackage,
-  type MarketplacePluginPackage,
+  inspectAgentPluginPackage,
 } from './agent-plugin-package';
 import {
   clawDetail,
@@ -103,7 +102,7 @@ export function marketplaceSingleComponent(
 }
 
 function previewComponents(
-  inspected: MarketplacePluginPackage,
+  inspected: AgentPluginPackage,
   partial: boolean,
 ): MarketplaceEntryDetail['components'] {
   const mcp: MarketplaceComponent[] = inspected.mcp.map((item) => ({
@@ -138,19 +137,36 @@ const snapshotSchema = z.object({
   sourceId: z.string(),
   entries: z.array(marketplaceEntrySchema).max(marketplaceEntryLimit),
   syncedAt: z.number().int().nonnegative(),
-  revision: z.string().regex(marketplaceCommit).optional(),
-  indexPath: z.string().min(1).max(1024).optional(),
+  gitCatalogue: z
+    .object({
+      revision: z.string().regex(marketplaceCommit),
+      indexPath: z.string().min(1).max(1024),
+    })
+    .optional(),
 });
-const retiredBuiltInSources = new Set(['codex', 'agent-skills']);
+const retiredBuiltInSources = new Set(['codex', 'agent-skills', 'claude']);
+const retiredGitSourceSchema = marketplaceSourceSchema.extend({
+  type: z.enum(['codex', 'claude']),
+  location: z.object({
+    kind: z.literal('git'),
+    uri: z.string().min(1).max(2048),
+    ref: z.string().min(1).max(300).optional(),
+    indexPath: z.string().min(1).max(1024).optional(),
+  }),
+});
 const sourceSettingsSchema = z.object({
-  customSources: z.array(marketplaceSourceSchema).max(maximumSourceCount),
+  customSources: z
+    .array(z.union([marketplaceSourceSchema, retiredGitSourceSchema]))
+    .max(maximumSourceCount),
   disabledBuiltins: z
     .array(z.string())
     .max(builtInMarketplaceSources.length + retiredBuiltInSources.size),
 });
-type SourceSettings = z.infer<typeof sourceSettingsSchema>;
+type SourceSettings = {
+  customSources: MarketplaceSource[];
+  disabledBuiltins: string[];
+};
 type RefreshOptions = { force?: boolean; signal?: AbortSignal };
-type AddGitOptions = { ref?: string; indexPath?: string; signal?: AbortSignal };
 
 function requireDirectory(path: string, create: boolean) {
   if (create && !lstatSync(path, { throwIfNoEntry: false })) {
@@ -209,7 +225,9 @@ function writeJSON(path: string, data: object, maxBytes: number) {
   }
 }
 
-function sourceKey(location: MarketplaceSource['location']) {
+function sourceKey(
+  location: MarketplaceSource['location'] | z.infer<typeof retiredGitSourceSchema>['location'],
+) {
   const parts =
     location.kind === 'git'
       ? [location.kind, location.uri, location.ref, location.indexPath]
@@ -235,7 +253,7 @@ function detailText(text: string | undefined, max: number) {
 
 /**
  * Trusted Host discovery. Directory snapshots contain browse metadata; the
- * selected version's inline Claude and Registry launch declarations are ephemeral.
+ * selected version's Registry launch declarations are ephemeral.
  */
 export function createAgentMarketplace(options: {
   profilePath: string;
@@ -294,33 +312,40 @@ export function createAgentMarketplace(options: {
     const settings = sourceSettingsSchema.safeParse(raw);
     if (!settings.success) throw Error('marketplace_sources_damaged');
     const ids = new Set<string>();
-    for (const source of settings.data.customSources) {
+    const customSources: MarketplaceSource[] = [];
+    const retiredSources: string[] = [];
+    for (const saved of settings.data.customSources) {
+      if (saved.builtin || sourceKey(saved.location) !== saved.id || ids.has(saved.id))
+        throw Error('marketplace_sources_damaged');
+      ids.add(saved.id);
+      const type = saved.type === 'codex' || saved.type === 'claude' ? 'git' : saved.type;
+      const source: MarketplaceSource = { ...saved, type };
       const { kind, uri } = source.location;
-      const normalized =
-        kind === 'git' ? normalizeMarketplaceRepository(uri) : normalizeMarketplaceRegistry(uri);
       if (
-        normalized !== uri ||
-        source.builtin ||
-        isPublicSkillSource(source.type) ||
-        sourceKey(source.location) !== source.id ||
-        ids.has(source.id) ||
-        (kind === 'git') === (source.type === 'mcp-registry')
+        kind === 'git'
+          ? source.type !== 'git' || normalizeMarketplaceRepository(uri) !== uri
+          : source.type !== 'mcp-registry' || normalizeMarketplaceRegistry(uri) !== uri
       )
         throw Error('marketplace_sources_damaged');
-      ids.add(source.id);
+      if (type !== saved.type) retiredSources.push(source.id);
+      customSources.push(source);
     }
     const disabledBuiltins = settings.data.disabledBuiltins.filter(
       (id) => !retiredBuiltInSources.has(id),
     );
-    if (disabledBuiltins.length !== settings.data.disabledBuiltins.length) {
-      settings.data.disabledBuiltins = disabledBuiltins;
+    const current = { customSources, disabledBuiltins };
+    if (
+      retiredSources.length ||
+      disabledBuiltins.length !== settings.data.disabledBuiltins.length
+    ) {
       try {
-        writeJSON(settingsPath, settings.data, maxSettingsBytes);
+        writeJSON(settingsPath, current, maxSettingsBytes);
+        for (const id of retiredSources) discardSourceCache(id);
       } catch {
         // The remaining source settings still apply if the migration cannot be saved.
       }
     }
-    return settings.data;
+    return current;
   }
 
   function sources() {
@@ -349,6 +374,9 @@ export function createAgentMarketplace(options: {
         if (
           candidate.success &&
           candidate.data.sourceId === source.id &&
+          (source.location.kind !== 'git' ||
+            candidate.data.gitCatalogue?.indexPath ===
+              (source.location.indexPath ?? 'marketplace.json')) &&
           candidate.data.entries.every(
             (entry) =>
               entry.sourceId === source.id &&
@@ -359,12 +387,12 @@ export function createAgentMarketplace(options: {
                   !!publicSkillEntry('clawhub', entry.upstreamId, entry.version) &&
                   entry.upstreamId === `${entry.distribution.owner}/${entry.distribution.slug}` &&
                   entry.distribution.version === entry.version
-                : source.location.kind === 'http'
-                  ? entry.distribution.type === 'mcp-registry' &&
+                : source.location.kind === 'git'
+                  ? entry.distribution.type === 'git'
+                  : entry.distribution.type === 'mcp-registry' &&
                     entry.distribution.registryUrl === source.location.uri &&
                     entry.distribution.serverName === entry.upstreamId &&
-                    entry.distribution.version === entry.version
-                  : entry.distribution.type === 'git' || entry.distribution.type === 'unsupported'),
+                    entry.distribution.version === entry.version),
           ) &&
           new Set(candidate.data.entries.map(({ id }) => id)).size === candidate.data.entries.length
         )
@@ -401,7 +429,7 @@ export function createAgentMarketplace(options: {
       }
       const code = failures.get(source.id);
       if (source.enabled && code) errors.push({ sourceId: source.id, code });
-      return { ...source, lastSyncedAt: snapshot?.syncedAt, revision: snapshot?.revision };
+      return { ...source, lastSyncedAt: snapshot?.syncedAt };
     });
     return { sources: available, entries: entries.concat(paged), failures: errors };
   }
@@ -421,11 +449,8 @@ export function createAgentMarketplace(options: {
       checkRate(source.id);
       return readClawPage(fetcher, signal);
     }
-    if (source.location.kind === 'git') {
-      const result = await fetchGitMarketplaceIndex(source, readGit, signal);
-      if (result.type !== source.type) throw Error('marketplace_source_format_changed');
-      return result.snapshot;
-    }
+    if (source.type === 'git')
+      return (await fetchGitMarketplaceIndex(source, readGit, signal)).snapshot;
     return fetchRegistryMarketplaceIndex(source, fetcher, signal);
   }
 
@@ -498,30 +523,32 @@ export function createAgentMarketplace(options: {
     return { ...list(source.id), addedSourceId: source.id };
   }
 
-  async function addGitSource(repository: string, addOptions?: AddGitOptions) {
-    const uri = normalizeMarketplaceRepository(repository);
-    const ref = addOptions?.ref?.trim();
-    const indexPath = addOptions?.indexPath?.trim();
+  async function addGitSource(
+    address: string,
+    options: { ref?: string; indexPath?: string; signal?: AbortSignal } = {},
+  ) {
+    const ref = options.ref?.trim();
+    const indexPath = options.indexPath?.trim();
     const location: MarketplaceSource['location'] = {
       kind: 'git',
-      uri,
+      uri: normalizeMarketplaceRepository(address),
       ref: ref ? marketplaceGitRef(ref) : undefined,
       indexPath: indexPath ? marketplacePluginPath(indexPath) : undefined,
     };
     if (indexPath && !location.indexPath) throw Error('marketplace_index_path_invalid');
     const source: MarketplaceSource = {
       id: sourceKey(location),
-      name: uri,
-      type: 'codex',
+      name: location.uri,
+      type: 'git',
       location,
       enabled: true,
       builtin: false,
     };
     confirmSourceAdmission(source.id);
-    const signal = snapshotSignal(addOptions?.signal);
-    const result = await fetchGitMarketplaceIndex(source, readGit, signal);
+    const signal = snapshotSignal(options.signal);
+    const { name, snapshot } = await fetchGitMarketplaceIndex(source, readGit, signal);
     signal.throwIfAborted();
-    return remember({ ...source, name: result.name, type: result.type }, result.snapshot);
+    return remember({ ...source, name }, snapshot);
   }
 
   async function addRegistrySource(address: string, signal?: AbortSignal) {
@@ -566,12 +593,16 @@ export function createAgentMarketplace(options: {
     writeJSON(settingsPath, { ...settings, customSources }, maxSettingsBytes);
     retire(sourceId);
     snapshots.delete(sourceId);
+    discardSourceCache(sourceId);
+    return list();
+  }
+
+  function discardSourceCache(sourceId: string) {
     try {
       if (requireDirectory(cache, false)) unlinkSync(cachePath(sourceId));
     } catch {
       // The cache is no longer reachable through a registered source.
     }
-    return list();
   }
 
   function selectedSource(entryId: string) {
@@ -584,13 +615,10 @@ export function createAgentMarketplace(options: {
     return { source, upstreamId: entryId.slice(separator + 1) };
   }
 
-  function selectedSnapshot(entryId: string, source: MarketplaceSource, upstreamId: string) {
+  function selectedSnapshot(entryId: string, source: MarketplaceSource) {
     const snapshot = readSnapshot(source);
     const entry =
-      remoteEntries.get(entryId) ??
-      snapshot?.entries.find(
-        (entry) => entry.id === entryId || entry.previousUpstreamIds?.includes(upstreamId),
-      );
+      remoteEntries.get(entryId) ?? snapshot?.entries.find((entry) => entry.id === entryId);
     if (!entry) throw Error('marketplace_entry_missing');
     return { entry, snapshot };
   }
@@ -599,8 +627,8 @@ export function createAgentMarketplace(options: {
     entryId: string,
     requestSignal?: AbortSignal,
   ): Promise<MarketplaceEntryDetail> {
-    const { source, upstreamId } = selectedSource(entryId);
-    const { entry, snapshot } = selectedSnapshot(entryId, source, upstreamId);
+    const { source } = selectedSource(entryId);
+    const { entry, snapshot } = selectedSnapshot(entryId, source);
     const fallback: MarketplaceEntryDetail = {
       entryId,
       name: detailText(entry.name, 300) ?? entry.upstreamId,
@@ -683,110 +711,65 @@ export function createAgentMarketplace(options: {
       };
     }
     if (distribution.type !== 'git') return fallback;
-    const format = source.type === 'claude' ? 'claude' : 'codex';
-    const manifests = ['plugin.json', `.${format}-plugin/plugin.json`];
-    const prefix = distribution.path ? marketplacePluginPath(distribution.path) : undefined;
-    if (prefix !== distribution.path) throw Error('marketplace_plugin_path_invalid');
-    const indexPaths = prefix ? manifests.map((path) => `${prefix}/${path}`) : manifests;
-    const result = await readGit({
+    const prefix = distribution.path ?? '';
+    const manifestBlob = prefix ? `${prefix}/plugin.json` : 'plugin.json';
+    const { revision, indexes } = await readGit({
       repository: distribution.repository,
       ref: distribution.commit ?? distribution.ref,
-      indexPaths,
+      indexPaths: [manifestBlob],
       maximumBlobBytes: maxManifestBytes,
+      raw: true,
       signal,
     });
     assertCurrent();
     if (
-      !marketplaceCommit.test(result.revision) ||
-      (distribution.commit !== undefined && distribution.commit !== result.revision)
+      !marketplaceCommit.test(revision) ||
+      (distribution.commit && revision !== distribution.commit)
     )
       throw Error('marketplace_entry_changed');
-    const manifestIndex = indexPaths.findIndex((path) => result.indexes.has(path));
-    const manifestPath = manifests[manifestIndex];
-    const blob = indexPaths[manifestIndex];
-    const files = new Map<string, Uint8Array>();
-    let presentation: Record<string, unknown> | undefined;
-    if (manifestPath !== undefined && blob !== undefined) {
-      const raw = marketplaceRecord(result.indexes.get(blob));
-      if (!raw) throw Error('plugin_manifest_invalid');
-      if (manifestPath !== 'plugin.json') presentation = marketplaceRecord(raw.interface);
-      files.set(manifestPath, Buffer.from(JSON.stringify(raw)));
-    }
-    const claudeEntry =
-      format === 'claude' && manifestPath !== 'plugin.json'
-        ? (await resolve(entryId, signal)).claudeEntry
-        : undefined;
-    assertCurrent();
-    if (!files.size && !claudeEntry) return fallback;
-    const options = { format, claudeEntry, claudeSourceAtRoot: !prefix } as const;
-    let inspected = inspectMarketplacePluginPackage(files, options);
+    const manifest = indexes.get(manifestBlob);
+    if (!(manifest instanceof Uint8Array)) throw Error('plugin_manifest_missing');
+    const files = new Map<string, Uint8Array>([['plugin.json', manifest]]);
+    let inspected = inspectAgentPluginPackage(files);
     let partial = true;
-    const metadataSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     try {
       const metadata = await readGit({
         repository: distribution.repository,
-        ref: result.revision,
-        signal: metadataSignal,
+        ref: revision,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
         maximumBlobBytes: maxManifestBytes,
         indexPaths: [],
         previewFiles: {
-          root: prefix ?? '',
+          root: prefix,
           select(paths) {
-            const available = new Set(paths);
-            const needed = new Set<string>();
-            // Let the same format reader choose default and manifest-declared component paths.
-            inspectMarketplacePluginPackage(
-              {
-                size: available.size,
-                keys: () => available.keys(),
-                has: (path) => available.has(path) || files.has(path),
-                get(path) {
-                  if (!files.has(path) && available.has(path)) needed.add(path);
-                  return files.get(path);
-                },
-              },
-              options,
-            );
-            return [...needed].sort(
-              (a, b) => Number(a.endsWith('SKILL.md')) - Number(b.endsWith('SKILL.md')),
-            );
+            return paths
+              .filter((path) => path === 'mcp.json' || /^skills\/[^/]+\/SKILL\.md$/u.test(path))
+              .sort((a, b) => Number(a !== 'mcp.json') - Number(b !== 'mcp.json'));
           },
         },
       });
-      if (metadata.revision !== result.revision) throw Error('marketplace_entry_changed');
+      if (metadata.revision !== revision) throw Error('marketplace_entry_changed');
       for (const [path, bytes] of metadata.indexes) {
         if (bytes instanceof Uint8Array && !files.has(path)) files.set(path, bytes);
       }
-      inspected = inspectMarketplacePluginPackage(files, options);
+      inspected = inspectAgentPluginPackage(files);
       partial = metadata.partial === true;
     } catch (error) {
       if ((error as Error).message === 'marketplace_entry_changed') throw error;
-      // Keep exact manifest metadata when the optional component listing cannot be read.
+      // A missing optional preview does not change the package manifest.
     }
     assertCurrent();
     const { name, description, version } = inspected.manifest;
-    const examples = Array.isArray(presentation?.defaultPrompt)
-      ? presentation.defaultPrompt
-          .slice(0, 2)
-          .flatMap((value) => (typeof value === 'string' ? (detailText(value, 300) ?? []) : []))
-      : [];
-    const componentTypes = new Set(fallback.componentTypes);
-    if (inspected.mcp.length) componentTypes.add('mcp');
-    if (inspected.skills.length) componentTypes.add('skill');
+    const componentTypes: NonNullable<MarketplaceEntry['componentTypes']> = [];
+    if (inspected.mcp.length) componentTypes.push('mcp');
+    if (inspected.skills.length) componentTypes.push('skill');
     return {
-      entryId,
-      name: detailText(name, 300) ?? fallback.name,
-      description:
-        detailText(
-          typeof presentation?.longDescription === 'string'
-            ? presentation.longDescription
-            : description,
-          1000,
-        ) ?? fallback.description,
-      ...(examples.length ? { examples } : {}),
+      ...fallback,
+      name,
+      description: detailText(description, 1000) ?? fallback.description,
       version: detailText(version, 300) ?? fallback.version,
-      componentTypes: componentTypes.size ? [...componentTypes] : undefined,
       author: detailText(inspected.manifest.author?.name, 128) ?? fallback.author,
+      componentTypes,
       components: previewComponents(inspected, partial),
     };
   }
@@ -800,7 +783,7 @@ export function createAgentMarketplace(options: {
     if (isPublicSkillSource(source.type)) {
       const entry = latest
         ? publicSkillEntry(source.type, upstreamId)
-        : selectedSnapshot(entryId, source, upstreamId).entry;
+        : selectedSnapshot(entryId, source).entry;
       if (!entry || entry.distribution.type !== source.type)
         throw Error('marketplace_entry_missing');
       if (entry.distribution.type === 'skills-sh') return { entry };
@@ -809,14 +792,13 @@ export function createAgentMarketplace(options: {
       if (epoch(source.id) !== generation) throw Error('marketplace_entry_changed');
       return { entry: !latest && entry.version ? entry : fresh };
     }
-    if (latest && source.location.kind === 'git') {
+    if (latest && source.type === 'git') {
       const refreshed = await refresh(source.id, { force: true, signal: requestSignal });
       const failure = refreshed.failures.find(({ sourceId }) => sourceId === source.id);
       if (failure) throw Error(failure.code);
       return resolve(entryId, requestSignal);
     }
-    const { entry, snapshot } = selectedSnapshot(entryId, source, upstreamId);
-    if (entry.distribution.type === 'unsupported') throw Error(entry.distribution.reason);
+    const { entry, snapshot } = selectedSnapshot(entryId, source);
     const signal = snapshotSignal(requestSignal);
     const generation = epoch(source.id);
     const current = () => {
@@ -838,27 +820,19 @@ export function createAgentMarketplace(options: {
         registryServer: result.server,
       };
     }
-    if (source.location.kind === 'git') {
-      const pinned =
-        snapshot?.revision && snapshot.indexPath
-          ? { revision: snapshot.revision, indexPath: snapshot.indexPath }
-          : undefined;
-      const result = await fetchGitMarketplaceIndex(source, readGit, signal, pinned);
+    if (entry.distribution.type === 'git') {
+      if (!snapshot?.gitCatalogue) throw Error('marketplace_entry_changed');
+      const exact = await fetchGitMarketplaceIndex(source, readGit, signal, snapshot.gitCatalogue);
       current();
-      const exact = result.entries.find(({ id }) => id === entry.id)?.distribution;
-      const rawEntry = result.rawRows.get(entry.upstreamId);
-      const original = entry.distribution;
+      const distribution = exact.snapshot.entries.find(({ id }) => id === entryId)?.distribution;
       if (
-        exact?.type !== 'git' ||
-        original.type !== 'git' ||
-        !rawEntry ||
-        exact.repository !== original.repository ||
-        exact.commit !== original.commit ||
-        exact.ref !== original.ref ||
-        exact.path !== original.path
+        distribution?.type !== 'git' ||
+        distribution.repository !== entry.distribution.repository ||
+        distribution.ref !== entry.distribution.ref ||
+        distribution.commit !== entry.distribution.commit ||
+        distribution.path !== entry.distribution.path
       )
         throw Error('marketplace_entry_changed');
-      return { entry, ...(source.type === 'claude' ? { claudeEntry: rawEntry } : {}) };
     }
     return { entry };
   }

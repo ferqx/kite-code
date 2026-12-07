@@ -2,7 +2,6 @@ import type { MessagePort } from 'node:worker_threads';
 import {
   createAgentMarketplace,
   type MarketplaceCatalogue,
-  marketplacePluginPackageOptions,
   marketplaceSingleComponent,
   resolveRegistryMcpOptions,
 } from '@kite-ai/service/agent-plugins';
@@ -25,7 +24,7 @@ function cataloguePage(
 ): MarketplaceCataloguePage {
   const search = query.search?.trim().toLowerCase();
   const offset = query.offset ?? 0;
-  const entries: MarketplaceCataloguePage['entries'] = [];
+  const entries: MarketplaceCataloguePage['entries'][number][] = [];
   const categories = new Set<string>();
   let total = 0;
   for (const entry of catalogue.entries) {
@@ -53,8 +52,7 @@ function cataloguePage(
     for (const label of labels) categories.add(label);
     if (query.category && !labels.includes(query.category)) continue;
     if (total >= offset && entries.length < pageSize) {
-      const { id, sourceId, name, version, componentTypes, compatibility, previousUpstreamIds } =
-        entry;
+      const { id, sourceId, name, version, componentTypes, compatibility } = entry;
       entries.push({
         id,
         sourceId,
@@ -66,7 +64,6 @@ function cataloguePage(
         componentTypes,
         components: marketplaceSingleComponent(entry),
         compatibility,
-        previousUpstreamIds,
       });
     }
     total++;
@@ -189,7 +186,7 @@ export function runMarketplaceCatalogue(port: MessagePort, profilePath: string) 
         catalogue.setSourceEnabled(command.sourceId, command.enabled);
         return undefined;
       case 'resolve': {
-        const { entry, claudeEntry, registryServer } = command.latest
+        const { entry, registryServer } = command.latest
           ? await catalogue.resolveLatest(command.entryId, signal)
           : await catalogue.resolve(command.entryId, signal);
         if (entry.distribution.type === 'mcp-registry') {
@@ -198,9 +195,7 @@ export function runMarketplaceCatalogue(port: MessagePort, profilePath: string) 
             registryOptions: resolveRegistryMcpOptions(registryServer, entry.distribution),
           };
         }
-        const sourceType = catalogue.list().sources.find(({ id }) => id === entry.sourceId)?.type;
-        const projected = marketplacePluginPackageOptions({ claudeEntry });
-        return { entry, sourceType, claudeEntry: projected.claudeEntry };
+        return { entry };
       }
     }
   }

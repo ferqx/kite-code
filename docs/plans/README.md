@@ -6,7 +6,7 @@
 
 [Kite 桌面端新对话工作树](2026-12-05-native-new-conversation-worktree.md)记录首发界面、创建与取消、后台清理和平台过程验收。
 
-[Kite Marketplace V1](2026-12-02-marketplace-v1.md)采用统一插件生命周期，分阶段接入 Codex、Claude Code、MCP Registry 与自定义市场。方案已确认，当前行为与平台验收仍分别由负责文档及实际证据说明。
+[Kite Marketplace V1](2026-12-02-marketplace-v1.md)采用统一插件生命周期，覆盖 MCP Registry、ClawHub、skills.sh、自定义市场与 Agent Plugins 原生包。方案已确认，当前行为与平台验收仍分别由负责文档及实际证据说明。
 
 [Windows 桌面发行制品与 VS Code 对齐](windows-desktop-packaging.md) 描述 User Setup、ZIP、版本化目录和新格式更新的实施顺序。当前已对照微软正式制品的 ZIP 目录及对应安装脚本。
 

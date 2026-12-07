@@ -643,7 +643,7 @@ Native首次页面授权候选在原browser.open Tool内先取得既有持久Que
 
 ## Agent Plugins 的来源边界
 
-Marketplace 的发现、缓存和分发解析属于可信 Desktop Host 和 Service 受管来源。目录中的条目 ID 只定位候选，不能授权安装、MCP 连接或工具派发。市场刷新和来源管理不会写入受管插件记录。显式确认绑定原候选、Profile、Store 和工作区作用域。由同一市场条目解析出的多种 Registry 分发选择仍需核对所选版本。Codex 和 Claude 的兼容解析仅发布 Kite 已支持的 MCP 和 Skill，宿主专属扩展保留诊断，第三方脚本和进程仍受原批准边界。逻辑 Registry 条目不持久化上游凭据声明。可信本机执行由原 guardian 管理，第三方进程内部的读写和联网不因此得到沙箱隔离。
+Marketplace 的发现、缓存和分发解析属于可信 Desktop Host 和 Service 受管来源。目录中的条目 ID 只定位候选，不能授权安装、MCP 连接或工具派发。市场刷新和来源管理不会写入受管插件记录。显式确认绑定原候选、Profile、Store 和工作区作用域。由同一市场条目解析出的多种 Registry 分发选择仍需核对所选版本。Git 市场发布的插件须通过 Agent Plugins 1.0 校验，只有可验证的 MCP 和 Skill 进入运行时。宿主专属扩展保留诊断，第三方脚本和进程仍受原批准边界。逻辑 Registry 条目不持久化上游凭据声明。可信本机执行由原 guardian 管理，第三方进程内部的读写和联网不因此得到沙箱隔离。
 
 Registry 的公开版本列表只提供详情元数据。更新检查由 Main 使用 Store 已核实的原完整 HTTPS 地址或 npm／PyPI 包名选择唯一对应分发，再沿原候选确认和发布边界处理。分发无法唯一匹配时保留原注册，更新选项和目录版本都不能代替来源许可。相关匹配与验收见 [Desktop owner](../../apps/desktop/README.md#native-插件设置)。
 
@@ -661,7 +661,7 @@ Registry 固定 HTTPS 端点的受支持标头可使用专属系统凭据。配�
 
 停用插件与切换包内组件在写锁内核对原 Store 和准确注册并保存开关，活动任务可继续。若停用了 MCP，原连接范围在写入前隔离，确认写入后由原生命周期核实连接关闭。卸载在写锁内核对目标安装并隔离该插件的新连接，锁外停止其持有的连接，再持锁复验准确注册后撤下安装。其他任务与连接继续各自运行。停止未知时保留原注册和原连接隔离。移除后的 Worker 清理已撤下的确切目录和运行数据。凭据及来源许可仍采用各自原入口。[Service owner](../../apps/service/README.md#agent-plugins-受管来源)
 
-插件导入属于桌面 Host 配置。直接导入仓库根包采用 Agent Plugins 1.0，市场的兼容包和独立 Skill 分别经对应校验入口发布。原 Run 的封存引用绑定受管市场的确切内容与技能相对位置。当前工作只可选择经校验、已安装并启用的 Skill。插件 MCP 继续按工作区确认来源并单独授权连接和工具调用。停用或卸载会阻止原绑定进入新的连接和工具派发。显式更新保留插件的启用状态，新版本需要重新确认 MCP 来源。用户独立配置和原回执的历史读操作各自受原来源管理。[Service owner](../../apps/service/README.md#agent-plugins-受管来源)
+插件导入属于桌面 Host 配置。直接导入与 Git 市场的插件包均采用 Agent Plugins 1.0，独立 Skill 经其校验入口发布。原 Run 的封存引用绑定受管市场的确切内容与技能相对位置。当前工作只可选择经校验、已安装并启用的 Skill。插件 MCP 继续按工作区确认来源并单独授权连接和工具调用。停用或卸载会阻止原绑定进入新的连接和工具派发。显式更新保留插件的启用状态，新版本需要重新确认 MCP 来源。用户独立配置和原回执的历史读操作各自受原来源管理。[Service owner](../../apps/service/README.md#agent-plugins-受管来源)
 
 本机 Git 不可用或拉取失败时，桌面宿主可使用 GitHub 归档取得仓库内容。指定提交在两条路径中均须核对，取得文件后仍执行同一包校验和发布流程。Marketplace 的 Git 索引和暂存只从可信宿主环境取得 HTTPS 代理和绕过规则。显式代理下的 GitHub 暂存沿 Git 原出口结算，市场索引、包内容和 Renderer 无法提供这些设置。见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
 

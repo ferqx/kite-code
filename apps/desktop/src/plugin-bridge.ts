@@ -138,7 +138,7 @@ export type NativeMarketplaceResult = {
   sources: readonly {
     id: string;
     name: string;
-    type?: 'codex' | 'claude' | 'mcp-registry' | 'clawhub' | 'skills-sh';
+    type?: 'git' | 'mcp-registry' | 'clawhub' | 'skills-sh';
     builtin: boolean;
     enabled: boolean;
     lastSyncedAt?: number;

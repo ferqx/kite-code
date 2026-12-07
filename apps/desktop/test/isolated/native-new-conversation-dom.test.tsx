@@ -1163,8 +1163,8 @@ test('marketplace trial opens a new conversation with the exact plugin reference
   bridge.readRecommendedModel = async () => ({ modelId: 'model' });
   const request = bridge.request;
   const entry = {
-    id: 'claude:calendar',
-    sourceId: 'claude',
+    id: 'mcp-registry:io.example/calendar',
+    sourceId: 'mcp-registry',
     name: 'Calendar',
     installedPluginId: 'installed-calendar',
   };
@@ -1185,7 +1185,7 @@ test('marketplace trial opens a new conversation with the exact plugin reference
       return {
         kind: 'settings.plugins.marketplace',
         entries: [entry],
-        sources: [{ id: 'claude', name: 'Claude Code', enabled: true, builtin: true }],
+        sources: [{ id: 'mcp-registry', name: 'MCP Registry', enabled: true, builtin: true }],
         failures: [],
         total: 1,
       };

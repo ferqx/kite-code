@@ -64,14 +64,10 @@ export function createNativeMarketplace(
       );
       return {
         ...page,
-        entries: page.entries.map(({ previousUpstreamIds, ...entry }) => {
-          const installedPluginId =
-            installedByEntry.get(entry.id) ??
-            previousUpstreamIds
-              ?.map((previous) => installedByEntry.get(`${entry.sourceId}:${previous}`))
-              .find(Boolean);
-          return { ...entry, installedPluginId };
-        }),
+        entries: page.entries.map((entry) => ({
+          ...entry,
+          installedPluginId: installedByEntry.get(entry.id),
+        })),
       };
     },
     refresh: (sourceId, force, signal) =>
@@ -84,7 +80,7 @@ export function createNativeMarketplace(
       catalogue.request({ method: 'setEnabled', sourceId, enabled }, signal),
     close: catalogue.close,
     async acquire(entryId, optionId, signal, update) {
-      const { entry, claudeEntry, registryOptions, sourceType } = await catalogue.request(
+      const { entry, registryOptions } = await catalogue.request(
         { method: 'resolve', entryId, latest: update !== undefined },
         signal,
       );
@@ -139,10 +135,7 @@ export function createNativeMarketplace(
           {
             entryId,
             path: distribution.path,
-            options: {
-              ...(sourceType === 'claude' || sourceType === 'codex' ? { format: sourceType } : {}),
-              ...(claudeEntry ? { claudeEntry, claudeSourceAtRoot: !distribution.path } : {}),
-            },
+            options: {},
           },
           { ...options, signal },
         );

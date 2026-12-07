@@ -12,7 +12,6 @@ import {
 import {
   inspectAgentPluginPackage,
   inspectMarketplacePluginPackage,
-  marketplacePluginPackageOptions,
   portableSkillMetadata,
 } from '../../src/agent-plugin-package';
 
@@ -201,203 +200,15 @@ describe('Marketplace packages', () => {
     expect(inspected.skills.map(({ name }) => name)).toEqual(['read']);
   });
 
-  test('discovers Codex skills and MCP files while ignoring host apps and hooks', () => {
-    const inspected = inspectMarketplacePluginPackage(
-      files({
-        '.codex-plugin/plugin.json': {
-          name: 'docs-helper',
-          skills: ['./guides/', '../outside'],
-          mcpServers: './mcp/servers.json',
-          apps: './.app.json',
-        },
-        'guides/read/SKILL.md': skill('read'),
-        'guides/read/references/example.md': 'An original supporting file.',
-        'mcp/servers.json': {
-          mcpServers: {
-            docs: { type: 'http', url: 'https://example.com/api/mcp' },
-            app: {
-              type: 'http',
-              url: 'https://example.com/mcp',
-              oauth: { client_secret: 'secret' },
-            },
-          },
-        },
-        'hooks/hooks.json': {},
-      }),
-    );
-    expect(inspected.format).toBe('codex');
-    expect(inspected.metadataPaths).toEqual(['.codex-plugin/plugin.json', 'mcp/servers.json']);
-    expect(inspected.skills.map(({ path }) => path)).toEqual(['guides/read/SKILL.md']);
-    expect(inspected.mcp).toEqual([
-      { name: 'docs', transport: 'streamable-http', endpoint: 'https://example.com/api/mcp' },
-      { name: 'app', transport: 'streamable-http' },
-    ]);
-    expect(inspected.diagnostics).toEqual([
-      { code: 'plugin_component_unsupported', component: 'apps' },
-      { code: 'plugin_component_unsupported', component: 'hooks' },
-      { code: 'plugin_skills_invalid' },
-      { code: 'plugin_mcp_oauth_unsupported', component: 'app' },
-    ]);
-    expect(JSON.stringify(inspected)).not.toContain('client_secret');
-  });
-
-  test('anchors the compatible bare-dot MCP working directory to the original plugin root', () => {
-    const server = { command: 'node', args: ['./mcp/server.mjs'], cwd: '.' };
-    for (const format of ['codex', 'claude'] as const) {
-      const inspected = inspectMarketplacePluginPackage(
-        files({
-          [`.${format}-plugin/plugin.json`]: {
-            name: 'example',
-            mcpServers: './.mcp.json',
-          },
-          '.mcp.json': { mcpServers: { local: server, outside: { ...server, cwd: '..' } } },
-          'skills/read/SKILL.md': skill('read'),
-        }),
-        { format },
-      );
-      expect(inspected.skills.map(({ name }) => name)).toEqual(['read']);
-      expect(inspected.mcp).toEqual([
-        { name: 'local', transport: 'stdio', stdio: { ...server, cwd: './', env: {} } },
-      ]);
-      expect(inspected.diagnostics).toEqual([
-        { code: 'plugin_mcp_entry_invalid', component: 'outside' },
-      ]);
-    }
-    const portable = inspectMarketplacePluginPackage(
-      files({
-        'plugin.json': manifest,
-        'mcp.json': { $schema: mcpId, mcpServers: { local: { ...server, type: 'stdio' } } },
-      }),
-    );
-    expect(portable.mcp).toEqual([]);
-    expect(portable.diagnostics).toEqual([
-      { code: 'plugin_mcp_entry_invalid', component: 'local' },
-    ]);
-  });
-
-  test('reads exact Claude files, applies entry Skill declarations and preserves the manifest name', () => {
-    const packageFiles = files({
-      '.claude-plugin/plugin.json': {
-        name: 'original-name',
-        version: '1.2.3',
-        mcpServers: [
-          './mcp/extra.json',
-          { docs: { type: 'http', url: 'https://example.com/new' } },
-        ],
-      },
-      '.mcp.json': { docs: { type: 'http', url: 'https://example.com/old' } },
-      'mcp/extra.json': {
-        shell: {
-          command: `\${CLAUDE_PLUGIN_ROOT}/scripts/server`,
-          args: [`\${CLAUDE_PLUGIN_DATA}`],
-        },
-        bad: { command: 'node', args: [`\${CLAUDE_PROJECT_DIR}/script.js`] },
-      },
-      'guides/read/SKILL.md': '---\ndescription: Sample instructions.\n---\n',
-      'skills/unselected/SKILL.md': skill('unselected'),
-    });
-    const options = {
-      format: 'claude' as const,
-      claudeSourceAtRoot: true,
-      claudeEntry: {
-        name: 'catalogue-rename',
-        description: 'From the marketplace',
-        skills: ['./guides/read'],
-        mcpServers: { undisclosed: { type: 'http', url: 'https://example.com/absent' } },
-      },
-    };
-    const inspected = inspectMarketplacePluginPackage(packageFiles, options);
-    expect(inspected.manifest).toEqual({
-      name: 'original-name',
-      version: '1.2.3',
-      description: 'From the marketplace',
-    });
-    expect(inspected.metadataPaths).toEqual([
-      '.claude-plugin/plugin.json',
-      '.mcp.json',
-      'mcp/extra.json',
-    ]);
-    expect(inspected.skills.map(({ name, path }) => [name, path])).toEqual([
-      ['read', 'guides/read/SKILL.md'],
-    ]);
-    expect(inspected.mcp).toEqual([
-      { name: 'docs', transport: 'streamable-http', endpoint: 'https://example.com/new' },
-      {
-        name: 'shell',
-        transport: 'stdio',
-        stdio: { command: './scripts/server', args: [`\${PLUGIN_DATA}`], env: {} },
-      },
-    ]);
-    expect(inspected.diagnostics).toEqual([{ code: 'plugin_mcp_entry_invalid', component: 'bad' }]);
+  test.each([
+    '.codex-plugin/plugin.json',
+    '.claude-plugin/plugin.json',
+  ])('rejects a package that provides only %s', (path) => {
     expect(() =>
-      inspectMarketplacePluginPackage(packageFiles, {
-        ...options,
-        claudeEntry: { ...options.claudeEntry, strict: false },
-      }),
-    ).toThrow('plugin_manifest_conflict');
-  });
-
-  test('replays a manifestless Claude entry without persisting raw credential fields', () => {
-    const options = marketplacePluginPackageOptions({
-      format: 'claude',
-      claudeEntry: {
-        name: 'catalogue-only',
-        strict: false,
-        skills: './read',
-        hooks: { task: 'source hook' },
-        mcpServers: {
-          remote: { type: 'http', url: 'https://example.com/mcp' },
-          auth: { type: 'http', url: 'https://example.com/mcp', headers: { App: 'header-secret' } },
-          query: { type: 'http', url: 'https://example.com/mcp?auth=query-secret' },
-          local: { command: 'node', args: [`\${CLAUDE_PLUGIN_ROOT}/server.js`] },
-          flag: { command: 'node', args: ['--api-key=arg-secret'] },
-          literal: { command: 'node', env: { PROJECT_CONFIG: 'literal-secret' } },
-        },
-      },
-    });
-    expect(marketplacePluginPackageOptions(options)).toEqual(options);
-    expect(JSON.stringify(options)).not.toContain('secret');
-    expect(JSON.stringify(options)).not.toContain('source hook');
-    const inspected = inspectMarketplacePluginPackage(
-      files({ 'read/SKILL.md': skill('read') }),
-      options,
-    );
-    expect(inspected.manifest.name).toBe('catalogue-only');
-    expect(inspected.metadataPaths).toEqual([]);
-    expect(inspected.skills.map(({ name }) => name)).toEqual(['read']);
-    expect(inspected.mcp.map(({ name }) => name)).toEqual(['remote', 'auth', 'local']);
-    expect(inspected.diagnostics).toContainEqual({
-      code: 'plugin_component_unsupported',
-      component: 'hooks',
-    });
-    expect(inspected.diagnostics).toContainEqual({
-      code: 'plugin_mcp_headers_unsupported',
-      component: 'auth',
-    });
-  });
-
-  test('rejects component paths that escape the package and drops ambiguous skill identities', () => {
-    const inspected = inspectMarketplacePluginPackage(
-      files({
-        '.claude-plugin/plugin.json': {
-          name: 'guarded',
-          skills: ['../../outside', './first', './second'],
-          mcpServers: ['./../outside.json', 'https://example.com/setup.mcpb'],
-        },
-        '../outside/SKILL.md': skill('outside'),
-        '../outside.json': { outside: { command: 'node' } },
-        'skills/../SKILL.md': skill('invalid-location'),
-        'first/SKILL.md': skill('same'),
-        'second/SKILL.md': skill('same'),
-      }),
-    );
-    expect(inspected.skills).toEqual([]);
-    expect(inspected.mcp).toEqual([]);
-    expect(inspected.diagnostics).toContainEqual({
-      code: 'plugin_skill_duplicate',
-      component: 'same',
-    });
-    expect(inspected.metadataPaths).toEqual(['.claude-plugin/plugin.json']);
+      inspectMarketplacePluginPackage(
+        files({ [path]: { name: 'legacy' }, 'skills/read/SKILL.md': skill('read') }),
+      ),
+    ).toThrow('plugin_manifest_missing');
   });
 });
 

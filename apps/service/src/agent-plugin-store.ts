@@ -141,7 +141,12 @@ type CurrentRecord =
   | { kind: 'ready'; entry: RecordEntry };
 
 const packageFormat = 'agent-plugins@1';
-type StoredPackageFormat = typeof packageFormat | 'codex' | 'claude' | 'registry' | 'skill';
+// Historical format tags only identify sealed records for readback and removal.
+const retiredPackageFormats = ['codex', 'claude'] as const;
+type RetiredPackageFormat = (typeof retiredPackageFormats)[number];
+type StoredPackageFormat = typeof packageFormat | RetiredPackageFormat | 'registry' | 'skill';
+const retiredPackageFormat = (format: StoredPackageFormat | undefined) =>
+  retiredPackageFormats.some((retired) => retired === format);
 const revisionPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 const objectPattern = /^[a-f0-9]{40}-[a-f0-9]{64}$/;
@@ -387,7 +392,10 @@ function validRecord(value: unknown, id: string): value is RecordEntry {
       : (v.format === undefined || v.format === 1) && v.enabled === undefined) &&
     (v.packageFormat === undefined ||
       v.packageFormat === packageFormat ||
-      (marketplace && ['codex', 'claude', 'registry', 'skill'].includes(v.packageFormat))) &&
+      (marketplace &&
+        (retiredPackageFormat(v.packageFormat) ||
+          v.packageFormat === 'registry' ||
+          v.packageFormat === 'skill'))) &&
     v.id === id &&
     typeof v.source === 'string' &&
     validPublicationTime(v.installedAt) &&
@@ -645,7 +653,7 @@ export function createAgentPluginStore(
     return completeVerification(provenanceSteps(entry));
   }
   function marketplaceMcp(entry: RecordEntry): readonly AgentPluginMcp[] {
-    if (!entry.mcp.length) return [];
+    if (!entry.mcp.length || retiredPackageFormat(entry.packageFormat)) return [];
     try {
       const digests = provenanceFiles(entry);
       const snapshot = pathFor(entry);
@@ -708,7 +716,15 @@ export function createAgentPluginStore(
   }
   function installed(entry: RecordEntry): AgentPluginInstallation {
     const current = project(entry);
-    if (entry.marketplaceEntryId) return { ...current, mcp: marketplaceMcp(entry) };
+    if (entry.marketplaceEntryId) {
+      if (retiredPackageFormat(entry.packageFormat) && entry.mcp.length)
+        return {
+          ...current,
+          mcp: entry.mcp.map(({ name, transport }) => ({ name, transport })),
+          diagnostics: [...current.diagnostics, { code: 'plugin_package_format_retired' }],
+        };
+      return { ...current, mcp: marketplaceMcp(entry) };
+    }
     const stdio = new Map(installedStdio(entry).map((part) => [part.name, part]));
     return {
       ...current,
@@ -1008,7 +1024,9 @@ export function createAgentPluginStore(
           (Number.isSafeInteger(header.format) && Number(header.format) > 2) ||
           (header.format === 2 && header.enabled !== false) ||
           (typeof header.packageFormat === 'string' &&
-            ![packageFormat, 'codex', 'claude', 'registry', 'skill'].includes(header.packageFormat))
+            ![packageFormat, ...retiredPackageFormats, 'registry', 'skill'].includes(
+              header.packageFormat,
+            ))
         )
           return { kind: 'unsupported' };
       }

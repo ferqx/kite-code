@@ -4,24 +4,34 @@
 
 ## 产品范围与当前基线
 
-Kite Marketplace 聚合已有 Agent 生态，沿用用户确认的方案 A。Marketplace 是统一商店，Marketplace Source 提供外部目录，Plugin 是安装、启用、更新、卸载的单位，Kite 支持的 Component 为包内的 MCP 和 Skill。独立 MCP 和 Skill 入店后表现为单组件逻辑插件，组合插件保留原有分组。用户可在详情独立管理 MCP 连接、授权和配置，并查看 Skill。Agent Plugins 1.0 是原生可移植包格式。Codex、Claude Code 使用各自公开格式。Kite 无需新增分发协议、独立服务、注册数据库或模型执行路径。
+Kite Marketplace 聚合已有 Agent 生态，沿用用户确认的方案 A。Marketplace 是统一商店，Marketplace Source 提供外部目录，Plugin 是安装、启用、更新、卸载的单位，Kite 支持的 Component 为包内的 MCP 和 Skill。独立 MCP 和 Skill 入店后表现为单组件逻辑插件，组合插件保留原有分组。用户可在详情独立管理 MCP 连接、授权和配置，并查看 Skill。Agent Plugins 1.0 是原生可移植包格式。Kite 无需新增分发协议、独立服务、注册数据库或模型执行路径。
 
 V1 的产品验收入口是 macOS、Windows Desktop 的「插件」。共享管理落在现有 Host 与 Service 边界，便于其他客户端后续复用。TUI、CLI、只读 Web 现有权限和产品入口沿用各自手册。Agent Loop 仍只看当前获准的 MCP 工具和 Skill。正常安装通过确定性代码运行，额外模型 Token 为零。
 
-立项时 Desktop 已提供 Agent Plugins 1.0 公开 GitHub 根包导入、固定提交的仓库预设、本地推荐目录、独立 MCP 与 Skill 添加，以及后台 Worker。发现页当前按 MCP、技能和插件区分条目。受管仓库当前按仓库名发布并支持旧市场 ID 记录，更新会切换安装代次。现有工作区来源审批、MCP 登录与 guardian、Skill 封存、未知写回执核对必须继续有效。目标中的外部市场源、统一商店、跨格式包、同仓库多插件和生命周期完整性需要分别交付和验证。见[桌面当前行为](../handbook/clients/desktop/README.md#插件)、[桌面实现](../../apps/desktop/README.md#native-插件设置)、[Service 存储与装配](../../apps/service/README.md#agent-plugins-受管来源)。
+立项时 Desktop 已提供 Agent Plugins 1.0 公开 GitHub 根包导入、固定提交的仓库预设、本地推荐目录、独立 MCP 与 Skill 添加，以及后台 Worker。发现页当前按 MCP、技能和插件区分条目。受管仓库当前按仓库名发布并支持旧市场 ID 记录，更新会切换安装代次。现有工作区来源审批、MCP 登录与 guardian、Skill 封存、未知写回执核对必须继续有效。目标中的外部市场源、统一商店、同仓库多插件和生命周期完整性需要分别交付和验证。见[桌面当前行为](../handbook/clients/desktop/README.md#插件)、[桌面实现](../../apps/desktop/README.md#native-插件设置)、[Service 存储与装配](../../apps/service/README.md#agent-plugins-受管来源)。
 
 ## 市场源与只读适配器
 
 | 市场源 | 优先级 | 上游与适配规则 |
 | --- | --- | --- |
-| Claude Code | P0 | [公开索引](https://raw.githubusercontent.com/anthropics/claude-plugins-official/main/.claude-plugin/marketplace.json)。识别 `.claude-plugin/marketplace.json`。支持市场相对目录、GitHub、Git URL、Git subdirectory。处理 `strict`、`metadata.pluginRoot`、条目内联组件和显式重命名。npm 插件包、HTTPS Archive 分发留作后续，Command 分发暂不支持。见 [Claude Code 市场文档](https://code.claude.com/docs/en/plugins/create-marketplace)。 |
 | MCP Registry | P0 | [官方 API](https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/api/official-registry-api.md)。读取 `/v0.1/servers`，跟随 `metadata.nextCursor`，按服务名聚合版本，按需读取版本列表和具体版本。每个服务一个逻辑插件，HTTP、npm、PyPI 分发作为同一条目的安装选项。 |
-| 用户自定义 | P0 Git | 用户可添加 Git 市场并自动识别格式，无需选 Codex 或 Claude。保留 ref、索引路径、启用状态。自定义 Registry 复用对应适配器与输入校验。 |
+| 用户自定义 | P0 Git | Git 市场使用 Kite 索引定位 Agent Plugins 1.0 包。可指定 ref、索引路径与启用状态。自定义 HTTPS Registry 复用对应适配器与输入校验。 |
 | Cline | P1 | [公开目录](https://cline.github.io/marketplace/catalog.json)。`plugin` 适配包，`skill`、`mcp` 包装为单组件插件。只从支持的结构化字段确定分发，不能执行 `install.command`。无法确定分发时给出兼容性诊断。 |
 | 独立 Skills | ClawHub、skills.sh | 标准 Agent Skill 的整个目录是单组件逻辑插件的内容，包括脚本、资料和资源。ClawHub 支持分页目录、搜索和固定版本安装，skills.sh 通过搜索发现 GitHub 仓库中的技能。 |
 | Kite Official | P1 | V1 先随包发布默认目录快照。独立仓库、静态镜像及同步节奏按后续阶段推进。 |
 
-内置来源表示由 Kite 提供入口。Codex 内置源已退役，自定义 Git 继续识别 Codex 索引格式。收录、Stars 和格式兼容均不等于审核、信任或运行验证。
+内置来源表示由 Kite 提供入口。Git 市场默认读取仓库根目录的 `marketplace.json`。这个索引由 Kite 读取，插件包遵循 [Agent Plugins 1.0](https://agent-plugins.org/specification)。
+
+```json
+{
+  "name": "团队插件",
+  "plugins": [
+    { "name": "reports", "path": "./plugins/reports", "category": "办公" }
+  ]
+}
+```
+
+索引用 `name` 描述市场，`plugins` 中每项以唯一 `name` 标识插件。每项的 `path` 指向包目录，`.` 表示仓库根目录。可选 `displayName`、`description`、`version` 和 `category` 用于浏览。省略 `repository` 时，路径相对于市场仓库的固定提交。填写另一个公开 HTTPS Git `repository` 时，可指定 `ref` 或完整的 `commit`。安装检查固定提交下的根 `plugin.json`。市场收录与运行验证各自处理。
 
 MCP Registry 的目录 API 提供服务版本和分发元数据。通过目录安装的服务继续沿用 MCP 连接及工具调用。npm 和 PyPI 提供本地应用包，受支持的远程声明提供 Streamable HTTP 地址。[MCP Registry 官方介绍](https://modelcontextprotocol.io/registry/about) · [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
@@ -41,11 +51,9 @@ MCP Registry 的目录 API 提供服务版本和分发元数据。通过目录�
 | 格式 | Manifest | Skill | MCP |
 | --- | --- | --- | --- |
 | [Agent Plugins 1.0](https://agent-plugins.org/) | 根 `plugin.json` | `skills/` | `mcp.json` |
-| Codex | `.codex-plugin/plugin.json` | `skills/`、声明路径 | `.mcp.json` 等受支持声明 |
-| Claude | `.claude-plugin/plugin.json` 或符合上游规则的目录条目 | `skills/`、声明路径与受支持内联配置 | `.mcp.json` 与受支持内联配置 |
 | 逻辑插件 | 宿主管理记录 | 完整原 Skill 目录 | 结构化分发选项与运行配置 |
 
-根 `plugin.json` 优先按 Agent Plugins 1.0 严格验证，校验失败立即拒绝整个原生包。只在原生入口缺失时尝试兼容格式。保留原始文件及完整配套目录，单个可选组件失败可隔离。只有原规范或可信兼容解析器明确允许的变量与路径映射生效。沿用 `PLUGIN_ROOT`、`PLUGIN_DATA` 以及可安全对应的兼容占位符。Marketplace 只导入 MCP 和 Skill。Commands、Subagents、Hooks、Apps 和 LSP 等宿主功能均忽略，Hooks 禁止执行。兼容性评估与用户提示只针对 MCP 和 Skill。
+Git 插件的根 `plugin.json` 按 Agent Plugins 1.0 验证。缺失或校验失败时拒绝整个包。保留原始文件及完整配套目录，单个可选组件失败可隔离。原生包沿用规范定义的 `PLUGIN_ROOT`、`PLUGIN_DATA`。Marketplace 只导入 MCP 和 Skill。Commands、Subagents、Hooks、Apps 和 LSP 等宿主功能均忽略，Hooks 禁止执行。兼容性评估与用户提示只针对 MCP 和 Skill。
 
 兼容状态区分 `unknown`、`compatible`、`partial`、`unsupported`。已解析组件能被宿主处理时才显示兼容。真实运行验证单独记录，因为可解析的 Skill 正文仍可能依赖其他宿主的工具。
 
@@ -65,7 +73,7 @@ MCP Registry 的目录 API 提供服务版本和分发元数据。通过目录�
 
 ## 桌面操作与网络可用性
 
-主侧栏「插件」直接打开商店目录，已安装列表统一在「设置 → 插件」管理。「添加插件」沿用原弹窗，提交后通过直接导入入口校验并安装符合 Agent Plugins 1.0 的 GitHub 仓库根包。来源是商店的一级选择。Claude Code 展示完整目录。MCP Registry、ClawHub 和 skills.sh 提供一页预览，预览和搜索结果复用[原有九类用途](../../apps/desktop/src/native-cline-catalog.ts)及其顺序。skills.sh 按这些用途提供主题搜索，自定义来源按关键词搜索。滚到搜索结果末尾自动读取后续页面。搜索与内部分页限定在当前来源内，目录按 Plugin 展示。Kite 精选、Anthropic Skills 和 Codex 的内置清单已退役。详情呈现来源、版本、组件、兼容状态、权限或下一步配置。整包生命周期操作共用固定区域。实际错误就近反馈，离线保留目录与选择，刷新、切换、关闭、重开和异常恢复时保持用户输入与阅读位置。独立 MCP、Skill 配置沿原编辑与连接能力提供。没有宿主依赖编排界面或新增一级导航。
+主侧栏「插件」直接打开商店目录，已安装列表统一在「设置 → 插件」管理。「添加插件」沿用原弹窗，提交后通过直接导入入口校验并安装符合 Agent Plugins 1.0 的 GitHub 仓库根包。来源是商店的一级选择。默认选择 MCP Registry。MCP Registry、ClawHub 和 skills.sh 提供一页预览，预览和搜索结果复用[原有九类用途](../../apps/desktop/src/native-cline-catalog.ts)及其顺序。skills.sh 按这些用途提供主题搜索，自定义来源按关键词搜索。滚到搜索结果末尾自动读取后续页面。搜索与内部分页限定在当前来源内，目录按 Plugin 展示。已退役的内置清单在打开旧 Profile 时清理。详情呈现来源、版本、组件、兼容状态、权限或下一步配置。整包生命周期操作共用固定区域。实际错误就近反馈，离线保留目录与选择，刷新、切换、关闭、重开和异常恢复时保持用户输入与阅读位置。独立 MCP、Skill 配置沿原编辑与连接能力提供。没有宿主依赖编排界面或新增一级导航。
 
 中国大陆网络验收包括离线快照、最后有效目录、可信 Git 镜像和用户代理配置、用户选择的 npm Registry 与 uv/PyPI 镜像、受管 Node 复用、授权后准备 Python、远程连接真实失败原因与对应第三方登录流程。无法下载与无法连接分别反馈。浏览不会使用发布方自带的任意命令作为网络恢复手段。
 
@@ -74,20 +82,20 @@ MCP Registry 的目录 API 提供服务版本和分发元数据。通过目录�
 | 阶段 | 实施与退出条件 |
 | --- | --- |
 | 1. 统一插件数据模型 | 核对现有受管包和独立配置。分离目录、准备、安装身份。原插件和手动配置可用，旧记录继续精确读取。 |
-| 2. 目录与市场源 | 现有 Service owner 承担读取、适配、缓存，可信 Desktop Host 按 Profile 管理。Claude Code 实际目录、自定义格式检测、每源隔离及离线读取可复验。 |
-| 3. 兼容包加载 | Service 解析 Agent Plugins、Codex、Claude 的原始包与组件。支持相对目录、外部仓库和内联声明。可验证的 Skill、MCP 进入原 Runtime，详情说明这两类组件的导入问题。 |
+| 2. 目录与市场源 | 现有 Service owner 承担读取、适配、缓存，可信 Desktop Host 按 Profile 管理。内置来源的目录读取、自定义格式检测、每源隔离及离线读取可复验。 |
+| 3. 原生包加载 | Service 校验 Agent Plugins 包和固定组件位置。Git 索引支持同仓库相对目录与外部 HTTPS Git 仓库。可验证的 Skill、MCP 进入原 Runtime，详情说明组件导入问题。 |
 | 4. 生命周期 | Worker 与现有安装记录负责发布、启停、更新、回滚、卸载和恢复。现有会话不因大型操作阻塞或版本切换而失效。安装过程无模型请求。 |
 | 5. Registry 和逻辑插件 | MCP Registry 分页与 HTTP、npm、PyPI 分发，共用单插件管理界面和现有连接／凭据流程。支持独立 Skill 的完整目录和手动条目投影。 |
 | 6. 桌面体验与真实验收 | 核对目录与插件设置的入口、搜索与来源状态。完成 macOS、Windows、离线、并发会话与实际公开插件安装使用证据。 |
 
-P0 覆盖统一模型、原生与两种兼容包、Claude Code、Registry、自定义 Git、两类组件、三种 MCP 分发、缓存、启停更新卸载。已接入的独立 Skills 市场包括 ClawHub 和 skills.sh。P1 保留 Cline 和独立 Kite 市场仓库。发布资格与本机开发验证分别据实记录。
+P0 覆盖统一模型、原生包、Registry、自定义 Git、两类组件、三种 MCP 分发、缓存、启停更新卸载。已接入的独立 Skills 市场包括 ClawHub 和 skills.sh。P1 保留 Cline 和独立 Kite 市场仓库。发布资格与本机开发验证分别据实记录。
 
 ## 验收
 
 | 领域 | 具体用例 |
 | --- | --- |
-| 市场源（6） | 实读 Claude Code、完整 Registry 分页、自动检测自定义 Git、单源失败隔离、断网读取有效缓存、旧配置移除退役源并保留安装。 |
-| 兼容（6） | 原生 1.0、Codex 的 Skill/MCP、Claude 的 Manifest/内联组件、独立 MCP、完整独立 Skill、清楚显示不支持组件。 |
+| 市场源（6） | 实读内置来源、完整 Registry 分页、读取自定义 Git 索引、单源失败隔离、断网读取有效缓存、旧配置移除退役源并保留安装。 |
+| 包与组件（5） | 原生 1.0、拒绝缺少原生清单的 Git 包、独立 MCP、完整独立 Skill、清楚显示不支持组件。 |
 | 生命周期（7） | 安装零模型调用、重复安装唯一、缺凭据待配置、更新失败恢复、删市场保留安装、禁用或卸载后无新能力、更新不打断原任务。 |
 | 安全（5） | 浏览零第三方执行、路径／符号链接逃逸被拦截、凭据隔离、本地执行前明确确认来源和权限、更新权限变化重新确认。 |
 | 真实产品（6） | macOS 的 npm/PyPI/HTTP、Windows 的 npm/PyPI/HTTP、准确安装失败原因、安装时会话可用、手动配置兼容、UI 搜索筛选与状态同步。 |
@@ -118,7 +126,7 @@ Registry 详情已补齐按需读取公开版本列表。目录缓存和当前�
 
 Windows 实窗已验证后台安装与会话并行。暂缓原 Worker 派发时关闭详情，回到同一会话完成一轮本地合成模型请求并保存下一条草稿。释放派发后，商店与已安装列表均读回准确的唯一版本，原详情未自动打开，草稿保持。[Desktop 实窗过程](../../apps/desktop/README.md#native-插件设置)
 
-后台安装、兼容包解析和发布完整性的七个定向测试文件共 120 项通过。包含这些修复的 Windows 未签名候选已通过制品自检及实际安装启动。退出时原 Main 和配对 Service 已结束，整个 Job 的自然退出与该候选的受管卸载仍未取得证据。[Windows 候选与已取得的验收](../../apps/desktop/docs/native-release.md#构建与安装)
+当时的后台安装、包解析和发布完整性定向验证共通过 120 项测试。包含这些修复的 Windows 未签名候选已通过制品自检及实际安装启动。退出时原 Main 和配对 Service 已结束，整个 Job 的自然退出与该候选的受管卸载仍未取得证据。[Windows 候选与已取得的验收](../../apps/desktop/docs/native-release.md#构建与安装)
 
 已核对 macOS arm64 上游 Node／npm、uv／uvx 与固定 Python 的归档摘要、Mach-O 架构及预期路径。CPython 使用实际解析器核对完整保留文件的树摘要。macOS 平台的安装、连接和业务仍需实际装配和运行。[Native 发行证据](../../apps/desktop/docs/native-release.md#macos-dmg)
 

@@ -219,6 +219,8 @@ export function pluginError(cause: unknown, action: PluginMarketAction | 'list')
       return '暂时无法切换插件版本。请重新打开 Kite 后再试。';
     case 'plugin_rollback_unavailable':
       return '找不到可恢复的上一版本，请查看当前版本。';
+    case 'marketplace_entry_missing':
+      return '原市场中的插件条目已不可用。';
     case 'marketplace_option_unavailable':
       return action === 'checkUpdate'
         ? '新版中找不到可唯一确认的原安装方式。当前版本已保留。'

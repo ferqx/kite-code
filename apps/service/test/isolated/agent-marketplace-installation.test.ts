@@ -28,6 +28,8 @@ import {
 const source = 'https://github.com/example/market';
 const revision = '1'.repeat(40);
 const next = '2'.repeat(40);
+const manifestSchema = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json';
+const mcpSchema = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json';
 
 function expectFreshReinstallation(
   original: ReturnType<ReturnType<typeof createAgentPluginStore>['install']>,
@@ -44,18 +46,21 @@ function expectFreshReinstallation(
   });
 }
 
-function codexPack(name: string, text: string) {
+function portablePack(name: string, text: string) {
   return new Map([
-    ['.codex-plugin/plugin.json', Buffer.from(JSON.stringify({ name, skills: './custom/' }))],
+    ['plugin.json', Buffer.from(JSON.stringify({ $schema: manifestSchema, name }))],
     [
-      'custom/read-docs/SKILL.md',
+      'skills/read-docs/SKILL.md',
       Buffer.from(`---\nname: read-docs\ndescription: read docs\n---\n${text}\n`),
     ],
-    ['custom/read-docs/example.txt', Buffer.from(text)],
+    ['skills/read-docs/example.txt', Buffer.from(text)],
     [
-      '.mcp.json',
+      'mcp.json',
       Buffer.from(
-        JSON.stringify({ mcpServers: { docs: { type: 'http', url: 'https://mcp.example.com' } } }),
+        JSON.stringify({
+          $schema: mcpSchema,
+          mcpServers: { docs: { type: 'streamable-http', url: 'https://mcp.example.com' } },
+        }),
       ),
     ],
   ]);
@@ -68,18 +73,18 @@ test('Marketplace pins sibling installs independently and keeps exact skill reco
     const input = (entryId: string, snapshot: string, content: string) => ({
       source,
       revision: snapshot,
-      files: codexPack(entryId.split(':')[1]!, content),
-      marketplace: { entryId, options: { format: 'codex' as const } },
+      files: portablePack(entryId.split(':')[1]!, content),
+      marketplace: { entryId, options: {} },
     });
-    const left = store.install(input('codex:left', revision, 'Old package content'));
-    const right = store.install(input('codex:right', revision, 'Independent package'));
+    const left = store.install(input('git:left', revision, 'Old package content'));
+    const right = store.install(input('git:right', revision, 'Independent package'));
     const known = store.skills('a').find((skill) => skill.path.includes(left.id))!;
     const observed = store.mcpSources('a').find((item) => item.pluginId === left.id)!;
-    expect(known.path).toContain(join('custom', 'read-docs'));
+    expect(known.path).toContain(join('skills', 'read-docs'));
     expect(observed).toMatchObject({ url: 'https://mcp.example.com/' });
-    expect(store.install(input('codex:left', revision, 'Old package content'))).toEqual(left);
+    expect(store.install(input('git:left', revision, 'Old package content'))).toEqual(left);
     expect(store.registration('example/market').state).toBe('absent');
-    expect(store.marketplaceRegistration('codex:right')).toMatchObject({
+    expect(store.marketplaceRegistration('git:right')).toMatchObject({
       state: 'installed',
       plugin: right,
     });
@@ -91,20 +96,20 @@ test('Marketplace pins sibling installs independently and keeps exact skill reco
     expect(disabled.mcpSources('b').some(({ pluginId }) => pluginId === left.id)).toBe(false);
     expect(() =>
       disabled.update(
-        { ...input('codex:left', next, 'Changed'), files: new Map() },
+        { ...input('git:left', next, 'Changed'), files: new Map() },
         left.id,
         revision,
       ),
     ).toThrow();
-    expect(disabled.marketplaceRegistration('codex:left')).toMatchObject({ plugin: { revision } });
+    expect(disabled.marketplaceRegistration('git:left')).toMatchObject({ plugin: { revision } });
 
-    const candidate = input('codex:left', next, 'New package content');
+    const candidate = input('git:left', next, 'New package content');
     expect(() =>
       disabled.update(candidate, left.id, revision, undefined, undefined, () => {
         throw Error('work_started_after_staging');
       }),
     ).toThrow('work_started_after_staging');
-    expect(disabled.marketplaceRegistration('codex:left')).toMatchObject({ plugin: { revision } });
+    expect(disabled.marketplaceRegistration('git:left')).toMatchObject({ plugin: { revision } });
     disabled.update(candidate, left.id, revision);
     expect(disabled.list().find(({ id }) => id === left.id)?.enabled).toBe(false);
     disabled.setEnabled(left.id, true);
@@ -132,6 +137,52 @@ test('Marketplace pins sibling installs independently and keeps exact skill reco
         { id: known.id, path: known.pluginSnapshotPath!, digest: known.digest! },
       ]),
     ).toThrow('plugin_skill_snapshot_unavailable');
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  'codex',
+  'claude',
+])('an installed %s format record stays manageable without starting its old MCP', (format) => {
+  const profile = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-market-retired-format-')));
+  try {
+    const store = createAgentPluginStore(profile);
+    const entryId = `${format}:retired`;
+    const plugin = store.install({
+      source,
+      revision,
+      files: portablePack('retired', 'Retained skill'),
+      marketplace: { entryId, options: {} },
+    });
+    expect(store.mcpSources('a')).toHaveLength(1);
+    const root = join(profile, 'agent-plugins', plugin.id);
+    const active = join(root, '.kite-plugin', 'current.json');
+    const current = { ...JSON.parse(readFileSync(active, 'utf8')), packageFormat: format };
+    const sealed = join(root, 'versions', `${revision}-${current.content}`, '.kite-plugin');
+    writeFileSync(active, JSON.stringify(current));
+    writeFileSync(join(sealed, 'current.json'), JSON.stringify(current));
+    const provenance = join(sealed, 'files.json');
+    writeFileSync(
+      provenance,
+      JSON.stringify({ ...JSON.parse(readFileSync(provenance, 'utf8')), packageFormat: format }),
+    );
+    const reopened = createAgentPluginStore(profile);
+    expect(reopened.list()).toEqual([
+      expect.objectContaining({
+        id: plugin.id,
+        marketplaceEntryId: entryId,
+        skills: plugin.skills,
+        mcp: [{ name: 'docs', transport: 'streamable-http' }],
+        diagnostics: expect.arrayContaining([{ code: 'plugin_package_format_retired' }]),
+      }),
+    ]);
+    expect(reopened.mcpSources('a')).toEqual([]);
+    expect(reopened.skills('a')).toHaveLength(1);
+    expect(reopened.setEnabled(plugin.id, false).enabled).toBe(false);
+    reopened.remove(plugin.id);
+    expect(reopened.list()).toEqual([]);
   } finally {
     rmSync(profile, { recursive: true, force: true });
   }
@@ -195,8 +246,8 @@ test('a cold Marketplace reinstall cannot adopt runtime data from an interrupted
     const input = (name: string) => ({
       source,
       revision,
-      files: codexPack(name, name),
-      marketplace: { entryId: `codex:${name}`, options: { format: 'codex' as const } },
+      files: portablePack(name, name),
+      marketplace: { entryId: `git:${name}`, options: {} },
     });
     const store = createAgentPluginStore(profile);
     const plugin = store.install(input('discard'));
@@ -276,12 +327,12 @@ test('a new explicit remove supersedes a pre-withdrawal discard after disable or
   try {
     const store = createAgentPluginStore(profile);
     for (const change of ['disable', 'update'] as const) {
-      const entryId = `codex:${change}`;
+      const entryId = `git:${change}`;
       const input = {
         source,
         revision,
-        files: codexPack(change, 'Original snapshot'),
-        marketplace: { entryId, options: { format: 'codex' as const } },
+        files: portablePack(change, 'Original snapshot'),
+        marketplace: { entryId, options: {} },
       };
       const plugin = store.install(input);
       const root = join(profile, 'agent-plugins');
@@ -314,7 +365,7 @@ test('a new explicit remove supersedes a pre-withdrawal discard after disable or
       if (change === 'disable') store.setEnabled(plugin.id, false);
       else
         store.update(
-          { ...input, revision: next, files: codexPack(change, 'Updated snapshot') },
+          { ...input, revision: next, files: portablePack(change, 'Updated snapshot') },
           plugin.id,
           revision,
         );
@@ -336,12 +387,12 @@ test('a damaged owner cannot make an existing Marketplace registration eligible 
   const profile = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-market-owner-damage-')));
   try {
     const store = createAgentPluginStore(profile);
-    const entryId = 'codex:owner-damage';
+    const entryId = 'git:owner-damage';
     const plugin = store.install({
       source,
       revision,
-      files: codexPack('owner-damage', 'Original snapshot'),
-      marketplace: { entryId, options: { format: 'codex' } },
+      files: portablePack('owner-damage', 'Original snapshot'),
+      marketplace: { entryId, options: {} },
     });
     const root = join(profile, 'agent-plugins');
     const metadata = join(root, plugin.id, '.kite-plugin');
@@ -379,22 +430,25 @@ test('a damaged owner cannot make an existing Marketplace registration eligible 
 test('keeping legacy Marketplace data preserves the original STDIO data directory without merging', () => {
   const profile = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-market-keep-data-')));
   try {
-    const files = codexPack('legacy-data', 'Legacy package');
+    const files = portablePack('legacy-data', 'Legacy package');
     files.set('server.js', Buffer.from('export {};'));
     files.set(
-      '.mcp.json',
+      'mcp.json',
       Buffer.from(
         JSON.stringify({
-          mcpServers: { docs: { command: 'node', args: ['./server.js'], cwd: `\${PLUGIN_DATA}` } },
+          $schema: mcpSchema,
+          mcpServers: {
+            docs: { type: 'stdio', command: 'node', args: ['./server.js'], cwd: `\${PLUGIN_DATA}` },
+          },
         }),
       ),
     );
-    const entryId = 'codex:legacy-data';
+    const entryId = 'git:legacy-data';
     const input = {
       source,
       revision,
       files,
-      marketplace: { entryId, options: { format: 'codex' as const } },
+      marketplace: { entryId, options: {} },
     };
     const store = createAgentPluginStore(profile);
     const plugin = store.install(input);
@@ -435,8 +489,8 @@ test('Marketplace withdrawal fences the exact previous record and defers physica
     const input = {
       source,
       revision,
-      files: codexPack('withdraw', 'Original snapshot'),
-      marketplace: { entryId: 'codex:withdraw', options: { format: 'codex' as const } },
+      files: portablePack('withdraw', 'Original snapshot'),
+      marketplace: { entryId: 'git:withdraw', options: {} },
     };
     const store = createAgentPluginStore(profile);
     const plugin = store.install(input);
@@ -527,8 +581,8 @@ test('staged Marketplace removal preserves legacy data and can recover an alread
     const input = {
       source,
       revision,
-      files: codexPack('finish', 'Original snapshot'),
-      marketplace: { entryId: 'codex:finish', options: { format: 'codex' as const } },
+      files: portablePack('finish', 'Original snapshot'),
+      marketplace: { entryId: 'git:finish', options: {} },
     };
     const store = createAgentPluginStore(profile);
     const plugin = store.install(input);
@@ -586,8 +640,8 @@ test('a staged Marketplace update keeps the pointer and rejects stale intent bef
     const input = (revision: string, body: string) => ({
       source,
       revision,
-      files: codexPack('staged', body),
-      marketplace: { entryId: 'codex:staged', options: { format: 'codex' as const } },
+      files: portablePack('staged', body),
+      marketplace: { entryId: 'git:staged', options: {} },
     });
     const original = store.install(input(revision, 'Original'));
     expect(original).toMatchObject({ installedAt, updatedAt: installedAt });
@@ -660,7 +714,7 @@ test('a staged Marketplace update keeps the pointer and rejects stale intent bef
     expect(archiveRecord.installedAt).toBeUndefined();
     expect(archiveRecord.updatedAt).toBeUndefined();
     const nextContextBytes = readFileSync(nextContext);
-    writeFileSync(nextContext, '{}');
+    writeFileSync(nextContext, '{"standaloneSkill":"different"}');
     expect(() => observer.prepareMarketplacePublication(second.publication)).toThrow(
       'plugin_update_changed',
     );
@@ -811,8 +865,8 @@ test('Marketplace publication keeps the original version when staged Skill resou
     const input = (pin: string, resource: string) => ({
       source,
       revision: pin,
-      files: codexPack('snapshot-proof', resource),
-      marketplace: { entryId: 'codex:snapshot-proof', options: { format: 'codex' as const } },
+      files: portablePack('snapshot-proof', resource),
+      marketplace: { entryId: 'git:snapshot-proof', options: {} },
     });
     const installed = store.install(input(revision, 'Original'));
     const original = join(store.skills('w')[0]!.path, 'example.txt');
@@ -829,7 +883,7 @@ test('Marketplace publication keeps the original version when staged Skill resou
       installed.id,
       'versions',
       `${next}-${publication.candidateContent}`,
-      'custom',
+      'skills',
       'read-docs',
     );
     const candidate = join(candidateDirectory, 'example.txt');

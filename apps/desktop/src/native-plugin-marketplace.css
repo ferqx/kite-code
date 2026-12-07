@@ -338,6 +338,15 @@
   font-size: var(--ui-text-size);
 }
 
+.kite-marketplace-source-fields select {
+  min-block-size: 2rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
 .kite-marketplace-source-fields > [role="alert"] {
   margin: 0;
 }

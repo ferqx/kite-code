@@ -1,7 +1,6 @@
 import type {
   MarketplaceEntry,
   MarketplaceEntryDetail,
-  MarketplaceSource,
   resolveRegistryMcpOptions,
 } from '@kite-ai/service/agent-plugins';
 import type { NativeMarketplaceQuery, NativeMarketplaceResult } from '../src/plugin-bridge';
@@ -9,18 +8,10 @@ import type { NativeMarketplaceQuery, NativeMarketplaceResult } from '../src/plu
 export const marketplaceReplyByteLimit = 8 * 1024 * 1024;
 export const marketplaceFetchTimeout = 20_000;
 
-export type MarketplaceCataloguePage = Omit<NativeMarketplaceResult, 'entries'> & {
-  entries: Array<
-    NativeMarketplaceResult['entries'][number] & {
-      previousUpstreamIds?: string[];
-    }
-  >;
-};
+export type MarketplaceCataloguePage = NativeMarketplaceResult;
 
 export type MarketplaceCatalogueResolution = {
   entry: MarketplaceEntry;
-  sourceType?: MarketplaceSource['type'];
-  claudeEntry?: unknown;
   registryOptions?: ReturnType<typeof resolveRegistryMcpOptions>;
 };
 

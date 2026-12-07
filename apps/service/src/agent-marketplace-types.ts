@@ -9,7 +9,7 @@ const sourceId = z.string().regex(/^[a-z0-9-]{1,80}$/u);
 export const marketplaceSourceSchema = z.object({
   id: sourceId,
   name: brief,
-  type: z.enum(['codex', 'claude', 'mcp-registry', 'clawhub', 'skills-sh']),
+  type: z.enum(['git', 'mcp-registry', 'clawhub', 'skills-sh']),
   location: z.discriminatedUnion('kind', [
     z.object({
       kind: z.literal('git'),
@@ -22,7 +22,6 @@ export const marketplaceSourceSchema = z.object({
   enabled: z.boolean(),
   builtin: z.boolean(),
   lastSyncedAt: z.number().int().nonnegative().optional(),
-  revision: commit.optional(),
 });
 
 const distro = z.discriminatedUnion('type', [
@@ -51,7 +50,6 @@ const distro = z.discriminatedUnion('type', [
     serverName: identifier,
     version: identifier,
   }),
-  z.object({ type: z.literal('unsupported'), reason: brief }),
 ]);
 
 export const marketplaceEntrySchema = z.object({
@@ -68,7 +66,6 @@ export const marketplaceEntrySchema = z.object({
   category: brief.optional(),
   categories: z.array(brief).max(32).optional(),
   tags: z.array(brief).max(16).optional(),
-  previousUpstreamIds: z.array(identifier).max(32).optional(),
   kind: z.enum(['package', 'virtual']),
   distribution: distro,
   componentTypes: z
@@ -86,8 +83,7 @@ export type MarketplaceSnapshot = {
   sourceId: string;
   entries: MarketplaceEntry[];
   syncedAt?: number;
-  revision?: string;
-  indexPath?: string;
+  gitCatalogue?: { revision: string; indexPath: string };
 };
 export type MarketplaceCatalogue = {
   sources: MarketplaceSource[];
@@ -114,6 +110,5 @@ export type MarketplaceEntryDetail = {
 };
 export type MarketplaceResolvedEntry = {
   entry: MarketplaceEntry;
-  claudeEntry?: Record<string, unknown>;
   registryServer?: Record<string, unknown>;
 };

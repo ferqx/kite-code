@@ -1,6 +1,5 @@
 import {
   fetchMarketplaceJson,
-  type GitIndexRequest,
   type MarketplaceFetch,
   marketplaceCommit,
   marketplaceGitRef,
@@ -18,15 +17,11 @@ import type {
 } from './agent-marketplace-types';
 import { resolveRegistryMcpOptions } from './agent-plugin-registry';
 
-const codexIndex = '.agents/plugins/marketplace.json';
-const codexApiIndex = '.agents/plugins/api_marketplace.json';
-const claudeIndex = '.claude-plugin/marketplace.json';
 const registryMeta = 'io.modelcontextprotocol.registry/official';
 const registryPageLimit = 1200;
 const registryVersionPageLimit = 16;
 const registryVersionLimit = 256;
 export const marketplaceEntryLimit = 100_000;
-const gitNamePattern = /^[a-z0-9][a-z0-9_.-]{0,199}$/iu;
 const registryNamePattern = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/iu;
 function validVersion(version: unknown): version is string {
   // Registry identifiers are opaque version strings. The exact value is kept
@@ -42,19 +37,6 @@ function validVersion(version: unknown): version is string {
 }
 
 export const builtInMarketplaceSources: readonly MarketplaceSource[] = [
-  {
-    id: 'claude',
-    name: 'Claude Code',
-    type: 'claude',
-    location: {
-      kind: 'git',
-      uri: 'https://github.com/anthropics/claude-plugins-official',
-      ref: 'main',
-      indexPath: claudeIndex,
-    },
-    enabled: true,
-    builtin: true,
-  },
   {
     id: 'mcp-registry',
     name: 'MCP Registry',
@@ -103,221 +85,77 @@ function publicLink(value: unknown) {
   return undefined;
 }
 
-function optionalList(values: unknown) {
-  if (!Array.isArray(values)) return undefined;
-  const items = values.flatMap((value) => marketplaceText(value) ?? []).slice(0, 16);
-  return items.length ? items : undefined;
-}
-
-function unsupported(reason: string): PluginDistribution {
-  return { type: 'unsupported', reason };
-}
-
-function gitDistribution(
-  source: MarketplaceSource & { location: Extract<MarketplaceSource['location'], { kind: 'git' }> },
-  row: Record<string, unknown>,
-  revision: string,
-  pluginRoot: string | undefined,
-): PluginDistribution {
-  const input = row.source;
-  const value = marketplaceRecord(input);
-  const location = source.location;
-  const policy = marketplaceRecord(row.policy);
-  if (source.type === 'codex' && policy?.installation === 'NOT_AVAILABLE')
-    return unsupported('marketplace_upstream_unavailable');
-  try {
-    if (typeof input === 'string' || value?.source === 'local') {
-      const authored = typeof input === 'string' ? input : value?.path;
-      if (typeof authored !== 'string') return unsupported('marketplace_plugin_path_invalid');
-      let path = authored;
-      if (source.type === 'claude' && path !== '.' && !path.startsWith('./')) {
-        if (pluginRoot === undefined || !gitNamePattern.test(path))
-          return unsupported('marketplace_plugin_path_invalid');
-        path = pluginRoot ? `${pluginRoot}/${path}` : path;
-      }
-      return {
-        type: 'git',
-        repository: location.uri,
-        ref: location.ref,
-        commit: revision,
-        path: marketplacePluginPath(path),
-      };
-    }
-    if (value && ['git', 'github', 'url', 'git-subdir'].includes(String(value.source))) {
-      const url = value.source === 'github' ? value.repo : value.url;
-      if (typeof url !== 'string') return unsupported('marketplace_repository_invalid');
-      if (value.source === 'url' && !url.startsWith('https://'))
-        return unsupported('marketplace_repository_invalid');
-      const repository = normalizeMarketplaceRepository(url);
-      const ref = value.ref ?? value.refName;
-      const sha = value.sha;
-      const authored = value.path;
-      if (
-        (ref !== undefined && typeof ref !== 'string') ||
-        (sha !== undefined && (typeof sha !== 'string' || !/^[a-f0-9]{40}$/iu.test(sha))) ||
-        (authored !== undefined && typeof authored !== 'string') ||
-        (value.source === 'git-subdir' && typeof authored !== 'string')
-      )
-        return unsupported('marketplace_distribution_invalid');
-      return {
-        type: 'git',
-        repository,
-        ref: ref === undefined ? undefined : marketplaceGitRef(ref),
-        commit: typeof sha === 'string' ? sha.toLowerCase() : undefined,
-        path: authored === undefined ? undefined : marketplacePluginPath(authored),
-      };
-    }
-  } catch (error) {
-    return unsupported((error as Error).message);
-  }
-  return unsupported('marketplace_distribution_unsupported');
-}
-
-function findClaudeAliases(
-  renames: Record<string, unknown> | undefined,
-  names: ReadonlySet<string>,
-) {
-  const aliases = new Map<string, string[]>();
-  if (!renames) return aliases;
-  const keys = Object.keys(renames);
-  if (keys.length > marketplaceEntryLimit) throw Error('marketplace_response_limit');
-  for (const oldName of keys) {
-    if (!gitNamePattern.test(oldName) || names.has(oldName)) continue;
-    const seen = new Set([oldName]);
-    let current: unknown = renames[oldName];
-    for (let depth = 0; depth < 32 && typeof current === 'string'; depth++) {
-      if (seen.has(current)) break;
-      if (names.has(current)) {
-        const group = aliases.get(current) ?? [];
-        if (group.length < 32) aliases.set(current, [...group, oldName]);
-        break;
-      }
-      seen.add(current);
-      current = Object.hasOwn(renames, current) ? renames[current] : undefined;
-    }
-  }
-  return aliases;
-}
-
-export function projectGitMarketplaceIndex(
+export async function fetchGitMarketplaceIndex(
   source: MarketplaceSource,
-  raw: unknown,
-  revision: string,
+  read: ReadMarketplaceGitIndex,
+  signal: AbortSignal,
+  pinned?: NonNullable<MarketplaceSnapshot['gitCatalogue']>,
 ) {
-  const root = marketplaceRecord(raw);
-  const name = marketplaceText(root?.name);
-  if (source.location.kind !== 'git' || !name || !Array.isArray(root?.plugins))
-    throw Error('marketplace_index_invalid');
-  if (root.plugins.length > marketplaceEntryLimit) throw Error('marketplace_response_limit');
-  const meta = marketplaceRecord(root.metadata);
-  let pluginRoot: string | undefined;
-  if (source.type === 'claude' && meta?.pluginRoot !== undefined) {
-    if (typeof meta.pluginRoot !== 'string') throw Error('marketplace_index_invalid');
-    pluginRoot = marketplacePluginPath(meta.pluginRoot) ?? '';
-  }
-  const sourceAtGit = { ...source, location: source.location };
-  const rawRows = new Map<string, Record<string, unknown>>();
-  for (const item of root.plugins) {
-    const row = marketplaceRecord(item);
-    if (!row || typeof row.name !== 'string' || !gitNamePattern.test(row.name))
+  const location = source.location;
+  if (location.kind !== 'git') throw Error('marketplace_source_invalid');
+  const indexPath = pinned?.indexPath ?? location.indexPath ?? 'marketplace.json';
+  const { indexes, revision } = await read({
+    repository: location.uri,
+    ref: pinned?.revision ?? location.ref,
+    indexPaths: [indexPath],
+    signal,
+  });
+  if (!marketplaceCommit.test(revision) || (pinned && pinned.revision !== revision))
+    throw Error('marketplace_response_invalid');
+  if (!indexes.has(indexPath)) throw Error('marketplace_index_missing');
+  const index = marketplaceRecord(indexes.get(indexPath));
+  const name = marketplaceText(index?.name);
+  if (!name || !Array.isArray(index?.plugins)) throw Error('marketplace_index_invalid');
+  if (index.plugins.length > marketplaceEntryLimit) throw Error('marketplace_response_limit');
+  const names = new Set<string>();
+  const entries = index.plugins.map((value): MarketplaceEntry => {
+    const row = marketplaceRecord(value);
+    if (
+      typeof row?.name !== 'string' ||
+      !/^[a-z0-9][a-z0-9_.-]{0,199}$/iu.test(row.name) ||
+      typeof row.path !== 'string' ||
+      (row.repository !== undefined && typeof row.repository !== 'string') ||
+      (row.ref !== undefined && typeof row.ref !== 'string') ||
+      (row.commit !== undefined &&
+        (typeof row.commit !== 'string' || !marketplaceCommit.test(row.commit))) ||
+      (row.repository === undefined && (row.ref !== undefined || row.commit !== undefined))
+    )
       throw Error('marketplace_index_invalid');
-    if (rawRows.has(row.name)) throw Error('marketplace_duplicate_entry');
-    rawRows.set(row.name, row);
-  }
-  const aliases =
-    source.type === 'claude'
-      ? findClaudeAliases(marketplaceRecord(root.renames), new Set(rawRows.keys()))
-      : new Map<string, string[]>();
-  const entries = [...rawRows.entries()].map(([upstreamId, row]): MarketplaceEntry => {
-    const info = marketplaceRecord(row.interface);
-    const distribution = gitDistribution(sourceAtGit, row, revision, pluginRoot);
-    const compatibility = distribution.type === 'unsupported' ? 'unsupported' : 'unknown';
+    const upstreamId = row.name;
+    if (names.has(upstreamId)) throw Error('marketplace_duplicate_entry');
+    names.add(upstreamId);
+    const repository =
+      row.repository === undefined ? location.uri : normalizeMarketplaceRepository(row.repository);
     return {
       id: `${source.id}:${upstreamId}`,
       sourceId: source.id,
       upstreamId,
       name: upstreamId,
-      displayName: marketplaceText(row.displayName ?? info?.displayName),
-      description: marketplaceText(row.description ?? info?.shortDescription, 1000),
+      displayName: marketplaceText(row.displayName),
+      description: marketplaceText(row.description, 1000),
       version: marketplaceText(row.version),
       author: marketplaceText(marketplaceRecord(row.author)?.name),
       category: marketplaceText(row.category),
-      tags: optionalList(row.tags ?? row.keywords),
-      homepage: publicLink(row.homepage ?? info?.websiteURL),
-      repository: distribution.type === 'git' ? distribution.repository : undefined,
+      homepage: publicLink(row.homepage),
+      repository,
       kind: 'package',
-      distribution,
-      previousUpstreamIds: aliases.get(upstreamId),
-      compatibility,
+      compatibility: 'unknown',
+      distribution: {
+        type: 'git',
+        repository,
+        path: marketplacePluginPath(row.path),
+        ...(row.repository === undefined
+          ? { commit: revision, ref: location.ref }
+          : {
+              commit: typeof row.commit === 'string' ? row.commit : undefined,
+              ref: typeof row.ref === 'string' ? marketplaceGitRef(row.ref) : undefined,
+            }),
+      },
     };
   });
-  return { name, entries, rawRows };
-}
-
-function detectGitMarketplaceType(path: string, value: unknown): 'claude' | 'codex' {
-  if (path === claudeIndex) return 'claude';
-  if (path === codexIndex || path === codexApiIndex) return 'codex';
-  const index = marketplaceRecord(value);
-  const schema = index?.$schema;
-  if (
-    (typeof schema === 'string' && schema.includes('claude-code/marketplace.schema')) ||
-    index?.renames !== undefined ||
-    marketplaceRecord(index?.metadata)?.pluginRoot !== undefined
-  )
-    return 'claude';
-  if (
-    Array.isArray(index?.plugins) &&
-    index.plugins.some((entry) => {
-      const row = marketplaceRecord(entry);
-      const distribution = marketplaceRecord(row?.source);
-      return (
-        typeof row?.source === 'string' ||
-        row?.strict !== undefined ||
-        ['github', 'git-subdir', 'url'].includes(String(distribution?.source))
-      );
-    })
-  )
-    return 'claude';
-  return 'codex';
-}
-
-export async function fetchGitMarketplaceIndex(
-  source: MarketplaceSource,
-  read: ReadMarketplaceGitIndex,
-  signal: AbortSignal,
-  pinned?: { revision: string; indexPath: string },
-) {
-  if (source.location.kind !== 'git') throw Error('marketplace_source_invalid');
-  const { uri, ref, indexPath } = source.location;
-  const indexPaths = pinned
-    ? [pinned.indexPath]
-    : indexPath
-      ? [indexPath]
-      : [codexIndex, claudeIndex, codexApiIndex];
-  const request: GitIndexRequest = {
-    repository: uri,
-    ref: pinned?.revision ?? ref,
-    indexPaths,
-    signal,
-  };
-  const { indexes, revision } = await read(request);
-  if (!marketplaceCommit.test(revision) || (pinned && pinned.revision !== revision))
-    throw Error('marketplace_response_invalid');
-  const selected = indexPaths.find((path) => indexes.has(path));
-  if (!selected) throw Error('marketplace_index_missing');
-  const document = indexes.get(selected);
-  const type = detectGitMarketplaceType(selected, document);
-  if (pinned && type !== source.type) throw Error('marketplace_entry_changed');
-  const projection = projectGitMarketplaceIndex({ ...source, type }, document, revision);
   return {
-    ...projection,
-    type,
-    snapshot: {
-      sourceId: source.id,
-      entries: projection.entries,
-      revision,
-      indexPath: selected,
-    } satisfies MarketplaceSnapshot,
+    name,
+    snapshot: { sourceId: source.id, entries, gitCatalogue: { revision, indexPath } },
   };
 }
 

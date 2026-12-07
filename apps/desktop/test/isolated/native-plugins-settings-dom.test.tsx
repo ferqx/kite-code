@@ -182,38 +182,41 @@ test('the installed card menu drafts a trial and removes the plugin with its dat
   );
 });
 
-test('Claude Code is the default source and shows every catalogue page', async () => {
+test('MCP Registry opens by default with one preview page and no retired sources', async () => {
   const sources = [
-    { id: 'claude', name: 'Claude Code', builtin: true, enabled: true, lastSyncedAt: 1 },
     { id: 'mcp-registry', name: 'MCP Registry', builtin: true, enabled: true },
+    { id: 'clawhub', name: 'ClawHub', builtin: true, enabled: true },
   ];
   await settingsFixture(
-    async ({ render, button, send }) => {
+    async ({ render, button, doc, send }) => {
       await render('workspace-a');
+      expect(button('MCP Registry').getAttribute('aria-pressed')).toBe('true');
       expect(button('Codex')).toBeUndefined();
-      expect(button('Claude Code').getAttribute('aria-pressed')).toBe('true');
-      expect(button('查看 claude 1 详情')).toBeDefined();
-      expect(button('查看 claude 2 详情')).toBeDefined();
+      expect(button('Claude Code')).toBeUndefined();
+      expect(doc.querySelector('input[type=search]')?.getAttribute('placeholder')).toBe(
+        '搜索 MCP Registry',
+      );
+      expect(button('查看 Weather 详情')).toBeDefined();
       expect(button('加载更多')).toBeUndefined();
       expect(
-        send
-          .filter((request) => request.method === 'settings.plugins.marketplace.list')
-          .filter(({ offset, search }) => offset === 1 && search === undefined)
-          .map(({ sourceId }) => sourceId),
-      ).toEqual(['claude']);
+        send.filter(({ method }) => method.startsWith('settings.plugins.marketplace.')),
+      ).toEqual([
+        expect.objectContaining({
+          method: 'settings.plugins.marketplace.list',
+          sourceId: 'mcp-registry',
+        }),
+      ]);
     },
     async (request) => {
       if (request.method !== 'settings.plugins.marketplace.list') return;
-      const { sourceId = 'claude', offset } = request;
-      const index = offset ? 2 : 1;
       return {
         ...shopFacts,
         sources,
         entries: [
-          { ...shopEntry, id: `${sourceId}:${index}`, sourceId, name: `${sourceId} ${index}` },
+          { ...shopEntry, id: 'mcp-registry:io.example/weather', sourceId: 'mcp-registry' },
         ],
         total: 2,
-        nextOffset: offset ? undefined : 1,
+        nextOffset: 1,
       };
     },
     [],
@@ -303,13 +306,13 @@ test('market source loading uses the shared spinner and retry keeps focus until 
   const pending = Promise.withResolvers<NativeMarketplaceResult>();
   const retry = Promise.withResolvers<NativeMarketplaceResult>();
   const sources = [
-    { id: 'claude', name: 'Claude Code', builtin: true, enabled: true, lastSyncedAt: 1 },
+    { id: 'mcp-registry', name: 'MCP Registry', builtin: true, enabled: true },
     { id: 'clawhub', name: 'ClawHub', builtin: true, enabled: true, lastSyncedAt: 1 },
   ];
-  const claude = {
+  const registry = {
     ...shopFacts,
     sources,
-    entries: [{ ...shopEntry, id: 'claude:docs', sourceId: 'claude', name: 'Docs' }],
+    entries: [{ ...shopEntry, id: 'mcp-registry:docs', sourceId: 'mcp-registry', name: 'Docs' }],
   };
   const clawhub = {
     ...shopFacts,
@@ -352,9 +355,8 @@ test('market source loading uses the shared spinner and retry keeps focus until 
       expect(spinner()).toBeNull();
     },
     async (request) => {
-      if (request.method === 'settings.plugins.marketplace.refresh') return claude;
       if (request.method !== 'settings.plugins.marketplace.list') return;
-      return request.sourceId === 'clawhub' ? (++reads === 1 ? pending : retry).promise : claude;
+      return request.sourceId === 'clawhub' ? (++reads === 1 ? pending : retry).promise : registry;
     },
     [],
     true,
@@ -1201,7 +1203,7 @@ test('adding a repository validates the native package and installs one checked 
       const dialog = doc.querySelector('[role="dialog"]')!;
       expect(dialog.querySelector('h2')?.textContent).toBe('添加插件');
       expect(dialog.textContent).toContain('Agent Plugins 1.0');
-      expect(dialog.querySelector('[role="combobox"]')).toBeNull();
+      expect(dialog.querySelector('select')?.value).toBe('plugin');
       expect(dialog.querySelectorAll('input')).toHaveLength(2);
       expect(doc.activeElement === input()).toBe(true);
       expect(button('取消', dialog).getAttribute('data-variant')).toBe('outline');
@@ -1272,6 +1274,83 @@ test('adding a repository validates the native package and installs one checked 
   );
 });
 
+test('adding a Git market checks its index, keeps input on failure and opens its source after retry', async () => {
+  const registry = { id: 'mcp-registry', name: 'MCP Registry', builtin: true, enabled: true };
+  const market = {
+    id: 'personal',
+    name: 'Team Market',
+    type: 'git' as const,
+    builtin: false,
+    enabled: true,
+    lastSyncedAt: 1,
+  };
+  const repository = 'https://git.example.com/team/plugins';
+  const address = 'https://git.example.com/team/invalid';
+  let added = false;
+  await settingsFixture(
+    async ({ render, send, doc, button }) => {
+      await render('workspace-a');
+      const trigger = button('添加插件');
+      await press(trigger);
+      const dialog = doc.querySelector('[role="dialog"]')!;
+      const kind = dialog.querySelector('select')!;
+      await act(async () => {
+        kind.value = 'market';
+        kind.dispatchEvent(new doc.defaultView!.Event('change', { bubbles: true }));
+      });
+      const input = dialog.querySelector<HTMLInputElement>(
+        'input[placeholder="https://git.example.com/team/plugins"]',
+      )!;
+      const edit = async (value: string) => {
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(
+            doc.defaultView!.HTMLInputElement.prototype,
+            'value',
+          )!.set!.call(input, value);
+          input.dispatchEvent(new doc.defaultView!.Event('input', { bubbles: true }));
+        });
+      };
+      await edit(address);
+      await press(button('添加', dialog));
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('索引');
+      expect(input.value).toBe(address);
+      await edit(repository);
+      await press(button('添加', dialog));
+      expect(doc.querySelector('[role="dialog"]')).toBeNull();
+      expect(button('Team Market')).toBeDefined();
+      await press(button('Team Market'));
+      await searchMarketplace(doc, 'Weather');
+      await press(button('查看 Weather 详情'));
+      const detail = doc.querySelector('.kite-marketplace-detail')!;
+      expect(detail.querySelector('[role="alert"]')?.textContent).toContain('Agent Plugins 1.0');
+      expect(button('安装插件', detail)).toBeUndefined();
+      expect(send.filter(({ method }) => method === 'settings.plugins.marketplace.add')).toEqual([
+        expect.objectContaining({ repository: address }),
+        expect.objectContaining({ repository }),
+      ]);
+      expect(send.some(({ method }) => method === 'settings.plugins.install')).toBe(false);
+    },
+    async (request) => {
+      if (request.method === 'settings.plugins.marketplace.add') {
+        if (request.repository === address) throw Error('marketplace_index_invalid');
+        added = true;
+      } else if (request.method === 'settings.plugins.marketplace.describe') {
+        throw Error('plugin_manifest_missing');
+      } else if (!request.method.startsWith('settings.plugins.marketplace.')) return;
+      return {
+        ...shopFacts,
+        sources: added ? [registry, market] : [registry],
+        entries:
+          request.method === 'settings.plugins.marketplace.list' && request.sourceId === 'personal'
+            ? [{ ...shopEntry, id: 'personal:weather', sourceId: 'personal' }]
+            : [],
+      };
+    },
+    [],
+    true,
+  );
+});
+
 test('a previously configured market keeps installed plugin actions in settings', async () => {
   let registered: NativeInstalledPlugin | undefined = {
     ...plugin,
@@ -1327,6 +1406,29 @@ test('a previously configured market keeps installed plugin actions in settings'
     },
     [],
     true,
+  );
+});
+
+test('settings keeps an installed Claude Code plugin when its marketplace entry is gone', async () => {
+  await settingsFixture(
+    async ({ render, button, doc, send }) => {
+      await render('workspace-a');
+      await press(button('插件'));
+      await press(button(`管理插件 ${plugin.manifest.name}`));
+      const panel = doc.querySelector('.settings-editor-panel')!;
+      await press(button('检查更新', panel));
+      expect(panel.textContent).toContain('原市场中的插件条目已不可用。');
+      expect(button('停用插件', panel)).toBeDefined();
+      expect(button('移除插件', panel)).toBeDefined();
+      expect(send.filter(({ method }) => method === 'settings.plugins.checkUpdate')).toEqual([
+        expect.objectContaining({ pluginId: plugin.pluginId }),
+      ]);
+    },
+    async (request) => {
+      if (request.method === 'settings.plugins.checkUpdate')
+        throw Error('marketplace_entry_missing');
+    },
+    [{ ...plugin, marketplaceEntryId: `claude:${plugin.manifest.name}` }],
   );
 });
 

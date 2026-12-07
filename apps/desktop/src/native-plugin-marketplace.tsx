@@ -70,6 +70,7 @@ type Detail = {
   entry: Entry;
   metadata?: NativeMarketplaceDetail;
   readingComponents?: boolean;
+  manifestError?: string;
   preview?: NativePluginInspection;
   optionId?: string;
   versionChanged?: boolean;
@@ -135,7 +136,7 @@ export type NativeMarketplaceBrowseState = {
   query: MarketplaceBrowseQuery;
   publishedQuery?: MarketplaceBrowseQuery;
   snapshot?: NativeMarketplaceResult;
-  detail?: Pick<Detail, 'entry' | 'metadata'>;
+  detail?: Pick<Detail, 'entry' | 'metadata' | 'manifestError'>;
   registrationFeedback: Map<string, RegistrationFeedback>;
   position?: ReadingPosition;
 };
@@ -249,11 +250,15 @@ function isMarketplaceResult(value: NativeResult | null): value is NativeMarketp
   );
 }
 
-function marketplaceError(cause: unknown, fallback: string) {
-  const code =
+function marketplaceErrorCode(cause: unknown) {
+  return (
     (cause as { code?: string; message?: string } | undefined)?.code ??
-    (cause as Error | undefined)?.message;
-  switch (code) {
+    (cause as Error | undefined)?.message
+  );
+}
+
+function marketplaceError(cause: unknown, fallback: string) {
+  switch (marketplaceErrorCode(cause)) {
     case 'marketplace_repository_invalid':
       return '请输入公开 Git 仓库的 HTTPS 地址。';
     case 'marketplace_registry_invalid':
@@ -266,6 +271,10 @@ function marketplaceError(cause: unknown, fallback: string) {
       return '索引路径应为仓库内的相对路径。';
     case 'marketplace_index_missing':
       return '仓库没有可识别的市场索引，请检查版本与索引路径。';
+    case 'plugin_manifest_missing':
+    case 'plugin_manifest_invalid':
+    case 'plugin_schema_unsupported':
+      return pluginError(cause, 'inspect');
     case 'marketplace_index_invalid':
       return '市场索引格式无效。';
     case 'marketplace_skill_archive_invalid':
@@ -337,7 +346,7 @@ export function NativePluginMarketplace({
     browse.current?.profileIdentity === profileIdentity ? browse.current : undefined,
   ).current;
   const [query, setQuery] = useState<MarketplaceBrowseQuery>(
-    remembered?.query ?? { sourceId: 'claude' },
+    remembered?.query ?? { sourceId: 'mcp-registry' },
   );
   const [snapshot, setSnapshot] = useState<NativeMarketplaceResult | undefined>(
     remembered?.snapshot,
@@ -427,7 +436,6 @@ export function NativePluginMarketplace({
   const current = () =>
     active.current && !pausedRef.current && currentScope.current === scopeIdentity;
   const reload = () => setReadRevision((value) => value + 1);
-  const browseDirectory = query.sourceId === 'claude';
   const skillSearch = query.sourceId === 'clawhub' || query.sourceId === 'skills-sh';
   const searchLength = query.search?.trim().length ?? 0;
   const previewPage = !searchLength && usesMarketplaceWorkGroups(query.sourceId);
@@ -437,10 +445,9 @@ export function NativePluginMarketplace({
   const queryPublicSkills = skillSearch && (!previewPage || !!previewTopic);
   const refreshCatalogue =
     !queryPublicSkills && !(previewPage && query.sourceId === 'mcp-registry');
-  const canReadQuery = browseDirectory || previewPage || searchLength >= (skillSearch ? 2 : 1);
+  const canReadQuery = previewPage || searchLength >= (skillSearch ? 2 : 1);
   const pageMatchesQuery = !!snapshot && canReadQuery && publishedQuery.current === query;
-  const nextSearchOffset =
-    !browseDirectory && !previewPage && pageMatchesQuery ? snapshot.nextOffset : undefined;
+  const nextSearchOffset = !previewPage && pageMatchesQuery ? snapshot.nextOffset : undefined;
   const activeSources = snapshot?.sources.filter(({ enabled }) => enabled) ?? [];
   const selectedSource = activeSources.find(({ id }) => id === query.sourceId);
   const noSources = !!snapshot && !activeSources.length;
@@ -486,7 +493,11 @@ export function NativePluginMarketplace({
       query,
       publishedQuery: publishedQuery.current,
       snapshot,
-      detail: detail && { entry: detail.entry, metadata: detail.metadata },
+      detail: detail && {
+        entry: detail.entry,
+        metadata: detail.metadata,
+        manifestError: detail.manifestError,
+      },
       registrationFeedback: registrationFeedback.current,
     };
   }, [browse, detail, profileIdentity, query, snapshot]);
@@ -522,6 +533,7 @@ export function NativePluginMarketplace({
       return {
         entry: prior.entry,
         metadata: prior.metadata,
+        manifestError: prior.manifestError,
         ...registrationFeedback.current.get(prior.entry.id),
       };
     });
@@ -606,7 +618,8 @@ export function NativePluginMarketplace({
         }
         while (
           loaded.nextOffset !== undefined &&
-          (browseDirectory || (!previewPage && loaded.entries.length < previousCount))
+          !previewPage &&
+          loaded.entries.length < previousCount
         ) {
           const offset = loaded.nextOffset;
           const page = await bridge.request({
@@ -666,7 +679,6 @@ export function NativePluginMarketplace({
     };
   }, [
     bridge,
-    browseDirectory,
     canReadQuery,
     generation,
     onUnavailable,
@@ -1024,12 +1036,17 @@ export function NativePluginMarketplace({
     setDetail(target);
     if (!profileScope) return;
     const read = ++detailEpoch.current;
-    function finish(loaded?: NativeMarketplaceDetail) {
+    function finish(loaded?: NativeMarketplaceDetail, manifestError?: string) {
       if (!profileCurrent() || detailEpoch.current !== read) return;
       if (loaded) detailCache.current.set(entry, { profileIdentity, metadata: loaded });
       setDetail((prior) =>
         prior?.entry.id === entry.id
-          ? { ...prior, metadata: loaded ?? prior.metadata, readingComponents: false }
+          ? {
+              ...prior,
+              metadata: loaded ?? prior.metadata,
+              readingComponents: false,
+              manifestError,
+            }
           : prior,
       );
     }
@@ -1050,7 +1067,14 @@ export function NativePluginMarketplace({
           return finish();
         finish(result.detail);
       })
-      .catch(() => finish());
+      .catch((cause: unknown) => {
+        const code = marketplaceErrorCode(cause);
+        const manifestError =
+          code === 'plugin_manifest_missing' ||
+          code === 'plugin_manifest_invalid' ||
+          code === 'plugin_schema_unsupported';
+        finish(undefined, manifestError ? pluginError(cause, 'inspect') : undefined);
+      });
     if (startInstall && (target.uncertainRevision || (!registered && entryAllowsInstall(entry))))
       void install(target);
   }
@@ -1109,8 +1133,12 @@ export function NativePluginMarketplace({
     unavailablePreview ||
     (installOptions && !installOptions.some(({ status }) => status === 'ready'));
   const unsupportedSkill = detail && unsupportedMarketplaceSkill(detail.entry, listed);
+  const detailError = detail?.error ?? detail?.manifestError;
   const canInstall =
-    !installUnavailable && detail?.entry.compatibility !== 'unsupported' && !unsupportedSkill;
+    !installUnavailable &&
+    !detail?.manifestError &&
+    detail?.entry.compatibility !== 'unsupported' &&
+    !unsupportedSkill;
   const issues = pluginComponentIssues(inspectedPlugin?.diagnostics ?? []);
   const skippedMcp = issues.some(
     ({ kind, component }) =>
@@ -1396,6 +1424,11 @@ export function NativePluginMarketplace({
             onInstalled(plugin);
             setAddPluginOpen(false);
           }}
+          onSourceAdded={(result) => {
+            setSnapshot((prior) => (prior ? { ...prior, sources: result.sources } : result));
+            setAddPluginOpen(false);
+            reload();
+          }}
           restoreFocus={() => {
             if (!pausedRef.current) sourceTrigger.current?.focus({ preventScroll: true });
           }}
@@ -1632,7 +1665,11 @@ export function NativePluginMarketplace({
                       <dd>
                         {preview
                           ? compatibilityLabels[previewCompatibility]
-                          : compatibilityLabels[detail.entry.compatibility ?? 'unknown']}
+                          : compatibilityLabels[
+                              detail.manifestError
+                                ? 'unsupported'
+                                : (detail.entry.compatibility ?? 'unknown')
+                            ]}
                       </dd>
                     </>
                   )}
@@ -1651,8 +1688,8 @@ export function NativePluginMarketplace({
             </div>
             <footer className="kite-storefront-detail-footer">
               <div className="kite-storefront-detail-feedback">
-                {detail.error && <p role="alert">{detail.error}</p>}
-                {unsupportedSkill && !detail.error && !inspectedPlugin && (
+                {detailError && <p role="alert">{detailError}</p>}
+                {unsupportedSkill && !detailError && !inspectedPlugin && (
                   <p>
                     {unsupportedSkill.reason &&
                     Object.hasOwn(optionReasons, unsupportedSkill.reason)
@@ -1664,7 +1701,7 @@ export function NativePluginMarketplace({
                 {working && !detailBusy && !detailPluginId && (
                   <p role="status">另一个插件正在处理，完成后可继续。</p>
                 )}
-                {!working && canInstall && !detail.error && detail.versionChanged && (
+                {!working && canInstall && !detailError && detail.versionChanged && (
                   <p role="status">安装版本有变化，请核对详情后继续。</p>
                 )}
                 {detailPluginId && <p role="status">已安装。</p>}
@@ -1860,16 +1897,20 @@ function MarketplaceAddPlugin({
   scope,
   onClose,
   onInstalled,
+  onSourceAdded,
   restoreFocus,
 }: {
   bridge: NativeSettingsRequestPort;
   scope: Scope;
   onClose(): void;
   onInstalled(plugin: NativeInstalledPlugin): void;
+  onSourceAdded(result: NativeMarketplaceResult): void;
   restoreFocus(): void;
 }) {
   const [repository, setRepository] = useState('');
   const [ref, setRef] = useState('');
+  const [gitMarket, setGitMarket] = useState(false);
+  const [indexPath, setIndexPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error?: string; candidate?: RepositoryCandidate }>();
   const formId = useId();
@@ -1913,6 +1954,20 @@ function MarketplaceAddPlugin({
         await verify(candidate);
         return;
       }
+      if (gitMarket) {
+        const index = indexPath.trim();
+        const result = await bridge.request({
+          method: 'settings.plugins.marketplace.add',
+          ...scope,
+          repository: address,
+          ...(version ? { ref: version } : {}),
+          ...(index ? { indexPath: index } : {}),
+        });
+        if (!active.current) return;
+        if (!isMarketplaceResult(result)) throw Error('marketplace_result_unavailable');
+        onSourceAdded(result);
+        return;
+      }
       const result = await bridge.request({
         method: 'settings.plugins.inspect',
         ...scope,
@@ -1952,7 +2007,12 @@ function MarketplaceAddPlugin({
     } catch (cause) {
       if (!active.current) return;
       if (candidate) await verify(candidate, cause);
-      else setFeedback({ error: pluginError(cause, 'inspect') });
+      else
+        setFeedback({
+          error: gitMarket
+            ? marketplaceError(cause, '无法添加 Git 市场，请检查仓库地址和索引。')
+            : pluginError(cause, 'inspect'),
+        });
     } finally {
       flight.current = false;
       if (active.current) setBusy(false);
@@ -1982,8 +2042,14 @@ function MarketplaceAddPlugin({
         <DialogHeader>
           <DialogTitle className="m-0 font-medium">添加插件</DialogTitle>
           <DialogDescription className="m-0">
-            使用公开的 GitHub 仓库链接或「组织/仓库」。根目录须包含符合 Agent Plugins 1.0 的{' '}
-            <code>plugin.json</code>。
+            {gitMarket ? (
+              <>填写公开的 HTTPS Git 仓库地址。目录条目须指向符合 Agent Plugins 1.0 的插件。</>
+            ) : (
+              <>
+                使用公开的 GitHub 仓库链接或「组织/仓库」。根目录须包含符合 Agent Plugins 1.0 的{' '}
+                <code>plugin.json</code>。
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -1994,6 +2060,21 @@ function MarketplaceAddPlugin({
           }}
         >
           <div className="kite-marketplace-source-fields">
+            <label htmlFor={`${formId}-kind`}>
+              添加类型
+              <select
+                id={`${formId}-kind`}
+                value={gitMarket ? 'market' : 'plugin'}
+                onChange={(event) => {
+                  setGitMarket(event.currentTarget.value === 'market');
+                  setFeedback(undefined);
+                }}
+                disabled={readOnly}
+              >
+                <option value="plugin">插件</option>
+                <option value="market">Git 市场</option>
+              </select>
+            </label>
             <label htmlFor={`${formId}-repository`}>
               仓库地址
               <Input
@@ -2006,10 +2087,26 @@ function MarketplaceAddPlugin({
                 }}
                 required
                 maxLength={512}
-                placeholder="组织/仓库"
+                placeholder={gitMarket ? 'https://git.example.com/team/plugins' : '组织/仓库'}
                 readOnly={readOnly}
               />
             </label>
+            {gitMarket && (
+              <label htmlFor={`${formId}-index`}>
+                索引路径（可选）
+                <Input
+                  id={`${formId}-index`}
+                  value={indexPath}
+                  onChange={(event) => {
+                    setIndexPath(event.currentTarget.value);
+                    setFeedback(undefined);
+                  }}
+                  maxLength={512}
+                  placeholder="marketplace.json"
+                  readOnly={readOnly}
+                />
+              </label>
+            )}
             {feedback?.error && (
               <p className="kite-marketplace-error" role="alert">
                 {feedback.error}
