@@ -2117,6 +2117,58 @@ test('restored background Job remains readable without preparing a historical st
   }
 });
 
+test('TUI guidance freezes the latest default model and effort when the user sends it', async () => {
+  const f = fixture();
+  f.port.readSession = async () => snapshot('a', true);
+  f.port.models = {
+    read: async () => ({
+      storeId: 'store',
+      scope: 'user',
+      defaultModelId: 'next',
+      readSet: null,
+      errors: [],
+      models: [
+        {
+          id: 'next',
+          configured: true,
+          enabled: true,
+          reasoningEffort: 'xhigh',
+          diagnostics: [],
+        },
+      ],
+    }),
+    async submit() {
+      throw Error('Unexpected model settings write');
+    },
+    async lookup() {
+      throw Error('Unexpected model settings lookup');
+    },
+  };
+  const controller = new TuiController(f.port);
+  try {
+    await controller.select('a');
+    controller.setDraft('continue with the current settings');
+    await controller.send();
+    expect(f.writes).toEqual([
+      {
+        id: 'a',
+        intent: {
+          kind: 'input.steer',
+          expectedStoreId: 'store',
+          commandId: 'id1',
+          targetRunId: 'run',
+          contextSelectionId: 'selection',
+          content: 'continue with the current settings',
+          modelId: 'next',
+          reasoningEffort: 'xhigh',
+        },
+      },
+    ]);
+  } finally {
+    controller.dispose();
+  }
+});
+
 for (const owner of ['current-owner', 'previous-owner', null]) {
   test(`ordinary input with active owner ${owner ?? 'unconfirmed'} preserves the exact predecessor and uses the correct admission path`, async () => {
     const f = fixture();

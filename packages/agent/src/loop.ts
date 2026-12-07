@@ -109,12 +109,12 @@ export async function defaultLoop(context: LoopContext): Promise<void> {
             initial?.kind === 'model'
               ? initial.request
               : {
-                  modelId: context.modelId,
-                  requestId: crypto.randomUUID(),
                   messages: [
                     ...(await context.getMessages()),
                     ...(continuation ? [outputLengthContinuation(continuation)] : []),
                   ],
+                  modelId: context.modelId,
+                  requestId: crypto.randomUUID(),
                   tools: context.getTools(),
                 },
             initial?.stepId ?? crypto.randomUUID(),

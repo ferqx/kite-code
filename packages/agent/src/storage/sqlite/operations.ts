@@ -2067,6 +2067,113 @@ export class SqliteOperations {
         );
       case 'readFirstSessionRun':
         return readFirstSessionRun(this, args[0] as Parameters<Store['readFirstSessionRun']>[0]);
+      case 'readPendingResumeModelSelection': {
+        const [runId] = args as Parameters<Store['readPendingResumeModelSelection']>;
+        const row = this.row(
+          `SELECT * FROM command WHERE kind='run.resume' AND status='applied' AND cancelled=0
+           AND json_extract(request_json,'$.runId')=? AND json_type(request_json,'$.modelSelection')='object'
+           ORDER BY seq DESC LIMIT 1`,
+          runId,
+        );
+        return row && !(parse(row.receipt_json) as Record<string, Json>).modelConfigurationApplied
+          ? this.command(row)
+          : null;
+      }
+      case 'applyResumeModelConfiguration': {
+        const [input] = args as Parameters<Store['applyResumeModelConfiguration']>;
+        return this.tx(() => {
+          this.identity(input.expectedStoreId);
+          const run = this.row('SELECT * FROM run WHERE id=?', input.runId);
+          const command = this.row('SELECT * FROM command WHERE id=?', input.commandId);
+          const original =
+            run && this.row('SELECT subject_id FROM command WHERE id=?', run.origin_command_id!);
+          if (
+            !run ||
+            !command ||
+            !original ||
+            command.session_id !== run.session_id ||
+            command.subject_id !== original.subject_id ||
+            command.origin_store_id !== input.expectedStoreId ||
+            run.origin_store_id !== input.expectedStoreId ||
+            command.kind !== 'run.resume' ||
+            command.status !== 'applied' ||
+            command.cancelled ||
+            (parse(command.request_json) as Record<string, Json>).runId !== run.id ||
+            run.config_json !== canonicalJson(input.expected)
+          )
+            throw new AgentError('input_model_configuration_changed');
+          this.active(input.owner, String(run.origin_command_id), input.runId);
+          const receipt = parse(command.receipt_json) as Record<string, Json>;
+          if (receipt.modelConfigurationApplied) return this.runRecord(run);
+          if (
+            this.row(
+              `SELECT id FROM execution WHERE run_id=? AND kind IN ('model','tool')
+             AND state IN ('planned','dispatching','running') LIMIT 1`,
+              input.runId,
+            )
+          )
+            throw new AgentError('input_tools_pending');
+          const next = canonicalJson(input.resolved);
+          let modelConfigurationBefore: Record<string, Json> | undefined;
+          if (run.config_json !== next) {
+            this.event(String(run.session_id), input.commandId, 'run.model_configuration_changed');
+            modelConfigurationBefore = {
+              cursor: String(
+                this.row('SELECT last_change_cursor FROM storage_meta WHERE singleton=1')!
+                  .last_change_cursor,
+              ),
+              configuration: input.expected,
+            };
+            this.run('UPDATE run SET config_json=? WHERE id=?', next, input.runId);
+            run.config_json = next;
+          }
+          this.run(
+            'UPDATE command SET receipt_json=? WHERE id=?',
+            canonicalJson({
+              ...receipt,
+              modelConfigurationApplied: true,
+              ...(modelConfigurationBefore ? { modelConfigurationBefore } : {}),
+            }),
+            input.commandId,
+          );
+          return this.runRecord(run);
+        });
+      }
+      case 'getRunAtSettledExecution': {
+        const [runId, executionId] = args as Parameters<Store['getRunAtSettledExecution']>;
+        const run = this.row('SELECT * FROM run WHERE id=?', runId);
+        const execution = this.row(
+          'SELECT * FROM execution WHERE id=? AND run_id=?',
+          executionId,
+          runId,
+        );
+        if (
+          !run ||
+          !execution ||
+          execution.session_id !== run.session_id ||
+          execution.origin_store_id !== run.origin_store_id ||
+          execution.origin_command_id !== run.origin_command_id ||
+          !execution.completed_cursor
+        )
+          throw new AgentError('run_configuration_unverifiable');
+        const earlier = this.row(
+          `SELECT json_extract(receipt_json,'$.modelConfigurationBefore.configuration') AS configuration
+           FROM command WHERE session_id=? AND origin_store_id=? AND status='applied'
+           AND ((kind='input.steer' AND input_target_run_id=?) OR
+             (kind='run.resume' AND json_extract(request_json,'$.runId')=?))
+           AND CAST(json_extract(receipt_json,'$.modelConfigurationBefore.cursor') AS INTEGER)>?
+           ORDER BY CAST(json_extract(receipt_json,'$.modelConfigurationBefore.cursor') AS INTEGER)
+           LIMIT 1`,
+          run.session_id!,
+          run.origin_store_id!,
+          runId,
+          runId,
+          execution.completed_cursor,
+        );
+        if (earlier && typeof earlier.configuration !== 'string')
+          throw new AgentError('run_configuration_unverifiable');
+        return this.runRecord({ ...run, config_json: earlier?.configuration ?? run.config_json! });
+      }
       case 'getRun': {
         const row = this.row('SELECT * FROM run WHERE id=?', String(args[0]));
         return row ? this.runRecord(row) : null;

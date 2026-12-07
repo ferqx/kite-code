@@ -26,6 +26,8 @@ Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发
 
 父模型的普通新请求只在实际工具目录含模型可见的内置 `task.spawn@1` 时装配独立的短命名指引。父模型通过已有 `task_name` 提交真实名称，原事务将其保存为子会话标题。续作使用同一个子会话。恢复已封存的模型请求和工具批次时，Runtime 依据原来源清单决定本批是否装配该指引，由可信代码重建内容，再照常核对完整来源和工具目录。随后新产生的模型请求使用当前规则。[命名指引](src/model-context.ts) · [Runtime 装配和恢复](src/runtime.ts) · [子会话标题写入](src/storage/sqlite/child-operations.ts)
 
+明确带模型选择的引导在原 Run 的安全检查点生效。Store 在应用引导的事务中保存新的配置，留下原派发所需的私有配置出处。显式恢复先接续已封存请求及工具，到了首个新模型请求前才应用恢复时的选择。旧后台派发继续持有自己的绑定，冷恢复通过准确的原执行核对该绑定。[Service 模型回归](../../apps/service/test/isolated/run-model-selection.test.ts) · [Service 恢复回归](../../apps/service/test/isolated/run-resume.test.ts)
+
 配置了 `readMaxConcurrentSubagents` 的 Runtime 启动新轮次时封存 `globalChildCapacity`。主模型请求末尾的 `user` 运行状态报告本轮上限和实时可用名额。派发按原父 Run 的上限在共用计数中预留容量。尾消息随准确请求封存，恢复该请求时复用原输入，后续新请求按同一上限重新计算可用名额。[子任务受理](src/extensions/task/README.md) · [Runtime 装配](src/runtime.ts)
 
 2026-11-20，macOS arm64／Bun 1.4.4，`4ef87391a` 加工作树。Service 请求、协作和冷恢复回归覆盖指引用于父模型、原样保存长短名称、续作沿用标题及拒绝无关漂移。用变更前后的 Runtime 分别封存待审批的创建请求，断进程后由当前 Runtime 恢复，原模型输入保留，每个请求只创建一次，后续新请求取得命名指引。Chrome 夹具用 10 条乱序回执核对中英文名称和长名的单行呈现及第 10 项键盘入口。[Service 请求回归](../../apps/service/test/isolated/task-configuration.test.ts) · [协作回归](test/isolated/business/task/collaboration-surface.test.ts) · [冷恢复回归](test/isolated/recovery/child-message-resume.test.ts) · [桌面回归](../../apps/desktop/test/isolated/native-session-navigation-dom.test.tsx)

@@ -194,6 +194,8 @@ test('guidance uses Main-owned complete queued input, rejects stale scope and co
     afterRunId: 'run',
     contextSelectionId: 'context',
     files: [{ name: 'read.txt', uri: 'file:///read.txt' }],
+    modelId: 'previous',
+    reasoningEffort: 'low',
   };
   f.setCommands([item]);
   const owner = f.create();
@@ -204,8 +206,15 @@ test('guidance uses Main-owned complete queued input, rejects stale scope and co
     generation: 1,
     observationId: observed.observationId,
     targetCommandId: 'first',
+    modelSelection: { modelId: 'latest', reasoningEffort: 'high' as const },
   };
   expect(decodeNativeRequest(request)).toEqual(request);
+  expect(() =>
+    decodeNativeRequest({
+      ...request,
+      modelSelection: { modelId: 'latest', reasoningEffort: 'invalid' },
+    }),
+  ).toThrow('invalid_native_request');
   expect(() => decodeNativeRequest({ ...request, content: 'forged' })).toThrow(
     'invalid_native_request',
   );
@@ -228,6 +237,8 @@ test('guidance uses Main-owned complete queued input, rejects stale scope and co
       targetRunId: 'run',
       contextSelectionId: 'context',
       files: item.request.files,
+      modelId: 'latest',
+      reasoningEffort: 'high',
     },
   });
   expect(f.calls).toBe(0);

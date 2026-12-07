@@ -992,6 +992,7 @@ export type NativeRequest =
       generation: number;
       observationId: number;
       confirm: boolean;
+      modelSelection?: NativeRecommendedModel;
     }
   | {
       method: 'recovery.lookup';

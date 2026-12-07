@@ -53,6 +53,7 @@ async function fixture(
   const requests: { path: string; body: Record<string, unknown>; authorization: string | null }[] =
     [];
   let queuedFollowUp: string | undefined;
+  let beforeReply: Promise<void> | undefined;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -63,6 +64,9 @@ async function fixture(
         body,
         authorization: request.headers.get('authorization'),
       });
+      const held = beforeReply;
+      beforeReply = undefined;
+      await held;
       if (rejectReasoningEffort && body.reasoning_effort !== undefined)
         return Response.json(
           { error: { message: 'fixture rejects reasoning_effort' } },
@@ -295,6 +299,10 @@ async function fixture(
     runtime,
     requests,
     base,
+    client,
+    holdNextResponse(until: Promise<void>) {
+      beforeReply = until;
+    },
     queueChildFollowUp(target: string) {
       queuedFollowUp = target;
     },
@@ -593,7 +601,92 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
   }
 }, 20000);
 
-test('invalid effort and active steer effort reject before credentials and network', async () => {
+test('a selected model and effort take effect at an accepted steer in the same Run', async () => {
+  const f = await fixture();
+  const firstResponse = Promise.withResolvers<void>();
+  f.holdNextResponse(firstResponse.promise);
+  try {
+    await f.client.startRun('s', {
+      kind: 'run.start',
+      expectedStoreId: f.base.expectedStoreId,
+      commandId: 'first',
+      content: 'Start this task',
+      modelId: 'openai',
+      reasoningEffort: 'high',
+    });
+    await until(
+      async () => f.requests.length,
+      (count) => count === 1,
+    );
+    const original = (await f.store.getView('s')).runs[0]!;
+    const session = (await f.store.getSession('s'))!;
+    await f.client.steer('s', {
+      kind: 'input.steer',
+      expectedStoreId: f.base.expectedStoreId,
+      commandId: 'guidance',
+      targetRunId: original.id,
+      contextSelectionId: session.contextSelectionId,
+      content: 'Use the latest selection to continue',
+      modelId: 'a',
+      reasoningEffort: 'low',
+    });
+    expect((await f.store.getCommand('guidance'))?.status).toBe('accepted');
+    expect((await f.store.getRun(original.id))?.configuration).toEqual(original.configuration);
+    expect(f.requests[0]!.body).toMatchObject({
+      model: 'actual-openai',
+      reasoning_effort: 'high',
+    });
+    firstResponse.resolve();
+    const run = await until(
+      () => f.store.getRun(original.id),
+      (value) => value !== null && !value.isActive,
+    );
+    expect(run).toMatchObject({
+      id: original.id,
+      status: 'completed',
+      configuration: { modelId: 'a' },
+    });
+    expect(f.requests.map(({ body }) => [body.model, body.reasoning_effort])).toEqual([
+      ['actual-openai', 'high'],
+      ['actual-compatible', 'low'],
+    ]);
+    expect(JSON.stringify(f.requests[1]?.body.messages)).toContain('Use the latest selection');
+    const [oldModel, newModel] = (await f.store.listExecutions('s')).filter(
+      ({ kind }) => kind === 'model',
+    );
+    expect(
+      (await f.store.getRunAtSettledExecution(original.id, oldModel!.id)).configuration,
+    ).toEqual(original.configuration);
+    expect(
+      (await f.store.getRunAtSettledExecution(original.id, newModel!.id)).configuration,
+    ).toEqual(run!.configuration);
+    expect((await f.client.getCommand('guidance')).receipt).not.toHaveProperty(
+      'modelConfigurationBefore',
+    );
+    const command = (await f.store.getCommand('first'))!;
+    const workspace = (await f.store.getWorkspace('w'))!;
+    const recovered = await f.host.resolveRecoveryRunConfiguration!({
+      command,
+      run: run!,
+      session,
+      workspace,
+      signal: new AbortController().signal,
+    });
+    try {
+      expect(recovered.modelId).toBe('a');
+      expect(recovered.snapshot).toMatchObject({
+        modelSelection: { modelId: 'a', reasoningEffort: 'low' },
+      });
+    } finally {
+      await recovered.dispose?.();
+    }
+  } finally {
+    firstResponse.resolve();
+    await f.close();
+  }
+}, 20000);
+
+test('invalid effort rejects on start and steer before credentials and network', async () => {
   const f = await fixture();
   try {
     await rejectsCode(
@@ -617,7 +710,7 @@ test('invalid effort and active steer effort reject before credentials and netwo
           content: 'hello',
           targetRunId: 'r',
           contextSelectionId: 'selection',
-          reasoningEffort: 'high',
+          reasoningEffort: 'extreme',
         } as unknown as CommandRequest,
       }),
       'invalid_input_request',

@@ -279,6 +279,8 @@ TUI 观察不可用独立于快照读取失败：SSE 出错而 HTTP 仍健康时
 
 ## 开发 TUI 模型设置
 
+TUI 的直接引导和明确恢复从当前用户模型设置读取一次已选模型与推理档位，按所选会话和原命令保存提交。普通开始新轮次继续由 Service 解析当前默认值。运行中的原调用和已派发的子任务沿用原绑定。
+
 `host/tui.tsx` 将公共 `listAllSkills(workspaceId,{storeId,signal})` 接入 `/skills`。全部页使用原准入 Store 与当前 Workspace，在固定目录 revision 下完整收集；宿主不扫描 Skill 文件、读取正文或制造执行请求。目录仅展示普通知识 metadata；R 刷新，Esc/Ctrl+C 释放所属读取。配对/共享使用同一方法，退出按已有所属生命周期处理。
 
 [模型 controller 测试](../../packages/ui/test/tui/models.test.tsx) 核对 stale、原观察、迟到与原查询；[实际 PTY 测试](test/isolated/tui-models-host.test.ts) 使用自有临时 profile、固定本机 compatible Provider 和标准 80×24 终端验证真实按键。最终资格与失败过程记录于[实施进度](../../docs/plans/unified-agent-refactor-v1-progress.md)。此接入不扩展 Native 的有限设置 IPC，也不代表远端模型发现或正式旧 TUI 切换完成。

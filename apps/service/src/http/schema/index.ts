@@ -127,6 +127,10 @@ const steerInput = z.strictObject({
   files: inputFiles.optional(),
   targetRunId: id,
   contextSelectionId: id,
+  modelId: z.string().min(1).max(256).optional(),
+  reasoningEffort: z
+    .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'])
+    .optional(),
 });
 const extensionInputs = z.array(
   z.strictObject({
@@ -1430,6 +1434,14 @@ export const schemas = {
     expectedStoreId: id,
     commandId: id,
     runId: id,
+    modelSelection: z
+      .strictObject({
+        modelId: z.string().min(1).max(256),
+        reasoningEffort: z
+          .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'])
+          .optional(),
+      })
+      .optional(),
   }),
   ResumeRunTarget: z.strictObject({ sessionId: id }),
   RecoverSessionRequest: z.strictObject({

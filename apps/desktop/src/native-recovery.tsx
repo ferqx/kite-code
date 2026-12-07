@@ -2,6 +2,7 @@ import { NativeButton } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type {
   NativeBridge,
+  NativeRecommendedModel,
   NativeRecoveryFacts,
   NativeRecoverySubmission,
   NativeSelection,
@@ -12,12 +13,14 @@ export function NativeRecoveryView({
   bridge,
   generation,
   selection,
+  modelSelection,
   submissions = [],
   onRefresh,
 }: {
   bridge: NativeBridge;
   generation: number;
   selection: NativeSelection;
+  modelSelection?: NativeRecommendedModel;
   submissions?: readonly NativeRecoverySubmission[];
   onRefresh: () => Promise<unknown>;
 }) {
@@ -176,6 +179,7 @@ export function NativeRecoveryView({
                   generation,
                   observationId: facts.observationId,
                   confirm,
+                  ...(facts.kind === 'run' && modelSelection ? { modelSelection } : {}),
                 }),
               )
             }

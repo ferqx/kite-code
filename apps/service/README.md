@@ -673,6 +673,8 @@ Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 M
 
 [test/isolated/child-configuration.test.ts](test/isolated/child-configuration.test.ts) 使用实际本机 compatible HTTP 端点、临时 SQLite、单 Model 槽、真实 Workspace 文件与受控许可/Job barrier，验证旧 child route、新 carrier Workspace 配置覆盖、source freshness、准确角色版本、父权限拒绝零文件效果、独立 carrier Job Ask 与 Model-only/trust 拒绝、可选 modelId 继承原父身份、失败前零 child Session/Provider、warm 重试、真实 Store 冷重开查回以及后台 Job 延迟释放绑定。未调用付费模型或用户凭据。此切片只交付可信默认装配，不声明产品 `task` Tool、满容量立即失败、期限、追加邮箱、正式客户端入口或跨平台资格已完成。
 
+默认子 Agent 使用父轮实际生效的模型预设和推理档位。主轮接受引导或在恢复后准备新请求时，Service 重新绑定模型、搜索和审核，默认子角色按实际父级选中工具核对继承。通用子 Agent 在无法核实继承搜索时仍可使用其余已授权工具。显式角色绑定与已受理派发继续按其原配置和权限核验。[模型切换回归](test/isolated/run-model-selection.test.ts) · [搜索绑定回归](test/isolated/web-search-native-binding.test.ts) · [恢复回归](test/isolated/run-resume.test.ts)
+
 默认协作由可信 child 声明和 `builtin.task` 装配。主 Agent 的新模型目录包含 `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent`、`list_agents`。Service 隐藏新轮的 `task.events`，并为可派发子 Agent 的轮次封存 `agentCompletionWake: after_parent_turn` 与 `agentCompletionBatchStatus: true`。原父轮活动时可直接接纳合格结果。主会话空闲时，报告等待本批直属派发与已验证续作关联的派发结算，经[当前授权与待处理用户输入检查](../../packages/agent/src/storage/README.md#统一消息接收)后由合格报告开启一次技术续轮。恢复沿用原快照中的逐份、同批或旧版续跑策略及批次状态资格。公开目标绑定直接协作者，新增轮次独立归属其派发标识。完整 child 配置、权限、来源和接纳语义由原执行记录负责。
 
 [默认配置测试](test/isolated/task-configuration.test.ts)使用真实 compatible SDK、SQLite、Workspace Files 与单 Model 槽，验证新模型目录和完成通知、稳定 Agent 与职责来源、独立 carrier Ask、父策略拒绝零 child Provider、原 Command 重试零效果、角色版本与旧记录保持。内置创建和空闲续作不经过子任务槽，可信宿主的受控预约及模型和工具资源各有独立准入。三十分钟期限从子 Run 实际激活开始，取消与 unknown/fence 由原最终门禁处理。[直接派发回归](../../packages/agent/test/isolated/business/task/collaboration-immediate-dispatch.test.ts)核实同批第四个子 Agent 可启动。Mailbox completion 来自持久事实，历史等待不消费结果，真实人类输入继续走原普通 Command 与 steer/follow-up 安全边界。

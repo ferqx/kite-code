@@ -54,6 +54,7 @@ function endpoint(
   childReportText = role === 'explore' ? explorationReport : 'actual task response',
   secondChildFinal?: Promise<void>,
   capacityProbe?: CapacityProbe,
+  rejectFirstChild = false,
 ) {
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
@@ -119,7 +120,14 @@ function endpoint(
       } else if (child && !results.length) {
         call = { name: 'read_file', input: { path: secondChild ? 'usage.txt' : 'input.txt' } };
       }
-      if (child && !call) await (secondChild ? secondChildFinal : childFinal);
+      if (child && !call) {
+        await (secondChild ? secondChildFinal : childFinal);
+        if (rejectFirstChild && !secondChild)
+          return Response.json(
+            { error: { message: 'Fixture rejected this model request', code: 'bad_request' } },
+            { status: 400 },
+          );
+      }
       const toolCalls = probeCalls ?? (call ? [call] : []);
       const reportText = secondChild ? secondExplorationReport : childReportText;
       const chunk = (delta: unknown, reason: string | null) =>
@@ -164,6 +172,7 @@ async function fixture(
     secondChildFinal?: Promise<void>;
     omitWaitTool?: boolean;
     capacityProbe?: CapacityProbe;
+    rejectFirstChild?: boolean;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'kite-default-task-'));
@@ -180,6 +189,7 @@ async function fixture(
       options.childReportText,
       options.secondChildFinal,
       options.capacityProbe,
+      options.rejectFirstChild,
     ),
     b = endpoint();
   const configurationPath = join(profile.profilePath, 'config.jsonc');
@@ -699,6 +709,83 @@ test('active Runs retain their global child limit while new Runs use the changed
     await f.close();
   }
 }, 20_000);
+
+test.each([
+  'cancelled',
+  'failed',
+] as const)('a child that settles as %s releases the only global slot for a new child', async (terminalStatus) => {
+  const firstChild = Promise.withResolvers<void>();
+  const attempts = new Set<string>();
+  const availableSlots: string[] = [];
+  const f = await fixture({
+    childFinal: firstChild.promise,
+    secondChildFinal: Promise.resolve(),
+    rejectFirstChild: terminalStatus === 'failed',
+    capacityProbe(messages) {
+      const request = messages
+        .filter(
+          ({ role, content }) =>
+            role === 'user' &&
+            /^(?:New task: )?(?:first assignment|replacement assignment)$/.test(content ?? ''),
+        )
+        .at(-1)
+        ?.content?.replace(/^New task: /, '');
+      if (!request || attempts.has(request)) return [];
+      attempts.add(request);
+      availableSlots.push(messages.at(-1)?.content ?? '');
+      return [
+        {
+          name: 'spawn_agent',
+          input: {
+            task_name: request,
+            message: request === 'first assignment' ? firstAssignment : secondAssignment,
+          },
+        },
+      ];
+    },
+  });
+  try {
+    writeFileSync(f.configurationPath, JSON.stringify({ ...f.configuration, maxSubagents: 1 }));
+    await f.submit('first', 'first assignment');
+    await f.done('first');
+    const first = await until(async () =>
+      (await f.store.listExecutions('s')).find(
+        ({ childSessionId, rootWorkCommandId, status }) =>
+          childSessionId !== null && rootWorkCommandId === 'first' && status === 'running',
+      ),
+    );
+    if (terminalStatus === 'cancelled') {
+      await f.runtime.cancelExecution({
+        ...f.base,
+        commandId: 'stop-first',
+        executionId: first.id,
+      });
+    } else {
+      firstChild.resolve();
+    }
+    await until(async () => {
+      const execution = await f.store.getExecution(first.id);
+      return execution?.status === terminalStatus ? execution : undefined;
+    });
+    expect((await f.store.getView(first.childSessionId!)).runs[0]).toMatchObject({
+      status: terminalStatus,
+      isActive: false,
+    });
+
+    await f.submit('replacement', 'replacement assignment');
+    expect((await f.done('replacement')).status).toBe('applied');
+    const { carrier } = await f.childReport('replacement');
+    expect(carrier.childSessionId).not.toBe(first.childSessionId);
+    expect(availableSlots).toEqual(
+      Array.from({ length: 2 }, () =>
+        expect.stringContaining('Child Agent concurrency limit: 1. Available slots: 1.'),
+      ),
+    );
+  } finally {
+    firstChild.resolve();
+    await f.close();
+  }
+}, 20000);
 
 test('a parent without the selected creation tool receives no child naming guidance', async () => {
   const f = await fixture();

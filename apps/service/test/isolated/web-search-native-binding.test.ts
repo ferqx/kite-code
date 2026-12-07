@@ -25,11 +25,11 @@ const obj = (v: unknown): Record<string, Json> =>
 const source = 'https://example.org/kite-search-test';
 const query = 'fixture hosted search';
 
-function response(model: string, count: number, searched: boolean, call?: WireCall) {
+function response(model: string, count: number, searched: boolean, calls: WireCall[]) {
   const frames = responseFrames({
     id: `response-${count}`,
     model,
-    ...(call ? { calls: [call] } : { text: ['Search fixture completed.'] }),
+    ...(calls.length ? { calls } : { text: ['Search fixture completed.'] }),
     ...(searched ? { search: { query, url: source } } : {}),
   });
   return new Response(encodeFrames(frames), { headers: { 'content-type': 'text/event-stream' } });
@@ -48,7 +48,7 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
   const deepseek = await vault.put(crypto.randomUUID());
   const file = join(profile.profilePath, 'config.jsonc');
   let baseURL = 'https://api.openai.com/v1';
-  const write = (model: string) =>
+  const write = (model: string, delegate = false) =>
     writeFileSync(
       file,
       JSON.stringify({
@@ -68,13 +68,23 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
           },
         },
         model: `official:${model}`,
-        tools: [],
+        tools: delegate
+          ? [
+              { id: 'task.spawn', definitionVersion: '1' },
+              { id: 'files.read', definitionVersion: '5' },
+            ]
+          : [],
         skills: [],
       }),
       { mode: 0o600 },
     );
   let rejectSearch = false;
   const unexpectedDestinations: string[] = [];
+  const delegatedBatches = new Set<string>();
+  const childBindings: { model: string; tools: string[]; effort?: string }[] = [];
+  const firstBatchEntered = Promise.withResolvers<void>();
+  const releaseFirstBatch = Promise.withResolvers<void>();
+  const releaseSecondBatch = Promise.withResolvers<void>();
   const wire: {
     lane: string;
     model: string;
@@ -125,7 +135,45 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
         ordinary && data.input.at(-1)?.content?.[0]?.text === 'Search the fixture.'
           ? { id: `query-${wire.length}`, name: 'web_search', arguments: JSON.stringify({ query }) }
           : undefined;
-      return response(data.model, wire.length, native, call);
+      const lastUser = data.input
+        .filter((item: { role?: string }) => item.role === 'user')
+        .flatMap((item: { content?: { text?: string }[] }) => item.content ?? [])
+        .map((item: { text?: string }) => item.text);
+      if (lastUser.some((text: string | undefined) => text?.startsWith('Delegated fixture task ')))
+        childBindings.push({
+          model: data.model,
+          tools: tools
+            .filter((tool: { type: string }) => tool.type === 'function')
+            .map((tool: { name: string }) => tool.name),
+          effort: data.reasoning?.effort,
+        });
+      const batch = lastUser.findLast((text: string | undefined) =>
+        /^(?:New task: )?Delegate batch [12]$/.test(text ?? ''),
+      );
+      if (batch && !delegatedBatches.has(batch)) {
+        delegatedBatches.add(batch);
+        const first = batch.endsWith('1');
+        expect(ordinary).toBe(true);
+        expect(data.model).toBe(first ? selectedModel : 'unqualified-model');
+        expect(data.reasoning?.effort).toBe(first ? 'high' : 'medium');
+        if (first) firstBatchEntered.resolve();
+        await (first ? releaseFirstBatch.promise : releaseSecondBatch.promise);
+        const calls = ['A', 'B', 'C'].map((name) => ({
+          id: `delegate-${delegatedBatches.size}-${name}`,
+          name: 'spawn_agent',
+          arguments: JSON.stringify({
+            task_name: `Batch ${first ? 1 : 2} ${name}`,
+            message: `Delegated fixture task ${name}`,
+          }),
+        }));
+        calls.push({
+          id: `search-${first ? 1 : 2}`,
+          name: 'web_search',
+          arguments: JSON.stringify({ query }),
+        });
+        return response(data.model, wire.length, native, calls);
+      }
+      return response(data.model, wire.length, native, call ? [call] : []);
     },
   });
   if (compatible) baseURL = new URL('v1', peer.url).href;
@@ -159,9 +207,8 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
   const runtime = createRuntime({
     store,
     artifacts: createArtifactStore({ profile, store }),
-    extensions: host.extensions,
+    ...host,
     permissions: host.permissions!,
-    resolveRunConfiguration: host.resolveRunConfiguration,
   });
   const expectedStoreId = (await runtime.getMetadata()).storeId;
   const owner = { expectedStoreId, subjectId: 'owner' };
@@ -304,6 +351,85 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
           usage: { providerRequests: 1 },
         },
       ]);
+      write(selectedModel, true);
+      rejectSearch = false;
+      await client.startRun('s', {
+        kind: 'run.start',
+        commandId: 'delegate',
+        expectedStoreId,
+        content: 'Delegate batch 1',
+        reasoningEffort: 'high',
+      });
+      await firstBatchEntered.promise;
+      const current = await store.getView('s');
+      const modelSettings = await host.configurationManagement!(runtime).readModels({
+        scope: 'user',
+        expectedStoreId,
+      });
+      const nextModel = modelSettings.models.find(({ model }) => model === 'unqualified-model')!;
+      expect(nextModel.enabled && nextModel.configured).toBe(true);
+      const original = current.runs.find(({ isActive }) => isActive)!;
+      await client.steer('s', {
+        kind: 'input.steer',
+        commandId: 'switch-model',
+        expectedStoreId,
+        targetRunId: original.id,
+        contextSelectionId: current.session.contextSelectionId,
+        content: 'Delegate batch 2',
+        modelId: nextModel.id,
+        reasoningEffort: 'medium',
+      });
+      expect((await store.getCommand('switch-model'))?.status).toBe('accepted');
+      releaseFirstBatch.resolve();
+
+      for (const batch of [1, 2]) {
+        const deadline = Date.now() + 10000;
+        for (;;) {
+          const executions = await store.listExecutions('s');
+          const spawns = executions.filter(
+            ({ definitionId, runId, input }) =>
+              definitionId === 'task.spawn' &&
+              runId === original.id &&
+              String(obj(input).taskName).startsWith(`Batch ${batch} `),
+          );
+          const spawnIds = new Set(spawns.map(({ id }) => id));
+          const carriers = executions.filter(
+            (execution) => execution.parentExecutionId && spawnIds.has(execution.parentExecutionId),
+          );
+          if (carriers.length === 3 && carriers.every(({ status }) => status === 'succeeded')) {
+            expect(spawns.map(({ result }) => result)).toMatchObject(
+              Array.from({ length: 3 }, () => ({
+                outcome: 'succeeded',
+                details: { accepted: true },
+              })),
+            );
+            for (const carrier of carriers) {
+              const { roleToolIds } = obj(obj(carrier.childConfiguration?.snapshot).snapshot);
+              expect(roleToolIds).toContain('files.read');
+              expect(roleToolIds).toContain('web.search');
+            }
+            break;
+          }
+          if (Date.now() >= deadline) throw Error(`Batch ${batch} did not settle`);
+          await Bun.sleep(25);
+        }
+        releaseSecondBatch.resolve();
+      }
+      const command = await runtime.waitForCommand('delegate', { timeoutMs: 10000 });
+      expect((await runtime.getRun(String(obj(command.receipt).runId)))?.status).toBe('completed');
+      expect(childBindings).toEqual(
+        [selectedModel, 'unqualified-model'].flatMap((model, index) =>
+          Array.from({ length: 3 }, () => ({
+            model,
+            tools: ['read_file', 'web_search'],
+            effort: index === 0 ? 'high' : 'medium',
+          })),
+        ),
+      );
+      expect(wire.filter(({ lane }) => lane === '/test').slice(-2)).toMatchObject([
+        { model: selectedModel, effort: 'high' },
+        { model: 'unqualified-model', effort: 'medium' },
+      ]);
       expect(unexpectedDestinations).toEqual([]);
       return;
     }
@@ -378,6 +504,8 @@ async function verifyNativeBinding(selectedModel: string, effort?: 'high', compa
     expect(unexpectedDestinations).toEqual([]);
     expect(JSON.stringify([execution, native, settings, wire]).includes(secret)).toBe(false);
   } finally {
+    releaseFirstBatch.resolve();
+    releaseSecondBatch.resolve();
     try {
       await service.close();
     } finally {
@@ -394,7 +522,7 @@ test(
 );
 
 test(
-  'a compatible Responses connection uses its own hosted search and never redirects an unsupported query to DeepSeek',
+  'compatible Responses switches descendant models and search only after the original tool batch',
   () => verifyNativeBinding('gateway-model', undefined, true),
   60000,
 );

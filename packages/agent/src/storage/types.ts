@@ -144,6 +144,8 @@ export type CommandRequest =
       files?: readonly InputFileReference[];
       targetRunId: string;
       contextSelectionId: string;
+      modelId?: string;
+      reasoningEffort?: ReasoningEffort;
     }
   | {
       kind: 'input.follow_up';
@@ -1257,6 +1259,7 @@ export interface RunResumeInput {
   sessionId: string;
   runId: string;
   expectedOwnerGeneration: string;
+  modelSelection?: { modelId: string; reasoningEffort?: ReasoningEffort };
 }
 export interface RunResumeCheckpoint {
   boundary: 'before_model_dispatch' | 'tool_calls' | 'completion';

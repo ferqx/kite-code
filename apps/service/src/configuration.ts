@@ -64,6 +64,7 @@ import { KnowledgeReadCleanupError, skillKnowledgeSourceId } from '@kite-ai/agen
 import { sqliteStorageAssets } from '@kite-ai/agent/sqlite';
 import type { RunRecord } from '@kite-ai/agent/storage';
 import { WebFetchError, webExtractorAssets, webFetchBatchLimits } from '@kite-ai/agent/web-fetch';
+import { reasoningEfforts } from '@kite-ai/ai';
 import { createCompatibleModelBinding, type ReasoningEffort } from '@kite-ai/ai/sdk';
 import { createAgentPluginStore, PluginSkillSnapshotUnavailable } from './agent-plugin-store';
 import { createWorkspaceAssembly } from './assembly';
@@ -1097,9 +1098,10 @@ export function createDefaultProcessConfiguration(options: {
   };
   type ResolveInput = Parameters<NonNullable<RuntimeOptions['resolveRunConfiguration']>>[0];
   const resolveConfigurationBinding = async (
-    { command, session, workspace }: ResolveInput,
+    { command, session, workspace, modelSelection, activeRun }: ResolveInput,
     selection?: {
       modelId: string;
+      inheritedModelPreset?: { options?: JsonObject };
       modelOnly?: boolean;
       titleSource?: RunRecord;
       signal?: AbortSignal;
@@ -1114,6 +1116,7 @@ export function createDefaultProcessConfiguration(options: {
         NonNullable<RuntimeOptions['resolveChildRunConfiguration']>
       >[0]['parentTools'];
       inheritDynamicMcp?: boolean;
+      allowMissingInheritedSearch?: boolean;
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
       defaultAutoReview?: 'shell_risk' | null;
@@ -1130,6 +1133,9 @@ export function createDefaultProcessConfiguration(options: {
     const signal = recovery?.signal ?? selection?.signal;
     try {
       signal?.throwIfAborted();
+      const existingRunIdentity =
+        recovery?.runIdentity ??
+        (activeRun ? { runId: activeRun.id, sessionId: activeRun.sessionId } : undefined);
       const inheritedReview = recovery
         ? recovery.defaultAutoReview
         : selection?.defaultAutoReview === null
@@ -1143,11 +1149,13 @@ export function createDefaultProcessConfiguration(options: {
       const defaultAutoReview =
         !options.authorizationCheck && !options.permissions ? inheritedReview : undefined;
       const businessInputs = readBusinessRunInputs(command.request);
-      let planningIntent = recovery
-        ? readPlanningIntent(recovery.planningSnapshot)
-        : selection
-          ? null
-          : businessInputs.planning;
+      const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
+      let planningIntent =
+        recovery || activeSnapshot
+          ? readPlanningIntent(recovery?.planningSnapshot ?? activeSnapshot?.planning ?? null)
+          : selection
+            ? null
+            : businessInputs.planning;
       const interactivePlan = planningIntent?.mode === 'plan';
       const requirePlan = planningOptions.requirePlan === true || interactivePlan;
       const skillSelection = selection
@@ -1208,7 +1216,9 @@ export function createDefaultProcessConfiguration(options: {
       if (user.browser !== undefined || project.browser !== undefined)
         throw new ConfigurationError('browser_configuration_host_owned');
       const current = explicitConfiguration(explicit);
-      const request = command.request as { modelId?: string; reasoningEffort?: ReasoningEffort };
+      const request =
+        modelSelection ??
+        (command.request as { modelId?: string; reasoningEffort?: ReasoningEffort });
       let compressionPreference: ReturnType<typeof compressionModelPreference> | undefined;
       let historicalCompressionTarget: ReturnType<typeof compressionModelPreference> | undefined;
       const implicitCompressionModel =
@@ -1236,7 +1246,8 @@ export function createDefaultProcessConfiguration(options: {
           }
         }
       }
-      if (selection) current.modelId = selection.modelId;
+      if (modelSelection) current.modelId = modelSelection.modelId;
+      else if (selection) current.modelId = selection.modelId;
       else if (request.modelId !== undefined) current.modelId = request.modelId;
       const explicitBrowser = [user, project, current]
         .flatMap((layer) => (Array.isArray(layer.tools) ? layer.tools : []))
@@ -1287,9 +1298,12 @@ export function createDefaultProcessConfiguration(options: {
           session.id,
           modelProtocol(selected.provider, selected.protocol),
         );
-      // A root command owns its temporary effort. Apply it before snapshot sealing;
-      // a child selection (including follow-up and restore) uses its configured
-      // preset. Only root recovery reproduces the original root request.
+      // Default child roles use the settings that actually bound the parent's model.
+      // Explicit role models and their persisted recovery retain their own preset.
+      if (selection?.inheritedModelPreset) {
+        if (selection.inheritedModelPreset.options === undefined) delete selected.options;
+        else selected.options = structuredClone(selection.inheritedModelPreset.options);
+      }
       if (
         (!selection || recovery?.runIdentity || selection.titleSource) &&
         request.reasoningEffort !== undefined
@@ -1398,6 +1412,12 @@ export function createDefaultProcessConfiguration(options: {
       if (selection?.toolIds) {
         const parentTools = selection.parentTools ?? [];
         assertSelectedToolVersions(selection.toolIds, effective.tools, [parentTools]);
+        // A root turn's temporary model preset can change its search binding.
+        // An unrestricted fresh child uses its own preset and can start without that search tool.
+        const selectedToolIds =
+          selection.allowMissingInheritedSearch && !searchBinding.extension
+            ? selection.toolIds.filter((id) => id !== 'web.search')
+            : selection.toolIds;
         const inheritedDynamic = (id: string) =>
           selection.inheritDynamicMcp === true &&
           !effective.tools?.some((tool) => tool.id === id && tool.enabled === false) &&
@@ -1447,16 +1467,12 @@ export function createDefaultProcessConfiguration(options: {
           );
         };
         if (
-          selection.toolIds.some(
+          selectedToolIds.some(
             (id) => !toolIds.includes(id) && !inheritedBuiltin(id) && !inheritedDynamic(id),
           )
         )
           throw new AgentError('child_tool_unavailable');
-        toolIds.splice(
-          0,
-          toolIds.length,
-          ...selection.toolIds.filter((id) => !inheritedDynamic(id)),
-        );
+        toolIds.splice(0, toolIds.length, ...selectedToolIds.filter((id) => !inheritedDynamic(id)));
       }
       // Root recovery also carries a persisted Model/Skill selection. Only a new child
       // binding suppresses the root human question capability.
@@ -1465,7 +1481,7 @@ export function createDefaultProcessConfiguration(options: {
         if (index >= 0) toolIds.splice(index, 1);
       }
       const planningTools = ['planning.write', 'planning.review', 'planning.update'];
-      if (!recovery && planningIntent?.mode === 'revision') {
+      if (!recovery && !activeRun && planningIntent?.mode === 'revision') {
         const current =
           !session.parentSessionId &&
           policyRuntime &&
@@ -1952,7 +1968,7 @@ export function createDefaultProcessConfiguration(options: {
           interactivePlan,
           revisionOnly,
           readOnlyDefinitions,
-          recoveryRunIdentity: recovery?.runIdentity,
+          recoveryRunIdentity: existingRunIdentity,
           ...(defaultAutoReview ? { defaultAutoReview } : {}),
           trustedExtensions: runExtensions,
           readOnlyTask: selection?.readOnlyTask === true,
@@ -2236,6 +2252,7 @@ export function createDefaultProcessConfiguration(options: {
             ...snapshot,
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
+            ...(modelSelection ? { modelSelection } : {}),
             ...(!recovery || recovery.searchPresent ? { webSearch: searchBinding.route } : {}),
             authorizationCheckPreset,
             defaultAutoReview: defaultAutoReview ?? null,
@@ -2361,8 +2378,20 @@ export function createDefaultProcessConfiguration(options: {
     )
       throw new AgentError('recovery_configuration_unavailable');
     const { snapshot, recovery } = readServiceRecoverySnapshot(sourceSnapshot);
+    const modelSelection = snapshot.modelSelection;
+    if (
+      modelSelection !== undefined &&
+      (!modelSelection ||
+        typeof modelSelection !== 'object' ||
+        Array.isArray(modelSelection) ||
+        modelSelection.modelId !== manifest.modelId ||
+        (modelSelection.reasoningEffort !== undefined &&
+          !reasoningEfforts.includes(modelSelection.reasoningEffort as ReasoningEffort)) ||
+        Object.keys(modelSelection).some((key) => key !== 'modelId' && key !== 'reasoningEffort'))
+    )
+      throw new AgentError('recovery_configuration_unavailable');
     return resolveConfigurationBinding(
-      input,
+      { ...input, modelSelection: modelSelection as ResolveInput['modelSelection'] },
       {
         modelId: manifest.modelId,
         skillSelection: readSkillSelection({ ...manifest, snapshot }),
@@ -2388,10 +2417,29 @@ export function createDefaultProcessConfiguration(options: {
     roles: childRoles,
     resolve: async (input, selection) => {
       try {
+        const original = input.originalConfiguration?.snapshot;
+        const marker =
+          original && typeof original === 'object' && !Array.isArray(original)
+            ? original.snapshot
+            : undefined;
+        const serviceSnapshot = input.originalConfiguration
+          ? marker && typeof marker === 'object' && !Array.isArray(marker)
+            ? marker.configuration
+            : undefined
+          : savedServiceSnapshot(input.parentRun?.configuration);
+        const inherited =
+          selection.role.modelId === undefined && serviceSnapshot
+            ? (
+                readServiceRecoverySnapshot(serviceSnapshot).snapshot.configuration as {
+                  models?: ModelConfiguration[];
+                }
+              ).models?.find(({ id }) => id === selection.modelId)
+            : undefined;
         return await resolveConfigurationBinding(
           { command: input.command, session: input.parentSession, workspace: input.workspace },
           {
             modelId: selection.modelId,
+            inheritedModelPreset: inherited,
             toolIds: selection.role.toolIds,
             parentSearch: inheritedSearchRoute(input.parentRun?.configuration),
             parentBatchFetch: savedBatchFetch(
@@ -2430,6 +2478,7 @@ export function createDefaultProcessConfiguration(options: {
               return hidden as string[];
             })(),
             inheritDynamicMcp: selection.inheritDynamicMcp,
+            allowMissingInheritedSearch: selection.allowMissingInheritedSearch,
             mcpParent: {
               parentExecution: input.parentExecution,
               parentRun: input.parentRun,
@@ -2445,30 +2494,19 @@ export function createDefaultProcessConfiguration(options: {
                 : undefined,
           },
           input.originalConfiguration
-            ? (() => {
-                const manifest = input.originalConfiguration.snapshot;
-                const marker =
-                  manifest && typeof manifest === 'object' && !Array.isArray(manifest)
-                    ? manifest.snapshot
-                    : undefined;
-                const saved =
-                  marker && typeof marker === 'object' && !Array.isArray(marker)
-                    ? marker.configuration
-                    : undefined;
-                return {
-                  ...readServiceRecoverySnapshot(saved).recovery,
-                  signal: input.signal,
-                  newChildTurn: input.originalConfigurationPurpose === 'follow_up',
-                  ...(input.originalRun
-                    ? {
-                        runIdentity: {
-                          runId: input.originalRun.id,
-                          sessionId: input.originalRun.sessionId,
-                        },
-                      }
-                    : {}),
-                };
-              })()
+            ? {
+                ...readServiceRecoverySnapshot(serviceSnapshot).recovery,
+                signal: input.signal,
+                newChildTurn: input.originalConfigurationPurpose === 'follow_up',
+                ...(input.originalRun
+                  ? {
+                      runIdentity: {
+                        runId: input.originalRun.id,
+                        sessionId: input.originalRun.sessionId,
+                      },
+                    }
+                  : {}),
+              }
             : undefined,
         );
       } catch (error) {

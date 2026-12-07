@@ -1,5 +1,7 @@
 ## 浏览器入口
 
+终端输入的模型选择与恢复提交由 [TUI controller](src/tui/README.md) 维护。
+
 [@kite-ai/ui/browser](src/browser.ts)汇集 Web 实际使用的共享 Markdown、复制、诊断及目录控件。由同一份组件源码向 Web 提供展示，生产 Web 产物避免携带 Electron 的 Markdown 高亮和图表依赖。当前构建和客户端验证见 [Web owner](../../apps/web/README.md#有限可信资产)。
 
 ## 会话搜索

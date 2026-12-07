@@ -4088,7 +4088,11 @@ export class NativeCaller {
         result = await this.recovery.prepare(request.kind, request.targetId, request.readId);
         break;
       case 'recovery.submit':
-        result = await this.recovery.submit(request.observationId, request.confirm);
+        result = await this.recovery.submit(
+          request.observationId,
+          request.confirm,
+          request.modelSelection,
+        );
         break;
       case 'recovery.lookup':
         result = await this.recovery.lookup(request.commandId, request.readId);

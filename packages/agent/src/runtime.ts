@@ -701,6 +701,12 @@ export interface RuntimeOptions {
     readonly command: CommandRecord;
     readonly session: SessionRecord;
     readonly workspace: WorkspaceRecord;
+    /** An explicit user selection applied at an in-band checkpoint. */
+    readonly activeRun?: RunRecord;
+    readonly modelSelection?: {
+      modelId: string;
+      reasoningEffort?: import('@kite-ai/ai').ReasoningEffort;
+    };
   }) => Promise<RunConfiguration>;
 }
 
@@ -2508,6 +2514,7 @@ export class AgentRuntime {
     continuation?: { executionId: string; afterRunId: string },
     originalExecutionId?: string,
     originalRun?: RunRecord,
+    originalParentRun?: RunRecord,
   ) {
     const declared = this.childConfigurations.get(configurationId);
     if (!declared) throw new AgentError('child_configuration_unavailable');
@@ -2621,7 +2628,7 @@ export class AgentRuntime {
               }
             : {}),
           parentExecution: freeze(structuredClone(execution)),
-          parentRun: freeze(structuredClone(nearest.run)),
+          parentRun: freeze(structuredClone(originalParentRun ?? nearest.run)),
           parentTools: freeze(
             [...parentBindings.tools.values()].map((tool) => ({
               id: tool.id,
@@ -5871,10 +5878,12 @@ export class AgentRuntime {
     binding: RunBinding,
     subjectId: string,
     signal: AbortSignal,
+    originalRun?: RunRecord,
+    leaseKey = runId,
   ): Promise<ScopedBindings> {
-    const bindings = this.scopedRunBinding(runId, binding);
+    const bindings = this.scopedRunBinding(leaseKey, binding);
     if (!binding.readStepCapabilities) return bindings;
-    const run = await this.options.store.getRun(runId);
+    const run = originalRun ?? (await this.options.store.getRun(runId));
     const session = run && (await this.options.store.getSession(run.sessionId));
     const command = run && (await this.options.store.getCommand(run.originCommandId));
     const modelId = (execution.decisionSource as Record<string, Json>).modelExecutionId;
@@ -6495,6 +6504,7 @@ export class AgentRuntime {
         checkpoint?: RunExecutionCheckpoint;
       }[] = [];
       const recoveredBindings = new Map<string, RunBinding>();
+      const historicalBindings = new Map<string, RunBinding>();
       const recoveredControllers = new Map<string, AbortController>([[state.run.id, controller]]);
       const operations: Promise<void>[] = [];
       let startGroup!: () => void;
@@ -6620,7 +6630,7 @@ export class AgentRuntime {
         };
         for (const child of state.children ?? []) {
           controller.signal.throwIfAborted();
-          const parentBinding = recoveredBindings.get(child.parentRunId);
+          let parentBinding = recoveredBindings.get(child.parentRunId);
           const parentExecution =
             child.carrier.parentExecutionId &&
             (await this.options.store.getExecution(child.carrier.parentExecutionId));
@@ -6629,6 +6639,47 @@ export class AgentRuntime {
             (await this.options.store.getCommand(parentExecution.originCommandId));
           if (!parentBinding || !parentExecution || !parentCommand)
             throw new AgentError('child_parent_binding_unavailable');
+          const currentParentRun = await this.options.store.getRun(child.parentRunId);
+          if (!currentParentRun) throw new AgentError('child_parent_binding_unavailable');
+          const historicalParent =
+            parentExecution.status === 'succeeded'
+              ? await this.options.store.getRunAtSettledExecution(
+                  child.parentRunId,
+                  parentExecution.id,
+                )
+              : currentParentRun;
+          let parentLeaseKey = child.parentRunId;
+          if (
+            !matchesRecoveryConfiguration(
+              historicalParent.configuration,
+              currentParentRun.configuration,
+            )
+          ) {
+            const resolve = this.options.resolveRecoveryRunConfiguration;
+            const parentSession = await this.options.store.getSession(historicalParent.sessionId);
+            if (!resolve || !parentSession)
+              throw new AgentError('child_parent_binding_unavailable');
+            const historical = await this.resolvePreparation(() =>
+              resolve({
+                command: parentCommand,
+                run: historicalParent,
+                session: parentSession,
+                workspace,
+                signal: controller.signal,
+              }),
+            );
+            const prepared = await this.rebuildRunBinding(historicalParent, historical);
+            if (
+              !matchesRecoveryConfiguration(prepared.configuration, historicalParent.configuration)
+            ) {
+              await prepared.dispose();
+              throw new AgentError('run_configuration_mismatch');
+            }
+            parentLeaseKey = parentExecution.id;
+            parentBinding = prepared.binding;
+            this.retainRunBinding(parentLeaseKey, parentBinding);
+            historicalBindings.set(parentLeaseKey, parentBinding);
+          }
           const parent: StandaloneScope = {
             command: parentCommand,
             owner: recoveryOwner,
@@ -6640,6 +6691,8 @@ export class AgentRuntime {
               parentBinding,
               input.subjectId,
               controller.signal,
+              historicalParent,
+              parentLeaseKey,
             ),
           };
           const afterRunId =
@@ -6661,6 +6714,7 @@ export class AgentRuntime {
             continuation,
             child.carrier.id,
             child.state?.run,
+            historicalParent,
           );
           recoveredChildren.push({ child, agent, parent });
           if (
@@ -6734,6 +6788,8 @@ export class AgentRuntime {
         for (const child of state.children ?? [])
           if (child.state && !child.state.run.isActive)
             await this.runBindingLeases.get(child.state.run.id)?.release();
+        for (const key of historicalBindings.keys())
+          await this.runBindingLeases.get(key)?.release();
         const execution = this.executeRun(
           committed.originalCommand,
           owner,
@@ -6766,7 +6822,7 @@ export class AgentRuntime {
           if (!transferred && !cleanupFailed) {
             const retainedRoot = this.runBindingLeases.has(state.run.id);
             for (const { agent } of recoveredChildren.reverse()) await agent.disposeUnused();
-            for (const runId of recoveredBindings.keys())
+            for (const runId of [...recoveredBindings.keys(), ...historicalBindings.keys()])
               await this.runBindingLeases.get(runId)?.release();
             if (!retainedRoot) await dispose?.();
           }
@@ -9228,12 +9284,10 @@ export class AgentRuntime {
     }
     return canonicalJson(stored as unknown as Json) === canonicalJson(root as unknown as Json);
   }
-  private retainRunBinding(runId: string, binding: RunBinding) {
+  private retainRunBinding(runId: string, binding: RunBinding, replace = false) {
     const existing = this.runBindingLeases.get(runId);
-    if (existing) {
-      if (existing.binding !== binding) throw new AgentError('run_configuration_conflict');
-      return existing;
-    }
+    if (existing?.binding === binding) return existing;
+    if (existing && !replace) throw new AgentError('run_configuration_conflict');
     let users = 1;
     let disposed = false;
     const release = async () => {
@@ -9245,7 +9299,7 @@ export class AgentRuntime {
         this.preparationCleanupFailed = true;
         throw error;
       }
-      this.runBindingLeases.delete(runId);
+      if (this.runBindingLeases.get(runId) === lease) this.runBindingLeases.delete(runId);
     };
     const retain = () => {
       if (disposed) throw new AgentError('run_configuration_disposed');
@@ -9286,6 +9340,112 @@ export class AgentRuntime {
       retain: this.retainRunBinding(runId, binding).retain,
     };
   }
+  private async prepareSteeredModel(
+    command: CommandRecord,
+    session: SessionRecord,
+    run: RunRecord,
+    modelSelection: NonNullable<
+      Parameters<NonNullable<RuntimeOptions['resolveRunConfiguration']>>[0]['modelSelection']
+    >,
+  ) {
+    const resolve = this.options.resolveRunConfiguration;
+    const workspace = await this.options.store.getWorkspace(session.workspaceId);
+    if (!resolve || !workspace) throw new AgentError('input_model_configuration_unavailable');
+    const resolved = await this.resolvePreparation(() =>
+      resolve({
+        command: structuredClone(command),
+        session,
+        workspace,
+        modelSelection,
+        activeRun: run,
+      }),
+    );
+    const prepared = await this.rebuildRunBinding(run, resolved);
+    try {
+      if (prepared.binding.modelId !== modelSelection.modelId)
+        throw new AgentError('input_model_configuration_unavailable');
+      // A model choice is not an input for changing the Run's other installed capabilities.
+      const nonSearch = (manifest: Json) => {
+        const { tools, extensions, toolDispatchOrder } = manifest as {
+          tools: { id: string; extensionId: string }[];
+          extensions: { id: string }[];
+          toolDispatchOrder?: Json;
+        };
+        return {
+          tools: tools.filter(
+            ({ id, extensionId }) => id !== 'web.search' || extensionId !== 'builtin.web-search',
+          ),
+          extensions: extensions.filter(({ id }) => id !== 'builtin.web-search'),
+          toolDispatchOrder: toolDispatchOrder ?? null,
+        };
+      };
+      if (
+        canonicalJson(nonSearch(prepared.configuration)) !==
+        canonicalJson(nonSearch(run.configuration))
+      )
+        throw new AgentError('input_model_capabilities_changed');
+      return prepared;
+    } catch (error) {
+      await prepared.dispose();
+      throw error;
+    }
+  }
+  private async rebuildRunBinding(run: RunRecord, resolved: RunConfiguration) {
+    const dispose = this.preparationDisposer(resolved);
+    try {
+      if (!resolved.model) throw new AgentError('input_model_configuration_unavailable');
+      const catalogue = this.runDefinitions(
+        resolved.extensions,
+        resolved.toolIds,
+        resolved.modelHiddenToolIds,
+        resolved.toolBehaviors,
+      );
+      const checker = sealAuthorizationCheck(resolved.authorizationCheck ?? this.defaultChecker);
+      const snapshot = resolved.snapshot as Record<string, Json> | null;
+      const previous = run.configuration as Record<string, Json>;
+      const configuration = this.configurationSnapshot(
+        resolved.modelId,
+        {
+          ...(snapshot ?? {}),
+          authorizationCheck: checker
+            ? {
+                id: checker.id,
+                version: checker.version,
+                modelId: checker.modelId,
+                timeoutMs: checker.timeoutMs ?? 8000,
+              }
+            : null,
+        },
+        catalogue.definitions,
+        typeof previous.maxConcurrentSubagents === 'number'
+          ? previous.maxConcurrentSubagents
+          : undefined,
+        catalogue.extensionIds,
+        catalogue.extensions,
+        resolved.permissions,
+        catalogue.toolBehaviors,
+        checker,
+        this.sealedGlobalChildCapacity(run.configuration),
+      );
+
+      const binding: RunBinding = {
+        ...resolved,
+        model: resolved.model,
+        definitions: catalogue.definitions,
+        jobs: catalogue.jobs,
+        extensions: catalogue.extensions,
+        toolBehaviors: catalogue.toolBehaviors,
+        authorizationCheck: checker,
+        sources: sealSources(resolved.sources),
+        compressor: sealCompressor(resolved.compressor ?? this.options.compressor),
+        dispose,
+      };
+      return { configuration, binding, dispose };
+    } catch (error) {
+      await dispose();
+      throw error;
+    }
+  }
   private async executeRun(
     command: CommandRecord,
     owner: OwnerRef,
@@ -9294,13 +9454,13 @@ export class AgentRuntime {
     controller = new AbortController(),
     resumed?: RunExecutionCheckpoint,
   ): Promise<void> {
-    const { model, modelId } = binding;
+    let { model, modelId } = binding;
     const orderedToolAdmission =
       run.configuration !== null &&
       typeof run.configuration === 'object' &&
       !Array.isArray(run.configuration) &&
       run.configuration.toolDispatchOrder === 'model';
-    const { release: releaseBinding } = this.retainRunBinding(run.id, binding);
+    let { release: releaseBinding } = this.retainRunBinding(run.id, binding);
     const release = this.trackLive(command, owner, controller, run.id);
     let completionLifecycleDispatched = false;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -9355,12 +9515,15 @@ export class AgentRuntime {
       controller.signal.throwIfAborted();
       const session = await this.options.store.getSession(run.sessionId);
       if (!session) throw new AgentError('session_not_found');
-      const compressors = [
-        binding.compressor,
-        ...(binding.extensions ?? this.extensions).map((extension) => extension.compression),
-      ].filter((value): value is ContextCompressor => Boolean(value));
-      if (compressors.length > 1) throw new AgentError('compression_slot_conflict');
-      const selectedCompressor = compressors[0];
+      const compressorFor = (current: RunBinding) => {
+        const compressors = [
+          current.compressor,
+          ...(current.extensions ?? this.extensions).map((extension) => extension.compression),
+        ].filter((value): value is ContextCompressor => Boolean(value));
+        if (compressors.length > 1) throw new AgentError('compression_slot_conflict');
+        return compressors[0];
+      };
+      let selectedCompressor = compressorFor(binding);
       if (command.kind === 'context.compress' && !selectedCompressor)
         throw new AgentError('compression_unavailable');
       if (resumed?.initializationState !== 'completed') {
@@ -9407,7 +9570,7 @@ export class AgentRuntime {
       let inputTask:
         | Promise<{ applied: number; jobResults?: PendingRunIntake['jobResults'] }>
         | undefined;
-      const receivePendingInputs = (readJobs = false) => {
+      const receivePendingInputs = (readJobs = false, allowModelSelection = true) => {
         if (inputTask) return inputTask;
         inputTask = (async () => {
           const intake =
@@ -9434,14 +9597,67 @@ export class AgentRuntime {
               }));
             for (const input of page.commands) {
               if (toolBatchActive && input.kind === 'input.steer') break;
+              const selection = input.request as {
+                modelId?: string;
+                reasoningEffort?: import('@kite-ai/ai').ReasoningEffort;
+              };
+              const changesModel =
+                input.kind === 'input.steer' &&
+                (selection.modelId !== undefined || selection.reasoningEffort !== undefined);
+              if (changesModel && !allowModelSelection) break;
+              let prepared: Awaited<ReturnType<AgentRuntime['prepareSteeredModel']>> | undefined;
               try {
-                await this.options.store.applyInput({
+                if (changesModel) {
+                  try {
+                    prepared = await this.prepareSteeredModel(command, session, run, {
+                      modelId: selection.modelId ?? modelId,
+                      ...(selection.reasoningEffort === undefined
+                        ? {}
+                        : { reasoningEffort: selection.reasoningEffort }),
+                    });
+                  } catch (error) {
+                    if (
+                      !(error instanceof AgentError) ||
+                      error instanceof ConfigurationPreparationCleanupError
+                    )
+                      throw error;
+                    await this.options.store.rejectCommand({
+                      expectedStoreId: run.originStoreId,
+                      owner,
+                      commandId: input.id,
+                      reason: error.code,
+                    });
+                    continue;
+                  }
+                }
+                controller.signal.throwIfAborted();
+                const original = {
                   expectedStoreId: run.originStoreId,
                   owner,
                   commandId: input.id,
-                  kind: input.kind === 'result.include' ? 'result_include' : 'steer',
                   runId: run.id,
-                });
+                };
+                const appliedInput = await this.options.store.applyInput(
+                  input.kind === 'result.include'
+                    ? { ...original, kind: 'result_include' }
+                    : {
+                        ...original,
+                        kind: 'steer',
+                        ...(prepared
+                          ? {
+                              modelConfiguration: {
+                                expected: run.configuration,
+                                resolved: prepared.configuration,
+                              },
+                            }
+                          : {}),
+                      },
+                );
+                if (prepared) {
+                  const next = prepared.binding;
+                  prepared = undefined;
+                  await activateModelBinding(appliedInput.run, next);
+                }
                 inputVersion++;
                 applied++;
               } catch (error) {
@@ -9464,6 +9680,8 @@ export class AgentRuntime {
                     commandId: input.id,
                     reason: error.code,
                   });
+              } finally {
+                await prepared?.dispose();
               }
             }
             if (!page.nextAfterOrder) break;
@@ -9577,8 +9795,8 @@ export class AgentRuntime {
         return 0;
       };
       const checkpoint = async () => {
-        // Guidance waits for all foreground calls, including admission/approval waits.
-        await receivePendingInputs();
+        // A model selection is applied when building the next decision, never inside a call.
+        await receivePendingInputs(false, false);
       };
       const scope = {
         run,
@@ -9588,6 +9806,28 @@ export class AgentRuntime {
         checkpoint,
         bindings: this.scopedRunBinding(run.id, binding),
       };
+      const activateModelBinding = async (updated: RunRecord, next: RunBinding) => {
+        const priorRelease = releaseBinding;
+        run = updated;
+        binding = next;
+        ({ release: releaseBinding } = this.retainRunBinding(run.id, binding, true));
+        ({ model, modelId } = binding);
+        scope.run = run;
+        scope.bindings = this.scopedRunBinding(run.id, binding);
+        selectedCompressor = compressorFor(binding);
+        windowBudget = selectedCompressor?.windowBudget;
+        sourceRequests.set('model', {
+          sessionId: session.id,
+          workspaceId: session.workspaceId,
+          definitionId: modelId,
+          input: { kind: 'model_request' },
+        });
+        await priorRelease();
+      };
+      let pendingResumeSelection =
+        resumed && !session.parentSessionId
+          ? await this.options.store.readPendingResumeModelSelection(run.id)
+          : null;
       let capabilityFingerprint: string | undefined;
       const readCapabilities = (originalSnapshot?: Json) =>
         this.readRunCapabilities(
@@ -9940,16 +10180,17 @@ export class AgentRuntime {
       const skillReceiptCursor: SkillReceiptCursor = { scope: '', upperSeq: 0n, receipts: [] };
       let historySnapshot: RunHistorySnapshot = {};
       let selectedHistory: readonly ModelMessage[] = [];
-      const windowBudget = selectedCompressor?.windowBudget;
+      let windowBudget = selectedCompressor?.windowBudget;
       const compress = async (
         originalMessages: ModelMessage[],
         trigger: 'manual' | 'automatic',
         overflow?: ContextOverflowRecovery,
       ) => {
+        const compressor = selectedCompressor;
         if (
-          !selectedCompressor ||
+          !compressor ||
           (trigger === 'automatic' &&
-            (resumed?.interruptedCompression || !selectedCompressor.shouldCompress))
+            (resumed?.interruptedCompression || !compressor.shouldCompress))
         )
           return false;
         const imageSources = orderedImageSources(originalMessages, localImages);
@@ -10140,7 +10381,7 @@ export class AgentRuntime {
           trigger === 'automatic'
             ? await semanticDigest({
                 selection: session.contextSelectionId,
-                compressor: { id: selectedCompressor.id, version: selectedCompressor.version },
+                compressor: { id: compressor.id, version: compressor.version },
                 rejectedExecutionId: overflow?.executionId ?? null,
                 messages: originalMessages as unknown as Json,
               })
@@ -10168,10 +10409,7 @@ export class AgentRuntime {
         };
         try {
           await checkCompressionFreshness();
-          if (
-            trigger === 'automatic' &&
-            (await selectedCompressor.shouldCompress?.(input)) !== true
-          )
+          if (trigger === 'automatic' && (await compressor.shouldCompress?.(input)) !== true)
             return false;
           if (useBoundedCoverage && !window) {
             if (
@@ -10185,7 +10423,7 @@ export class AgentRuntime {
             );
           }
           this.compressionProgress.set(session.id, progress);
-          const prepared = await selectedCompressor.prepare(input);
+          const prepared = await compressor.prepare(input);
           if (!prepared) {
             if (trigger === 'manual') throw new AgentError('compression_not_reducible');
             lastAutomaticFailure = fingerprint;
@@ -10275,8 +10513,8 @@ export class AgentRuntime {
             expectedContextSelectionId: session.contextSelectionId,
             ...(window ? { window } : {}),
             compressor: {
-              id: selectedCompressor.id,
-              version: selectedCompressor.version,
+              id: compressor.id,
+              version: compressor.version,
               snapshot: prepared.snapshot,
             },
             trigger,
@@ -10344,12 +10582,12 @@ export class AgentRuntime {
               });
               if (
                 !response.toolCalls.length &&
-                selectedCompressor.validateSummary &&
-                (await selectedCompressor.validateSummary(validationInput)) !== true
+                compressor.validateSummary &&
+                (await compressor.validateSummary(validationInput)) !== true
               )
                 throw new AgentError('compression_not_reducible');
-              if (!response.toolCalls.length && selectedCompressor.validateSummaryReport) {
-                const report = await selectedCompressor.validateSummaryReport(validationInput);
+              if (!response.toolCalls.length && compressor.validateSummaryReport) {
+                const report = await compressor.validateSummaryReport(validationInput);
                 if (report.accepted !== true) throw new AgentError('compression_not_reducible');
                 compressionAccounting = report.accounting;
               }
@@ -10516,6 +10754,30 @@ export class AgentRuntime {
       ): Promise<ModelMessage[]> => {
         localImages.clear();
         imageGuidance.latest = undefined;
+        if (pendingResumeSelection) {
+          const pending = pendingResumeSelection;
+          const { modelSelection } = pending.request as {
+            modelSelection: NonNullable<import('./storage/types').RunResumeInput['modelSelection']>;
+          };
+          const prepared = await this.prepareSteeredModel(command, session, run, modelSelection);
+          let applied: RunRecord;
+          try {
+            controller.signal.throwIfAborted();
+            applied = await this.options.store.applyResumeModelConfiguration({
+              expectedStoreId: run.originStoreId,
+              owner,
+              runId: run.id,
+              commandId: pending.id,
+              expected: run.configuration,
+              resolved: prepared.configuration,
+            });
+          } catch (error) {
+            await prepared.dispose();
+            throw error;
+          }
+          pendingResumeSelection = null;
+          await activateModelBinding(applied, prepared.binding);
+        }
         const intake = await receivePendingInputs(true);
         await this.consumeJobResults(run, owner, controller.signal, intake.jobResults);
         await selectCapabilities();
@@ -10658,7 +10920,9 @@ export class AgentRuntime {
       const loopContext: LoopContext = {
         toolFailureStreak: failureStreak,
         checkpoint: resumed?.loop,
-        modelId,
+        get modelId() {
+          return modelId;
+        },
         signal: controller.signal,
         getMessages: async () => {
           if (recoveredOverflow?.stage === 'finished')
@@ -11205,7 +11469,7 @@ export class AgentRuntime {
                     : {}),
                   ...(overflowRecovery ? { overflowRecovery } : {}),
                 },
-                actual,
+                attempt === 0 ? actual : { ...actual, modelId },
                 attempt === 0 ? stepId : `${businessStep}:refresh:${attempt}`,
                 attempt === 0 && resumed?.plannedModel?.id === request.requestId
                   ? resumed.plannedModel

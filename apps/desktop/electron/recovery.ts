@@ -157,7 +157,11 @@ export class NativeRecovery {
       if (this.read === read) this.read = undefined;
     }
   }
-  submit(observationId: number, confirm: boolean): Promise<NativeRecoverySubmission> {
+  submit(
+    observationId: number,
+    confirm: boolean,
+    modelSelection?: import('../src/native-bridge').NativeRecommendedModel,
+  ): Promise<NativeRecoverySubmission> {
     const previous = [...this.entries.values()].find(
       (entry) => entry.state.observationId === observationId,
     );
@@ -196,6 +200,7 @@ export class NativeRecovery {
                 expectedStoreId: facts.storeId,
                 commandId,
                 runId: facts.targetId!,
+                ...(modelSelection ? { modelSelection } : {}),
               })
             : facts.kind === 'report'
               ? await this.client.resumeJobReport(facts.sessionId, facts.targetId!, {

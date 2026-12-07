@@ -1,7 +1,7 @@
 import type { QueuedMessagesProps } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeInputQueueObservation, NativeInputQueueSubmission } from './input-queue-bridge';
-import type { NativeBridge, NativeSelection } from './native-bridge';
+import type { NativeBridge, NativeRecommendedModel, NativeSelection } from './native-bridge';
 
 /** The renderer holds presentation only. Main owns observations, original requests and receipts. */
 export function useNativeInputQueue({
@@ -13,6 +13,7 @@ export function useNativeInputQueue({
   readOnly = false,
   compressionActive,
   steeringAvailable = true,
+  modelSelection,
   onEditText,
   onSteered,
 }: {
@@ -24,6 +25,7 @@ export function useNativeInputQueue({
   readOnly?: boolean;
   compressionActive?: boolean;
   steeringAvailable?: boolean;
+  modelSelection?: NativeRecommendedModel;
   onEditText: (text: string) => boolean;
   onSteered?: (originalCommandId: string) => void;
 }) {
@@ -204,6 +206,7 @@ export function useNativeInputQueue({
               generation,
               observationId: observation.observationId,
               targetCommandId,
+              ...(modelSelection ? { modelSelection } : {}),
               ...(compressionActive ? { defer: true as const } : {}),
             });
             if (result && 'kind' in result && result.kind === 'input.queue.deferred') {

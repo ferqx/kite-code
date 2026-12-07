@@ -306,6 +306,7 @@ export class NativeInputQueue {
         kind: 'input.steer',
         queuedInputCommandId: command.id,
         content: input.content,
+        ...(request.modelSelection ?? {}),
         ...(input.images?.length ? { images: input.images } : {}),
         ...(input.files?.length ? { files: input.files } : {}),
         targetRunId: run.id,

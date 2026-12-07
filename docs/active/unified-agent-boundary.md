@@ -4,6 +4,8 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 已持久受理的子派发激活时验证原决策来源、配置读集及当前权限，父轮接收引导产生的输入版本变化只约束受理前的旧决策。针对排队派发的续作在原子 Run 激活时接纳，普通 Agent 邮件沿准确收件范围并保留入队与实际接纳的区别。已知取消可按持久续轮回执进入同批汇总，未知效果继续保留恢复边界。Desktop 显示本次派发任务并在现有子会话内定位准确报告。产品入口及真实样本归[执行手册](../handbook/features/execution.md)与[桌面实测](../../tests/e2e/live/model/collaboration-codex-native-cases.md)。
 
+模型选择沿输入或明确恢复命令提交。活动引导在原前台批次结束后和原输入同事务生效。恢复已封存调用仍核原配置，新的请求到达检查点后才应用恢复命令的选择。Store 保存切换前的私有配置及发布位置，使后台派发冷恢复能按准确原父工具核对。权限、已派发工作和未知效果仍由原身份与恢复证据决定。[执行 owner](../../packages/agent/README.md) · [Service 验证](../../apps/service/test/isolated/run-resume.test.ts)
+
 默认 Service 的全局子任务设置由 Runtime 在新轮次启动时封存。实际派发按原父 Run 上限预留共用名额。恢复重建配置时保留原值，较早的记录沿用原清单中的子任务上限。本机运行时恢复已受理的原 carrier 时重新计入容量，仍由原恢复与取消规则结算。子任务占用数是运行时状态，模型输入中的状态随原请求封存。[Task owner](../../packages/agent/src/extensions/task/README.md)
 
 本地图片读取由[Files owner](../../packages/agent/src/tools/files/README.md#图片读取)的 `files.view_images@1` 承担：原权限／路径／附件选择先约束全字节读取，固定严格解码程序只收字节，不收用户路径或 Provider 状态；固定子程序和启动环境隔离目录 preload 与别名配置。Windows 原 Job owner 提供512MiB和单进程限制，取消后核原 wait／tree；退出无法确认时结算 unknown、保 owner／图片名额并拒绝后续读取，不无限等待缺失证明。监督进程隔离崩溃与资源，不把它称为文件／网络 OS 沙箱。Service 保护实际处理资产及 native 依赖根；其他平台资格独立核实。

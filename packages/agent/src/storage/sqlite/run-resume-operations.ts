@@ -66,6 +66,7 @@ const scopeKey = (input: RunResumeInput) =>
     sessionId: input.sessionId,
     runId: input.runId,
     expectedOwnerGeneration: input.expectedOwnerGeneration,
+    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
   });
 function canContinueTool(execution: Row, run: Row): boolean {
   const source = parse(execution.decision_source_json) as Record<string, Json>;
@@ -134,6 +135,7 @@ function originalScope(
     kind: 'run.resume',
     runId: input.runId,
     expectedOwnerGeneration: input.expectedOwnerGeneration,
+    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
   };
   const prior = member ? null : db.row('SELECT * FROM command WHERE id=?', input.commandId);
   if (
@@ -729,6 +731,7 @@ export function callRunResume(db: SqliteOperations, method: string, value: unkno
           sessionId: input.sessionId,
           runId: input.runId,
           expectedOwnerGeneration: input.expectedOwnerGeneration,
+          ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         }),
         token: snapshotToken(db),
         state: s.state,
@@ -808,12 +811,21 @@ export function callRunResume(db: SqliteOperations, method: string, value: unkno
         throw new AgentError('execution_root_changed');
       assertEffectFreeModel(db, model);
       const pending = db.row(
-        `SELECT id,kind FROM command WHERE input_target_run_id=?
+        `SELECT id,kind,request_json FROM command WHERE input_target_run_id=?
          AND kind IN ('input.steer','result.include') AND status='accepted' AND cancelled=0
          ORDER BY COALESCE(pending_order,seq),seq LIMIT 1`,
         input.runId,
       );
-      if (pending?.kind === 'input.steer') {
+      const steering =
+        pending?.kind === 'input.steer'
+          ? (parse(pending.request_json) as Record<string, Json>)
+          : null;
+      if (
+        pending &&
+        steering &&
+        steering.modelId === undefined &&
+        steering.reasoningEffort === undefined
+      ) {
         applyInputWork(db, {
           expectedStoreId: input.expectedStoreId,
           owner: input.owner,
@@ -880,6 +892,9 @@ export function callRunResume(db: SqliteOperations, method: string, value: unkno
         subjectId: String(command.subject_id),
         runId: lease.runId,
         expectedOwnerGeneration: lease.originalOwnerGeneration,
+        modelSelection: (
+          parse(command.request_json) as { modelSelection?: RunResumeInput['modelSelection'] }
+        ).modelSelection,
       },
       lease.generation,
       true,

@@ -104,7 +104,12 @@ export interface BeforeRunActionOrigin {
   owner: OwnerRef;
 }
 export type ApplyInputInput = OwnedWrite & { commandId: string } & (
-    | { kind: 'steer' | 'result_include'; runId: string }
+    | {
+        kind: 'steer';
+        runId: string;
+        modelConfiguration?: { expected: Json; resolved: Json };
+      }
+    | { kind: 'result_include'; runId: string }
     | { kind: 'follow_up'; configuration: Json; requirements?: RequirementRef[] }
   );
 export interface PlanExecutionInput extends OwnedWrite {
@@ -831,6 +836,16 @@ export interface Store {
     },
   ): Promise<ExtensionRecord>;
   getRun(id: string): Promise<RunRecord | null>;
+  getRunAtSettledExecution(runId: string, executionId: string): Promise<RunRecord>;
+  readPendingResumeModelSelection(runId: string): Promise<CommandRecord | null>;
+  applyResumeModelConfiguration(
+    input: OwnedWrite & {
+      runId: string;
+      commandId: string;
+      expected: Json;
+      resolved: Json;
+    },
+  ): Promise<RunRecord>;
   readLatestBusinessModelPreference(
     input: WriteContext & { sessionId: string; subjectId: string },
   ): Promise<{ modelId: string; runId: string; executionId: string } | null>;

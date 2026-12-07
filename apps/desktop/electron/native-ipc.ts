@@ -131,7 +131,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'session.markRead': ['expectedStoreId', 'sessionId', 'runId', 'status'],
   'input.queue.read': ['readId', 'viewSelection', 'historyEpoch'],
   'input.queue.close': ['readId'],
-  'input.queue.steer': ['observationId', 'targetCommandId', 'defer'],
+  'input.queue.steer': ['observationId', 'targetCommandId', 'defer', 'modelSelection'],
   'input.queue.withdraw': ['observationId', 'targetCommandId', 'purpose'],
   'input.queue.reorder': ['observationId', 'commandIds'],
   'input.queue.lookup': ['commandId'],
@@ -311,7 +311,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'fileRecovery.listSaved': [],
   'fileRecovery.close': ['readId'],
   'recovery.prepare': ['kind', 'targetId', 'readId'],
-  'recovery.submit': ['observationId', 'confirm'],
+  'recovery.submit': ['observationId', 'confirm', 'modelSelection'],
   'recovery.lookup': ['commandId', 'readId'],
   'recovery.close': ['readId'],
   'session.observe': ['sessionId'],
@@ -837,6 +837,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       (method === 'input.queue.steer' &&
         (!id(input.targetCommandId) ||
           (input.defer !== undefined && input.defer !== true) ||
+          (input.modelSelection !== undefined && !isNativeRecommendedModel(input.modelSelection)) ||
           !Number.isSafeInteger(input.observationId) ||
           Number(input.observationId) < 1)) ||
       (method === 'input.queue.withdraw' &&
@@ -1160,7 +1161,11 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     )
       throw Error('invalid_native_request');
   }
-  if (method === 'recovery.submit' && typeof input.confirm !== 'boolean')
+  if (
+    method === 'recovery.submit' &&
+    (typeof input.confirm !== 'boolean' ||
+      (input.modelSelection !== undefined && !isNativeRecommendedModel(input.modelSelection)))
+  )
     throw Error('invalid_native_request');
   exact(input, [
     'method',

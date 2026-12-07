@@ -2643,6 +2643,29 @@ export class TuiController {
     }
     const sessionId = snapshot.view.session.id,
       commandId = this.port.nextCommandId();
+    const generation = this.generation;
+    const read = this.reading();
+    this.recoveryRead = read;
+    let modelSelection: Awaited<ReturnType<TuiController['readCheckpointModel']>>;
+    try {
+      modelSelection =
+        kind === 'run'
+          ? await this.readCheckpointModel(snapshot.view.session.workspaceId, read.signal)
+          : undefined;
+    } catch (error) {
+      this.reads.delete(read);
+      if (this.recoveryRead === read) this.recoveryRead = undefined;
+      if (!read.signal.aborted && generation === this.generation)
+        this.publish({
+          error: error instanceof Error ? error.message : 'model_settings_unavailable',
+        });
+      return;
+    }
+    if (read.signal.aborted || generation !== this.generation || this.value.panel !== 'recovery') {
+      this.reads.delete(read);
+      if (this.recoveryRead === read) this.recoveryRead = undefined;
+      return;
+    }
     const intent: TuiRecoveryIntent = freezeIntent(
       kind === 'interrupt'
         ? {
@@ -2664,6 +2687,7 @@ export class TuiController {
                 expectedStoreId: this.port.storeId,
                 commandId,
                 runId: targetId,
+                ...(modelSelection ? { modelSelection } : {}),
               },
             }
           : {
@@ -2676,8 +2700,6 @@ export class TuiController {
     const pending: TuiRecoveryOutcome = { intent, status: 'submitting' };
     this.recoveryIntents.set(commandId, pending);
     this.publish({ recovery: pending, error: undefined });
-    const read = this.reading();
-    this.recoveryRead = read;
     try {
       this.saveRecovery(intent, await port.submit(intent, read.signal));
     } catch {
@@ -5201,6 +5223,22 @@ export class TuiController {
       this.value.modelOutcome?.intent.request.commandId === intent.request.commandId
     );
   }
+  private async readCheckpointModel(workspaceId: string, signal: AbortSignal) {
+    if (!this.port.models) return undefined;
+    const facts = await this.port.models.read(workspaceId, signal);
+    if (
+      facts.storeId !== this.port.storeId ||
+      facts.scope !== 'user' ||
+      facts.workspaceId !== undefined
+    )
+      throw Error('model_settings_scope_mismatch');
+    const selected = facts.models.find(({ id }) => id === facts.defaultModelId);
+    if (!selected?.enabled || !selected.configured) return undefined;
+    return {
+      modelId: selected.id,
+      ...(selected.reasoningEffort == null ? {} : { reasoningEffort: selected.reasoningEffort }),
+    };
+  }
   async openModels(panel: 'models' | 'effort' = 'models') {
     const session = this.value.snapshot?.view.session,
       port = this.port.models;
@@ -6367,13 +6405,45 @@ export class TuiController {
           ],
         }
       : {};
+    const queue =
+      !!run &&
+      (maintenance ||
+        cancelling ||
+        planning ||
+        !currentActivityVerified(snapshot) ||
+        this.port.activeInputKind === 'input.follow_up');
+    let modelSelection: Awaited<ReturnType<TuiController['readCheckpointModel']>>;
+    if (run && !queue && this.port.models) {
+      const generation = this.generation;
+      const read = this.reading();
+      this.busy = true;
+      try {
+        modelSelection = await this.readCheckpointModel(
+          snapshot.view.session.workspaceId,
+          read.signal,
+        );
+      } catch (error) {
+        if (!read.signal.aborted && generation === this.generation)
+          this.publish({
+            error: error instanceof Error ? error.message : 'model_settings_unavailable',
+          });
+        return;
+      } finally {
+        this.reads.delete(read);
+        this.busy = false;
+      }
+      if (
+        read.signal.aborted ||
+        generation !== this.generation ||
+        this.value.sessionId !== sessionId ||
+        this.value.stale ||
+        this.value.snapshotStale ||
+        (this.draftVersions.get(sessionId) ?? 0) !== observedDraftVersion
+      )
+        return;
+    }
     const intent: StartCommandRequest | SteerCommandRequest | FollowUpCommandRequest = freezeIntent(
-      run &&
-        (maintenance ||
-          cancelling ||
-          planning ||
-          !currentActivityVerified(snapshot) ||
-          this.port.activeInputKind === 'input.follow_up')
+      run && queue
         ? {
             kind: 'input.follow_up',
             expectedStoreId: this.port.storeId,
@@ -6391,6 +6461,7 @@ export class TuiController {
               targetRunId: run.id,
               contextSelectionId: snapshot.view.session.contextSelectionId,
               content: draft,
+              ...modelSelection,
             }
           : {
               kind: 'run.start',

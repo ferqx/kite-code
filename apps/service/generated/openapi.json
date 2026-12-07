@@ -19828,6 +19828,15 @@
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
           },
+          "modelId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "reasoningEffort": {
+            "type": "string",
+            "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultar"]
+          },
           "expectedStoreId": {
             "type": "string",
             "minLength": 1,
@@ -25078,6 +25087,22 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "modelSelection": {
+            "type": "object",
+            "properties": {
+              "modelId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "reasoningEffort": {
+                "type": "string",
+                "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultar"]
+              }
+            },
+            "required": ["modelId"],
+            "additionalProperties": false
           }
         },
         "required": ["kind", "expectedStoreId", "commandId", "runId"],
@@ -34877,6 +34902,15 @@
                 "maxLength": 128,
                 "pattern": "^[A-Za-z0-9_-]+$"
               },
+              "modelId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "reasoningEffort": {
+                "type": "string",
+                "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultar"]
+              },
               "expectedStoreId": {
                 "type": "string",
                 "minLength": 1,
@@ -35639,6 +35673,22 @@
                 "minLength": 1,
                 "maxLength": 128,
                 "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "modelSelection": {
+                "type": "object",
+                "properties": {
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "reasoningEffort": {
+                    "type": "string",
+                    "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultar"]
+                  }
+                },
+                "required": ["modelId"],
+                "additionalProperties": false
               }
             },
             "required": ["kind", "expectedStoreId", "commandId", "runId"],
@@ -37116,6 +37166,24 @@
                           "minLength": 1,
                           "maxLength": 128,
                           "pattern": "^[A-Za-z0-9_-]+$"
+                        },
+                        "modelId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "reasoningEffort": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "minimal",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max",
+                            "ultar"
+                          ]
                         }
                       },
                       "required": ["kind", "content", "targetRunId", "contextSelectionId"],
@@ -37780,6 +37848,24 @@
                           "minLength": 1,
                           "maxLength": 128,
                           "pattern": "^[A-Za-z0-9_-]+$"
+                        },
+                        "modelId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "reasoningEffort": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "minimal",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max",
+                            "ultar"
+                          ]
                         }
                       },
                       "required": ["kind", "content", "targetRunId", "contextSelectionId"],

@@ -170601,6 +170601,11 @@ var schema499 = {
                     maxLength: 128,
                     pattern: '^[A-Za-z0-9_-]+$',
                   },
+                  modelId: { type: 'string', minLength: 1, maxLength: 256 },
+                  reasoningEffort: {
+                    type: 'string',
+                    enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'],
+                  },
                 },
                 required: ['kind', 'content', 'targetRunId', 'contextSelectionId'],
                 additionalProperties: true,
@@ -176249,6 +176254,166 @@ function validate153(
                                                                 } else {
                                                                   var valid6 = true;
                                                                 }
+                                                                if (valid6) {
+                                                                  if (
+                                                                    data15.modelId !== undefined
+                                                                  ) {
+                                                                    let data50 = data15.modelId;
+                                                                    const _errs116 = errors;
+                                                                    if (errors === _errs116) {
+                                                                      if (
+                                                                        typeof data50 === 'string'
+                                                                      ) {
+                                                                        if (func1(data50) > 256) {
+                                                                          const err101 = {
+                                                                            instancePath:
+                                                                              instancePath +
+                                                                              '/commands/' +
+                                                                              i0 +
+                                                                              '/request/modelId',
+                                                                            schemaPath:
+                                                                              '#/properties/commands/items/properties/request/oneOf/0/properties/modelId/maxLength',
+                                                                            keyword: 'maxLength',
+                                                                            params: { limit: 256 },
+                                                                            message:
+                                                                              'must NOT have more than 256 characters',
+                                                                          };
+                                                                          if (vErrors === null) {
+                                                                            vErrors = [err101];
+                                                                          } else {
+                                                                            vErrors.push(err101);
+                                                                          }
+                                                                          errors++;
+                                                                        } else {
+                                                                          if (func1(data50) < 1) {
+                                                                            const err102 = {
+                                                                              instancePath:
+                                                                                instancePath +
+                                                                                '/commands/' +
+                                                                                i0 +
+                                                                                '/request/modelId',
+                                                                              schemaPath:
+                                                                                '#/properties/commands/items/properties/request/oneOf/0/properties/modelId/minLength',
+                                                                              keyword: 'minLength',
+                                                                              params: { limit: 1 },
+                                                                              message:
+                                                                                'must NOT have fewer than 1 characters',
+                                                                            };
+                                                                            if (vErrors === null) {
+                                                                              vErrors = [err102];
+                                                                            } else {
+                                                                              vErrors.push(err102);
+                                                                            }
+                                                                            errors++;
+                                                                          }
+                                                                        }
+                                                                      } else {
+                                                                        const err103 = {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/commands/' +
+                                                                            i0 +
+                                                                            '/request/modelId',
+                                                                          schemaPath:
+                                                                            '#/properties/commands/items/properties/request/oneOf/0/properties/modelId/type',
+                                                                          keyword: 'type',
+                                                                          params: {
+                                                                            type: 'string',
+                                                                          },
+                                                                          message: 'must be string',
+                                                                        };
+                                                                        if (vErrors === null) {
+                                                                          vErrors = [err103];
+                                                                        } else {
+                                                                          vErrors.push(err103);
+                                                                        }
+                                                                        errors++;
+                                                                      }
+                                                                    }
+                                                                    var valid6 =
+                                                                      _errs116 === errors;
+                                                                  } else {
+                                                                    var valid6 = true;
+                                                                  }
+                                                                  if (valid6) {
+                                                                    if (
+                                                                      data15.reasoningEffort !==
+                                                                      undefined
+                                                                    ) {
+                                                                      let data51 =
+                                                                        data15.reasoningEffort;
+                                                                      const _errs118 = errors;
+                                                                      if (
+                                                                        typeof data51 !== 'string'
+                                                                      ) {
+                                                                        const err104 = {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/commands/' +
+                                                                            i0 +
+                                                                            '/request/reasoningEffort',
+                                                                          schemaPath:
+                                                                            '#/properties/commands/items/properties/request/oneOf/0/properties/reasoningEffort/type',
+                                                                          keyword: 'type',
+                                                                          params: {
+                                                                            type: 'string',
+                                                                          },
+                                                                          message: 'must be string',
+                                                                        };
+                                                                        if (vErrors === null) {
+                                                                          vErrors = [err104];
+                                                                        } else {
+                                                                          vErrors.push(err104);
+                                                                        }
+                                                                        errors++;
+                                                                      }
+                                                                      if (
+                                                                        !(
+                                                                          data51 === 'none' ||
+                                                                          data51 === 'minimal' ||
+                                                                          data51 === 'low' ||
+                                                                          data51 === 'medium' ||
+                                                                          data51 === 'high' ||
+                                                                          data51 === 'xhigh' ||
+                                                                          data51 === 'max' ||
+                                                                          data51 === 'ultar'
+                                                                        )
+                                                                      ) {
+                                                                        const err105 = {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/commands/' +
+                                                                            i0 +
+                                                                            '/request/reasoningEffort',
+                                                                          schemaPath:
+                                                                            '#/properties/commands/items/properties/request/oneOf/0/properties/reasoningEffort/enum',
+                                                                          keyword: 'enum',
+                                                                          params: {
+                                                                            allowedValues:
+                                                                              schema499.properties
+                                                                                .commands.items
+                                                                                .properties.request
+                                                                                .oneOf[0].properties
+                                                                                .reasoningEffort
+                                                                                .enum,
+                                                                          },
+                                                                          message:
+                                                                            'must be equal to one of the allowed values',
+                                                                        };
+                                                                        if (vErrors === null) {
+                                                                          vErrors = [err105];
+                                                                        } else {
+                                                                          vErrors.push(err105);
+                                                                        }
+                                                                        errors++;
+                                                                      }
+                                                                      var valid6 =
+                                                                        _errs118 === errors;
+                                                                    } else {
+                                                                      var valid6 = true;
+                                                                    }
+                                                                  }
+                                                                }
                                                               }
                                                             }
                                                           }
@@ -176257,7 +176422,7 @@ function validate153(
                                                     }
                                                   }
                                                 } else {
-                                                  const err101 = {
+                                                  const err106 = {
                                                     instancePath:
                                                       instancePath + '/commands/' + i0 + '/request',
                                                     schemaPath:
@@ -176267,9 +176432,9 @@ function validate153(
                                                     message: 'must be object',
                                                   };
                                                   if (vErrors === null) {
-                                                    vErrors = [err101];
+                                                    vErrors = [err106];
                                                   } else {
-                                                    vErrors.push(err101);
+                                                    vErrors.push(err106);
                                                   }
                                                   errors++;
                                                 }
@@ -176280,8 +176445,8 @@ function validate153(
                                                 passing0 = 0;
                                                 var props1 = true;
                                               }
-                                              const _errs116 = errors;
-                                              if (errors === _errs116) {
+                                              const _errs120 = errors;
+                                              if (errors === _errs120) {
                                                 if (
                                                   data15 &&
                                                   typeof data15 == 'object' &&
@@ -176298,7 +176463,7 @@ function validate153(
                                                     (data15.contextSelectionId === undefined &&
                                                       (missing10 = 'contextSelectionId'))
                                                   ) {
-                                                    const err102 = {
+                                                    const err107 = {
                                                       instancePath:
                                                         instancePath +
                                                         '/commands/' +
@@ -176314,17 +176479,17 @@ function validate153(
                                                         "'",
                                                     };
                                                     if (vErrors === null) {
-                                                      vErrors = [err102];
+                                                      vErrors = [err107];
                                                     } else {
-                                                      vErrors.push(err102);
+                                                      vErrors.push(err107);
                                                     }
                                                     errors++;
                                                   } else {
                                                     if (data15.kind !== undefined) {
-                                                      let data50 = data15.kind;
-                                                      const _errs119 = errors;
-                                                      if (typeof data50 !== 'string') {
-                                                        const err103 = {
+                                                      let data52 = data15.kind;
+                                                      const _errs123 = errors;
+                                                      if (typeof data52 !== 'string') {
+                                                        const err108 = {
                                                           instancePath:
                                                             instancePath +
                                                             '/commands/' +
@@ -176337,14 +176502,14 @@ function validate153(
                                                           message: 'must be string',
                                                         };
                                                         if (vErrors === null) {
-                                                          vErrors = [err103];
+                                                          vErrors = [err108];
                                                         } else {
-                                                          vErrors.push(err103);
+                                                          vErrors.push(err108);
                                                         }
                                                         errors++;
                                                       }
-                                                      if (data50 !== 'input.follow_up') {
-                                                        const err104 = {
+                                                      if (data52 !== 'input.follow_up') {
+                                                        const err109 = {
                                                           instancePath:
                                                             instancePath +
                                                             '/commands/' +
@@ -176359,24 +176524,24 @@ function validate153(
                                                           message: 'must be equal to constant',
                                                         };
                                                         if (vErrors === null) {
-                                                          vErrors = [err104];
+                                                          vErrors = [err109];
                                                         } else {
-                                                          vErrors.push(err104);
+                                                          vErrors.push(err109);
                                                         }
                                                         errors++;
                                                       }
-                                                      var valid15 = _errs119 === errors;
+                                                      var valid15 = _errs123 === errors;
                                                     } else {
                                                       var valid15 = true;
                                                     }
                                                     if (valid15) {
                                                       if (data15.content !== undefined) {
-                                                        let data51 = data15.content;
-                                                        const _errs121 = errors;
-                                                        if (errors === _errs121) {
-                                                          if (typeof data51 === 'string') {
-                                                            if (func1(data51) > 1048576) {
-                                                              const err105 = {
+                                                        let data53 = data15.content;
+                                                        const _errs125 = errors;
+                                                        if (errors === _errs125) {
+                                                          if (typeof data53 === 'string') {
+                                                            if (func1(data53) > 1048576) {
+                                                              const err110 = {
                                                                 instancePath:
                                                                   instancePath +
                                                                   '/commands/' +
@@ -176390,14 +176555,14 @@ function validate153(
                                                                   'must NOT have more than 1048576 characters',
                                                               };
                                                               if (vErrors === null) {
-                                                                vErrors = [err105];
+                                                                vErrors = [err110];
                                                               } else {
-                                                                vErrors.push(err105);
+                                                                vErrors.push(err110);
                                                               }
                                                               errors++;
                                                             }
                                                           } else {
-                                                            const err106 = {
+                                                            const err111 = {
                                                               instancePath:
                                                                 instancePath +
                                                                 '/commands/' +
@@ -176410,25 +176575,25 @@ function validate153(
                                                               message: 'must be string',
                                                             };
                                                             if (vErrors === null) {
-                                                              vErrors = [err106];
+                                                              vErrors = [err111];
                                                             } else {
-                                                              vErrors.push(err106);
+                                                              vErrors.push(err111);
                                                             }
                                                             errors++;
                                                           }
                                                         }
-                                                        var valid15 = _errs121 === errors;
+                                                        var valid15 = _errs125 === errors;
                                                       } else {
                                                         var valid15 = true;
                                                       }
                                                       if (valid15) {
                                                         if (data15.images !== undefined) {
-                                                          let data52 = data15.images;
-                                                          const _errs123 = errors;
-                                                          if (errors === _errs123) {
-                                                            if (Array.isArray(data52)) {
-                                                              if (data52.length > 10) {
-                                                                const err107 = {
+                                                          let data54 = data15.images;
+                                                          const _errs127 = errors;
+                                                          if (errors === _errs127) {
+                                                            if (Array.isArray(data54)) {
+                                                              if (data54.length > 10) {
+                                                                const err112 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -176442,33 +176607,33 @@ function validate153(
                                                                     'must NOT have more than 10 items',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err107];
+                                                                  vErrors = [err112];
                                                                 } else {
-                                                                  vErrors.push(err107);
+                                                                  vErrors.push(err112);
                                                                 }
                                                                 errors++;
                                                               } else {
                                                                 var valid16 = true;
-                                                                const len3 = data52.length;
+                                                                const len3 = data54.length;
                                                                 for (let i3 = 0; i3 < len3; i3++) {
-                                                                  let data53 = data52[i3];
-                                                                  const _errs125 = errors;
-                                                                  if (errors === _errs125) {
+                                                                  let data55 = data54[i3];
+                                                                  const _errs129 = errors;
+                                                                  if (errors === _errs129) {
                                                                     if (
-                                                                      data53 &&
-                                                                      typeof data53 == 'object' &&
-                                                                      !Array.isArray(data53)
+                                                                      data55 &&
+                                                                      typeof data55 == 'object' &&
+                                                                      !Array.isArray(data55)
                                                                     ) {
                                                                       let missing11;
                                                                       if (
-                                                                        (data53.name ===
+                                                                        (data55.name ===
                                                                           undefined &&
                                                                           (missing11 = 'name')) ||
-                                                                        (data53.reference ===
+                                                                        (data55.reference ===
                                                                           undefined &&
                                                                           (missing11 = 'reference'))
                                                                       ) {
-                                                                        const err108 = {
+                                                                        const err113 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -176488,26 +176653,26 @@ function validate153(
                                                                             "'",
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err108];
+                                                                          vErrors = [err113];
                                                                         } else {
-                                                                          vErrors.push(err108);
+                                                                          vErrors.push(err113);
                                                                         }
                                                                         errors++;
                                                                       } else {
                                                                         if (
-                                                                          data53.name !== undefined
+                                                                          data55.name !== undefined
                                                                         ) {
-                                                                          let data54 = data53.name;
-                                                                          const _errs128 = errors;
-                                                                          if (errors === _errs128) {
+                                                                          let data56 = data55.name;
+                                                                          const _errs132 = errors;
+                                                                          if (errors === _errs132) {
                                                                             if (
-                                                                              typeof data54 ===
+                                                                              typeof data56 ===
                                                                               'string'
                                                                             ) {
                                                                               if (
-                                                                                func1(data54) > 512
+                                                                                func1(data56) > 512
                                                                               ) {
-                                                                                const err109 = {
+                                                                                const err114 = {
                                                                                   instancePath:
                                                                                     instancePath +
                                                                                     '/commands/' +
@@ -176529,19 +176694,19 @@ function validate153(
                                                                                   vErrors === null
                                                                                 ) {
                                                                                   vErrors = [
-                                                                                    err109,
+                                                                                    err114,
                                                                                   ];
                                                                                 } else {
                                                                                   vErrors.push(
-                                                                                    err109,
+                                                                                    err114,
                                                                                   );
                                                                                 }
                                                                                 errors++;
                                                                               } else {
                                                                                 if (
-                                                                                  func1(data54) < 1
+                                                                                  func1(data56) < 1
                                                                                 ) {
-                                                                                  const err110 = {
+                                                                                  const err115 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -176563,18 +176728,18 @@ function validate153(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err110,
+                                                                                      err115,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err110,
+                                                                                      err115,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 }
                                                                               }
                                                                             } else {
-                                                                              const err111 = {
+                                                                              const err116 = {
                                                                                 instancePath:
                                                                                   instancePath +
                                                                                   '/commands/' +
@@ -176594,75 +176759,75 @@ function validate153(
                                                                               if (
                                                                                 vErrors === null
                                                                               ) {
-                                                                                vErrors = [err111];
+                                                                                vErrors = [err116];
                                                                               } else {
                                                                                 vErrors.push(
-                                                                                  err111,
+                                                                                  err116,
                                                                                 );
                                                                               }
                                                                               errors++;
                                                                             }
                                                                           }
                                                                           var valid17 =
-                                                                            _errs128 === errors;
+                                                                            _errs132 === errors;
                                                                         } else {
                                                                           var valid17 = true;
                                                                         }
                                                                         if (valid17) {
                                                                           if (
-                                                                            data53.reference !==
+                                                                            data55.reference !==
                                                                             undefined
                                                                           ) {
-                                                                            let data55 =
-                                                                              data53.reference;
-                                                                            const _errs130 = errors;
+                                                                            let data57 =
+                                                                              data55.reference;
+                                                                            const _errs134 = errors;
                                                                             if (
-                                                                              errors === _errs130
+                                                                              errors === _errs134
                                                                             ) {
                                                                               if (
-                                                                                data55 &&
-                                                                                typeof data55 ==
+                                                                                data57 &&
+                                                                                typeof data57 ==
                                                                                   'object' &&
                                                                                 !Array.isArray(
-                                                                                  data55,
+                                                                                  data57,
                                                                                 )
                                                                               ) {
                                                                                 let missing12;
                                                                                 if (
-                                                                                  (data55.id ===
+                                                                                  (data57.id ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'id')) ||
-                                                                                  (data55.storeId ===
+                                                                                  (data57.storeId ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'storeId')) ||
-                                                                                  (data55.sessionId ===
+                                                                                  (data57.sessionId ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'sessionId')) ||
-                                                                                  (data55.subjectId ===
+                                                                                  (data57.subjectId ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'subjectId')) ||
-                                                                                  (data55.scope ===
+                                                                                  (data57.scope ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'scope')) ||
-                                                                                  (data55.hash ===
+                                                                                  (data57.hash ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'hash')) ||
-                                                                                  (data55.size ===
+                                                                                  (data57.size ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'size')) ||
-                                                                                  (data55.mediaType ===
+                                                                                  (data57.mediaType ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'mediaType'))
                                                                                 ) {
-                                                                                  const err112 = {
+                                                                                  const err117 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -176687,37 +176852,37 @@ function validate153(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err112,
+                                                                                      err117,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err112,
+                                                                                      err117,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 } else {
                                                                                   if (
-                                                                                    data55.id !==
+                                                                                    data57.id !==
                                                                                     undefined
                                                                                   ) {
-                                                                                    let data56 =
-                                                                                      data55.id;
-                                                                                    const _errs133 =
+                                                                                    let data58 =
+                                                                                      data57.id;
+                                                                                    const _errs137 =
                                                                                       errors;
                                                                                     if (
                                                                                       errors ===
-                                                                                      _errs133
+                                                                                      _errs137
                                                                                     ) {
                                                                                       if (
-                                                                                        typeof data56 ===
+                                                                                        typeof data58 ===
                                                                                         'string'
                                                                                       ) {
                                                                                         if (
                                                                                           func1(
-                                                                                            data56,
+                                                                                            data58,
                                                                                           ) > 128
                                                                                         ) {
-                                                                                          const err113 =
+                                                                                          const err118 =
                                                                                             {
                                                                                               instancePath:
                                                                                                 instancePath +
@@ -176743,21 +176908,21 @@ function validate153(
                                                                                           ) {
                                                                                             vErrors =
                                                                                               [
-                                                                                                err113,
+                                                                                                err118,
                                                                                               ];
                                                                                           } else {
                                                                                             vErrors.push(
-                                                                                              err113,
+                                                                                              err118,
                                                                                             );
                                                                                           }
                                                                                           errors++;
                                                                                         } else {
                                                                                           if (
                                                                                             func1(
-                                                                                              data56,
+                                                                                              data58,
                                                                                             ) < 1
                                                                                           ) {
-                                                                                            const err114 =
+                                                                                            const err119 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -176783,21 +176948,21 @@ function validate153(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err114,
+                                                                                                  err119,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err114,
+                                                                                                err119,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           } else {
                                                                                             if (
                                                                                               !pattern33.test(
-                                                                                                data56,
+                                                                                                data58,
                                                                                               )
                                                                                             ) {
-                                                                                              const err115 =
+                                                                                              const err120 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -176826,11 +176991,11 @@ function validate153(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err115,
+                                                                                                    err120,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err115,
+                                                                                                  err120,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
@@ -176838,7 +177003,7 @@ function validate153(
                                                                                           }
                                                                                         }
                                                                                       } else {
-                                                                                        const err116 =
+                                                                                        const err121 =
                                                                                           {
                                                                                             instancePath:
                                                                                               instancePath +
@@ -176864,45 +177029,45 @@ function validate153(
                                                                                         ) {
                                                                                           vErrors =
                                                                                             [
-                                                                                              err116,
+                                                                                              err121,
                                                                                             ];
                                                                                         } else {
                                                                                           vErrors.push(
-                                                                                            err116,
+                                                                                            err121,
                                                                                           );
                                                                                         }
                                                                                         errors++;
                                                                                       }
                                                                                     }
                                                                                     var valid18 =
-                                                                                      _errs133 ===
+                                                                                      _errs137 ===
                                                                                       errors;
                                                                                   } else {
                                                                                     var valid18 = true;
                                                                                   }
                                                                                   if (valid18) {
                                                                                     if (
-                                                                                      data55.storeId !==
+                                                                                      data57.storeId !==
                                                                                       undefined
                                                                                     ) {
-                                                                                      let data57 =
-                                                                                        data55.storeId;
-                                                                                      const _errs135 =
+                                                                                      let data59 =
+                                                                                        data57.storeId;
+                                                                                      const _errs139 =
                                                                                         errors;
                                                                                       if (
                                                                                         errors ===
-                                                                                        _errs135
+                                                                                        _errs139
                                                                                       ) {
                                                                                         if (
-                                                                                          typeof data57 ===
+                                                                                          typeof data59 ===
                                                                                           'string'
                                                                                         ) {
                                                                                           if (
                                                                                             func1(
-                                                                                              data57,
+                                                                                              data59,
                                                                                             ) > 128
                                                                                           ) {
-                                                                                            const err117 =
+                                                                                            const err122 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -176928,21 +177093,21 @@ function validate153(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err117,
+                                                                                                  err122,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err117,
+                                                                                                err122,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           } else {
                                                                                             if (
                                                                                               func1(
-                                                                                                data57,
+                                                                                                data59,
                                                                                               ) < 1
                                                                                             ) {
-                                                                                              const err118 =
+                                                                                              const err123 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -176968,21 +177133,21 @@ function validate153(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err118,
+                                                                                                    err123,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err118,
+                                                                                                  err123,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             } else {
                                                                                               if (
                                                                                                 !pattern33.test(
-                                                                                                  data57,
+                                                                                                  data59,
                                                                                                 )
                                                                                               ) {
-                                                                                                const err119 =
+                                                                                                const err124 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -177011,11 +177176,11 @@ function validate153(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err119,
+                                                                                                      err124,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err119,
+                                                                                                    err124,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
@@ -177023,7 +177188,7 @@ function validate153(
                                                                                             }
                                                                                           }
                                                                                         } else {
-                                                                                          const err120 =
+                                                                                          const err125 =
                                                                                             {
                                                                                               instancePath:
                                                                                                 instancePath +
@@ -177049,46 +177214,46 @@ function validate153(
                                                                                           ) {
                                                                                             vErrors =
                                                                                               [
-                                                                                                err120,
+                                                                                                err125,
                                                                                               ];
                                                                                           } else {
                                                                                             vErrors.push(
-                                                                                              err120,
+                                                                                              err125,
                                                                                             );
                                                                                           }
                                                                                           errors++;
                                                                                         }
                                                                                       }
                                                                                       var valid18 =
-                                                                                        _errs135 ===
+                                                                                        _errs139 ===
                                                                                         errors;
                                                                                     } else {
                                                                                       var valid18 = true;
                                                                                     }
                                                                                     if (valid18) {
                                                                                       if (
-                                                                                        data55.sessionId !==
+                                                                                        data57.sessionId !==
                                                                                         undefined
                                                                                       ) {
-                                                                                        let data58 =
-                                                                                          data55.sessionId;
-                                                                                        const _errs137 =
+                                                                                        let data60 =
+                                                                                          data57.sessionId;
+                                                                                        const _errs141 =
                                                                                           errors;
                                                                                         if (
                                                                                           errors ===
-                                                                                          _errs137
+                                                                                          _errs141
                                                                                         ) {
                                                                                           if (
-                                                                                            typeof data58 ===
+                                                                                            typeof data60 ===
                                                                                             'string'
                                                                                           ) {
                                                                                             if (
                                                                                               func1(
-                                                                                                data58,
+                                                                                                data60,
                                                                                               ) >
                                                                                               128
                                                                                             ) {
-                                                                                              const err121 =
+                                                                                              const err126 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -177114,22 +177279,22 @@ function validate153(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err121,
+                                                                                                    err126,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err121,
+                                                                                                  err126,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             } else {
                                                                                               if (
                                                                                                 func1(
-                                                                                                  data58,
+                                                                                                  data60,
                                                                                                 ) <
                                                                                                 1
                                                                                               ) {
-                                                                                                const err122 =
+                                                                                                const err127 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -177155,21 +177320,21 @@ function validate153(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err122,
+                                                                                                      err127,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err122,
+                                                                                                    err127,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               } else {
                                                                                                 if (
                                                                                                   !pattern33.test(
-                                                                                                    data58,
+                                                                                                    data60,
                                                                                                   )
                                                                                                 ) {
-                                                                                                  const err123 =
+                                                                                                  const err128 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -177198,11 +177363,11 @@ function validate153(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err123,
+                                                                                                        err128,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err123,
+                                                                                                      err128,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
@@ -177210,7 +177375,7 @@ function validate153(
                                                                                               }
                                                                                             }
                                                                                           } else {
-                                                                                            const err124 =
+                                                                                            const err129 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -177236,46 +177401,46 @@ function validate153(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err124,
+                                                                                                  err129,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err124,
+                                                                                                err129,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           }
                                                                                         }
                                                                                         var valid18 =
-                                                                                          _errs137 ===
+                                                                                          _errs141 ===
                                                                                           errors;
                                                                                       } else {
                                                                                         var valid18 = true;
                                                                                       }
                                                                                       if (valid18) {
                                                                                         if (
-                                                                                          data55.subjectId !==
+                                                                                          data57.subjectId !==
                                                                                           undefined
                                                                                         ) {
-                                                                                          let data59 =
-                                                                                            data55.subjectId;
-                                                                                          const _errs139 =
+                                                                                          let data61 =
+                                                                                            data57.subjectId;
+                                                                                          const _errs143 =
                                                                                             errors;
                                                                                           if (
                                                                                             errors ===
-                                                                                            _errs139
+                                                                                            _errs143
                                                                                           ) {
                                                                                             if (
-                                                                                              typeof data59 ===
+                                                                                              typeof data61 ===
                                                                                               'string'
                                                                                             ) {
                                                                                               if (
                                                                                                 func1(
-                                                                                                  data59,
+                                                                                                  data61,
                                                                                                 ) >
                                                                                                 256
                                                                                               ) {
-                                                                                                const err125 =
+                                                                                                const err130 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -177301,22 +177466,22 @@ function validate153(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err125,
+                                                                                                      err130,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err125,
+                                                                                                    err130,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               } else {
                                                                                                 if (
                                                                                                   func1(
-                                                                                                    data59,
+                                                                                                    data61,
                                                                                                   ) <
                                                                                                   1
                                                                                                 ) {
-                                                                                                  const err126 =
+                                                                                                  const err131 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -177342,18 +177507,18 @@ function validate153(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err126,
+                                                                                                        err131,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err126,
+                                                                                                      err131,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 }
                                                                                               }
                                                                                             } else {
-                                                                                              const err127 =
+                                                                                              const err132 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -177379,18 +177544,18 @@ function validate153(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err127,
+                                                                                                    err132,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err127,
+                                                                                                  err132,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             }
                                                                                           }
                                                                                           var valid18 =
-                                                                                            _errs139 ===
+                                                                                            _errs143 ===
                                                                                             errors;
                                                                                         } else {
                                                                                           var valid18 = true;
@@ -177399,37 +177564,37 @@ function validate153(
                                                                                           valid18
                                                                                         ) {
                                                                                           if (
-                                                                                            data55.scope !==
+                                                                                            data57.scope !==
                                                                                             undefined
                                                                                           ) {
-                                                                                            let data60 =
-                                                                                              data55.scope;
-                                                                                            const _errs141 =
+                                                                                            let data62 =
+                                                                                              data57.scope;
+                                                                                            const _errs145 =
                                                                                               errors;
                                                                                             if (
                                                                                               errors ===
-                                                                                              _errs141
+                                                                                              _errs145
                                                                                             ) {
                                                                                               if (
-                                                                                                data60 &&
-                                                                                                typeof data60 ==
+                                                                                                data62 &&
+                                                                                                typeof data62 ==
                                                                                                   'object' &&
                                                                                                 !Array.isArray(
-                                                                                                  data60,
+                                                                                                  data62,
                                                                                                 )
                                                                                               ) {
                                                                                                 let missing13;
                                                                                                 if (
-                                                                                                  (data60.kind ===
+                                                                                                  (data62.kind ===
                                                                                                     undefined &&
                                                                                                     (missing13 =
                                                                                                       'kind')) ||
-                                                                                                  (data60.id ===
+                                                                                                  (data62.id ===
                                                                                                     undefined &&
                                                                                                     (missing13 =
                                                                                                       'id'))
                                                                                                 ) {
-                                                                                                  const err128 =
+                                                                                                  const err133 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -177458,28 +177623,28 @@ function validate153(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err128,
+                                                                                                        err133,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err128,
+                                                                                                      err133,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 } else {
                                                                                                   if (
-                                                                                                    data60.kind !==
+                                                                                                    data62.kind !==
                                                                                                     undefined
                                                                                                   ) {
-                                                                                                    let data61 =
-                                                                                                      data60.kind;
-                                                                                                    const _errs144 =
+                                                                                                    let data63 =
+                                                                                                      data62.kind;
+                                                                                                    const _errs148 =
                                                                                                       errors;
                                                                                                     if (
-                                                                                                      typeof data61 !==
+                                                                                                      typeof data63 !==
                                                                                                       'string'
                                                                                                     ) {
-                                                                                                      const err129 =
+                                                                                                      const err134 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -177505,20 +177670,20 @@ function validate153(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err129,
+                                                                                                            err134,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err129,
+                                                                                                          err134,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     }
                                                                                                     if (
-                                                                                                      data61 !==
+                                                                                                      data63 !==
                                                                                                       'session'
                                                                                                     ) {
-                                                                                                      const err130 =
+                                                                                                      const err135 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -177545,17 +177710,17 @@ function validate153(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err130,
+                                                                                                            err135,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err130,
+                                                                                                          err135,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     }
                                                                                                     var valid19 =
-                                                                                                      _errs144 ===
+                                                                                                      _errs148 ===
                                                                                                       errors;
                                                                                                   } else {
                                                                                                     var valid19 = true;
@@ -177564,28 +177729,28 @@ function validate153(
                                                                                                     valid19
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      data60.id !==
+                                                                                                      data62.id !==
                                                                                                       undefined
                                                                                                     ) {
-                                                                                                      let data62 =
-                                                                                                        data60.id;
-                                                                                                      const _errs146 =
+                                                                                                      let data64 =
+                                                                                                        data62.id;
+                                                                                                      const _errs150 =
                                                                                                         errors;
                                                                                                       if (
                                                                                                         errors ===
-                                                                                                        _errs146
+                                                                                                        _errs150
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          typeof data62 ===
+                                                                                                          typeof data64 ===
                                                                                                           'string'
                                                                                                         ) {
                                                                                                           if (
                                                                                                             func1(
-                                                                                                              data62,
+                                                                                                              data64,
                                                                                                             ) >
                                                                                                             128
                                                                                                           ) {
-                                                                                                            const err131 =
+                                                                                                            const err136 =
                                                                                                               {
                                                                                                                 instancePath:
                                                                                                                   instancePath +
@@ -177611,22 +177776,22 @@ function validate153(
                                                                                                             ) {
                                                                                                               vErrors =
                                                                                                                 [
-                                                                                                                  err131,
+                                                                                                                  err136,
                                                                                                                 ];
                                                                                                             } else {
                                                                                                               vErrors.push(
-                                                                                                                err131,
+                                                                                                                err136,
                                                                                                               );
                                                                                                             }
                                                                                                             errors++;
                                                                                                           } else {
                                                                                                             if (
                                                                                                               func1(
-                                                                                                                data62,
+                                                                                                                data64,
                                                                                                               ) <
                                                                                                               1
                                                                                                             ) {
-                                                                                                              const err132 =
+                                                                                                              const err137 =
                                                                                                                 {
                                                                                                                   instancePath:
                                                                                                                     instancePath +
@@ -177652,21 +177817,21 @@ function validate153(
                                                                                                               ) {
                                                                                                                 vErrors =
                                                                                                                   [
-                                                                                                                    err132,
+                                                                                                                    err137,
                                                                                                                   ];
                                                                                                               } else {
                                                                                                                 vErrors.push(
-                                                                                                                  err132,
+                                                                                                                  err137,
                                                                                                                 );
                                                                                                               }
                                                                                                               errors++;
                                                                                                             } else {
                                                                                                               if (
                                                                                                                 !pattern33.test(
-                                                                                                                  data62,
+                                                                                                                  data64,
                                                                                                                 )
                                                                                                               ) {
-                                                                                                                const err133 =
+                                                                                                                const err138 =
                                                                                                                   {
                                                                                                                     instancePath:
                                                                                                                       instancePath +
@@ -177695,11 +177860,11 @@ function validate153(
                                                                                                                 ) {
                                                                                                                   vErrors =
                                                                                                                     [
-                                                                                                                      err133,
+                                                                                                                      err138,
                                                                                                                     ];
                                                                                                                 } else {
                                                                                                                   vErrors.push(
-                                                                                                                    err133,
+                                                                                                                    err138,
                                                                                                                   );
                                                                                                                 }
                                                                                                                 errors++;
@@ -177707,7 +177872,7 @@ function validate153(
                                                                                                             }
                                                                                                           }
                                                                                                         } else {
-                                                                                                          const err134 =
+                                                                                                          const err139 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -177733,18 +177898,18 @@ function validate153(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err134,
+                                                                                                                err139,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err134,
+                                                                                                              err139,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         }
                                                                                                       }
                                                                                                       var valid19 =
-                                                                                                        _errs146 ===
+                                                                                                        _errs150 ===
                                                                                                         errors;
                                                                                                     } else {
                                                                                                       var valid19 = true;
@@ -177752,7 +177917,7 @@ function validate153(
                                                                                                   }
                                                                                                 }
                                                                                               } else {
-                                                                                                const err135 =
+                                                                                                const err140 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -177778,18 +177943,18 @@ function validate153(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err135,
+                                                                                                      err140,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err135,
+                                                                                                    err140,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               }
                                                                                             }
                                                                                             var valid18 =
-                                                                                              _errs141 ===
+                                                                                              _errs145 ===
                                                                                               errors;
                                                                                           } else {
                                                                                             var valid18 = true;
@@ -177798,27 +177963,27 @@ function validate153(
                                                                                             valid18
                                                                                           ) {
                                                                                             if (
-                                                                                              data55.hash !==
+                                                                                              data57.hash !==
                                                                                               undefined
                                                                                             ) {
-                                                                                              let data63 =
-                                                                                                data55.hash;
-                                                                                              const _errs148 =
+                                                                                              let data65 =
+                                                                                                data57.hash;
+                                                                                              const _errs152 =
                                                                                                 errors;
                                                                                               if (
                                                                                                 errors ===
-                                                                                                _errs148
+                                                                                                _errs152
                                                                                               ) {
                                                                                                 if (
-                                                                                                  typeof data63 ===
+                                                                                                  typeof data65 ===
                                                                                                   'string'
                                                                                                 ) {
                                                                                                   if (
                                                                                                     !pattern9.test(
-                                                                                                      data63,
+                                                                                                      data65,
                                                                                                     )
                                                                                                   ) {
-                                                                                                    const err136 =
+                                                                                                    const err141 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -177847,17 +178012,17 @@ function validate153(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err136,
+                                                                                                          err141,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err136,
+                                                                                                        err141,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                 } else {
-                                                                                                  const err137 =
+                                                                                                  const err142 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -177883,18 +178048,18 @@ function validate153(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err137,
+                                                                                                        err142,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err137,
+                                                                                                      err142,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 }
                                                                                               }
                                                                                               var valid18 =
-                                                                                                _errs148 ===
+                                                                                                _errs152 ===
                                                                                                 errors;
                                                                                             } else {
                                                                                               var valid18 = true;
@@ -177903,28 +178068,28 @@ function validate153(
                                                                                               valid18
                                                                                             ) {
                                                                                               if (
-                                                                                                data55.size !==
+                                                                                                data57.size !==
                                                                                                 undefined
                                                                                               ) {
-                                                                                                let data64 =
-                                                                                                  data55.size;
-                                                                                                const _errs150 =
+                                                                                                let data66 =
+                                                                                                  data57.size;
+                                                                                                const _errs154 =
                                                                                                   errors;
                                                                                                 if (
                                                                                                   errors ===
-                                                                                                  _errs150
+                                                                                                  _errs154
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    typeof data64 ===
+                                                                                                    typeof data66 ===
                                                                                                     'string'
                                                                                                   ) {
                                                                                                     if (
                                                                                                       func1(
-                                                                                                        data64,
+                                                                                                        data66,
                                                                                                       ) >
                                                                                                       8
                                                                                                     ) {
-                                                                                                      const err138 =
+                                                                                                      const err143 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -177950,21 +178115,21 @@ function validate153(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err138,
+                                                                                                            err143,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err138,
+                                                                                                          err143,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     } else {
                                                                                                       if (
                                                                                                         !pattern38.test(
-                                                                                                          data64,
+                                                                                                          data66,
                                                                                                         )
                                                                                                       ) {
-                                                                                                        const err139 =
+                                                                                                        const err144 =
                                                                                                           {
                                                                                                             instancePath:
                                                                                                               instancePath +
@@ -177993,18 +178158,18 @@ function validate153(
                                                                                                         ) {
                                                                                                           vErrors =
                                                                                                             [
-                                                                                                              err139,
+                                                                                                              err144,
                                                                                                             ];
                                                                                                         } else {
                                                                                                           vErrors.push(
-                                                                                                            err139,
+                                                                                                            err144,
                                                                                                           );
                                                                                                         }
                                                                                                         errors++;
                                                                                                       }
                                                                                                     }
                                                                                                   } else {
-                                                                                                    const err140 =
+                                                                                                    const err145 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -178030,18 +178195,18 @@ function validate153(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err140,
+                                                                                                          err145,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err140,
+                                                                                                        err145,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                 }
                                                                                                 var valid18 =
-                                                                                                  _errs150 ===
+                                                                                                  _errs154 ===
                                                                                                   errors;
                                                                                               } else {
                                                                                                 var valid18 = true;
@@ -178050,18 +178215,18 @@ function validate153(
                                                                                                 valid18
                                                                                               ) {
                                                                                                 if (
-                                                                                                  data55.mediaType !==
+                                                                                                  data57.mediaType !==
                                                                                                   undefined
                                                                                                 ) {
-                                                                                                  let data65 =
-                                                                                                    data55.mediaType;
-                                                                                                  const _errs152 =
+                                                                                                  let data67 =
+                                                                                                    data57.mediaType;
+                                                                                                  const _errs156 =
                                                                                                     errors;
                                                                                                   if (
-                                                                                                    typeof data65 !==
+                                                                                                    typeof data67 !==
                                                                                                     'string'
                                                                                                   ) {
-                                                                                                    const err141 =
+                                                                                                    const err146 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -178087,28 +178252,28 @@ function validate153(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err141,
+                                                                                                          err146,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err141,
+                                                                                                        err146,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                   if (
                                                                                                     !(
-                                                                                                      data65 ===
+                                                                                                      data67 ===
                                                                                                         'image/png' ||
-                                                                                                      data65 ===
+                                                                                                      data67 ===
                                                                                                         'image/jpeg' ||
-                                                                                                      data65 ===
+                                                                                                      data67 ===
                                                                                                         'image/webp' ||
-                                                                                                      data65 ===
+                                                                                                      data67 ===
                                                                                                         'image/gif'
                                                                                                     )
                                                                                                   ) {
-                                                                                                    const err142 =
+                                                                                                    const err147 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -178149,17 +178314,17 @@ function validate153(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err142,
+                                                                                                          err147,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err142,
+                                                                                                        err147,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                   var valid18 =
-                                                                                                    _errs152 ===
+                                                                                                    _errs156 ===
                                                                                                     errors;
                                                                                                 } else {
                                                                                                   var valid18 = true;
@@ -178173,7 +178338,7 @@ function validate153(
                                                                                   }
                                                                                 }
                                                                               } else {
-                                                                                const err143 = {
+                                                                                const err148 = {
                                                                                   instancePath:
                                                                                     instancePath +
                                                                                     '/commands/' +
@@ -178194,25 +178359,25 @@ function validate153(
                                                                                   vErrors === null
                                                                                 ) {
                                                                                   vErrors = [
-                                                                                    err143,
+                                                                                    err148,
                                                                                   ];
                                                                                 } else {
                                                                                   vErrors.push(
-                                                                                    err143,
+                                                                                    err148,
                                                                                   );
                                                                                 }
                                                                                 errors++;
                                                                               }
                                                                             }
                                                                             var valid17 =
-                                                                              _errs130 === errors;
+                                                                              _errs134 === errors;
                                                                           } else {
                                                                             var valid17 = true;
                                                                           }
                                                                         }
                                                                       }
                                                                     } else {
-                                                                      const err144 = {
+                                                                      const err149 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -178226,21 +178391,21 @@ function validate153(
                                                                         message: 'must be object',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err144];
+                                                                        vErrors = [err149];
                                                                       } else {
-                                                                        vErrors.push(err144);
+                                                                        vErrors.push(err149);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                   }
-                                                                  var valid16 = _errs125 === errors;
+                                                                  var valid16 = _errs129 === errors;
                                                                   if (!valid16) {
                                                                     break;
                                                                   }
                                                                 }
                                                               }
                                                             } else {
-                                                              const err145 = {
+                                                              const err150 = {
                                                                 instancePath:
                                                                   instancePath +
                                                                   '/commands/' +
@@ -178253,25 +178418,25 @@ function validate153(
                                                                 message: 'must be array',
                                                               };
                                                               if (vErrors === null) {
-                                                                vErrors = [err145];
+                                                                vErrors = [err150];
                                                               } else {
-                                                                vErrors.push(err145);
+                                                                vErrors.push(err150);
                                                               }
                                                               errors++;
                                                             }
                                                           }
-                                                          var valid15 = _errs123 === errors;
+                                                          var valid15 = _errs127 === errors;
                                                         } else {
                                                           var valid15 = true;
                                                         }
                                                         if (valid15) {
                                                           if (data15.files !== undefined) {
-                                                            let data66 = data15.files;
-                                                            const _errs154 = errors;
-                                                            if (errors === _errs154) {
-                                                              if (Array.isArray(data66)) {
-                                                                if (data66.length > 128) {
-                                                                  const err146 = {
+                                                            let data68 = data15.files;
+                                                            const _errs158 = errors;
+                                                            if (errors === _errs158) {
+                                                              if (Array.isArray(data68)) {
+                                                                if (data68.length > 128) {
+                                                                  const err151 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -178285,37 +178450,37 @@ function validate153(
                                                                       'must NOT have more than 128 items',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err146];
+                                                                    vErrors = [err151];
                                                                   } else {
-                                                                    vErrors.push(err146);
+                                                                    vErrors.push(err151);
                                                                   }
                                                                   errors++;
                                                                 } else {
                                                                   var valid20 = true;
-                                                                  const len4 = data66.length;
+                                                                  const len4 = data68.length;
                                                                   for (
                                                                     let i4 = 0;
                                                                     i4 < len4;
                                                                     i4++
                                                                   ) {
-                                                                    let data67 = data66[i4];
-                                                                    const _errs156 = errors;
-                                                                    if (errors === _errs156) {
+                                                                    let data69 = data68[i4];
+                                                                    const _errs160 = errors;
+                                                                    if (errors === _errs160) {
                                                                       if (
-                                                                        data67 &&
-                                                                        typeof data67 == 'object' &&
-                                                                        !Array.isArray(data67)
+                                                                        data69 &&
+                                                                        typeof data69 == 'object' &&
+                                                                        !Array.isArray(data69)
                                                                       ) {
                                                                         let missing14;
                                                                         if (
-                                                                          (data67.name ===
+                                                                          (data69.name ===
                                                                             undefined &&
                                                                             (missing14 = 'name')) ||
-                                                                          (data67.uri ===
+                                                                          (data69.uri ===
                                                                             undefined &&
                                                                             (missing14 = 'uri'))
                                                                         ) {
-                                                                          const err147 = {
+                                                                          const err152 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -178335,31 +178500,31 @@ function validate153(
                                                                               "'",
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err147];
+                                                                            vErrors = [err152];
                                                                           } else {
-                                                                            vErrors.push(err147);
+                                                                            vErrors.push(err152);
                                                                           }
                                                                           errors++;
                                                                         } else {
                                                                           if (
-                                                                            data67.name !==
+                                                                            data69.name !==
                                                                             undefined
                                                                           ) {
-                                                                            let data68 =
-                                                                              data67.name;
-                                                                            const _errs159 = errors;
+                                                                            let data70 =
+                                                                              data69.name;
+                                                                            const _errs163 = errors;
                                                                             if (
-                                                                              errors === _errs159
+                                                                              errors === _errs163
                                                                             ) {
                                                                               if (
-                                                                                typeof data68 ===
+                                                                                typeof data70 ===
                                                                                 'string'
                                                                               ) {
                                                                                 if (
-                                                                                  func1(data68) >
+                                                                                  func1(data70) >
                                                                                   512
                                                                                 ) {
-                                                                                  const err148 = {
+                                                                                  const err153 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -178381,20 +178546,20 @@ function validate153(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err148,
+                                                                                      err153,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err148,
+                                                                                      err153,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 } else {
                                                                                   if (
-                                                                                    func1(data68) <
+                                                                                    func1(data70) <
                                                                                     1
                                                                                   ) {
-                                                                                    const err149 = {
+                                                                                    const err154 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -178417,18 +178582,18 @@ function validate153(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err149,
+                                                                                        err154,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err149,
+                                                                                        err154,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   }
                                                                                 }
                                                                               } else {
-                                                                                const err150 = {
+                                                                                const err155 = {
                                                                                   instancePath:
                                                                                     instancePath +
                                                                                     '/commands/' +
@@ -178449,42 +178614,42 @@ function validate153(
                                                                                   vErrors === null
                                                                                 ) {
                                                                                   vErrors = [
-                                                                                    err150,
+                                                                                    err155,
                                                                                   ];
                                                                                 } else {
                                                                                   vErrors.push(
-                                                                                    err150,
+                                                                                    err155,
                                                                                   );
                                                                                 }
                                                                                 errors++;
                                                                               }
                                                                             }
                                                                             var valid21 =
-                                                                              _errs159 === errors;
+                                                                              _errs163 === errors;
                                                                           } else {
                                                                             var valid21 = true;
                                                                           }
                                                                           if (valid21) {
                                                                             if (
-                                                                              data67.uri !==
+                                                                              data69.uri !==
                                                                               undefined
                                                                             ) {
-                                                                              let data69 =
-                                                                                data67.uri;
-                                                                              const _errs161 =
+                                                                              let data71 =
+                                                                                data69.uri;
+                                                                              const _errs165 =
                                                                                 errors;
                                                                               if (
-                                                                                errors === _errs161
+                                                                                errors === _errs165
                                                                               ) {
                                                                                 if (
-                                                                                  typeof data69 ===
+                                                                                  typeof data71 ===
                                                                                   'string'
                                                                                 ) {
                                                                                   if (
-                                                                                    func1(data69) >
+                                                                                    func1(data71) >
                                                                                     8192
                                                                                   ) {
-                                                                                    const err151 = {
+                                                                                    const err156 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -178507,21 +178672,21 @@ function validate153(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err151,
+                                                                                        err156,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err151,
+                                                                                        err156,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   } else {
                                                                                     if (
                                                                                       func1(
-                                                                                        data69,
+                                                                                        data71,
                                                                                       ) < 1
                                                                                     ) {
-                                                                                      const err152 =
+                                                                                      const err157 =
                                                                                         {
                                                                                           instancePath:
                                                                                             instancePath +
@@ -178545,21 +178710,21 @@ function validate153(
                                                                                         null
                                                                                       ) {
                                                                                         vErrors = [
-                                                                                          err152,
+                                                                                          err157,
                                                                                         ];
                                                                                       } else {
                                                                                         vErrors.push(
-                                                                                          err152,
+                                                                                          err157,
                                                                                         );
                                                                                       }
                                                                                       errors++;
                                                                                     } else {
                                                                                       if (
                                                                                         !pattern661.test(
-                                                                                          data69,
+                                                                                          data71,
                                                                                         )
                                                                                       ) {
-                                                                                        const err153 =
+                                                                                        const err158 =
                                                                                           {
                                                                                             instancePath:
                                                                                               instancePath +
@@ -178588,11 +178753,11 @@ function validate153(
                                                                                         ) {
                                                                                           vErrors =
                                                                                             [
-                                                                                              err153,
+                                                                                              err158,
                                                                                             ];
                                                                                         } else {
                                                                                           vErrors.push(
-                                                                                            err153,
+                                                                                            err158,
                                                                                           );
                                                                                         }
                                                                                         errors++;
@@ -178600,7 +178765,7 @@ function validate153(
                                                                                     }
                                                                                   }
                                                                                 } else {
-                                                                                  const err154 = {
+                                                                                  const err159 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -178621,78 +178786,78 @@ function validate153(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err154,
+                                                                                      err159,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err154,
+                                                                                      err159,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 }
                                                                               }
                                                                               var valid21 =
-                                                                                _errs161 === errors;
+                                                                                _errs165 === errors;
                                                                             } else {
                                                                               var valid21 = true;
                                                                             }
                                                                             if (valid21) {
                                                                               if (
-                                                                                data67.reference !==
+                                                                                data69.reference !==
                                                                                 undefined
                                                                               ) {
-                                                                                let data70 =
-                                                                                  data67.reference;
-                                                                                const _errs163 =
+                                                                                let data72 =
+                                                                                  data69.reference;
+                                                                                const _errs167 =
                                                                                   errors;
                                                                                 if (
                                                                                   errors ===
-                                                                                  _errs163
+                                                                                  _errs167
                                                                                 ) {
                                                                                   if (
-                                                                                    data70 &&
-                                                                                    typeof data70 ==
+                                                                                    data72 &&
+                                                                                    typeof data72 ==
                                                                                       'object' &&
                                                                                     !Array.isArray(
-                                                                                      data70,
+                                                                                      data72,
                                                                                     )
                                                                                   ) {
                                                                                     let missing15;
                                                                                     if (
-                                                                                      (data70.id ===
+                                                                                      (data72.id ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'id')) ||
-                                                                                      (data70.storeId ===
+                                                                                      (data72.storeId ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'storeId')) ||
-                                                                                      (data70.sessionId ===
+                                                                                      (data72.sessionId ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'sessionId')) ||
-                                                                                      (data70.subjectId ===
+                                                                                      (data72.subjectId ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'subjectId')) ||
-                                                                                      (data70.scope ===
+                                                                                      (data72.scope ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'scope')) ||
-                                                                                      (data70.hash ===
+                                                                                      (data72.hash ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'hash')) ||
-                                                                                      (data70.size ===
+                                                                                      (data72.size ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'size')) ||
-                                                                                      (data70.mediaType ===
+                                                                                      (data72.mediaType ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'mediaType'))
                                                                                     ) {
-                                                                                      const err155 =
+                                                                                      const err160 =
                                                                                         {
                                                                                           instancePath:
                                                                                             instancePath +
@@ -178719,37 +178884,37 @@ function validate153(
                                                                                         null
                                                                                       ) {
                                                                                         vErrors = [
-                                                                                          err155,
+                                                                                          err160,
                                                                                         ];
                                                                                       } else {
                                                                                         vErrors.push(
-                                                                                          err155,
+                                                                                          err160,
                                                                                         );
                                                                                       }
                                                                                       errors++;
                                                                                     } else {
                                                                                       if (
-                                                                                        data70.id !==
+                                                                                        data72.id !==
                                                                                         undefined
                                                                                       ) {
-                                                                                        let data71 =
-                                                                                          data70.id;
-                                                                                        const _errs166 =
+                                                                                        let data73 =
+                                                                                          data72.id;
+                                                                                        const _errs170 =
                                                                                           errors;
                                                                                         if (
                                                                                           errors ===
-                                                                                          _errs166
+                                                                                          _errs170
                                                                                         ) {
                                                                                           if (
-                                                                                            typeof data71 ===
+                                                                                            typeof data73 ===
                                                                                             'string'
                                                                                           ) {
                                                                                             if (
                                                                                               !pattern662.test(
-                                                                                                data71,
+                                                                                                data73,
                                                                                               )
                                                                                             ) {
-                                                                                              const err156 =
+                                                                                              const err161 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -178778,17 +178943,17 @@ function validate153(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err156,
+                                                                                                    err161,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err156,
+                                                                                                  err161,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             }
                                                                                           } else {
-                                                                                            const err157 =
+                                                                                            const err162 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -178814,46 +178979,46 @@ function validate153(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err157,
+                                                                                                  err162,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err157,
+                                                                                                err162,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           }
                                                                                         }
                                                                                         var valid22 =
-                                                                                          _errs166 ===
+                                                                                          _errs170 ===
                                                                                           errors;
                                                                                       } else {
                                                                                         var valid22 = true;
                                                                                       }
                                                                                       if (valid22) {
                                                                                         if (
-                                                                                          data70.storeId !==
+                                                                                          data72.storeId !==
                                                                                           undefined
                                                                                         ) {
-                                                                                          let data72 =
-                                                                                            data70.storeId;
-                                                                                          const _errs168 =
+                                                                                          let data74 =
+                                                                                            data72.storeId;
+                                                                                          const _errs172 =
                                                                                             errors;
                                                                                           if (
                                                                                             errors ===
-                                                                                            _errs168
+                                                                                            _errs172
                                                                                           ) {
                                                                                             if (
-                                                                                              typeof data72 ===
+                                                                                              typeof data74 ===
                                                                                               'string'
                                                                                             ) {
                                                                                               if (
                                                                                                 func1(
-                                                                                                  data72,
+                                                                                                  data74,
                                                                                                 ) >
                                                                                                 128
                                                                                               ) {
-                                                                                                const err158 =
+                                                                                                const err163 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -178879,22 +179044,22 @@ function validate153(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err158,
+                                                                                                      err163,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err158,
+                                                                                                    err163,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               } else {
                                                                                                 if (
                                                                                                   func1(
-                                                                                                    data72,
+                                                                                                    data74,
                                                                                                   ) <
                                                                                                   1
                                                                                                 ) {
-                                                                                                  const err159 =
+                                                                                                  const err164 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -178920,21 +179085,21 @@ function validate153(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err159,
+                                                                                                        err164,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err159,
+                                                                                                      err164,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 } else {
                                                                                                   if (
                                                                                                     !pattern33.test(
-                                                                                                      data72,
+                                                                                                      data74,
                                                                                                     )
                                                                                                   ) {
-                                                                                                    const err160 =
+                                                                                                    const err165 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -178963,11 +179128,11 @@ function validate153(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err160,
+                                                                                                          err165,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err160,
+                                                                                                        err165,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
@@ -178975,7 +179140,7 @@ function validate153(
                                                                                                 }
                                                                                               }
                                                                                             } else {
-                                                                                              const err161 =
+                                                                                              const err166 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -179001,18 +179166,18 @@ function validate153(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err161,
+                                                                                                    err166,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err161,
+                                                                                                  err166,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             }
                                                                                           }
                                                                                           var valid22 =
-                                                                                            _errs168 ===
+                                                                                            _errs172 ===
                                                                                             errors;
                                                                                         } else {
                                                                                           var valid22 = true;
@@ -179021,28 +179186,28 @@ function validate153(
                                                                                           valid22
                                                                                         ) {
                                                                                           if (
-                                                                                            data70.sessionId !==
+                                                                                            data72.sessionId !==
                                                                                             undefined
                                                                                           ) {
-                                                                                            let data73 =
-                                                                                              data70.sessionId;
-                                                                                            const _errs170 =
+                                                                                            let data75 =
+                                                                                              data72.sessionId;
+                                                                                            const _errs174 =
                                                                                               errors;
                                                                                             if (
                                                                                               errors ===
-                                                                                              _errs170
+                                                                                              _errs174
                                                                                             ) {
                                                                                               if (
-                                                                                                typeof data73 ===
+                                                                                                typeof data75 ===
                                                                                                 'string'
                                                                                               ) {
                                                                                                 if (
                                                                                                   func1(
-                                                                                                    data73,
+                                                                                                    data75,
                                                                                                   ) >
                                                                                                   128
                                                                                                 ) {
-                                                                                                  const err162 =
+                                                                                                  const err167 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -179068,22 +179233,22 @@ function validate153(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err162,
+                                                                                                        err167,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err162,
+                                                                                                      err167,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 } else {
                                                                                                   if (
                                                                                                     func1(
-                                                                                                      data73,
+                                                                                                      data75,
                                                                                                     ) <
                                                                                                     1
                                                                                                   ) {
-                                                                                                    const err163 =
+                                                                                                    const err168 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -179109,21 +179274,21 @@ function validate153(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err163,
+                                                                                                          err168,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err163,
+                                                                                                        err168,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   } else {
                                                                                                     if (
                                                                                                       !pattern33.test(
-                                                                                                        data73,
+                                                                                                        data75,
                                                                                                       )
                                                                                                     ) {
-                                                                                                      const err164 =
+                                                                                                      const err169 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -179152,11 +179317,11 @@ function validate153(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err164,
+                                                                                                            err169,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err164,
+                                                                                                          err169,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
@@ -179164,7 +179329,7 @@ function validate153(
                                                                                                   }
                                                                                                 }
                                                                                               } else {
-                                                                                                const err165 =
+                                                                                                const err170 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -179190,18 +179355,18 @@ function validate153(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err165,
+                                                                                                      err170,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err165,
+                                                                                                    err170,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               }
                                                                                             }
                                                                                             var valid22 =
-                                                                                              _errs170 ===
+                                                                                              _errs174 ===
                                                                                               errors;
                                                                                           } else {
                                                                                             var valid22 = true;
@@ -179210,28 +179375,28 @@ function validate153(
                                                                                             valid22
                                                                                           ) {
                                                                                             if (
-                                                                                              data70.subjectId !==
+                                                                                              data72.subjectId !==
                                                                                               undefined
                                                                                             ) {
-                                                                                              let data74 =
-                                                                                                data70.subjectId;
-                                                                                              const _errs172 =
+                                                                                              let data76 =
+                                                                                                data72.subjectId;
+                                                                                              const _errs176 =
                                                                                                 errors;
                                                                                               if (
                                                                                                 errors ===
-                                                                                                _errs172
+                                                                                                _errs176
                                                                                               ) {
                                                                                                 if (
-                                                                                                  typeof data74 ===
+                                                                                                  typeof data76 ===
                                                                                                   'string'
                                                                                                 ) {
                                                                                                   if (
                                                                                                     func1(
-                                                                                                      data74,
+                                                                                                      data76,
                                                                                                     ) >
                                                                                                     256
                                                                                                   ) {
-                                                                                                    const err166 =
+                                                                                                    const err171 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -179257,22 +179422,22 @@ function validate153(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err166,
+                                                                                                          err171,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err166,
+                                                                                                        err171,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   } else {
                                                                                                     if (
                                                                                                       func1(
-                                                                                                        data74,
+                                                                                                        data76,
                                                                                                       ) <
                                                                                                       1
                                                                                                     ) {
-                                                                                                      const err167 =
+                                                                                                      const err172 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -179298,18 +179463,18 @@ function validate153(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err167,
+                                                                                                            err172,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err167,
+                                                                                                          err172,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     }
                                                                                                   }
                                                                                                 } else {
-                                                                                                  const err168 =
+                                                                                                  const err173 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -179335,18 +179500,18 @@ function validate153(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err168,
+                                                                                                        err173,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err168,
+                                                                                                      err173,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 }
                                                                                               }
                                                                                               var valid22 =
-                                                                                                _errs172 ===
+                                                                                                _errs176 ===
                                                                                                 errors;
                                                                                             } else {
                                                                                               var valid22 = true;
@@ -179355,37 +179520,37 @@ function validate153(
                                                                                               valid22
                                                                                             ) {
                                                                                               if (
-                                                                                                data70.scope !==
+                                                                                                data72.scope !==
                                                                                                 undefined
                                                                                               ) {
-                                                                                                let data75 =
-                                                                                                  data70.scope;
-                                                                                                const _errs174 =
+                                                                                                let data77 =
+                                                                                                  data72.scope;
+                                                                                                const _errs178 =
                                                                                                   errors;
                                                                                                 if (
                                                                                                   errors ===
-                                                                                                  _errs174
+                                                                                                  _errs178
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    data75 &&
-                                                                                                    typeof data75 ==
+                                                                                                    data77 &&
+                                                                                                    typeof data77 ==
                                                                                                       'object' &&
                                                                                                     !Array.isArray(
-                                                                                                      data75,
+                                                                                                      data77,
                                                                                                     )
                                                                                                   ) {
                                                                                                     let missing16;
                                                                                                     if (
-                                                                                                      (data75.kind ===
+                                                                                                      (data77.kind ===
                                                                                                         undefined &&
                                                                                                         (missing16 =
                                                                                                           'kind')) ||
-                                                                                                      (data75.id ===
+                                                                                                      (data77.id ===
                                                                                                         undefined &&
                                                                                                         (missing16 =
                                                                                                           'id'))
                                                                                                     ) {
-                                                                                                      const err169 =
+                                                                                                      const err174 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -179414,28 +179579,28 @@ function validate153(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err169,
+                                                                                                            err174,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err169,
+                                                                                                          err174,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     } else {
                                                                                                       if (
-                                                                                                        data75.kind !==
+                                                                                                        data77.kind !==
                                                                                                         undefined
                                                                                                       ) {
-                                                                                                        let data76 =
-                                                                                                          data75.kind;
-                                                                                                        const _errs177 =
+                                                                                                        let data78 =
+                                                                                                          data77.kind;
+                                                                                                        const _errs181 =
                                                                                                           errors;
                                                                                                         if (
-                                                                                                          typeof data76 !==
+                                                                                                          typeof data78 !==
                                                                                                           'string'
                                                                                                         ) {
-                                                                                                          const err170 =
+                                                                                                          const err175 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -179461,20 +179626,20 @@ function validate153(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err170,
+                                                                                                                err175,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err170,
+                                                                                                              err175,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         }
                                                                                                         if (
-                                                                                                          data76 !==
+                                                                                                          data78 !==
                                                                                                           'session'
                                                                                                         ) {
-                                                                                                          const err171 =
+                                                                                                          const err176 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -179501,17 +179666,17 @@ function validate153(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err171,
+                                                                                                                err176,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err171,
+                                                                                                              err176,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         }
                                                                                                         var valid23 =
-                                                                                                          _errs177 ===
+                                                                                                          _errs181 ===
                                                                                                           errors;
                                                                                                       } else {
                                                                                                         var valid23 = true;
@@ -179520,28 +179685,28 @@ function validate153(
                                                                                                         valid23
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          data75.id !==
+                                                                                                          data77.id !==
                                                                                                           undefined
                                                                                                         ) {
-                                                                                                          let data77 =
-                                                                                                            data75.id;
-                                                                                                          const _errs179 =
+                                                                                                          let data79 =
+                                                                                                            data77.id;
+                                                                                                          const _errs183 =
                                                                                                             errors;
                                                                                                           if (
                                                                                                             errors ===
-                                                                                                            _errs179
+                                                                                                            _errs183
                                                                                                           ) {
                                                                                                             if (
-                                                                                                              typeof data77 ===
+                                                                                                              typeof data79 ===
                                                                                                               'string'
                                                                                                             ) {
                                                                                                               if (
                                                                                                                 func1(
-                                                                                                                  data77,
+                                                                                                                  data79,
                                                                                                                 ) >
                                                                                                                 128
                                                                                                               ) {
-                                                                                                                const err172 =
+                                                                                                                const err177 =
                                                                                                                   {
                                                                                                                     instancePath:
                                                                                                                       instancePath +
@@ -179567,22 +179732,22 @@ function validate153(
                                                                                                                 ) {
                                                                                                                   vErrors =
                                                                                                                     [
-                                                                                                                      err172,
+                                                                                                                      err177,
                                                                                                                     ];
                                                                                                                 } else {
                                                                                                                   vErrors.push(
-                                                                                                                    err172,
+                                                                                                                    err177,
                                                                                                                   );
                                                                                                                 }
                                                                                                                 errors++;
                                                                                                               } else {
                                                                                                                 if (
                                                                                                                   func1(
-                                                                                                                    data77,
+                                                                                                                    data79,
                                                                                                                   ) <
                                                                                                                   1
                                                                                                                 ) {
-                                                                                                                  const err173 =
+                                                                                                                  const err178 =
                                                                                                                     {
                                                                                                                       instancePath:
                                                                                                                         instancePath +
@@ -179608,21 +179773,21 @@ function validate153(
                                                                                                                   ) {
                                                                                                                     vErrors =
                                                                                                                       [
-                                                                                                                        err173,
+                                                                                                                        err178,
                                                                                                                       ];
                                                                                                                   } else {
                                                                                                                     vErrors.push(
-                                                                                                                      err173,
+                                                                                                                      err178,
                                                                                                                     );
                                                                                                                   }
                                                                                                                   errors++;
                                                                                                                 } else {
                                                                                                                   if (
                                                                                                                     !pattern33.test(
-                                                                                                                      data77,
+                                                                                                                      data79,
                                                                                                                     )
                                                                                                                   ) {
-                                                                                                                    const err174 =
+                                                                                                                    const err179 =
                                                                                                                       {
                                                                                                                         instancePath:
                                                                                                                           instancePath +
@@ -179651,11 +179816,11 @@ function validate153(
                                                                                                                     ) {
                                                                                                                       vErrors =
                                                                                                                         [
-                                                                                                                          err174,
+                                                                                                                          err179,
                                                                                                                         ];
                                                                                                                     } else {
                                                                                                                       vErrors.push(
-                                                                                                                        err174,
+                                                                                                                        err179,
                                                                                                                       );
                                                                                                                     }
                                                                                                                     errors++;
@@ -179663,7 +179828,7 @@ function validate153(
                                                                                                                 }
                                                                                                               }
                                                                                                             } else {
-                                                                                                              const err175 =
+                                                                                                              const err180 =
                                                                                                                 {
                                                                                                                   instancePath:
                                                                                                                     instancePath +
@@ -179689,18 +179854,18 @@ function validate153(
                                                                                                               ) {
                                                                                                                 vErrors =
                                                                                                                   [
-                                                                                                                    err175,
+                                                                                                                    err180,
                                                                                                                   ];
                                                                                                               } else {
                                                                                                                 vErrors.push(
-                                                                                                                  err175,
+                                                                                                                  err180,
                                                                                                                 );
                                                                                                               }
                                                                                                               errors++;
                                                                                                             }
                                                                                                           }
                                                                                                           var valid23 =
-                                                                                                            _errs179 ===
+                                                                                                            _errs183 ===
                                                                                                             errors;
                                                                                                         } else {
                                                                                                           var valid23 = true;
@@ -179708,7 +179873,7 @@ function validate153(
                                                                                                       }
                                                                                                     }
                                                                                                   } else {
-                                                                                                    const err176 =
+                                                                                                    const err181 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -179734,18 +179899,18 @@ function validate153(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err176,
+                                                                                                          err181,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err176,
+                                                                                                        err181,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                 }
                                                                                                 var valid22 =
-                                                                                                  _errs174 ===
+                                                                                                  _errs178 ===
                                                                                                   errors;
                                                                                               } else {
                                                                                                 var valid22 = true;
@@ -179754,27 +179919,27 @@ function validate153(
                                                                                                 valid22
                                                                                               ) {
                                                                                                 if (
-                                                                                                  data70.hash !==
+                                                                                                  data72.hash !==
                                                                                                   undefined
                                                                                                 ) {
-                                                                                                  let data78 =
-                                                                                                    data70.hash;
-                                                                                                  const _errs181 =
+                                                                                                  let data80 =
+                                                                                                    data72.hash;
+                                                                                                  const _errs185 =
                                                                                                     errors;
                                                                                                   if (
                                                                                                     errors ===
-                                                                                                    _errs181
+                                                                                                    _errs185
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      typeof data78 ===
+                                                                                                      typeof data80 ===
                                                                                                       'string'
                                                                                                     ) {
                                                                                                       if (
                                                                                                         !pattern9.test(
-                                                                                                          data78,
+                                                                                                          data80,
                                                                                                         )
                                                                                                       ) {
-                                                                                                        const err177 =
+                                                                                                        const err182 =
                                                                                                           {
                                                                                                             instancePath:
                                                                                                               instancePath +
@@ -179803,17 +179968,17 @@ function validate153(
                                                                                                         ) {
                                                                                                           vErrors =
                                                                                                             [
-                                                                                                              err177,
+                                                                                                              err182,
                                                                                                             ];
                                                                                                         } else {
                                                                                                           vErrors.push(
-                                                                                                            err177,
+                                                                                                            err182,
                                                                                                           );
                                                                                                         }
                                                                                                         errors++;
                                                                                                       }
                                                                                                     } else {
-                                                                                                      const err178 =
+                                                                                                      const err183 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -179839,18 +180004,18 @@ function validate153(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err178,
+                                                                                                            err183,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err178,
+                                                                                                          err183,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     }
                                                                                                   }
                                                                                                   var valid22 =
-                                                                                                    _errs181 ===
+                                                                                                    _errs185 ===
                                                                                                     errors;
                                                                                                 } else {
                                                                                                   var valid22 = true;
@@ -179859,28 +180024,28 @@ function validate153(
                                                                                                   valid22
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    data70.size !==
+                                                                                                    data72.size !==
                                                                                                     undefined
                                                                                                   ) {
-                                                                                                    let data79 =
-                                                                                                      data70.size;
-                                                                                                    const _errs183 =
+                                                                                                    let data81 =
+                                                                                                      data72.size;
+                                                                                                    const _errs187 =
                                                                                                       errors;
                                                                                                     if (
                                                                                                       errors ===
-                                                                                                      _errs183
+                                                                                                      _errs187
                                                                                                     ) {
                                                                                                       if (
-                                                                                                        typeof data79 ===
+                                                                                                        typeof data81 ===
                                                                                                         'string'
                                                                                                       ) {
                                                                                                         if (
                                                                                                           func1(
-                                                                                                            data79,
+                                                                                                            data81,
                                                                                                           ) >
                                                                                                           16
                                                                                                         ) {
-                                                                                                          const err179 =
+                                                                                                          const err184 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -179906,21 +180071,21 @@ function validate153(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err179,
+                                                                                                                err184,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err179,
+                                                                                                              err184,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         } else {
                                                                                                           if (
                                                                                                             !pattern38.test(
-                                                                                                              data79,
+                                                                                                              data81,
                                                                                                             )
                                                                                                           ) {
-                                                                                                            const err180 =
+                                                                                                            const err185 =
                                                                                                               {
                                                                                                                 instancePath:
                                                                                                                   instancePath +
@@ -179949,18 +180114,18 @@ function validate153(
                                                                                                             ) {
                                                                                                               vErrors =
                                                                                                                 [
-                                                                                                                  err180,
+                                                                                                                  err185,
                                                                                                                 ];
                                                                                                             } else {
                                                                                                               vErrors.push(
-                                                                                                                err180,
+                                                                                                                err185,
                                                                                                               );
                                                                                                             }
                                                                                                             errors++;
                                                                                                           }
                                                                                                         }
                                                                                                       } else {
-                                                                                                        const err181 =
+                                                                                                        const err186 =
                                                                                                           {
                                                                                                             instancePath:
                                                                                                               instancePath +
@@ -179986,18 +180151,18 @@ function validate153(
                                                                                                         ) {
                                                                                                           vErrors =
                                                                                                             [
-                                                                                                              err181,
+                                                                                                              err186,
                                                                                                             ];
                                                                                                         } else {
                                                                                                           vErrors.push(
-                                                                                                            err181,
+                                                                                                            err186,
                                                                                                           );
                                                                                                         }
                                                                                                         errors++;
                                                                                                       }
                                                                                                     }
                                                                                                     var valid22 =
-                                                                                                      _errs183 ===
+                                                                                                      _errs187 ===
                                                                                                       errors;
                                                                                                   } else {
                                                                                                     var valid22 = true;
@@ -180006,28 +180171,28 @@ function validate153(
                                                                                                     valid22
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      data70.mediaType !==
+                                                                                                      data72.mediaType !==
                                                                                                       undefined
                                                                                                     ) {
-                                                                                                      let data80 =
-                                                                                                        data70.mediaType;
-                                                                                                      const _errs185 =
+                                                                                                      let data82 =
+                                                                                                        data72.mediaType;
+                                                                                                      const _errs189 =
                                                                                                         errors;
                                                                                                       if (
                                                                                                         errors ===
-                                                                                                        _errs185
+                                                                                                        _errs189
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          typeof data80 ===
+                                                                                                          typeof data82 ===
                                                                                                           'string'
                                                                                                         ) {
                                                                                                           if (
                                                                                                             func1(
-                                                                                                              data80,
+                                                                                                              data82,
                                                                                                             ) >
                                                                                                             256
                                                                                                           ) {
-                                                                                                            const err182 =
+                                                                                                            const err187 =
                                                                                                               {
                                                                                                                 instancePath:
                                                                                                                   instancePath +
@@ -180053,22 +180218,22 @@ function validate153(
                                                                                                             ) {
                                                                                                               vErrors =
                                                                                                                 [
-                                                                                                                  err182,
+                                                                                                                  err187,
                                                                                                                 ];
                                                                                                             } else {
                                                                                                               vErrors.push(
-                                                                                                                err182,
+                                                                                                                err187,
                                                                                                               );
                                                                                                             }
                                                                                                             errors++;
                                                                                                           } else {
                                                                                                             if (
                                                                                                               func1(
-                                                                                                                data80,
+                                                                                                                data82,
                                                                                                               ) <
                                                                                                               1
                                                                                                             ) {
-                                                                                                              const err183 =
+                                                                                                              const err188 =
                                                                                                                 {
                                                                                                                   instancePath:
                                                                                                                     instancePath +
@@ -180094,18 +180259,18 @@ function validate153(
                                                                                                               ) {
                                                                                                                 vErrors =
                                                                                                                   [
-                                                                                                                    err183,
+                                                                                                                    err188,
                                                                                                                   ];
                                                                                                               } else {
                                                                                                                 vErrors.push(
-                                                                                                                  err183,
+                                                                                                                  err188,
                                                                                                                 );
                                                                                                               }
                                                                                                               errors++;
                                                                                                             }
                                                                                                           }
                                                                                                         } else {
-                                                                                                          const err184 =
+                                                                                                          const err189 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -180131,18 +180296,18 @@ function validate153(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err184,
+                                                                                                                err189,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err184,
+                                                                                                              err189,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         }
                                                                                                       }
                                                                                                       var valid22 =
-                                                                                                        _errs185 ===
+                                                                                                        _errs189 ===
                                                                                                         errors;
                                                                                                     } else {
                                                                                                       var valid22 = true;
@@ -180156,7 +180321,7 @@ function validate153(
                                                                                       }
                                                                                     }
                                                                                   } else {
-                                                                                    const err185 = {
+                                                                                    const err190 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -180179,18 +180344,18 @@ function validate153(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err185,
+                                                                                        err190,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err185,
+                                                                                        err190,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   }
                                                                                 }
                                                                                 var valid21 =
-                                                                                  _errs163 ===
+                                                                                  _errs167 ===
                                                                                   errors;
                                                                               } else {
                                                                                 var valid21 = true;
@@ -180199,7 +180364,7 @@ function validate153(
                                                                           }
                                                                         }
                                                                       } else {
-                                                                        const err186 = {
+                                                                        const err191 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -180215,22 +180380,22 @@ function validate153(
                                                                           message: 'must be object',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err186];
+                                                                          vErrors = [err191];
                                                                         } else {
-                                                                          vErrors.push(err186);
+                                                                          vErrors.push(err191);
                                                                         }
                                                                         errors++;
                                                                       }
                                                                     }
                                                                     var valid20 =
-                                                                      _errs156 === errors;
+                                                                      _errs160 === errors;
                                                                     if (!valid20) {
                                                                       break;
                                                                     }
                                                                   }
                                                                 }
                                                               } else {
-                                                                const err187 = {
+                                                                const err192 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -180243,28 +180408,28 @@ function validate153(
                                                                   message: 'must be array',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err187];
+                                                                  vErrors = [err192];
                                                                 } else {
-                                                                  vErrors.push(err187);
+                                                                  vErrors.push(err192);
                                                                 }
                                                                 errors++;
                                                               }
                                                             }
-                                                            var valid15 = _errs154 === errors;
+                                                            var valid15 = _errs158 === errors;
                                                           } else {
                                                             var valid15 = true;
                                                           }
                                                           if (valid15) {
                                                             if (data15.afterRunId !== undefined) {
-                                                              let data81 = data15.afterRunId;
-                                                              const _errs187 = errors;
-                                                              const _errs188 = errors;
+                                                              let data83 = data15.afterRunId;
+                                                              const _errs191 = errors;
+                                                              const _errs192 = errors;
                                                               let valid24 = false;
-                                                              const _errs189 = errors;
-                                                              if (errors === _errs189) {
-                                                                if (typeof data81 === 'string') {
-                                                                  if (func1(data81) > 128) {
-                                                                    const err188 = {
+                                                              const _errs193 = errors;
+                                                              if (errors === _errs193) {
+                                                                if (typeof data83 === 'string') {
+                                                                  if (func1(data83) > 128) {
+                                                                    const err193 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -180278,14 +180443,14 @@ function validate153(
                                                                         'must NOT have more than 128 characters',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err188];
+                                                                      vErrors = [err193];
                                                                     } else {
-                                                                      vErrors.push(err188);
+                                                                      vErrors.push(err193);
                                                                     }
                                                                     errors++;
                                                                   } else {
-                                                                    if (func1(data81) < 1) {
-                                                                      const err189 = {
+                                                                    if (func1(data83) < 1) {
+                                                                      const err194 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -180299,14 +180464,14 @@ function validate153(
                                                                           'must NOT have fewer than 1 characters',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err189];
+                                                                        vErrors = [err194];
                                                                       } else {
-                                                                        vErrors.push(err189);
+                                                                        vErrors.push(err194);
                                                                       }
                                                                       errors++;
                                                                     } else {
-                                                                      if (!pattern33.test(data81)) {
-                                                                        const err190 = {
+                                                                      if (!pattern33.test(data83)) {
+                                                                        const err195 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -180325,16 +180490,16 @@ function validate153(
                                                                             '"',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err190];
+                                                                          vErrors = [err195];
                                                                         } else {
-                                                                          vErrors.push(err190);
+                                                                          vErrors.push(err195);
                                                                         }
                                                                         errors++;
                                                                       }
                                                                     }
                                                                   }
                                                                 } else {
-                                                                  const err191 = {
+                                                                  const err196 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -180347,18 +180512,18 @@ function validate153(
                                                                     message: 'must be string',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err191];
+                                                                    vErrors = [err196];
                                                                   } else {
-                                                                    vErrors.push(err191);
+                                                                    vErrors.push(err196);
                                                                   }
                                                                   errors++;
                                                                 }
                                                               }
-                                                              var _valid2 = _errs189 === errors;
+                                                              var _valid2 = _errs193 === errors;
                                                               valid24 = valid24 || _valid2;
-                                                              const _errs191 = errors;
-                                                              if (data81 !== null) {
-                                                                const err192 = {
+                                                              const _errs195 = errors;
+                                                              if (data83 !== null) {
+                                                                const err197 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -180371,16 +180536,16 @@ function validate153(
                                                                   message: 'must be null',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err192];
+                                                                  vErrors = [err197];
                                                                 } else {
-                                                                  vErrors.push(err192);
+                                                                  vErrors.push(err197);
                                                                 }
                                                                 errors++;
                                                               }
-                                                              var _valid2 = _errs191 === errors;
+                                                              var _valid2 = _errs195 === errors;
                                                               valid24 = valid24 || _valid2;
                                                               if (!valid24) {
-                                                                const err193 = {
+                                                                const err198 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -180394,22 +180559,22 @@ function validate153(
                                                                     'must match a schema in anyOf',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err193];
+                                                                  vErrors = [err198];
                                                                 } else {
-                                                                  vErrors.push(err193);
+                                                                  vErrors.push(err198);
                                                                 }
                                                                 errors++;
                                                               } else {
-                                                                errors = _errs188;
+                                                                errors = _errs192;
                                                                 if (vErrors !== null) {
-                                                                  if (_errs188) {
-                                                                    vErrors.length = _errs188;
+                                                                  if (_errs192) {
+                                                                    vErrors.length = _errs192;
                                                                   } else {
                                                                     vErrors = null;
                                                                   }
                                                                 }
                                                               }
-                                                              var valid15 = _errs187 === errors;
+                                                              var valid15 = _errs191 === errors;
                                                             } else {
                                                               var valid15 = true;
                                                             }
@@ -180418,13 +180583,13 @@ function validate153(
                                                                 data15.contextSelectionId !==
                                                                 undefined
                                                               ) {
-                                                                let data82 =
+                                                                let data84 =
                                                                   data15.contextSelectionId;
-                                                                const _errs193 = errors;
-                                                                if (errors === _errs193) {
-                                                                  if (typeof data82 === 'string') {
-                                                                    if (func1(data82) > 128) {
-                                                                      const err194 = {
+                                                                const _errs197 = errors;
+                                                                if (errors === _errs197) {
+                                                                  if (typeof data84 === 'string') {
+                                                                    if (func1(data84) > 128) {
+                                                                      const err199 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -180438,14 +180603,14 @@ function validate153(
                                                                           'must NOT have more than 128 characters',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err194];
+                                                                        vErrors = [err199];
                                                                       } else {
-                                                                        vErrors.push(err194);
+                                                                        vErrors.push(err199);
                                                                       }
                                                                       errors++;
                                                                     } else {
-                                                                      if (func1(data82) < 1) {
-                                                                        const err195 = {
+                                                                      if (func1(data84) < 1) {
+                                                                        const err200 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -180459,16 +180624,16 @@ function validate153(
                                                                             'must NOT have fewer than 1 characters',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err195];
+                                                                          vErrors = [err200];
                                                                         } else {
-                                                                          vErrors.push(err195);
+                                                                          vErrors.push(err200);
                                                                         }
                                                                         errors++;
                                                                       } else {
                                                                         if (
-                                                                          !pattern33.test(data82)
+                                                                          !pattern33.test(data84)
                                                                         ) {
-                                                                          const err196 = {
+                                                                          const err201 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -180487,16 +180652,16 @@ function validate153(
                                                                               '"',
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err196];
+                                                                            vErrors = [err201];
                                                                           } else {
-                                                                            vErrors.push(err196);
+                                                                            vErrors.push(err201);
                                                                           }
                                                                           errors++;
                                                                         }
                                                                       }
                                                                     }
                                                                   } else {
-                                                                    const err197 = {
+                                                                    const err202 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -180509,27 +180674,27 @@ function validate153(
                                                                       message: 'must be string',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err197];
+                                                                      vErrors = [err202];
                                                                     } else {
-                                                                      vErrors.push(err197);
+                                                                      vErrors.push(err202);
                                                                     }
                                                                     errors++;
                                                                   }
                                                                 }
-                                                                var valid15 = _errs193 === errors;
+                                                                var valid15 = _errs197 === errors;
                                                               } else {
                                                                 var valid15 = true;
                                                               }
                                                               if (valid15) {
                                                                 if (data15.modelId !== undefined) {
-                                                                  let data83 = data15.modelId;
-                                                                  const _errs195 = errors;
-                                                                  if (errors === _errs195) {
+                                                                  let data85 = data15.modelId;
+                                                                  const _errs199 = errors;
+                                                                  if (errors === _errs199) {
                                                                     if (
-                                                                      typeof data83 === 'string'
+                                                                      typeof data85 === 'string'
                                                                     ) {
-                                                                      if (func1(data83) > 256) {
-                                                                        const err198 = {
+                                                                      if (func1(data85) > 256) {
+                                                                        const err203 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -180543,14 +180708,14 @@ function validate153(
                                                                             'must NOT have more than 256 characters',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err198];
+                                                                          vErrors = [err203];
                                                                         } else {
-                                                                          vErrors.push(err198);
+                                                                          vErrors.push(err203);
                                                                         }
                                                                         errors++;
                                                                       } else {
-                                                                        if (func1(data83) < 1) {
-                                                                          const err199 = {
+                                                                        if (func1(data85) < 1) {
+                                                                          const err204 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -180564,15 +180729,15 @@ function validate153(
                                                                               'must NOT have fewer than 1 characters',
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err199];
+                                                                            vErrors = [err204];
                                                                           } else {
-                                                                            vErrors.push(err199);
+                                                                            vErrors.push(err204);
                                                                           }
                                                                           errors++;
                                                                         }
                                                                       }
                                                                     } else {
-                                                                      const err200 = {
+                                                                      const err205 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -180585,14 +180750,14 @@ function validate153(
                                                                         message: 'must be string',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err200];
+                                                                        vErrors = [err205];
                                                                       } else {
-                                                                        vErrors.push(err200);
+                                                                        vErrors.push(err205);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                   }
-                                                                  var valid15 = _errs195 === errors;
+                                                                  var valid15 = _errs199 === errors;
                                                                 } else {
                                                                   var valid15 = true;
                                                                 }
@@ -180601,13 +180766,13 @@ function validate153(
                                                                     data15.reasoningEffort !==
                                                                     undefined
                                                                   ) {
-                                                                    let data84 =
+                                                                    let data86 =
                                                                       data15.reasoningEffort;
-                                                                    const _errs197 = errors;
+                                                                    const _errs201 = errors;
                                                                     if (
-                                                                      typeof data84 !== 'string'
+                                                                      typeof data86 !== 'string'
                                                                     ) {
-                                                                      const err201 = {
+                                                                      const err206 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -180620,25 +180785,25 @@ function validate153(
                                                                         message: 'must be string',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err201];
+                                                                        vErrors = [err206];
                                                                       } else {
-                                                                        vErrors.push(err201);
+                                                                        vErrors.push(err206);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                     if (
                                                                       !(
-                                                                        data84 === 'none' ||
-                                                                        data84 === 'minimal' ||
-                                                                        data84 === 'low' ||
-                                                                        data84 === 'medium' ||
-                                                                        data84 === 'high' ||
-                                                                        data84 === 'xhigh' ||
-                                                                        data84 === 'max' ||
-                                                                        data84 === 'ultar'
+                                                                        data86 === 'none' ||
+                                                                        data86 === 'minimal' ||
+                                                                        data86 === 'low' ||
+                                                                        data86 === 'medium' ||
+                                                                        data86 === 'high' ||
+                                                                        data86 === 'xhigh' ||
+                                                                        data86 === 'max' ||
+                                                                        data86 === 'ultar'
                                                                       )
                                                                     ) {
-                                                                      const err202 = {
+                                                                      const err207 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -180659,14 +180824,14 @@ function validate153(
                                                                           'must be equal to one of the allowed values',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err202];
+                                                                        vErrors = [err207];
                                                                       } else {
-                                                                        vErrors.push(err202);
+                                                                        vErrors.push(err207);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                     var valid15 =
-                                                                      _errs197 === errors;
+                                                                      _errs201 === errors;
                                                                   } else {
                                                                     var valid15 = true;
                                                                   }
@@ -180675,13 +180840,13 @@ function validate153(
                                                                       data15.selectedSkills !==
                                                                       undefined
                                                                     ) {
-                                                                      let data85 =
+                                                                      let data87 =
                                                                         data15.selectedSkills;
-                                                                      const _errs199 = errors;
-                                                                      if (errors === _errs199) {
-                                                                        if (Array.isArray(data85)) {
-                                                                          if (data85.length > 256) {
-                                                                            const err203 = {
+                                                                      const _errs203 = errors;
+                                                                      if (errors === _errs203) {
+                                                                        if (Array.isArray(data87)) {
+                                                                          if (data87.length > 256) {
+                                                                            const err208 = {
                                                                               instancePath:
                                                                                 instancePath +
                                                                                 '/commands/' +
@@ -180697,36 +180862,36 @@ function validate153(
                                                                                 'must NOT have more than 256 items',
                                                                             };
                                                                             if (vErrors === null) {
-                                                                              vErrors = [err203];
+                                                                              vErrors = [err208];
                                                                             } else {
-                                                                              vErrors.push(err203);
+                                                                              vErrors.push(err208);
                                                                             }
                                                                             errors++;
                                                                           } else {
                                                                             var valid25 = true;
                                                                             const len5 =
-                                                                              data85.length;
+                                                                              data87.length;
                                                                             for (
                                                                               let i5 = 0;
                                                                               i5 < len5;
                                                                               i5++
                                                                             ) {
-                                                                              let data86 =
-                                                                                data85[i5];
-                                                                              const _errs201 =
+                                                                              let data88 =
+                                                                                data87[i5];
+                                                                              const _errs205 =
                                                                                 errors;
                                                                               if (
-                                                                                errors === _errs201
+                                                                                errors === _errs205
                                                                               ) {
                                                                                 if (
-                                                                                  typeof data86 ===
+                                                                                  typeof data88 ===
                                                                                   'string'
                                                                                 ) {
                                                                                   if (
-                                                                                    func1(data86) >
+                                                                                    func1(data88) >
                                                                                     128
                                                                                   ) {
-                                                                                    const err204 = {
+                                                                                    const err209 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -180748,21 +180913,21 @@ function validate153(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err204,
+                                                                                        err209,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err204,
+                                                                                        err209,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   } else {
                                                                                     if (
                                                                                       func1(
-                                                                                        data86,
+                                                                                        data88,
                                                                                       ) < 1
                                                                                     ) {
-                                                                                      const err205 =
+                                                                                      const err210 =
                                                                                         {
                                                                                           instancePath:
                                                                                             instancePath +
@@ -180785,18 +180950,18 @@ function validate153(
                                                                                         null
                                                                                       ) {
                                                                                         vErrors = [
-                                                                                          err205,
+                                                                                          err210,
                                                                                         ];
                                                                                       } else {
                                                                                         vErrors.push(
-                                                                                          err205,
+                                                                                          err210,
                                                                                         );
                                                                                       }
                                                                                       errors++;
                                                                                     }
                                                                                   }
                                                                                 } else {
-                                                                                  const err206 = {
+                                                                                  const err211 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -180816,25 +180981,25 @@ function validate153(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err206,
+                                                                                      err211,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err206,
+                                                                                      err211,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 }
                                                                               }
                                                                               var valid25 =
-                                                                                _errs201 === errors;
+                                                                                _errs205 === errors;
                                                                               if (!valid25) {
                                                                                 break;
                                                                               }
                                                                             }
                                                                           }
                                                                         } else {
-                                                                          const err207 = {
+                                                                          const err212 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -180850,15 +181015,15 @@ function validate153(
                                                                               'must be array',
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err207];
+                                                                            vErrors = [err212];
                                                                           } else {
-                                                                            vErrors.push(err207);
+                                                                            vErrors.push(err212);
                                                                           }
                                                                           errors++;
                                                                         }
                                                                       }
                                                                       var valid15 =
-                                                                        _errs199 === errors;
+                                                                        _errs203 === errors;
                                                                     } else {
                                                                       var valid15 = true;
                                                                     }
@@ -180867,52 +181032,52 @@ function validate153(
                                                                         data15.extensionInputs !==
                                                                         undefined
                                                                       ) {
-                                                                        let data87 =
+                                                                        let data89 =
                                                                           data15.extensionInputs;
-                                                                        const _errs203 = errors;
-                                                                        if (errors === _errs203) {
+                                                                        const _errs207 = errors;
+                                                                        if (errors === _errs207) {
                                                                           if (
-                                                                            Array.isArray(data87)
+                                                                            Array.isArray(data89)
                                                                           ) {
                                                                             var valid26 = true;
                                                                             const len6 =
-                                                                              data87.length;
+                                                                              data89.length;
                                                                             for (
                                                                               let i6 = 0;
                                                                               i6 < len6;
                                                                               i6++
                                                                             ) {
-                                                                              let data88 =
-                                                                                data87[i6];
-                                                                              const _errs205 =
+                                                                              let data90 =
+                                                                                data89[i6];
+                                                                              const _errs209 =
                                                                                 errors;
                                                                               if (
-                                                                                errors === _errs205
+                                                                                errors === _errs209
                                                                               ) {
                                                                                 if (
-                                                                                  data88 &&
-                                                                                  typeof data88 ==
+                                                                                  data90 &&
+                                                                                  typeof data90 ==
                                                                                     'object' &&
                                                                                   !Array.isArray(
-                                                                                    data88,
+                                                                                    data90,
                                                                                   )
                                                                                 ) {
                                                                                   let missing17;
                                                                                   if (
-                                                                                    (data88.extensionId ===
+                                                                                    (data90.extensionId ===
                                                                                       undefined &&
                                                                                       (missing17 =
                                                                                         'extensionId')) ||
-                                                                                    (data88.definitionVersion ===
+                                                                                    (data90.definitionVersion ===
                                                                                       undefined &&
                                                                                       (missing17 =
                                                                                         'definitionVersion')) ||
-                                                                                    (data88.input ===
+                                                                                    (data90.input ===
                                                                                       undefined &&
                                                                                       (missing17 =
                                                                                         'input'))
                                                                                   ) {
-                                                                                    const err208 = {
+                                                                                    const err213 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -180937,37 +181102,37 @@ function validate153(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err208,
+                                                                                        err213,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err208,
+                                                                                        err213,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   } else {
                                                                                     if (
-                                                                                      data88.extensionId !==
+                                                                                      data90.extensionId !==
                                                                                       undefined
                                                                                     ) {
-                                                                                      let data89 =
-                                                                                        data88.extensionId;
-                                                                                      const _errs208 =
+                                                                                      let data91 =
+                                                                                        data90.extensionId;
+                                                                                      const _errs212 =
                                                                                         errors;
                                                                                       if (
                                                                                         errors ===
-                                                                                        _errs208
+                                                                                        _errs212
                                                                                       ) {
                                                                                         if (
-                                                                                          typeof data89 ===
+                                                                                          typeof data91 ===
                                                                                           'string'
                                                                                         ) {
                                                                                           if (
                                                                                             func1(
-                                                                                              data89,
+                                                                                              data91,
                                                                                             ) > 128
                                                                                           ) {
-                                                                                            const err209 =
+                                                                                            const err214 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -180993,21 +181158,21 @@ function validate153(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err209,
+                                                                                                  err214,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err209,
+                                                                                                err214,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           } else {
                                                                                             if (
                                                                                               func1(
-                                                                                                data89,
+                                                                                                data91,
                                                                                               ) < 1
                                                                                             ) {
-                                                                                              const err210 =
+                                                                                              const err215 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -181033,21 +181198,21 @@ function validate153(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err210,
+                                                                                                    err215,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err210,
+                                                                                                  err215,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             } else {
                                                                                               if (
                                                                                                 !pattern298.test(
-                                                                                                  data89,
+                                                                                                  data91,
                                                                                                 )
                                                                                               ) {
-                                                                                                const err211 =
+                                                                                                const err216 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -181076,11 +181241,11 @@ function validate153(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err211,
+                                                                                                      err216,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err211,
+                                                                                                    err216,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
@@ -181088,7 +181253,7 @@ function validate153(
                                                                                             }
                                                                                           }
                                                                                         } else {
-                                                                                          const err212 =
+                                                                                          const err217 =
                                                                                             {
                                                                                               instancePath:
                                                                                                 instancePath +
@@ -181114,46 +181279,46 @@ function validate153(
                                                                                           ) {
                                                                                             vErrors =
                                                                                               [
-                                                                                                err212,
+                                                                                                err217,
                                                                                               ];
                                                                                           } else {
                                                                                             vErrors.push(
-                                                                                              err212,
+                                                                                              err217,
                                                                                             );
                                                                                           }
                                                                                           errors++;
                                                                                         }
                                                                                       }
                                                                                       var valid27 =
-                                                                                        _errs208 ===
+                                                                                        _errs212 ===
                                                                                         errors;
                                                                                     } else {
                                                                                       var valid27 = true;
                                                                                     }
                                                                                     if (valid27) {
                                                                                       if (
-                                                                                        data88.definitionVersion !==
+                                                                                        data90.definitionVersion !==
                                                                                         undefined
                                                                                       ) {
-                                                                                        let data90 =
-                                                                                          data88.definitionVersion;
-                                                                                        const _errs210 =
+                                                                                        let data92 =
+                                                                                          data90.definitionVersion;
+                                                                                        const _errs214 =
                                                                                           errors;
                                                                                         if (
                                                                                           errors ===
-                                                                                          _errs210
+                                                                                          _errs214
                                                                                         ) {
                                                                                           if (
-                                                                                            typeof data90 ===
+                                                                                            typeof data92 ===
                                                                                             'string'
                                                                                           ) {
                                                                                             if (
                                                                                               func1(
-                                                                                                data90,
+                                                                                                data92,
                                                                                               ) >
                                                                                               128
                                                                                             ) {
-                                                                                              const err213 =
+                                                                                              const err218 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -181179,22 +181344,22 @@ function validate153(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err213,
+                                                                                                    err218,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err213,
+                                                                                                  err218,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             } else {
                                                                                               if (
                                                                                                 func1(
-                                                                                                  data90,
+                                                                                                  data92,
                                                                                                 ) <
                                                                                                 1
                                                                                               ) {
-                                                                                                const err214 =
+                                                                                                const err219 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -181220,18 +181385,18 @@ function validate153(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err214,
+                                                                                                      err219,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err214,
+                                                                                                    err219,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               }
                                                                                             }
                                                                                           } else {
-                                                                                            const err215 =
+                                                                                            const err220 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -181257,32 +181422,32 @@ function validate153(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err215,
+                                                                                                  err220,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err215,
+                                                                                                err220,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           }
                                                                                         }
                                                                                         var valid27 =
-                                                                                          _errs210 ===
+                                                                                          _errs214 ===
                                                                                           errors;
                                                                                       } else {
                                                                                         var valid27 = true;
                                                                                       }
                                                                                       if (valid27) {
                                                                                         if (
-                                                                                          data88.input !==
+                                                                                          data90.input !==
                                                                                           undefined
                                                                                         ) {
-                                                                                          const _errs212 =
+                                                                                          const _errs216 =
                                                                                             errors;
                                                                                           if (
                                                                                             !validate154(
-                                                                                              data88.input,
+                                                                                              data90.input,
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -181292,7 +181457,7 @@ function validate153(
                                                                                                   i6 +
                                                                                                   '/input',
                                                                                                 parentData:
-                                                                                                  data88,
+                                                                                                  data90,
                                                                                                 parentDataProperty:
                                                                                                   'input',
                                                                                                 rootData,
@@ -181311,7 +181476,7 @@ function validate153(
                                                                                               vErrors.length;
                                                                                           }
                                                                                           var valid27 =
-                                                                                            _errs212 ===
+                                                                                            _errs216 ===
                                                                                             errors;
                                                                                         } else {
                                                                                           var valid27 = true;
@@ -181320,7 +181485,7 @@ function validate153(
                                                                                     }
                                                                                   }
                                                                                 } else {
-                                                                                  const err216 = {
+                                                                                  const err221 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -181340,24 +181505,24 @@ function validate153(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err216,
+                                                                                      err221,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err216,
+                                                                                      err221,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 }
                                                                               }
                                                                               var valid26 =
-                                                                                _errs205 === errors;
+                                                                                _errs209 === errors;
                                                                               if (!valid26) {
                                                                                 break;
                                                                               }
                                                                             }
                                                                           } else {
-                                                                            const err217 = {
+                                                                            const err222 = {
                                                                               instancePath:
                                                                                 instancePath +
                                                                                 '/commands/' +
@@ -181373,15 +181538,15 @@ function validate153(
                                                                                 'must be array',
                                                                             };
                                                                             if (vErrors === null) {
-                                                                              vErrors = [err217];
+                                                                              vErrors = [err222];
                                                                             } else {
-                                                                              vErrors.push(err217);
+                                                                              vErrors.push(err222);
                                                                             }
                                                                             errors++;
                                                                           }
                                                                         }
                                                                         var valid15 =
-                                                                          _errs203 === errors;
+                                                                          _errs207 === errors;
                                                                       } else {
                                                                         var valid15 = true;
                                                                       }
@@ -181396,7 +181561,7 @@ function validate153(
                                                     }
                                                   }
                                                 } else {
-                                                  const err218 = {
+                                                  const err223 = {
                                                     instancePath:
                                                       instancePath + '/commands/' + i0 + '/request',
                                                     schemaPath:
@@ -181406,14 +181571,14 @@ function validate153(
                                                     message: 'must be object',
                                                   };
                                                   if (vErrors === null) {
-                                                    vErrors = [err218];
+                                                    vErrors = [err223];
                                                   } else {
-                                                    vErrors.push(err218);
+                                                    vErrors.push(err223);
                                                   }
                                                   errors++;
                                                 }
                                               }
-                                              var _valid1 = _errs116 === errors;
+                                              var _valid1 = _errs120 === errors;
                                               if (_valid1 && valid5) {
                                                 valid5 = false;
                                                 passing0 = [passing0, 1];
@@ -181425,8 +181590,8 @@ function validate153(
                                                     props1 = true;
                                                   }
                                                 }
-                                                const _errs213 = errors;
-                                                if (errors === _errs213) {
+                                                const _errs217 = errors;
+                                                if (errors === _errs217) {
                                                   if (
                                                     data15 &&
                                                     typeof data15 == 'object' &&
@@ -181447,7 +181612,7 @@ function validate153(
                                                       (data15.targetRunId === undefined &&
                                                         (missing18 = 'targetRunId'))
                                                     ) {
-                                                      const err219 = {
+                                                      const err224 = {
                                                         instancePath:
                                                           instancePath +
                                                           '/commands/' +
@@ -181463,17 +181628,17 @@ function validate153(
                                                           "'",
                                                       };
                                                       if (vErrors === null) {
-                                                        vErrors = [err219];
+                                                        vErrors = [err224];
                                                       } else {
-                                                        vErrors.push(err219);
+                                                        vErrors.push(err224);
                                                       }
                                                       errors++;
                                                     } else {
                                                       if (data15.kind !== undefined) {
-                                                        let data92 = data15.kind;
-                                                        const _errs216 = errors;
-                                                        if (typeof data92 !== 'string') {
-                                                          const err220 = {
+                                                        let data94 = data15.kind;
+                                                        const _errs220 = errors;
+                                                        if (typeof data94 !== 'string') {
+                                                          const err225 = {
                                                             instancePath:
                                                               instancePath +
                                                               '/commands/' +
@@ -181486,14 +181651,14 @@ function validate153(
                                                             message: 'must be string',
                                                           };
                                                           if (vErrors === null) {
-                                                            vErrors = [err220];
+                                                            vErrors = [err225];
                                                           } else {
-                                                            vErrors.push(err220);
+                                                            vErrors.push(err225);
                                                           }
                                                           errors++;
                                                         }
-                                                        if (data92 !== 'result.include') {
-                                                          const err221 = {
+                                                        if (data94 !== 'result.include') {
+                                                          const err226 = {
                                                             instancePath:
                                                               instancePath +
                                                               '/commands/' +
@@ -181508,13 +181673,13 @@ function validate153(
                                                             message: 'must be equal to constant',
                                                           };
                                                           if (vErrors === null) {
-                                                            vErrors = [err221];
+                                                            vErrors = [err226];
                                                           } else {
-                                                            vErrors.push(err221);
+                                                            vErrors.push(err226);
                                                           }
                                                           errors++;
                                                         }
-                                                        var valid28 = _errs216 === errors;
+                                                        var valid28 = _errs220 === errors;
                                                       } else {
                                                         var valid28 = true;
                                                       }
@@ -181523,13 +181688,13 @@ function validate153(
                                                           data15.expectedContextSelectionId !==
                                                           undefined
                                                         ) {
-                                                          let data93 =
+                                                          let data95 =
                                                             data15.expectedContextSelectionId;
-                                                          const _errs218 = errors;
-                                                          if (errors === _errs218) {
-                                                            if (typeof data93 === 'string') {
-                                                              if (func1(data93) > 128) {
-                                                                const err222 = {
+                                                          const _errs222 = errors;
+                                                          if (errors === _errs222) {
+                                                            if (typeof data95 === 'string') {
+                                                              if (func1(data95) > 128) {
+                                                                const err227 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -181543,14 +181708,14 @@ function validate153(
                                                                     'must NOT have more than 128 characters',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err222];
+                                                                  vErrors = [err227];
                                                                 } else {
-                                                                  vErrors.push(err222);
+                                                                  vErrors.push(err227);
                                                                 }
                                                                 errors++;
                                                               } else {
-                                                                if (func1(data93) < 1) {
-                                                                  const err223 = {
+                                                                if (func1(data95) < 1) {
+                                                                  const err228 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -181564,14 +181729,14 @@ function validate153(
                                                                       'must NOT have fewer than 1 characters',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err223];
+                                                                    vErrors = [err228];
                                                                   } else {
-                                                                    vErrors.push(err223);
+                                                                    vErrors.push(err228);
                                                                   }
                                                                   errors++;
                                                                 } else {
-                                                                  if (!pattern33.test(data93)) {
-                                                                    const err224 = {
+                                                                  if (!pattern33.test(data95)) {
+                                                                    const err229 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -181589,16 +181754,16 @@ function validate153(
                                                                         '"',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err224];
+                                                                      vErrors = [err229];
                                                                     } else {
-                                                                      vErrors.push(err224);
+                                                                      vErrors.push(err229);
                                                                     }
                                                                     errors++;
                                                                   }
                                                                 }
                                                               }
                                                             } else {
-                                                              const err225 = {
+                                                              const err230 = {
                                                                 instancePath:
                                                                   instancePath +
                                                                   '/commands/' +
@@ -181611,25 +181776,25 @@ function validate153(
                                                                 message: 'must be string',
                                                               };
                                                               if (vErrors === null) {
-                                                                vErrors = [err225];
+                                                                vErrors = [err230];
                                                               } else {
-                                                                vErrors.push(err225);
+                                                                vErrors.push(err230);
                                                               }
                                                               errors++;
                                                             }
                                                           }
-                                                          var valid28 = _errs218 === errors;
+                                                          var valid28 = _errs222 === errors;
                                                         } else {
                                                           var valid28 = true;
                                                         }
                                                         if (valid28) {
                                                           if (data15.executionId !== undefined) {
-                                                            let data94 = data15.executionId;
-                                                            const _errs220 = errors;
-                                                            if (errors === _errs220) {
-                                                              if (typeof data94 === 'string') {
-                                                                if (func1(data94) > 128) {
-                                                                  const err226 = {
+                                                            let data96 = data15.executionId;
+                                                            const _errs224 = errors;
+                                                            if (errors === _errs224) {
+                                                              if (typeof data96 === 'string') {
+                                                                if (func1(data96) > 128) {
+                                                                  const err231 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -181643,14 +181808,14 @@ function validate153(
                                                                       'must NOT have more than 128 characters',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err226];
+                                                                    vErrors = [err231];
                                                                   } else {
-                                                                    vErrors.push(err226);
+                                                                    vErrors.push(err231);
                                                                   }
                                                                   errors++;
                                                                 } else {
-                                                                  if (func1(data94) < 1) {
-                                                                    const err227 = {
+                                                                  if (func1(data96) < 1) {
+                                                                    const err232 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -181664,14 +181829,14 @@ function validate153(
                                                                         'must NOT have fewer than 1 characters',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err227];
+                                                                      vErrors = [err232];
                                                                     } else {
-                                                                      vErrors.push(err227);
+                                                                      vErrors.push(err232);
                                                                     }
                                                                     errors++;
                                                                   } else {
-                                                                    if (!pattern33.test(data94)) {
-                                                                      const err228 = {
+                                                                    if (!pattern33.test(data96)) {
+                                                                      const err233 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -181690,16 +181855,16 @@ function validate153(
                                                                           '"',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err228];
+                                                                        vErrors = [err233];
                                                                       } else {
-                                                                        vErrors.push(err228);
+                                                                        vErrors.push(err233);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                   }
                                                                 }
                                                               } else {
-                                                                const err229 = {
+                                                                const err234 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -181712,14 +181877,14 @@ function validate153(
                                                                   message: 'must be string',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err229];
+                                                                  vErrors = [err234];
                                                                 } else {
-                                                                  vErrors.push(err229);
+                                                                  vErrors.push(err234);
                                                                 }
                                                                 errors++;
                                                               }
                                                             }
-                                                            var valid28 = _errs220 === errors;
+                                                            var valid28 = _errs224 === errors;
                                                           } else {
                                                             var valid28 = true;
                                                           }
@@ -181727,12 +181892,12 @@ function validate153(
                                                             if (
                                                               data15.resultRevision !== undefined
                                                             ) {
-                                                              let data95 = data15.resultRevision;
-                                                              const _errs222 = errors;
-                                                              if (errors === _errs222) {
-                                                                if (typeof data95 === 'string') {
-                                                                  if (!pattern38.test(data95)) {
-                                                                    const err230 = {
+                                                              let data97 = data15.resultRevision;
+                                                              const _errs226 = errors;
+                                                              if (errors === _errs226) {
+                                                                if (typeof data97 === 'string') {
+                                                                  if (!pattern38.test(data97)) {
+                                                                    const err235 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -181751,14 +181916,14 @@ function validate153(
                                                                         '"',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err230];
+                                                                      vErrors = [err235];
                                                                     } else {
-                                                                      vErrors.push(err230);
+                                                                      vErrors.push(err235);
                                                                     }
                                                                     errors++;
                                                                   }
                                                                 } else {
-                                                                  const err231 = {
+                                                                  const err236 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -181771,14 +181936,14 @@ function validate153(
                                                                     message: 'must be string',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err231];
+                                                                    vErrors = [err236];
                                                                   } else {
-                                                                    vErrors.push(err231);
+                                                                    vErrors.push(err236);
                                                                   }
                                                                   errors++;
                                                                 }
                                                               }
-                                                              var valid28 = _errs222 === errors;
+                                                              var valid28 = _errs226 === errors;
                                                             } else {
                                                               var valid28 = true;
                                                             }
@@ -181786,15 +181951,15 @@ function validate153(
                                                               if (
                                                                 data15.targetRunId !== undefined
                                                               ) {
-                                                                let data96 = data15.targetRunId;
-                                                                const _errs224 = errors;
-                                                                const _errs225 = errors;
+                                                                let data98 = data15.targetRunId;
+                                                                const _errs228 = errors;
+                                                                const _errs229 = errors;
                                                                 let valid29 = false;
-                                                                const _errs226 = errors;
-                                                                if (errors === _errs226) {
-                                                                  if (typeof data96 === 'string') {
-                                                                    if (func1(data96) > 128) {
-                                                                      const err232 = {
+                                                                const _errs230 = errors;
+                                                                if (errors === _errs230) {
+                                                                  if (typeof data98 === 'string') {
+                                                                    if (func1(data98) > 128) {
+                                                                      const err237 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -181808,14 +181973,14 @@ function validate153(
                                                                           'must NOT have more than 128 characters',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err232];
+                                                                        vErrors = [err237];
                                                                       } else {
-                                                                        vErrors.push(err232);
+                                                                        vErrors.push(err237);
                                                                       }
                                                                       errors++;
                                                                     } else {
-                                                                      if (func1(data96) < 1) {
-                                                                        const err233 = {
+                                                                      if (func1(data98) < 1) {
+                                                                        const err238 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -181829,16 +181994,16 @@ function validate153(
                                                                             'must NOT have fewer than 1 characters',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err233];
+                                                                          vErrors = [err238];
                                                                         } else {
-                                                                          vErrors.push(err233);
+                                                                          vErrors.push(err238);
                                                                         }
                                                                         errors++;
                                                                       } else {
                                                                         if (
-                                                                          !pattern33.test(data96)
+                                                                          !pattern33.test(data98)
                                                                         ) {
-                                                                          const err234 = {
+                                                                          const err239 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -181857,16 +182022,16 @@ function validate153(
                                                                               '"',
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err234];
+                                                                            vErrors = [err239];
                                                                           } else {
-                                                                            vErrors.push(err234);
+                                                                            vErrors.push(err239);
                                                                           }
                                                                           errors++;
                                                                         }
                                                                       }
                                                                     }
                                                                   } else {
-                                                                    const err235 = {
+                                                                    const err240 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -181879,18 +182044,18 @@ function validate153(
                                                                       message: 'must be string',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err235];
+                                                                      vErrors = [err240];
                                                                     } else {
-                                                                      vErrors.push(err235);
+                                                                      vErrors.push(err240);
                                                                     }
                                                                     errors++;
                                                                   }
                                                                 }
-                                                                var _valid3 = _errs226 === errors;
+                                                                var _valid3 = _errs230 === errors;
                                                                 valid29 = valid29 || _valid3;
-                                                                const _errs228 = errors;
-                                                                if (data96 !== null) {
-                                                                  const err236 = {
+                                                                const _errs232 = errors;
+                                                                if (data98 !== null) {
+                                                                  const err241 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -181903,16 +182068,16 @@ function validate153(
                                                                     message: 'must be null',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err236];
+                                                                    vErrors = [err241];
                                                                   } else {
-                                                                    vErrors.push(err236);
+                                                                    vErrors.push(err241);
                                                                   }
                                                                   errors++;
                                                                 }
-                                                                var _valid3 = _errs228 === errors;
+                                                                var _valid3 = _errs232 === errors;
                                                                 valid29 = valid29 || _valid3;
                                                                 if (!valid29) {
-                                                                  const err237 = {
+                                                                  const err242 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -181926,22 +182091,22 @@ function validate153(
                                                                       'must match a schema in anyOf',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err237];
+                                                                    vErrors = [err242];
                                                                   } else {
-                                                                    vErrors.push(err237);
+                                                                    vErrors.push(err242);
                                                                   }
                                                                   errors++;
                                                                 } else {
-                                                                  errors = _errs225;
+                                                                  errors = _errs229;
                                                                   if (vErrors !== null) {
-                                                                    if (_errs225) {
-                                                                      vErrors.length = _errs225;
+                                                                    if (_errs229) {
+                                                                      vErrors.length = _errs229;
                                                                     } else {
                                                                       vErrors = null;
                                                                     }
                                                                   }
                                                                 }
-                                                                var valid28 = _errs224 === errors;
+                                                                var valid28 = _errs228 === errors;
                                                               } else {
                                                                 var valid28 = true;
                                                               }
@@ -181951,7 +182116,7 @@ function validate153(
                                                       }
                                                     }
                                                   } else {
-                                                    const err238 = {
+                                                    const err243 = {
                                                       instancePath:
                                                         instancePath +
                                                         '/commands/' +
@@ -181964,14 +182129,14 @@ function validate153(
                                                       message: 'must be object',
                                                     };
                                                     if (vErrors === null) {
-                                                      vErrors = [err238];
+                                                      vErrors = [err243];
                                                     } else {
-                                                      vErrors.push(err238);
+                                                      vErrors.push(err243);
                                                     }
                                                     errors++;
                                                   }
                                                 }
-                                                var _valid1 = _errs213 === errors;
+                                                var _valid1 = _errs217 === errors;
                                                 if (_valid1 && valid5) {
                                                   valid5 = false;
                                                   passing0 = [passing0, 2];
@@ -181986,7 +182151,7 @@ function validate153(
                                                 }
                                               }
                                               if (!valid5) {
-                                                const err239 = {
+                                                const err244 = {
                                                   instancePath:
                                                     instancePath + '/commands/' + i0 + '/request',
                                                   schemaPath:
@@ -181996,9 +182161,9 @@ function validate153(
                                                   message: 'must match exactly one schema in oneOf',
                                                 };
                                                 if (vErrors === null) {
-                                                  vErrors = [err239];
+                                                  vErrors = [err244];
                                                 } else {
-                                                  vErrors.push(err239);
+                                                  vErrors.push(err244);
                                                 }
                                                 errors++;
                                                 validate153.errors = vErrors;
@@ -182066,15 +182231,15 @@ function validate153(
         }
         if (valid0) {
           if (data.nextAfterSeq !== undefined) {
-            let data97 = data.nextAfterSeq;
-            const _errs230 = errors;
-            const _errs231 = errors;
+            let data99 = data.nextAfterSeq;
+            const _errs234 = errors;
+            const _errs235 = errors;
             let valid30 = false;
-            const _errs232 = errors;
-            if (errors === _errs232) {
-              if (typeof data97 === 'string') {
-                if (!pattern38.test(data97)) {
-                  const err240 = {
+            const _errs236 = errors;
+            if (errors === _errs236) {
+              if (typeof data99 === 'string') {
+                if (!pattern38.test(data99)) {
+                  const err245 = {
                     instancePath: instancePath + '/nextAfterSeq',
                     schemaPath: '#/properties/nextAfterSeq/anyOf/0/pattern',
                     keyword: 'pattern',
@@ -182082,14 +182247,14 @@ function validate153(
                     message: 'must match pattern "' + '^(0|[1-9][0-9]*)$' + '"',
                   };
                   if (vErrors === null) {
-                    vErrors = [err240];
+                    vErrors = [err245];
                   } else {
-                    vErrors.push(err240);
+                    vErrors.push(err245);
                   }
                   errors++;
                 }
               } else {
-                const err241 = {
+                const err246 = {
                   instancePath: instancePath + '/nextAfterSeq',
                   schemaPath: '#/properties/nextAfterSeq/anyOf/0/type',
                   keyword: 'type',
@@ -182097,18 +182262,18 @@ function validate153(
                   message: 'must be string',
                 };
                 if (vErrors === null) {
-                  vErrors = [err241];
+                  vErrors = [err246];
                 } else {
-                  vErrors.push(err241);
+                  vErrors.push(err246);
                 }
                 errors++;
               }
             }
-            var _valid4 = _errs232 === errors;
+            var _valid4 = _errs236 === errors;
             valid30 = valid30 || _valid4;
-            const _errs234 = errors;
-            if (data97 !== null) {
-              const err242 = {
+            const _errs238 = errors;
+            if (data99 !== null) {
+              const err247 = {
                 instancePath: instancePath + '/nextAfterSeq',
                 schemaPath: '#/properties/nextAfterSeq/anyOf/1/type',
                 keyword: 'type',
@@ -182116,16 +182281,16 @@ function validate153(
                 message: 'must be null',
               };
               if (vErrors === null) {
-                vErrors = [err242];
+                vErrors = [err247];
               } else {
-                vErrors.push(err242);
+                vErrors.push(err247);
               }
               errors++;
             }
-            var _valid4 = _errs234 === errors;
+            var _valid4 = _errs238 === errors;
             valid30 = valid30 || _valid4;
             if (!valid30) {
-              const err243 = {
+              const err248 = {
                 instancePath: instancePath + '/nextAfterSeq',
                 schemaPath: '#/properties/nextAfterSeq/anyOf',
                 keyword: 'anyOf',
@@ -182133,34 +182298,34 @@ function validate153(
                 message: 'must match a schema in anyOf',
               };
               if (vErrors === null) {
-                vErrors = [err243];
+                vErrors = [err248];
               } else {
-                vErrors.push(err243);
+                vErrors.push(err248);
               }
               errors++;
               validate153.errors = vErrors;
               return false;
             } else {
-              errors = _errs231;
+              errors = _errs235;
               if (vErrors !== null) {
-                if (_errs231) {
-                  vErrors.length = _errs231;
+                if (_errs235) {
+                  vErrors.length = _errs235;
                 } else {
                   vErrors = null;
                 }
               }
             }
-            var valid0 = _errs230 === errors;
+            var valid0 = _errs234 === errors;
           } else {
             var valid0 = true;
           }
           if (valid0) {
             if (data.snapshotCursor !== undefined) {
-              let data98 = data.snapshotCursor;
-              const _errs236 = errors;
-              if (errors === _errs236) {
-                if (typeof data98 === 'string') {
-                  if (!pattern38.test(data98)) {
+              let data100 = data.snapshotCursor;
+              const _errs240 = errors;
+              if (errors === _errs240) {
+                if (typeof data100 === 'string') {
+                  if (!pattern38.test(data100)) {
                     validate153.errors = [
                       {
                         instancePath: instancePath + '/snapshotCursor',
@@ -182185,7 +182350,7 @@ function validate153(
                   return false;
                 }
               }
-              var valid0 = _errs236 === errors;
+              var valid0 = _errs240 === errors;
             } else {
               var valid0 = true;
             }
@@ -182404,6 +182569,11 @@ var schema501 = {
                     minLength: 1,
                     maxLength: 128,
                     pattern: '^[A-Za-z0-9_-]+$',
+                  },
+                  modelId: { type: 'string', minLength: 1, maxLength: 256 },
+                  reasoningEffort: {
+                    type: 'string',
+                    enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'],
                   },
                 },
                 required: ['kind', 'content', 'targetRunId', 'contextSelectionId'],
@@ -188057,6 +188227,166 @@ function validate157(
                                                                 } else {
                                                                   var valid6 = true;
                                                                 }
+                                                                if (valid6) {
+                                                                  if (
+                                                                    data15.modelId !== undefined
+                                                                  ) {
+                                                                    let data50 = data15.modelId;
+                                                                    const _errs116 = errors;
+                                                                    if (errors === _errs116) {
+                                                                      if (
+                                                                        typeof data50 === 'string'
+                                                                      ) {
+                                                                        if (func1(data50) > 256) {
+                                                                          const err101 = {
+                                                                            instancePath:
+                                                                              instancePath +
+                                                                              '/commands/' +
+                                                                              i0 +
+                                                                              '/request/modelId',
+                                                                            schemaPath:
+                                                                              '#/properties/commands/items/properties/request/oneOf/0/properties/modelId/maxLength',
+                                                                            keyword: 'maxLength',
+                                                                            params: { limit: 256 },
+                                                                            message:
+                                                                              'must NOT have more than 256 characters',
+                                                                          };
+                                                                          if (vErrors === null) {
+                                                                            vErrors = [err101];
+                                                                          } else {
+                                                                            vErrors.push(err101);
+                                                                          }
+                                                                          errors++;
+                                                                        } else {
+                                                                          if (func1(data50) < 1) {
+                                                                            const err102 = {
+                                                                              instancePath:
+                                                                                instancePath +
+                                                                                '/commands/' +
+                                                                                i0 +
+                                                                                '/request/modelId',
+                                                                              schemaPath:
+                                                                                '#/properties/commands/items/properties/request/oneOf/0/properties/modelId/minLength',
+                                                                              keyword: 'minLength',
+                                                                              params: { limit: 1 },
+                                                                              message:
+                                                                                'must NOT have fewer than 1 characters',
+                                                                            };
+                                                                            if (vErrors === null) {
+                                                                              vErrors = [err102];
+                                                                            } else {
+                                                                              vErrors.push(err102);
+                                                                            }
+                                                                            errors++;
+                                                                          }
+                                                                        }
+                                                                      } else {
+                                                                        const err103 = {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/commands/' +
+                                                                            i0 +
+                                                                            '/request/modelId',
+                                                                          schemaPath:
+                                                                            '#/properties/commands/items/properties/request/oneOf/0/properties/modelId/type',
+                                                                          keyword: 'type',
+                                                                          params: {
+                                                                            type: 'string',
+                                                                          },
+                                                                          message: 'must be string',
+                                                                        };
+                                                                        if (vErrors === null) {
+                                                                          vErrors = [err103];
+                                                                        } else {
+                                                                          vErrors.push(err103);
+                                                                        }
+                                                                        errors++;
+                                                                      }
+                                                                    }
+                                                                    var valid6 =
+                                                                      _errs116 === errors;
+                                                                  } else {
+                                                                    var valid6 = true;
+                                                                  }
+                                                                  if (valid6) {
+                                                                    if (
+                                                                      data15.reasoningEffort !==
+                                                                      undefined
+                                                                    ) {
+                                                                      let data51 =
+                                                                        data15.reasoningEffort;
+                                                                      const _errs118 = errors;
+                                                                      if (
+                                                                        typeof data51 !== 'string'
+                                                                      ) {
+                                                                        const err104 = {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/commands/' +
+                                                                            i0 +
+                                                                            '/request/reasoningEffort',
+                                                                          schemaPath:
+                                                                            '#/properties/commands/items/properties/request/oneOf/0/properties/reasoningEffort/type',
+                                                                          keyword: 'type',
+                                                                          params: {
+                                                                            type: 'string',
+                                                                          },
+                                                                          message: 'must be string',
+                                                                        };
+                                                                        if (vErrors === null) {
+                                                                          vErrors = [err104];
+                                                                        } else {
+                                                                          vErrors.push(err104);
+                                                                        }
+                                                                        errors++;
+                                                                      }
+                                                                      if (
+                                                                        !(
+                                                                          data51 === 'none' ||
+                                                                          data51 === 'minimal' ||
+                                                                          data51 === 'low' ||
+                                                                          data51 === 'medium' ||
+                                                                          data51 === 'high' ||
+                                                                          data51 === 'xhigh' ||
+                                                                          data51 === 'max' ||
+                                                                          data51 === 'ultar'
+                                                                        )
+                                                                      ) {
+                                                                        const err105 = {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/commands/' +
+                                                                            i0 +
+                                                                            '/request/reasoningEffort',
+                                                                          schemaPath:
+                                                                            '#/properties/commands/items/properties/request/oneOf/0/properties/reasoningEffort/enum',
+                                                                          keyword: 'enum',
+                                                                          params: {
+                                                                            allowedValues:
+                                                                              schema501.properties
+                                                                                .commands.items
+                                                                                .properties.request
+                                                                                .oneOf[0].properties
+                                                                                .reasoningEffort
+                                                                                .enum,
+                                                                          },
+                                                                          message:
+                                                                            'must be equal to one of the allowed values',
+                                                                        };
+                                                                        if (vErrors === null) {
+                                                                          vErrors = [err105];
+                                                                        } else {
+                                                                          vErrors.push(err105);
+                                                                        }
+                                                                        errors++;
+                                                                      }
+                                                                      var valid6 =
+                                                                        _errs118 === errors;
+                                                                    } else {
+                                                                      var valid6 = true;
+                                                                    }
+                                                                  }
+                                                                }
                                                               }
                                                             }
                                                           }
@@ -188065,7 +188395,7 @@ function validate157(
                                                     }
                                                   }
                                                 } else {
-                                                  const err101 = {
+                                                  const err106 = {
                                                     instancePath:
                                                       instancePath + '/commands/' + i0 + '/request',
                                                     schemaPath:
@@ -188075,9 +188405,9 @@ function validate157(
                                                     message: 'must be object',
                                                   };
                                                   if (vErrors === null) {
-                                                    vErrors = [err101];
+                                                    vErrors = [err106];
                                                   } else {
-                                                    vErrors.push(err101);
+                                                    vErrors.push(err106);
                                                   }
                                                   errors++;
                                                 }
@@ -188088,8 +188418,8 @@ function validate157(
                                                 passing0 = 0;
                                                 var props1 = true;
                                               }
-                                              const _errs116 = errors;
-                                              if (errors === _errs116) {
+                                              const _errs120 = errors;
+                                              if (errors === _errs120) {
                                                 if (
                                                   data15 &&
                                                   typeof data15 == 'object' &&
@@ -188106,7 +188436,7 @@ function validate157(
                                                     (data15.contextSelectionId === undefined &&
                                                       (missing10 = 'contextSelectionId'))
                                                   ) {
-                                                    const err102 = {
+                                                    const err107 = {
                                                       instancePath:
                                                         instancePath +
                                                         '/commands/' +
@@ -188122,17 +188452,17 @@ function validate157(
                                                         "'",
                                                     };
                                                     if (vErrors === null) {
-                                                      vErrors = [err102];
+                                                      vErrors = [err107];
                                                     } else {
-                                                      vErrors.push(err102);
+                                                      vErrors.push(err107);
                                                     }
                                                     errors++;
                                                   } else {
                                                     if (data15.kind !== undefined) {
-                                                      let data50 = data15.kind;
-                                                      const _errs119 = errors;
-                                                      if (typeof data50 !== 'string') {
-                                                        const err103 = {
+                                                      let data52 = data15.kind;
+                                                      const _errs123 = errors;
+                                                      if (typeof data52 !== 'string') {
+                                                        const err108 = {
                                                           instancePath:
                                                             instancePath +
                                                             '/commands/' +
@@ -188145,14 +188475,14 @@ function validate157(
                                                           message: 'must be string',
                                                         };
                                                         if (vErrors === null) {
-                                                          vErrors = [err103];
+                                                          vErrors = [err108];
                                                         } else {
-                                                          vErrors.push(err103);
+                                                          vErrors.push(err108);
                                                         }
                                                         errors++;
                                                       }
-                                                      if (data50 !== 'input.follow_up') {
-                                                        const err104 = {
+                                                      if (data52 !== 'input.follow_up') {
+                                                        const err109 = {
                                                           instancePath:
                                                             instancePath +
                                                             '/commands/' +
@@ -188167,24 +188497,24 @@ function validate157(
                                                           message: 'must be equal to constant',
                                                         };
                                                         if (vErrors === null) {
-                                                          vErrors = [err104];
+                                                          vErrors = [err109];
                                                         } else {
-                                                          vErrors.push(err104);
+                                                          vErrors.push(err109);
                                                         }
                                                         errors++;
                                                       }
-                                                      var valid15 = _errs119 === errors;
+                                                      var valid15 = _errs123 === errors;
                                                     } else {
                                                       var valid15 = true;
                                                     }
                                                     if (valid15) {
                                                       if (data15.content !== undefined) {
-                                                        let data51 = data15.content;
-                                                        const _errs121 = errors;
-                                                        if (errors === _errs121) {
-                                                          if (typeof data51 === 'string') {
-                                                            if (func1(data51) > 1048576) {
-                                                              const err105 = {
+                                                        let data53 = data15.content;
+                                                        const _errs125 = errors;
+                                                        if (errors === _errs125) {
+                                                          if (typeof data53 === 'string') {
+                                                            if (func1(data53) > 1048576) {
+                                                              const err110 = {
                                                                 instancePath:
                                                                   instancePath +
                                                                   '/commands/' +
@@ -188198,14 +188528,14 @@ function validate157(
                                                                   'must NOT have more than 1048576 characters',
                                                               };
                                                               if (vErrors === null) {
-                                                                vErrors = [err105];
+                                                                vErrors = [err110];
                                                               } else {
-                                                                vErrors.push(err105);
+                                                                vErrors.push(err110);
                                                               }
                                                               errors++;
                                                             }
                                                           } else {
-                                                            const err106 = {
+                                                            const err111 = {
                                                               instancePath:
                                                                 instancePath +
                                                                 '/commands/' +
@@ -188218,25 +188548,25 @@ function validate157(
                                                               message: 'must be string',
                                                             };
                                                             if (vErrors === null) {
-                                                              vErrors = [err106];
+                                                              vErrors = [err111];
                                                             } else {
-                                                              vErrors.push(err106);
+                                                              vErrors.push(err111);
                                                             }
                                                             errors++;
                                                           }
                                                         }
-                                                        var valid15 = _errs121 === errors;
+                                                        var valid15 = _errs125 === errors;
                                                       } else {
                                                         var valid15 = true;
                                                       }
                                                       if (valid15) {
                                                         if (data15.images !== undefined) {
-                                                          let data52 = data15.images;
-                                                          const _errs123 = errors;
-                                                          if (errors === _errs123) {
-                                                            if (Array.isArray(data52)) {
-                                                              if (data52.length > 10) {
-                                                                const err107 = {
+                                                          let data54 = data15.images;
+                                                          const _errs127 = errors;
+                                                          if (errors === _errs127) {
+                                                            if (Array.isArray(data54)) {
+                                                              if (data54.length > 10) {
+                                                                const err112 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -188250,33 +188580,33 @@ function validate157(
                                                                     'must NOT have more than 10 items',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err107];
+                                                                  vErrors = [err112];
                                                                 } else {
-                                                                  vErrors.push(err107);
+                                                                  vErrors.push(err112);
                                                                 }
                                                                 errors++;
                                                               } else {
                                                                 var valid16 = true;
-                                                                const len3 = data52.length;
+                                                                const len3 = data54.length;
                                                                 for (let i3 = 0; i3 < len3; i3++) {
-                                                                  let data53 = data52[i3];
-                                                                  const _errs125 = errors;
-                                                                  if (errors === _errs125) {
+                                                                  let data55 = data54[i3];
+                                                                  const _errs129 = errors;
+                                                                  if (errors === _errs129) {
                                                                     if (
-                                                                      data53 &&
-                                                                      typeof data53 == 'object' &&
-                                                                      !Array.isArray(data53)
+                                                                      data55 &&
+                                                                      typeof data55 == 'object' &&
+                                                                      !Array.isArray(data55)
                                                                     ) {
                                                                       let missing11;
                                                                       if (
-                                                                        (data53.name ===
+                                                                        (data55.name ===
                                                                           undefined &&
                                                                           (missing11 = 'name')) ||
-                                                                        (data53.reference ===
+                                                                        (data55.reference ===
                                                                           undefined &&
                                                                           (missing11 = 'reference'))
                                                                       ) {
-                                                                        const err108 = {
+                                                                        const err113 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -188296,26 +188626,26 @@ function validate157(
                                                                             "'",
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err108];
+                                                                          vErrors = [err113];
                                                                         } else {
-                                                                          vErrors.push(err108);
+                                                                          vErrors.push(err113);
                                                                         }
                                                                         errors++;
                                                                       } else {
                                                                         if (
-                                                                          data53.name !== undefined
+                                                                          data55.name !== undefined
                                                                         ) {
-                                                                          let data54 = data53.name;
-                                                                          const _errs128 = errors;
-                                                                          if (errors === _errs128) {
+                                                                          let data56 = data55.name;
+                                                                          const _errs132 = errors;
+                                                                          if (errors === _errs132) {
                                                                             if (
-                                                                              typeof data54 ===
+                                                                              typeof data56 ===
                                                                               'string'
                                                                             ) {
                                                                               if (
-                                                                                func1(data54) > 512
+                                                                                func1(data56) > 512
                                                                               ) {
-                                                                                const err109 = {
+                                                                                const err114 = {
                                                                                   instancePath:
                                                                                     instancePath +
                                                                                     '/commands/' +
@@ -188337,19 +188667,19 @@ function validate157(
                                                                                   vErrors === null
                                                                                 ) {
                                                                                   vErrors = [
-                                                                                    err109,
+                                                                                    err114,
                                                                                   ];
                                                                                 } else {
                                                                                   vErrors.push(
-                                                                                    err109,
+                                                                                    err114,
                                                                                   );
                                                                                 }
                                                                                 errors++;
                                                                               } else {
                                                                                 if (
-                                                                                  func1(data54) < 1
+                                                                                  func1(data56) < 1
                                                                                 ) {
-                                                                                  const err110 = {
+                                                                                  const err115 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -188371,18 +188701,18 @@ function validate157(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err110,
+                                                                                      err115,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err110,
+                                                                                      err115,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 }
                                                                               }
                                                                             } else {
-                                                                              const err111 = {
+                                                                              const err116 = {
                                                                                 instancePath:
                                                                                   instancePath +
                                                                                   '/commands/' +
@@ -188402,75 +188732,75 @@ function validate157(
                                                                               if (
                                                                                 vErrors === null
                                                                               ) {
-                                                                                vErrors = [err111];
+                                                                                vErrors = [err116];
                                                                               } else {
                                                                                 vErrors.push(
-                                                                                  err111,
+                                                                                  err116,
                                                                                 );
                                                                               }
                                                                               errors++;
                                                                             }
                                                                           }
                                                                           var valid17 =
-                                                                            _errs128 === errors;
+                                                                            _errs132 === errors;
                                                                         } else {
                                                                           var valid17 = true;
                                                                         }
                                                                         if (valid17) {
                                                                           if (
-                                                                            data53.reference !==
+                                                                            data55.reference !==
                                                                             undefined
                                                                           ) {
-                                                                            let data55 =
-                                                                              data53.reference;
-                                                                            const _errs130 = errors;
+                                                                            let data57 =
+                                                                              data55.reference;
+                                                                            const _errs134 = errors;
                                                                             if (
-                                                                              errors === _errs130
+                                                                              errors === _errs134
                                                                             ) {
                                                                               if (
-                                                                                data55 &&
-                                                                                typeof data55 ==
+                                                                                data57 &&
+                                                                                typeof data57 ==
                                                                                   'object' &&
                                                                                 !Array.isArray(
-                                                                                  data55,
+                                                                                  data57,
                                                                                 )
                                                                               ) {
                                                                                 let missing12;
                                                                                 if (
-                                                                                  (data55.id ===
+                                                                                  (data57.id ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'id')) ||
-                                                                                  (data55.storeId ===
+                                                                                  (data57.storeId ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'storeId')) ||
-                                                                                  (data55.sessionId ===
+                                                                                  (data57.sessionId ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'sessionId')) ||
-                                                                                  (data55.subjectId ===
+                                                                                  (data57.subjectId ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'subjectId')) ||
-                                                                                  (data55.scope ===
+                                                                                  (data57.scope ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'scope')) ||
-                                                                                  (data55.hash ===
+                                                                                  (data57.hash ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'hash')) ||
-                                                                                  (data55.size ===
+                                                                                  (data57.size ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'size')) ||
-                                                                                  (data55.mediaType ===
+                                                                                  (data57.mediaType ===
                                                                                     undefined &&
                                                                                     (missing12 =
                                                                                       'mediaType'))
                                                                                 ) {
-                                                                                  const err112 = {
+                                                                                  const err117 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -188495,37 +188825,37 @@ function validate157(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err112,
+                                                                                      err117,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err112,
+                                                                                      err117,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 } else {
                                                                                   if (
-                                                                                    data55.id !==
+                                                                                    data57.id !==
                                                                                     undefined
                                                                                   ) {
-                                                                                    let data56 =
-                                                                                      data55.id;
-                                                                                    const _errs133 =
+                                                                                    let data58 =
+                                                                                      data57.id;
+                                                                                    const _errs137 =
                                                                                       errors;
                                                                                     if (
                                                                                       errors ===
-                                                                                      _errs133
+                                                                                      _errs137
                                                                                     ) {
                                                                                       if (
-                                                                                        typeof data56 ===
+                                                                                        typeof data58 ===
                                                                                         'string'
                                                                                       ) {
                                                                                         if (
                                                                                           func1(
-                                                                                            data56,
+                                                                                            data58,
                                                                                           ) > 128
                                                                                         ) {
-                                                                                          const err113 =
+                                                                                          const err118 =
                                                                                             {
                                                                                               instancePath:
                                                                                                 instancePath +
@@ -188551,21 +188881,21 @@ function validate157(
                                                                                           ) {
                                                                                             vErrors =
                                                                                               [
-                                                                                                err113,
+                                                                                                err118,
                                                                                               ];
                                                                                           } else {
                                                                                             vErrors.push(
-                                                                                              err113,
+                                                                                              err118,
                                                                                             );
                                                                                           }
                                                                                           errors++;
                                                                                         } else {
                                                                                           if (
                                                                                             func1(
-                                                                                              data56,
+                                                                                              data58,
                                                                                             ) < 1
                                                                                           ) {
-                                                                                            const err114 =
+                                                                                            const err119 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -188591,21 +188921,21 @@ function validate157(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err114,
+                                                                                                  err119,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err114,
+                                                                                                err119,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           } else {
                                                                                             if (
                                                                                               !pattern33.test(
-                                                                                                data56,
+                                                                                                data58,
                                                                                               )
                                                                                             ) {
-                                                                                              const err115 =
+                                                                                              const err120 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -188634,11 +188964,11 @@ function validate157(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err115,
+                                                                                                    err120,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err115,
+                                                                                                  err120,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
@@ -188646,7 +188976,7 @@ function validate157(
                                                                                           }
                                                                                         }
                                                                                       } else {
-                                                                                        const err116 =
+                                                                                        const err121 =
                                                                                           {
                                                                                             instancePath:
                                                                                               instancePath +
@@ -188672,45 +189002,45 @@ function validate157(
                                                                                         ) {
                                                                                           vErrors =
                                                                                             [
-                                                                                              err116,
+                                                                                              err121,
                                                                                             ];
                                                                                         } else {
                                                                                           vErrors.push(
-                                                                                            err116,
+                                                                                            err121,
                                                                                           );
                                                                                         }
                                                                                         errors++;
                                                                                       }
                                                                                     }
                                                                                     var valid18 =
-                                                                                      _errs133 ===
+                                                                                      _errs137 ===
                                                                                       errors;
                                                                                   } else {
                                                                                     var valid18 = true;
                                                                                   }
                                                                                   if (valid18) {
                                                                                     if (
-                                                                                      data55.storeId !==
+                                                                                      data57.storeId !==
                                                                                       undefined
                                                                                     ) {
-                                                                                      let data57 =
-                                                                                        data55.storeId;
-                                                                                      const _errs135 =
+                                                                                      let data59 =
+                                                                                        data57.storeId;
+                                                                                      const _errs139 =
                                                                                         errors;
                                                                                       if (
                                                                                         errors ===
-                                                                                        _errs135
+                                                                                        _errs139
                                                                                       ) {
                                                                                         if (
-                                                                                          typeof data57 ===
+                                                                                          typeof data59 ===
                                                                                           'string'
                                                                                         ) {
                                                                                           if (
                                                                                             func1(
-                                                                                              data57,
+                                                                                              data59,
                                                                                             ) > 128
                                                                                           ) {
-                                                                                            const err117 =
+                                                                                            const err122 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -188736,21 +189066,21 @@ function validate157(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err117,
+                                                                                                  err122,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err117,
+                                                                                                err122,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           } else {
                                                                                             if (
                                                                                               func1(
-                                                                                                data57,
+                                                                                                data59,
                                                                                               ) < 1
                                                                                             ) {
-                                                                                              const err118 =
+                                                                                              const err123 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -188776,21 +189106,21 @@ function validate157(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err118,
+                                                                                                    err123,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err118,
+                                                                                                  err123,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             } else {
                                                                                               if (
                                                                                                 !pattern33.test(
-                                                                                                  data57,
+                                                                                                  data59,
                                                                                                 )
                                                                                               ) {
-                                                                                                const err119 =
+                                                                                                const err124 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -188819,11 +189149,11 @@ function validate157(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err119,
+                                                                                                      err124,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err119,
+                                                                                                    err124,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
@@ -188831,7 +189161,7 @@ function validate157(
                                                                                             }
                                                                                           }
                                                                                         } else {
-                                                                                          const err120 =
+                                                                                          const err125 =
                                                                                             {
                                                                                               instancePath:
                                                                                                 instancePath +
@@ -188857,46 +189187,46 @@ function validate157(
                                                                                           ) {
                                                                                             vErrors =
                                                                                               [
-                                                                                                err120,
+                                                                                                err125,
                                                                                               ];
                                                                                           } else {
                                                                                             vErrors.push(
-                                                                                              err120,
+                                                                                              err125,
                                                                                             );
                                                                                           }
                                                                                           errors++;
                                                                                         }
                                                                                       }
                                                                                       var valid18 =
-                                                                                        _errs135 ===
+                                                                                        _errs139 ===
                                                                                         errors;
                                                                                     } else {
                                                                                       var valid18 = true;
                                                                                     }
                                                                                     if (valid18) {
                                                                                       if (
-                                                                                        data55.sessionId !==
+                                                                                        data57.sessionId !==
                                                                                         undefined
                                                                                       ) {
-                                                                                        let data58 =
-                                                                                          data55.sessionId;
-                                                                                        const _errs137 =
+                                                                                        let data60 =
+                                                                                          data57.sessionId;
+                                                                                        const _errs141 =
                                                                                           errors;
                                                                                         if (
                                                                                           errors ===
-                                                                                          _errs137
+                                                                                          _errs141
                                                                                         ) {
                                                                                           if (
-                                                                                            typeof data58 ===
+                                                                                            typeof data60 ===
                                                                                             'string'
                                                                                           ) {
                                                                                             if (
                                                                                               func1(
-                                                                                                data58,
+                                                                                                data60,
                                                                                               ) >
                                                                                               128
                                                                                             ) {
-                                                                                              const err121 =
+                                                                                              const err126 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -188922,22 +189252,22 @@ function validate157(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err121,
+                                                                                                    err126,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err121,
+                                                                                                  err126,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             } else {
                                                                                               if (
                                                                                                 func1(
-                                                                                                  data58,
+                                                                                                  data60,
                                                                                                 ) <
                                                                                                 1
                                                                                               ) {
-                                                                                                const err122 =
+                                                                                                const err127 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -188963,21 +189293,21 @@ function validate157(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err122,
+                                                                                                      err127,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err122,
+                                                                                                    err127,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               } else {
                                                                                                 if (
                                                                                                   !pattern33.test(
-                                                                                                    data58,
+                                                                                                    data60,
                                                                                                   )
                                                                                                 ) {
-                                                                                                  const err123 =
+                                                                                                  const err128 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -189006,11 +189336,11 @@ function validate157(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err123,
+                                                                                                        err128,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err123,
+                                                                                                      err128,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
@@ -189018,7 +189348,7 @@ function validate157(
                                                                                               }
                                                                                             }
                                                                                           } else {
-                                                                                            const err124 =
+                                                                                            const err129 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -189044,46 +189374,46 @@ function validate157(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err124,
+                                                                                                  err129,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err124,
+                                                                                                err129,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           }
                                                                                         }
                                                                                         var valid18 =
-                                                                                          _errs137 ===
+                                                                                          _errs141 ===
                                                                                           errors;
                                                                                       } else {
                                                                                         var valid18 = true;
                                                                                       }
                                                                                       if (valid18) {
                                                                                         if (
-                                                                                          data55.subjectId !==
+                                                                                          data57.subjectId !==
                                                                                           undefined
                                                                                         ) {
-                                                                                          let data59 =
-                                                                                            data55.subjectId;
-                                                                                          const _errs139 =
+                                                                                          let data61 =
+                                                                                            data57.subjectId;
+                                                                                          const _errs143 =
                                                                                             errors;
                                                                                           if (
                                                                                             errors ===
-                                                                                            _errs139
+                                                                                            _errs143
                                                                                           ) {
                                                                                             if (
-                                                                                              typeof data59 ===
+                                                                                              typeof data61 ===
                                                                                               'string'
                                                                                             ) {
                                                                                               if (
                                                                                                 func1(
-                                                                                                  data59,
+                                                                                                  data61,
                                                                                                 ) >
                                                                                                 256
                                                                                               ) {
-                                                                                                const err125 =
+                                                                                                const err130 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -189109,22 +189439,22 @@ function validate157(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err125,
+                                                                                                      err130,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err125,
+                                                                                                    err130,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               } else {
                                                                                                 if (
                                                                                                   func1(
-                                                                                                    data59,
+                                                                                                    data61,
                                                                                                   ) <
                                                                                                   1
                                                                                                 ) {
-                                                                                                  const err126 =
+                                                                                                  const err131 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -189150,18 +189480,18 @@ function validate157(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err126,
+                                                                                                        err131,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err126,
+                                                                                                      err131,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 }
                                                                                               }
                                                                                             } else {
-                                                                                              const err127 =
+                                                                                              const err132 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -189187,18 +189517,18 @@ function validate157(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err127,
+                                                                                                    err132,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err127,
+                                                                                                  err132,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             }
                                                                                           }
                                                                                           var valid18 =
-                                                                                            _errs139 ===
+                                                                                            _errs143 ===
                                                                                             errors;
                                                                                         } else {
                                                                                           var valid18 = true;
@@ -189207,37 +189537,37 @@ function validate157(
                                                                                           valid18
                                                                                         ) {
                                                                                           if (
-                                                                                            data55.scope !==
+                                                                                            data57.scope !==
                                                                                             undefined
                                                                                           ) {
-                                                                                            let data60 =
-                                                                                              data55.scope;
-                                                                                            const _errs141 =
+                                                                                            let data62 =
+                                                                                              data57.scope;
+                                                                                            const _errs145 =
                                                                                               errors;
                                                                                             if (
                                                                                               errors ===
-                                                                                              _errs141
+                                                                                              _errs145
                                                                                             ) {
                                                                                               if (
-                                                                                                data60 &&
-                                                                                                typeof data60 ==
+                                                                                                data62 &&
+                                                                                                typeof data62 ==
                                                                                                   'object' &&
                                                                                                 !Array.isArray(
-                                                                                                  data60,
+                                                                                                  data62,
                                                                                                 )
                                                                                               ) {
                                                                                                 let missing13;
                                                                                                 if (
-                                                                                                  (data60.kind ===
+                                                                                                  (data62.kind ===
                                                                                                     undefined &&
                                                                                                     (missing13 =
                                                                                                       'kind')) ||
-                                                                                                  (data60.id ===
+                                                                                                  (data62.id ===
                                                                                                     undefined &&
                                                                                                     (missing13 =
                                                                                                       'id'))
                                                                                                 ) {
-                                                                                                  const err128 =
+                                                                                                  const err133 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -189266,28 +189596,28 @@ function validate157(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err128,
+                                                                                                        err133,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err128,
+                                                                                                      err133,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 } else {
                                                                                                   if (
-                                                                                                    data60.kind !==
+                                                                                                    data62.kind !==
                                                                                                     undefined
                                                                                                   ) {
-                                                                                                    let data61 =
-                                                                                                      data60.kind;
-                                                                                                    const _errs144 =
+                                                                                                    let data63 =
+                                                                                                      data62.kind;
+                                                                                                    const _errs148 =
                                                                                                       errors;
                                                                                                     if (
-                                                                                                      typeof data61 !==
+                                                                                                      typeof data63 !==
                                                                                                       'string'
                                                                                                     ) {
-                                                                                                      const err129 =
+                                                                                                      const err134 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -189313,20 +189643,20 @@ function validate157(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err129,
+                                                                                                            err134,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err129,
+                                                                                                          err134,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     }
                                                                                                     if (
-                                                                                                      data61 !==
+                                                                                                      data63 !==
                                                                                                       'session'
                                                                                                     ) {
-                                                                                                      const err130 =
+                                                                                                      const err135 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -189353,17 +189683,17 @@ function validate157(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err130,
+                                                                                                            err135,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err130,
+                                                                                                          err135,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     }
                                                                                                     var valid19 =
-                                                                                                      _errs144 ===
+                                                                                                      _errs148 ===
                                                                                                       errors;
                                                                                                   } else {
                                                                                                     var valid19 = true;
@@ -189372,28 +189702,28 @@ function validate157(
                                                                                                     valid19
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      data60.id !==
+                                                                                                      data62.id !==
                                                                                                       undefined
                                                                                                     ) {
-                                                                                                      let data62 =
-                                                                                                        data60.id;
-                                                                                                      const _errs146 =
+                                                                                                      let data64 =
+                                                                                                        data62.id;
+                                                                                                      const _errs150 =
                                                                                                         errors;
                                                                                                       if (
                                                                                                         errors ===
-                                                                                                        _errs146
+                                                                                                        _errs150
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          typeof data62 ===
+                                                                                                          typeof data64 ===
                                                                                                           'string'
                                                                                                         ) {
                                                                                                           if (
                                                                                                             func1(
-                                                                                                              data62,
+                                                                                                              data64,
                                                                                                             ) >
                                                                                                             128
                                                                                                           ) {
-                                                                                                            const err131 =
+                                                                                                            const err136 =
                                                                                                               {
                                                                                                                 instancePath:
                                                                                                                   instancePath +
@@ -189419,22 +189749,22 @@ function validate157(
                                                                                                             ) {
                                                                                                               vErrors =
                                                                                                                 [
-                                                                                                                  err131,
+                                                                                                                  err136,
                                                                                                                 ];
                                                                                                             } else {
                                                                                                               vErrors.push(
-                                                                                                                err131,
+                                                                                                                err136,
                                                                                                               );
                                                                                                             }
                                                                                                             errors++;
                                                                                                           } else {
                                                                                                             if (
                                                                                                               func1(
-                                                                                                                data62,
+                                                                                                                data64,
                                                                                                               ) <
                                                                                                               1
                                                                                                             ) {
-                                                                                                              const err132 =
+                                                                                                              const err137 =
                                                                                                                 {
                                                                                                                   instancePath:
                                                                                                                     instancePath +
@@ -189460,21 +189790,21 @@ function validate157(
                                                                                                               ) {
                                                                                                                 vErrors =
                                                                                                                   [
-                                                                                                                    err132,
+                                                                                                                    err137,
                                                                                                                   ];
                                                                                                               } else {
                                                                                                                 vErrors.push(
-                                                                                                                  err132,
+                                                                                                                  err137,
                                                                                                                 );
                                                                                                               }
                                                                                                               errors++;
                                                                                                             } else {
                                                                                                               if (
                                                                                                                 !pattern33.test(
-                                                                                                                  data62,
+                                                                                                                  data64,
                                                                                                                 )
                                                                                                               ) {
-                                                                                                                const err133 =
+                                                                                                                const err138 =
                                                                                                                   {
                                                                                                                     instancePath:
                                                                                                                       instancePath +
@@ -189503,11 +189833,11 @@ function validate157(
                                                                                                                 ) {
                                                                                                                   vErrors =
                                                                                                                     [
-                                                                                                                      err133,
+                                                                                                                      err138,
                                                                                                                     ];
                                                                                                                 } else {
                                                                                                                   vErrors.push(
-                                                                                                                    err133,
+                                                                                                                    err138,
                                                                                                                   );
                                                                                                                 }
                                                                                                                 errors++;
@@ -189515,7 +189845,7 @@ function validate157(
                                                                                                             }
                                                                                                           }
                                                                                                         } else {
-                                                                                                          const err134 =
+                                                                                                          const err139 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -189541,18 +189871,18 @@ function validate157(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err134,
+                                                                                                                err139,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err134,
+                                                                                                              err139,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         }
                                                                                                       }
                                                                                                       var valid19 =
-                                                                                                        _errs146 ===
+                                                                                                        _errs150 ===
                                                                                                         errors;
                                                                                                     } else {
                                                                                                       var valid19 = true;
@@ -189560,7 +189890,7 @@ function validate157(
                                                                                                   }
                                                                                                 }
                                                                                               } else {
-                                                                                                const err135 =
+                                                                                                const err140 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -189586,18 +189916,18 @@ function validate157(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err135,
+                                                                                                      err140,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err135,
+                                                                                                    err140,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               }
                                                                                             }
                                                                                             var valid18 =
-                                                                                              _errs141 ===
+                                                                                              _errs145 ===
                                                                                               errors;
                                                                                           } else {
                                                                                             var valid18 = true;
@@ -189606,27 +189936,27 @@ function validate157(
                                                                                             valid18
                                                                                           ) {
                                                                                             if (
-                                                                                              data55.hash !==
+                                                                                              data57.hash !==
                                                                                               undefined
                                                                                             ) {
-                                                                                              let data63 =
-                                                                                                data55.hash;
-                                                                                              const _errs148 =
+                                                                                              let data65 =
+                                                                                                data57.hash;
+                                                                                              const _errs152 =
                                                                                                 errors;
                                                                                               if (
                                                                                                 errors ===
-                                                                                                _errs148
+                                                                                                _errs152
                                                                                               ) {
                                                                                                 if (
-                                                                                                  typeof data63 ===
+                                                                                                  typeof data65 ===
                                                                                                   'string'
                                                                                                 ) {
                                                                                                   if (
                                                                                                     !pattern9.test(
-                                                                                                      data63,
+                                                                                                      data65,
                                                                                                     )
                                                                                                   ) {
-                                                                                                    const err136 =
+                                                                                                    const err141 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -189655,17 +189985,17 @@ function validate157(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err136,
+                                                                                                          err141,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err136,
+                                                                                                        err141,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                 } else {
-                                                                                                  const err137 =
+                                                                                                  const err142 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -189691,18 +190021,18 @@ function validate157(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err137,
+                                                                                                        err142,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err137,
+                                                                                                      err142,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 }
                                                                                               }
                                                                                               var valid18 =
-                                                                                                _errs148 ===
+                                                                                                _errs152 ===
                                                                                                 errors;
                                                                                             } else {
                                                                                               var valid18 = true;
@@ -189711,28 +190041,28 @@ function validate157(
                                                                                               valid18
                                                                                             ) {
                                                                                               if (
-                                                                                                data55.size !==
+                                                                                                data57.size !==
                                                                                                 undefined
                                                                                               ) {
-                                                                                                let data64 =
-                                                                                                  data55.size;
-                                                                                                const _errs150 =
+                                                                                                let data66 =
+                                                                                                  data57.size;
+                                                                                                const _errs154 =
                                                                                                   errors;
                                                                                                 if (
                                                                                                   errors ===
-                                                                                                  _errs150
+                                                                                                  _errs154
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    typeof data64 ===
+                                                                                                    typeof data66 ===
                                                                                                     'string'
                                                                                                   ) {
                                                                                                     if (
                                                                                                       func1(
-                                                                                                        data64,
+                                                                                                        data66,
                                                                                                       ) >
                                                                                                       8
                                                                                                     ) {
-                                                                                                      const err138 =
+                                                                                                      const err143 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -189758,21 +190088,21 @@ function validate157(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err138,
+                                                                                                            err143,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err138,
+                                                                                                          err143,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     } else {
                                                                                                       if (
                                                                                                         !pattern38.test(
-                                                                                                          data64,
+                                                                                                          data66,
                                                                                                         )
                                                                                                       ) {
-                                                                                                        const err139 =
+                                                                                                        const err144 =
                                                                                                           {
                                                                                                             instancePath:
                                                                                                               instancePath +
@@ -189801,18 +190131,18 @@ function validate157(
                                                                                                         ) {
                                                                                                           vErrors =
                                                                                                             [
-                                                                                                              err139,
+                                                                                                              err144,
                                                                                                             ];
                                                                                                         } else {
                                                                                                           vErrors.push(
-                                                                                                            err139,
+                                                                                                            err144,
                                                                                                           );
                                                                                                         }
                                                                                                         errors++;
                                                                                                       }
                                                                                                     }
                                                                                                   } else {
-                                                                                                    const err140 =
+                                                                                                    const err145 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -189838,18 +190168,18 @@ function validate157(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err140,
+                                                                                                          err145,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err140,
+                                                                                                        err145,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                 }
                                                                                                 var valid18 =
-                                                                                                  _errs150 ===
+                                                                                                  _errs154 ===
                                                                                                   errors;
                                                                                               } else {
                                                                                                 var valid18 = true;
@@ -189858,18 +190188,18 @@ function validate157(
                                                                                                 valid18
                                                                                               ) {
                                                                                                 if (
-                                                                                                  data55.mediaType !==
+                                                                                                  data57.mediaType !==
                                                                                                   undefined
                                                                                                 ) {
-                                                                                                  let data65 =
-                                                                                                    data55.mediaType;
-                                                                                                  const _errs152 =
+                                                                                                  let data67 =
+                                                                                                    data57.mediaType;
+                                                                                                  const _errs156 =
                                                                                                     errors;
                                                                                                   if (
-                                                                                                    typeof data65 !==
+                                                                                                    typeof data67 !==
                                                                                                     'string'
                                                                                                   ) {
-                                                                                                    const err141 =
+                                                                                                    const err146 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -189895,28 +190225,28 @@ function validate157(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err141,
+                                                                                                          err146,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err141,
+                                                                                                        err146,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                   if (
                                                                                                     !(
-                                                                                                      data65 ===
+                                                                                                      data67 ===
                                                                                                         'image/png' ||
-                                                                                                      data65 ===
+                                                                                                      data67 ===
                                                                                                         'image/jpeg' ||
-                                                                                                      data65 ===
+                                                                                                      data67 ===
                                                                                                         'image/webp' ||
-                                                                                                      data65 ===
+                                                                                                      data67 ===
                                                                                                         'image/gif'
                                                                                                     )
                                                                                                   ) {
-                                                                                                    const err142 =
+                                                                                                    const err147 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -189957,17 +190287,17 @@ function validate157(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err142,
+                                                                                                          err147,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err142,
+                                                                                                        err147,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                   var valid18 =
-                                                                                                    _errs152 ===
+                                                                                                    _errs156 ===
                                                                                                     errors;
                                                                                                 } else {
                                                                                                   var valid18 = true;
@@ -189981,7 +190311,7 @@ function validate157(
                                                                                   }
                                                                                 }
                                                                               } else {
-                                                                                const err143 = {
+                                                                                const err148 = {
                                                                                   instancePath:
                                                                                     instancePath +
                                                                                     '/commands/' +
@@ -190002,25 +190332,25 @@ function validate157(
                                                                                   vErrors === null
                                                                                 ) {
                                                                                   vErrors = [
-                                                                                    err143,
+                                                                                    err148,
                                                                                   ];
                                                                                 } else {
                                                                                   vErrors.push(
-                                                                                    err143,
+                                                                                    err148,
                                                                                   );
                                                                                 }
                                                                                 errors++;
                                                                               }
                                                                             }
                                                                             var valid17 =
-                                                                              _errs130 === errors;
+                                                                              _errs134 === errors;
                                                                           } else {
                                                                             var valid17 = true;
                                                                           }
                                                                         }
                                                                       }
                                                                     } else {
-                                                                      const err144 = {
+                                                                      const err149 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -190034,21 +190364,21 @@ function validate157(
                                                                         message: 'must be object',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err144];
+                                                                        vErrors = [err149];
                                                                       } else {
-                                                                        vErrors.push(err144);
+                                                                        vErrors.push(err149);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                   }
-                                                                  var valid16 = _errs125 === errors;
+                                                                  var valid16 = _errs129 === errors;
                                                                   if (!valid16) {
                                                                     break;
                                                                   }
                                                                 }
                                                               }
                                                             } else {
-                                                              const err145 = {
+                                                              const err150 = {
                                                                 instancePath:
                                                                   instancePath +
                                                                   '/commands/' +
@@ -190061,25 +190391,25 @@ function validate157(
                                                                 message: 'must be array',
                                                               };
                                                               if (vErrors === null) {
-                                                                vErrors = [err145];
+                                                                vErrors = [err150];
                                                               } else {
-                                                                vErrors.push(err145);
+                                                                vErrors.push(err150);
                                                               }
                                                               errors++;
                                                             }
                                                           }
-                                                          var valid15 = _errs123 === errors;
+                                                          var valid15 = _errs127 === errors;
                                                         } else {
                                                           var valid15 = true;
                                                         }
                                                         if (valid15) {
                                                           if (data15.files !== undefined) {
-                                                            let data66 = data15.files;
-                                                            const _errs154 = errors;
-                                                            if (errors === _errs154) {
-                                                              if (Array.isArray(data66)) {
-                                                                if (data66.length > 128) {
-                                                                  const err146 = {
+                                                            let data68 = data15.files;
+                                                            const _errs158 = errors;
+                                                            if (errors === _errs158) {
+                                                              if (Array.isArray(data68)) {
+                                                                if (data68.length > 128) {
+                                                                  const err151 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -190093,37 +190423,37 @@ function validate157(
                                                                       'must NOT have more than 128 items',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err146];
+                                                                    vErrors = [err151];
                                                                   } else {
-                                                                    vErrors.push(err146);
+                                                                    vErrors.push(err151);
                                                                   }
                                                                   errors++;
                                                                 } else {
                                                                   var valid20 = true;
-                                                                  const len4 = data66.length;
+                                                                  const len4 = data68.length;
                                                                   for (
                                                                     let i4 = 0;
                                                                     i4 < len4;
                                                                     i4++
                                                                   ) {
-                                                                    let data67 = data66[i4];
-                                                                    const _errs156 = errors;
-                                                                    if (errors === _errs156) {
+                                                                    let data69 = data68[i4];
+                                                                    const _errs160 = errors;
+                                                                    if (errors === _errs160) {
                                                                       if (
-                                                                        data67 &&
-                                                                        typeof data67 == 'object' &&
-                                                                        !Array.isArray(data67)
+                                                                        data69 &&
+                                                                        typeof data69 == 'object' &&
+                                                                        !Array.isArray(data69)
                                                                       ) {
                                                                         let missing14;
                                                                         if (
-                                                                          (data67.name ===
+                                                                          (data69.name ===
                                                                             undefined &&
                                                                             (missing14 = 'name')) ||
-                                                                          (data67.uri ===
+                                                                          (data69.uri ===
                                                                             undefined &&
                                                                             (missing14 = 'uri'))
                                                                         ) {
-                                                                          const err147 = {
+                                                                          const err152 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -190143,31 +190473,31 @@ function validate157(
                                                                               "'",
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err147];
+                                                                            vErrors = [err152];
                                                                           } else {
-                                                                            vErrors.push(err147);
+                                                                            vErrors.push(err152);
                                                                           }
                                                                           errors++;
                                                                         } else {
                                                                           if (
-                                                                            data67.name !==
+                                                                            data69.name !==
                                                                             undefined
                                                                           ) {
-                                                                            let data68 =
-                                                                              data67.name;
-                                                                            const _errs159 = errors;
+                                                                            let data70 =
+                                                                              data69.name;
+                                                                            const _errs163 = errors;
                                                                             if (
-                                                                              errors === _errs159
+                                                                              errors === _errs163
                                                                             ) {
                                                                               if (
-                                                                                typeof data68 ===
+                                                                                typeof data70 ===
                                                                                 'string'
                                                                               ) {
                                                                                 if (
-                                                                                  func1(data68) >
+                                                                                  func1(data70) >
                                                                                   512
                                                                                 ) {
-                                                                                  const err148 = {
+                                                                                  const err153 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -190189,20 +190519,20 @@ function validate157(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err148,
+                                                                                      err153,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err148,
+                                                                                      err153,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 } else {
                                                                                   if (
-                                                                                    func1(data68) <
+                                                                                    func1(data70) <
                                                                                     1
                                                                                   ) {
-                                                                                    const err149 = {
+                                                                                    const err154 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -190225,18 +190555,18 @@ function validate157(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err149,
+                                                                                        err154,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err149,
+                                                                                        err154,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   }
                                                                                 }
                                                                               } else {
-                                                                                const err150 = {
+                                                                                const err155 = {
                                                                                   instancePath:
                                                                                     instancePath +
                                                                                     '/commands/' +
@@ -190257,42 +190587,42 @@ function validate157(
                                                                                   vErrors === null
                                                                                 ) {
                                                                                   vErrors = [
-                                                                                    err150,
+                                                                                    err155,
                                                                                   ];
                                                                                 } else {
                                                                                   vErrors.push(
-                                                                                    err150,
+                                                                                    err155,
                                                                                   );
                                                                                 }
                                                                                 errors++;
                                                                               }
                                                                             }
                                                                             var valid21 =
-                                                                              _errs159 === errors;
+                                                                              _errs163 === errors;
                                                                           } else {
                                                                             var valid21 = true;
                                                                           }
                                                                           if (valid21) {
                                                                             if (
-                                                                              data67.uri !==
+                                                                              data69.uri !==
                                                                               undefined
                                                                             ) {
-                                                                              let data69 =
-                                                                                data67.uri;
-                                                                              const _errs161 =
+                                                                              let data71 =
+                                                                                data69.uri;
+                                                                              const _errs165 =
                                                                                 errors;
                                                                               if (
-                                                                                errors === _errs161
+                                                                                errors === _errs165
                                                                               ) {
                                                                                 if (
-                                                                                  typeof data69 ===
+                                                                                  typeof data71 ===
                                                                                   'string'
                                                                                 ) {
                                                                                   if (
-                                                                                    func1(data69) >
+                                                                                    func1(data71) >
                                                                                     8192
                                                                                   ) {
-                                                                                    const err151 = {
+                                                                                    const err156 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -190315,21 +190645,21 @@ function validate157(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err151,
+                                                                                        err156,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err151,
+                                                                                        err156,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   } else {
                                                                                     if (
                                                                                       func1(
-                                                                                        data69,
+                                                                                        data71,
                                                                                       ) < 1
                                                                                     ) {
-                                                                                      const err152 =
+                                                                                      const err157 =
                                                                                         {
                                                                                           instancePath:
                                                                                             instancePath +
@@ -190353,21 +190683,21 @@ function validate157(
                                                                                         null
                                                                                       ) {
                                                                                         vErrors = [
-                                                                                          err152,
+                                                                                          err157,
                                                                                         ];
                                                                                       } else {
                                                                                         vErrors.push(
-                                                                                          err152,
+                                                                                          err157,
                                                                                         );
                                                                                       }
                                                                                       errors++;
                                                                                     } else {
                                                                                       if (
                                                                                         !pattern661.test(
-                                                                                          data69,
+                                                                                          data71,
                                                                                         )
                                                                                       ) {
-                                                                                        const err153 =
+                                                                                        const err158 =
                                                                                           {
                                                                                             instancePath:
                                                                                               instancePath +
@@ -190396,11 +190726,11 @@ function validate157(
                                                                                         ) {
                                                                                           vErrors =
                                                                                             [
-                                                                                              err153,
+                                                                                              err158,
                                                                                             ];
                                                                                         } else {
                                                                                           vErrors.push(
-                                                                                            err153,
+                                                                                            err158,
                                                                                           );
                                                                                         }
                                                                                         errors++;
@@ -190408,7 +190738,7 @@ function validate157(
                                                                                     }
                                                                                   }
                                                                                 } else {
-                                                                                  const err154 = {
+                                                                                  const err159 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -190429,78 +190759,78 @@ function validate157(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err154,
+                                                                                      err159,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err154,
+                                                                                      err159,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 }
                                                                               }
                                                                               var valid21 =
-                                                                                _errs161 === errors;
+                                                                                _errs165 === errors;
                                                                             } else {
                                                                               var valid21 = true;
                                                                             }
                                                                             if (valid21) {
                                                                               if (
-                                                                                data67.reference !==
+                                                                                data69.reference !==
                                                                                 undefined
                                                                               ) {
-                                                                                let data70 =
-                                                                                  data67.reference;
-                                                                                const _errs163 =
+                                                                                let data72 =
+                                                                                  data69.reference;
+                                                                                const _errs167 =
                                                                                   errors;
                                                                                 if (
                                                                                   errors ===
-                                                                                  _errs163
+                                                                                  _errs167
                                                                                 ) {
                                                                                   if (
-                                                                                    data70 &&
-                                                                                    typeof data70 ==
+                                                                                    data72 &&
+                                                                                    typeof data72 ==
                                                                                       'object' &&
                                                                                     !Array.isArray(
-                                                                                      data70,
+                                                                                      data72,
                                                                                     )
                                                                                   ) {
                                                                                     let missing15;
                                                                                     if (
-                                                                                      (data70.id ===
+                                                                                      (data72.id ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'id')) ||
-                                                                                      (data70.storeId ===
+                                                                                      (data72.storeId ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'storeId')) ||
-                                                                                      (data70.sessionId ===
+                                                                                      (data72.sessionId ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'sessionId')) ||
-                                                                                      (data70.subjectId ===
+                                                                                      (data72.subjectId ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'subjectId')) ||
-                                                                                      (data70.scope ===
+                                                                                      (data72.scope ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'scope')) ||
-                                                                                      (data70.hash ===
+                                                                                      (data72.hash ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'hash')) ||
-                                                                                      (data70.size ===
+                                                                                      (data72.size ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'size')) ||
-                                                                                      (data70.mediaType ===
+                                                                                      (data72.mediaType ===
                                                                                         undefined &&
                                                                                         (missing15 =
                                                                                           'mediaType'))
                                                                                     ) {
-                                                                                      const err155 =
+                                                                                      const err160 =
                                                                                         {
                                                                                           instancePath:
                                                                                             instancePath +
@@ -190527,37 +190857,37 @@ function validate157(
                                                                                         null
                                                                                       ) {
                                                                                         vErrors = [
-                                                                                          err155,
+                                                                                          err160,
                                                                                         ];
                                                                                       } else {
                                                                                         vErrors.push(
-                                                                                          err155,
+                                                                                          err160,
                                                                                         );
                                                                                       }
                                                                                       errors++;
                                                                                     } else {
                                                                                       if (
-                                                                                        data70.id !==
+                                                                                        data72.id !==
                                                                                         undefined
                                                                                       ) {
-                                                                                        let data71 =
-                                                                                          data70.id;
-                                                                                        const _errs166 =
+                                                                                        let data73 =
+                                                                                          data72.id;
+                                                                                        const _errs170 =
                                                                                           errors;
                                                                                         if (
                                                                                           errors ===
-                                                                                          _errs166
+                                                                                          _errs170
                                                                                         ) {
                                                                                           if (
-                                                                                            typeof data71 ===
+                                                                                            typeof data73 ===
                                                                                             'string'
                                                                                           ) {
                                                                                             if (
                                                                                               !pattern662.test(
-                                                                                                data71,
+                                                                                                data73,
                                                                                               )
                                                                                             ) {
-                                                                                              const err156 =
+                                                                                              const err161 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -190586,17 +190916,17 @@ function validate157(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err156,
+                                                                                                    err161,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err156,
+                                                                                                  err161,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             }
                                                                                           } else {
-                                                                                            const err157 =
+                                                                                            const err162 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -190622,46 +190952,46 @@ function validate157(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err157,
+                                                                                                  err162,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err157,
+                                                                                                err162,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           }
                                                                                         }
                                                                                         var valid22 =
-                                                                                          _errs166 ===
+                                                                                          _errs170 ===
                                                                                           errors;
                                                                                       } else {
                                                                                         var valid22 = true;
                                                                                       }
                                                                                       if (valid22) {
                                                                                         if (
-                                                                                          data70.storeId !==
+                                                                                          data72.storeId !==
                                                                                           undefined
                                                                                         ) {
-                                                                                          let data72 =
-                                                                                            data70.storeId;
-                                                                                          const _errs168 =
+                                                                                          let data74 =
+                                                                                            data72.storeId;
+                                                                                          const _errs172 =
                                                                                             errors;
                                                                                           if (
                                                                                             errors ===
-                                                                                            _errs168
+                                                                                            _errs172
                                                                                           ) {
                                                                                             if (
-                                                                                              typeof data72 ===
+                                                                                              typeof data74 ===
                                                                                               'string'
                                                                                             ) {
                                                                                               if (
                                                                                                 func1(
-                                                                                                  data72,
+                                                                                                  data74,
                                                                                                 ) >
                                                                                                 128
                                                                                               ) {
-                                                                                                const err158 =
+                                                                                                const err163 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -190687,22 +191017,22 @@ function validate157(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err158,
+                                                                                                      err163,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err158,
+                                                                                                    err163,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               } else {
                                                                                                 if (
                                                                                                   func1(
-                                                                                                    data72,
+                                                                                                    data74,
                                                                                                   ) <
                                                                                                   1
                                                                                                 ) {
-                                                                                                  const err159 =
+                                                                                                  const err164 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -190728,21 +191058,21 @@ function validate157(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err159,
+                                                                                                        err164,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err159,
+                                                                                                      err164,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 } else {
                                                                                                   if (
                                                                                                     !pattern33.test(
-                                                                                                      data72,
+                                                                                                      data74,
                                                                                                     )
                                                                                                   ) {
-                                                                                                    const err160 =
+                                                                                                    const err165 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -190771,11 +191101,11 @@ function validate157(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err160,
+                                                                                                          err165,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err160,
+                                                                                                        err165,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
@@ -190783,7 +191113,7 @@ function validate157(
                                                                                                 }
                                                                                               }
                                                                                             } else {
-                                                                                              const err161 =
+                                                                                              const err166 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -190809,18 +191139,18 @@ function validate157(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err161,
+                                                                                                    err166,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err161,
+                                                                                                  err166,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             }
                                                                                           }
                                                                                           var valid22 =
-                                                                                            _errs168 ===
+                                                                                            _errs172 ===
                                                                                             errors;
                                                                                         } else {
                                                                                           var valid22 = true;
@@ -190829,28 +191159,28 @@ function validate157(
                                                                                           valid22
                                                                                         ) {
                                                                                           if (
-                                                                                            data70.sessionId !==
+                                                                                            data72.sessionId !==
                                                                                             undefined
                                                                                           ) {
-                                                                                            let data73 =
-                                                                                              data70.sessionId;
-                                                                                            const _errs170 =
+                                                                                            let data75 =
+                                                                                              data72.sessionId;
+                                                                                            const _errs174 =
                                                                                               errors;
                                                                                             if (
                                                                                               errors ===
-                                                                                              _errs170
+                                                                                              _errs174
                                                                                             ) {
                                                                                               if (
-                                                                                                typeof data73 ===
+                                                                                                typeof data75 ===
                                                                                                 'string'
                                                                                               ) {
                                                                                                 if (
                                                                                                   func1(
-                                                                                                    data73,
+                                                                                                    data75,
                                                                                                   ) >
                                                                                                   128
                                                                                                 ) {
-                                                                                                  const err162 =
+                                                                                                  const err167 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -190876,22 +191206,22 @@ function validate157(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err162,
+                                                                                                        err167,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err162,
+                                                                                                      err167,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 } else {
                                                                                                   if (
                                                                                                     func1(
-                                                                                                      data73,
+                                                                                                      data75,
                                                                                                     ) <
                                                                                                     1
                                                                                                   ) {
-                                                                                                    const err163 =
+                                                                                                    const err168 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -190917,21 +191247,21 @@ function validate157(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err163,
+                                                                                                          err168,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err163,
+                                                                                                        err168,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   } else {
                                                                                                     if (
                                                                                                       !pattern33.test(
-                                                                                                        data73,
+                                                                                                        data75,
                                                                                                       )
                                                                                                     ) {
-                                                                                                      const err164 =
+                                                                                                      const err169 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -190960,11 +191290,11 @@ function validate157(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err164,
+                                                                                                            err169,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err164,
+                                                                                                          err169,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
@@ -190972,7 +191302,7 @@ function validate157(
                                                                                                   }
                                                                                                 }
                                                                                               } else {
-                                                                                                const err165 =
+                                                                                                const err170 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -190998,18 +191328,18 @@ function validate157(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err165,
+                                                                                                      err170,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err165,
+                                                                                                    err170,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               }
                                                                                             }
                                                                                             var valid22 =
-                                                                                              _errs170 ===
+                                                                                              _errs174 ===
                                                                                               errors;
                                                                                           } else {
                                                                                             var valid22 = true;
@@ -191018,28 +191348,28 @@ function validate157(
                                                                                             valid22
                                                                                           ) {
                                                                                             if (
-                                                                                              data70.subjectId !==
+                                                                                              data72.subjectId !==
                                                                                               undefined
                                                                                             ) {
-                                                                                              let data74 =
-                                                                                                data70.subjectId;
-                                                                                              const _errs172 =
+                                                                                              let data76 =
+                                                                                                data72.subjectId;
+                                                                                              const _errs176 =
                                                                                                 errors;
                                                                                               if (
                                                                                                 errors ===
-                                                                                                _errs172
+                                                                                                _errs176
                                                                                               ) {
                                                                                                 if (
-                                                                                                  typeof data74 ===
+                                                                                                  typeof data76 ===
                                                                                                   'string'
                                                                                                 ) {
                                                                                                   if (
                                                                                                     func1(
-                                                                                                      data74,
+                                                                                                      data76,
                                                                                                     ) >
                                                                                                     256
                                                                                                   ) {
-                                                                                                    const err166 =
+                                                                                                    const err171 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -191065,22 +191395,22 @@ function validate157(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err166,
+                                                                                                          err171,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err166,
+                                                                                                        err171,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   } else {
                                                                                                     if (
                                                                                                       func1(
-                                                                                                        data74,
+                                                                                                        data76,
                                                                                                       ) <
                                                                                                       1
                                                                                                     ) {
-                                                                                                      const err167 =
+                                                                                                      const err172 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -191106,18 +191436,18 @@ function validate157(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err167,
+                                                                                                            err172,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err167,
+                                                                                                          err172,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     }
                                                                                                   }
                                                                                                 } else {
-                                                                                                  const err168 =
+                                                                                                  const err173 =
                                                                                                     {
                                                                                                       instancePath:
                                                                                                         instancePath +
@@ -191143,18 +191473,18 @@ function validate157(
                                                                                                   ) {
                                                                                                     vErrors =
                                                                                                       [
-                                                                                                        err168,
+                                                                                                        err173,
                                                                                                       ];
                                                                                                   } else {
                                                                                                     vErrors.push(
-                                                                                                      err168,
+                                                                                                      err173,
                                                                                                     );
                                                                                                   }
                                                                                                   errors++;
                                                                                                 }
                                                                                               }
                                                                                               var valid22 =
-                                                                                                _errs172 ===
+                                                                                                _errs176 ===
                                                                                                 errors;
                                                                                             } else {
                                                                                               var valid22 = true;
@@ -191163,37 +191493,37 @@ function validate157(
                                                                                               valid22
                                                                                             ) {
                                                                                               if (
-                                                                                                data70.scope !==
+                                                                                                data72.scope !==
                                                                                                 undefined
                                                                                               ) {
-                                                                                                let data75 =
-                                                                                                  data70.scope;
-                                                                                                const _errs174 =
+                                                                                                let data77 =
+                                                                                                  data72.scope;
+                                                                                                const _errs178 =
                                                                                                   errors;
                                                                                                 if (
                                                                                                   errors ===
-                                                                                                  _errs174
+                                                                                                  _errs178
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    data75 &&
-                                                                                                    typeof data75 ==
+                                                                                                    data77 &&
+                                                                                                    typeof data77 ==
                                                                                                       'object' &&
                                                                                                     !Array.isArray(
-                                                                                                      data75,
+                                                                                                      data77,
                                                                                                     )
                                                                                                   ) {
                                                                                                     let missing16;
                                                                                                     if (
-                                                                                                      (data75.kind ===
+                                                                                                      (data77.kind ===
                                                                                                         undefined &&
                                                                                                         (missing16 =
                                                                                                           'kind')) ||
-                                                                                                      (data75.id ===
+                                                                                                      (data77.id ===
                                                                                                         undefined &&
                                                                                                         (missing16 =
                                                                                                           'id'))
                                                                                                     ) {
-                                                                                                      const err169 =
+                                                                                                      const err174 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -191222,28 +191552,28 @@ function validate157(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err169,
+                                                                                                            err174,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err169,
+                                                                                                          err174,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     } else {
                                                                                                       if (
-                                                                                                        data75.kind !==
+                                                                                                        data77.kind !==
                                                                                                         undefined
                                                                                                       ) {
-                                                                                                        let data76 =
-                                                                                                          data75.kind;
-                                                                                                        const _errs177 =
+                                                                                                        let data78 =
+                                                                                                          data77.kind;
+                                                                                                        const _errs181 =
                                                                                                           errors;
                                                                                                         if (
-                                                                                                          typeof data76 !==
+                                                                                                          typeof data78 !==
                                                                                                           'string'
                                                                                                         ) {
-                                                                                                          const err170 =
+                                                                                                          const err175 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -191269,20 +191599,20 @@ function validate157(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err170,
+                                                                                                                err175,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err170,
+                                                                                                              err175,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         }
                                                                                                         if (
-                                                                                                          data76 !==
+                                                                                                          data78 !==
                                                                                                           'session'
                                                                                                         ) {
-                                                                                                          const err171 =
+                                                                                                          const err176 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -191309,17 +191639,17 @@ function validate157(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err171,
+                                                                                                                err176,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err171,
+                                                                                                              err176,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         }
                                                                                                         var valid23 =
-                                                                                                          _errs177 ===
+                                                                                                          _errs181 ===
                                                                                                           errors;
                                                                                                       } else {
                                                                                                         var valid23 = true;
@@ -191328,28 +191658,28 @@ function validate157(
                                                                                                         valid23
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          data75.id !==
+                                                                                                          data77.id !==
                                                                                                           undefined
                                                                                                         ) {
-                                                                                                          let data77 =
-                                                                                                            data75.id;
-                                                                                                          const _errs179 =
+                                                                                                          let data79 =
+                                                                                                            data77.id;
+                                                                                                          const _errs183 =
                                                                                                             errors;
                                                                                                           if (
                                                                                                             errors ===
-                                                                                                            _errs179
+                                                                                                            _errs183
                                                                                                           ) {
                                                                                                             if (
-                                                                                                              typeof data77 ===
+                                                                                                              typeof data79 ===
                                                                                                               'string'
                                                                                                             ) {
                                                                                                               if (
                                                                                                                 func1(
-                                                                                                                  data77,
+                                                                                                                  data79,
                                                                                                                 ) >
                                                                                                                 128
                                                                                                               ) {
-                                                                                                                const err172 =
+                                                                                                                const err177 =
                                                                                                                   {
                                                                                                                     instancePath:
                                                                                                                       instancePath +
@@ -191375,22 +191705,22 @@ function validate157(
                                                                                                                 ) {
                                                                                                                   vErrors =
                                                                                                                     [
-                                                                                                                      err172,
+                                                                                                                      err177,
                                                                                                                     ];
                                                                                                                 } else {
                                                                                                                   vErrors.push(
-                                                                                                                    err172,
+                                                                                                                    err177,
                                                                                                                   );
                                                                                                                 }
                                                                                                                 errors++;
                                                                                                               } else {
                                                                                                                 if (
                                                                                                                   func1(
-                                                                                                                    data77,
+                                                                                                                    data79,
                                                                                                                   ) <
                                                                                                                   1
                                                                                                                 ) {
-                                                                                                                  const err173 =
+                                                                                                                  const err178 =
                                                                                                                     {
                                                                                                                       instancePath:
                                                                                                                         instancePath +
@@ -191416,21 +191746,21 @@ function validate157(
                                                                                                                   ) {
                                                                                                                     vErrors =
                                                                                                                       [
-                                                                                                                        err173,
+                                                                                                                        err178,
                                                                                                                       ];
                                                                                                                   } else {
                                                                                                                     vErrors.push(
-                                                                                                                      err173,
+                                                                                                                      err178,
                                                                                                                     );
                                                                                                                   }
                                                                                                                   errors++;
                                                                                                                 } else {
                                                                                                                   if (
                                                                                                                     !pattern33.test(
-                                                                                                                      data77,
+                                                                                                                      data79,
                                                                                                                     )
                                                                                                                   ) {
-                                                                                                                    const err174 =
+                                                                                                                    const err179 =
                                                                                                                       {
                                                                                                                         instancePath:
                                                                                                                           instancePath +
@@ -191459,11 +191789,11 @@ function validate157(
                                                                                                                     ) {
                                                                                                                       vErrors =
                                                                                                                         [
-                                                                                                                          err174,
+                                                                                                                          err179,
                                                                                                                         ];
                                                                                                                     } else {
                                                                                                                       vErrors.push(
-                                                                                                                        err174,
+                                                                                                                        err179,
                                                                                                                       );
                                                                                                                     }
                                                                                                                     errors++;
@@ -191471,7 +191801,7 @@ function validate157(
                                                                                                                 }
                                                                                                               }
                                                                                                             } else {
-                                                                                                              const err175 =
+                                                                                                              const err180 =
                                                                                                                 {
                                                                                                                   instancePath:
                                                                                                                     instancePath +
@@ -191497,18 +191827,18 @@ function validate157(
                                                                                                               ) {
                                                                                                                 vErrors =
                                                                                                                   [
-                                                                                                                    err175,
+                                                                                                                    err180,
                                                                                                                   ];
                                                                                                               } else {
                                                                                                                 vErrors.push(
-                                                                                                                  err175,
+                                                                                                                  err180,
                                                                                                                 );
                                                                                                               }
                                                                                                               errors++;
                                                                                                             }
                                                                                                           }
                                                                                                           var valid23 =
-                                                                                                            _errs179 ===
+                                                                                                            _errs183 ===
                                                                                                             errors;
                                                                                                         } else {
                                                                                                           var valid23 = true;
@@ -191516,7 +191846,7 @@ function validate157(
                                                                                                       }
                                                                                                     }
                                                                                                   } else {
-                                                                                                    const err176 =
+                                                                                                    const err181 =
                                                                                                       {
                                                                                                         instancePath:
                                                                                                           instancePath +
@@ -191542,18 +191872,18 @@ function validate157(
                                                                                                     ) {
                                                                                                       vErrors =
                                                                                                         [
-                                                                                                          err176,
+                                                                                                          err181,
                                                                                                         ];
                                                                                                     } else {
                                                                                                       vErrors.push(
-                                                                                                        err176,
+                                                                                                        err181,
                                                                                                       );
                                                                                                     }
                                                                                                     errors++;
                                                                                                   }
                                                                                                 }
                                                                                                 var valid22 =
-                                                                                                  _errs174 ===
+                                                                                                  _errs178 ===
                                                                                                   errors;
                                                                                               } else {
                                                                                                 var valid22 = true;
@@ -191562,27 +191892,27 @@ function validate157(
                                                                                                 valid22
                                                                                               ) {
                                                                                                 if (
-                                                                                                  data70.hash !==
+                                                                                                  data72.hash !==
                                                                                                   undefined
                                                                                                 ) {
-                                                                                                  let data78 =
-                                                                                                    data70.hash;
-                                                                                                  const _errs181 =
+                                                                                                  let data80 =
+                                                                                                    data72.hash;
+                                                                                                  const _errs185 =
                                                                                                     errors;
                                                                                                   if (
                                                                                                     errors ===
-                                                                                                    _errs181
+                                                                                                    _errs185
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      typeof data78 ===
+                                                                                                      typeof data80 ===
                                                                                                       'string'
                                                                                                     ) {
                                                                                                       if (
                                                                                                         !pattern9.test(
-                                                                                                          data78,
+                                                                                                          data80,
                                                                                                         )
                                                                                                       ) {
-                                                                                                        const err177 =
+                                                                                                        const err182 =
                                                                                                           {
                                                                                                             instancePath:
                                                                                                               instancePath +
@@ -191611,17 +191941,17 @@ function validate157(
                                                                                                         ) {
                                                                                                           vErrors =
                                                                                                             [
-                                                                                                              err177,
+                                                                                                              err182,
                                                                                                             ];
                                                                                                         } else {
                                                                                                           vErrors.push(
-                                                                                                            err177,
+                                                                                                            err182,
                                                                                                           );
                                                                                                         }
                                                                                                         errors++;
                                                                                                       }
                                                                                                     } else {
-                                                                                                      const err178 =
+                                                                                                      const err183 =
                                                                                                         {
                                                                                                           instancePath:
                                                                                                             instancePath +
@@ -191647,18 +191977,18 @@ function validate157(
                                                                                                       ) {
                                                                                                         vErrors =
                                                                                                           [
-                                                                                                            err178,
+                                                                                                            err183,
                                                                                                           ];
                                                                                                       } else {
                                                                                                         vErrors.push(
-                                                                                                          err178,
+                                                                                                          err183,
                                                                                                         );
                                                                                                       }
                                                                                                       errors++;
                                                                                                     }
                                                                                                   }
                                                                                                   var valid22 =
-                                                                                                    _errs181 ===
+                                                                                                    _errs185 ===
                                                                                                     errors;
                                                                                                 } else {
                                                                                                   var valid22 = true;
@@ -191667,28 +191997,28 @@ function validate157(
                                                                                                   valid22
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    data70.size !==
+                                                                                                    data72.size !==
                                                                                                     undefined
                                                                                                   ) {
-                                                                                                    let data79 =
-                                                                                                      data70.size;
-                                                                                                    const _errs183 =
+                                                                                                    let data81 =
+                                                                                                      data72.size;
+                                                                                                    const _errs187 =
                                                                                                       errors;
                                                                                                     if (
                                                                                                       errors ===
-                                                                                                      _errs183
+                                                                                                      _errs187
                                                                                                     ) {
                                                                                                       if (
-                                                                                                        typeof data79 ===
+                                                                                                        typeof data81 ===
                                                                                                         'string'
                                                                                                       ) {
                                                                                                         if (
                                                                                                           func1(
-                                                                                                            data79,
+                                                                                                            data81,
                                                                                                           ) >
                                                                                                           16
                                                                                                         ) {
-                                                                                                          const err179 =
+                                                                                                          const err184 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -191714,21 +192044,21 @@ function validate157(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err179,
+                                                                                                                err184,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err179,
+                                                                                                              err184,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         } else {
                                                                                                           if (
                                                                                                             !pattern38.test(
-                                                                                                              data79,
+                                                                                                              data81,
                                                                                                             )
                                                                                                           ) {
-                                                                                                            const err180 =
+                                                                                                            const err185 =
                                                                                                               {
                                                                                                                 instancePath:
                                                                                                                   instancePath +
@@ -191757,18 +192087,18 @@ function validate157(
                                                                                                             ) {
                                                                                                               vErrors =
                                                                                                                 [
-                                                                                                                  err180,
+                                                                                                                  err185,
                                                                                                                 ];
                                                                                                             } else {
                                                                                                               vErrors.push(
-                                                                                                                err180,
+                                                                                                                err185,
                                                                                                               );
                                                                                                             }
                                                                                                             errors++;
                                                                                                           }
                                                                                                         }
                                                                                                       } else {
-                                                                                                        const err181 =
+                                                                                                        const err186 =
                                                                                                           {
                                                                                                             instancePath:
                                                                                                               instancePath +
@@ -191794,18 +192124,18 @@ function validate157(
                                                                                                         ) {
                                                                                                           vErrors =
                                                                                                             [
-                                                                                                              err181,
+                                                                                                              err186,
                                                                                                             ];
                                                                                                         } else {
                                                                                                           vErrors.push(
-                                                                                                            err181,
+                                                                                                            err186,
                                                                                                           );
                                                                                                         }
                                                                                                         errors++;
                                                                                                       }
                                                                                                     }
                                                                                                     var valid22 =
-                                                                                                      _errs183 ===
+                                                                                                      _errs187 ===
                                                                                                       errors;
                                                                                                   } else {
                                                                                                     var valid22 = true;
@@ -191814,28 +192144,28 @@ function validate157(
                                                                                                     valid22
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      data70.mediaType !==
+                                                                                                      data72.mediaType !==
                                                                                                       undefined
                                                                                                     ) {
-                                                                                                      let data80 =
-                                                                                                        data70.mediaType;
-                                                                                                      const _errs185 =
+                                                                                                      let data82 =
+                                                                                                        data72.mediaType;
+                                                                                                      const _errs189 =
                                                                                                         errors;
                                                                                                       if (
                                                                                                         errors ===
-                                                                                                        _errs185
+                                                                                                        _errs189
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          typeof data80 ===
+                                                                                                          typeof data82 ===
                                                                                                           'string'
                                                                                                         ) {
                                                                                                           if (
                                                                                                             func1(
-                                                                                                              data80,
+                                                                                                              data82,
                                                                                                             ) >
                                                                                                             256
                                                                                                           ) {
-                                                                                                            const err182 =
+                                                                                                            const err187 =
                                                                                                               {
                                                                                                                 instancePath:
                                                                                                                   instancePath +
@@ -191861,22 +192191,22 @@ function validate157(
                                                                                                             ) {
                                                                                                               vErrors =
                                                                                                                 [
-                                                                                                                  err182,
+                                                                                                                  err187,
                                                                                                                 ];
                                                                                                             } else {
                                                                                                               vErrors.push(
-                                                                                                                err182,
+                                                                                                                err187,
                                                                                                               );
                                                                                                             }
                                                                                                             errors++;
                                                                                                           } else {
                                                                                                             if (
                                                                                                               func1(
-                                                                                                                data80,
+                                                                                                                data82,
                                                                                                               ) <
                                                                                                               1
                                                                                                             ) {
-                                                                                                              const err183 =
+                                                                                                              const err188 =
                                                                                                                 {
                                                                                                                   instancePath:
                                                                                                                     instancePath +
@@ -191902,18 +192232,18 @@ function validate157(
                                                                                                               ) {
                                                                                                                 vErrors =
                                                                                                                   [
-                                                                                                                    err183,
+                                                                                                                    err188,
                                                                                                                   ];
                                                                                                               } else {
                                                                                                                 vErrors.push(
-                                                                                                                  err183,
+                                                                                                                  err188,
                                                                                                                 );
                                                                                                               }
                                                                                                               errors++;
                                                                                                             }
                                                                                                           }
                                                                                                         } else {
-                                                                                                          const err184 =
+                                                                                                          const err189 =
                                                                                                             {
                                                                                                               instancePath:
                                                                                                                 instancePath +
@@ -191939,18 +192269,18 @@ function validate157(
                                                                                                           ) {
                                                                                                             vErrors =
                                                                                                               [
-                                                                                                                err184,
+                                                                                                                err189,
                                                                                                               ];
                                                                                                           } else {
                                                                                                             vErrors.push(
-                                                                                                              err184,
+                                                                                                              err189,
                                                                                                             );
                                                                                                           }
                                                                                                           errors++;
                                                                                                         }
                                                                                                       }
                                                                                                       var valid22 =
-                                                                                                        _errs185 ===
+                                                                                                        _errs189 ===
                                                                                                         errors;
                                                                                                     } else {
                                                                                                       var valid22 = true;
@@ -191964,7 +192294,7 @@ function validate157(
                                                                                       }
                                                                                     }
                                                                                   } else {
-                                                                                    const err185 = {
+                                                                                    const err190 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -191987,18 +192317,18 @@ function validate157(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err185,
+                                                                                        err190,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err185,
+                                                                                        err190,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   }
                                                                                 }
                                                                                 var valid21 =
-                                                                                  _errs163 ===
+                                                                                  _errs167 ===
                                                                                   errors;
                                                                               } else {
                                                                                 var valid21 = true;
@@ -192007,7 +192337,7 @@ function validate157(
                                                                           }
                                                                         }
                                                                       } else {
-                                                                        const err186 = {
+                                                                        const err191 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -192023,22 +192353,22 @@ function validate157(
                                                                           message: 'must be object',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err186];
+                                                                          vErrors = [err191];
                                                                         } else {
-                                                                          vErrors.push(err186);
+                                                                          vErrors.push(err191);
                                                                         }
                                                                         errors++;
                                                                       }
                                                                     }
                                                                     var valid20 =
-                                                                      _errs156 === errors;
+                                                                      _errs160 === errors;
                                                                     if (!valid20) {
                                                                       break;
                                                                     }
                                                                   }
                                                                 }
                                                               } else {
-                                                                const err187 = {
+                                                                const err192 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -192051,28 +192381,28 @@ function validate157(
                                                                   message: 'must be array',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err187];
+                                                                  vErrors = [err192];
                                                                 } else {
-                                                                  vErrors.push(err187);
+                                                                  vErrors.push(err192);
                                                                 }
                                                                 errors++;
                                                               }
                                                             }
-                                                            var valid15 = _errs154 === errors;
+                                                            var valid15 = _errs158 === errors;
                                                           } else {
                                                             var valid15 = true;
                                                           }
                                                           if (valid15) {
                                                             if (data15.afterRunId !== undefined) {
-                                                              let data81 = data15.afterRunId;
-                                                              const _errs187 = errors;
-                                                              const _errs188 = errors;
+                                                              let data83 = data15.afterRunId;
+                                                              const _errs191 = errors;
+                                                              const _errs192 = errors;
                                                               let valid24 = false;
-                                                              const _errs189 = errors;
-                                                              if (errors === _errs189) {
-                                                                if (typeof data81 === 'string') {
-                                                                  if (func1(data81) > 128) {
-                                                                    const err188 = {
+                                                              const _errs193 = errors;
+                                                              if (errors === _errs193) {
+                                                                if (typeof data83 === 'string') {
+                                                                  if (func1(data83) > 128) {
+                                                                    const err193 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -192086,14 +192416,14 @@ function validate157(
                                                                         'must NOT have more than 128 characters',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err188];
+                                                                      vErrors = [err193];
                                                                     } else {
-                                                                      vErrors.push(err188);
+                                                                      vErrors.push(err193);
                                                                     }
                                                                     errors++;
                                                                   } else {
-                                                                    if (func1(data81) < 1) {
-                                                                      const err189 = {
+                                                                    if (func1(data83) < 1) {
+                                                                      const err194 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -192107,14 +192437,14 @@ function validate157(
                                                                           'must NOT have fewer than 1 characters',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err189];
+                                                                        vErrors = [err194];
                                                                       } else {
-                                                                        vErrors.push(err189);
+                                                                        vErrors.push(err194);
                                                                       }
                                                                       errors++;
                                                                     } else {
-                                                                      if (!pattern33.test(data81)) {
-                                                                        const err190 = {
+                                                                      if (!pattern33.test(data83)) {
+                                                                        const err195 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -192133,16 +192463,16 @@ function validate157(
                                                                             '"',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err190];
+                                                                          vErrors = [err195];
                                                                         } else {
-                                                                          vErrors.push(err190);
+                                                                          vErrors.push(err195);
                                                                         }
                                                                         errors++;
                                                                       }
                                                                     }
                                                                   }
                                                                 } else {
-                                                                  const err191 = {
+                                                                  const err196 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -192155,18 +192485,18 @@ function validate157(
                                                                     message: 'must be string',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err191];
+                                                                    vErrors = [err196];
                                                                   } else {
-                                                                    vErrors.push(err191);
+                                                                    vErrors.push(err196);
                                                                   }
                                                                   errors++;
                                                                 }
                                                               }
-                                                              var _valid2 = _errs189 === errors;
+                                                              var _valid2 = _errs193 === errors;
                                                               valid24 = valid24 || _valid2;
-                                                              const _errs191 = errors;
-                                                              if (data81 !== null) {
-                                                                const err192 = {
+                                                              const _errs195 = errors;
+                                                              if (data83 !== null) {
+                                                                const err197 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -192179,16 +192509,16 @@ function validate157(
                                                                   message: 'must be null',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err192];
+                                                                  vErrors = [err197];
                                                                 } else {
-                                                                  vErrors.push(err192);
+                                                                  vErrors.push(err197);
                                                                 }
                                                                 errors++;
                                                               }
-                                                              var _valid2 = _errs191 === errors;
+                                                              var _valid2 = _errs195 === errors;
                                                               valid24 = valid24 || _valid2;
                                                               if (!valid24) {
-                                                                const err193 = {
+                                                                const err198 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -192202,22 +192532,22 @@ function validate157(
                                                                     'must match a schema in anyOf',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err193];
+                                                                  vErrors = [err198];
                                                                 } else {
-                                                                  vErrors.push(err193);
+                                                                  vErrors.push(err198);
                                                                 }
                                                                 errors++;
                                                               } else {
-                                                                errors = _errs188;
+                                                                errors = _errs192;
                                                                 if (vErrors !== null) {
-                                                                  if (_errs188) {
-                                                                    vErrors.length = _errs188;
+                                                                  if (_errs192) {
+                                                                    vErrors.length = _errs192;
                                                                   } else {
                                                                     vErrors = null;
                                                                   }
                                                                 }
                                                               }
-                                                              var valid15 = _errs187 === errors;
+                                                              var valid15 = _errs191 === errors;
                                                             } else {
                                                               var valid15 = true;
                                                             }
@@ -192226,13 +192556,13 @@ function validate157(
                                                                 data15.contextSelectionId !==
                                                                 undefined
                                                               ) {
-                                                                let data82 =
+                                                                let data84 =
                                                                   data15.contextSelectionId;
-                                                                const _errs193 = errors;
-                                                                if (errors === _errs193) {
-                                                                  if (typeof data82 === 'string') {
-                                                                    if (func1(data82) > 128) {
-                                                                      const err194 = {
+                                                                const _errs197 = errors;
+                                                                if (errors === _errs197) {
+                                                                  if (typeof data84 === 'string') {
+                                                                    if (func1(data84) > 128) {
+                                                                      const err199 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -192246,14 +192576,14 @@ function validate157(
                                                                           'must NOT have more than 128 characters',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err194];
+                                                                        vErrors = [err199];
                                                                       } else {
-                                                                        vErrors.push(err194);
+                                                                        vErrors.push(err199);
                                                                       }
                                                                       errors++;
                                                                     } else {
-                                                                      if (func1(data82) < 1) {
-                                                                        const err195 = {
+                                                                      if (func1(data84) < 1) {
+                                                                        const err200 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -192267,16 +192597,16 @@ function validate157(
                                                                             'must NOT have fewer than 1 characters',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err195];
+                                                                          vErrors = [err200];
                                                                         } else {
-                                                                          vErrors.push(err195);
+                                                                          vErrors.push(err200);
                                                                         }
                                                                         errors++;
                                                                       } else {
                                                                         if (
-                                                                          !pattern33.test(data82)
+                                                                          !pattern33.test(data84)
                                                                         ) {
-                                                                          const err196 = {
+                                                                          const err201 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -192295,16 +192625,16 @@ function validate157(
                                                                               '"',
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err196];
+                                                                            vErrors = [err201];
                                                                           } else {
-                                                                            vErrors.push(err196);
+                                                                            vErrors.push(err201);
                                                                           }
                                                                           errors++;
                                                                         }
                                                                       }
                                                                     }
                                                                   } else {
-                                                                    const err197 = {
+                                                                    const err202 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -192317,27 +192647,27 @@ function validate157(
                                                                       message: 'must be string',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err197];
+                                                                      vErrors = [err202];
                                                                     } else {
-                                                                      vErrors.push(err197);
+                                                                      vErrors.push(err202);
                                                                     }
                                                                     errors++;
                                                                   }
                                                                 }
-                                                                var valid15 = _errs193 === errors;
+                                                                var valid15 = _errs197 === errors;
                                                               } else {
                                                                 var valid15 = true;
                                                               }
                                                               if (valid15) {
                                                                 if (data15.modelId !== undefined) {
-                                                                  let data83 = data15.modelId;
-                                                                  const _errs195 = errors;
-                                                                  if (errors === _errs195) {
+                                                                  let data85 = data15.modelId;
+                                                                  const _errs199 = errors;
+                                                                  if (errors === _errs199) {
                                                                     if (
-                                                                      typeof data83 === 'string'
+                                                                      typeof data85 === 'string'
                                                                     ) {
-                                                                      if (func1(data83) > 256) {
-                                                                        const err198 = {
+                                                                      if (func1(data85) > 256) {
+                                                                        const err203 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -192351,14 +192681,14 @@ function validate157(
                                                                             'must NOT have more than 256 characters',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err198];
+                                                                          vErrors = [err203];
                                                                         } else {
-                                                                          vErrors.push(err198);
+                                                                          vErrors.push(err203);
                                                                         }
                                                                         errors++;
                                                                       } else {
-                                                                        if (func1(data83) < 1) {
-                                                                          const err199 = {
+                                                                        if (func1(data85) < 1) {
+                                                                          const err204 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -192372,15 +192702,15 @@ function validate157(
                                                                               'must NOT have fewer than 1 characters',
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err199];
+                                                                            vErrors = [err204];
                                                                           } else {
-                                                                            vErrors.push(err199);
+                                                                            vErrors.push(err204);
                                                                           }
                                                                           errors++;
                                                                         }
                                                                       }
                                                                     } else {
-                                                                      const err200 = {
+                                                                      const err205 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -192393,14 +192723,14 @@ function validate157(
                                                                         message: 'must be string',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err200];
+                                                                        vErrors = [err205];
                                                                       } else {
-                                                                        vErrors.push(err200);
+                                                                        vErrors.push(err205);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                   }
-                                                                  var valid15 = _errs195 === errors;
+                                                                  var valid15 = _errs199 === errors;
                                                                 } else {
                                                                   var valid15 = true;
                                                                 }
@@ -192409,13 +192739,13 @@ function validate157(
                                                                     data15.reasoningEffort !==
                                                                     undefined
                                                                   ) {
-                                                                    let data84 =
+                                                                    let data86 =
                                                                       data15.reasoningEffort;
-                                                                    const _errs197 = errors;
+                                                                    const _errs201 = errors;
                                                                     if (
-                                                                      typeof data84 !== 'string'
+                                                                      typeof data86 !== 'string'
                                                                     ) {
-                                                                      const err201 = {
+                                                                      const err206 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -192428,25 +192758,25 @@ function validate157(
                                                                         message: 'must be string',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err201];
+                                                                        vErrors = [err206];
                                                                       } else {
-                                                                        vErrors.push(err201);
+                                                                        vErrors.push(err206);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                     if (
                                                                       !(
-                                                                        data84 === 'none' ||
-                                                                        data84 === 'minimal' ||
-                                                                        data84 === 'low' ||
-                                                                        data84 === 'medium' ||
-                                                                        data84 === 'high' ||
-                                                                        data84 === 'xhigh' ||
-                                                                        data84 === 'max' ||
-                                                                        data84 === 'ultar'
+                                                                        data86 === 'none' ||
+                                                                        data86 === 'minimal' ||
+                                                                        data86 === 'low' ||
+                                                                        data86 === 'medium' ||
+                                                                        data86 === 'high' ||
+                                                                        data86 === 'xhigh' ||
+                                                                        data86 === 'max' ||
+                                                                        data86 === 'ultar'
                                                                       )
                                                                     ) {
-                                                                      const err202 = {
+                                                                      const err207 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -192467,14 +192797,14 @@ function validate157(
                                                                           'must be equal to one of the allowed values',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err202];
+                                                                        vErrors = [err207];
                                                                       } else {
-                                                                        vErrors.push(err202);
+                                                                        vErrors.push(err207);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                     var valid15 =
-                                                                      _errs197 === errors;
+                                                                      _errs201 === errors;
                                                                   } else {
                                                                     var valid15 = true;
                                                                   }
@@ -192483,13 +192813,13 @@ function validate157(
                                                                       data15.selectedSkills !==
                                                                       undefined
                                                                     ) {
-                                                                      let data85 =
+                                                                      let data87 =
                                                                         data15.selectedSkills;
-                                                                      const _errs199 = errors;
-                                                                      if (errors === _errs199) {
-                                                                        if (Array.isArray(data85)) {
-                                                                          if (data85.length > 256) {
-                                                                            const err203 = {
+                                                                      const _errs203 = errors;
+                                                                      if (errors === _errs203) {
+                                                                        if (Array.isArray(data87)) {
+                                                                          if (data87.length > 256) {
+                                                                            const err208 = {
                                                                               instancePath:
                                                                                 instancePath +
                                                                                 '/commands/' +
@@ -192505,36 +192835,36 @@ function validate157(
                                                                                 'must NOT have more than 256 items',
                                                                             };
                                                                             if (vErrors === null) {
-                                                                              vErrors = [err203];
+                                                                              vErrors = [err208];
                                                                             } else {
-                                                                              vErrors.push(err203);
+                                                                              vErrors.push(err208);
                                                                             }
                                                                             errors++;
                                                                           } else {
                                                                             var valid25 = true;
                                                                             const len5 =
-                                                                              data85.length;
+                                                                              data87.length;
                                                                             for (
                                                                               let i5 = 0;
                                                                               i5 < len5;
                                                                               i5++
                                                                             ) {
-                                                                              let data86 =
-                                                                                data85[i5];
-                                                                              const _errs201 =
+                                                                              let data88 =
+                                                                                data87[i5];
+                                                                              const _errs205 =
                                                                                 errors;
                                                                               if (
-                                                                                errors === _errs201
+                                                                                errors === _errs205
                                                                               ) {
                                                                                 if (
-                                                                                  typeof data86 ===
+                                                                                  typeof data88 ===
                                                                                   'string'
                                                                                 ) {
                                                                                   if (
-                                                                                    func1(data86) >
+                                                                                    func1(data88) >
                                                                                     128
                                                                                   ) {
-                                                                                    const err204 = {
+                                                                                    const err209 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -192556,21 +192886,21 @@ function validate157(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err204,
+                                                                                        err209,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err204,
+                                                                                        err209,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   } else {
                                                                                     if (
                                                                                       func1(
-                                                                                        data86,
+                                                                                        data88,
                                                                                       ) < 1
                                                                                     ) {
-                                                                                      const err205 =
+                                                                                      const err210 =
                                                                                         {
                                                                                           instancePath:
                                                                                             instancePath +
@@ -192593,18 +192923,18 @@ function validate157(
                                                                                         null
                                                                                       ) {
                                                                                         vErrors = [
-                                                                                          err205,
+                                                                                          err210,
                                                                                         ];
                                                                                       } else {
                                                                                         vErrors.push(
-                                                                                          err205,
+                                                                                          err210,
                                                                                         );
                                                                                       }
                                                                                       errors++;
                                                                                     }
                                                                                   }
                                                                                 } else {
-                                                                                  const err206 = {
+                                                                                  const err211 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -192624,25 +192954,25 @@ function validate157(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err206,
+                                                                                      err211,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err206,
+                                                                                      err211,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 }
                                                                               }
                                                                               var valid25 =
-                                                                                _errs201 === errors;
+                                                                                _errs205 === errors;
                                                                               if (!valid25) {
                                                                                 break;
                                                                               }
                                                                             }
                                                                           }
                                                                         } else {
-                                                                          const err207 = {
+                                                                          const err212 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -192658,15 +192988,15 @@ function validate157(
                                                                               'must be array',
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err207];
+                                                                            vErrors = [err212];
                                                                           } else {
-                                                                            vErrors.push(err207);
+                                                                            vErrors.push(err212);
                                                                           }
                                                                           errors++;
                                                                         }
                                                                       }
                                                                       var valid15 =
-                                                                        _errs199 === errors;
+                                                                        _errs203 === errors;
                                                                     } else {
                                                                       var valid15 = true;
                                                                     }
@@ -192675,52 +193005,52 @@ function validate157(
                                                                         data15.extensionInputs !==
                                                                         undefined
                                                                       ) {
-                                                                        let data87 =
+                                                                        let data89 =
                                                                           data15.extensionInputs;
-                                                                        const _errs203 = errors;
-                                                                        if (errors === _errs203) {
+                                                                        const _errs207 = errors;
+                                                                        if (errors === _errs207) {
                                                                           if (
-                                                                            Array.isArray(data87)
+                                                                            Array.isArray(data89)
                                                                           ) {
                                                                             var valid26 = true;
                                                                             const len6 =
-                                                                              data87.length;
+                                                                              data89.length;
                                                                             for (
                                                                               let i6 = 0;
                                                                               i6 < len6;
                                                                               i6++
                                                                             ) {
-                                                                              let data88 =
-                                                                                data87[i6];
-                                                                              const _errs205 =
+                                                                              let data90 =
+                                                                                data89[i6];
+                                                                              const _errs209 =
                                                                                 errors;
                                                                               if (
-                                                                                errors === _errs205
+                                                                                errors === _errs209
                                                                               ) {
                                                                                 if (
-                                                                                  data88 &&
-                                                                                  typeof data88 ==
+                                                                                  data90 &&
+                                                                                  typeof data90 ==
                                                                                     'object' &&
                                                                                   !Array.isArray(
-                                                                                    data88,
+                                                                                    data90,
                                                                                   )
                                                                                 ) {
                                                                                   let missing17;
                                                                                   if (
-                                                                                    (data88.extensionId ===
+                                                                                    (data90.extensionId ===
                                                                                       undefined &&
                                                                                       (missing17 =
                                                                                         'extensionId')) ||
-                                                                                    (data88.definitionVersion ===
+                                                                                    (data90.definitionVersion ===
                                                                                       undefined &&
                                                                                       (missing17 =
                                                                                         'definitionVersion')) ||
-                                                                                    (data88.input ===
+                                                                                    (data90.input ===
                                                                                       undefined &&
                                                                                       (missing17 =
                                                                                         'input'))
                                                                                   ) {
-                                                                                    const err208 = {
+                                                                                    const err213 = {
                                                                                       instancePath:
                                                                                         instancePath +
                                                                                         '/commands/' +
@@ -192745,37 +193075,37 @@ function validate157(
                                                                                       null
                                                                                     ) {
                                                                                       vErrors = [
-                                                                                        err208,
+                                                                                        err213,
                                                                                       ];
                                                                                     } else {
                                                                                       vErrors.push(
-                                                                                        err208,
+                                                                                        err213,
                                                                                       );
                                                                                     }
                                                                                     errors++;
                                                                                   } else {
                                                                                     if (
-                                                                                      data88.extensionId !==
+                                                                                      data90.extensionId !==
                                                                                       undefined
                                                                                     ) {
-                                                                                      let data89 =
-                                                                                        data88.extensionId;
-                                                                                      const _errs208 =
+                                                                                      let data91 =
+                                                                                        data90.extensionId;
+                                                                                      const _errs212 =
                                                                                         errors;
                                                                                       if (
                                                                                         errors ===
-                                                                                        _errs208
+                                                                                        _errs212
                                                                                       ) {
                                                                                         if (
-                                                                                          typeof data89 ===
+                                                                                          typeof data91 ===
                                                                                           'string'
                                                                                         ) {
                                                                                           if (
                                                                                             func1(
-                                                                                              data89,
+                                                                                              data91,
                                                                                             ) > 128
                                                                                           ) {
-                                                                                            const err209 =
+                                                                                            const err214 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -192801,21 +193131,21 @@ function validate157(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err209,
+                                                                                                  err214,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err209,
+                                                                                                err214,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           } else {
                                                                                             if (
                                                                                               func1(
-                                                                                                data89,
+                                                                                                data91,
                                                                                               ) < 1
                                                                                             ) {
-                                                                                              const err210 =
+                                                                                              const err215 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -192841,21 +193171,21 @@ function validate157(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err210,
+                                                                                                    err215,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err210,
+                                                                                                  err215,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             } else {
                                                                                               if (
                                                                                                 !pattern298.test(
-                                                                                                  data89,
+                                                                                                  data91,
                                                                                                 )
                                                                                               ) {
-                                                                                                const err211 =
+                                                                                                const err216 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -192884,11 +193214,11 @@ function validate157(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err211,
+                                                                                                      err216,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err211,
+                                                                                                    err216,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
@@ -192896,7 +193226,7 @@ function validate157(
                                                                                             }
                                                                                           }
                                                                                         } else {
-                                                                                          const err212 =
+                                                                                          const err217 =
                                                                                             {
                                                                                               instancePath:
                                                                                                 instancePath +
@@ -192922,46 +193252,46 @@ function validate157(
                                                                                           ) {
                                                                                             vErrors =
                                                                                               [
-                                                                                                err212,
+                                                                                                err217,
                                                                                               ];
                                                                                           } else {
                                                                                             vErrors.push(
-                                                                                              err212,
+                                                                                              err217,
                                                                                             );
                                                                                           }
                                                                                           errors++;
                                                                                         }
                                                                                       }
                                                                                       var valid27 =
-                                                                                        _errs208 ===
+                                                                                        _errs212 ===
                                                                                         errors;
                                                                                     } else {
                                                                                       var valid27 = true;
                                                                                     }
                                                                                     if (valid27) {
                                                                                       if (
-                                                                                        data88.definitionVersion !==
+                                                                                        data90.definitionVersion !==
                                                                                         undefined
                                                                                       ) {
-                                                                                        let data90 =
-                                                                                          data88.definitionVersion;
-                                                                                        const _errs210 =
+                                                                                        let data92 =
+                                                                                          data90.definitionVersion;
+                                                                                        const _errs214 =
                                                                                           errors;
                                                                                         if (
                                                                                           errors ===
-                                                                                          _errs210
+                                                                                          _errs214
                                                                                         ) {
                                                                                           if (
-                                                                                            typeof data90 ===
+                                                                                            typeof data92 ===
                                                                                             'string'
                                                                                           ) {
                                                                                             if (
                                                                                               func1(
-                                                                                                data90,
+                                                                                                data92,
                                                                                               ) >
                                                                                               128
                                                                                             ) {
-                                                                                              const err213 =
+                                                                                              const err218 =
                                                                                                 {
                                                                                                   instancePath:
                                                                                                     instancePath +
@@ -192987,22 +193317,22 @@ function validate157(
                                                                                               ) {
                                                                                                 vErrors =
                                                                                                   [
-                                                                                                    err213,
+                                                                                                    err218,
                                                                                                   ];
                                                                                               } else {
                                                                                                 vErrors.push(
-                                                                                                  err213,
+                                                                                                  err218,
                                                                                                 );
                                                                                               }
                                                                                               errors++;
                                                                                             } else {
                                                                                               if (
                                                                                                 func1(
-                                                                                                  data90,
+                                                                                                  data92,
                                                                                                 ) <
                                                                                                 1
                                                                                               ) {
-                                                                                                const err214 =
+                                                                                                const err219 =
                                                                                                   {
                                                                                                     instancePath:
                                                                                                       instancePath +
@@ -193028,18 +193358,18 @@ function validate157(
                                                                                                 ) {
                                                                                                   vErrors =
                                                                                                     [
-                                                                                                      err214,
+                                                                                                      err219,
                                                                                                     ];
                                                                                                 } else {
                                                                                                   vErrors.push(
-                                                                                                    err214,
+                                                                                                    err219,
                                                                                                   );
                                                                                                 }
                                                                                                 errors++;
                                                                                               }
                                                                                             }
                                                                                           } else {
-                                                                                            const err215 =
+                                                                                            const err220 =
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -193065,32 +193395,32 @@ function validate157(
                                                                                             ) {
                                                                                               vErrors =
                                                                                                 [
-                                                                                                  err215,
+                                                                                                  err220,
                                                                                                 ];
                                                                                             } else {
                                                                                               vErrors.push(
-                                                                                                err215,
+                                                                                                err220,
                                                                                               );
                                                                                             }
                                                                                             errors++;
                                                                                           }
                                                                                         }
                                                                                         var valid27 =
-                                                                                          _errs210 ===
+                                                                                          _errs214 ===
                                                                                           errors;
                                                                                       } else {
                                                                                         var valid27 = true;
                                                                                       }
                                                                                       if (valid27) {
                                                                                         if (
-                                                                                          data88.input !==
+                                                                                          data90.input !==
                                                                                           undefined
                                                                                         ) {
-                                                                                          const _errs212 =
+                                                                                          const _errs216 =
                                                                                             errors;
                                                                                           if (
                                                                                             !validate158(
-                                                                                              data88.input,
+                                                                                              data90.input,
                                                                                               {
                                                                                                 instancePath:
                                                                                                   instancePath +
@@ -193100,7 +193430,7 @@ function validate157(
                                                                                                   i6 +
                                                                                                   '/input',
                                                                                                 parentData:
-                                                                                                  data88,
+                                                                                                  data90,
                                                                                                 parentDataProperty:
                                                                                                   'input',
                                                                                                 rootData,
@@ -193119,7 +193449,7 @@ function validate157(
                                                                                               vErrors.length;
                                                                                           }
                                                                                           var valid27 =
-                                                                                            _errs212 ===
+                                                                                            _errs216 ===
                                                                                             errors;
                                                                                         } else {
                                                                                           var valid27 = true;
@@ -193128,7 +193458,7 @@ function validate157(
                                                                                     }
                                                                                   }
                                                                                 } else {
-                                                                                  const err216 = {
+                                                                                  const err221 = {
                                                                                     instancePath:
                                                                                       instancePath +
                                                                                       '/commands/' +
@@ -193148,24 +193478,24 @@ function validate157(
                                                                                     vErrors === null
                                                                                   ) {
                                                                                     vErrors = [
-                                                                                      err216,
+                                                                                      err221,
                                                                                     ];
                                                                                   } else {
                                                                                     vErrors.push(
-                                                                                      err216,
+                                                                                      err221,
                                                                                     );
                                                                                   }
                                                                                   errors++;
                                                                                 }
                                                                               }
                                                                               var valid26 =
-                                                                                _errs205 === errors;
+                                                                                _errs209 === errors;
                                                                               if (!valid26) {
                                                                                 break;
                                                                               }
                                                                             }
                                                                           } else {
-                                                                            const err217 = {
+                                                                            const err222 = {
                                                                               instancePath:
                                                                                 instancePath +
                                                                                 '/commands/' +
@@ -193181,15 +193511,15 @@ function validate157(
                                                                                 'must be array',
                                                                             };
                                                                             if (vErrors === null) {
-                                                                              vErrors = [err217];
+                                                                              vErrors = [err222];
                                                                             } else {
-                                                                              vErrors.push(err217);
+                                                                              vErrors.push(err222);
                                                                             }
                                                                             errors++;
                                                                           }
                                                                         }
                                                                         var valid15 =
-                                                                          _errs203 === errors;
+                                                                          _errs207 === errors;
                                                                       } else {
                                                                         var valid15 = true;
                                                                       }
@@ -193204,7 +193534,7 @@ function validate157(
                                                     }
                                                   }
                                                 } else {
-                                                  const err218 = {
+                                                  const err223 = {
                                                     instancePath:
                                                       instancePath + '/commands/' + i0 + '/request',
                                                     schemaPath:
@@ -193214,14 +193544,14 @@ function validate157(
                                                     message: 'must be object',
                                                   };
                                                   if (vErrors === null) {
-                                                    vErrors = [err218];
+                                                    vErrors = [err223];
                                                   } else {
-                                                    vErrors.push(err218);
+                                                    vErrors.push(err223);
                                                   }
                                                   errors++;
                                                 }
                                               }
-                                              var _valid1 = _errs116 === errors;
+                                              var _valid1 = _errs120 === errors;
                                               if (_valid1 && valid5) {
                                                 valid5 = false;
                                                 passing0 = [passing0, 1];
@@ -193233,8 +193563,8 @@ function validate157(
                                                     props1 = true;
                                                   }
                                                 }
-                                                const _errs213 = errors;
-                                                if (errors === _errs213) {
+                                                const _errs217 = errors;
+                                                if (errors === _errs217) {
                                                   if (
                                                     data15 &&
                                                     typeof data15 == 'object' &&
@@ -193255,7 +193585,7 @@ function validate157(
                                                       (data15.targetRunId === undefined &&
                                                         (missing18 = 'targetRunId'))
                                                     ) {
-                                                      const err219 = {
+                                                      const err224 = {
                                                         instancePath:
                                                           instancePath +
                                                           '/commands/' +
@@ -193271,17 +193601,17 @@ function validate157(
                                                           "'",
                                                       };
                                                       if (vErrors === null) {
-                                                        vErrors = [err219];
+                                                        vErrors = [err224];
                                                       } else {
-                                                        vErrors.push(err219);
+                                                        vErrors.push(err224);
                                                       }
                                                       errors++;
                                                     } else {
                                                       if (data15.kind !== undefined) {
-                                                        let data92 = data15.kind;
-                                                        const _errs216 = errors;
-                                                        if (typeof data92 !== 'string') {
-                                                          const err220 = {
+                                                        let data94 = data15.kind;
+                                                        const _errs220 = errors;
+                                                        if (typeof data94 !== 'string') {
+                                                          const err225 = {
                                                             instancePath:
                                                               instancePath +
                                                               '/commands/' +
@@ -193294,14 +193624,14 @@ function validate157(
                                                             message: 'must be string',
                                                           };
                                                           if (vErrors === null) {
-                                                            vErrors = [err220];
+                                                            vErrors = [err225];
                                                           } else {
-                                                            vErrors.push(err220);
+                                                            vErrors.push(err225);
                                                           }
                                                           errors++;
                                                         }
-                                                        if (data92 !== 'result.include') {
-                                                          const err221 = {
+                                                        if (data94 !== 'result.include') {
+                                                          const err226 = {
                                                             instancePath:
                                                               instancePath +
                                                               '/commands/' +
@@ -193316,13 +193646,13 @@ function validate157(
                                                             message: 'must be equal to constant',
                                                           };
                                                           if (vErrors === null) {
-                                                            vErrors = [err221];
+                                                            vErrors = [err226];
                                                           } else {
-                                                            vErrors.push(err221);
+                                                            vErrors.push(err226);
                                                           }
                                                           errors++;
                                                         }
-                                                        var valid28 = _errs216 === errors;
+                                                        var valid28 = _errs220 === errors;
                                                       } else {
                                                         var valid28 = true;
                                                       }
@@ -193331,13 +193661,13 @@ function validate157(
                                                           data15.expectedContextSelectionId !==
                                                           undefined
                                                         ) {
-                                                          let data93 =
+                                                          let data95 =
                                                             data15.expectedContextSelectionId;
-                                                          const _errs218 = errors;
-                                                          if (errors === _errs218) {
-                                                            if (typeof data93 === 'string') {
-                                                              if (func1(data93) > 128) {
-                                                                const err222 = {
+                                                          const _errs222 = errors;
+                                                          if (errors === _errs222) {
+                                                            if (typeof data95 === 'string') {
+                                                              if (func1(data95) > 128) {
+                                                                const err227 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -193351,14 +193681,14 @@ function validate157(
                                                                     'must NOT have more than 128 characters',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err222];
+                                                                  vErrors = [err227];
                                                                 } else {
-                                                                  vErrors.push(err222);
+                                                                  vErrors.push(err227);
                                                                 }
                                                                 errors++;
                                                               } else {
-                                                                if (func1(data93) < 1) {
-                                                                  const err223 = {
+                                                                if (func1(data95) < 1) {
+                                                                  const err228 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -193372,14 +193702,14 @@ function validate157(
                                                                       'must NOT have fewer than 1 characters',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err223];
+                                                                    vErrors = [err228];
                                                                   } else {
-                                                                    vErrors.push(err223);
+                                                                    vErrors.push(err228);
                                                                   }
                                                                   errors++;
                                                                 } else {
-                                                                  if (!pattern33.test(data93)) {
-                                                                    const err224 = {
+                                                                  if (!pattern33.test(data95)) {
+                                                                    const err229 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -193397,16 +193727,16 @@ function validate157(
                                                                         '"',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err224];
+                                                                      vErrors = [err229];
                                                                     } else {
-                                                                      vErrors.push(err224);
+                                                                      vErrors.push(err229);
                                                                     }
                                                                     errors++;
                                                                   }
                                                                 }
                                                               }
                                                             } else {
-                                                              const err225 = {
+                                                              const err230 = {
                                                                 instancePath:
                                                                   instancePath +
                                                                   '/commands/' +
@@ -193419,25 +193749,25 @@ function validate157(
                                                                 message: 'must be string',
                                                               };
                                                               if (vErrors === null) {
-                                                                vErrors = [err225];
+                                                                vErrors = [err230];
                                                               } else {
-                                                                vErrors.push(err225);
+                                                                vErrors.push(err230);
                                                               }
                                                               errors++;
                                                             }
                                                           }
-                                                          var valid28 = _errs218 === errors;
+                                                          var valid28 = _errs222 === errors;
                                                         } else {
                                                           var valid28 = true;
                                                         }
                                                         if (valid28) {
                                                           if (data15.executionId !== undefined) {
-                                                            let data94 = data15.executionId;
-                                                            const _errs220 = errors;
-                                                            if (errors === _errs220) {
-                                                              if (typeof data94 === 'string') {
-                                                                if (func1(data94) > 128) {
-                                                                  const err226 = {
+                                                            let data96 = data15.executionId;
+                                                            const _errs224 = errors;
+                                                            if (errors === _errs224) {
+                                                              if (typeof data96 === 'string') {
+                                                                if (func1(data96) > 128) {
+                                                                  const err231 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -193451,14 +193781,14 @@ function validate157(
                                                                       'must NOT have more than 128 characters',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err226];
+                                                                    vErrors = [err231];
                                                                   } else {
-                                                                    vErrors.push(err226);
+                                                                    vErrors.push(err231);
                                                                   }
                                                                   errors++;
                                                                 } else {
-                                                                  if (func1(data94) < 1) {
-                                                                    const err227 = {
+                                                                  if (func1(data96) < 1) {
+                                                                    const err232 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -193472,14 +193802,14 @@ function validate157(
                                                                         'must NOT have fewer than 1 characters',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err227];
+                                                                      vErrors = [err232];
                                                                     } else {
-                                                                      vErrors.push(err227);
+                                                                      vErrors.push(err232);
                                                                     }
                                                                     errors++;
                                                                   } else {
-                                                                    if (!pattern33.test(data94)) {
-                                                                      const err228 = {
+                                                                    if (!pattern33.test(data96)) {
+                                                                      const err233 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -193498,16 +193828,16 @@ function validate157(
                                                                           '"',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err228];
+                                                                        vErrors = [err233];
                                                                       } else {
-                                                                        vErrors.push(err228);
+                                                                        vErrors.push(err233);
                                                                       }
                                                                       errors++;
                                                                     }
                                                                   }
                                                                 }
                                                               } else {
-                                                                const err229 = {
+                                                                const err234 = {
                                                                   instancePath:
                                                                     instancePath +
                                                                     '/commands/' +
@@ -193520,14 +193850,14 @@ function validate157(
                                                                   message: 'must be string',
                                                                 };
                                                                 if (vErrors === null) {
-                                                                  vErrors = [err229];
+                                                                  vErrors = [err234];
                                                                 } else {
-                                                                  vErrors.push(err229);
+                                                                  vErrors.push(err234);
                                                                 }
                                                                 errors++;
                                                               }
                                                             }
-                                                            var valid28 = _errs220 === errors;
+                                                            var valid28 = _errs224 === errors;
                                                           } else {
                                                             var valid28 = true;
                                                           }
@@ -193535,12 +193865,12 @@ function validate157(
                                                             if (
                                                               data15.resultRevision !== undefined
                                                             ) {
-                                                              let data95 = data15.resultRevision;
-                                                              const _errs222 = errors;
-                                                              if (errors === _errs222) {
-                                                                if (typeof data95 === 'string') {
-                                                                  if (!pattern38.test(data95)) {
-                                                                    const err230 = {
+                                                              let data97 = data15.resultRevision;
+                                                              const _errs226 = errors;
+                                                              if (errors === _errs226) {
+                                                                if (typeof data97 === 'string') {
+                                                                  if (!pattern38.test(data97)) {
+                                                                    const err235 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -193559,14 +193889,14 @@ function validate157(
                                                                         '"',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err230];
+                                                                      vErrors = [err235];
                                                                     } else {
-                                                                      vErrors.push(err230);
+                                                                      vErrors.push(err235);
                                                                     }
                                                                     errors++;
                                                                   }
                                                                 } else {
-                                                                  const err231 = {
+                                                                  const err236 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -193579,14 +193909,14 @@ function validate157(
                                                                     message: 'must be string',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err231];
+                                                                    vErrors = [err236];
                                                                   } else {
-                                                                    vErrors.push(err231);
+                                                                    vErrors.push(err236);
                                                                   }
                                                                   errors++;
                                                                 }
                                                               }
-                                                              var valid28 = _errs222 === errors;
+                                                              var valid28 = _errs226 === errors;
                                                             } else {
                                                               var valid28 = true;
                                                             }
@@ -193594,15 +193924,15 @@ function validate157(
                                                               if (
                                                                 data15.targetRunId !== undefined
                                                               ) {
-                                                                let data96 = data15.targetRunId;
-                                                                const _errs224 = errors;
-                                                                const _errs225 = errors;
+                                                                let data98 = data15.targetRunId;
+                                                                const _errs228 = errors;
+                                                                const _errs229 = errors;
                                                                 let valid29 = false;
-                                                                const _errs226 = errors;
-                                                                if (errors === _errs226) {
-                                                                  if (typeof data96 === 'string') {
-                                                                    if (func1(data96) > 128) {
-                                                                      const err232 = {
+                                                                const _errs230 = errors;
+                                                                if (errors === _errs230) {
+                                                                  if (typeof data98 === 'string') {
+                                                                    if (func1(data98) > 128) {
+                                                                      const err237 = {
                                                                         instancePath:
                                                                           instancePath +
                                                                           '/commands/' +
@@ -193616,14 +193946,14 @@ function validate157(
                                                                           'must NOT have more than 128 characters',
                                                                       };
                                                                       if (vErrors === null) {
-                                                                        vErrors = [err232];
+                                                                        vErrors = [err237];
                                                                       } else {
-                                                                        vErrors.push(err232);
+                                                                        vErrors.push(err237);
                                                                       }
                                                                       errors++;
                                                                     } else {
-                                                                      if (func1(data96) < 1) {
-                                                                        const err233 = {
+                                                                      if (func1(data98) < 1) {
+                                                                        const err238 = {
                                                                           instancePath:
                                                                             instancePath +
                                                                             '/commands/' +
@@ -193637,16 +193967,16 @@ function validate157(
                                                                             'must NOT have fewer than 1 characters',
                                                                         };
                                                                         if (vErrors === null) {
-                                                                          vErrors = [err233];
+                                                                          vErrors = [err238];
                                                                         } else {
-                                                                          vErrors.push(err233);
+                                                                          vErrors.push(err238);
                                                                         }
                                                                         errors++;
                                                                       } else {
                                                                         if (
-                                                                          !pattern33.test(data96)
+                                                                          !pattern33.test(data98)
                                                                         ) {
-                                                                          const err234 = {
+                                                                          const err239 = {
                                                                             instancePath:
                                                                               instancePath +
                                                                               '/commands/' +
@@ -193665,16 +193995,16 @@ function validate157(
                                                                               '"',
                                                                           };
                                                                           if (vErrors === null) {
-                                                                            vErrors = [err234];
+                                                                            vErrors = [err239];
                                                                           } else {
-                                                                            vErrors.push(err234);
+                                                                            vErrors.push(err239);
                                                                           }
                                                                           errors++;
                                                                         }
                                                                       }
                                                                     }
                                                                   } else {
-                                                                    const err235 = {
+                                                                    const err240 = {
                                                                       instancePath:
                                                                         instancePath +
                                                                         '/commands/' +
@@ -193687,18 +194017,18 @@ function validate157(
                                                                       message: 'must be string',
                                                                     };
                                                                     if (vErrors === null) {
-                                                                      vErrors = [err235];
+                                                                      vErrors = [err240];
                                                                     } else {
-                                                                      vErrors.push(err235);
+                                                                      vErrors.push(err240);
                                                                     }
                                                                     errors++;
                                                                   }
                                                                 }
-                                                                var _valid3 = _errs226 === errors;
+                                                                var _valid3 = _errs230 === errors;
                                                                 valid29 = valid29 || _valid3;
-                                                                const _errs228 = errors;
-                                                                if (data96 !== null) {
-                                                                  const err236 = {
+                                                                const _errs232 = errors;
+                                                                if (data98 !== null) {
+                                                                  const err241 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -193711,16 +194041,16 @@ function validate157(
                                                                     message: 'must be null',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err236];
+                                                                    vErrors = [err241];
                                                                   } else {
-                                                                    vErrors.push(err236);
+                                                                    vErrors.push(err241);
                                                                   }
                                                                   errors++;
                                                                 }
-                                                                var _valid3 = _errs228 === errors;
+                                                                var _valid3 = _errs232 === errors;
                                                                 valid29 = valid29 || _valid3;
                                                                 if (!valid29) {
-                                                                  const err237 = {
+                                                                  const err242 = {
                                                                     instancePath:
                                                                       instancePath +
                                                                       '/commands/' +
@@ -193734,22 +194064,22 @@ function validate157(
                                                                       'must match a schema in anyOf',
                                                                   };
                                                                   if (vErrors === null) {
-                                                                    vErrors = [err237];
+                                                                    vErrors = [err242];
                                                                   } else {
-                                                                    vErrors.push(err237);
+                                                                    vErrors.push(err242);
                                                                   }
                                                                   errors++;
                                                                 } else {
-                                                                  errors = _errs225;
+                                                                  errors = _errs229;
                                                                   if (vErrors !== null) {
-                                                                    if (_errs225) {
-                                                                      vErrors.length = _errs225;
+                                                                    if (_errs229) {
+                                                                      vErrors.length = _errs229;
                                                                     } else {
                                                                       vErrors = null;
                                                                     }
                                                                   }
                                                                 }
-                                                                var valid28 = _errs224 === errors;
+                                                                var valid28 = _errs228 === errors;
                                                               } else {
                                                                 var valid28 = true;
                                                               }
@@ -193759,7 +194089,7 @@ function validate157(
                                                       }
                                                     }
                                                   } else {
-                                                    const err238 = {
+                                                    const err243 = {
                                                       instancePath:
                                                         instancePath +
                                                         '/commands/' +
@@ -193772,14 +194102,14 @@ function validate157(
                                                       message: 'must be object',
                                                     };
                                                     if (vErrors === null) {
-                                                      vErrors = [err238];
+                                                      vErrors = [err243];
                                                     } else {
-                                                      vErrors.push(err238);
+                                                      vErrors.push(err243);
                                                     }
                                                     errors++;
                                                   }
                                                 }
-                                                var _valid1 = _errs213 === errors;
+                                                var _valid1 = _errs217 === errors;
                                                 if (_valid1 && valid5) {
                                                   valid5 = false;
                                                   passing0 = [passing0, 2];
@@ -193794,7 +194124,7 @@ function validate157(
                                                 }
                                               }
                                               if (!valid5) {
-                                                const err239 = {
+                                                const err244 = {
                                                   instancePath:
                                                     instancePath + '/commands/' + i0 + '/request',
                                                   schemaPath:
@@ -193804,9 +194134,9 @@ function validate157(
                                                   message: 'must match exactly one schema in oneOf',
                                                 };
                                                 if (vErrors === null) {
-                                                  vErrors = [err239];
+                                                  vErrors = [err244];
                                                 } else {
-                                                  vErrors.push(err239);
+                                                  vErrors.push(err244);
                                                 }
                                                 errors++;
                                                 validate157.errors = vErrors;
@@ -193874,18 +194204,18 @@ function validate157(
         }
         if (valid0) {
           if (data.orders !== undefined) {
-            let data97 = data.orders;
-            const _errs230 = errors;
-            if (errors === _errs230) {
-              if (Array.isArray(data97)) {
+            let data99 = data.orders;
+            const _errs234 = errors;
+            if (errors === _errs234) {
+              if (Array.isArray(data99)) {
                 var valid30 = true;
-                const len7 = data97.length;
+                const len7 = data99.length;
                 for (let i7 = 0; i7 < len7; i7++) {
-                  let data98 = data97[i7];
-                  const _errs232 = errors;
-                  if (errors === _errs232) {
-                    if (typeof data98 === 'string') {
-                      if (!pattern38.test(data98)) {
+                  let data100 = data99[i7];
+                  const _errs236 = errors;
+                  if (errors === _errs236) {
+                    if (typeof data100 === 'string') {
+                      if (!pattern38.test(data100)) {
                         validate157.errors = [
                           {
                             instancePath: instancePath + '/orders/' + i7,
@@ -193910,7 +194240,7 @@ function validate157(
                       return false;
                     }
                   }
-                  var valid30 = _errs232 === errors;
+                  var valid30 = _errs236 === errors;
                   if (!valid30) {
                     break;
                   }
@@ -193928,21 +194258,21 @@ function validate157(
                 return false;
               }
             }
-            var valid0 = _errs230 === errors;
+            var valid0 = _errs234 === errors;
           } else {
             var valid0 = true;
           }
           if (valid0) {
             if (data.nextAfterOrder !== undefined) {
-              let data99 = data.nextAfterOrder;
-              const _errs234 = errors;
-              const _errs235 = errors;
+              let data101 = data.nextAfterOrder;
+              const _errs238 = errors;
+              const _errs239 = errors;
               let valid31 = false;
-              const _errs236 = errors;
-              if (errors === _errs236) {
-                if (typeof data99 === 'string') {
-                  if (!pattern38.test(data99)) {
-                    const err240 = {
+              const _errs240 = errors;
+              if (errors === _errs240) {
+                if (typeof data101 === 'string') {
+                  if (!pattern38.test(data101)) {
+                    const err245 = {
                       instancePath: instancePath + '/nextAfterOrder',
                       schemaPath: '#/properties/nextAfterOrder/anyOf/0/pattern',
                       keyword: 'pattern',
@@ -193950,14 +194280,14 @@ function validate157(
                       message: 'must match pattern "' + '^(0|[1-9][0-9]*)$' + '"',
                     };
                     if (vErrors === null) {
-                      vErrors = [err240];
+                      vErrors = [err245];
                     } else {
-                      vErrors.push(err240);
+                      vErrors.push(err245);
                     }
                     errors++;
                   }
                 } else {
-                  const err241 = {
+                  const err246 = {
                     instancePath: instancePath + '/nextAfterOrder',
                     schemaPath: '#/properties/nextAfterOrder/anyOf/0/type',
                     keyword: 'type',
@@ -193965,18 +194295,18 @@ function validate157(
                     message: 'must be string',
                   };
                   if (vErrors === null) {
-                    vErrors = [err241];
+                    vErrors = [err246];
                   } else {
-                    vErrors.push(err241);
+                    vErrors.push(err246);
                   }
                   errors++;
                 }
               }
-              var _valid4 = _errs236 === errors;
+              var _valid4 = _errs240 === errors;
               valid31 = valid31 || _valid4;
-              const _errs238 = errors;
-              if (data99 !== null) {
-                const err242 = {
+              const _errs242 = errors;
+              if (data101 !== null) {
+                const err247 = {
                   instancePath: instancePath + '/nextAfterOrder',
                   schemaPath: '#/properties/nextAfterOrder/anyOf/1/type',
                   keyword: 'type',
@@ -193984,16 +194314,16 @@ function validate157(
                   message: 'must be null',
                 };
                 if (vErrors === null) {
-                  vErrors = [err242];
+                  vErrors = [err247];
                 } else {
-                  vErrors.push(err242);
+                  vErrors.push(err247);
                 }
                 errors++;
               }
-              var _valid4 = _errs238 === errors;
+              var _valid4 = _errs242 === errors;
               valid31 = valid31 || _valid4;
               if (!valid31) {
-                const err243 = {
+                const err248 = {
                   instancePath: instancePath + '/nextAfterOrder',
                   schemaPath: '#/properties/nextAfterOrder/anyOf',
                   keyword: 'anyOf',
@@ -194001,34 +194331,34 @@ function validate157(
                   message: 'must match a schema in anyOf',
                 };
                 if (vErrors === null) {
-                  vErrors = [err243];
+                  vErrors = [err248];
                 } else {
-                  vErrors.push(err243);
+                  vErrors.push(err248);
                 }
                 errors++;
                 validate157.errors = vErrors;
                 return false;
               } else {
-                errors = _errs235;
+                errors = _errs239;
                 if (vErrors !== null) {
-                  if (_errs235) {
-                    vErrors.length = _errs235;
+                  if (_errs239) {
+                    vErrors.length = _errs239;
                   } else {
                     vErrors = null;
                   }
                 }
               }
-              var valid0 = _errs234 === errors;
+              var valid0 = _errs238 === errors;
             } else {
               var valid0 = true;
             }
             if (valid0) {
               if (data.revision !== undefined) {
-                let data100 = data.revision;
-                const _errs240 = errors;
-                if (errors === _errs240) {
-                  if (typeof data100 === 'string') {
-                    if (!pattern9.test(data100)) {
+                let data102 = data.revision;
+                const _errs244 = errors;
+                if (errors === _errs244) {
+                  if (typeof data102 === 'string') {
+                    if (!pattern9.test(data102)) {
                       validate157.errors = [
                         {
                           instancePath: instancePath + '/revision',
@@ -194053,17 +194383,17 @@ function validate157(
                     return false;
                   }
                 }
-                var valid0 = _errs240 === errors;
+                var valid0 = _errs244 === errors;
               } else {
                 var valid0 = true;
               }
               if (valid0) {
                 if (data.snapshotCursor !== undefined) {
-                  let data101 = data.snapshotCursor;
-                  const _errs242 = errors;
-                  if (errors === _errs242) {
-                    if (typeof data101 === 'string') {
-                      if (!pattern38.test(data101)) {
+                  let data103 = data.snapshotCursor;
+                  const _errs246 = errors;
+                  if (errors === _errs246) {
+                    if (typeof data103 === 'string') {
+                      if (!pattern38.test(data103)) {
                         validate157.errors = [
                           {
                             instancePath: instancePath + '/snapshotCursor',
@@ -194088,7 +194418,7 @@ function validate157(
                       return false;
                     }
                   }
-                  var valid0 = _errs242 === errors;
+                  var valid0 = _errs246 === errors;
                 } else {
                   var valid0 = true;
                 }
@@ -294643,6 +294973,30 @@ function validate258(
 }
 validate258.evaluated = { props: true, dynamicProps: false, dynamicItems: false };
 var request_ResumeRunRequest = validate259;
+var schema606 = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  type: 'object',
+  properties: {
+    kind: { type: 'string', const: 'run.resume' },
+    expectedStoreId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
+    commandId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
+    runId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
+    modelSelection: {
+      type: 'object',
+      properties: {
+        modelId: { type: 'string', minLength: 1, maxLength: 256 },
+        reasoningEffort: {
+          type: 'string',
+          enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'],
+        },
+      },
+      required: ['modelId'],
+      additionalProperties: false,
+    },
+  },
+  required: ['kind', 'expectedStoreId', 'commandId', 'runId'],
+  additionalProperties: false,
+};
 function validate259(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -294683,7 +295037,8 @@ function validate259(
               key0 === 'kind' ||
               key0 === 'expectedStoreId' ||
               key0 === 'commandId' ||
-              key0 === 'runId'
+              key0 === 'runId' ||
+              key0 === 'modelSelection'
             )
           ) {
             validate259.errors = [
@@ -294913,6 +295268,164 @@ function validate259(
                   var valid0 = _errs8 === errors;
                 } else {
                   var valid0 = true;
+                }
+                if (valid0) {
+                  if (data.modelSelection !== undefined) {
+                    let data4 = data.modelSelection;
+                    const _errs10 = errors;
+                    if (errors === _errs10) {
+                      if (data4 && typeof data4 == 'object' && !Array.isArray(data4)) {
+                        let missing1;
+                        if (data4.modelId === undefined && (missing1 = 'modelId')) {
+                          validate259.errors = [
+                            {
+                              instancePath: instancePath + '/modelSelection',
+                              schemaPath: '#/properties/modelSelection/required',
+                              keyword: 'required',
+                              params: { missingProperty: missing1 },
+                              message: "must have required property '" + missing1 + "'",
+                            },
+                          ];
+                          return false;
+                        } else {
+                          const _errs12 = errors;
+                          for (const key1 in data4) {
+                            if (!(key1 === 'modelId' || key1 === 'reasoningEffort')) {
+                              validate259.errors = [
+                                {
+                                  instancePath: instancePath + '/modelSelection',
+                                  schemaPath: '#/properties/modelSelection/additionalProperties',
+                                  keyword: 'additionalProperties',
+                                  params: { additionalProperty: key1 },
+                                  message: 'must NOT have additional properties',
+                                },
+                              ];
+                              return false;
+                              break;
+                            }
+                          }
+                          if (_errs12 === errors) {
+                            if (data4.modelId !== undefined) {
+                              let data5 = data4.modelId;
+                              const _errs13 = errors;
+                              if (errors === _errs13) {
+                                if (typeof data5 === 'string') {
+                                  if (func1(data5) > 256) {
+                                    validate259.errors = [
+                                      {
+                                        instancePath: instancePath + '/modelSelection/modelId',
+                                        schemaPath:
+                                          '#/properties/modelSelection/properties/modelId/maxLength',
+                                        keyword: 'maxLength',
+                                        params: { limit: 256 },
+                                        message: 'must NOT have more than 256 characters',
+                                      },
+                                    ];
+                                    return false;
+                                  } else {
+                                    if (func1(data5) < 1) {
+                                      validate259.errors = [
+                                        {
+                                          instancePath: instancePath + '/modelSelection/modelId',
+                                          schemaPath:
+                                            '#/properties/modelSelection/properties/modelId/minLength',
+                                          keyword: 'minLength',
+                                          params: { limit: 1 },
+                                          message: 'must NOT have fewer than 1 characters',
+                                        },
+                                      ];
+                                      return false;
+                                    }
+                                  }
+                                } else {
+                                  validate259.errors = [
+                                    {
+                                      instancePath: instancePath + '/modelSelection/modelId',
+                                      schemaPath:
+                                        '#/properties/modelSelection/properties/modelId/type',
+                                      keyword: 'type',
+                                      params: { type: 'string' },
+                                      message: 'must be string',
+                                    },
+                                  ];
+                                  return false;
+                                }
+                              }
+                              var valid1 = _errs13 === errors;
+                            } else {
+                              var valid1 = true;
+                            }
+                            if (valid1) {
+                              if (data4.reasoningEffort !== undefined) {
+                                let data6 = data4.reasoningEffort;
+                                const _errs15 = errors;
+                                if (typeof data6 !== 'string') {
+                                  validate259.errors = [
+                                    {
+                                      instancePath:
+                                        instancePath + '/modelSelection/reasoningEffort',
+                                      schemaPath:
+                                        '#/properties/modelSelection/properties/reasoningEffort/type',
+                                      keyword: 'type',
+                                      params: { type: 'string' },
+                                      message: 'must be string',
+                                    },
+                                  ];
+                                  return false;
+                                }
+                                if (
+                                  !(
+                                    data6 === 'none' ||
+                                    data6 === 'minimal' ||
+                                    data6 === 'low' ||
+                                    data6 === 'medium' ||
+                                    data6 === 'high' ||
+                                    data6 === 'xhigh' ||
+                                    data6 === 'max' ||
+                                    data6 === 'ultar'
+                                  )
+                                ) {
+                                  validate259.errors = [
+                                    {
+                                      instancePath:
+                                        instancePath + '/modelSelection/reasoningEffort',
+                                      schemaPath:
+                                        '#/properties/modelSelection/properties/reasoningEffort/enum',
+                                      keyword: 'enum',
+                                      params: {
+                                        allowedValues:
+                                          schema606.properties.modelSelection.properties
+                                            .reasoningEffort.enum,
+                                      },
+                                      message: 'must be equal to one of the allowed values',
+                                    },
+                                  ];
+                                  return false;
+                                }
+                                var valid1 = _errs15 === errors;
+                              } else {
+                                var valid1 = true;
+                              }
+                            }
+                          }
+                        }
+                      } else {
+                        validate259.errors = [
+                          {
+                            instancePath: instancePath + '/modelSelection',
+                            schemaPath: '#/properties/modelSelection/type',
+                            keyword: 'type',
+                            params: { type: 'object' },
+                            message: 'must be object',
+                          },
+                        ];
+                        return false;
+                      }
+                    }
+                    var valid0 = _errs10 === errors;
+                  } else {
+                    var valid0 = true;
+                  }
                 }
               }
             }
@@ -317763,6 +318276,11 @@ var schema659 = {
       maxLength: 128,
       pattern: '^[A-Za-z0-9_-]+$',
     },
+    modelId: { type: 'string', minLength: 1, maxLength: 256 },
+    reasoningEffort: {
+      type: 'string',
+      enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'],
+    },
     expectedStoreId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
     commandId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
   },
@@ -320144,19 +320662,19 @@ function validate314(
                         var valid0 = true;
                       }
                       if (valid0) {
-                        if (data.expectedStoreId !== undefined) {
-                          let data34 = data.expectedStoreId;
+                        if (data.modelId !== undefined) {
+                          let data34 = data.modelId;
                           const _errs76 = errors;
                           if (errors === _errs76) {
                             if (typeof data34 === 'string') {
-                              if (func1(data34) > 128) {
+                              if (func1(data34) > 256) {
                                 validate314.errors = [
                                   {
-                                    instancePath: instancePath + '/expectedStoreId',
-                                    schemaPath: '#/properties/expectedStoreId/maxLength',
+                                    instancePath: instancePath + '/modelId',
+                                    schemaPath: '#/properties/modelId/maxLength',
                                     keyword: 'maxLength',
-                                    params: { limit: 128 },
-                                    message: 'must NOT have more than 128 characters',
+                                    params: { limit: 256 },
+                                    message: 'must NOT have more than 256 characters',
                                   },
                                 ];
                                 return false;
@@ -320164,34 +320682,21 @@ function validate314(
                                 if (func1(data34) < 1) {
                                   validate314.errors = [
                                     {
-                                      instancePath: instancePath + '/expectedStoreId',
-                                      schemaPath: '#/properties/expectedStoreId/minLength',
+                                      instancePath: instancePath + '/modelId',
+                                      schemaPath: '#/properties/modelId/minLength',
                                       keyword: 'minLength',
                                       params: { limit: 1 },
                                       message: 'must NOT have fewer than 1 characters',
                                     },
                                   ];
                                   return false;
-                                } else {
-                                  if (!pattern33.test(data34)) {
-                                    validate314.errors = [
-                                      {
-                                        instancePath: instancePath + '/expectedStoreId',
-                                        schemaPath: '#/properties/expectedStoreId/pattern',
-                                        keyword: 'pattern',
-                                        params: { pattern: '^[A-Za-z0-9_-]+$' },
-                                        message: 'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
-                                      },
-                                    ];
-                                    return false;
-                                  }
                                 }
                               }
                             } else {
                               validate314.errors = [
                                 {
-                                  instancePath: instancePath + '/expectedStoreId',
-                                  schemaPath: '#/properties/expectedStoreId/type',
+                                  instancePath: instancePath + '/modelId',
+                                  schemaPath: '#/properties/modelId/type',
                                   keyword: 'type',
                                   params: { type: 'string' },
                                   message: 'must be string',
@@ -320205,66 +320710,175 @@ function validate314(
                           var valid0 = true;
                         }
                         if (valid0) {
-                          if (data.commandId !== undefined) {
-                            let data35 = data.commandId;
+                          if (data.reasoningEffort !== undefined) {
+                            let data35 = data.reasoningEffort;
                             const _errs78 = errors;
-                            if (errors === _errs78) {
-                              if (typeof data35 === 'string') {
-                                if (func1(data35) > 128) {
-                                  validate314.errors = [
-                                    {
-                                      instancePath: instancePath + '/commandId',
-                                      schemaPath: '#/properties/commandId/maxLength',
-                                      keyword: 'maxLength',
-                                      params: { limit: 128 },
-                                      message: 'must NOT have more than 128 characters',
-                                    },
-                                  ];
-                                  return false;
-                                } else {
-                                  if (func1(data35) < 1) {
-                                    validate314.errors = [
-                                      {
-                                        instancePath: instancePath + '/commandId',
-                                        schemaPath: '#/properties/commandId/minLength',
-                                        keyword: 'minLength',
-                                        params: { limit: 1 },
-                                        message: 'must NOT have fewer than 1 characters',
-                                      },
-                                    ];
-                                    return false;
-                                  } else {
-                                    if (!pattern33.test(data35)) {
-                                      validate314.errors = [
-                                        {
-                                          instancePath: instancePath + '/commandId',
-                                          schemaPath: '#/properties/commandId/pattern',
-                                          keyword: 'pattern',
-                                          params: { pattern: '^[A-Za-z0-9_-]+$' },
-                                          message:
-                                            'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
-                                        },
-                                      ];
-                                      return false;
-                                    }
-                                  }
-                                }
-                              } else {
-                                validate314.errors = [
-                                  {
-                                    instancePath: instancePath + '/commandId',
-                                    schemaPath: '#/properties/commandId/type',
-                                    keyword: 'type',
-                                    params: { type: 'string' },
-                                    message: 'must be string',
+                            if (typeof data35 !== 'string') {
+                              validate314.errors = [
+                                {
+                                  instancePath: instancePath + '/reasoningEffort',
+                                  schemaPath: '#/properties/reasoningEffort/type',
+                                  keyword: 'type',
+                                  params: { type: 'string' },
+                                  message: 'must be string',
+                                },
+                              ];
+                              return false;
+                            }
+                            if (
+                              !(
+                                data35 === 'none' ||
+                                data35 === 'minimal' ||
+                                data35 === 'low' ||
+                                data35 === 'medium' ||
+                                data35 === 'high' ||
+                                data35 === 'xhigh' ||
+                                data35 === 'max' ||
+                                data35 === 'ultar'
+                              )
+                            ) {
+                              validate314.errors = [
+                                {
+                                  instancePath: instancePath + '/reasoningEffort',
+                                  schemaPath: '#/properties/reasoningEffort/enum',
+                                  keyword: 'enum',
+                                  params: {
+                                    allowedValues: schema659.properties.reasoningEffort.enum,
                                   },
-                                ];
-                                return false;
-                              }
+                                  message: 'must be equal to one of the allowed values',
+                                },
+                              ];
+                              return false;
                             }
                             var valid0 = _errs78 === errors;
                           } else {
                             var valid0 = true;
+                          }
+                          if (valid0) {
+                            if (data.expectedStoreId !== undefined) {
+                              let data36 = data.expectedStoreId;
+                              const _errs80 = errors;
+                              if (errors === _errs80) {
+                                if (typeof data36 === 'string') {
+                                  if (func1(data36) > 128) {
+                                    validate314.errors = [
+                                      {
+                                        instancePath: instancePath + '/expectedStoreId',
+                                        schemaPath: '#/properties/expectedStoreId/maxLength',
+                                        keyword: 'maxLength',
+                                        params: { limit: 128 },
+                                        message: 'must NOT have more than 128 characters',
+                                      },
+                                    ];
+                                    return false;
+                                  } else {
+                                    if (func1(data36) < 1) {
+                                      validate314.errors = [
+                                        {
+                                          instancePath: instancePath + '/expectedStoreId',
+                                          schemaPath: '#/properties/expectedStoreId/minLength',
+                                          keyword: 'minLength',
+                                          params: { limit: 1 },
+                                          message: 'must NOT have fewer than 1 characters',
+                                        },
+                                      ];
+                                      return false;
+                                    } else {
+                                      if (!pattern33.test(data36)) {
+                                        validate314.errors = [
+                                          {
+                                            instancePath: instancePath + '/expectedStoreId',
+                                            schemaPath: '#/properties/expectedStoreId/pattern',
+                                            keyword: 'pattern',
+                                            params: { pattern: '^[A-Za-z0-9_-]+$' },
+                                            message:
+                                              'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
+                                          },
+                                        ];
+                                        return false;
+                                      }
+                                    }
+                                  }
+                                } else {
+                                  validate314.errors = [
+                                    {
+                                      instancePath: instancePath + '/expectedStoreId',
+                                      schemaPath: '#/properties/expectedStoreId/type',
+                                      keyword: 'type',
+                                      params: { type: 'string' },
+                                      message: 'must be string',
+                                    },
+                                  ];
+                                  return false;
+                                }
+                              }
+                              var valid0 = _errs80 === errors;
+                            } else {
+                              var valid0 = true;
+                            }
+                            if (valid0) {
+                              if (data.commandId !== undefined) {
+                                let data37 = data.commandId;
+                                const _errs82 = errors;
+                                if (errors === _errs82) {
+                                  if (typeof data37 === 'string') {
+                                    if (func1(data37) > 128) {
+                                      validate314.errors = [
+                                        {
+                                          instancePath: instancePath + '/commandId',
+                                          schemaPath: '#/properties/commandId/maxLength',
+                                          keyword: 'maxLength',
+                                          params: { limit: 128 },
+                                          message: 'must NOT have more than 128 characters',
+                                        },
+                                      ];
+                                      return false;
+                                    } else {
+                                      if (func1(data37) < 1) {
+                                        validate314.errors = [
+                                          {
+                                            instancePath: instancePath + '/commandId',
+                                            schemaPath: '#/properties/commandId/minLength',
+                                            keyword: 'minLength',
+                                            params: { limit: 1 },
+                                            message: 'must NOT have fewer than 1 characters',
+                                          },
+                                        ];
+                                        return false;
+                                      } else {
+                                        if (!pattern33.test(data37)) {
+                                          validate314.errors = [
+                                            {
+                                              instancePath: instancePath + '/commandId',
+                                              schemaPath: '#/properties/commandId/pattern',
+                                              keyword: 'pattern',
+                                              params: { pattern: '^[A-Za-z0-9_-]+$' },
+                                              message:
+                                                'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
+                                            },
+                                          ];
+                                          return false;
+                                        }
+                                      }
+                                    }
+                                  } else {
+                                    validate314.errors = [
+                                      {
+                                        instancePath: instancePath + '/commandId',
+                                        schemaPath: '#/properties/commandId/type',
+                                        keyword: 'type',
+                                        params: { type: 'string' },
+                                        message: 'must be string',
+                                      },
+                                    ];
+                                    return false;
+                                  }
+                                }
+                                var valid0 = _errs82 === errors;
+                              } else {
+                                var valid0 = true;
+                              }
+                            }
                           }
                         }
                       }

@@ -23,7 +23,10 @@ if (phase === 'seed') {
     settings,
     JSON.stringify({
       modelId: 'local',
-      models: [{ id: 'local', model: 'fixture', provider: 'compatible', baseURL }],
+      models: [
+        { id: 'local', model: 'fixture', provider: 'compatible', baseURL },
+        { id: 'next', model: 'fixture-next', provider: 'compatible', baseURL },
+      ],
     }),
     { mode: 0o600 },
   );
@@ -184,6 +187,9 @@ try {
       runId,
       expectedOwnerGeneration,
       commandId: `resume-${phase}`,
+      ...(phase === 'model-switch'
+        ? { modelSelection: { modelId: 'next', reasoningEffort: 'high' as const } }
+        : {}),
     });
     if (phase === 'reject') {
       await assert.rejects(resume, { code: 'run_configuration_mismatch' });
@@ -191,7 +197,11 @@ try {
       await resume;
     }
   }
-  if (phase !== 'reject') await runtime.waitForCommand('work', { timeoutMs: 8000 });
+  if (phase !== 'reject') {
+    await runtime.waitForCommand('work', { timeoutMs: 8000 });
+    const run = (await store.getView(scope.sessionId)).runs[0];
+    assert.equal(run?.status, 'completed', run?.reason ?? 'Expected the recovered Run to complete');
+  }
 } finally {
   await runtime.close();
   await store.close();

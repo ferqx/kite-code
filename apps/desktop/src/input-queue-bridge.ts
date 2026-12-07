@@ -1,3 +1,5 @@
+import type { NativeRecommendedModel } from './native-bridge';
+
 export type NativeInputQueueScope = {
   generation: number;
   viewSelection: number;
@@ -21,6 +23,7 @@ export type NativeInputQueueRequest =
       observationId: number;
       targetCommandId: string;
       defer?: true;
+      modelSelection?: NativeRecommendedModel;
     }
   | {
       method: 'input.queue.withdraw';

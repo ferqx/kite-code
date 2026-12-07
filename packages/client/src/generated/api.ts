@@ -2963,6 +2963,8 @@ export type SteerCommandRequest = {
   }>;
   targetRunId: string;
   contextSelectionId: string;
+  modelId?: string;
+  reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultar';
   expectedStoreId: string;
   commandId: string;
 };
@@ -3876,6 +3878,10 @@ export type ResumeRunRequest = {
   expectedStoreId: string;
   commandId: string;
   runId: string;
+  modelSelection?: {
+    modelId: string;
+    reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultar';
+  };
 };
 export type ResumeRunTarget = { sessionId: string };
 export type RecoverSessionRequest = {
@@ -5566,6 +5572,8 @@ export type CommandRequest =
       }>;
       targetRunId: string;
       contextSelectionId: string;
+      modelId?: string;
+      reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultar';
       expectedStoreId: string;
       commandId: string;
     }
@@ -5678,7 +5686,24 @@ export type CommandRequest =
       executionId: string;
       expectedResultRevision: string;
     }
-  | { kind: 'run.resume'; expectedStoreId: string; commandId: string; runId: string }
+  | {
+      kind: 'run.resume';
+      expectedStoreId: string;
+      commandId: string;
+      runId: string;
+      modelSelection?: {
+        modelId: string;
+        reasoningEffort?:
+          | 'none'
+          | 'minimal'
+          | 'low'
+          | 'medium'
+          | 'high'
+          | 'xhigh'
+          | 'max'
+          | 'ultar';
+      };
+    }
   | { kind: 'session.recover'; expectedStoreId: string; commandId: string; decision: 'interrupt' };
 export type ResumeJobReportResponse = {
   id: string;
@@ -5894,6 +5919,16 @@ export type PendingInputPage = {
           }>;
           targetRunId: string;
           contextSelectionId: string;
+          modelId?: string;
+          reasoningEffort?:
+            | 'none'
+            | 'minimal'
+            | 'low'
+            | 'medium'
+            | 'high'
+            | 'xhigh'
+            | 'max'
+            | 'ultar';
         }
       | {
           kind: 'input.follow_up';
@@ -6009,6 +6044,16 @@ export type PendingInputQueue = {
           }>;
           targetRunId: string;
           contextSelectionId: string;
+          modelId?: string;
+          reasoningEffort?:
+            | 'none'
+            | 'minimal'
+            | 'low'
+            | 'medium'
+            | 'high'
+            | 'xhigh'
+            | 'max'
+            | 'ultar';
         }
       | {
           kind: 'input.follow_up';

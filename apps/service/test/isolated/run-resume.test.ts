@@ -306,6 +306,7 @@ test.each([
   'new steer',
   'new steer before a second exit',
   'queued result and steer before a second exit',
+  'new model choice',
 ] as const)('original Run continues across context refresh and a cold boundary with %s', async (mode) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-resume-context-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
@@ -329,7 +330,7 @@ test.each([
       const call =
         index === 0 && mode !== 'unread Skill'
           ? { name: 'load_skill', arguments: JSON.stringify({ skill_id: 'guide' }) }
-          : index < 2
+          : index < 2 && mode !== 'new model choice'
             ? {
                 name: 'read_file',
                 arguments: JSON.stringify({ path: index === 0 ? 'seed.txt' : 'target.txt' }),
@@ -344,7 +345,10 @@ test.each([
             : { content: 'Original work completed.' },
           null,
         ) +
-          chunk({}, call ? 'tool_calls' : 'stop') +
+          chunk(
+            {},
+            call ? 'tool_calls' : mode === 'new model choice' && index === 1 ? 'length' : 'stop',
+          ) +
           'data: [DONE]\n\n',
         { headers: { 'content-type': 'text/event-stream' } },
       );
@@ -396,7 +400,19 @@ test.each([
     const original = await crashAt('seed');
     expect(requests).toHaveLength(1);
     let successor: Cut | undefined;
-    if (mode === 'queued result and steer before a second exit') {
+    if (mode === 'new model choice') {
+      await finish('model-switch', original);
+      expect(
+        requests.map((request) => {
+          const { model, reasoning_effort } = JSON.parse(request);
+          return [model, reasoning_effort];
+        }),
+      ).toEqual([
+        ['fixture', undefined],
+        ['fixture', undefined],
+        ['fixture-next', 'high'],
+      ]);
+    } else if (mode === 'queued result and steer before a second exit') {
       writeFileSync(join(workspace, 'AGENTS.md'), 'Current project instruction.');
       const retired = await crashAt('include-cut', original);
       expect(retired.execution).toMatchObject({
@@ -464,7 +480,7 @@ test.each([
       expect(view.runs).toHaveLength(1);
       expect(view.runs[0]).toMatchObject({ id: original.execution.runId, status: 'completed' });
       const tools = view.executions.filter((execution) => execution.kind === 'tool');
-      expect(tools).toHaveLength(2);
+      expect(tools).toHaveLength(mode === 'new model choice' ? 1 : 2);
       expect(tools.every((execution) => execution.status === 'succeeded')).toBe(true);
       if (successor)
         expect(await store.getExecution(successor.execution.id)).toMatchObject({

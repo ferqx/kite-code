@@ -3311,10 +3311,15 @@ function NativeDesktopContent({
           state.selection.viewLoading
         ? 'pending'
         : outputFiles.libraryFileTarget(libraryPreview.file);
+  const selectedModelForCheckpoint =
+    resolvedChoice?.identity === choiceIdentity && resolvedChoice.choice?.modelId
+      ? { ...resolvedChoice.choice, modelId: resolvedChoice.choice.modelId }
+      : undefined;
   const inputQueue = useNativeInputQueue({
     bridge,
     generation: state?.generation ?? generation.current,
     selection,
+    modelSelection: selectedModelForCheckpoint,
     onSteered: (commandId) =>
       setInputDeliveries((previous) => {
         if (!previous.has(commandId)) return previous;
@@ -8564,6 +8569,7 @@ function NativeDesktopContent({
             generation={state.generation}
             selection={selection}
             submissions={state.recoverySubmissions}
+            modelSelection={selectedModelForCheckpoint}
             onRefresh={refresh}
           />
           <NativeContextView

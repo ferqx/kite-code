@@ -6,6 +6,7 @@ import {
 } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
 import { isReadOnlyTaskTool, isRootOnlyTaskTool } from '@kite-ai/agent/task';
+import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import {
   conversationSkillRegistrationExtensionId,
   conversationSkillToolId,
@@ -94,6 +95,7 @@ export interface ChildSelection {
   readonly role: ChildRole;
   readonly modelId: string;
   readonly inheritDynamicMcp: boolean;
+  readonly allowMissingInheritedSearch: boolean;
 }
 
 export function createChildConfiguration(options: {
@@ -232,10 +234,21 @@ export function createChildConfiguration(options: {
         }
         selectedRole = Object.freeze({ ...role, toolIds: Object.freeze([...new Set(toolIds)]) });
       }
+      const inheritsParentTools = role.toolPolicy === 'parent' && role.toolIds === undefined;
+      const allowMissingInheritedSearch =
+        inheritsParentTools &&
+        !input.originalConfiguration &&
+        input.parentTools.some(
+          (tool) =>
+            tool.id === webSearchToolId &&
+            tool.extensionId === webSearchExtensionId &&
+            tool.version === '1',
+        );
       const configuration = await options.resolve(input, {
         role: selectedRole,
         modelId,
-        inheritDynamicMcp: role.toolPolicy === 'parent' && role.toolIds === undefined,
+        inheritDynamicMcp: inheritsParentTools,
+        allowMissingInheritedSearch,
       });
       try {
         input.signal.throwIfAborted();
@@ -263,7 +276,13 @@ export function createChildConfiguration(options: {
             roleId: role.id,
             roleVersion: role.version,
             roleModelId: role.modelId ?? null,
-            roleToolIds: selectedRole.toolIds ? [...selectedRole.toolIds] : null,
+            roleToolIds:
+              selectedRole.toolIds?.filter(
+                (id) =>
+                  id !== webSearchToolId ||
+                  !allowMissingInheritedSearch ||
+                  configuration.toolIds?.includes(id),
+              ) ?? null,
             configuration: configuration.snapshot,
           },
         };

@@ -262,6 +262,8 @@ export function validateInputRequest(
           'targetRunId',
           'contextSelectionId',
           'queuedInputCommandId',
+          'modelId',
+          'reasoningEffort',
         ]
       : [
           'kind',
@@ -278,12 +280,12 @@ export function validateInputRequest(
   if (
     Object.keys(value).some((key) => !keys.includes(key)) ||
     typeof value.content !== 'string' ||
+    (value.reasoningEffort !== undefined && !reasoningEfforts.includes(value.reasoningEffort)) ||
     (!value.content.trim() && !value.images?.length && !value.files?.length) ||
     Buffer.byteLength(value.content) > 1024 * 1024
   )
     throw new AgentError('invalid_input_request');
   if (
-    value.kind === 'input.follow_up' &&
     value.modelId !== undefined &&
     (typeof value.modelId !== 'string' || !value.modelId || value.modelId.length > 256)
   )
@@ -299,6 +301,8 @@ export function validateInputRequest(
     input.sessionId,
   );
   if (value.kind === 'input.steer') {
+    if (trustedChild && (value.modelId !== undefined || value.reasoningEffort !== undefined))
+      throw new AgentError('invalid_input_request');
     if (value.queuedInputCommandId !== undefined) {
       if (
         trustedChild ||
@@ -516,6 +520,7 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
   );
   if (creator?.subject_id !== command.subject_id) throw new AgentError('permission_denied');
   const superseded: string[] = [];
+  let modelConfigurationBefore: { cursor: string; configuration: Json } | undefined;
   let run: Row;
   if (input.kind !== 'follow_up') {
     const target = db.row(
@@ -623,6 +628,28 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
         "UPDATE run SET status='running' WHERE id=? AND is_active=1 AND status='waiting_interaction'",
         input.runId,
       );
+    if (input.kind === 'steer') {
+      const change = input.modelConfiguration;
+      if (Boolean(change) !== (value.modelId !== undefined || value.reasoningEffort !== undefined))
+        throw new AgentError('input_model_configuration_unavailable');
+      if (change) {
+        if (target.config_json !== canonicalJson(change.expected))
+          throw new AgentError('input_model_configuration_changed');
+        const next = canonicalJson(change.resolved);
+        if (target.config_json !== next) {
+          db.event(String(command.session_id), input.commandId, 'run.model_configuration_changed');
+          modelConfigurationBefore = {
+            cursor: String(
+              db.row('SELECT last_change_cursor FROM storage_meta WHERE singleton=1')!
+                .last_change_cursor,
+            ),
+            configuration: change.expected,
+          };
+          db.run('UPDATE run SET config_json=? WHERE id=?', next, input.runId);
+          target.config_json = next;
+        }
+      }
+    }
     run = target;
   } else {
     if (command.after_run_id !== null) {
@@ -759,6 +786,7 @@ export function applyInputWork(db: SqliteOperations, input: ApplyInputInput): In
       messageId,
       contextSelectionId: String(command.input_context_selection_id),
       supersededExecutionIds: superseded,
+      ...(modelConfigurationBefore ? { modelConfigurationBefore } : {}),
     }),
     input.commandId,
   );

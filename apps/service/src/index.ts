@@ -171,6 +171,19 @@ class HttpFailure extends Error {
 
 /** Public history and POST receipts use the same projection; internal recovery fences stay private. */
 function publicCommand(command: NonNullable<Awaited<ReturnType<AgentRuntime['getCommand']>>>) {
+  if (
+    (command.kind === 'input.steer' || command.kind === 'run.resume') &&
+    command.receipt &&
+    typeof command.receipt === 'object' &&
+    !Array.isArray(command.receipt)
+  ) {
+    const {
+      modelConfigurationBefore: _private,
+      modelConfigurationApplied: _applied,
+      ...receipt
+    } = command.receipt;
+    return schemas.Command.parse({ ...command, receipt });
+  }
   if (command.kind !== 'session.recover' && command.kind !== 'session.reconcile')
     return schemas.Command.parse(command);
   const report = command.receipt;
@@ -2986,6 +2999,10 @@ export async function startService(options: ServiceOptions) {
             ...(request.images === undefined ? {} : { images: request.images }),
             ...(request.files === undefined ? {} : { files: request.files }),
             contextSelectionId: request.contextSelectionId,
+            ...(request.modelId === undefined ? {} : { modelId: request.modelId }),
+            ...(request.reasoningEffort === undefined
+              ? {}
+              : { reasoningEffort: request.reasoningEffort }),
             ...(request.queuedInputCommandId
               ? { queuedInputCommandId: request.queuedInputCommandId }
               : {}),
@@ -3045,6 +3062,7 @@ export async function startService(options: ServiceOptions) {
             ...identity,
             runId: request.runId,
             expectedOwnerGeneration,
+            ...(request.modelSelection ? { modelSelection: request.modelSelection } : {}),
           })
           .catch((error: unknown) => {
             if (
@@ -3054,7 +3072,7 @@ export async function startService(options: ServiceOptions) {
               throw new HttpFailure(error.code, 409);
             throw error;
           });
-        return context.json(ResumeRunResponseSchema.parse(command), 202);
+        return context.json(ResumeRunResponseSchema.parse(publicCommand(command)), 202);
       }
       case 'session.recover': {
         const target = schemas.RecoverSessionTarget.safeParse({ sessionId: identity.sessionId });
@@ -3133,7 +3151,7 @@ export async function startService(options: ServiceOptions) {
         });
         break;
     }
-    return context.json(schemas.Command.parse(command), 202);
+    return context.json(publicCommand(command), 202);
   });
   app.get('/v1/commands/:id', async (context) => {
     const result = await runtime.getCommand(context.req.param('id'));
