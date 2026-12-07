@@ -51,6 +51,7 @@ function fixture(
     historyCatchup?: boolean;
     openMessageFile?: () => Promise<NativeResult>;
     planningStop?: 'skip' | 'manual';
+    skillStop?: boolean;
   } = {},
 ) {
   const dom = new JSDOM('<div id="root"></div>', {
@@ -73,7 +74,17 @@ function fixture(
   });
 
   const restoreWorker = withImage ? installImagePreviewWorker() : () => {};
-  const session = { ...backgroundItem().rootSession, nextSeq: '6' };
+  const base = backgroundItem();
+  const session = { ...base.rootSession, nextSeq: '6' };
+  const stoppedRun = {
+    ...base.run!,
+    id: 'old-run',
+    sessionId: 'root',
+    status: 'cancelled' as const,
+    isActive: false,
+    finishedAt: 3000,
+    reason: 'cancel_requested',
+  };
   let selected = 'root',
     revision = 1,
     viewSelection = 1,
@@ -113,6 +124,7 @@ function fixture(
       revoked.push(url);
     };
   }
+  const ordinaryToolNumbers = options.missingTools || options.skillStop ? [] : [1, 2];
   const requests: NativeRequest[] = [];
   let releasePlanText: (() => void) | undefined;
   const planBytes = Buffer.from(planReceipt);
@@ -143,6 +155,9 @@ function fixture(
             historyTargetCursor: String(historyTarget),
           }
         : {}),
+      ...(options.skillStop && selected === 'root'
+        ? { canReadHistoryPreviews: true, historyCursor: '1' }
+        : {}),
       permissionUnavailable: connectionUnavailable || options.permissionUnavailable,
       session: {
         ...session,
@@ -150,7 +165,7 @@ function fixture(
         rootSessionId: selected,
         nextSeq: selected === 'root' ? (options.lateChild ? '7' : '6') : '2',
       },
-      runs: [],
+      runs: options.skillStop && selected === 'root' ? [stoppedRun] : [],
       executions: [],
       interactions: [],
       interactionsAfterId: null,
@@ -222,6 +237,11 @@ function fixture(
         sourceIds: ['execution-2'],
       },
     );
+  }
+  if (options.skillStop) {
+    messages[1] = message('process', 'assistant', '2', '先核对原来保存的工具结果。');
+    messages[2] = { ...messages[2]!, content: '原技能读取失败。' };
+    messages.splice(3, 1);
   }
   if (withImage) messages[0]!.images = [{ name: 'selected.png', reference: imageReference }];
   const bridge: NativeBridge = {
@@ -472,7 +492,20 @@ function fixture(
                       readId: request.readId,
                       scope,
                       entries: [
-                        ...(options.missingTools ? [] : [1, 2]).map((number) => ({
+                        ...(options.skillStop
+                          ? [
+                              {
+                                messageId: 'tool-1',
+                                executionId: 'execution-1',
+                                definitionId: 'skills.load',
+                                definitionVersion: '1',
+                                status: 'failed' as const,
+                                resultRevision: '1',
+                                target: 'document-before-commit',
+                              },
+                            ]
+                          : []),
+                        ...ordinaryToolNumbers.map((number) => ({
                           messageId: `tool-${number}`,
                           executionId: `execution-${number}`,
                           definitionId: options.planningStop
@@ -998,6 +1031,7 @@ test('a cold Native view shows the verified baseline while newer streaming reads
     expect(f.host.textContent).toContain('streamed reply 2');
     expect(f.host.querySelector('.conversation-viewport')).toBe(viewport);
     expect(f.host.querySelector('.conversation-loading')).toBeNull();
+    expect(f.requests.some((request) => request.method === 'select')).toBe(false);
     await f.select('Other session');
     await f.releaseHistoryRead();
     await f.release('runs');
@@ -1040,6 +1074,54 @@ test('a readable cold baseline waits for the original tool facts before expandin
     await f.close();
   }
 });
+
+for (const outcome of ['receipt', 'read failure', 'slow read', 'catchup'] as const) {
+  test(`cold stopped history with a saved tool uses one bounded first presentation: ${outcome}`, async () => {
+    const f = fixture(outcome === 'read failure', false, false, {
+      skillStop: true,
+      historyCatchup: outcome === 'catchup',
+    });
+    const pending = () => !!f.host.querySelector('[data-presentation-pending]');
+    const failedSkill = () =>
+      f.host.querySelector('.agent-turn')?.textContent?.includes('技能加载失败');
+    try {
+      await f.render(false);
+      if (outcome === 'catchup') {
+        await f.until(() => f.pendingHistoryReads() === 1);
+        await f.advanceHistoryTarget();
+        await f.releaseHistoryRead();
+        await f.until(() => f.pendingHistoryReads() === 1);
+      }
+      await f.until(
+        () => f.pending('tools') === 1 && !!f.host.querySelector('[data-turn-status="cancelled"]'),
+      );
+      expect(f.host.querySelector('.history-panel')?.hasAttribute('inert')).toBe(true);
+      expect(pending()).toBe(true);
+      expect(failedSkill()).toBe(false);
+      if (outcome !== 'slow read') await f.release('tools');
+      await f.until(() => !pending());
+      expect(f.host.textContent).toContain('先核对原来保存的工具结果。');
+      expect(f.host.textContent).toContain('你已停止');
+      expect(failedSkill()).toBe(outcome === 'receipt' || outcome === 'catchup');
+      if (outcome === 'catchup') {
+        expect(f.pendingHistoryReads()).toBe(1);
+        expect(
+          f.host.querySelector<HTMLButtonElement>('.composer button[type="submit"]')?.disabled,
+        ).toBe(true);
+      }
+      const viewport = f.host.querySelector('.conversation-viewport');
+      if (outcome === 'slow read') {
+        expect(f.pending('tools')).toBe(1);
+        await f.release('tools');
+        expect(failedSkill()).toBe(true);
+        expect(f.host.querySelector('.conversation-viewport')).toBe(viewport);
+        expect(pending()).toBe(false);
+      }
+    } finally {
+      await f.close();
+    }
+  });
+}
 
 for (const planningStop of ['skip', 'manual'] as const) {
   test(`a saved plan ${planningStop} settles with the correct stop notice and a scoped file preview`, async () => {

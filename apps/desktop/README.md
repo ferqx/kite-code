@@ -1521,6 +1521,10 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 ## 会话消息渲染验证
 
+[Native 首屏](src/native.tsx)在历史预览路径中，检测已确认失败、停止或中断的默认展开轮次是否正在核对已保存的工具回执，并复用 [SessionPage 首次展示](../../packages/ui/src/desktop/SessionPage.tsx)的 250 ms 等待窗口。增量追赶期间，已核实基线的 Run 与已保存工具回执沿当前选择只读并行核对。发送和实时工具读取继续使用原有准入条件。历史追赶期间暂缓写操作，选择恢复仍按主进程实际读取状态触发。原结果及时就绪时与正文同一帧发布。读取失败或超出等待时间时先发布已核实内容，后到结果沿原轮次更新。缓存中已可见的工具行直接恢复。定向[历史回归](test/isolated/native-history-presentation-dom.test.tsx)覆盖原回执、核对失败、慢读退路和增量追赶。
+
+2026-12-07，Windows x64 的 Chrome 隔离夹具使用生产桌面渲染器逐帧核对。普通冷开与增量追赶时，按时返回的技能失败和其他工具行在原过程的首个可见帧就绪。慢读时正文先出现，切回缓存时已显示的技能行直接恢复。增量中新完成的工具结果补入时，手动上翻的位置、当前草稿和输入焦点保持。
+
 原生窗口启动后由可信配套 Service 接续符合条件的原轮次，历史读取本身保持只读。已停止的旧模型尝试所留下的正文标记为「已中断的回复片段」；有已确认的未知工具效果时，中断提示说明原工具和新消息仍可发送。macOS 实窗入口在[会话异常恢复回归](test/isolated/native-session-anomalies-electron.test.ts)，运行与安全边界见 [Agent owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 
 模型请求归档明确报告 `model_body_storage_full` 时，原轮次的失败区域说明 Kite 数据磁盘空间不足，并提示释放空间后核对已保存结果。该状态来自 Core 在派发模型前的归档失败。Chromium 隔离页面逐帧核对进行中、磁盘空间不足及发送后续轮次，原输入节点及位置保持，已保存正文仍可见，原轮只显示一次提示。 [会话展示回归](test/isolated/native-transcript-dom.test.tsx) · [模型归档 owner](../../packages/agent/src/model-body/README.md)

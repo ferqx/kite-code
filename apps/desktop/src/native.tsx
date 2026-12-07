@@ -2888,6 +2888,18 @@ function NativeDesktopContent({
         selected.current === inputSession,
     });
   }, [bridge, inputStore, inputSession, inputEnabled, inputGeneration, inputView]);
+  const baselineHistorySelection =
+    historyState.phase === 'loading' &&
+    historyState.baselineReady &&
+    state?.selection?.canReadHistoryPreviews &&
+    state.selection.session.id === selected.current &&
+    !state.selection.viewLoading &&
+    !state.selection.permissionUnavailable &&
+    !directory?.unavailable &&
+    !settingsOpen &&
+    !utilityView
+      ? state.selection
+      : undefined;
   const childParent = JSON.stringify([selection?.storeId, selection?.session.id]);
   const outputFiles = useNativeOutputFiles({
     bridge,
@@ -2899,16 +2911,7 @@ function NativeDesktopContent({
     historyEpoch: state?.historyEpoch ?? 0,
     pendingReading,
     display: state?.outputFilesDisplay,
-    readBaselineOutputs:
-      historyState.phase === 'loading' &&
-      historyState.baselineReady &&
-      !!state?.selection?.canReadHistoryPreviews &&
-      state.selection.session.id === selected.current &&
-      !state.selection.viewLoading &&
-      !state.selection.permissionUnavailable &&
-      !directory?.unavailable &&
-      !settingsOpen &&
-      !utilityView,
+    readBaselineOutputs: !!baselineHistorySelection,
     available:
       !state?.backgroundUnavailable &&
       !(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
@@ -3171,11 +3174,16 @@ function NativeDesktopContent({
     finishedRunIds: finishedPlanRuns,
     waitingForReview: waitingForPlanReview,
   });
+  // The baseline has already admitted these saved messages. Keep live tool
+  // inputs and actions gated by the full history and current selection.
+  const savedToolSelection =
+    !preparing && !utilityView ? (baselineHistorySelection ?? selection) : undefined;
   const toolMessages = useNativeToolMessages({
     bridge,
     suspended: settingsOpen,
     generation: state?.generation ?? generation.current,
     selection: !preparing && !utilityView ? selection : undefined,
+    savedSelection: savedToolSelection,
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     observationRevision: selection?.viewGeneration ?? 0,
@@ -3441,7 +3449,7 @@ function NativeDesktopContent({
     executionRuns,
     bridge,
     generation: state?.generation ?? generation.current,
-    selection: readingParent ? selection : undefined,
+    selection: readingParent ? (baselineHistorySelection ?? selection) : undefined,
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     observationRevision: selection?.viewGeneration ?? 0,
@@ -3480,12 +3488,13 @@ function NativeDesktopContent({
         );
       }
       if (readingParent && selection && selection.session.id === sessionId) {
+        // An admitted history read gates writes without invalidating Main's permission facts.
         // Main already owns an in-flight refresh for this selection.
         if (
           !state?.selection?.viewLoading &&
           (historyState.phase === 'unavailable' ||
             historyState.error === 'history_high_water_unavailable' ||
-            selection.permissionUnavailable ||
+            state?.selection?.permissionUnavailable ||
             state?.callerUnavailable ||
             state?.backgroundUnavailable ||
             executionUnconfirmed ||
@@ -7741,11 +7750,19 @@ function NativeDesktopContent({
     selection,
   ]);
   const pendingTraceToolTurns = toolMessages.loading ? new Set<string>() : undefined;
+  let waitingForVisibleSavedTools = false;
   if (pendingTraceToolTurns) {
     const shown = new Set(messageModels.map(({ id, presentationKey }) => presentationKey ?? id));
+    const openTerminalTurns = new Set(
+      transcript.messages.flatMap(({ turnId, turnTerminalStatus }) =>
+        turnId && turnTerminalStatus && turnTerminalStatus !== 'completed' ? [turnId] : [],
+      ),
+    );
     for (const { id, turnId, presentationKey } of transcript.messages) {
-      if (turnId && toolMessages.pendingMessageIds.has(id) && !shown.has(presentationKey ?? id))
-        pendingTraceToolTurns.add(turnId);
+      if (!turnId || !toolMessages.pendingMessageIds.has(id) || shown.has(presentationKey ?? id))
+        continue;
+      pendingTraceToolTurns.add(turnId);
+      if (openTerminalTurns.has(turnId)) waitingForVisibleSavedTools = true;
     }
   }
   const messagesById = useMemo(
@@ -7842,6 +7859,17 @@ function NativeDesktopContent({
     pendingFinalBody.readAvailability !== 'unsupported' &&
     Number(pendingFinalBody.contentBytes) > 0 &&
     Number(pendingFinalBody.contentBytes) <= 64 * 1024;
+  // Failed and stopped turns show their process by default. Give the original saved
+  // tool rows the same bounded first-paint window as a short saved reply body.
+  const waitingForFirstToolRows =
+    waitingForVisibleSavedTools &&
+    savedToolSelection?.canReadHistoryPreviews &&
+    !savedToolSelection.viewLoading &&
+    !savedToolSelection.permissionUnavailable &&
+    !transcriptUnavailable &&
+    !state?.callerUnavailable &&
+    !state?.backgroundUnavailable &&
+    !directory?.unavailable;
   const historyIncludesPlanReview = useMemo(
     () =>
       executionRecords?.some(
@@ -9921,7 +9949,9 @@ function NativeDesktopContent({
                 fileTargets.loading)))
       }
       synchronizePresentation={!preparing && !frame.preparation && !(firstVisible && !firstSaved)}
-      initialPresentationHoldMs={waitingForFirstReplyBody ? 250 : undefined}
+      initialPresentationHoldMs={
+        waitingForFirstReplyBody || waitingForFirstToolRows ? 250 : undefined
+      }
       retainedPresentation={!!cachedComposer}
       renderMessageContent={renderNativeMessage}
       onOpenMessageLink={openNativeWebLink}

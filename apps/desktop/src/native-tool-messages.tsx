@@ -1555,6 +1555,7 @@ export function useNativeToolMessages({
   bridge,
   generation,
   selection,
+  savedSelection = selection,
   historyEpoch,
   messages,
   observationRevision,
@@ -1565,6 +1566,7 @@ export function useNativeToolMessages({
   bridge?: NativeBridge;
   generation: number;
   selection?: NativeSelection;
+  savedSelection?: NativeSelection;
   historyEpoch: number;
   messages: readonly Message[];
   observationRevision: number;
@@ -1572,13 +1574,16 @@ export function useNativeToolMessages({
   finishedShellJobs?: readonly (readonly [string, string])[];
   suspended?: boolean;
 }) {
-  const storeId = selection?.storeId,
-    sessionId = selection?.session.id,
-    workspaceId = selection?.session.workspaceId;
-  const viewSelection = selection?.viewSelection ?? selection?.viewGeneration;
+  const storeId = savedSelection?.storeId,
+    sessionId = savedSelection?.session.id,
+    workspaceId = savedSelection?.session.workspaceId;
+  const viewSelection = savedSelection?.viewSelection ?? savedSelection?.viewGeneration;
   const scope = JSON.stringify([generation, storeId, sessionId, viewSelection, historyEpoch]);
   const unavailable =
-    suspended || !selection || selection.viewLoading || selection.permissionUnavailable;
+    suspended ||
+    !savedSelection ||
+    savedSelection.viewLoading ||
+    savedSelection.permissionUnavailable;
   const candidates = messages.filter(
     (message) =>
       message.role === 'tool' &&
