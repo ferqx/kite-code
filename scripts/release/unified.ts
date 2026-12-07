@@ -97,11 +97,11 @@ export async function runUnifiedRelease(
     return result;
   }
   if (command === 'build') {
-    const { buildTerminalBundle, installedElectronDist } = await import('./terminal-bundle');
+    const { buildTerminalBundle } = await import('./terminal-bundle');
     const bundle = await buildTerminalBundle({
       destination: directory,
       repositoryRoot: root,
-      electronDist: installedElectronDist(root),
+      useInstalledElectron: true,
     });
     if (values.archive) {
       const { packTerminalBundle } = await import('./terminal-archive');

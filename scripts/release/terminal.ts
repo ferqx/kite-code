@@ -6,7 +6,6 @@ import { privateDirectory } from '../../packages/agent/src/platform/windows-path
 import { packTerminalBundle, unpackTerminalBundle } from './terminal-archive';
 import {
   buildTerminalBundle,
-  installedElectronDist,
   installTerminalBundle,
   rollbackTerminalBundle,
   uninstallTerminalBundle,
@@ -60,7 +59,7 @@ export async function runTerminalRelease(args: string[]): Promise<unknown> {
     case 'build': {
       const bundle = await buildTerminalBundle({
         destination: value('directory'),
-        electronDist: installedElectronDist(join(import.meta.dirname, '../..')),
+        useInstalledElectron: true,
       });
       return { root: bundle.root, candidateId: bundle.candidateId };
     }

@@ -8,6 +8,8 @@
 
 新建 Terminal 候选携带完整 Electron，CLI/TUI、配套 Service 和 daemon 使用其内置 Node。安装入口从当前候选启动固定程序，归档保存 Electron 的空资源目录和 POSIX 受限相对链接。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。macOS arm64 已实际核对新候选归档搬迁、安装、受管 Shell、daemon 和 Web 的启动及退出。 [当前发布边界](../../../docs/active/release-control.md)
 
+Windows x64 的 Terminal 源码构建命令先将项目安装的 Electron 复制到候选输出父目录下的独立私有暂存区。缺少 Windows 运行时会先由锁定的 Electron npm 包安装。原候选校验应用于私有输入与生成的制品，构建结束按库存回收暂存区。输出父目录仍需通过原权限预检。
+
 2026-11-30，Windows x64 在 `38eb928bf` 加修复工作树上，用经摘要校验的私有 Electron 44.3.0 输入构建并校验 Terminal 归档和 16,628 个清单文件。此 checkout 默认 Electron 输入的 ACL 被候选准入拒绝，复验通过 [Terminal 构建入口](../../../scripts/release/terminal-bundle.ts)选择独立的私有输入。隔离安装版 `kite.exe --version` 和 `kite-tui.exe --help` 均退出 0。安装版 daemon 约 43 秒启动，状态与 Web 对应同一实例，Web 返回 HTTP 200，停止后状态为 `absent`。隔离卸载保留 SQLite 原字节。原 [release smoke](../../../scripts/release/release-smoke.ts) 的 daemon 启动在 20 秒处超时。完整安装版 ConPTY、版本切换和发布资格仍由各自门禁验证。
 
 同日取消 Windows 共享 daemon 的启动帧和 smoke 启动命令计时上限，并修复隔离用户目录下的 265 字符记录路径。本机 smoke 通过入口、启动、同实例状态、Web HTTP 200、停止及缺席确认。Windows x64、Electron Node 24.20.0 下交替运行优化前后各三次，16,628 文件准入的中位耗时由 9.95 秒降至 8.77 秒，覆盖原文件取得、完整文件库存与 SHA 校验和启动前的 HANDLE、ACL 复核。[取舍与范围](../../../.agents/notes/implemented/bug-fix/2026-11-30-windows-electron-node-startup.md)

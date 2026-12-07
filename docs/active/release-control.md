@@ -82,7 +82,7 @@ Native非development renderer的React／JSX模式由[builder](../../apps/desktop
 
 `release:build` / `verify` / `smoke` / `install` 使用[新工具](../../scripts/release/unified.ts)。默认 product 为 terminal，Native 明确 `--product native`。两种制品分别有完整 manifest 和文件哈希。macOS arm64 和 Windows x64 的 Native 默认构建桌面专用运行时，`--terminal` 选择完整组合候选，Linux 沿用完整 Terminal。桌面专用 Service 复用窗口的 Electron，CLI/TUI 由独立 Terminal 交付。回退目标也须通过 Electron Node 准入，具体边界归 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)。archive SHA 绑定压缩字节，candidate ID 绑定 manifest；未签名 checksum 不证明发布者身份、provenance、公证或 attestation。 可信Native MCP测试候选仅由builder固定`native-mcp-loopback`选项在构建前写入专用ProcessHost和可选公开证书，所有字节纳入同一inventory/digest；普通生产main/daemon未选择该选项。其loopback/TLS测试网络必须声明productionDefaultNetwork=false，不能将默认browser/backend/permissions装配或局部窗口通过冒称完整生产/平台资格。
 
-`bun run release:windows-setup` 串联同一 Windows 桌面专用构建、归档校验和离线安装器生成。参数和产物见 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)。
+`bun run release:windows-setup` 串联同一 Windows 桌面专用构建、归档校验和离线安装器生成。普通安装位置的 Bun 与 Electron 按源码构建依赖准备为单次私有副本，候选权限及完整性校验应用于私有构建输入与后续产物。Windows 的 Terminal 构建命令也为默认 Electron 准备私有副本。参数和产物见 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)和 [Terminal 发行 owner](../../apps/cli/docs/terminal-release.md)。
 
 Windows 安装包在私有解包树中替换同名普通文件。写入或验包失败时，以本次写入的对象身份和有限库存回收。失败结果页报告回收结果和错误代码，并提供与暂存文件分开保存的本地安装日志。长文件路径在 Win32 文件调用边界处理，详见 [Native 发行 owner](../../apps/desktop/docs/native-release.md#构建与安装)。
 

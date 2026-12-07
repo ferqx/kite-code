@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -13,17 +14,20 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { retainWindowsCandidateFiles } from '@kite-ai/agent/artifact-access';
 import {
   assertSqliteReleaseIdentity,
   parseSqliteReleaseIdentity,
 } from '@kite-ai/service/sqlite-release-assets';
+import type { WindowsInstallationInventoryEntry } from '../../../packages/agent/src/platform/windows-installation-removal';
 import { signMacosTerminalCode } from '../../../scripts/release/macos-dmg/terminal-signing';
 import { runNativeRelease } from '../../../scripts/release/native';
-import {
-  buildTerminalBundle,
-  installedElectronDist,
-} from '../../../scripts/release/terminal-bundle';
+import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import { runUnifiedRelease } from '../../../scripts/release/unified';
+import {
+  ensureInstalledWindowsElectron,
+  stageInstalledWindowsInput,
+} from '../../../scripts/release/windows-installed-inputs';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 import {
   releaseDirectory as mkdirSync,
@@ -173,6 +177,79 @@ async function execute(
   }
 }
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
+  'Windows setup gives a hard-linked npm Bun input a private, single-link build copy',
+  () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-setup-input-')));
+    const original = join(root, 'original.exe');
+    const linked = join(root, 'linked.exe');
+    const staging = join(root, 'staging');
+    const destination = join(staging, 'bun.exe');
+    try {
+      writeFileSync(original, 'npm-linked runtime');
+      linkSync(original, linked);
+      privateDirectory(staging);
+      expect(() => retainWindowsCandidateFiles(root, ['linked.exe'])).toThrow(
+        'artifact_scope_denied',
+      );
+      const inventory: WindowsInstallationInventoryEntry[] = [];
+      expect(() => stageInstalledWindowsInput(linked, staging, 'bun.exe', inventory)).toThrow(
+        'windows_setup_installed_input_invalid',
+      );
+      stageInstalledWindowsInput(linked, staging, 'bun.exe', inventory, true);
+      const pin = retainWindowsCandidateFiles(staging, ['bun.exe']);
+      try {
+        pin.verify();
+        expect(readFileSync(destination)).toEqual(readFileSync(original));
+        expect(inventory).toEqual([{ path: 'bun.exe', kind: 'file' }]);
+      } finally {
+        pin.release();
+      }
+    } finally {
+      rmSync(destination, { force: true });
+      rmSync(linked, { force: true });
+      rmSync(original, { force: true });
+      if (existsSync(staging)) rmdirSync(staging);
+      rmdirSync(root);
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
+  'Windows setup prepares the Electron binary when only the npm package is installed',
+  async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-setup-electron-')));
+    const apps = join(root, 'apps');
+    const desktop = join(apps, 'desktop');
+    const modules = join(desktop, 'node_modules');
+    const electron = join(modules, 'electron');
+    const dist = join(electron, 'dist');
+    const executable = join(dist, 'electron.exe');
+    const manifest = join(electron, 'package.json');
+    const installer = join(electron, 'install.js');
+    try {
+      mkdirSync(electron, { recursive: true });
+      writeFileSync(manifest, JSON.stringify({ name: 'electron' }));
+      writeFileSync(
+        installer,
+        `const fs = require('node:fs');
+if (process.env.ELECTRON_INSTALL_PLATFORM !== 'win32' || process.env.ELECTRON_INSTALL_ARCH !== 'x64')
+  process.exit(1);
+fs.mkdirSync(__dirname + '/dist');
+fs.writeFileSync(__dirname + '/dist/electron.exe', 'installed');`,
+      );
+      expect(await ensureInstalledWindowsElectron(root, process.env)).toBe(dist);
+      expect(readFileSync(executable, 'utf8')).toBe('installed');
+      rmSync(installer);
+      expect(await ensureInstalledWindowsElectron(root, process.env)).toBe(dist);
+    } finally {
+      for (const file of [executable, manifest, installer]) rmSync(file, { force: true });
+      for (const directory of [dist, electron, modules, desktop, apps, root])
+        if (existsSync(directory)) rmdirSync(directory);
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   'Windows setup finds system PowerShell without an inherited SystemRoot or PATH',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-release-setup-shell-')));
@@ -299,8 +376,9 @@ test(
         destination: join(output, 'candidate'),
         repositoryRoot,
         bunExecutable: runtime,
-        electronDist: installedElectronDist(repositoryRoot),
+        useInstalledElectron: true,
       });
+      expect(readdirSync(output)).toEqual(['candidate']);
       const result = await runUnifiedRelease(['smoke', '--directory', bundle.root]);
       expect(result).toEqual({
         candidateId: bundle.candidateId,

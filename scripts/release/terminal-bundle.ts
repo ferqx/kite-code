@@ -51,6 +51,7 @@ import { desktopModuleSpecifier } from '../../packages/agent/scripts/desktop-bun
 import { acquireArtifactAccess } from '../../packages/agent/src/artifact-access';
 import { acquireFileLock } from '../../packages/agent/src/platform/locks';
 import { retainWindowsArtifactScope } from '../../packages/agent/src/platform/windows-artifact-scope';
+import type { WindowsInstallationInventoryEntry } from '../../packages/agent/src/platform/windows-installation-removal';
 import {
   defaultWindowsPathSecurity,
   privateDirectory,
@@ -76,6 +77,11 @@ import { buildTerminalSqliteEngine } from './sqlite-engine';
 import { copyTerminalDependencies, terminalBundledNotices } from './terminal-dependencies';
 import { rejectBundleOutput } from './terminal-paths';
 import { buildWindowsBootstrapScript, copyWindowsBootstrapFfi } from './windows-electron-bootstrap';
+import {
+  ensureInstalledWindowsElectron,
+  stageInstalledWindowsInput,
+} from './windows-installed-inputs';
+import { retainWindowsNativeScratchRemoval } from './windows-native-scratch';
 import {
   installWindowsTerminalBundle,
   rollbackWindowsTerminalBundle,
@@ -315,6 +321,7 @@ interface BuildTerminalBundleInput {
   repositoryRoot?: string;
   bunExecutable?: string;
   electronDist?: string;
+  useInstalledElectron?: true;
   sqliteLibrary?: string;
   macosSigning?: MacosTerminalSigning;
   /** Fixed test composition, baked before fingerprinting; production callers leave this absent. */
@@ -382,11 +389,37 @@ export async function buildTerminalBundle(
   const destination = resolve(input.destination);
   if (existsSync(destination)) error('destination_exists');
   mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-  ownedDirectory(realpathSync(dirname(destination)));
+  const parent = realpathSync(dirname(destination));
+  ownedDirectory(parent);
+  if (input.useInstalledElectron && (desktop || input.electronDist !== undefined))
+    error('installed_electron_inputs_invalid');
+  if (windowsX64 && input.useInstalledElectron && !process.env.ELECTRON_OVERRIDE_DIST_PATH) {
+    const installed = await ensureInstalledWindowsElectron(repository, process.env);
+    const scratch = join(parent, `.kite-terminal-inputs-${randomUUID()}`);
+    const inventory: WindowsInstallationInventoryEntry[] = [];
+    defaultWindowsPathSecurity()!.createDirectory(scratch, true);
+    try {
+      stageInstalledWindowsInput(installed, scratch, 'electron', inventory);
+      return await buildTerminalBundle({
+        ...input,
+        useInstalledElectron: undefined,
+        electronDist: join(scratch, 'electron'),
+      });
+    } finally {
+      const removal = retainWindowsNativeScratchRemoval({ root: scratch, inventory });
+      try {
+        removal.remove();
+      } finally {
+        removal.release();
+      }
+    }
+  }
   const runtime = realpathSync(input.bunExecutable ?? process.execPath);
   const bunVersion = await run(runtime, ['--version'], repository);
   if (bunVersion !== Bun.version) error('runtime_version_mismatch');
-  const electronDist = input.electronDist && realpathSync(input.electronDist);
+  const electronDist = input.useInstalledElectron
+    ? installedElectronDist(repository)
+    : input.electronDist && realpathSync(input.electronDist);
   const electronPath = electronExecutablePath(process.platform);
   const electronExecutable =
     electronDist && join(electronDist, electronPath.slice('electron/'.length));

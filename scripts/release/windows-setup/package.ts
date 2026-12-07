@@ -1,10 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { retainWindowsCandidateFiles } from '@kite-ai/agent/artifact-access';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { windowsSystemDirectory } from '../../../packages/agent/src/jobs/windows-powershell';
+import type { WindowsInstallationInventoryEntry } from '../../../packages/agent/src/platform/windows-installation-removal';
 import { initializeDesktopBuildEnvironment } from '../../development/windows-desktop-environment';
 import { packNativeBundle } from '../native-archive';
+import {
+  ensureInstalledWindowsElectron,
+  stageInstalledWindowsInput,
+} from '../windows-installed-inputs';
+import { retainWindowsNativeScratchRemoval } from '../windows-native-scratch';
 import { prepareWindowsSetupZstd } from './zstd-source';
 
 function preparedElectron(root: string, inputs: string): string | undefined {
@@ -38,13 +45,9 @@ export async function buildWindowsSetup(
   if (lstatSync(output, { throwIfNoEntry: false })) throw Error('windows_setup_destination_exists');
 
   const cachedBun = join(inputs, `bun-${Bun.version}`, 'bin/bun.exe');
-  const bun = realpathSync.native(
-    resolve(
-      values.bun ??
-        (lstatSync(cachedBun, { throwIfNoEntry: false }) ? cachedBun : process.execPath),
-    ),
-  );
-  const electron = values.electron ?? preparedElectron(root, inputs);
+  const selectedBun =
+    values.bun ?? (lstatSync(cachedBun, { throwIfNoEntry: false }) ? cachedBun : undefined);
+  const selectedElectron = values.electron ?? preparedElectron(root, inputs);
   const systemRoot = dirname(systemDirectory);
   const buildEnv = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -52,12 +55,44 @@ export async function buildWindowsSetup(
     ),
   );
   Object.assign(buildEnv, { SystemRoot: systemRoot, windir: systemRoot });
-  const bunSource = retainWindowsCandidateFiles(dirname(bun), [basename(bun)]);
+  const env = { ...buildEnv };
+  initializeDesktopBuildEnvironment({ env });
+  const decoder = await prepareWindowsSetupZstd(cache, values['zstd-archive']);
+  privateDirectory(output);
+
+  const scratch = join(output, `.installed-inputs-${randomUUID()}`);
+  const inventory: WindowsInstallationInventoryEntry[] = [];
+  const bun = selectedBun
+    ? realpathSync.native(resolve(selectedBun))
+    : join(scratch, 'bun', 'bun.exe');
+  const electron = selectedElectron ? resolve(selectedElectron) : join(scratch, 'electron');
+  let bunSource: ReturnType<typeof retainWindowsCandidateFiles> | undefined;
+  let scratchCreated = false;
   try {
-    const env = { ...buildEnv };
-    initializeDesktopBuildEnvironment({ env });
-    const decoder = await prepareWindowsSetupZstd(cache, values['zstd-archive']);
-    privateDirectory(output);
+    if (!selectedBun || !selectedElectron) {
+      privateDirectory(scratch);
+      scratchCreated = true;
+    }
+    if (!selectedBun) {
+      privateDirectory(dirname(bun));
+      inventory.push({ path: 'bun', kind: 'directory' });
+      stageInstalledWindowsInput(
+        realpathSync.native(process.execPath),
+        scratch,
+        'bun/bun.exe',
+        inventory,
+        true,
+      );
+    }
+    bunSource = retainWindowsCandidateFiles(dirname(bun), [basename(bun)]);
+    bunSource.verify();
+    if (!selectedElectron)
+      stageInstalledWindowsInput(
+        await ensureInstalledWindowsElectron(root, buildEnv),
+        scratch,
+        'electron',
+        inventory,
+      );
     const bundle = join(output, 'native');
     const native = Bun.spawn(
       [
@@ -71,7 +106,8 @@ export async function buildWindowsSetup(
         'true',
         '--directory',
         bundle,
-        ...(electron ? ['--electron', resolve(electron)] : []),
+        '--electron',
+        electron,
       ],
       { cwd: root, env, stdout: 'inherit', stderr: 'inherit' },
     );
@@ -109,8 +145,17 @@ export async function buildWindowsSetup(
       { cwd: root, env: setupEnv, stdout: 'inherit', stderr: 'inherit' },
     );
     if ((await setup.exited) !== 0) throw Error('windows_setup_build_failed');
+    bunSource.verify();
     return { installer, checksum: `${installer}.sha256`, ...archive };
   } finally {
-    bunSource.release();
+    bunSource?.release();
+    if (scratchCreated) {
+      const removal = retainWindowsNativeScratchRemoval({ root: scratch, inventory });
+      try {
+        removal.remove();
+      } finally {
+        removal.release();
+      }
+    }
   }
 }
