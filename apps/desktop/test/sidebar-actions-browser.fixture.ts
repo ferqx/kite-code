@@ -742,11 +742,39 @@ export async function verifyPageNavigation(
       const scheduledSizes = await utilityControlSizes(page.locator('.scheduled-page'));
       const taskFilters = page.getByRole('tablist', { name: '筛选定时任务' });
       const allTasks = taskFilters.getByRole('tab', { name: '全部定时任务' });
+      const activeTasks = taskFilters.getByRole('tab', { name: '已启用定时任务' });
       const pausedTasks = taskFilters.getByRole('tab', { name: '已暂停定时任务' });
+      const taskToolbar = page.locator('.scheduled-page > .utility-page-toolbar');
+      const taskList = page.getByRole('region', { name: '定时任务列表' });
+      const emptyResults = page.getByRole('heading', { name: '无匹配定时任务' });
+      await expect(taskList).toBeVisible();
+      await expect(taskToolbar).toHaveCSS('border-block-end-width', '1px');
+      const toolbarBounds = await taskToolbar.boundingBox();
       await allTasks.focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(activeTasks).toHaveAttribute('aria-selected', 'true');
+      await expect(emptyResults).toBeVisible();
+      await expect(taskToolbar).toHaveCSS('border-block-end-width', '1px');
+      await expect(page.locator('.scheduled-filter-empty')).toHaveCSS(
+        'border-block-start-width',
+        '0px',
+      );
+      assert.deepEqual(await taskToolbar.boundingBox(), toolbarBounds);
       await page.keyboard.press('End');
       await expect(pausedTasks).toHaveAttribute('aria-selected', 'true');
       await expect(pausedTasks).toHaveCSS('outline-style', 'solid');
+      await expect(taskList).toBeVisible();
+      await expect(taskToolbar).toHaveCSS('border-block-end-width', '1px');
+      assert.deepEqual(await taskToolbar.boundingBox(), toolbarBounds);
+      const taskSearch = page.getByRole('searchbox', { name: '搜索定时任务' });
+      await taskSearch.fill('无此任务');
+      await expect(emptyResults).toBeVisible();
+      assert.deepEqual(await taskToolbar.boundingBox(), toolbarBounds);
+      await page.getByRole('button', { name: '清除筛选' }).click();
+      await expect(taskSearch).toBeFocused();
+      await expect(taskList).toBeVisible();
+      await expect(allTasks).toHaveAttribute('aria-selected', 'true');
+      await pausedTasks.focus();
       await page.keyboard.press('Home');
       await expect(allTasks).toHaveAttribute('aria-selected', 'true');
       const scheduledFilterAppearance = await utilityFilterAppearance(
@@ -765,6 +793,28 @@ export async function verifyPageNavigation(
         await expect(macHeader).toHaveCSS('box-shadow', 'none');
       }
       await page.screenshot({ path: path.join(artifact, `scheduled-titlebar-${platform}.png`) });
+
+      await pausedTasks.click();
+      const task = taskList.getByRole('button', { name: '每周报告', exact: true });
+      const horizontalBounds = (element: Locator) =>
+        element.evaluate((node) => {
+          const { left, right } = node.getBoundingClientRect();
+          return { left, right };
+        });
+      const listEdges = await horizontalBounds(taskList);
+      await task.press('Enter');
+      const details = page.getByRole('region', { name: '每周报告', exact: true });
+      await expect(details.getByRole('heading', { name: '每周报告' })).toBeFocused();
+      assert.deepEqual(await horizontalBounds(details), listEdges);
+      const returnToTasks = details.getByRole('button', { name: '返回定时任务' });
+      await expect(returnToTasks).toHaveAttribute('data-slot', 'button');
+      await expect(returnToTasks).toHaveAttribute('data-variant', 'ghost');
+      await expect(returnToTasks).toHaveCSS('padding-inline-start', '10px');
+      await returnToTasks.press('Enter');
+      await expect(details).toHaveCount(0);
+      await expect(task).toBeFocused();
+      await expect(pausedTasks).toHaveAttribute('aria-selected', 'true');
+      await allTasks.click();
 
       const create = page.getByRole('button', { name: '新建', exact: true });
       const dialog = page.getByRole('dialog', { name: '新建定时任务' });

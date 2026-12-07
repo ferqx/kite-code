@@ -1,6 +1,7 @@
 import { ArrowLeft01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useId, useLayoutEffect, useRef } from 'react';
+import { Button as ShadcnButton } from './components/ui/button';
 import { ScrollArea } from './components/ui/scroll-area';
 import { ScheduledTaskHistory } from './ScheduledTaskHistory';
 import type { ScheduledTaskSummary, ScheduledTasksProps } from './scheduled-task-types';
@@ -24,12 +25,16 @@ export function ScheduledTaskDetails({
     heading.current?.focus({ preventScroll: true });
   }, []);
   return (
-    <ScrollArea className="scheduled-scroll">
-      <section className="scheduled-detail" aria-labelledby={headingId}>
-        <Button variant="ghost" className="scheduled-detail-back" onClick={onBack}>
+    <ScrollArea
+      className="scheduled-scroll"
+      nativeScrollbars
+      viewportClassName="utility-page-scrollbar"
+    >
+      <section className="scheduled-detail utility-page-content" aria-labelledby={headingId}>
+        <ShadcnButton variant="ghost" size="sm" onClick={onBack}>
           <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
           返回定时任务
-        </Button>
+        </ShadcnButton>
         <header className="scheduled-detail-header">
           <h1 id={headingId} ref={heading} tabIndex={-1}>
             {task.name}

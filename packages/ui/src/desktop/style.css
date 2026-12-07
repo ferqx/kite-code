@@ -2603,6 +2603,10 @@ body {
 .kite-client .scheduled-page {
   padding-block-end: 24px;
 }
+.kite-client .scheduled-page > .utility-page-toolbar {
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--border);
+}
 .kite-client .scheduled-page :where(h2, p),
 .kite-client .scheduled-editor :where(h3, p) {
   margin: 0;
@@ -2807,14 +2811,8 @@ body {
   background: var(--page-background, var(--background));
 }
 .kite-client .scheduled-detail {
-  width: min(760px, calc(100% - 40px));
-  margin-inline: auto;
   padding-block: 20px 32px;
   overflow-wrap: anywhere;
-}
-.kite-client .scheduled-detail-back.button {
-  padding-inline: 0;
-  color: var(--muted-foreground);
 }
 .kite-client .scheduled-detail-header {
   display: flex;
@@ -3026,7 +3024,6 @@ body {
 }
 .kite-client .scheduled-filter-empty {
   min-height: 208px;
-  border-block-start: 1px solid var(--border);
 }
 .kite-client .scheduled-filter-empty > svg {
   width: 24px;
