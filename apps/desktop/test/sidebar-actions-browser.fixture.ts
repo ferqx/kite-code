@@ -200,6 +200,21 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
     const changesPanel = page.getByRole('complementary', { name: '变更', exact: true });
     await changes.click();
     await expect(changesPanel).toBeVisible();
+    await expect(strip).toBeVisible();
+    assert.equal(await tabIdentity(), activeTab);
+    const panelDivider = page.getByRole('separator', { name: '调整变更面板高度' });
+    await expect(panelDivider).toBeVisible();
+    await changesPanel.getByRole('button', { name: '关闭变更', exact: true }).click();
+    await expect(changesPanel).toBeHidden();
+    await expect(strip).toBeVisible();
+    assert.equal(await tabIdentity(), activeTab);
+    await closeBrowse.click();
+    await expect(strip).toBeHidden();
+
+    // A standalone Changes dock opens wide. With Browse already open its 320px
+    // allocation is intentionally preserved and cannot shrink further.
+    await changes.click();
+    await expect(changesPanel).toBeVisible();
     await expect(strip).toBeHidden();
     await observe();
     const handle = page.getByRole('separator', { name: '会话详情栏宽度' });
@@ -1944,7 +1959,9 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
       const closedAppearance = await tabsAppearance();
       await tabs.click();
       await expect(tabs).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.locator('#session-tabs .right-sidebar-close')).toHaveCount(0);
+      await expect(
+        page.locator('#session-tabs').getByRole('button', { name: '关闭浏览面板', exact: true }),
+      ).toBeVisible();
       const selectedTab = page.getByRole('tab', { selected: true });
       const activeChip = page.locator('#session-tabs .session-tab[data-active="true"]');
       await expect(activeChip).toHaveCSS('border-top-width', '0px');
@@ -1957,10 +1974,10 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
       results.push({ width, detailsOpen: true, modes: await verifyLayout(width) });
       await page.mouse.move(600, 300);
       const openAppearance = await tabsAppearance();
-      assert.notEqual(openAppearance.icon, closedAppearance.icon);
+      assert.equal(openAppearance.icon, closedAppearance.icon);
       await expect
         .poll(async () => (await tabsAppearance()).background)
-        .toBe(closedAppearance.background);
+        .not.toBe(closedAppearance.background);
       await tabs.click();
       await expect(tabs).toHaveAttribute('aria-expanded', 'false');
       await expect(tabs).toBeFocused();
