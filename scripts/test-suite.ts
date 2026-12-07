@@ -131,6 +131,10 @@ function testEnvironment(prefix: string): { env: Record<string, string>; dispose
   const childEnvironment = { ...process.env };
   delete childEnvironment.KITE_UNIT_SHARD;
   delete childEnvironment.KITE_TEST_SCOPE;
+  // Mixed-scope tests need the immediate runner's scope, not a nested inventory setting.
+  delete childEnvironment.KITE_TEST_EXECUTION_SCOPE;
+  if (process.env.KITE_TEST_SCOPE === 'required-agent')
+    childEnvironment.KITE_TEST_EXECUTION_SCOPE = 'required-agent';
   const codeRoot = join(home, '.kite-code');
   const temporary = join(home, 'tmp');
   if (process.platform === 'win32') privateDirectory(temporary);

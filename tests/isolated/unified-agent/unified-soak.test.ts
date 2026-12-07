@@ -306,7 +306,9 @@ test('the packaged soak probe has no runtime import of the build-time TypeScript
   expect(imports.map((entry) => entry.path)).not.toContain('typescript');
 });
 
-const requiredDesktopScope = process.env.KITE_TEST_SCOPE === 'required-agent';
+const requiredDesktopScope =
+  process.env.KITE_TEST_EXECUTION_SCOPE === 'required-agent' ||
+  process.env.KITE_TEST_SCOPE === 'required-agent';
 
 test.skipIf(process.platform === 'win32')(
   'source-free candidate runs actual Service/Client completion cancellation reconnect and SIGKILL original recovery',

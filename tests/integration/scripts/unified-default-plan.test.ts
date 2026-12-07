@@ -131,6 +131,57 @@ test('default jobs run only their explicit planned files despite ignored archive
   }
 });
 
+test('Required test children have a desktop execution scope without inheriting inventory scope', async () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'kite-test-execution-scope-'));
+  try {
+    const child = join(fixture, 'scope.test.ts');
+    writeFileSync(
+      child,
+      `import { expect, test } from 'bun:test';
+test('immediate child scope matches the runner selection', () => {
+  expect(process.env.KITE_TEST_SCOPE).toBeUndefined();
+  expect(process.env.KITE_UNIT_SHARD).toBeUndefined();
+  expect(process.env.KITE_TEST_EXECUTION_SCOPE).toBe(process.env.EXPECTED_EXECUTION_SCOPE);
+});
+`,
+    );
+    const runner = `
+      import { runTestJob } from ${JSON.stringify(join(root, 'scripts/test-suite.ts'))};
+      const [cwd, file] = process.argv.slice(1);
+      process.exitCode = await runTestJob(cwd, { label: 'scope-fixture', files: [file] });
+    `;
+    const common: NodeJS.ProcessEnv = { ...process.env, KITE_TEST_EXECUTION_SCOPE: 'stale-scope' };
+    delete common.KITE_TEST_SCOPE;
+    delete common.KITE_UNIT_SHARD;
+    delete common.EXPECTED_EXECUTION_SCOPE;
+    for (const env of [
+      common,
+      {
+        ...common,
+        KITE_TEST_SCOPE: 'required-agent',
+        KITE_UNIT_SHARD: '1/8',
+        EXPECTED_EXECUTION_SCOPE: 'required-agent',
+      },
+    ]) {
+      const proc = Bun.spawn([process.execPath, '-e', runner, fixture, child], {
+        cwd: root,
+        env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [exitCode, stdout, stderr] = await Promise.all([
+        proc.exited,
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+      if (exitCode !== 0) throw Error(stdout + stderr);
+      expect(exitCode).toBe(0);
+    }
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
 test('eight default shards preserve every original file and isolation class exactly once', () => {
   const full = unifiedTestPlan(root, 2);
   const inventory = [...full.concurrent, ...full.exclusive].flatMap((job) => job.files);
