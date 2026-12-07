@@ -359,7 +359,7 @@ test('ordinary host defaults select only available Shell and Task capabilities a
     expect(ids).not.toContain('execution_evidence.read');
 });
 
-test('ordinary paired Auto reads directly and reviews exact-baseline edits while preserving schemas and explicit disable', async () => {
+test('ordinary paired Auto reads and applies workspace edits without review while preserving schemas and explicit disable', async () => {
   const f = fixture();
   const marker = 'owned fresh-profile project source';
   writeFileSync(join(f.workspace, 'source.txt'), marker);
@@ -460,15 +460,7 @@ test('ordinary paired Auto reads directly and reviews exact-baseline edits while
     const view = await child.finished('read-project');
     expect(view.commandRun.status).toBe('completed');
     expect(requests).toHaveLength(3);
-    expect(reviews).toEqual([
-      expect.objectContaining({
-        purpose: 'authorization_check',
-        target: expect.objectContaining({
-          definitionId: 'files.edit',
-          input: expect.objectContaining({ path: 'source.txt' }),
-        }),
-      }),
-    ]);
+    expect(reviews).toHaveLength(0);
     expect(
       (await child.handle.client.listInteractions('session', { storeId: child.storeId }))
         .interactions,
@@ -479,7 +471,7 @@ test('ordinary paired Auto reads directly and reviews exact-baseline edits while
       mode: 'readonly',
     });
     const executions = await reader.listExecutions('session');
-    expect(executions.filter((row) => row.kind === 'model' && row.runId === null)).toHaveLength(1);
+    expect(executions.filter((row) => row.kind === 'model' && row.runId === null)).toHaveLength(0);
     expect(
       (
         ((await reader.getView('session')).runs[0]!.configuration as Record<string, unknown>)
