@@ -1256,9 +1256,6 @@ function PluginDescription({
   const services = facts.mcp;
   const hasStdio = services.some(({ transport, available }) => transport === 'stdio' && available);
   const hasContents = facts.skills.length > 0 || services.length > 0;
-  const retiredFormat = facts.diagnostics.some(
-    ({ code }) => code === 'plugin_package_format_retired',
-  );
   const issues = pluginComponentIssues(facts.diagnostics);
   const skippedContents = issues.some(
     ({ kind, component }) =>
@@ -1278,16 +1275,10 @@ function PluginDescription({
       {preview && !updatePreview && facts.mcp.some(({ available }) => available) && (
         <p>添加后可在插件详情连接 MCP。</p>
       )}
-      {retiredFormat ? (
+      {unavailable.length > 0 && (
         <p className="plugin-settings-detail-note">
-          此版本的 MCP 声明格式已停止支持。请更新或安装符合 Agent Plugins 1.0 的版本。
+          {unavailable.length} 个{hasStdio ? ' MCP' : '外部'}服务暂不可用。
         </p>
-      ) : (
-        unavailable.length > 0 && (
-          <p className="plugin-settings-detail-note">
-            {unavailable.length} 个{hasStdio ? ' MCP' : '外部'}服务暂不可用。
-          </p>
-        )
       )}
       {skippedContents && (
         <p className="plugin-settings-detail-note">部分内容未导入，可查看技术详情。</p>

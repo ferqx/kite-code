@@ -1409,7 +1409,7 @@ test('a previously configured market keeps installed plugin actions in settings'
   );
 });
 
-test('settings keeps an installed Claude Code plugin when its marketplace entry is gone', async () => {
+test('settings keeps an installed plugin when its marketplace entry is gone', async () => {
   await settingsFixture(
     async ({ render, button, doc, send }) => {
       await render('workspace-a');
@@ -1428,7 +1428,7 @@ test('settings keeps an installed Claude Code plugin when its marketplace entry 
       if (request.method === 'settings.plugins.checkUpdate')
         throw Error('marketplace_entry_missing');
     },
-    [{ ...plugin, marketplaceEntryId: `claude:${plugin.manifest.name}` }],
+    [{ ...plugin, marketplaceEntryId: `git:${plugin.manifest.name}` }],
   );
 });
 

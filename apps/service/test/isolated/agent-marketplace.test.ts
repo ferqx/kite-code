@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAgentMarketplace } from '../../src/agent-marketplace';
@@ -41,52 +40,53 @@ afterEach(() => {
 });
 
 describe('Agent Marketplace staged directory', () => {
-  test('retires old built-in source caches and preferences on reopen', async () => {
+  test('opens only configured directories and leaves unused cache files alone', () => {
+    const profilePath = profile();
+    const cache = join(profilePath, 'marketplace', 'cache');
+    mkdirSync(cache, { recursive: true });
+    const unused = join(cache, 'claude.json');
+    writeFileSync(unused, 'unused directory');
+    const catalogue = createAgentMarketplace({ profilePath });
+    expect(catalogue.list().sources.map(({ id }) => id)).toEqual([
+      'mcp-registry',
+      'clawhub',
+      'skills-sh',
+    ]);
+    expect(readFileSync(unused, 'utf8')).toBe('unused directory');
+  });
+
+  test('keeps unsupported source records separate from readable and writable current settings', async () => {
     const profilePath = profile();
     const root = join(profilePath, 'marketplace');
-    const cache = join(root, 'cache');
-    mkdirSync(cache, { recursive: true });
-    const oldCache = join(cache, 'agent-skills.json');
-    writeFileSync(oldCache, 'old directory');
-    const codexCache = join(cache, 'codex.json');
-    writeFileSync(codexCache, 'old Codex directory');
-    const claudeCache = join(cache, 'claude.json');
-    writeFileSync(claudeCache, 'old Claude Code directory');
-    const other = join(cache, 'unrelated.json');
-    writeFileSync(other, 'other directory');
-    const disabled = ['codex', 'claude', 'mcp-registry', 'agent-skills', 'clawhub', 'skills-sh'];
-    const retained = ['mcp-registry', 'clawhub', 'skills-sh'];
-    writeFileSync(
-      join(root, 'sources.json'),
-      JSON.stringify({ customSources: [], disabledBuiltins: disabled }),
-    );
-    const catalogue = createAgentMarketplace({
+    const settingsPath = join(root, 'sources.json');
+    mkdirSync(root);
+    const ignoredSource = { type: 'unrecognized', id: 'ignored', details: { value: 'unchanged' } };
+    const disabledBuiltins = ['mcp-registry', 'unused-a', 'unused-b', 'unused-c'];
+    const original = JSON.stringify({ customSources: [ignoredSource], disabledBuiltins }, null, 2);
+    writeFileSync(settingsPath, original);
+    const options = {
       profilePath,
-      fetch: async () => {
-        throw Error('unexpected fetch');
-      },
+      readGitIndex: async () => ({ revision, indexes: new Map([[gitIndexPath, gitIndex]]) }),
+    };
+    const catalogue = createAgentMarketplace(options);
+    expect(catalogue.list().sources.find(({ id }) => id === 'mcp-registry')?.enabled).toBe(false);
+    expect(readFileSync(settingsPath, 'utf8')).toBe(original);
+
+    const { addedSourceId } = await catalogue.addGitSource('https://git.example.com/team/plugins');
+    catalogue.setSourceEnabled(addedSourceId, false);
+    const reopened = createAgentMarketplace(options);
+    const sources = reopened.list().sources;
+    expect(sources.find(({ id }) => id === addedSourceId)?.enabled).toBe(false);
+    expect(sources.some(({ id }) => id === 'ignored')).toBe(false);
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({
+      customSources: [
+        expect.objectContaining({ id: addedSourceId, type: 'git', enabled: false }),
+        ignoredSource,
+      ],
+      disabledBuiltins,
     });
-    expect(catalogue.list().sources.filter((s) => s.enabled)).toHaveLength(0);
-    expect(catalogue.list().sources.map((s) => s.id)).toEqual(retained);
-    expect(existsSync(oldCache)).toBe(false);
-    expect(existsSync(codexCache)).toBe(false);
-    expect(existsSync(claudeCache)).toBe(false);
-    expect(readFileSync(other, 'utf8')).toBe('other directory');
-    expect(JSON.parse(readFileSync(join(root, 'sources.json'), 'utf8')).disabledBuiltins).toEqual(
-      retained,
-    );
-    await expect(catalogue.resolveLatest('agent-skills:old-entry')).rejects.toThrow(
-      'marketplace_entry_missing',
-    );
-    await expect(catalogue.resolveLatest('codex:old-entry')).rejects.toThrow(
-      'marketplace_entry_missing',
-    );
-    await expect(catalogue.refresh('codex')).rejects.toThrow('marketplace_source_missing');
-    await expect(catalogue.resolveLatest('claude:old-entry')).rejects.toThrow(
-      'marketplace_entry_missing',
-    );
-    await expect(catalogue.refresh('claude')).rejects.toThrow('marketplace_source_missing');
   });
+
   test('pages ClawHub by cursor and pins a search result to its owner and previewed release', async () => {
     const profilePath = profile();
     const signal = new AbortController().signal;
@@ -290,76 +290,6 @@ describe('Agent Marketplace staged directory', () => {
       { sourceId: addedSourceId, code: 'marketplace_source_rate_limited' },
     ]);
     expect(reopened.list(addedSourceId).entries).toEqual(market.list(addedSourceId).entries);
-  });
-
-  test('reopens a saved Git source without replaying its old index or fetching a retired built-in format', async () => {
-    const profilePath = profile();
-    const repository = 'https://git.example.com/team/catalog';
-    const id =
-      'custom-' +
-      createHash('sha256')
-        .update(JSON.stringify(['git', repository, 'main', null]))
-        .digest('hex');
-    const root = join(profilePath, 'marketplace');
-    const cache = join(root, 'cache');
-    mkdirSync(cache, { recursive: true });
-    const settings = join(root, 'sources.json');
-    const legacy = {
-      id,
-      type: 'claude',
-      name: 'Saved Market',
-      location: { kind: 'git', uri: repository, ref: 'main' },
-      enabled: true,
-      builtin: false,
-    };
-    writeFileSync(settings, JSON.stringify({ customSources: [legacy], disabledBuiltins: [] }));
-    const retiredCache = join(cache, `${id}.json`);
-    writeFileSync(
-      retiredCache,
-      JSON.stringify({
-        sourceId: id,
-        entries: [],
-        revision,
-        syncedAt: 1,
-        indexPath: '.claude-plugin/marketplace.json',
-      }),
-    );
-    let legacyIndex = true;
-    let requests = 0;
-    const market = createAgentMarketplace({
-      profilePath,
-      async readGitIndex(request) {
-        requests++;
-        expect(request.indexPaths).toEqual([gitIndexPath]);
-        return {
-          revision,
-          indexes: new Map([
-            [
-              gitIndexPath,
-              legacyIndex
-                ? { name: 'Old Market', plugins: [{ name: 'old', source: './plugins/old' }] }
-                : gitIndex,
-            ],
-          ]),
-        };
-      },
-    });
-    expect(market.list(id).sources).toContainEqual(
-      expect.objectContaining({ ...legacy, type: 'git' }),
-    );
-    expect(existsSync(retiredCache)).toBe(false);
-    expect(JSON.parse(readFileSync(settings, 'utf8')).customSources).toEqual([
-      { ...legacy, type: 'git' },
-    ]);
-    expect(requests).toBe(0);
-    expect((await market.refresh(id)).failures).toContainEqual({
-      sourceId: id,
-      code: 'marketplace_index_invalid',
-    });
-    expect(market.list(id).entries).toEqual([]);
-    legacyIndex = false;
-    expect((await market.refresh(id)).failures).toEqual([]);
-    expect(market.list(id).entries.map(({ id }) => id)).toEqual([`${id}:demo`]);
   });
 
   test('follows opaque Registry cursors and keeps a complete source snapshot on a bad continuation', async () => {

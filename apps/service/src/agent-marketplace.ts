@@ -144,26 +144,14 @@ const snapshotSchema = z.object({
     })
     .optional(),
 });
-const retiredBuiltInSources = new Set(['codex', 'agent-skills', 'claude']);
-const retiredGitSourceSchema = marketplaceSourceSchema.extend({
-  type: z.enum(['codex', 'claude']),
-  location: z.object({
-    kind: z.literal('git'),
-    uri: z.string().min(1).max(2048),
-    ref: z.string().min(1).max(300).optional(),
-    indexPath: z.string().min(1).max(1024).optional(),
-  }),
-});
+const storedCustomSourceSchema = z.looseObject({ type: z.string() });
 const sourceSettingsSchema = z.object({
-  customSources: z
-    .array(z.union([marketplaceSourceSchema, retiredGitSourceSchema]))
-    .max(maximumSourceCount),
-  disabledBuiltins: z
-    .array(z.string())
-    .max(builtInMarketplaceSources.length + retiredBuiltInSources.size),
+  customSources: z.array(storedCustomSourceSchema),
+  disabledBuiltins: z.array(z.string()),
 });
 type SourceSettings = {
   customSources: MarketplaceSource[];
+  unrecognizedSources: z.infer<typeof storedCustomSourceSchema>[];
   disabledBuiltins: string[];
 };
 type RefreshOptions = { force?: boolean; signal?: AbortSignal };
@@ -225,9 +213,7 @@ function writeJSON(path: string, data: object, maxBytes: number) {
   }
 }
 
-function sourceKey(
-  location: MarketplaceSource['location'] | z.infer<typeof retiredGitSourceSchema>['location'],
-) {
+function sourceKey(location: MarketplaceSource['location']) {
   const parts =
     location.kind === 'git'
       ? [location.kind, location.uri, location.ref, location.indexPath]
@@ -267,16 +253,6 @@ export function createAgentMarketplace(options: {
   const root = join(realpathSync.native(options.profilePath), 'marketplace');
   const cache = join(root, 'cache');
   const settingsPath = join(root, 'sources.json');
-  try {
-    if (requireDirectory(root, false) && requireDirectory(cache, false)) {
-      for (const sourceId of retiredBuiltInSources) {
-        const retired = join(cache, `${sourceId}.json`);
-        if (lstatSync(retired, { throwIfNoEntry: false })?.isFile()) unlinkSync(retired);
-      }
-    }
-  } catch {
-    // Unreadable old caches are ignored by the catalogue and retried on the next open.
-  }
   const bundled = new Map(
     bundledMarketplaceSnapshots.map((snapshot) => [snapshot.sourceId, snapshot]),
   );
@@ -305,7 +281,7 @@ export function createAgentMarketplace(options: {
   }
 
   function readSettings(): SourceSettings {
-    const empty = { customSources: [], disabledBuiltins: [] };
+    const empty = { customSources: [], unrecognizedSources: [], disabledBuiltins: [] };
     if (!requireDirectory(root, false)) return empty;
     const raw = readJSON(settingsPath, maxSettingsBytes);
     if (raw === undefined) return empty;
@@ -313,39 +289,38 @@ export function createAgentMarketplace(options: {
     if (!settings.success) throw Error('marketplace_sources_damaged');
     const ids = new Set<string>();
     const customSources: MarketplaceSource[] = [];
-    const retiredSources: string[] = [];
-    for (const saved of settings.data.customSources) {
-      if (saved.builtin || sourceKey(saved.location) !== saved.id || ids.has(saved.id))
-        throw Error('marketplace_sources_damaged');
-      ids.add(saved.id);
-      const type = saved.type === 'codex' || saved.type === 'claude' ? 'git' : saved.type;
-      const source: MarketplaceSource = { ...saved, type };
+    const unrecognizedSources: SourceSettings['unrecognizedSources'] = [];
+    for (const stored of settings.data.customSources) {
+      if (!marketplaceSourceSchema.shape.type.safeParse(stored.type).success) {
+        unrecognizedSources.push(stored);
+        continue;
+      }
+      const parsed = marketplaceSourceSchema.safeParse(stored);
+      if (!parsed.success) throw Error('marketplace_sources_damaged');
+      const source = parsed.data;
       const { kind, uri } = source.location;
       if (
-        kind === 'git'
+        source.builtin ||
+        sourceKey(source.location) !== source.id ||
+        ids.has(source.id) ||
+        (kind === 'git'
           ? source.type !== 'git' || normalizeMarketplaceRepository(uri) !== uri
-          : source.type !== 'mcp-registry' || normalizeMarketplaceRegistry(uri) !== uri
+          : source.type !== 'mcp-registry' || normalizeMarketplaceRegistry(uri) !== uri)
       )
         throw Error('marketplace_sources_damaged');
-      if (type !== saved.type) retiredSources.push(source.id);
+      ids.add(source.id);
       customSources.push(source);
     }
-    const disabledBuiltins = settings.data.disabledBuiltins.filter(
-      (id) => !retiredBuiltInSources.has(id),
+    if (customSources.length > maximumSourceCount) throw Error('marketplace_sources_damaged');
+    return { customSources, unrecognizedSources, disabledBuiltins: settings.data.disabledBuiltins };
+  }
+
+  function writeSettings({ customSources, unrecognizedSources, disabledBuiltins }: SourceSettings) {
+    writeJSON(
+      settingsPath,
+      { customSources: [...customSources, ...unrecognizedSources], disabledBuiltins },
+      maxSettingsBytes,
     );
-    const current = { customSources, disabledBuiltins };
-    if (
-      retiredSources.length ||
-      disabledBuiltins.length !== settings.data.disabledBuiltins.length
-    ) {
-      try {
-        writeJSON(settingsPath, current, maxSettingsBytes);
-        for (const id of retiredSources) discardSourceCache(id);
-      } catch {
-        // The remaining source settings still apply if the migration cannot be saved.
-      }
-    }
-    return current;
   }
 
   function sources() {
@@ -511,11 +486,7 @@ export function createAgentMarketplace(options: {
     requireDirectory(root, true);
     writeSnapshot(snapshot);
     try {
-      writeJSON(
-        settingsPath,
-        { ...settings, customSources: [...settings.customSources, source] },
-        maxSettingsBytes,
-      );
+      writeSettings({ ...settings, customSources: [...settings.customSources, source] });
     } catch (error) {
       snapshots.delete(source.id);
       throw error;
@@ -580,7 +551,7 @@ export function createAgentMarketplace(options: {
       source.id === sourceId ? { ...source, enabled } : source,
     );
     requireDirectory(root, true);
-    writeJSON(settingsPath, { disabledBuiltins, customSources }, maxSettingsBytes);
+    writeSettings({ ...settings, disabledBuiltins, customSources });
     retire(sourceId);
     return list();
   }
@@ -590,19 +561,16 @@ export function createAgentMarketplace(options: {
     const customSources = settings.customSources.filter(({ id }) => id !== sourceId);
     if (customSources.length === settings.customSources.length)
       throw Error('marketplace_source_not_removable');
-    writeJSON(settingsPath, { ...settings, customSources }, maxSettingsBytes);
+    writeSettings({ ...settings, customSources });
     retire(sourceId);
     snapshots.delete(sourceId);
-    discardSourceCache(sourceId);
-    return list();
-  }
 
-  function discardSourceCache(sourceId: string) {
     try {
       if (requireDirectory(cache, false)) unlinkSync(cachePath(sourceId));
     } catch {
       // The cache is no longer reachable through a registered source.
     }
+    return list();
   }
 
   function selectedSource(entryId: string) {

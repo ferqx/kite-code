@@ -14,9 +14,9 @@ Kite 当前的发现入口可推荐 MCP、Skill 和插件包。相同能力从�
 
 这部分替代[初版插件入口](../../implemented/feature/2026-11-27-agent-plugins.md)把插件仓库和市场入口关联的设计，并扩展[预设和浅克隆](../../implemented/feature/2026-12-01-agent-plugin-presets.md)的单仓库单安装身份。原包校验、固定提交、隔离下载、Worker、来源审批和旧记录读回继续适用。[受管 STDIO](../../implemented/feature/2026-12-01-managed-plugin-stdio.md)的连接边界继续适用。
 
-2026-12-03 移除 Kite 精选和 Anthropic Skills 的内置目录、预设数据和专用安装入口，并退役 Codex 内置源。旧 Profile 的退役来源缓存和停用设置在打开商店时清理。既有安装按原记录管理。独立技能通过 ClawHub 与 skills.sh 的来源身份安装。
+2026-12-03 移除 Kite 精选和 Anthropic Skills 的内置目录、预设数据和专用安装入口，并退役 Codex 内置源。独立技能通过 ClawHub 与 skills.sh 的来源身份安装。
 
-2026-12-07 Git 市场统一分发 Agent Plugins 1.0 包。Agent Plugins 规范留出了分发边界，Kite 用自身索引定位目录及固定提交，共用原生包校验。旧绑定继续定位原安装，其 MCP 配置不再从已退役的包格式加载。
+2026-12-07 Git 市场统一分发 Agent Plugins 1.0 包。Agent Plugins 规范留出了分发边界，Kite 用自身索引定位目录及固定提交，共用原生包校验。
 
 市场来源是商店的一级浏览入口，各自拥有查询、上游分类和分页范围。上游用途标签、分发方式和仓库身份分别用于目录匹配、安装选项和来源核验。MCP Registry、ClawHub 和 skills.sh 的桌面预览、搜索结果和详情复用[原有九类用途](../../implemented/feature/2026-11-27-agent-plugins.md#精选-mcp-的数据来源)及顺序，便于切换来源时按同一种用途理解条目。公共技能源按自身能力接入。ClawHub 通过目录游标和搜索发现托管的技能，以发布者和 slug 区分同名条目，并以版本清单校验完整下载。skills.sh 仅公开关键词搜索，结果提供仓库和技能身份，Kite 从固定提交读取对应目录。这样可以保留两个来源的可追溯性，也无需全量镜像。
 
@@ -49,7 +49,7 @@ Registry 本地应用参数采用不可变的有序声明加本机配置值。�
 
 ## Acceptance criteria
 
-以[方案验收](../../../../docs/plans/2026-12-02-marketplace-v1.md#验收)为准。重点核对来源故障与已安装状态独立、同仓库多包的准确身份、旧配置读回、版本切换和来源权限，以及跨平台实际使用。
+以[方案验收](../../../../docs/plans/2026-12-02-marketplace-v1.md#验收)为准。重点核对来源故障与已安装状态独立、同仓库多包的准确身份、现行配置读回、版本切换和来源权限，以及跨平台实际使用。
 
 ## Risks
 

@@ -142,52 +142,6 @@ test('Marketplace pins sibling installs independently and keeps exact skill reco
   }
 });
 
-test.each([
-  'codex',
-  'claude',
-])('an installed %s format record stays manageable without starting its old MCP', (format) => {
-  const profile = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-market-retired-format-')));
-  try {
-    const store = createAgentPluginStore(profile);
-    const entryId = `${format}:retired`;
-    const plugin = store.install({
-      source,
-      revision,
-      files: portablePack('retired', 'Retained skill'),
-      marketplace: { entryId, options: {} },
-    });
-    expect(store.mcpSources('a')).toHaveLength(1);
-    const root = join(profile, 'agent-plugins', plugin.id);
-    const active = join(root, '.kite-plugin', 'current.json');
-    const current = { ...JSON.parse(readFileSync(active, 'utf8')), packageFormat: format };
-    const sealed = join(root, 'versions', `${revision}-${current.content}`, '.kite-plugin');
-    writeFileSync(active, JSON.stringify(current));
-    writeFileSync(join(sealed, 'current.json'), JSON.stringify(current));
-    const provenance = join(sealed, 'files.json');
-    writeFileSync(
-      provenance,
-      JSON.stringify({ ...JSON.parse(readFileSync(provenance, 'utf8')), packageFormat: format }),
-    );
-    const reopened = createAgentPluginStore(profile);
-    expect(reopened.list()).toEqual([
-      expect.objectContaining({
-        id: plugin.id,
-        marketplaceEntryId: entryId,
-        skills: plugin.skills,
-        mcp: [{ name: 'docs', transport: 'streamable-http' }],
-        diagnostics: expect.arrayContaining([{ code: 'plugin_package_format_retired' }]),
-      }),
-    ]);
-    expect(reopened.mcpSources('a')).toEqual([]);
-    expect(reopened.skills('a')).toHaveLength(1);
-    expect(reopened.setEnabled(plugin.id, false).enabled).toBe(false);
-    reopened.remove(plugin.id);
-    expect(reopened.list()).toEqual([]);
-  } finally {
-    rmSync(profile, { recursive: true, force: true });
-  }
-});
-
 test('Registry options can publish a managed logical install without a plugin manifest or raw Registry document', () => {
   const profile = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-market-registry-')));
   try {

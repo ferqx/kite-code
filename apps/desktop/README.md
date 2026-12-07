@@ -4292,7 +4292,7 @@ Windows 隔离 Electron 另安装声明两项 Cloudflare Access 服务令牌标�
 
 插件商店每次选择一个来源，目录 Worker 在分页前计算当前来源的匹配数。Renderer 默认选择 MCP Registry，停用后选中第一个已启用来源。MCP Registry 从本地缓存或随包目录预览一页，ClawHub 使用目录首页，skills.sh 按「开发」主题读取一页预览。[用途投影](src/native-marketplace-work.ts)让这三个来源的预览、搜索结果和详情复用[原用途分类](src/native-cline-catalog.ts)及顺序。准确匹配的精选条目沿用记录用途。其他条目根据 ClawHub 的用途标签或条目名称、简介判断，缺少依据时归入「其他」。skills.sh 的主题按同一目录定义生成，选定主题后查询对应关键词。普通关键词搜索只作用于当前来源，滚到结果末尾自动请求下一批。切换来源时清除搜索和旧结果。技能组件在详情、准备和安装结果中只展示名称和用途。图标、安装配方等宿主扩展不影响导入，确认安装后注册。ClawHub 发布包在安装 Worker 中按版本清单逐文件校验，skills.sh 从 GitHub 快照读取技能目录。[公共技能包读取](electron/claw-skill-archive.ts)
 
-旧 Profile 打开商店时清理已退役内置来源的快照和停用偏好。商店首次读取 MCP Registry 预览。原市场安装可在插件设置中管理。Windows 隔离 Electron 使用旧来源快照和受控响应，依次核对冷开、ClawHub 切换中的加载、读取失败、重试回到搜索框、重开与返回默认源。迁移清理旧快照，重开复用 ClawHub 缓存。Windows 隔离窗口另验证 Git 市场索引错误保留原输入，修正后可添加来源并搜索原生包。缺少原生清单的条目在详情说明原因，重开恢复原搜索。[默认目录回归](test/isolated/native-plugins-settings-dom.test.tsx) · [来源迁移回归](../service/test/isolated/agent-marketplace.test.ts)
+商店首次读取 MCP Registry 预览。Windows 隔离 Electron 使用受控响应依次核对冷开、切换到 ClawHub、读取失败、重试回到搜索框、重开与返回默认源。重开复用 ClawHub 缓存。Windows 隔离窗口另验证 Git 市场索引错误保留原输入，修正后可添加来源并搜索原生包。缺少原生清单的条目在详情说明原因，重开恢复原搜索。[默认目录回归](test/isolated/native-plugins-settings-dom.test.tsx)
 
 Windows 隔离 Profile 已从公开来源安装 ClawHub 的 `sdk-team/alibabacloud-find-skills` 0.0.26 和 skills.sh 的 `vercel-react-best-practices`（提交 `5a37a6329fba`）。隔离 Electron 窗口使用固定响应核对来源切换、分页、组件预览、准备、确认和已安装状态。限流等待和失效缓存复用由模拟响应覆盖。使用公开 ClawHub 1.0.0 版本验证了 fangkelvin/find-skills-skill 的展示扩展及 steipete/weather 的 curl 依赖：两者均可预览并完成隔离安装。桌面夹具覆盖预览、准备与注册后的技能信息。[目录回归](../service/test/isolated/agent-marketplace.test.ts) · [技能包回归](test/isolated/public-skill-archive.test.ts)
 

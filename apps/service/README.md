@@ -1307,13 +1307,11 @@ Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用
 
 ## Agent Plugins 受管来源
 
-[Marketplace 目录](src/agent-marketplace.ts)负责各来源的发现、刷新、缓存和分发解析。它只向可信桌面 Host 提供服务。内置来源为 MCP Registry、ClawHub 和 skills.sh。旧 Profile 打开商店时清理退役内置来源的快照和停用偏好，已安装记录继续按原身份读取。自定义来源支持公开 HTTPS Git 市场与 HTTPS Registry。Git 市场由 Kite 索引定位 Agent Plugins 1.0 包。按 Profile 和来源保存有效目录，失效或失败保留旧快照，首次离线用[随包数据](src/agent-marketplace-seed.ts)。刷新按源隔离，默认在 24 小时后尝试。Registry 按游标读取，按准确版本或 `latest` 解析单个安装候选。目录缓存保留可浏览元数据，不保存安装用的原始 Registry 声明。浏览、刷新、选择条目均不产生模型或运行时操作。见[目录回归](test/isolated/agent-marketplace.test.ts)。
+[Marketplace 目录](src/agent-marketplace.ts)负责各来源的发现、刷新、缓存和分发解析。它只向可信桌面 Host 提供服务。内置来源为 MCP Registry、ClawHub 和 skills.sh。自定义来源支持公开 HTTPS Git 市场与 HTTPS Registry。Git 市场由 Kite 索引定位 Agent Plugins 1.0 包。未识别的来源记录不进入目录，保存现行配置时保留这些记录。按 Profile 和来源保存有效目录，失效或失败保留旧快照，首次离线用[随包数据](src/agent-marketplace-seed.ts)。刷新按源隔离，默认在 24 小时后尝试。Registry 按游标读取，按准确版本或 `latest` 解析单个安装候选。目录缓存保留可浏览元数据，不保存安装用的原始 Registry 声明。浏览、刷新、选择条目均不产生模型或运行时操作。见[目录回归](test/isolated/agent-marketplace.test.ts)。
 
 Marketplace 的 [Git 索引](src/agent-marketplace-git.ts)与[插件暂存](src/agent-plugin-github.ts)从可信桌面环境读取 `HTTPS_PROXY` 和 `NO_PROXY`，小写优先，Git 使用原生代理及绕过规则。配置显式代理的 GitHub 插件暂存沿同一 Git 出口结算。无显式代理时保留原校验后的归档回退。GitHub 的轻量目录请求继续走 Electron 网络分区，自定义镜像可通过添加其 HTTPS Git 地址选择。Windows 实际 Git 回归经过受控 CONNECT 代理，核对准确目标、代理排除及失败结果的凭据隔离。跨网络下载及远程 MCP 仍需各自的实机证据。[Git 代理回归](test/isolated/agent-marketplace-git-proxy.test.ts)
 
 [公共技能来源](src/public-skill-sources.ts)按来源能力发现独立 Skill。ClawHub 缓存已读取的目录页，按游标续读；skills.sh 仅在用户搜索时查询。目录浏览按选中的启用来源返回结果，省略来源时选择第一个启用来源。远程搜索按来源和关键词缓存五分钟，限流后遵守 Retry-After。ClawHub 保存上游的多个分类，MCP Registry 从声明提取受支持的分发方式供目录筛选。ClawHub 条目以发布者和 slug 标识，安装按指定版本的文件清单核对路径、大小和 SHA-256。skills.sh 条目使用仓库和技能名标识，按固定提交保留唯一匹配标准声明的完整目录。两个来源都沿用受管插件的确认和发布流程。标准 Skill 以可解析的 YAML、有效名称和描述为导入依据。预览投影技能名称和描述。受管安装保留原始 SKILL.md 及资源，Agent 在使用技能时读取。
-
-旧 Profile 保留自定义 Git 来源身份、地址、版本、索引路径与开关状态，重新读取当前索引。旧目录缓存在迁移时清理。商店仍可管理已安装的旧包，也可读取已封存的 Skill。旧 MCP 声明格式停止解析，已有原生包继续从经过摘要核验的组件配置读取。[旧配置回归](test/isolated/agent-marketplace.test.ts) · [旧安装回归](test/isolated/agent-marketplace-installation.test.ts)
 
 [受管包加载](src/agent-plugin-package.ts)对 Git 来源的包校验 Agent Plugins 1.0 根 `plugin.json`，再从固定位置读取 MCP 和 Skill。归档校验按固定提交及精确包子目录保留普通文件。包可以同时报告可用组件和不支持项。受管记录保存来源条目 ID、提交及组件路径。商店安装文件位于 `agent-plugins/<插件 ID>/versions/<revision>-<content>`，同仓库的多个条目各自管理。启用与更新通过原子替换当前记录生效，旧版本的实际路径保持可读，直到插件被移除。重启后的 Skill 读回和 STDIO 准备分别按其准确封存及当前授权代次核验。旧仓库根包导入仍使用原目录和校验。见[安装回归](test/isolated/agent-marketplace-installation.test.ts)。
 
