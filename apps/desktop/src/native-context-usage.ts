@@ -1,6 +1,6 @@
 import type { Message } from '@kite-ai/client';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { NativeBridge, NativeSelection } from './native-bridge';
+import type { NativeBridge, NativeExecutionObservation, NativeSelection } from './native-bridge';
 import { NativeDisplayCache } from './native-display-cache';
 import { nativeReadDeadline } from './native-read-deadline';
 import {
@@ -79,6 +79,7 @@ export function useNativeContextUsage({
   bridge,
   generation,
   selection,
+  executionObservation,
   historyEpoch,
   messages,
   historyComplete,
@@ -89,6 +90,7 @@ export function useNativeContextUsage({
   bridge?: NativeBridge;
   generation: number;
   selection?: NativeSelection;
+  executionObservation?: NativeExecutionObservation;
   historyEpoch: number;
   messages: readonly Message[];
   historyComplete: boolean;
@@ -178,8 +180,27 @@ export function useNativeContextUsage({
     !(selection.permissionUnavailable && !selection.viewLoading) &&
     selection.canReadContext !== false &&
     selection.canReadModelInput !== false;
+  const latestObservation =
+    executionObservation &&
+    (!snapshotCursor || BigInt(executionObservation.observedCursor) >= BigInt(snapshotCursor))
+      ? executionObservation
+      : undefined;
+  const published = latestObservation
+    ? latestObservation.phase === 'unavailable'
+      ? undefined
+      : latestObservation.compressionContextUsage
+    : selection?.compressionContextUsage;
+  const checkpoint =
+    readable &&
+    published?.contextSelectionId === contextSelectionId &&
+    (!modelId || published?.modelId === modelId)
+      ? published
+      : undefined;
   const canStart =
-    readable && (historyComplete || target?.kind === 'latest') && !selection?.viewLoading;
+    readable &&
+    !checkpoint &&
+    (historyComplete || target?.kind === 'latest') &&
+    !selection?.viewLoading;
 
   const [observation, setObservation] = useState<{
     basis: string;
@@ -190,7 +211,12 @@ export function useNativeContextUsage({
   const latestVerified = useRef<{ cache: NativeDisplayCache<Snapshot>; value: Snapshot }>(
     undefined,
   );
-  const current = useRef({ basis, target, cache, canStart, revision });
+  const retainedCheckpoint = useRef<{
+    basis: string;
+    value: NativeContextUsage;
+    observation: typeof observation;
+  }>(undefined);
+  const current = useRef({ basis, target, cache, canStart, revision, checkpoint });
   const reader = useRef<{
     basis: string;
     cache: NativeDisplayCache<Snapshot>;
@@ -198,7 +224,7 @@ export function useNativeContextUsage({
   }>(undefined);
   // The current read survives soft refreshes, which pause new reads until the View catches up.
   useLayoutEffect(() => {
-    current.current = { basis, target, cache, canStart, revision };
+    current.current = { basis, target, cache, canStart, revision, checkpoint };
     if (suspended) {
       cache.clear();
       latestVerified.current = undefined;
@@ -208,7 +234,18 @@ export function useNativeContextUsage({
     }
     const owner = reader.current;
     if (owner?.basis === basis && owner.cache === cache) owner.advance();
-  }, [basis, cache, canStart, displayKey, readable, revision, sessionId, suspended, target]);
+  }, [
+    basis,
+    cache,
+    canStart,
+    checkpoint,
+    displayKey,
+    readable,
+    revision,
+    sessionId,
+    suspended,
+    target,
+  ]);
 
   useLayoutEffect(() => {
     if (
@@ -232,6 +269,11 @@ export function useNativeContextUsage({
     const isCurrent = () =>
       active && current.current.basis === basis && current.current.cache === cache;
     const advance = () => {
+      if (current.current.checkpoint) {
+        attempted = undefined;
+        awaitingEvidence = undefined;
+        return;
+      }
       const next = current.current.target;
       if (
         !isCurrent() ||
@@ -420,9 +462,27 @@ export function useNativeContextUsage({
     observation.basis === basis &&
     observation.waitingForEvidence &&
     (sameMessage(observation.target, target) || sameTarget(observation.target, target));
+  const checked =
+    observation?.cache === cache &&
+    observation.basis === basis &&
+    sameTarget(observation.target, target);
+  const previousCheckpoint = retainedCheckpoint.current;
+  const retained =
+    readable &&
+    target &&
+    previousCheckpoint?.basis === basis &&
+    !(checked && observation !== previousCheckpoint.observation)
+      ? previousCheckpoint.value
+      : undefined;
+  useLayoutEffect(() => {
+    if (checkpoint) retainedCheckpoint.current = { basis, value: checkpoint, observation };
+    else if (!retained) retainedCheckpoint.current = undefined;
+  }, [basis, checkpoint, observation, retained]);
   const metrics = useMemo(
     () =>
-      showEstimate || !context
+      checkpoint ??
+      retained ??
+      (showEstimate || !context
         ? context
         : context.contextWindowTokens === undefined
           ? undefined
@@ -430,18 +490,15 @@ export function useNativeContextUsage({
               modelId: context.modelId,
               contextSelectionId: context.contextSelectionId,
               contextWindowTokens: context.contextWindowTokens,
-            },
-    [context, showEstimate],
+            }),
+    [checkpoint, context, retained, showEstimate],
   );
-  const checked =
-    observation?.cache === cache &&
-    observation.basis === basis &&
-    sameTarget(observation.target, target);
   return {
     metrics,
     pending:
       !!bridge &&
       readable &&
+      !checkpoint &&
       !hasExactEstimate &&
       !waitingForEvidence &&
       (!historyComplete || (!!target && !checked)),

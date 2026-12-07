@@ -651,6 +651,12 @@ export interface SessionReconciliation {
 }
 export interface SessionView {
   session: SessionRecord;
+  compressionContextUsage?: {
+    modelId: string;
+    contextSelectionId: string;
+    totalInputTokens: number;
+    contextWindowTokens?: number;
+  };
   runs: RunRecord[];
   executions: ExecutionRecord[];
   messages: MessageRecord[];

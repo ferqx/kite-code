@@ -3147,6 +3147,7 @@ test('current context uses the original request forecast and full window, indepe
   const reads: unknown[] = [];
   let failure: ClientError | undefined;
   let legacy = false;
+  let source = 'reported_baseline';
   const breakdown = {
     mcpTools: 4,
     systemTools: 6,
@@ -3181,6 +3182,7 @@ test('current context uses the original request forecast and full window, indepe
         modelId: 'route',
         modelInputExecutionId: 'model',
         contextSelectionId: 'selected',
+        source,
         totalInputTokens: 340,
         contextWindowTokens: 500,
         usableInputTokens: 100,
@@ -3220,7 +3222,7 @@ test('current context uses the original request forecast and full window, indepe
   expect(result.context).toEqual({
     modelId: 'route',
     contextSelectionId: 'selected',
-    totalInputTokens: 340,
+    totalInputTokens: 25,
     contextWindowTokens: 500,
     breakdown,
   });
@@ -3242,6 +3244,12 @@ test('current context uses the original request forecast and full window, indepe
 
   const read = () => f.manager.contextUsage(request);
   legacy = true;
+  expect((await read()).context).toEqual({
+    modelId: 'route',
+    contextSelectionId: 'selected',
+    contextWindowTokens: 500,
+  });
+  source = 'local_estimate';
   expect((await read()).context?.totalInputTokens).toBe(340);
   expect((await read()).context?.breakdown).toBeUndefined();
   failure = new ClientError('context_estimate_unavailable');
@@ -3319,6 +3327,7 @@ test('a context forecast can use the latest saved reply without waiting for the 
       modelInputExecutionId: 'model',
       contextSelectionId: 'selected',
       snapshotCursor: '42',
+      source: 'local_estimate',
       totalInputTokens: 340,
       contextWindowTokens: 500,
     }),
@@ -3375,6 +3384,7 @@ test('context forecasts reject changed selections, departed reads, foreign recei
     modelId: 'route',
     modelInputExecutionId: 'model',
     contextSelectionId: 'selected',
+    source: 'local_estimate',
     totalInputTokens: 0,
     contextWindowTokens: 500,
   };

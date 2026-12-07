@@ -416,10 +416,16 @@ for (const accountingReport of ['accepted', 'rejected', 'invalid'] as const)
           accounting: { basis: 'local-context-estimate-v1', beforeTokens: 333, afterTokens: 111 },
         });
       else expect(page.compression).toBeUndefined();
-      for (const messages of [
-        (await f.store.getView('s')).messages,
-        await f.store.listMessages('s'),
-      ]) {
+      const view = await f.store.getView('s');
+      const state = await f.store.getSessionState('s');
+      expect(state.compressionContextUsage).toEqual(view.compressionContextUsage);
+      if (accountingReport === 'accepted')
+        expect(view.compressionContextUsage).toMatchObject({
+          contextSelectionId: selection,
+          totalInputTokens: 111,
+        });
+      else expect(view.compressionContextUsage).toBeUndefined();
+      for (const messages of [view.messages, await f.store.listMessages('s')]) {
         const summary = messages.find((message) => message.compression?.trigger === 'manual');
         if (accountingReport === 'accepted')
           expect(summary?.compression).toMatchObject({
@@ -456,6 +462,15 @@ for (const accountingReport of ['accepted', 'rejected', 'invalid'] as const)
             estimatedInputTokens: 44,
             thresholdTokens: 420,
           });
+      if (accountingReport === 'accepted') {
+        await f.work('after-accounting-compact', 'Work after the compression publication');
+        const next = await f.store.getSessionState('s');
+        expect(next.compressionContextUsage).toBeUndefined();
+        expect(
+          next.messages.find((message) => message.compression?.id === page.compression?.id)
+            ?.compression?.accounting?.afterTokens,
+        ).toBe(111);
+      }
     } finally {
       await f.close();
     }

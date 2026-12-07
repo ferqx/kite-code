@@ -1,4 +1,5 @@
 import { compressionAccountingSchema, compressionPresentationSchema } from '@kite-ai/trajectory';
+import { frozenTokenModel, modelInputCapacity } from '../../context-estimate';
 import { canonicalJson } from '../../json';
 import type { PlanExecutionInput, Store } from '../port';
 import { AgentError, type CompressionRecord, type Json } from '../types';
@@ -45,6 +46,50 @@ function contextAddedAfter(
       upper,
     )
   );
+}
+/** Current display may use the sealed comparison until the selected window gains content. */
+export function publishedCompressionUsage(
+  db: SqliteOperations,
+  storeId: string,
+  sessionId: string,
+  selectionId: string,
+  upper: string,
+) {
+  const point = activeCompression(db, sessionId, selectionId, upper);
+  if (
+    !point ||
+    point.originStoreId !== storeId ||
+    point.originSessionId !== sessionId ||
+    !point.compression?.adopted ||
+    !point.compression.accounting ||
+    contextAddedAfter(db, sessionId, BigInt(point.publishedSeq))
+  )
+    return undefined;
+  const model = db.row(
+    `SELECT execution.adapter_id, run.config_json FROM execution
+     JOIN run ON run.id=execution.run_id
+     WHERE execution.id=? AND execution.run_id=? AND execution.session_id=?
+       AND execution.origin_store_id=? AND execution.kind='model' AND execution.state='succeeded'`,
+    point.modelExecutionId,
+    point.runId,
+    sessionId,
+    storeId,
+  );
+  if (typeof model?.adapter_id !== 'string') return undefined;
+  const modelId = model.adapter_id;
+  const config = typeof model.config_json === 'string' ? JSON.parse(model.config_json) : undefined;
+  const capabilities = frozenTokenModel(config, modelId)?.modelCapabilities;
+  const { contextWindowTokens } = modelInputCapacity(
+    capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities)
+      ? capabilities
+      : {},
+  );
+  return {
+    modelId,
+    contextSelectionId: selectionId,
+    totalInputTokens: point.compression.accounting.afterTokens,
+    ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
+  };
 }
 export function beginCompression(
   db: SqliteOperations,

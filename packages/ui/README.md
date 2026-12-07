@@ -797,7 +797,7 @@ TUI Markdown 根布局约束实际正文列宽，普通及流式回复的长段�
 
 共享 [completeRunReplies](src/run-reply-copy.ts)仅对准确 completed 且非 active 的 Run 建立最终回复资格，排除带原压缩身份的 assistant 消息；Native 最终复制与 Web 整轮复制均不包含压缩摘要。完整模型消息仍可能是候选或维护输出，不能先于真实 Run 完成显示为最终结果。回归见[最终回复复制](test/run-reply-copy.test.ts)与[Native 实际链路](../../apps/desktop/test/isolated/native-transcript-dom.test.tsx)。
 
-桌面 [Conversation](src/desktop/Conversation.tsx) 的压缩状态复用工具行的 `TraceLine`、`TraceIcon` 和 `TraceTitle`。段落压缩图标和工具图标共用尺寸与左边线。「正在压缩上下文」转为「已压缩上下文」时沿用同一行和图标。等待受理及摘要期间，压缩文字使用共享 Shimmer 并遵循减少动态效果。已发布的前后 token 估算在同一个 `TraceTitle` 中静态显示。状态、数值、单位和压缩前用量继承相同会话字号，压缩后的数值用字重强调。可访问文案和悬停提示沿用原统计的完整数值。失败状态由 `TraceTitle` 用错误色显示具体原因。段落压缩图标继续继承普通状态行颜色和对齐。独立压缩行接在回复后时，消息行的边距提供两侧留白，省去前一轮和最终回复额外的尾部留白。[桌面浏览器回归](../../apps/desktop/test/prompt-send-browser-runner.fixture.ts)核对短、长会话中连续压缩记录两侧的实际间距。
+桌面 [Conversation](src/desktop/Conversation.tsx) 的压缩状态复用工具行的 `TraceLine`、`TraceIcon` 和 `TraceTitle`。段落压缩图标和工具图标共用尺寸与左边线。「正在压缩上下文」转为「已压缩上下文」时沿用同一行和图标。等待受理及摘要期间，压缩文字使用共享 Shimmer 并遵循减少动态效果。已发布的前后 token 估算在同一个 `TraceTitle` 中静态显示。状态、数值、单位和压缩前用量继承相同会话字号，压缩后的数值用字重强调。可访问文案和悬停提示沿用原统计的完整数值。失败状态由 `TraceTitle` 用错误色显示具体原因。段落压缩图标继续继承普通状态行颜色和对齐。独立压缩行接在回复后时，统一用压缩行的上下内边距提供等量留白，省去前一轮和最终回复额外的尾部留白。[桌面浏览器回归](../../apps/desktop/test/prompt-send-browser-runner.fixture.ts)核对短、长会话中连续压缩记录两侧的实际间距。
 
 宿主可以为临时压缩行与对应持久消息提供相同 `presentationKey`，使原 MessageGroup 在状态接管时保留 DOM。它仅是渲染身份，真实消息、来源、正文读取和复制仍使用 `id`；每次压缩须独立标识，跨 Store／Session／Run 不复用。实际热进度与持久事实合并和回归归 [Native owner](../../apps/desktop/README.md#原轮次阅读聚合与问答回执)。
 

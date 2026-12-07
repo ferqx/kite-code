@@ -3,6 +3,22 @@ import { NativeDisplayCache } from './native-display-cache';
 import type { desktopTranscript } from './native-transcript';
 
 type Transcript = ReturnType<typeof desktopTranscript>;
+/** Compression is a session status between inputs; the raw transcript keeps every attempt. */
+export function visibleCompressionMessages(messages: Transcript['messages']) {
+  let latest: Transcript['messages'][number] | undefined;
+  let count = 0;
+  for (const message of messages) {
+    if (message.role === 'user') latest = undefined;
+    else if (message.systemKind === 'compaction') {
+      latest = message;
+      count++;
+    }
+  }
+  return count === 0 || (count === 1 && latest)
+    ? messages
+    : messages.filter((message) => message.systemKind !== 'compaction' || message === latest);
+}
+
 type Reply = { identity: string; text: string } | undefined;
 
 function executionMetadata(previous: Transcript, current: Transcript): Transcript['messages'] {

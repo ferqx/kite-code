@@ -5508,6 +5508,12 @@ export type SessionView = {
   }>;
   snapshotCursor: string;
   storeId: string;
+  compressionContextUsage?: {
+    modelId: string;
+    contextSelectionId: string;
+    totalInputTokens: number;
+    contextWindowTokens?: number;
+  };
   compressionProgress?: {
     runId: string;
     originStoreId: string;

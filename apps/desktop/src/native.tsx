@@ -217,7 +217,7 @@ import {
   nativeReplyKey,
   useNativeRuns,
 } from './native-transcript';
-import { NativeTranscriptDisplay } from './native-transcript-display';
+import { NativeTranscriptDisplay, visibleCompressionMessages } from './native-transcript-display';
 import { useNativeTurnNotifications } from './native-turn-notifications';
 import { NativePendingAttachments, NativeUserImages } from './native-user-images';
 import {
@@ -3771,6 +3771,7 @@ function NativeDesktopContent({
     generation: state?.generation ?? generation.current,
     // History loading also gates actions in the projected selection. Use Main's flags for read access.
     selection: displayedSelection ? state?.selection : undefined,
+    executionObservation,
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     historyComplete: historyState.phase === 'complete',
@@ -6864,8 +6865,34 @@ function NativeDesktopContent({
       selection.viewSelection ?? selection.viewGeneration,
       state?.historyEpoch,
     ]);
+    // Complete a live compression row from the same View as its published usage.
+    // History can deliver the terminal Message before that View is available.
+    const scopedRuns = new Set(
+      runMessages.runs
+        .filter(
+          (run) =>
+            run.originStoreId === selection.storeId &&
+            run.sessionId === selection.session.id &&
+            (run.id === compressionProgress?.runId ||
+              run.id === selection.compressionProgress?.runId ||
+              run.originCommandId === manualCompressionNotice?.commandId),
+        )
+        .map((run) => run.id),
+    );
+    const waitingForCompressionView = (message: Message) =>
+      !!message.runId &&
+      scopedRuns.has(message.runId) &&
+      !message.originMessage &&
+      message.sessionId === selection.session.id &&
+      message.compression?.status === 'completed' &&
+      !!message.compression.accounting &&
+      !selection.compressionMessages?.some(
+        (row) => row.id === message.id && row.compression?.status === 'completed',
+      );
     return transcriptProjection.current.project(bridge, boundary, verifiedReplyRevision, {
-      messages: displayMessages,
+      messages: scopedRuns.size
+        ? displayMessages.filter((message) => !waitingForCompressionView(message))
+        : displayMessages,
       runs: runMessages.runs,
       tools: toolMessages.entries,
       pendingToolMessages: toolMessages.pendingMessageIds,
@@ -7546,24 +7573,28 @@ function NativeDesktopContent({
       });
     }
     return groupNativeToolMessages(
-      insertWorktreePreparation(models, preparationWorktrees, (commandId) => {
-        if (firstVisible && !firstSaved && firstSubmission.commandId === commandId)
-          return commandId;
-        return (
-          selection &&
-          displayMessages.find((message) =>
-            savedNativeInput(
-              message,
-              commandId,
-              {
-                storeId: selection.storeId,
-                sessionId: selection.session.id,
-              },
-              selection,
-            ),
-          )?.id
-        );
-      }),
+      insertWorktreePreparation(
+        visibleCompressionMessages(models),
+        preparationWorktrees,
+        (commandId) => {
+          if (firstVisible && !firstSaved && firstSubmission.commandId === commandId)
+            return commandId;
+          return (
+            selection &&
+            displayMessages.find((message) =>
+              savedNativeInput(
+                message,
+                commandId,
+                {
+                  storeId: selection.storeId,
+                  sessionId: selection.session.id,
+                },
+                selection,
+              ),
+            )?.id
+          );
+        },
+      ),
     );
   }, [
     preparing,

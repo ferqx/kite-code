@@ -2330,15 +2330,6 @@ async function verifyCompression() {
           reason,
         },
       });
-      history.push({
-        id: 'after-compression-input',
-        sessionId: 'a',
-        runId: null,
-        role: 'user',
-        status: 'complete',
-        seq: String(BigInt(history.at(-1)!.seq) + 1n),
-        content: '压缩后的问题',
-      });
       saved.epoch++;
       sessionStorage.setItem('prompt-fixture-history', JSON.stringify(saved));
 
@@ -2373,7 +2364,7 @@ async function verifyCompression() {
     await page.getByRole('button', { name: 'Session A', exact: true }).click();
     const failure = row.filter({ hasText: '上下文压缩失败 · 会话中仍有未完成交付的图片' });
     await failure.waitFor();
-    assert.equal(await row.count(), 2);
+    assert.equal(await row.count(), 1);
     assert.deepEqual(await iconAppearance(failure), originalIcon);
     assert.ok(
       (await compressionIcon(failure).innerHTML()) === originalGlyph,
@@ -2396,16 +2387,13 @@ async function verifyCompression() {
       [],
     );
     const measureSpacing = async () => {
-      await page.getByText('压缩后的问题', { exact: true }).waitFor();
       return page.locator('.reading-column').evaluate((column) => {
         const metadata = column.querySelector('.agent-turn-final .message-meta')!;
-        const next = column.querySelector(
-          '[data-message-id="after-compression-input"] .user-message-body',
-        )!;
-        const rows = [...column.querySelectorAll('.context-compacted > .conversation-trace-line')];
+        const compression = column.querySelector('.context-compacted')!;
+        const line = compression.querySelector('.conversation-trace-line')!.getBoundingClientRect();
         return {
-          before: rows[0]!.getBoundingClientRect().top - metadata.getBoundingClientRect().bottom,
-          after: next.getBoundingClientRect().top - rows.at(-1)!.getBoundingClientRect().bottom,
+          before: line.top - metadata.getBoundingClientRect().bottom,
+          after: compression.getBoundingClientRect().bottom - line.bottom,
           measuredRows: column.hasAttribute('data-measure-rows'),
         };
       });
@@ -2426,6 +2414,28 @@ async function verifyCompression() {
       layouts.every(({ before, after }) => before > 0 && Math.abs(before - after) < 0.1),
       JSON.stringify(layouts),
     );
+    await page.evaluate(() => {
+      const saved = JSON.parse(sessionStorage.getItem('prompt-fixture-history') ?? 'null') as {
+        epoch: number;
+        histories: [string, import('@kite-ai/client').Message[]][];
+      };
+      const history = saved.histories.find(([id]) => id === 'a')![1];
+      history.push({
+        id: 'after-compression-input',
+        sessionId: 'a',
+        runId: null,
+        role: 'user',
+        status: 'complete',
+        seq: String(BigInt(history.at(-1)!.seq) + 1n),
+        content: '压缩后的问题',
+      });
+      saved.epoch++;
+      sessionStorage.setItem('prompt-fixture-history', JSON.stringify(saved));
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await page.getByText('压缩后的问题', { exact: true }).waitFor();
+    assert.equal(await row.count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

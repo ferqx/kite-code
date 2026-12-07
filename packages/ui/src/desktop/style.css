@@ -5556,6 +5556,11 @@ body {
   line-height: 24px;
   color: var(--muted-foreground);
 }
+.kite-client .reading-column > .message-group > .context-compacted,
+.kite-client .reading-column > .conversation-entry > .message-group > .context-compacted {
+  margin-block: 0;
+  padding-block: 8px;
+}
 .kite-client .context-compacted > .conversation-trace-line {
   color: inherit;
 }

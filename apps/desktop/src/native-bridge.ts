@@ -266,6 +266,7 @@ export type NativeExecutionObservation = {
   /** Scoped wake hints, not Job result evidence. */
   readonly finishedShellJobs?: readonly (readonly [executionId: string, eventCursor: string])[];
   readonly compressionProgress?: SessionView['compressionProgress'];
+  readonly compressionContextUsage?: SessionView['compressionContextUsage'];
 };
 export type NativeSelection = {
   readonly workspaceGit?: import('./workspace-changes-bridge').NativeWorkspaceGitStatus;
@@ -295,6 +296,7 @@ export type NativeSelection = {
   readonly runs: readonly Run[];
   readonly activeCommand?: Command;
   readonly compressionProgress?: SessionView['compressionProgress'];
+  readonly compressionContextUsage?: SessionView['compressionContextUsage'];
   /** Same-View compression metadata, without summary bytes, while history catches up. */
   readonly compressionMessages?: readonly Message[];
   readonly executions: readonly Execution[];

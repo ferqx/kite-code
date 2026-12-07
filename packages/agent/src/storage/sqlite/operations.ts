@@ -93,6 +93,7 @@ import {
   beginCompression,
   commitCompression,
   getCompressionOrigin,
+  publishedCompressionUsage,
   resetCompression,
   verifyCompressionModel,
 } from './compression-operations';
@@ -3178,8 +3179,16 @@ export class SqliteOperations {
           const lightweight = method === 'getSessionState';
           const active = "state IN ('planned','dispatching','running','outcome_unknown')";
           let remainingAgentSpawnBytes = agentSpawnViewBytes;
+          const compressionContextUsage = publishedCompressionUsage(
+            this,
+            meta.storeId,
+            id,
+            String(session.context_selection_id),
+            String(session.next_seq),
+          );
           const value = {
             session: this.session(session),
+            ...(compressionContextUsage ? { compressionContextUsage } : {}),
             // Keep the original protocol anchor as well as current work after a long
             // conversation. Union identities once in the same reading transaction.
             runs: this.rows(

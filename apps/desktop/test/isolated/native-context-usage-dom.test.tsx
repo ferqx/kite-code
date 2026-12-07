@@ -5,7 +5,12 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Composer } from '../../../../packages/ui/src/desktop/Composer';
 import { SessionSummaryOverview } from '../../../../packages/ui/src/desktop/SessionSummaryOverview';
-import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/native-bridge';
+import type {
+  NativeBridge,
+  NativeExecutionObservation,
+  NativeRequest,
+  NativeSelection,
+} from '../../src/native-bridge';
 import { useNativeContextUsage } from '../../src/native-context-usage';
 import { modelUsageMessageKey, type NativeContextUsagePage } from '../../src/tool-messages-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
@@ -54,6 +59,7 @@ const page = (
 function Harness({
   bridge,
   selection = selected(),
+  executionObservation,
   messages = [message()],
   complete = true,
   generation = 1,
@@ -66,6 +72,7 @@ function Harness({
 }: {
   bridge: NativeBridge;
   selection?: NativeSelection;
+  executionObservation?: NativeExecutionObservation;
   messages?: readonly Message[];
   complete?: boolean;
   generation?: number;
@@ -79,6 +86,7 @@ function Harness({
   const facts = useNativeContextUsage({
     bridge,
     selection,
+    executionObservation,
     generation,
     historyEpoch,
     messages,
@@ -131,6 +139,78 @@ function fixture() {
     },
   };
 }
+
+test('the ring uses the publication value from the latest scoped observation until new context arrives', async () => {
+  const f = fixture();
+  const session = { ...selected(), historyCursor: '10' };
+  const observation = {
+    observedCursor: '11',
+    phase: 'fresh',
+    compressionContextUsage: {
+      modelId: 'route',
+      contextSelectionId: 'context-s',
+      totalInputTokens: 111,
+      contextWindowTokens: 500,
+    },
+  } as NativeExecutionObservation;
+  const requests: NativeRequest[] = [];
+  let finishNext: (() => void) | undefined;
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      requests.push(request);
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      if (request.messageIds[0] === 'message-next')
+        await new Promise<void>((resolve) => {
+          finishNext = resolve;
+        });
+      return page(request, 's', 240);
+    },
+  } as NativeBridge;
+  const render = (executionObservation: NativeExecutionObservation, messages = [message()]) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          selection={session}
+          executionObservation={executionObservation}
+          messages={messages}
+          modelId="route"
+        />,
+      ),
+    );
+  try {
+    const running: NativeExecutionObservation = {
+      ...observation,
+      observedCursor: '10',
+      compressionContextUsage: undefined,
+      compressionProgress: {
+        runId: 'compression-run',
+        executionId: 'compression-execution',
+        originStoreId: 'store',
+        phase: 'validating',
+      },
+    };
+    await render(running);
+    const ring = f.host.querySelector('.composer-context-usage')!;
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 240 / 500 tokens');
+    await render(observation);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
+    expect(requests).toHaveLength(1);
+    const next = { ...message(), id: 'message-next', seq: '2', sourceIds: ['model-next'] };
+    await render({ ...observation, observedCursor: '12', compressionContextUsage: undefined }, [
+      next,
+    ]);
+    expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 111 / 500 tokens');
+    await act(async () => finishNext?.());
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 240 / 500 tokens');
+    expect(
+      requests.filter((request) => request.method === 'toolMessages.contextUsage'),
+    ).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
 
 test('the context ring uses current input over the full window, independently of the cache hit percentage', async () => {
   const f = fixture(),

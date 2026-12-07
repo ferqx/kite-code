@@ -203915,6 +203915,22 @@ var schema511 = {
     },
     snapshotCursor: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' },
     storeId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
+    compressionContextUsage: {
+      type: 'object',
+      properties: {
+        modelId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
+        contextSelectionId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 128,
+          pattern: '^[A-Za-z0-9_-]+$',
+        },
+        totalInputTokens: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        contextWindowTokens: { type: 'integer', exclusiveMinimum: 0, maximum: 9007199254740991 },
+      },
+      required: ['modelId', 'contextSelectionId', 'totalInputTokens'],
+      additionalProperties: true,
+    },
     compressionProgress: {
       type: 'object',
       properties: {
@@ -219511,22 +219527,23 @@ function validate173(
                     var valid0 = true;
                   }
                   if (valid0) {
-                    if (data.compressionProgress !== undefined) {
-                      let data196 = data.compressionProgress;
+                    if (data.compressionContextUsage !== undefined) {
+                      let data196 = data.compressionContextUsage;
                       const _errs487 = errors;
                       if (errors === _errs487) {
                         if (data196 && typeof data196 == 'object' && !Array.isArray(data196)) {
                           let missing29;
                           if (
-                            (data196.runId === undefined && (missing29 = 'runId')) ||
-                            (data196.originStoreId === undefined &&
-                              (missing29 = 'originStoreId')) ||
-                            (data196.phase === undefined && (missing29 = 'phase'))
+                            (data196.modelId === undefined && (missing29 = 'modelId')) ||
+                            (data196.contextSelectionId === undefined &&
+                              (missing29 = 'contextSelectionId')) ||
+                            (data196.totalInputTokens === undefined &&
+                              (missing29 = 'totalInputTokens'))
                           ) {
                             validate173.errors = [
                               {
-                                instancePath: instancePath + '/compressionProgress',
-                                schemaPath: '#/properties/compressionProgress/required',
+                                instancePath: instancePath + '/compressionContextUsage',
+                                schemaPath: '#/properties/compressionContextUsage/required',
                                 keyword: 'required',
                                 params: { missingProperty: missing29 },
                                 message: "must have required property '" + missing29 + "'",
@@ -219534,17 +219551,18 @@ function validate173(
                             ];
                             return false;
                           } else {
-                            if (data196.runId !== undefined) {
-                              let data197 = data196.runId;
+                            if (data196.modelId !== undefined) {
+                              let data197 = data196.modelId;
                               const _errs490 = errors;
                               if (errors === _errs490) {
                                 if (typeof data197 === 'string') {
                                   if (func1(data197) > 128) {
                                     validate173.errors = [
                                       {
-                                        instancePath: instancePath + '/compressionProgress/runId',
+                                        instancePath:
+                                          instancePath + '/compressionContextUsage/modelId',
                                         schemaPath:
-                                          '#/properties/compressionProgress/properties/runId/maxLength',
+                                          '#/properties/compressionContextUsage/properties/modelId/maxLength',
                                         keyword: 'maxLength',
                                         params: { limit: 128 },
                                         message: 'must NOT have more than 128 characters',
@@ -219555,9 +219573,10 @@ function validate173(
                                     if (func1(data197) < 1) {
                                       validate173.errors = [
                                         {
-                                          instancePath: instancePath + '/compressionProgress/runId',
+                                          instancePath:
+                                            instancePath + '/compressionContextUsage/modelId',
                                           schemaPath:
-                                            '#/properties/compressionProgress/properties/runId/minLength',
+                                            '#/properties/compressionContextUsage/properties/modelId/minLength',
                                           keyword: 'minLength',
                                           params: { limit: 1 },
                                           message: 'must NOT have fewer than 1 characters',
@@ -219569,9 +219588,9 @@ function validate173(
                                         validate173.errors = [
                                           {
                                             instancePath:
-                                              instancePath + '/compressionProgress/runId',
+                                              instancePath + '/compressionContextUsage/modelId',
                                             schemaPath:
-                                              '#/properties/compressionProgress/properties/runId/pattern',
+                                              '#/properties/compressionContextUsage/properties/modelId/pattern',
                                             keyword: 'pattern',
                                             params: { pattern: '^[A-Za-z0-9_-]+$' },
                                             message:
@@ -219585,9 +219604,10 @@ function validate173(
                                 } else {
                                   validate173.errors = [
                                     {
-                                      instancePath: instancePath + '/compressionProgress/runId',
+                                      instancePath:
+                                        instancePath + '/compressionContextUsage/modelId',
                                       schemaPath:
-                                        '#/properties/compressionProgress/properties/runId/type',
+                                        '#/properties/compressionContextUsage/properties/modelId/type',
                                       keyword: 'type',
                                       params: { type: 'string' },
                                       message: 'must be string',
@@ -219601,8 +219621,8 @@ function validate173(
                               var valid55 = true;
                             }
                             if (valid55) {
-                              if (data196.originStoreId !== undefined) {
-                                let data198 = data196.originStoreId;
+                              if (data196.contextSelectionId !== undefined) {
+                                let data198 = data196.contextSelectionId;
                                 const _errs492 = errors;
                                 if (errors === _errs492) {
                                   if (typeof data198 === 'string') {
@@ -219610,9 +219630,10 @@ function validate173(
                                       validate173.errors = [
                                         {
                                           instancePath:
-                                            instancePath + '/compressionProgress/originStoreId',
+                                            instancePath +
+                                            '/compressionContextUsage/contextSelectionId',
                                           schemaPath:
-                                            '#/properties/compressionProgress/properties/originStoreId/maxLength',
+                                            '#/properties/compressionContextUsage/properties/contextSelectionId/maxLength',
                                           keyword: 'maxLength',
                                           params: { limit: 128 },
                                           message: 'must NOT have more than 128 characters',
@@ -219624,9 +219645,10 @@ function validate173(
                                         validate173.errors = [
                                           {
                                             instancePath:
-                                              instancePath + '/compressionProgress/originStoreId',
+                                              instancePath +
+                                              '/compressionContextUsage/contextSelectionId',
                                             schemaPath:
-                                              '#/properties/compressionProgress/properties/originStoreId/minLength',
+                                              '#/properties/compressionContextUsage/properties/contextSelectionId/minLength',
                                             keyword: 'minLength',
                                             params: { limit: 1 },
                                             message: 'must NOT have fewer than 1 characters',
@@ -219638,9 +219660,10 @@ function validate173(
                                           validate173.errors = [
                                             {
                                               instancePath:
-                                                instancePath + '/compressionProgress/originStoreId',
+                                                instancePath +
+                                                '/compressionContextUsage/contextSelectionId',
                                               schemaPath:
-                                                '#/properties/compressionProgress/properties/originStoreId/pattern',
+                                                '#/properties/compressionContextUsage/properties/contextSelectionId/pattern',
                                               keyword: 'pattern',
                                               params: { pattern: '^[A-Za-z0-9_-]+$' },
                                               message:
@@ -219655,9 +219678,10 @@ function validate173(
                                     validate173.errors = [
                                       {
                                         instancePath:
-                                          instancePath + '/compressionProgress/originStoreId',
+                                          instancePath +
+                                          '/compressionContextUsage/contextSelectionId',
                                         schemaPath:
-                                          '#/properties/compressionProgress/properties/originStoreId/type',
+                                          '#/properties/compressionContextUsage/properties/contextSelectionId/type',
                                         keyword: 'type',
                                         params: { type: 'string' },
                                         message: 'must be string',
@@ -219671,116 +219695,129 @@ function validate173(
                                 var valid55 = true;
                               }
                               if (valid55) {
-                                if (data196.phase !== undefined) {
-                                  let data199 = data196.phase;
+                                if (data196.totalInputTokens !== undefined) {
+                                  let data199 = data196.totalInputTokens;
                                   const _errs494 = errors;
-                                  if (typeof data199 !== 'string') {
-                                    validate173.errors = [
-                                      {
-                                        instancePath: instancePath + '/compressionProgress/phase',
-                                        schemaPath:
-                                          '#/properties/compressionProgress/properties/phase/type',
-                                        keyword: 'type',
-                                        params: { type: 'string' },
-                                        message: 'must be string',
-                                      },
-                                    ];
-                                    return false;
-                                  }
                                   if (
                                     !(
-                                      data199 === 'preparing' ||
-                                      data199 === 'summarizing' ||
-                                      data199 === 'validating'
+                                      typeof data199 == 'number' &&
+                                      !(data199 % 1) &&
+                                      !isNaN(data199) &&
+                                      isFinite(data199)
                                     )
                                   ) {
                                     validate173.errors = [
                                       {
-                                        instancePath: instancePath + '/compressionProgress/phase',
+                                        instancePath:
+                                          instancePath +
+                                          '/compressionContextUsage/totalInputTokens',
                                         schemaPath:
-                                          '#/properties/compressionProgress/properties/phase/enum',
-                                        keyword: 'enum',
-                                        params: {
-                                          allowedValues:
-                                            schema511.properties.compressionProgress.properties
-                                              .phase.enum,
-                                        },
-                                        message: 'must be equal to one of the allowed values',
+                                          '#/properties/compressionContextUsage/properties/totalInputTokens/type',
+                                        keyword: 'type',
+                                        params: { type: 'integer' },
+                                        message: 'must be integer',
                                       },
                                     ];
                                     return false;
+                                  }
+                                  if (errors === _errs494) {
+                                    if (typeof data199 == 'number' && isFinite(data199)) {
+                                      if (data199 > 9007199254740991 || isNaN(data199)) {
+                                        validate173.errors = [
+                                          {
+                                            instancePath:
+                                              instancePath +
+                                              '/compressionContextUsage/totalInputTokens',
+                                            schemaPath:
+                                              '#/properties/compressionContextUsage/properties/totalInputTokens/maximum',
+                                            keyword: 'maximum',
+                                            params: { comparison: '<=', limit: 9007199254740991 },
+                                            message: 'must be <= 9007199254740991',
+                                          },
+                                        ];
+                                        return false;
+                                      } else {
+                                        if (data199 < 0 || isNaN(data199)) {
+                                          validate173.errors = [
+                                            {
+                                              instancePath:
+                                                instancePath +
+                                                '/compressionContextUsage/totalInputTokens',
+                                              schemaPath:
+                                                '#/properties/compressionContextUsage/properties/totalInputTokens/minimum',
+                                              keyword: 'minimum',
+                                              params: { comparison: '>=', limit: 0 },
+                                              message: 'must be >= 0',
+                                            },
+                                          ];
+                                          return false;
+                                        }
+                                      }
+                                    }
                                   }
                                   var valid55 = _errs494 === errors;
                                 } else {
                                   var valid55 = true;
                                 }
                                 if (valid55) {
-                                  if (data196.executionId !== undefined) {
-                                    let data200 = data196.executionId;
+                                  if (data196.contextWindowTokens !== undefined) {
+                                    let data200 = data196.contextWindowTokens;
                                     const _errs496 = errors;
+                                    if (
+                                      !(
+                                        typeof data200 == 'number' &&
+                                        !(data200 % 1) &&
+                                        !isNaN(data200) &&
+                                        isFinite(data200)
+                                      )
+                                    ) {
+                                      validate173.errors = [
+                                        {
+                                          instancePath:
+                                            instancePath +
+                                            '/compressionContextUsage/contextWindowTokens',
+                                          schemaPath:
+                                            '#/properties/compressionContextUsage/properties/contextWindowTokens/type',
+                                          keyword: 'type',
+                                          params: { type: 'integer' },
+                                          message: 'must be integer',
+                                        },
+                                      ];
+                                      return false;
+                                    }
                                     if (errors === _errs496) {
-                                      if (typeof data200 === 'string') {
-                                        if (func1(data200) > 128) {
+                                      if (typeof data200 == 'number' && isFinite(data200)) {
+                                        if (data200 > 9007199254740991 || isNaN(data200)) {
                                           validate173.errors = [
                                             {
                                               instancePath:
-                                                instancePath + '/compressionProgress/executionId',
+                                                instancePath +
+                                                '/compressionContextUsage/contextWindowTokens',
                                               schemaPath:
-                                                '#/properties/compressionProgress/properties/executionId/maxLength',
-                                              keyword: 'maxLength',
-                                              params: { limit: 128 },
-                                              message: 'must NOT have more than 128 characters',
+                                                '#/properties/compressionContextUsage/properties/contextWindowTokens/maximum',
+                                              keyword: 'maximum',
+                                              params: { comparison: '<=', limit: 9007199254740991 },
+                                              message: 'must be <= 9007199254740991',
                                             },
                                           ];
                                           return false;
                                         } else {
-                                          if (func1(data200) < 1) {
+                                          if (data200 <= 0 || isNaN(data200)) {
                                             validate173.errors = [
                                               {
                                                 instancePath:
-                                                  instancePath + '/compressionProgress/executionId',
+                                                  instancePath +
+                                                  '/compressionContextUsage/contextWindowTokens',
                                                 schemaPath:
-                                                  '#/properties/compressionProgress/properties/executionId/minLength',
-                                                keyword: 'minLength',
-                                                params: { limit: 1 },
-                                                message: 'must NOT have fewer than 1 characters',
+                                                  '#/properties/compressionContextUsage/properties/contextWindowTokens/exclusiveMinimum',
+                                                keyword: 'exclusiveMinimum',
+                                                params: { comparison: '>', limit: 0 },
+                                                message: 'must be > 0',
                                               },
                                             ];
                                             return false;
-                                          } else {
-                                            if (!pattern33.test(data200)) {
-                                              validate173.errors = [
-                                                {
-                                                  instancePath:
-                                                    instancePath +
-                                                    '/compressionProgress/executionId',
-                                                  schemaPath:
-                                                    '#/properties/compressionProgress/properties/executionId/pattern',
-                                                  keyword: 'pattern',
-                                                  params: { pattern: '^[A-Za-z0-9_-]+$' },
-                                                  message:
-                                                    'must match pattern "' +
-                                                    '^[A-Za-z0-9_-]+$' +
-                                                    '"',
-                                                },
-                                              ];
-                                              return false;
-                                            }
                                           }
                                         }
-                                      } else {
-                                        validate173.errors = [
-                                          {
-                                            instancePath:
-                                              instancePath + '/compressionProgress/executionId',
-                                            schemaPath:
-                                              '#/properties/compressionProgress/properties/executionId/type',
-                                            keyword: 'type',
-                                            params: { type: 'string' },
-                                            message: 'must be string',
-                                          },
-                                        ];
-                                        return false;
                                       }
                                     }
                                     var valid55 = _errs496 === errors;
@@ -219794,8 +219831,8 @@ function validate173(
                         } else {
                           validate173.errors = [
                             {
-                              instancePath: instancePath + '/compressionProgress',
-                              schemaPath: '#/properties/compressionProgress/type',
+                              instancePath: instancePath + '/compressionContextUsage',
+                              schemaPath: '#/properties/compressionContextUsage/type',
                               keyword: 'type',
                               params: { type: 'object' },
                               message: 'must be object',
@@ -219807,6 +219844,308 @@ function validate173(
                       var valid0 = _errs487 === errors;
                     } else {
                       var valid0 = true;
+                    }
+                    if (valid0) {
+                      if (data.compressionProgress !== undefined) {
+                        let data201 = data.compressionProgress;
+                        const _errs498 = errors;
+                        if (errors === _errs498) {
+                          if (data201 && typeof data201 == 'object' && !Array.isArray(data201)) {
+                            let missing30;
+                            if (
+                              (data201.runId === undefined && (missing30 = 'runId')) ||
+                              (data201.originStoreId === undefined &&
+                                (missing30 = 'originStoreId')) ||
+                              (data201.phase === undefined && (missing30 = 'phase'))
+                            ) {
+                              validate173.errors = [
+                                {
+                                  instancePath: instancePath + '/compressionProgress',
+                                  schemaPath: '#/properties/compressionProgress/required',
+                                  keyword: 'required',
+                                  params: { missingProperty: missing30 },
+                                  message: "must have required property '" + missing30 + "'",
+                                },
+                              ];
+                              return false;
+                            } else {
+                              if (data201.runId !== undefined) {
+                                let data202 = data201.runId;
+                                const _errs501 = errors;
+                                if (errors === _errs501) {
+                                  if (typeof data202 === 'string') {
+                                    if (func1(data202) > 128) {
+                                      validate173.errors = [
+                                        {
+                                          instancePath: instancePath + '/compressionProgress/runId',
+                                          schemaPath:
+                                            '#/properties/compressionProgress/properties/runId/maxLength',
+                                          keyword: 'maxLength',
+                                          params: { limit: 128 },
+                                          message: 'must NOT have more than 128 characters',
+                                        },
+                                      ];
+                                      return false;
+                                    } else {
+                                      if (func1(data202) < 1) {
+                                        validate173.errors = [
+                                          {
+                                            instancePath:
+                                              instancePath + '/compressionProgress/runId',
+                                            schemaPath:
+                                              '#/properties/compressionProgress/properties/runId/minLength',
+                                            keyword: 'minLength',
+                                            params: { limit: 1 },
+                                            message: 'must NOT have fewer than 1 characters',
+                                          },
+                                        ];
+                                        return false;
+                                      } else {
+                                        if (!pattern33.test(data202)) {
+                                          validate173.errors = [
+                                            {
+                                              instancePath:
+                                                instancePath + '/compressionProgress/runId',
+                                              schemaPath:
+                                                '#/properties/compressionProgress/properties/runId/pattern',
+                                              keyword: 'pattern',
+                                              params: { pattern: '^[A-Za-z0-9_-]+$' },
+                                              message:
+                                                'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
+                                            },
+                                          ];
+                                          return false;
+                                        }
+                                      }
+                                    }
+                                  } else {
+                                    validate173.errors = [
+                                      {
+                                        instancePath: instancePath + '/compressionProgress/runId',
+                                        schemaPath:
+                                          '#/properties/compressionProgress/properties/runId/type',
+                                        keyword: 'type',
+                                        params: { type: 'string' },
+                                        message: 'must be string',
+                                      },
+                                    ];
+                                    return false;
+                                  }
+                                }
+                                var valid56 = _errs501 === errors;
+                              } else {
+                                var valid56 = true;
+                              }
+                              if (valid56) {
+                                if (data201.originStoreId !== undefined) {
+                                  let data203 = data201.originStoreId;
+                                  const _errs503 = errors;
+                                  if (errors === _errs503) {
+                                    if (typeof data203 === 'string') {
+                                      if (func1(data203) > 128) {
+                                        validate173.errors = [
+                                          {
+                                            instancePath:
+                                              instancePath + '/compressionProgress/originStoreId',
+                                            schemaPath:
+                                              '#/properties/compressionProgress/properties/originStoreId/maxLength',
+                                            keyword: 'maxLength',
+                                            params: { limit: 128 },
+                                            message: 'must NOT have more than 128 characters',
+                                          },
+                                        ];
+                                        return false;
+                                      } else {
+                                        if (func1(data203) < 1) {
+                                          validate173.errors = [
+                                            {
+                                              instancePath:
+                                                instancePath + '/compressionProgress/originStoreId',
+                                              schemaPath:
+                                                '#/properties/compressionProgress/properties/originStoreId/minLength',
+                                              keyword: 'minLength',
+                                              params: { limit: 1 },
+                                              message: 'must NOT have fewer than 1 characters',
+                                            },
+                                          ];
+                                          return false;
+                                        } else {
+                                          if (!pattern33.test(data203)) {
+                                            validate173.errors = [
+                                              {
+                                                instancePath:
+                                                  instancePath +
+                                                  '/compressionProgress/originStoreId',
+                                                schemaPath:
+                                                  '#/properties/compressionProgress/properties/originStoreId/pattern',
+                                                keyword: 'pattern',
+                                                params: { pattern: '^[A-Za-z0-9_-]+$' },
+                                                message:
+                                                  'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
+                                              },
+                                            ];
+                                            return false;
+                                          }
+                                        }
+                                      }
+                                    } else {
+                                      validate173.errors = [
+                                        {
+                                          instancePath:
+                                            instancePath + '/compressionProgress/originStoreId',
+                                          schemaPath:
+                                            '#/properties/compressionProgress/properties/originStoreId/type',
+                                          keyword: 'type',
+                                          params: { type: 'string' },
+                                          message: 'must be string',
+                                        },
+                                      ];
+                                      return false;
+                                    }
+                                  }
+                                  var valid56 = _errs503 === errors;
+                                } else {
+                                  var valid56 = true;
+                                }
+                                if (valid56) {
+                                  if (data201.phase !== undefined) {
+                                    let data204 = data201.phase;
+                                    const _errs505 = errors;
+                                    if (typeof data204 !== 'string') {
+                                      validate173.errors = [
+                                        {
+                                          instancePath: instancePath + '/compressionProgress/phase',
+                                          schemaPath:
+                                            '#/properties/compressionProgress/properties/phase/type',
+                                          keyword: 'type',
+                                          params: { type: 'string' },
+                                          message: 'must be string',
+                                        },
+                                      ];
+                                      return false;
+                                    }
+                                    if (
+                                      !(
+                                        data204 === 'preparing' ||
+                                        data204 === 'summarizing' ||
+                                        data204 === 'validating'
+                                      )
+                                    ) {
+                                      validate173.errors = [
+                                        {
+                                          instancePath: instancePath + '/compressionProgress/phase',
+                                          schemaPath:
+                                            '#/properties/compressionProgress/properties/phase/enum',
+                                          keyword: 'enum',
+                                          params: {
+                                            allowedValues:
+                                              schema511.properties.compressionProgress.properties
+                                                .phase.enum,
+                                          },
+                                          message: 'must be equal to one of the allowed values',
+                                        },
+                                      ];
+                                      return false;
+                                    }
+                                    var valid56 = _errs505 === errors;
+                                  } else {
+                                    var valid56 = true;
+                                  }
+                                  if (valid56) {
+                                    if (data201.executionId !== undefined) {
+                                      let data205 = data201.executionId;
+                                      const _errs507 = errors;
+                                      if (errors === _errs507) {
+                                        if (typeof data205 === 'string') {
+                                          if (func1(data205) > 128) {
+                                            validate173.errors = [
+                                              {
+                                                instancePath:
+                                                  instancePath + '/compressionProgress/executionId',
+                                                schemaPath:
+                                                  '#/properties/compressionProgress/properties/executionId/maxLength',
+                                                keyword: 'maxLength',
+                                                params: { limit: 128 },
+                                                message: 'must NOT have more than 128 characters',
+                                              },
+                                            ];
+                                            return false;
+                                          } else {
+                                            if (func1(data205) < 1) {
+                                              validate173.errors = [
+                                                {
+                                                  instancePath:
+                                                    instancePath +
+                                                    '/compressionProgress/executionId',
+                                                  schemaPath:
+                                                    '#/properties/compressionProgress/properties/executionId/minLength',
+                                                  keyword: 'minLength',
+                                                  params: { limit: 1 },
+                                                  message: 'must NOT have fewer than 1 characters',
+                                                },
+                                              ];
+                                              return false;
+                                            } else {
+                                              if (!pattern33.test(data205)) {
+                                                validate173.errors = [
+                                                  {
+                                                    instancePath:
+                                                      instancePath +
+                                                      '/compressionProgress/executionId',
+                                                    schemaPath:
+                                                      '#/properties/compressionProgress/properties/executionId/pattern',
+                                                    keyword: 'pattern',
+                                                    params: { pattern: '^[A-Za-z0-9_-]+$' },
+                                                    message:
+                                                      'must match pattern "' +
+                                                      '^[A-Za-z0-9_-]+$' +
+                                                      '"',
+                                                  },
+                                                ];
+                                                return false;
+                                              }
+                                            }
+                                          }
+                                        } else {
+                                          validate173.errors = [
+                                            {
+                                              instancePath:
+                                                instancePath + '/compressionProgress/executionId',
+                                              schemaPath:
+                                                '#/properties/compressionProgress/properties/executionId/type',
+                                              keyword: 'type',
+                                              params: { type: 'string' },
+                                              message: 'must be string',
+                                            },
+                                          ];
+                                          return false;
+                                        }
+                                      }
+                                      var valid56 = _errs507 === errors;
+                                    } else {
+                                      var valid56 = true;
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          } else {
+                            validate173.errors = [
+                              {
+                                instancePath: instancePath + '/compressionProgress',
+                                schemaPath: '#/properties/compressionProgress/type',
+                                keyword: 'type',
+                                params: { type: 'object' },
+                                message: 'must be object',
+                              },
+                            ];
+                            return false;
+                          }
+                        }
+                        var valid0 = _errs498 === errors;
+                      } else {
+                        var valid0 = true;
+                      }
                     }
                   }
                 }
@@ -247651,12 +247990,12 @@ var schema530 = {
   required: ['scope', 'revision', 'items', 'collections'],
   additionalProperties: true,
 };
-var pattern1195 = new RegExp('^(0|[1-9][0-9]{0,19})$', 'u');
-var pattern1202 = new RegExp(
+var pattern1197 = new RegExp('^(0|[1-9][0-9]{0,19})$', 'u');
+var pattern1204 = new RegExp(
   '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$',
   'u',
 );
-var pattern1205 = new RegExp('^collection\\/[0-9]{20}\\/[A-Za-z0-9_.:-]+$', 'u');
+var pattern1207 = new RegExp('^collection\\/[0-9]{20}\\/[A-Za-z0-9_.:-]+$', 'u');
 function validate203(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -247805,7 +248144,7 @@ function validate203(
             const _errs9 = errors;
             if (errors === _errs9) {
               if (typeof data3 === 'string') {
-                if (!pattern1195.test(data3)) {
+                if (!pattern1197.test(data3)) {
                   validate203.errors = [
                     {
                       instancePath: instancePath + '/revision',
@@ -248699,7 +249038,7 @@ function validate203(
                                             const _errs51 = errors;
                                             if (errors === _errs51) {
                                               if (typeof data19 === 'string') {
-                                                if (!pattern1195.test(data19)) {
+                                                if (!pattern1197.test(data19)) {
                                                   validate203.errors = [
                                                     {
                                                       instancePath:
@@ -248745,7 +249084,7 @@ function validate203(
                                               if (errors === _errs55) {
                                                 if (errors === _errs55) {
                                                   if (typeof data20 === 'string') {
-                                                    if (!pattern1202.test(data20)) {
+                                                    if (!pattern1204.test(data20)) {
                                                       const err21 = {
                                                         instancePath:
                                                           instancePath +
@@ -249086,7 +249425,7 @@ function validate203(
                                         ];
                                         return false;
                                       } else {
-                                        if (!pattern1205.test(data25)) {
+                                        if (!pattern1207.test(data25)) {
                                           validate203.errors = [
                                             {
                                               instancePath:
@@ -249136,7 +249475,7 @@ function validate203(
                                   const _errs70 = errors;
                                   if (errors === _errs70) {
                                     if (typeof data26 === 'string') {
-                                      if (!pattern1195.test(data26)) {
+                                      if (!pattern1197.test(data26)) {
                                         validate203.errors = [
                                           {
                                             instancePath:
@@ -249542,7 +249881,7 @@ function validate203(
                                               if (errors === _errs86) {
                                                 if (errors === _errs86) {
                                                   if (typeof data32 === 'string') {
-                                                    if (!pattern1202.test(data32)) {
+                                                    if (!pattern1204.test(data32)) {
                                                       validate203.errors = [
                                                         {
                                                           instancePath:
@@ -250630,7 +250969,7 @@ function validate204(
                                 const _errs40 = errors;
                                 if (errors === _errs40) {
                                   if (typeof data14 === 'string') {
-                                    if (!pattern1195.test(data14)) {
+                                    if (!pattern1197.test(data14)) {
                                       validate204.errors = [
                                         {
                                           instancePath: instancePath + '/summary/size',
@@ -250671,7 +251010,7 @@ function validate204(
                                   if (errors === _errs44) {
                                     if (errors === _errs44) {
                                       if (typeof data15 === 'string') {
-                                        if (!pattern1202.test(data15)) {
+                                        if (!pattern1204.test(data15)) {
                                           const err21 = {
                                             instancePath: instancePath + '/summary/publishedAt',
                                             schemaPath:
@@ -252469,7 +252808,7 @@ var schema533 = {
   required: ['page', 'totalPages', 'mediaType', 'data'],
   additionalProperties: true,
 };
-var pattern1231 = new RegExp('^[A-Za-z0-9+/]*={0,2}$', 'u');
+var pattern1233 = new RegExp('^[A-Za-z0-9+/]*={0,2}$', 'u');
 function validate206(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -253687,7 +254026,7 @@ function validate206(
                           ];
                           return false;
                         } else {
-                          if (!pattern1231.test(data20)) {
+                          if (!pattern1233.test(data20)) {
                             validate206.errors = [
                               {
                                 instancePath: instancePath + '/data',
@@ -279213,7 +279552,7 @@ var schema550 = {
   required: ['storeId'],
   additionalProperties: false,
 };
-var pattern1386 = new RegExp('^(?:[1-9]|[1-4][0-9]|50)$', 'u');
+var pattern1388 = new RegExp('^(?:[1-9]|[1-4][0-9]|50)$', 'u');
 function validate228(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -279504,7 +279843,7 @@ function validate228(
                         const _errs14 = errors;
                         if (errors === _errs14) {
                           if (typeof data6 === 'string') {
-                            if (!pattern1386.test(data6)) {
+                            if (!pattern1388.test(data6)) {
                               validate228.errors = [
                                 {
                                   instancePath: instancePath + '/limit',
@@ -280507,7 +280846,7 @@ function validate230(
                       ];
                       return false;
                     } else {
-                      if (!pattern1205.test(data1)) {
+                      if (!pattern1207.test(data1)) {
                         validate230.errors = [
                           {
                             instancePath: instancePath + '/collectionId',
@@ -280547,7 +280886,7 @@ function validate230(
                 const _errs6 = errors;
                 if (errors === _errs6) {
                   if (typeof data2 === 'string') {
-                    if (!pattern1195.test(data2)) {
+                    if (!pattern1197.test(data2)) {
                       validate230.errors = [
                         {
                           instancePath: instancePath + '/expectedRevision',
@@ -300205,7 +300544,7 @@ function validate274(
 }
 validate274.evaluated = { props: true, dynamicProps: false, dynamicItems: false };
 var request_ConfigurationPatchRequest = validate275;
-var pattern1515 = new RegExp(
+var pattern1517 = new RegExp(
   '^(?!(?:__proto__|constructor|prototype)$)[^\\u0000-\\u001f\\u007f]+$',
   'u',
 );
@@ -300955,7 +301294,7 @@ function validate275(
                                                             }
                                                             errors++;
                                                           } else {
-                                                            if (!pattern1515.test(data8)) {
+                                                            if (!pattern1517.test(data8)) {
                                                               const err8 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -301381,7 +301720,7 @@ function validate275(
                                                             }
                                                             errors++;
                                                           } else {
-                                                            if (!pattern1515.test(data12)) {
+                                                            if (!pattern1517.test(data12)) {
                                                               const err24 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -330284,7 +330623,7 @@ function validate331(
                             ];
                             return false;
                           } else {
-                            if (!pattern1231.test(data4)) {
+                            if (!pattern1233.test(data4)) {
                               validate331.errors = [
                                 {
                                   instancePath: instancePath + '/data',
@@ -334046,7 +334385,7 @@ var schema688 = {
   ],
   additionalProperties: false,
 };
-var pattern1778 = new RegExp('^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^/?#@\\s]+(?:[/?#][^\\s]*)?$', 'u');
+var pattern1780 = new RegExp('^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^/?#@\\s]+(?:[/?#][^\\s]*)?$', 'u');
 function validate348(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -334804,7 +335143,7 @@ function validate348(
                                                                           return false;
                                                                         } else {
                                                                           if (
-                                                                            !pattern1778.test(
+                                                                            !pattern1780.test(
                                                                               data15,
                                                                             )
                                                                           ) {
@@ -335165,7 +335504,7 @@ function validate348(
                                                                             return false;
                                                                           } else {
                                                                             if (
-                                                                              !pattern1778.test(
+                                                                              !pattern1780.test(
                                                                                 data20,
                                                                               )
                                                                             ) {
@@ -337232,12 +337571,12 @@ var schema689 = {
   required: ['storeId', 'readSet', 'webSearch', 'searchProviders', 'errors'],
   additionalProperties: false,
 };
-var pattern1787 = new RegExp('^[A-Za-z0-9][A-Za-z0-9_.-]*$', 'u');
-var pattern1791 = new RegExp(
+var pattern1789 = new RegExp('^[A-Za-z0-9][A-Za-z0-9_.-]*$', 'u');
+var pattern1793 = new RegExp(
   '^credential:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
   'u',
 );
-var pattern1795 = new RegExp('^[A-Za-z0-9][A-Za-z0-9._:/-]*$', 'u');
+var pattern1797 = new RegExp('^[A-Za-z0-9][A-Za-z0-9._:/-]*$', 'u');
 function validate349(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -337923,7 +338262,7 @@ function validate349(
                                     }
                                     errors++;
                                   } else {
-                                    if (!pattern1787.test(data9)) {
+                                    if (!pattern1789.test(data9)) {
                                       const err26 = {
                                         instancePath: instancePath + '/webSearch/providerId',
                                         schemaPath:
@@ -338113,7 +338452,7 @@ function validate349(
                                       }
                                       errors++;
                                     } else {
-                                      if (!pattern1787.test(data11)) {
+                                      if (!pattern1789.test(data11)) {
                                         const err35 = {
                                           instancePath: instancePath + '/webSearch/providerId',
                                           schemaPath:
@@ -338335,7 +338674,7 @@ function validate349(
                                             }
                                             errors++;
                                           } else {
-                                            if (!pattern1787.test(data14)) {
+                                            if (!pattern1789.test(data14)) {
                                               const err43 = {
                                                 instancePath:
                                                   instancePath + '/searchProviders/' + i0 + '/id',
@@ -338603,7 +338942,7 @@ function validate349(
                                                             }
                                                             errors++;
                                                           } else {
-                                                            if (!pattern1787.test(data18)) {
+                                                            if (!pattern1789.test(data18)) {
                                                               const err54 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -338878,7 +339217,7 @@ function validate349(
                                                       const _errs71 = errors;
                                                       if (errors === _errs71) {
                                                         if (typeof data21 === 'string') {
-                                                          if (!pattern1791.test(data21)) {
+                                                          if (!pattern1793.test(data21)) {
                                                             const err64 = {
                                                               instancePath:
                                                                 instancePath +
@@ -339251,7 +339590,7 @@ function validate349(
                                             }
                                             errors++;
                                           } else {
-                                            if (!pattern1787.test(data24)) {
+                                            if (!pattern1789.test(data24)) {
                                               const err78 = {
                                                 instancePath:
                                                   instancePath + '/searchProviders/' + i0 + '/id',
@@ -339519,7 +339858,7 @@ function validate349(
                                                             }
                                                             errors++;
                                                           } else {
-                                                            if (!pattern1787.test(data28)) {
+                                                            if (!pattern1789.test(data28)) {
                                                               const err89 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -339794,7 +340133,7 @@ function validate349(
                                                       const _errs100 = errors;
                                                       if (errors === _errs100) {
                                                         if (typeof data31 === 'string') {
-                                                          if (!pattern1791.test(data31)) {
+                                                          if (!pattern1793.test(data31)) {
                                                             const err99 = {
                                                               instancePath:
                                                                 instancePath +
@@ -340006,7 +340345,7 @@ function validate349(
                                                     }
                                                     errors++;
                                                   } else {
-                                                    if (!pattern1795.test(data33)) {
+                                                    if (!pattern1797.test(data33)) {
                                                       const err107 = {
                                                         instancePath:
                                                           instancePath +
@@ -340394,7 +340733,7 @@ function validate349(
                                                 ];
                                                 return false;
                                               } else {
-                                                if (!pattern1787.test(data39)) {
+                                                if (!pattern1789.test(data39)) {
                                                   validate349.errors = [
                                                     {
                                                       instancePath:
@@ -340885,7 +341224,7 @@ var schema690 = {
   required: ['expectedStoreId', 'commandId', 'expectedReadSet', 'webSearch', 'searchProviders'],
   additionalProperties: false,
 };
-var pattern1814 = new RegExp('^[!-~]+$', 'u');
+var pattern1816 = new RegExp('^[!-~]+$', 'u');
 function validate350(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -341562,7 +341901,7 @@ function validate350(
                                       }
                                       errors++;
                                     } else {
-                                      if (!pattern1787.test(data10)) {
+                                      if (!pattern1789.test(data10)) {
                                         const err15 = {
                                           instancePath: instancePath + '/webSearch/providerId',
                                           schemaPath:
@@ -341753,7 +342092,7 @@ function validate350(
                                         }
                                         errors++;
                                       } else {
-                                        if (!pattern1787.test(data12)) {
+                                        if (!pattern1789.test(data12)) {
                                           const err24 = {
                                             instancePath: instancePath + '/webSearch/providerId',
                                             schemaPath:
@@ -341976,7 +342315,7 @@ function validate350(
                                               }
                                               errors++;
                                             } else {
-                                              if (!pattern1787.test(data15)) {
+                                              if (!pattern1789.test(data15)) {
                                                 const err32 = {
                                                   instancePath:
                                                     instancePath + '/searchProviders/' + i0 + '/id',
@@ -342253,7 +342592,7 @@ function validate350(
                                                               }
                                                               errors++;
                                                             } else {
-                                                              if (!pattern1787.test(data19)) {
+                                                              if (!pattern1789.test(data19)) {
                                                                 const err43 = {
                                                                   instancePath:
                                                                     instancePath +
@@ -342532,7 +342871,7 @@ function validate350(
                                                         const _errs69 = errors;
                                                         if (errors === _errs69) {
                                                           if (typeof data22 === 'string') {
-                                                            if (!pattern1791.test(data22)) {
+                                                            if (!pattern1793.test(data22)) {
                                                               const err53 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -343121,7 +343460,7 @@ function validate350(
                                               }
                                               errors++;
                                             } else {
-                                              if (!pattern1787.test(data27)) {
+                                              if (!pattern1789.test(data27)) {
                                                 const err75 = {
                                                   instancePath:
                                                     instancePath + '/searchProviders/' + i0 + '/id',
@@ -343398,7 +343737,7 @@ function validate350(
                                                               }
                                                               errors++;
                                                             } else {
-                                                              if (!pattern1787.test(data31)) {
+                                                              if (!pattern1789.test(data31)) {
                                                                 const err86 = {
                                                                   instancePath:
                                                                     instancePath +
@@ -343677,7 +344016,7 @@ function validate350(
                                                         const _errs105 = errors;
                                                         if (errors === _errs105) {
                                                           if (typeof data34 === 'string') {
-                                                            if (!pattern1791.test(data34)) {
+                                                            if (!pattern1793.test(data34)) {
                                                               const err96 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -344103,7 +344442,7 @@ function validate350(
                                                       }
                                                       errors++;
                                                     } else {
-                                                      if (!pattern1795.test(data38)) {
+                                                      if (!pattern1797.test(data38)) {
                                                         const err112 = {
                                                           instancePath:
                                                             instancePath +
@@ -344304,7 +344643,7 @@ function validate350(
                                         ];
                                         return false;
                                       } else {
-                                        if (!pattern1787.test(data40)) {
+                                        if (!pattern1789.test(data40)) {
                                           validate350.errors = [
                                             {
                                               instancePath: instancePath + '/credential/providerId',
@@ -344372,7 +344711,7 @@ function validate350(
                                           ];
                                           return false;
                                         } else {
-                                          if (!pattern1814.test(data41)) {
+                                          if (!pattern1816.test(data41)) {
                                             validate350.errors = [
                                               {
                                                 instancePath: instancePath + '/credential/secret',
@@ -345906,7 +346245,7 @@ function validate352(
                                           const _errs44 = errors;
                                           if (errors === _errs44) {
                                             if (typeof data16 === 'string') {
-                                              if (!pattern1195.test(data16)) {
+                                              if (!pattern1197.test(data16)) {
                                                 validate352.errors = [
                                                   {
                                                     instancePath:
@@ -345952,7 +346291,7 @@ function validate352(
                                             if (errors === _errs48) {
                                               if (errors === _errs48) {
                                                 if (typeof data17 === 'string') {
-                                                  if (!pattern1202.test(data17)) {
+                                                  if (!pattern1204.test(data17)) {
                                                     const err21 = {
                                                       instancePath:
                                                         instancePath +
@@ -346303,7 +346642,7 @@ function validate352(
                     if (errors === _errs64) {
                       if (errors === _errs64) {
                         if (typeof data23 === 'string') {
-                          if (!pattern1202.test(data23)) {
+                          if (!pattern1204.test(data23)) {
                             const err26 = {
                               instancePath: instancePath + '/next/0',
                               schemaPath: '#/properties/next/prefixItems/0/anyOf/0/pattern',

@@ -1637,6 +1637,7 @@ export class NativeCaller {
           : {}),
       })),
       compressionProgress: view.compressionProgress,
+      compressionContextUsage: view.compressionContextUsage,
     };
     this.executionObservation = history.length
       ? {
@@ -2401,6 +2402,10 @@ export class NativeCaller {
               this.observationUnavailable || this.permissionUnavailable
                 ? undefined
                 : snapshot.view.compressionProgress,
+            compressionContextUsage:
+              this.observationUnavailable || this.permissionUnavailable
+                ? undefined
+                : snapshot.view.compressionContextUsage,
             compressionMessages: snapshot.view.messages
               .filter((message) => message.compression && !message.originMessage)
               .map((message) => ({

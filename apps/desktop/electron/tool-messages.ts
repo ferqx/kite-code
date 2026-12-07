@@ -357,10 +357,24 @@ export class NativeToolMessages {
             estimate.contextSelectionId !== view.session.contextSelectionId))
       )
         throw new ClientError('context_selection_changed');
+      const breakdown = estimate?.breakdown;
+      // The local breakdown partitions the complete request, including framing.
+      // Its sum uses the same estimator as the published compression comparison.
+      const totalInputTokens = breakdown
+        ? breakdown.mcpTools +
+          breakdown.systemTools +
+          breakdown.systemPrompt +
+          breakdown.skills +
+          breakdown.messages +
+          breakdown.projectFiles +
+          breakdown.other
+        : estimate?.source === 'local_estimate'
+          ? estimate.totalInputTokens
+          : undefined;
       if (
         !execution.definitionId ||
-        (estimate &&
-          (!Number.isSafeInteger(estimate.totalInputTokens) || estimate.totalInputTokens < 0)) ||
+        (totalInputTokens !== undefined &&
+          (!Number.isSafeInteger(totalInputTokens) || totalInputTokens < 0)) ||
         (contextWindowTokens !== undefined &&
           (!Number.isSafeInteger(contextWindowTokens) || contextWindowTokens <= 0))
       )
@@ -368,8 +382,8 @@ export class NativeToolMessages {
       page.context = {
         modelId: execution.definitionId,
         contextSelectionId: view.session.contextSelectionId,
-        ...(estimate ? { totalInputTokens: estimate.totalInputTokens } : {}),
-        ...(estimate?.breakdown ? { breakdown: estimate.breakdown } : {}),
+        ...(totalInputTokens === undefined ? {} : { totalInputTokens }),
+        ...(breakdown ? { breakdown } : {}),
         ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
       };
       if (view.snapshotCursor && estimate?.snapshotCursor === view.snapshotCursor)

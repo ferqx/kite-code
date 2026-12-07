@@ -1729,6 +1729,14 @@ export const SessionViewSchema = z.object({
   messages: z.array(schemas.Message),
   snapshotCursor: sequence,
   storeId: id,
+  compressionContextUsage: z
+    .strictObject({
+      modelId: id,
+      contextSelectionId: id,
+      totalInputTokens: z.number().int().nonnegative(),
+      contextWindowTokens: z.number().int().positive().optional(),
+    })
+    .optional(),
   compressionProgress: z
     .object({
       runId: id,
