@@ -114,7 +114,13 @@ export interface ExtensionInput {
   input: Json;
 }
 export type CommandRequest =
-  | { kind: 'context.compress'; expectedContextSelectionId: string; focus?: string }
+  | {
+      kind: 'context.compress';
+      expectedContextSelectionId: string;
+      focus?: string;
+      modelId?: string;
+      reasoningEffort?: ReasoningEffort;
+    }
   | {
       kind: 'context.compression.reset';
       expectedContextSelectionId: string;

@@ -599,7 +599,7 @@ test('original main selectors keep whole-task Ctrl+C while preserving the draft 
 test.each([
   undefined,
   120,
-])('last verified Context (%s reported tokens) is not attributed to a newly selected idle model', async (reportedInputTokens) => {
+])('a model switch estimates the next context locally and keeps the last request usage (%s reported tokens)', async (reportedInputTokens) => {
   const f = fixture();
   const unexpectedWrite = async () => {
     throw Error('no Context write is authorized');
@@ -656,6 +656,7 @@ test.each([
       measuredInputTokens: 120,
       estimatedInputTokens: 25,
       totalInputTokens: 145,
+      localInputTokens: 85,
       baselineExecutionId: 'original-model',
     },
     usage: {
@@ -674,12 +675,17 @@ test.each([
     await tick();
     const percent = reportedInputTokens === undefined ? 25 : 50;
     expect(app.lastFrame()).toContain('145 next context est.');
-    Object.assign(environment, { modelId: 'model-b', modelName: 'Model B' });
+    Object.assign(environment, {
+      modelId: 'model-b',
+      modelName: 'Model B',
+      modelUsableInputTokens: 340,
+    });
     await f.controller.select('a');
     await tick();
     expect(app.lastFrame()).toContain('Model B');
     expect(app.lastFrame()).not.toContain(`${percent}% context`);
     expect(app.lastFrame()).not.toContain('145 next context est.');
+    expect(app.lastFrame()).toContain('85 next context est. (25%)');
     await f.controller.routeCommand('/context');
     await tick();
     expect(app.lastFrame()).toContain(
@@ -693,7 +699,8 @@ test.each([
         : 'Reported by the Provider for this request',
     );
     expect(app.lastFrame()).toContain('Cumulative actual usage: 999');
-    expect(app.lastFrame()).toContain('Next request context estimate unavailable');
+    expect(app.lastFrame()).toContain('Next request context estimate: 85');
+    expect(app.lastFrame()).toContain('Full local estimate: 85');
     Object.assign(environment, { modelId: 'model-a', modelName: 'Model A' });
     await f.controller.select('a');
     await f.controller.routeCommand('/context');

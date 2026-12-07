@@ -3766,6 +3766,22 @@ function NativeDesktopContent({
     historyComplete: historyState.phase === 'complete',
     observationRevision: selection?.viewGeneration ?? 0,
   });
+  const currentModel = resolvedChoice?.identity === choiceIdentity ? resolvedChoice : undefined;
+  const selectedModelId =
+    modelChoices.current.get(choiceKey)?.modelId ?? currentModel?.choice?.modelId;
+  const compressionModel =
+    nextModelReady && currentModel?.choice?.modelId === selectedModelId
+      ? currentModel?.choice
+      : undefined;
+  const modelScope = nativeModelScope(
+    state?.generation ?? generation.current,
+    selection,
+    undefined,
+    String(settingsRevision),
+  );
+  const contextModel = modelSnapshots.current
+    .get(modelScope)
+    ?.models.find((model) => model.id === selectedModelId && model.enabled && model.configured);
   const contextUsage = useNativeContextUsage({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -3777,9 +3793,8 @@ function NativeDesktopContent({
     historyComplete: historyState.phase === 'complete',
     suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
     modelRevision: settingsRevision,
-    modelId:
-      modelChoices.current.get(choiceKey)?.modelId ??
-      (resolvedChoice?.identity === choiceIdentity ? resolvedChoice.choice?.modelId : undefined),
+    modelId: selectedModelId,
+    modelContextWindow: contextModel?.contextWindowTokens,
   });
   const usageLoadingAvailable =
     !state?.callerUnavailable &&
@@ -6077,6 +6092,9 @@ function NativeDesktopContent({
         entry.phase === 'unknown',
     );
     const commandId = existing?.intent.commandId ?? crypto.randomUUID();
+    if (!existing && selectedModelId && !compressionModel)
+      return showCompressionRejection('model_unavailable');
+    const model = existing ? existing.intent : compressionModel;
     const reportCompressionFailure = (
       cause?: unknown,
       rejected = false,
@@ -6117,6 +6135,8 @@ function NativeDesktopContent({
         sessionId: selection.session.id,
         viewSelection,
         commandId,
+        ...(model?.modelId === undefined ? {} : { modelId: model.modelId }),
+        ...(model?.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
       });
       if (
         !result ||
@@ -8463,6 +8483,8 @@ function NativeDesktopContent({
             selection={selection}
             submissions={state.contextSubmissions}
             compressionSubmissions={state.compressionSubmissions}
+            compressionModel={compressionModel}
+            compressionModelUnavailable={!!selectedModelId && !compressionModel}
             onInspectModel={(executionId) =>
               setModelInputTarget({ executionId, revision: Date.now() })
             }

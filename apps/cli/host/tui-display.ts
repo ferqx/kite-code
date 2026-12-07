@@ -1,5 +1,11 @@
 import { estimateModelContext } from '@kite-ai/agent/context-estimate';
-import type { AgentClient, Message, Run, SessionView } from '@kite-ai/client';
+import {
+  type AgentClient,
+  ClientError,
+  type Message,
+  type Run,
+  type SessionView,
+} from '@kite-ai/client';
 import type { TuiPendingInput, TuiSnapshot } from '@kite-ai/ui/tui';
 import { readTuiTimings, type TuiExecutionTiming } from './tui-timing';
 
@@ -337,11 +343,21 @@ export function createTuiDisplayReader(
         const projection =
           forecast?.key === forecastKey
             ? forecast.value
-            : await client.getContextEstimate(
-                view.session.id,
-                { storeId, executionId: context.executionId },
-                { signal },
-              );
+            : await client
+                .getContextEstimate(
+                  view.session.id,
+                  { storeId, executionId: context.executionId, includeBreakdown: 'true' },
+                  { signal },
+                )
+                .catch((error: unknown) => {
+                  if (!(error instanceof ClientError) || error.code !== 'invalid_request')
+                    throw error;
+                  return client.getContextEstimate!(
+                    view.session.id,
+                    { storeId, executionId: context.executionId },
+                    { signal },
+                  );
+                });
         signal.throwIfAborted();
         if (
           projection.storeId === storeId &&
@@ -351,7 +367,19 @@ export function createTuiDisplayReader(
           projection.modelInputExecutionId === context.executionId &&
           BigInt(projection.snapshotCursor) >= BigInt(view.snapshotCursor)
         ) {
-          nextContext = projection;
+          const breakdown = projection.breakdown;
+          const localInputTokens = breakdown
+            ? breakdown.mcpTools +
+              breakdown.systemTools +
+              breakdown.systemPrompt +
+              breakdown.skills +
+              breakdown.messages +
+              breakdown.projectFiles +
+              breakdown.other
+            : projection.source === 'local_estimate'
+              ? projection.totalInputTokens
+              : undefined;
+          nextContext = { ...projection, localInputTokens };
           usage = { ...projection.cumulativeUsage, scope: 'session' };
           // Cache only numeric facts at the exact observed cursor; streaming/new history invalidates them.
           if (projection.snapshotCursor === view.snapshotCursor)

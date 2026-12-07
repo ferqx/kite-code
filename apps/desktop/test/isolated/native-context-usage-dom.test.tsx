@@ -65,6 +65,7 @@ function Harness({
   generation = 1,
   historyEpoch = 0,
   modelId,
+  modelContextWindow,
   modelRevision,
   cached = 99,
   observeLoading = false,
@@ -78,6 +79,7 @@ function Harness({
   generation?: number;
   historyEpoch?: number;
   modelId?: string;
+  modelContextWindow?: number;
   modelRevision?: number;
   cached?: number;
   observeLoading?: boolean;
@@ -92,6 +94,7 @@ function Harness({
     messages,
     historyComplete: complete,
     modelId,
+    modelContextWindow,
     modelRevision,
   });
   return (
@@ -432,6 +435,7 @@ test('context reads and retained ratios remain bound to their Session, model, ep
     modelId?: string,
     epoch = 0,
     messages = [message(id)],
+    modelContextWindow?: number,
   ) =>
     act(async () =>
       f.root.render(
@@ -441,6 +445,7 @@ test('context reads and retained ratios remain bound to their Session, model, ep
           messages={messages}
           complete={complete}
           modelId={modelId}
+          modelContextWindow={modelContextWindow}
           historyEpoch={epoch}
         />,
       ),
@@ -466,6 +471,10 @@ test('context reads and retained ratios remain bound to their Session, model, ep
     expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
       '上下文占用约 20%',
     );
+    await render('b', 5, false, 'different-route', 0, [message('b')], 500);
+    expect(
+      f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
+    ).toContain('上下文估算 50 / 500');
     await render('b', 5, false, 'different-route');
     const ring = f.host.querySelector('.composer-context-usage')!;
     expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');

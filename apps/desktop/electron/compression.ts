@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { type AgentClient, ClientError, type Command } from '@kite-ai/client';
 import type { NativeCompressionSubmission } from '../src/native-bridge';
 import { compressionInFlight } from '../src/native-compression-status';
+import type { NativeModelChoice } from '../src/native-model-picker';
 
 type Entry = { state: NativeCompressionSubmission; focus?: string; promise?: Promise<Command> };
 
-type Submission = {
+type Submission = NativeModelChoice & {
   sessionId: string;
   rootSessionId: string;
   storeId: string;
@@ -48,7 +49,13 @@ export class NativeCompression {
       state.intent.expectedCompressionId === input.compressionId &&
       originalFocus === focus;
     const byId = input.commandId ? this.entries.get(input.commandId) : undefined;
-    if (byId && !sameIntent(byId)) throw new ClientError('compression_intent_already_saved');
+    if (
+      byId &&
+      (!sameIntent(byId) ||
+        byId.state.intent.modelId !== input.modelId ||
+        byId.state.intent.reasoningEffort !== input.reasoningEffort)
+    )
+      throw new ClientError('compression_intent_already_saved');
     if (input.kind === 'reset') {
       const saved = scoped.find(sameIntent);
       if (saved?.promise && (!input.commandId || byId === saved)) return saved.promise;
@@ -91,6 +98,8 @@ export class NativeCompression {
         expectedCompressionId: input.compressionId,
         focusBytes: Buffer.byteLength(focus ?? ''),
         focusHash: digest,
+        ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+        ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       },
     };
     const entry = { state, focus };
@@ -142,6 +151,10 @@ export class NativeCompression {
             ? await this.client.compressContext(state.sessionId, {
                 ...base,
                 ...(focus === undefined ? {} : { focus }),
+                ...(state.intent.modelId === undefined ? {} : { modelId: state.intent.modelId }),
+                ...(state.intent.reasoningEffort === undefined
+                  ? {}
+                  : { reasoningEffort: state.intent.reasoningEffort }),
               })
             : await this.client.resetCompressionContext(state.sessionId, {
                 ...base,

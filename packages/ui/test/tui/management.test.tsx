@@ -213,7 +213,7 @@ test('manual compression rechecks a stale root before submitting its exact conte
             admission: { phase: 'refreshing' },
           },
         }
-      : current;
+      : { ...current, environment: { workspacePath: '/workspace', modelId: 'new-model' } };
   };
   try {
     await f.controller.select('a');
@@ -228,6 +228,7 @@ test('manual compression rechecks a stale root before submitting its exact conte
         request: expect.objectContaining({
           expectedContextSelectionId: 'selected',
           focus: 'preserve this context',
+          modelId: 'new-model',
         }),
       }),
     ]);

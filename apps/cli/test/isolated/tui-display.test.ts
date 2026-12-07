@@ -361,7 +361,8 @@ test('dynamic forecast and complete cumulative statistics update independently o
       async listSessionLogs() {
         throw Error('no logs');
       },
-      async getContextEstimate() {
+      async getContextEstimate(_sessionId, query) {
+        expect(query.includeBreakdown).toBe('true');
         projections++;
         return {
           storeId: 'store',
@@ -377,6 +378,19 @@ test('dynamic forecast and complete cumulative statistics update independently o
           estimatedInputTokens: projections * 10,
           totalInputTokens: 100 + projections * 10,
           baselineExecutionId: 'model',
+          breakdown: {
+            mcpTools: 2,
+            systemTools: 3,
+            systemPrompt: 7,
+            projectFiles: 11,
+            skills: 13,
+            messages: 21,
+            other: 0,
+            mcpToolCount: 0,
+            mcpToolNames: [],
+            projectFileCount: 0,
+            projectFileNames: [],
+          },
           cumulativeUsage: {
             inputTokens: 99999,
             outputTokens: 100,
@@ -393,6 +407,7 @@ test('dynamic forecast and complete cumulative statistics update independently o
   const second = await reader(snapshot, [], new AbortController().signal);
   expect(first.context?.reportedInputTokens).toBe(100);
   expect(first.nextContext?.totalInputTokens).toBe(110);
+  expect(first.nextContext?.localInputTokens).toBe(57);
   expect(second.nextContext?.totalInputTokens).toBe(120);
   expect(second.usage).toMatchObject({ scope: 'session', inputTokens: 99999, executionCount: 300 });
   expect(bodies).toBe(1);

@@ -312,17 +312,38 @@ function chromeFacts(
   const nextEffort = selected ? (selected.reasoningEffort ?? undefined) : environment?.effort;
   const current = environment?.runtimeModel;
   const context = verifiedModelContext(state.snapshot);
-  const sameModel = current?.active || context?.modelId === (selected?.id ?? environment?.modelId);
+  const nextModelId = selected?.id ?? environment?.modelId;
+  const sameModel = current?.active || context?.modelId === nextModelId;
+  const forecast = verifiedNextContext(state.snapshot);
+  const samePreset =
+    current?.active ||
+    (sameModel &&
+      (!selected ||
+        selected.reasoningEffort === undefined ||
+        selected.reasoningEffort === current?.effort));
+  const localInputTokens = forecast?.localInputTokens;
+  const usableInputTokens = selected
+    ? selected.usableInputTokens
+    : environment?.modelUsableInputTokens;
+  const nextContext = samePreset
+    ? forecast
+    : forecast && nextModelId && localInputTokens !== undefined
+      ? {
+          ...forecast,
+          modelId: nextModelId,
+          source: 'local_estimate' as const,
+          measuredInputTokens: 0,
+          estimatedInputTokens: localInputTokens,
+          totalInputTokens: localInputTokens,
+          baselineExecutionId: undefined,
+          usableInputTokens,
+          utilization: usableInputTokens ? localInputTokens / usableInputTokens : undefined,
+        }
+      : undefined;
   return {
     ...environment,
     context: sameModel ? context : undefined,
-    nextContext:
-      sameModel &&
-      (!selected ||
-        selected.reasoningEffort === undefined ||
-        selected.reasoningEffort === current?.effort)
-        ? verifiedNextContext(state.snapshot)
-        : undefined,
+    nextContext,
     sessionTitle: state.snapshot?.view.session.title,
     nextModelName,
     nextEffort,
@@ -345,6 +366,7 @@ function verifiedNextContext(snapshot: TuiSnapshot | undefined) {
     next.sessionId === context.sessionId &&
     next.runId === context.runId &&
     next.modelId === context.modelId &&
+    next.contextSelectionId === snapshot?.view.session.contextSelectionId &&
     next.modelInputExecutionId === context.executionId
     ? next
     : undefined;

@@ -328,8 +328,14 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'context.rewind': ['observationId', 'boundary'],
   'context.include': ['observationId', 'executionId', 'resultRevision', 'scope'],
   lookupContext: ['commandId'],
-  'context.compress': ['observationId', 'focus'],
-  'context.compressCurrent': ['sessionId', 'viewSelection', 'commandId'],
+  'context.compress': ['observationId', 'focus', 'modelId', 'reasoningEffort'],
+  'context.compressCurrent': [
+    'sessionId',
+    'viewSelection',
+    'commandId',
+    'modelId',
+    'reasoningEffort',
+  ],
   'context.resetCompression': ['observationId'],
   lookupCompression: ['commandId'],
   'grants.read': ['sessionId', 'afterSeq', 'upperSeq', 'revision'],
@@ -1518,6 +1524,17 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method === 'context.compress' &&
     input.focus !== undefined &&
     (typeof input.focus !== 'string' || Buffer.byteLength(input.focus) > 1048576)
+  )
+    throw Error('invalid_native_request');
+  if (
+    (method === 'context.compress' || method === 'context.compressCurrent') &&
+    ((input.modelId !== undefined &&
+      (typeof input.modelId !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(input.modelId))) ||
+      (input.reasoningEffort !== undefined &&
+        (input.modelId === undefined ||
+          !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'].includes(
+            input.reasoningEffort as string,
+          ))))
   )
     throw Error('invalid_native_request');
   if (method === 'context.rewind' && input.boundary !== null) {

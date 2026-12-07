@@ -220,7 +220,7 @@ export function validateInputRequest(
         (key) =>
           !(
             value.kind === 'context.compress'
-              ? ['kind', 'expectedContextSelectionId', 'focus']
+              ? ['kind', 'expectedContextSelectionId', 'focus', 'modelId', 'reasoningEffort']
               : ['kind', 'expectedContextSelectionId', 'expectedCompressionId']
           ).includes(key),
       ) ||
@@ -229,8 +229,12 @@ export function validateInputRequest(
         (typeof value.expectedCompressionId !== 'string' ||
           value.expectedCompressionId.length > 128)) ||
       (value.kind === 'context.compress' &&
-        value.focus !== undefined &&
-        typeof value.focus !== 'string')
+        ((value.focus !== undefined && typeof value.focus !== 'string') ||
+          (value.modelId !== undefined &&
+            (typeof value.modelId !== 'string' ||
+              !/^[A-Za-z0-9_.-]{1,128}$/.test(value.modelId))) ||
+          (value.reasoningEffort !== undefined &&
+            (value.modelId === undefined || !reasoningEfforts.includes(value.reasoningEffort)))))
     )
       throw new AgentError('invalid_compression_request');
     if (value.kind === 'context.compress')

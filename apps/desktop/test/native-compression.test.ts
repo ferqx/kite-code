@@ -159,6 +159,8 @@ test('composer compression preserves the open Context observation and reconciles
     sessionId: 's',
     viewSelection: 1,
     commandId: 'composer-compression',
+    modelId: 'chosen.model',
+    reasoningEffort: 'low',
   } as const;
   expect(decodeNativeRequest(request)).toEqual(request);
   expect(() => decodeNativeRequest({ ...request, focus: 'untrusted' })).toThrow(
@@ -177,8 +179,16 @@ test('composer compression preserves the open Context observation and reconciles
       request.viewSelection,
       'selection',
       request.commandId,
+      { modelId: request.modelId, reasoningEffort: request.reasoningEffort },
     );
   expect(await code(submit())).toBe('network_outcome_unknown');
+  expect(
+    await code(
+      Promise.resolve().then(() =>
+        f.host.compressCurrent('s', 1, 'selection', request.commandId, { modelId: 'other' }),
+      ),
+    ),
+  ).toBe('compression_intent_already_saved');
   expect(await submit()).toMatchObject({ id: request.commandId, status: 'applied' });
   expect([f.posts, f.lookups]).toEqual([1, 1]);
   expect(await f.host.maintainCompression(facts.observationId, 'reset')).toMatchObject({
@@ -187,6 +197,7 @@ test('composer compression preserves the open Context observation and reconciles
   const intent = f.host.compressionSubmissions[0]!;
   expect(intent.intent.focusBytes).toBe(0);
   expect(intent.intent.commandId).toBe(request.commandId);
+  expect(intent.intent).toMatchObject({ modelId: 'chosen.model', reasoningEffort: 'low' });
   expect(await f.host.lookupCompression(intent.intent.commandId)).toMatchObject({
     status: 'applied',
   });

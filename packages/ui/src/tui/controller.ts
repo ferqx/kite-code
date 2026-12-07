@@ -192,6 +192,7 @@ export interface TuiSnapshot {
     homeDirectory?: string;
     modelId?: string;
     modelName?: string;
+    modelUsableInputTokens?: number;
     effort?: string;
     permissionMode?: import('@kite-ai/client').PermissionModeState['mode'];
     runtimeModel?: {
@@ -237,6 +238,7 @@ export interface TuiSnapshot {
       measuredInputTokens: number;
       estimatedInputTokens: number;
       totalInputTokens: number;
+      localInputTokens?: number;
       baselineExecutionId?: string;
       usableInputTokens?: number;
       utilization?: number;
@@ -5928,7 +5930,10 @@ export class TuiController {
           title: command.title,
         },
       });
-    if (command.kind === 'compact')
+    if (command.kind === 'compact') {
+      const modelId = this.value.models
+        ? this.value.models.defaultModelId
+        : snapshot.environment?.modelId;
       await this.manage({
         kind: 'context.compress',
         sessionId: session.id,
@@ -5936,8 +5941,10 @@ export class TuiController {
           ...base,
           expectedContextSelectionId: session.contextSelectionId,
           ...(command.focus ? { focus: command.focus } : {}),
+          ...(modelId ? { modelId } : {}),
         },
       });
+    }
     if (command.kind === 'compact_reset') {
       await this.readContext();
       if (

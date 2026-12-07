@@ -10,6 +10,7 @@ import {
 import type { ContextSubmission } from '../src/controller';
 import type { NativeContextFacts, NativeContextResultFacts } from '../src/native-bridge';
 import { finishedShellReadRun, manualCompressionAdmission } from '../src/native-compression-status';
+import type { NativeModelChoice } from '../src/native-model-picker';
 import { NativeCompression } from './compression';
 export type ContextViewScope = {
   generation: number;
@@ -64,7 +65,12 @@ export class NativeContext {
   get compressionSubmissions() {
     return this.compression.submissions;
   }
-  maintainCompression(observationId: number, kind: 'compress' | 'reset', focus?: string) {
+  maintainCompression(
+    observationId: number,
+    kind: 'compress' | 'reset',
+    focus?: string,
+    model?: NativeModelChoice,
+  ) {
     const { scope, facts } = this.observe(observationId);
     return this.submitCompression(
       scope,
@@ -72,6 +78,9 @@ export class NativeContext {
       facts.page.compression?.id ?? null,
       kind,
       focus,
+      undefined,
+      true,
+      model,
     );
   }
   async compressCurrent(
@@ -79,6 +88,7 @@ export class NativeContext {
     viewSelection: number,
     selectionId: string,
     commandId?: string,
+    model?: NativeModelChoice,
   ) {
     const scope = this.current();
     if (scope?.sessionId !== sessionId || scope.selection !== viewSelection)
@@ -93,6 +103,7 @@ export class NativeContext {
       undefined,
       commandId,
       false,
+      model,
     );
   }
   private async readCompressionId(scope: ContextViewScope, selectionId: string) {
@@ -118,6 +129,7 @@ export class NativeContext {
     focus?: string,
     commandId?: string,
     verifyPoint = true,
+    model?: NativeModelChoice,
   ) {
     return this.compression.submit(
       {
@@ -129,6 +141,7 @@ export class NativeContext {
         kind,
         focus,
         commandId,
+        ...model,
       },
       async () => {
         const view = await this.verified(scope, selectionId, {

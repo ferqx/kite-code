@@ -154,6 +154,7 @@ export function createTuiSessionReader(input: {
           environment: {
             modelId: model?.id,
             modelName: model?.model,
+            modelUsableInputTokens: model?.usableInputTokens,
             effort: model?.reasoningEffort ?? undefined,
           },
         };

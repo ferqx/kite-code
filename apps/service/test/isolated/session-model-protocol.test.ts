@@ -7,7 +7,7 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createConfigurationSnapshot, type JsonObject } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { createClient } from '@kite-ai/client';
+import { type CompressContextRequest, createClient } from '@kite-ai/client';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
@@ -192,12 +192,17 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
     requests,
     storeId,
     createSession,
-    async compress(commandId: string, sessionId = 's') {
+    async compress(
+      commandId: string,
+      sessionId = 's',
+      choice?: Pick<CompressContextRequest, 'modelId' | 'reasoningEffort'>,
+    ) {
       const session = (await store.getSession(sessionId))!;
       await client.compressContext(sessionId, {
         expectedStoreId: storeId,
         commandId,
         expectedContextSelectionId: session.contextSelectionId,
+        ...choice,
       });
       return until(
         async () => ({
@@ -469,6 +474,36 @@ test('manual compression preserves explicit host selection and first-protocol lo
       receipt: { reason: 'session_model_protocol_locked' },
     });
     expect(f.requests.length).toBe(before);
+  } finally {
+    await f.close();
+  }
+});
+
+test('manual compression dispatches the selected model and effort before any business turn uses them', async () => {
+  const f = await fixture();
+  try {
+    await f.run('original-chat', 'chat-a', { reasoningEffort: 'high' });
+    const before = f.requests.length;
+    const command = await f.compress('compact-selected-chat', 's', {
+      modelId: 'chat-b',
+      reasoningEffort: 'low',
+    });
+    expect((await f.store.getCommand(command.id))?.request).toMatchObject({
+      modelId: 'chat-b',
+      reasoningEffort: 'low',
+    });
+    expect(f.requests).toHaveLength(before + 1);
+    expect(f.requests.at(-1)).toMatchObject({
+      path: '/b/v1/chat/completions',
+      body: { model: 'chat-second', reasoning_effort: 'low' },
+    });
+    expect(
+      await f.compress('compact-wrong-protocol', 's', { modelId: 'response-a' }),
+    ).toMatchObject({
+      status: 'rejected',
+      receipt: { reason: 'session_model_protocol_locked' },
+    });
+    expect(f.requests).toHaveLength(before + 1);
   } finally {
     await f.close();
   }

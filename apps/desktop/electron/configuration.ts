@@ -147,6 +147,9 @@ export class NativeConfiguration {
           ...(model.provider === undefined ? {} : { provider: model.provider }),
           ...(model.protocol === undefined ? {} : { protocol: model.protocol }),
           ...(model.model === undefined ? {} : { model: model.model }),
+          ...(model.contextWindowTokens === undefined
+            ? {}
+            : { contextWindowTokens: model.contextWindowTokens }),
           ...(model.reasoningEffort === undefined
             ? {}
             : { reasoningEffort: model.reasoningEffort }),

@@ -41,7 +41,10 @@ export type TuiDomainUpdate =
       facts: Pick<TuiSnapshot, 'executionTimings'>;
       environment: Pick<Environment, 'runtimeModel' | 'context' | 'nextContext' | 'usage'>;
     }
-  | { domain: 'models'; environment: Pick<Environment, 'modelId' | 'modelName' | 'effort'> }
+  | {
+      domain: 'models';
+      environment: Pick<Environment, 'modelId' | 'modelName' | 'modelUsableInputTokens' | 'effort'>;
+    }
   | { domain: 'progress'; facts: Pick<TuiSnapshot, 'planProgress' | 'compactionPhase'> }
   | { domain: 'live'; facts: Pick<TuiSnapshot, 'liveModelOutput'> }
   | { domain: 'jobs'; facts: Pick<TuiSnapshot, 'jobTails' | 'childViews'> }

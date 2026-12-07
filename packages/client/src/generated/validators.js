@@ -89205,6 +89205,8 @@ var schema459 = {
           protocol: { type: 'string', enum: ['chat-completions', 'responses'] },
           model: { type: 'string' },
           connectionId: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+          contextWindowTokens: { type: 'integer', exclusiveMinimum: 0, maximum: 9007199254740991 },
+          usableInputTokens: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
           reasoningEffort: {
             anyOf: [
               {
@@ -90151,121 +90153,78 @@ function validate97(
                                               var valid6 = true;
                                             }
                                             if (valid6) {
-                                              if (data10.reasoningEffort !== undefined) {
-                                                let data18 = data10.reasoningEffort;
+                                              if (data10.contextWindowTokens !== undefined) {
+                                                let data18 = data10.contextWindowTokens;
                                                 const _errs52 = errors;
-                                                const _errs53 = errors;
-                                                let valid7 = false;
-                                                const _errs54 = errors;
-                                                if (typeof data18 !== 'string') {
-                                                  const err20 = {
-                                                    instancePath:
-                                                      instancePath +
-                                                      '/models/' +
-                                                      i0 +
-                                                      '/reasoningEffort',
-                                                    schemaPath:
-                                                      '#/properties/models/items/properties/reasoningEffort/anyOf/0/type',
-                                                    keyword: 'type',
-                                                    params: { type: 'string' },
-                                                    message: 'must be string',
-                                                  };
-                                                  if (vErrors === null) {
-                                                    vErrors = [err20];
-                                                  } else {
-                                                    vErrors.push(err20);
-                                                  }
-                                                  errors++;
-                                                }
                                                 if (
                                                   !(
-                                                    data18 === 'none' ||
-                                                    data18 === 'minimal' ||
-                                                    data18 === 'low' ||
-                                                    data18 === 'medium' ||
-                                                    data18 === 'high' ||
-                                                    data18 === 'xhigh' ||
-                                                    data18 === 'max' ||
-                                                    data18 === 'ultar'
+                                                    typeof data18 == 'number' &&
+                                                    !(data18 % 1) &&
+                                                    !isNaN(data18) &&
+                                                    isFinite(data18)
                                                   )
                                                 ) {
-                                                  const err21 = {
-                                                    instancePath:
-                                                      instancePath +
-                                                      '/models/' +
-                                                      i0 +
-                                                      '/reasoningEffort',
-                                                    schemaPath:
-                                                      '#/properties/models/items/properties/reasoningEffort/anyOf/0/enum',
-                                                    keyword: 'enum',
-                                                    params: {
-                                                      allowedValues:
-                                                        schema459.properties.models.items.properties
-                                                          .reasoningEffort.anyOf[0].enum,
+                                                  validate97.errors = [
+                                                    {
+                                                      instancePath:
+                                                        instancePath +
+                                                        '/models/' +
+                                                        i0 +
+                                                        '/contextWindowTokens',
+                                                      schemaPath:
+                                                        '#/properties/models/items/properties/contextWindowTokens/type',
+                                                      keyword: 'type',
+                                                      params: { type: 'integer' },
+                                                      message: 'must be integer',
                                                     },
-                                                    message:
-                                                      'must be equal to one of the allowed values',
-                                                  };
-                                                  if (vErrors === null) {
-                                                    vErrors = [err21];
-                                                  } else {
-                                                    vErrors.push(err21);
-                                                  }
-                                                  errors++;
-                                                }
-                                                var _valid3 = _errs54 === errors;
-                                                valid7 = valid7 || _valid3;
-                                                const _errs56 = errors;
-                                                if (data18 !== null) {
-                                                  const err22 = {
-                                                    instancePath:
-                                                      instancePath +
-                                                      '/models/' +
-                                                      i0 +
-                                                      '/reasoningEffort',
-                                                    schemaPath:
-                                                      '#/properties/models/items/properties/reasoningEffort/anyOf/1/type',
-                                                    keyword: 'type',
-                                                    params: { type: 'null' },
-                                                    message: 'must be null',
-                                                  };
-                                                  if (vErrors === null) {
-                                                    vErrors = [err22];
-                                                  } else {
-                                                    vErrors.push(err22);
-                                                  }
-                                                  errors++;
-                                                }
-                                                var _valid3 = _errs56 === errors;
-                                                valid7 = valid7 || _valid3;
-                                                if (!valid7) {
-                                                  const err23 = {
-                                                    instancePath:
-                                                      instancePath +
-                                                      '/models/' +
-                                                      i0 +
-                                                      '/reasoningEffort',
-                                                    schemaPath:
-                                                      '#/properties/models/items/properties/reasoningEffort/anyOf',
-                                                    keyword: 'anyOf',
-                                                    params: {},
-                                                    message: 'must match a schema in anyOf',
-                                                  };
-                                                  if (vErrors === null) {
-                                                    vErrors = [err23];
-                                                  } else {
-                                                    vErrors.push(err23);
-                                                  }
-                                                  errors++;
-                                                  validate97.errors = vErrors;
+                                                  ];
                                                   return false;
-                                                } else {
-                                                  errors = _errs53;
-                                                  if (vErrors !== null) {
-                                                    if (_errs53) {
-                                                      vErrors.length = _errs53;
+                                                }
+                                                if (errors === _errs52) {
+                                                  if (
+                                                    typeof data18 == 'number' &&
+                                                    isFinite(data18)
+                                                  ) {
+                                                    if (
+                                                      data18 > 9007199254740991 ||
+                                                      isNaN(data18)
+                                                    ) {
+                                                      validate97.errors = [
+                                                        {
+                                                          instancePath:
+                                                            instancePath +
+                                                            '/models/' +
+                                                            i0 +
+                                                            '/contextWindowTokens',
+                                                          schemaPath:
+                                                            '#/properties/models/items/properties/contextWindowTokens/maximum',
+                                                          keyword: 'maximum',
+                                                          params: {
+                                                            comparison: '<=',
+                                                            limit: 9007199254740991,
+                                                          },
+                                                          message: 'must be <= 9007199254740991',
+                                                        },
+                                                      ];
+                                                      return false;
                                                     } else {
-                                                      vErrors = null;
+                                                      if (data18 <= 0 || isNaN(data18)) {
+                                                        validate97.errors = [
+                                                          {
+                                                            instancePath:
+                                                              instancePath +
+                                                              '/models/' +
+                                                              i0 +
+                                                              '/contextWindowTokens',
+                                                            schemaPath:
+                                                              '#/properties/models/items/properties/contextWindowTokens/exclusiveMinimum',
+                                                            keyword: 'exclusiveMinimum',
+                                                            params: { comparison: '>', limit: 0 },
+                                                            message: 'must be > 0',
+                                                          },
+                                                        ];
+                                                        return false;
+                                                      }
                                                     }
                                                   }
                                                 }
@@ -90274,375 +90233,596 @@ function validate97(
                                                 var valid6 = true;
                                               }
                                               if (valid6) {
-                                                if (data10.reasoningEffortChoices !== undefined) {
-                                                  let data19 = data10.reasoningEffortChoices;
-                                                  const _errs58 = errors;
-                                                  if (errors === _errs58) {
-                                                    if (Array.isArray(data19)) {
-                                                      if (data19.length > 8) {
+                                                if (data10.usableInputTokens !== undefined) {
+                                                  let data19 = data10.usableInputTokens;
+                                                  const _errs54 = errors;
+                                                  if (
+                                                    !(
+                                                      typeof data19 == 'number' &&
+                                                      !(data19 % 1) &&
+                                                      !isNaN(data19) &&
+                                                      isFinite(data19)
+                                                    )
+                                                  ) {
+                                                    validate97.errors = [
+                                                      {
+                                                        instancePath:
+                                                          instancePath +
+                                                          '/models/' +
+                                                          i0 +
+                                                          '/usableInputTokens',
+                                                        schemaPath:
+                                                          '#/properties/models/items/properties/usableInputTokens/type',
+                                                        keyword: 'type',
+                                                        params: { type: 'integer' },
+                                                        message: 'must be integer',
+                                                      },
+                                                    ];
+                                                    return false;
+                                                  }
+                                                  if (errors === _errs54) {
+                                                    if (
+                                                      typeof data19 == 'number' &&
+                                                      isFinite(data19)
+                                                    ) {
+                                                      if (
+                                                        data19 > 9007199254740991 ||
+                                                        isNaN(data19)
+                                                      ) {
                                                         validate97.errors = [
                                                           {
                                                             instancePath:
                                                               instancePath +
                                                               '/models/' +
                                                               i0 +
-                                                              '/reasoningEffortChoices',
+                                                              '/usableInputTokens',
                                                             schemaPath:
-                                                              '#/properties/models/items/properties/reasoningEffortChoices/maxItems',
-                                                            keyword: 'maxItems',
-                                                            params: { limit: 8 },
-                                                            message:
-                                                              'must NOT have more than 8 items',
+                                                              '#/properties/models/items/properties/usableInputTokens/maximum',
+                                                            keyword: 'maximum',
+                                                            params: {
+                                                              comparison: '<=',
+                                                              limit: 9007199254740991,
+                                                            },
+                                                            message: 'must be <= 9007199254740991',
                                                           },
                                                         ];
                                                         return false;
                                                       } else {
-                                                        var valid8 = true;
-                                                        const len1 = data19.length;
-                                                        for (let i1 = 0; i1 < len1; i1++) {
-                                                          let data20 = data19[i1];
-                                                          const _errs60 = errors;
-                                                          if (typeof data20 !== 'string') {
-                                                            validate97.errors = [
-                                                              {
-                                                                instancePath:
-                                                                  instancePath +
-                                                                  '/models/' +
-                                                                  i0 +
-                                                                  '/reasoningEffortChoices/' +
-                                                                  i1,
-                                                                schemaPath:
-                                                                  '#/properties/models/items/properties/reasoningEffortChoices/items/type',
-                                                                keyword: 'type',
-                                                                params: { type: 'string' },
-                                                                message: 'must be string',
+                                                        if (data19 < 0 || isNaN(data19)) {
+                                                          validate97.errors = [
+                                                            {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/models/' +
+                                                                i0 +
+                                                                '/usableInputTokens',
+                                                              schemaPath:
+                                                                '#/properties/models/items/properties/usableInputTokens/minimum',
+                                                              keyword: 'minimum',
+                                                              params: {
+                                                                comparison: '>=',
+                                                                limit: 0,
                                                               },
-                                                            ];
-                                                            return false;
-                                                          }
-                                                          if (
-                                                            !(
-                                                              data20 === 'none' ||
-                                                              data20 === 'minimal' ||
-                                                              data20 === 'low' ||
-                                                              data20 === 'medium' ||
-                                                              data20 === 'high' ||
-                                                              data20 === 'xhigh' ||
-                                                              data20 === 'max' ||
-                                                              data20 === 'ultar'
-                                                            )
-                                                          ) {
-                                                            validate97.errors = [
-                                                              {
-                                                                instancePath:
-                                                                  instancePath +
-                                                                  '/models/' +
-                                                                  i0 +
-                                                                  '/reasoningEffortChoices/' +
-                                                                  i1,
-                                                                schemaPath:
-                                                                  '#/properties/models/items/properties/reasoningEffortChoices/items/enum',
-                                                                keyword: 'enum',
-                                                                params: {
-                                                                  allowedValues:
-                                                                    schema459.properties.models
-                                                                      .items.properties
-                                                                      .reasoningEffortChoices.items
-                                                                      .enum,
-                                                                },
-                                                                message:
-                                                                  'must be equal to one of the allowed values',
-                                                              },
-                                                            ];
-                                                            return false;
-                                                          }
-                                                          var valid8 = _errs60 === errors;
-                                                          if (!valid8) {
-                                                            break;
-                                                          }
+                                                              message: 'must be >= 0',
+                                                            },
+                                                          ];
+                                                          return false;
                                                         }
                                                       }
-                                                    } else {
-                                                      validate97.errors = [
-                                                        {
-                                                          instancePath:
-                                                            instancePath +
-                                                            '/models/' +
-                                                            i0 +
-                                                            '/reasoningEffortChoices',
-                                                          schemaPath:
-                                                            '#/properties/models/items/properties/reasoningEffortChoices/type',
-                                                          keyword: 'type',
-                                                          params: { type: 'array' },
-                                                          message: 'must be array',
-                                                        },
-                                                      ];
-                                                      return false;
                                                     }
                                                   }
-                                                  var valid6 = _errs58 === errors;
+                                                  var valid6 = _errs54 === errors;
                                                 } else {
                                                   var valid6 = true;
                                                 }
                                                 if (valid6) {
-                                                  if (data10.reasoningEffortSupport !== undefined) {
-                                                    let data21 = data10.reasoningEffortSupport;
-                                                    const _errs62 = errors;
-                                                    if (typeof data21 !== 'string') {
-                                                      validate97.errors = [
-                                                        {
-                                                          instancePath:
-                                                            instancePath +
-                                                            '/models/' +
-                                                            i0 +
-                                                            '/reasoningEffortSupport',
-                                                          schemaPath:
-                                                            '#/properties/models/items/properties/reasoningEffortSupport/type',
-                                                          keyword: 'type',
-                                                          params: { type: 'string' },
-                                                          message: 'must be string',
-                                                        },
-                                                      ];
-                                                      return false;
+                                                  if (data10.reasoningEffort !== undefined) {
+                                                    let data20 = data10.reasoningEffort;
+                                                    const _errs56 = errors;
+                                                    const _errs57 = errors;
+                                                    let valid7 = false;
+                                                    const _errs58 = errors;
+                                                    if (typeof data20 !== 'string') {
+                                                      const err20 = {
+                                                        instancePath:
+                                                          instancePath +
+                                                          '/models/' +
+                                                          i0 +
+                                                          '/reasoningEffort',
+                                                        schemaPath:
+                                                          '#/properties/models/items/properties/reasoningEffort/anyOf/0/type',
+                                                        keyword: 'type',
+                                                        params: { type: 'string' },
+                                                        message: 'must be string',
+                                                      };
+                                                      if (vErrors === null) {
+                                                        vErrors = [err20];
+                                                      } else {
+                                                        vErrors.push(err20);
+                                                      }
+                                                      errors++;
                                                     }
                                                     if (
                                                       !(
-                                                        data21 === 'compatible_wire' ||
-                                                        data21 === 'unsupported'
+                                                        data20 === 'none' ||
+                                                        data20 === 'minimal' ||
+                                                        data20 === 'low' ||
+                                                        data20 === 'medium' ||
+                                                        data20 === 'high' ||
+                                                        data20 === 'xhigh' ||
+                                                        data20 === 'max' ||
+                                                        data20 === 'ultar'
                                                       )
                                                     ) {
-                                                      validate97.errors = [
-                                                        {
-                                                          instancePath:
-                                                            instancePath +
-                                                            '/models/' +
-                                                            i0 +
-                                                            '/reasoningEffortSupport',
-                                                          schemaPath:
-                                                            '#/properties/models/items/properties/reasoningEffortSupport/enum',
-                                                          keyword: 'enum',
-                                                          params: {
-                                                            allowedValues:
-                                                              schema459.properties.models.items
-                                                                .properties.reasoningEffortSupport
-                                                                .enum,
-                                                          },
-                                                          message:
-                                                            'must be equal to one of the allowed values',
+                                                      const err21 = {
+                                                        instancePath:
+                                                          instancePath +
+                                                          '/models/' +
+                                                          i0 +
+                                                          '/reasoningEffort',
+                                                        schemaPath:
+                                                          '#/properties/models/items/properties/reasoningEffort/anyOf/0/enum',
+                                                        keyword: 'enum',
+                                                        params: {
+                                                          allowedValues:
+                                                            schema459.properties.models.items
+                                                              .properties.reasoningEffort.anyOf[0]
+                                                              .enum,
                                                         },
-                                                      ];
-                                                      return false;
+                                                        message:
+                                                          'must be equal to one of the allowed values',
+                                                      };
+                                                      if (vErrors === null) {
+                                                        vErrors = [err21];
+                                                      } else {
+                                                        vErrors.push(err21);
+                                                      }
+                                                      errors++;
                                                     }
-                                                    var valid6 = _errs62 === errors;
+                                                    var _valid3 = _errs58 === errors;
+                                                    valid7 = valid7 || _valid3;
+                                                    const _errs60 = errors;
+                                                    if (data20 !== null) {
+                                                      const err22 = {
+                                                        instancePath:
+                                                          instancePath +
+                                                          '/models/' +
+                                                          i0 +
+                                                          '/reasoningEffort',
+                                                        schemaPath:
+                                                          '#/properties/models/items/properties/reasoningEffort/anyOf/1/type',
+                                                        keyword: 'type',
+                                                        params: { type: 'null' },
+                                                        message: 'must be null',
+                                                      };
+                                                      if (vErrors === null) {
+                                                        vErrors = [err22];
+                                                      } else {
+                                                        vErrors.push(err22);
+                                                      }
+                                                      errors++;
+                                                    }
+                                                    var _valid3 = _errs60 === errors;
+                                                    valid7 = valid7 || _valid3;
+                                                    if (!valid7) {
+                                                      const err23 = {
+                                                        instancePath:
+                                                          instancePath +
+                                                          '/models/' +
+                                                          i0 +
+                                                          '/reasoningEffort',
+                                                        schemaPath:
+                                                          '#/properties/models/items/properties/reasoningEffort/anyOf',
+                                                        keyword: 'anyOf',
+                                                        params: {},
+                                                        message: 'must match a schema in anyOf',
+                                                      };
+                                                      if (vErrors === null) {
+                                                        vErrors = [err23];
+                                                      } else {
+                                                        vErrors.push(err23);
+                                                      }
+                                                      errors++;
+                                                      validate97.errors = vErrors;
+                                                      return false;
+                                                    } else {
+                                                      errors = _errs57;
+                                                      if (vErrors !== null) {
+                                                        if (_errs57) {
+                                                          vErrors.length = _errs57;
+                                                        } else {
+                                                          vErrors = null;
+                                                        }
+                                                      }
+                                                    }
+                                                    var valid6 = _errs56 === errors;
                                                   } else {
                                                     var valid6 = true;
                                                   }
                                                   if (valid6) {
                                                     if (
-                                                      data10.reasoningEffortReadonlyReason !==
-                                                      undefined
+                                                      data10.reasoningEffortChoices !== undefined
                                                     ) {
-                                                      let data22 =
-                                                        data10.reasoningEffortReadonlyReason;
-                                                      const _errs64 = errors;
-                                                      const _errs65 = errors;
-                                                      let valid9 = false;
-                                                      const _errs66 = errors;
-                                                      if (typeof data22 !== 'string') {
-                                                        const err24 = {
-                                                          instancePath:
-                                                            instancePath +
-                                                            '/models/' +
-                                                            i0 +
-                                                            '/reasoningEffortReadonlyReason',
-                                                          schemaPath:
-                                                            '#/properties/models/items/properties/reasoningEffortReadonlyReason/anyOf/0/type',
-                                                          keyword: 'type',
-                                                          params: { type: 'string' },
-                                                          message: 'must be string',
-                                                        };
-                                                        if (vErrors === null) {
-                                                          vErrors = [err24];
-                                                        } else {
-                                                          vErrors.push(err24);
-                                                        }
-                                                        errors++;
-                                                      }
-                                                      if (
-                                                        !(
-                                                          data22 === 'model_settings_override' ||
-                                                          data22 ===
-                                                            'model_reasoning_effort_unsupported'
-                                                        )
-                                                      ) {
-                                                        const err25 = {
-                                                          instancePath:
-                                                            instancePath +
-                                                            '/models/' +
-                                                            i0 +
-                                                            '/reasoningEffortReadonlyReason',
-                                                          schemaPath:
-                                                            '#/properties/models/items/properties/reasoningEffortReadonlyReason/anyOf/0/enum',
-                                                          keyword: 'enum',
-                                                          params: {
-                                                            allowedValues:
-                                                              schema459.properties.models.items
-                                                                .properties
-                                                                .reasoningEffortReadonlyReason
-                                                                .anyOf[0].enum,
-                                                          },
-                                                          message:
-                                                            'must be equal to one of the allowed values',
-                                                        };
-                                                        if (vErrors === null) {
-                                                          vErrors = [err25];
-                                                        } else {
-                                                          vErrors.push(err25);
-                                                        }
-                                                        errors++;
-                                                      }
-                                                      var _valid4 = _errs66 === errors;
-                                                      valid9 = valid9 || _valid4;
-                                                      const _errs68 = errors;
-                                                      if (data22 !== null) {
-                                                        const err26 = {
-                                                          instancePath:
-                                                            instancePath +
-                                                            '/models/' +
-                                                            i0 +
-                                                            '/reasoningEffortReadonlyReason',
-                                                          schemaPath:
-                                                            '#/properties/models/items/properties/reasoningEffortReadonlyReason/anyOf/1/type',
-                                                          keyword: 'type',
-                                                          params: { type: 'null' },
-                                                          message: 'must be null',
-                                                        };
-                                                        if (vErrors === null) {
-                                                          vErrors = [err26];
-                                                        } else {
-                                                          vErrors.push(err26);
-                                                        }
-                                                        errors++;
-                                                      }
-                                                      var _valid4 = _errs68 === errors;
-                                                      valid9 = valid9 || _valid4;
-                                                      if (!valid9) {
-                                                        const err27 = {
-                                                          instancePath:
-                                                            instancePath +
-                                                            '/models/' +
-                                                            i0 +
-                                                            '/reasoningEffortReadonlyReason',
-                                                          schemaPath:
-                                                            '#/properties/models/items/properties/reasoningEffortReadonlyReason/anyOf',
-                                                          keyword: 'anyOf',
-                                                          params: {},
-                                                          message: 'must match a schema in anyOf',
-                                                        };
-                                                        if (vErrors === null) {
-                                                          vErrors = [err27];
-                                                        } else {
-                                                          vErrors.push(err27);
-                                                        }
-                                                        errors++;
-                                                        validate97.errors = vErrors;
-                                                        return false;
-                                                      } else {
-                                                        errors = _errs65;
-                                                        if (vErrors !== null) {
-                                                          if (_errs65) {
-                                                            vErrors.length = _errs65;
-                                                          } else {
-                                                            vErrors = null;
-                                                          }
-                                                        }
-                                                      }
-                                                      var valid6 = _errs64 === errors;
-                                                    } else {
-                                                      var valid6 = true;
-                                                    }
-                                                    if (valid6) {
-                                                      if (data10.diagnostics !== undefined) {
-                                                        let data23 = data10.diagnostics;
-                                                        const _errs70 = errors;
-                                                        if (errors === _errs70) {
-                                                          if (Array.isArray(data23)) {
-                                                            var valid10 = true;
-                                                            const len2 = data23.length;
-                                                            for (let i2 = 0; i2 < len2; i2++) {
-                                                              let data24 = data23[i2];
-                                                              const _errs72 = errors;
-                                                              if (errors === _errs72) {
-                                                                if (typeof data24 === 'string') {
-                                                                  if (!pattern301.test(data24)) {
-                                                                    validate97.errors = [
-                                                                      {
-                                                                        instancePath:
-                                                                          instancePath +
-                                                                          '/models/' +
-                                                                          i0 +
-                                                                          '/diagnostics/' +
-                                                                          i2,
-                                                                        schemaPath:
-                                                                          '#/properties/models/items/properties/diagnostics/items/pattern',
-                                                                        keyword: 'pattern',
-                                                                        params: {
-                                                                          pattern:
-                                                                            '^[a-z0-9_]{1,128}$',
-                                                                        },
-                                                                        message:
-                                                                          'must match pattern "' +
-                                                                          '^[a-z0-9_]{1,128}$' +
-                                                                          '"',
-                                                                      },
-                                                                    ];
-                                                                    return false;
-                                                                  }
-                                                                } else {
-                                                                  validate97.errors = [
-                                                                    {
-                                                                      instancePath:
-                                                                        instancePath +
-                                                                        '/models/' +
-                                                                        i0 +
-                                                                        '/diagnostics/' +
-                                                                        i2,
-                                                                      schemaPath:
-                                                                        '#/properties/models/items/properties/diagnostics/items/type',
-                                                                      keyword: 'type',
-                                                                      params: { type: 'string' },
-                                                                      message: 'must be string',
-                                                                    },
-                                                                  ];
-                                                                  return false;
-                                                                }
-                                                              }
-                                                              var valid10 = _errs72 === errors;
-                                                              if (!valid10) {
-                                                                break;
-                                                              }
-                                                            }
-                                                          } else {
+                                                      let data21 = data10.reasoningEffortChoices;
+                                                      const _errs62 = errors;
+                                                      if (errors === _errs62) {
+                                                        if (Array.isArray(data21)) {
+                                                          if (data21.length > 8) {
                                                             validate97.errors = [
                                                               {
                                                                 instancePath:
                                                                   instancePath +
                                                                   '/models/' +
                                                                   i0 +
-                                                                  '/diagnostics',
+                                                                  '/reasoningEffortChoices',
                                                                 schemaPath:
-                                                                  '#/properties/models/items/properties/diagnostics/type',
-                                                                keyword: 'type',
-                                                                params: { type: 'array' },
-                                                                message: 'must be array',
+                                                                  '#/properties/models/items/properties/reasoningEffortChoices/maxItems',
+                                                                keyword: 'maxItems',
+                                                                params: { limit: 8 },
+                                                                message:
+                                                                  'must NOT have more than 8 items',
                                                               },
                                                             ];
                                                             return false;
+                                                          } else {
+                                                            var valid8 = true;
+                                                            const len1 = data21.length;
+                                                            for (let i1 = 0; i1 < len1; i1++) {
+                                                              let data22 = data21[i1];
+                                                              const _errs64 = errors;
+                                                              if (typeof data22 !== 'string') {
+                                                                validate97.errors = [
+                                                                  {
+                                                                    instancePath:
+                                                                      instancePath +
+                                                                      '/models/' +
+                                                                      i0 +
+                                                                      '/reasoningEffortChoices/' +
+                                                                      i1,
+                                                                    schemaPath:
+                                                                      '#/properties/models/items/properties/reasoningEffortChoices/items/type',
+                                                                    keyword: 'type',
+                                                                    params: { type: 'string' },
+                                                                    message: 'must be string',
+                                                                  },
+                                                                ];
+                                                                return false;
+                                                              }
+                                                              if (
+                                                                !(
+                                                                  data22 === 'none' ||
+                                                                  data22 === 'minimal' ||
+                                                                  data22 === 'low' ||
+                                                                  data22 === 'medium' ||
+                                                                  data22 === 'high' ||
+                                                                  data22 === 'xhigh' ||
+                                                                  data22 === 'max' ||
+                                                                  data22 === 'ultar'
+                                                                )
+                                                              ) {
+                                                                validate97.errors = [
+                                                                  {
+                                                                    instancePath:
+                                                                      instancePath +
+                                                                      '/models/' +
+                                                                      i0 +
+                                                                      '/reasoningEffortChoices/' +
+                                                                      i1,
+                                                                    schemaPath:
+                                                                      '#/properties/models/items/properties/reasoningEffortChoices/items/enum',
+                                                                    keyword: 'enum',
+                                                                    params: {
+                                                                      allowedValues:
+                                                                        schema459.properties.models
+                                                                          .items.properties
+                                                                          .reasoningEffortChoices
+                                                                          .items.enum,
+                                                                    },
+                                                                    message:
+                                                                      'must be equal to one of the allowed values',
+                                                                  },
+                                                                ];
+                                                                return false;
+                                                              }
+                                                              var valid8 = _errs64 === errors;
+                                                              if (!valid8) {
+                                                                break;
+                                                              }
+                                                            }
                                                           }
+                                                        } else {
+                                                          validate97.errors = [
+                                                            {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/models/' +
+                                                                i0 +
+                                                                '/reasoningEffortChoices',
+                                                              schemaPath:
+                                                                '#/properties/models/items/properties/reasoningEffortChoices/type',
+                                                              keyword: 'type',
+                                                              params: { type: 'array' },
+                                                              message: 'must be array',
+                                                            },
+                                                          ];
+                                                          return false;
                                                         }
-                                                        var valid6 = _errs70 === errors;
+                                                      }
+                                                      var valid6 = _errs62 === errors;
+                                                    } else {
+                                                      var valid6 = true;
+                                                    }
+                                                    if (valid6) {
+                                                      if (
+                                                        data10.reasoningEffortSupport !== undefined
+                                                      ) {
+                                                        let data23 = data10.reasoningEffortSupport;
+                                                        const _errs66 = errors;
+                                                        if (typeof data23 !== 'string') {
+                                                          validate97.errors = [
+                                                            {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/models/' +
+                                                                i0 +
+                                                                '/reasoningEffortSupport',
+                                                              schemaPath:
+                                                                '#/properties/models/items/properties/reasoningEffortSupport/type',
+                                                              keyword: 'type',
+                                                              params: { type: 'string' },
+                                                              message: 'must be string',
+                                                            },
+                                                          ];
+                                                          return false;
+                                                        }
+                                                        if (
+                                                          !(
+                                                            data23 === 'compatible_wire' ||
+                                                            data23 === 'unsupported'
+                                                          )
+                                                        ) {
+                                                          validate97.errors = [
+                                                            {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/models/' +
+                                                                i0 +
+                                                                '/reasoningEffortSupport',
+                                                              schemaPath:
+                                                                '#/properties/models/items/properties/reasoningEffortSupport/enum',
+                                                              keyword: 'enum',
+                                                              params: {
+                                                                allowedValues:
+                                                                  schema459.properties.models.items
+                                                                    .properties
+                                                                    .reasoningEffortSupport.enum,
+                                                              },
+                                                              message:
+                                                                'must be equal to one of the allowed values',
+                                                            },
+                                                          ];
+                                                          return false;
+                                                        }
+                                                        var valid6 = _errs66 === errors;
                                                       } else {
                                                         var valid6 = true;
+                                                      }
+                                                      if (valid6) {
+                                                        if (
+                                                          data10.reasoningEffortReadonlyReason !==
+                                                          undefined
+                                                        ) {
+                                                          let data24 =
+                                                            data10.reasoningEffortReadonlyReason;
+                                                          const _errs68 = errors;
+                                                          const _errs69 = errors;
+                                                          let valid9 = false;
+                                                          const _errs70 = errors;
+                                                          if (typeof data24 !== 'string') {
+                                                            const err24 = {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/models/' +
+                                                                i0 +
+                                                                '/reasoningEffortReadonlyReason',
+                                                              schemaPath:
+                                                                '#/properties/models/items/properties/reasoningEffortReadonlyReason/anyOf/0/type',
+                                                              keyword: 'type',
+                                                              params: { type: 'string' },
+                                                              message: 'must be string',
+                                                            };
+                                                            if (vErrors === null) {
+                                                              vErrors = [err24];
+                                                            } else {
+                                                              vErrors.push(err24);
+                                                            }
+                                                            errors++;
+                                                          }
+                                                          if (
+                                                            !(
+                                                              data24 ===
+                                                                'model_settings_override' ||
+                                                              data24 ===
+                                                                'model_reasoning_effort_unsupported'
+                                                            )
+                                                          ) {
+                                                            const err25 = {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/models/' +
+                                                                i0 +
+                                                                '/reasoningEffortReadonlyReason',
+                                                              schemaPath:
+                                                                '#/properties/models/items/properties/reasoningEffortReadonlyReason/anyOf/0/enum',
+                                                              keyword: 'enum',
+                                                              params: {
+                                                                allowedValues:
+                                                                  schema459.properties.models.items
+                                                                    .properties
+                                                                    .reasoningEffortReadonlyReason
+                                                                    .anyOf[0].enum,
+                                                              },
+                                                              message:
+                                                                'must be equal to one of the allowed values',
+                                                            };
+                                                            if (vErrors === null) {
+                                                              vErrors = [err25];
+                                                            } else {
+                                                              vErrors.push(err25);
+                                                            }
+                                                            errors++;
+                                                          }
+                                                          var _valid4 = _errs70 === errors;
+                                                          valid9 = valid9 || _valid4;
+                                                          const _errs72 = errors;
+                                                          if (data24 !== null) {
+                                                            const err26 = {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/models/' +
+                                                                i0 +
+                                                                '/reasoningEffortReadonlyReason',
+                                                              schemaPath:
+                                                                '#/properties/models/items/properties/reasoningEffortReadonlyReason/anyOf/1/type',
+                                                              keyword: 'type',
+                                                              params: { type: 'null' },
+                                                              message: 'must be null',
+                                                            };
+                                                            if (vErrors === null) {
+                                                              vErrors = [err26];
+                                                            } else {
+                                                              vErrors.push(err26);
+                                                            }
+                                                            errors++;
+                                                          }
+                                                          var _valid4 = _errs72 === errors;
+                                                          valid9 = valid9 || _valid4;
+                                                          if (!valid9) {
+                                                            const err27 = {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/models/' +
+                                                                i0 +
+                                                                '/reasoningEffortReadonlyReason',
+                                                              schemaPath:
+                                                                '#/properties/models/items/properties/reasoningEffortReadonlyReason/anyOf',
+                                                              keyword: 'anyOf',
+                                                              params: {},
+                                                              message:
+                                                                'must match a schema in anyOf',
+                                                            };
+                                                            if (vErrors === null) {
+                                                              vErrors = [err27];
+                                                            } else {
+                                                              vErrors.push(err27);
+                                                            }
+                                                            errors++;
+                                                            validate97.errors = vErrors;
+                                                            return false;
+                                                          } else {
+                                                            errors = _errs69;
+                                                            if (vErrors !== null) {
+                                                              if (_errs69) {
+                                                                vErrors.length = _errs69;
+                                                              } else {
+                                                                vErrors = null;
+                                                              }
+                                                            }
+                                                          }
+                                                          var valid6 = _errs68 === errors;
+                                                        } else {
+                                                          var valid6 = true;
+                                                        }
+                                                        if (valid6) {
+                                                          if (data10.diagnostics !== undefined) {
+                                                            let data25 = data10.diagnostics;
+                                                            const _errs74 = errors;
+                                                            if (errors === _errs74) {
+                                                              if (Array.isArray(data25)) {
+                                                                var valid10 = true;
+                                                                const len2 = data25.length;
+                                                                for (let i2 = 0; i2 < len2; i2++) {
+                                                                  let data26 = data25[i2];
+                                                                  const _errs76 = errors;
+                                                                  if (errors === _errs76) {
+                                                                    if (
+                                                                      typeof data26 === 'string'
+                                                                    ) {
+                                                                      if (
+                                                                        !pattern301.test(data26)
+                                                                      ) {
+                                                                        validate97.errors = [
+                                                                          {
+                                                                            instancePath:
+                                                                              instancePath +
+                                                                              '/models/' +
+                                                                              i0 +
+                                                                              '/diagnostics/' +
+                                                                              i2,
+                                                                            schemaPath:
+                                                                              '#/properties/models/items/properties/diagnostics/items/pattern',
+                                                                            keyword: 'pattern',
+                                                                            params: {
+                                                                              pattern:
+                                                                                '^[a-z0-9_]{1,128}$',
+                                                                            },
+                                                                            message:
+                                                                              'must match pattern "' +
+                                                                              '^[a-z0-9_]{1,128}$' +
+                                                                              '"',
+                                                                          },
+                                                                        ];
+                                                                        return false;
+                                                                      }
+                                                                    } else {
+                                                                      validate97.errors = [
+                                                                        {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/models/' +
+                                                                            i0 +
+                                                                            '/diagnostics/' +
+                                                                            i2,
+                                                                          schemaPath:
+                                                                            '#/properties/models/items/properties/diagnostics/items/type',
+                                                                          keyword: 'type',
+                                                                          params: {
+                                                                            type: 'string',
+                                                                          },
+                                                                          message: 'must be string',
+                                                                        },
+                                                                      ];
+                                                                      return false;
+                                                                    }
+                                                                  }
+                                                                  var valid10 = _errs76 === errors;
+                                                                  if (!valid10) {
+                                                                    break;
+                                                                  }
+                                                                }
+                                                              } else {
+                                                                validate97.errors = [
+                                                                  {
+                                                                    instancePath:
+                                                                      instancePath +
+                                                                      '/models/' +
+                                                                      i0 +
+                                                                      '/diagnostics',
+                                                                    schemaPath:
+                                                                      '#/properties/models/items/properties/diagnostics/type',
+                                                                    keyword: 'type',
+                                                                    params: { type: 'array' },
+                                                                    message: 'must be array',
+                                                                  },
+                                                                ];
+                                                                return false;
+                                                              }
+                                                            }
+                                                            var valid6 = _errs74 === errors;
+                                                          } else {
+                                                            var valid6 = true;
+                                                          }
+                                                        }
                                                       }
                                                     }
                                                   }
@@ -90693,18 +90873,18 @@ function validate97(
                   }
                   if (valid0) {
                     if (data.errors !== undefined) {
-                      let data25 = data.errors;
-                      const _errs74 = errors;
-                      if (errors === _errs74) {
-                        if (Array.isArray(data25)) {
+                      let data27 = data.errors;
+                      const _errs78 = errors;
+                      if (errors === _errs78) {
+                        if (Array.isArray(data27)) {
                           var valid11 = true;
-                          const len3 = data25.length;
+                          const len3 = data27.length;
                           for (let i3 = 0; i3 < len3; i3++) {
-                            let data26 = data25[i3];
-                            const _errs76 = errors;
-                            if (errors === _errs76) {
-                              if (typeof data26 === 'string') {
-                                if (!pattern301.test(data26)) {
+                            let data28 = data27[i3];
+                            const _errs80 = errors;
+                            if (errors === _errs80) {
+                              if (typeof data28 === 'string') {
+                                if (!pattern301.test(data28)) {
                                   validate97.errors = [
                                     {
                                       instancePath: instancePath + '/errors/' + i3,
@@ -90729,7 +90909,7 @@ function validate97(
                                 return false;
                               }
                             }
-                            var valid11 = _errs76 === errors;
+                            var valid11 = _errs80 === errors;
                             if (!valid11) {
                               break;
                             }
@@ -90747,7 +90927,7 @@ function validate97(
                           return false;
                         }
                       }
-                      var valid0 = _errs74 === errors;
+                      var valid0 = _errs78 === errors;
                     } else {
                       var valid0 = true;
                     }
@@ -316296,6 +316476,28 @@ function validate310(
 }
 validate310.evaluated = { props: true, dynamicProps: false, dynamicItems: false };
 var request_CompressContextRequest = validate311;
+var schema656 = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  type: 'object',
+  properties: {
+    expectedStoreId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
+    commandId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
+    expectedContextSelectionId: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 128,
+      pattern: '^[A-Za-z0-9_-]+$',
+    },
+    focus: { type: 'string' },
+    modelId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.-]+$' },
+    reasoningEffort: {
+      type: 'string',
+      enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'],
+    },
+  },
+  required: ['expectedStoreId', 'commandId', 'expectedContextSelectionId'],
+  additionalProperties: false,
+};
 function validate311(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -316335,7 +316537,9 @@ function validate311(
               key0 === 'expectedStoreId' ||
               key0 === 'commandId' ||
               key0 === 'expectedContextSelectionId' ||
-              key0 === 'focus'
+              key0 === 'focus' ||
+              key0 === 'modelId' ||
+              key0 === 'reasoningEffort'
             )
           ) {
             validate311.errors = [
@@ -316552,6 +316756,112 @@ function validate311(
                   var valid0 = _errs8 === errors;
                 } else {
                   var valid0 = true;
+                }
+                if (valid0) {
+                  if (data.modelId !== undefined) {
+                    let data4 = data.modelId;
+                    const _errs10 = errors;
+                    if (errors === _errs10) {
+                      if (typeof data4 === 'string') {
+                        if (func1(data4) > 128) {
+                          validate311.errors = [
+                            {
+                              instancePath: instancePath + '/modelId',
+                              schemaPath: '#/properties/modelId/maxLength',
+                              keyword: 'maxLength',
+                              params: { limit: 128 },
+                              message: 'must NOT have more than 128 characters',
+                            },
+                          ];
+                          return false;
+                        } else {
+                          if (func1(data4) < 1) {
+                            validate311.errors = [
+                              {
+                                instancePath: instancePath + '/modelId',
+                                schemaPath: '#/properties/modelId/minLength',
+                                keyword: 'minLength',
+                                params: { limit: 1 },
+                                message: 'must NOT have fewer than 1 characters',
+                              },
+                            ];
+                            return false;
+                          } else {
+                            if (!pattern298.test(data4)) {
+                              validate311.errors = [
+                                {
+                                  instancePath: instancePath + '/modelId',
+                                  schemaPath: '#/properties/modelId/pattern',
+                                  keyword: 'pattern',
+                                  params: { pattern: '^[A-Za-z0-9_.-]+$' },
+                                  message: 'must match pattern "' + '^[A-Za-z0-9_.-]+$' + '"',
+                                },
+                              ];
+                              return false;
+                            }
+                          }
+                        }
+                      } else {
+                        validate311.errors = [
+                          {
+                            instancePath: instancePath + '/modelId',
+                            schemaPath: '#/properties/modelId/type',
+                            keyword: 'type',
+                            params: { type: 'string' },
+                            message: 'must be string',
+                          },
+                        ];
+                        return false;
+                      }
+                    }
+                    var valid0 = _errs10 === errors;
+                  } else {
+                    var valid0 = true;
+                  }
+                  if (valid0) {
+                    if (data.reasoningEffort !== undefined) {
+                      let data5 = data.reasoningEffort;
+                      const _errs12 = errors;
+                      if (typeof data5 !== 'string') {
+                        validate311.errors = [
+                          {
+                            instancePath: instancePath + '/reasoningEffort',
+                            schemaPath: '#/properties/reasoningEffort/type',
+                            keyword: 'type',
+                            params: { type: 'string' },
+                            message: 'must be string',
+                          },
+                        ];
+                        return false;
+                      }
+                      if (
+                        !(
+                          data5 === 'none' ||
+                          data5 === 'minimal' ||
+                          data5 === 'low' ||
+                          data5 === 'medium' ||
+                          data5 === 'high' ||
+                          data5 === 'xhigh' ||
+                          data5 === 'max' ||
+                          data5 === 'ultar'
+                        )
+                      ) {
+                        validate311.errors = [
+                          {
+                            instancePath: instancePath + '/reasoningEffort',
+                            schemaPath: '#/properties/reasoningEffort/enum',
+                            keyword: 'enum',
+                            params: { allowedValues: schema656.properties.reasoningEffort.enum },
+                            message: 'must be equal to one of the allowed values',
+                          },
+                        ];
+                        return false;
+                      }
+                      var valid0 = _errs12 === errors;
+                    } else {
+                      var valid0 = true;
+                    }
+                  }
                 }
               }
             }
@@ -334385,7 +334695,7 @@ var schema688 = {
   ],
   additionalProperties: false,
 };
-var pattern1780 = new RegExp('^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^/?#@\\s]+(?:[/?#][^\\s]*)?$', 'u');
+var pattern1781 = new RegExp('^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^/?#@\\s]+(?:[/?#][^\\s]*)?$', 'u');
 function validate348(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -335143,7 +335453,7 @@ function validate348(
                                                                           return false;
                                                                         } else {
                                                                           if (
-                                                                            !pattern1780.test(
+                                                                            !pattern1781.test(
                                                                               data15,
                                                                             )
                                                                           ) {
@@ -335504,7 +335814,7 @@ function validate348(
                                                                             return false;
                                                                           } else {
                                                                             if (
-                                                                              !pattern1780.test(
+                                                                              !pattern1781.test(
                                                                                 data20,
                                                                               )
                                                                             ) {
@@ -337571,12 +337881,12 @@ var schema689 = {
   required: ['storeId', 'readSet', 'webSearch', 'searchProviders', 'errors'],
   additionalProperties: false,
 };
-var pattern1789 = new RegExp('^[A-Za-z0-9][A-Za-z0-9_.-]*$', 'u');
-var pattern1793 = new RegExp(
+var pattern1790 = new RegExp('^[A-Za-z0-9][A-Za-z0-9_.-]*$', 'u');
+var pattern1794 = new RegExp(
   '^credential:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
   'u',
 );
-var pattern1797 = new RegExp('^[A-Za-z0-9][A-Za-z0-9._:/-]*$', 'u');
+var pattern1798 = new RegExp('^[A-Za-z0-9][A-Za-z0-9._:/-]*$', 'u');
 function validate349(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -338262,7 +338572,7 @@ function validate349(
                                     }
                                     errors++;
                                   } else {
-                                    if (!pattern1789.test(data9)) {
+                                    if (!pattern1790.test(data9)) {
                                       const err26 = {
                                         instancePath: instancePath + '/webSearch/providerId',
                                         schemaPath:
@@ -338452,7 +338762,7 @@ function validate349(
                                       }
                                       errors++;
                                     } else {
-                                      if (!pattern1789.test(data11)) {
+                                      if (!pattern1790.test(data11)) {
                                         const err35 = {
                                           instancePath: instancePath + '/webSearch/providerId',
                                           schemaPath:
@@ -338674,7 +338984,7 @@ function validate349(
                                             }
                                             errors++;
                                           } else {
-                                            if (!pattern1789.test(data14)) {
+                                            if (!pattern1790.test(data14)) {
                                               const err43 = {
                                                 instancePath:
                                                   instancePath + '/searchProviders/' + i0 + '/id',
@@ -338942,7 +339252,7 @@ function validate349(
                                                             }
                                                             errors++;
                                                           } else {
-                                                            if (!pattern1789.test(data18)) {
+                                                            if (!pattern1790.test(data18)) {
                                                               const err54 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -339217,7 +339527,7 @@ function validate349(
                                                       const _errs71 = errors;
                                                       if (errors === _errs71) {
                                                         if (typeof data21 === 'string') {
-                                                          if (!pattern1793.test(data21)) {
+                                                          if (!pattern1794.test(data21)) {
                                                             const err64 = {
                                                               instancePath:
                                                                 instancePath +
@@ -339590,7 +339900,7 @@ function validate349(
                                             }
                                             errors++;
                                           } else {
-                                            if (!pattern1789.test(data24)) {
+                                            if (!pattern1790.test(data24)) {
                                               const err78 = {
                                                 instancePath:
                                                   instancePath + '/searchProviders/' + i0 + '/id',
@@ -339858,7 +340168,7 @@ function validate349(
                                                             }
                                                             errors++;
                                                           } else {
-                                                            if (!pattern1789.test(data28)) {
+                                                            if (!pattern1790.test(data28)) {
                                                               const err89 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -340133,7 +340443,7 @@ function validate349(
                                                       const _errs100 = errors;
                                                       if (errors === _errs100) {
                                                         if (typeof data31 === 'string') {
-                                                          if (!pattern1793.test(data31)) {
+                                                          if (!pattern1794.test(data31)) {
                                                             const err99 = {
                                                               instancePath:
                                                                 instancePath +
@@ -340345,7 +340655,7 @@ function validate349(
                                                     }
                                                     errors++;
                                                   } else {
-                                                    if (!pattern1797.test(data33)) {
+                                                    if (!pattern1798.test(data33)) {
                                                       const err107 = {
                                                         instancePath:
                                                           instancePath +
@@ -340733,7 +341043,7 @@ function validate349(
                                                 ];
                                                 return false;
                                               } else {
-                                                if (!pattern1789.test(data39)) {
+                                                if (!pattern1790.test(data39)) {
                                                   validate349.errors = [
                                                     {
                                                       instancePath:
@@ -341224,7 +341534,7 @@ var schema690 = {
   required: ['expectedStoreId', 'commandId', 'expectedReadSet', 'webSearch', 'searchProviders'],
   additionalProperties: false,
 };
-var pattern1816 = new RegExp('^[!-~]+$', 'u');
+var pattern1817 = new RegExp('^[!-~]+$', 'u');
 function validate350(
   data,
   { instancePath = '', parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {},
@@ -341901,7 +342211,7 @@ function validate350(
                                       }
                                       errors++;
                                     } else {
-                                      if (!pattern1789.test(data10)) {
+                                      if (!pattern1790.test(data10)) {
                                         const err15 = {
                                           instancePath: instancePath + '/webSearch/providerId',
                                           schemaPath:
@@ -342092,7 +342402,7 @@ function validate350(
                                         }
                                         errors++;
                                       } else {
-                                        if (!pattern1789.test(data12)) {
+                                        if (!pattern1790.test(data12)) {
                                           const err24 = {
                                             instancePath: instancePath + '/webSearch/providerId',
                                             schemaPath:
@@ -342315,7 +342625,7 @@ function validate350(
                                               }
                                               errors++;
                                             } else {
-                                              if (!pattern1789.test(data15)) {
+                                              if (!pattern1790.test(data15)) {
                                                 const err32 = {
                                                   instancePath:
                                                     instancePath + '/searchProviders/' + i0 + '/id',
@@ -342592,7 +342902,7 @@ function validate350(
                                                               }
                                                               errors++;
                                                             } else {
-                                                              if (!pattern1789.test(data19)) {
+                                                              if (!pattern1790.test(data19)) {
                                                                 const err43 = {
                                                                   instancePath:
                                                                     instancePath +
@@ -342871,7 +343181,7 @@ function validate350(
                                                         const _errs69 = errors;
                                                         if (errors === _errs69) {
                                                           if (typeof data22 === 'string') {
-                                                            if (!pattern1793.test(data22)) {
+                                                            if (!pattern1794.test(data22)) {
                                                               const err53 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -343460,7 +343770,7 @@ function validate350(
                                               }
                                               errors++;
                                             } else {
-                                              if (!pattern1789.test(data27)) {
+                                              if (!pattern1790.test(data27)) {
                                                 const err75 = {
                                                   instancePath:
                                                     instancePath + '/searchProviders/' + i0 + '/id',
@@ -343737,7 +344047,7 @@ function validate350(
                                                               }
                                                               errors++;
                                                             } else {
-                                                              if (!pattern1789.test(data31)) {
+                                                              if (!pattern1790.test(data31)) {
                                                                 const err86 = {
                                                                   instancePath:
                                                                     instancePath +
@@ -344016,7 +344326,7 @@ function validate350(
                                                         const _errs105 = errors;
                                                         if (errors === _errs105) {
                                                           if (typeof data34 === 'string') {
-                                                            if (!pattern1793.test(data34)) {
+                                                            if (!pattern1794.test(data34)) {
                                                               const err96 = {
                                                                 instancePath:
                                                                   instancePath +
@@ -344442,7 +344752,7 @@ function validate350(
                                                       }
                                                       errors++;
                                                     } else {
-                                                      if (!pattern1797.test(data38)) {
+                                                      if (!pattern1798.test(data38)) {
                                                         const err112 = {
                                                           instancePath:
                                                             instancePath +
@@ -344643,7 +344953,7 @@ function validate350(
                                         ];
                                         return false;
                                       } else {
-                                        if (!pattern1789.test(data40)) {
+                                        if (!pattern1790.test(data40)) {
                                           validate350.errors = [
                                             {
                                               instancePath: instancePath + '/credential/providerId',
@@ -344711,7 +345021,7 @@ function validate350(
                                           ];
                                           return false;
                                         } else {
-                                          if (!pattern1816.test(data41)) {
+                                          if (!pattern1817.test(data41)) {
                                             validate350.errors = [
                                               {
                                                 instancePath: instancePath + '/credential/secret',

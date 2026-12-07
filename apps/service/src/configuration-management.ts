@@ -15,9 +15,11 @@ import {
   resolveConfiguration,
   updateConfigurationFile,
 } from '@kite-ai/agent/config';
+import { modelInputCapacity } from '@kite-ai/agent/context-estimate';
 import type { Json } from '@kite-ai/agent/extensions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from '@kite-ai/ai';
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from './compression-configuration';
 import { parseModelPreset } from './model-options';
 import {
   discoverProviderModels,
@@ -97,6 +99,8 @@ export interface ModelSettingsView extends ConfigurationLocation {
     protocol?: ModelProtocol;
     model?: string;
     connectionId?: string;
+    contextWindowTokens?: number;
+    usableInputTokens?: number;
     reasoningEffort?: ReasoningEffort | null;
     reasoningEffortChoices?: ReasoningEffort[];
     reasoningEffortSupport?: 'compatible_wire' | 'unsupported';
@@ -702,6 +706,8 @@ export function createConfigurationManagement(options: {
           defaultModelId: state.effective.modelId ?? null,
           models: (state.effective.models ?? []).map((model) => {
             const diagnostics = configured(model);
+            const preset = diagnostics.length ? undefined : parseModelPreset(model.options);
+            const capacity = modelInputCapacity(model.modelCapabilities, preset?.maxOutputTokens);
             const explicitModel = Array.isArray(state.explicit.models)
               ? (state.explicit.models.find(
                   (item) =>
@@ -730,10 +736,16 @@ export function createConfigurationManagement(options: {
               ...(typeof model.baseURL === 'string' && isSupportedModelProvider(model.provider)
                 ? { connectionId: providerConnectionId(model) }
                 : {}),
-              reasoningEffort:
-                diagnostics.length === 0
-                  ? (parseModelPreset(model.options).reasoningEffort ?? null)
-                  : null,
+              ...(preset
+                ? {
+                    contextWindowTokens:
+                      capacity.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
+                    ...(capacity.usableInputTokens === undefined
+                      ? {}
+                      : { usableInputTokens: capacity.usableInputTokens }),
+                  }
+                : {}),
+              reasoningEffort: preset?.reasoningEffort ?? null,
               // Every configured family uses the same wire; remote support is the Provider's decision.
               reasoningEffortChoices: diagnostics.length === 0 ? [...reasoningEffortLevels] : [],
               reasoningEffortSupport: diagnostics.length === 0 ? 'compatible_wire' : 'unsupported',

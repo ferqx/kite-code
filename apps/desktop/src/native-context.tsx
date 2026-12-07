@@ -15,6 +15,7 @@ import {
   manualCompressionFailure,
 } from './native-compression-status';
 import { NativeDiagnostic, useNativeDiagnostics } from './native-diagnostics';
+import type { NativeModelChoice } from './native-model-picker';
 
 /** This view forwards the shared Include scope unchanged; it never chooses an active Run. */
 export function NativeContextView({
@@ -23,6 +24,8 @@ export function NativeContextView({
   selection,
   submissions = [],
   compressionSubmissions = [],
+  compressionModel,
+  compressionModelUnavailable = false,
   onInspectModel,
   onRefresh,
 }: {
@@ -31,6 +34,8 @@ export function NativeContextView({
   selection: NativeSelection;
   submissions?: readonly ContextSubmission[];
   compressionSubmissions?: readonly NativeCompressionSubmission[];
+  compressionModel?: NativeModelChoice;
+  compressionModelUnavailable?: boolean;
   onInspectModel?: (executionId: string) => void;
   onRefresh: () => Promise<unknown>;
 }) {
@@ -237,7 +242,11 @@ export function NativeContextView({
             <>
               <NativeButton
                 type="button"
-                disabled={!!compressionBlocker || (!!pendingCompression && !retryCompression)}
+                disabled={
+                  !!compressionBlocker ||
+                  (!!pendingCompression && !retryCompression) ||
+                  (compressionModelUnavailable && !retryCompression)
+                }
                 onClick={() =>
                   void mutate(
                     () =>
@@ -246,6 +255,7 @@ export function NativeContextView({
                         generation,
                         observationId: facts.observationId,
                         focus,
+                        ...compressionModel,
                       }),
                     (cause) => manualCompressionFailure(cause).message,
                   )

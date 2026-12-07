@@ -395,6 +395,7 @@ export type NativeModelSettingsFacts = {
     provider?: string;
     protocol?: 'chat-completions' | 'responses';
     model?: string;
+    contextWindowTokens?: number;
     enabled: boolean;
     configured: boolean;
     reasoningEffort?: NativeReasoningEffort | null;
@@ -504,6 +505,8 @@ export type NativeCompressionSubmission = {
     expectedCompressionId: string | null;
     focusBytes: number;
     focusHash: string;
+    modelId?: string;
+    reasoningEffort?: NativeReasoningEffort;
   };
   command?: Command;
   run?: Run;
@@ -1087,6 +1090,8 @@ export type NativeRequest =
       generation: number;
       observationId: number;
       focus?: string;
+      modelId?: string;
+      reasoningEffort?: NativeReasoningEffort;
     }
   | {
       method: 'context.compressCurrent';
@@ -1094,6 +1099,8 @@ export type NativeRequest =
       sessionId: string;
       viewSelection: number;
       commandId?: string;
+      modelId?: string;
+      reasoningEffort?: NativeReasoningEffort;
     }
   | {
       method: 'context.resetCompression';

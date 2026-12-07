@@ -4098,6 +4098,9 @@ export class NativeCaller {
           request.observationId,
           request.method === 'context.compress' ? 'compress' : 'reset',
           'focus' in request ? request.focus : undefined,
+          request.method === 'context.compress'
+            ? { modelId: request.modelId, reasoningEffort: request.reasoningEffort }
+            : undefined,
         );
         break;
       case 'context.compressCurrent': {
@@ -4115,6 +4118,7 @@ export class NativeCaller {
           request.viewSelection,
           snapshot.view.session.contextSelectionId,
           request.commandId,
+          { modelId: request.modelId, reasoningEffort: request.reasoningEffort },
         );
         break;
       }

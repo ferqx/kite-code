@@ -899,6 +899,10 @@ export const schemas = {
     commandId: id,
     expectedContextSelectionId: id,
     focus: z.string().optional(),
+    modelId: definitionId.optional(),
+    reasoningEffort: z
+      .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'])
+      .optional(),
   }),
   ResetCompressionRequest: z.strictObject({
     expectedStoreId: id,
@@ -1007,6 +1011,8 @@ export const schemas = {
         protocol: z.enum(['chat-completions', 'responses']).optional(),
         model: z.string().optional(),
         connectionId: etag.optional(),
+        contextWindowTokens: z.number().int().positive().optional(),
+        usableInputTokens: z.number().int().nonnegative().optional(),
         reasoningEffort: z
           .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'])
           .nullable()

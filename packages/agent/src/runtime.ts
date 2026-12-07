@@ -8,6 +8,7 @@ import {
   type ModelMessage,
   type ModelRequest,
   ModelRequestLimitError,
+  type ReasoningEffort,
   sealedModelHistory,
 } from '@kite-ai/ai';
 import { trajectoryAttributesSchemas } from '@kite-ai/trajectory';
@@ -5133,6 +5134,8 @@ export class AgentRuntime {
     commandId: string;
     expectedContextSelectionId: string;
     focus?: string;
+    modelId?: string;
+    reasoningEffort?: ReasoningEffort;
   }): Promise<CommandRecord> {
     return this.submitCommand({
       expectedStoreId: input.expectedStoreId,
@@ -5143,6 +5146,8 @@ export class AgentRuntime {
         kind: 'context.compress',
         expectedContextSelectionId: input.expectedContextSelectionId,
         ...(input.focus === undefined ? {} : { focus: input.focus }),
+        ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+        ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       },
     });
   }

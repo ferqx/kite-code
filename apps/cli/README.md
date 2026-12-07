@@ -570,6 +570,6 @@ Tools、Source修改／批准、强制重连、Auth、配置与冷配置七个�
 
 MCP 目录自动认证观察使用独立 `readDirectory`，只在真实 target.loginAllowed 资格成立时读取安全状态。不具资格的未 challenge auto HTTP 返回有限 unavailable 分支，不探 Vault、不推断凭据存在性；显式 Auth／Remove 和冷原 ID 查回仍走原端口。协议装配及来源校验归 [Service](../service/README.md)；目录与原 credential 零读取门禁由真实终端用例保留。
 
-TUI display 分别保留原请求输入、动态 `nextContext` 与累计实际 `usage`。Host 优先读取完整会话累计与基于已保存上下文的下一请求预测，核原请求／模型／Run／Store／Session；查询失败时只保留标为 observed 的有限实际用量，动态预测不可用。不可变原输入缓存不会遮住后来收到的 usage 或新增工具结果。具体口径见 [Core](../../packages/agent/src/context-estimate.README.md)，展示见[上下文指南](../../docs/handbook/clients/tui/guides/context-and-compaction.md)。
+TUI display 分别保留原请求输入、动态 `nextContext` 与累计实际 `usage`。Host 优先读取完整会话累计与基于已保存上下文的下一请求预测，核原请求／模型／Run／Store／Session；查询失败时只保留标为 observed 的有限实际用量，动态预测不可用。不可变原输入缓存不会遮住后来收到的 usage 或新增工具结果。已选模型变化时用同一读回的本地分项合计生成下一请求估算，并采用新模型的可用输入预算。新的 `/compact` 申请携带当前观察到的模型 ID。具体口径见 [Core](../../packages/agent/src/context-estimate.README.md)，展示见[上下文指南](../../docs/handbook/clients/tui/guides/context-and-compaction.md)。
 
 普通输入生命周期使用 Client 的 `readOrdinaryCommandApplication`：原公开 ID 保持取消／查询身份，真实业务 Run 可有不同 origin；活动同工作补充仍沿准确业务回执绑定原 Run。进度输入 `human_input_observed` 在顶层 runId=null 时从真实 succeeded ordinary Model 的 observation 收束，答案读取保留原 public ID 与实际 execution／message，不能构造假 Run。纯控制 observed 无正文时不补造答案；技术收束 `human_work_deferred` 不打印业务成功。Host caller 原 requestDigest／subject／Store／Session 核验保留，HTTP 请求形状不变。[真实 HTTP／SQLite 测试](test/ordinary-command-http.test.ts)核首次工作、第二项公开／业务 ID 分离和进度 Model 的三个真实调用；[有限 CLI 回归](test/ordinary-command.test.ts)核业务等待与活动 Run 的观察收束。

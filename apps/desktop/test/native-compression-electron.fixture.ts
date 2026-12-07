@@ -553,6 +553,58 @@ try {
   await panel.getByText(/活动压缩记录/).waitFor();
   eq((await panel.innerText()).includes(compression.id), true);
   eq(await count(), 5);
+  const ring = page.locator('.composer-context-usage');
+  await page.waitForFunction(() =>
+    /上下文估算 \d+ \/ 65536 tokens；/.test(
+      document.querySelector('.composer-context-usage')?.getAttribute('aria-description') ?? '',
+    ),
+  );
+  const beforeSwitch = await ring.getAttribute('aria-description');
+  await ring.evaluate((element) => {
+    const descriptions: string[] = [];
+    Reflect.set(window, '__switchContextDescriptions', descriptions);
+    new MutationObserver((changes) => {
+      for (const change of changes) descriptions.push(change.oldValue ?? '');
+      descriptions.push(element.getAttribute('aria-description') ?? '');
+    }).observe(element, {
+      attributes: true,
+      attributeFilter: ['aria-description'],
+      attributeOldValue: true,
+    });
+  });
+  await selectNativeFixtureModel(page, 'alternate', 'alternate', 'local');
+  eq(
+    await ring.getAttribute('aria-description'),
+    beforeSwitch!.replace(' / 65536 tokens；', ' / 131072 tokens；'),
+  );
+  const seen = await page.evaluate(
+    () => Reflect.get(window, '__switchContextDescriptions') as string[],
+  );
+  eq(
+    seen.length > 0 &&
+      seen.every((value) => /上下文估算 \d+ \/ (65536|131072) tokens；/.test(value)),
+    true,
+  );
+  eq(await count(), 5);
+  const composer = page.getByRole('textbox', { name: '当前会话私有草稿' });
+  await composer.fill('/compact');
+  await page.getByRole('button', { name: '压缩当前会话上下文', exact: true }).click();
+  const activeSummary = page.getByRole('status').filter({ hasText: '正在压缩上下文' });
+  await activeSummary.waitFor();
+  await fetch(`${control}/switched-compression-entered`, { signal: AbortSignal.timeout(10000) });
+  const requests = await (await fetch(`${control}/requests`)).json();
+  eq(requests[5].model, 'alternate');
+  eq(requests[5].reasoning_effort, 'low');
+  await composer.fill('Draft while the selected model summarizes');
+  await fetch(`${control}/release-switched-compression`);
+  await waitState(
+    page,
+    (value) => value.selection?.compressionContextUsage?.modelId === 'alternate',
+  );
+  await page.getByText(/上下文已压缩至约/).waitFor();
+  eq(await activeSummary.count(), 0);
+  eq(await composer.inputValue(), 'Draft while the selected model summarizes');
+  eq(await count(), 6);
   await page.getByRole('button', { name: 'Native B', exact: true }).click();
   await page
     .locator('.session-header .breadcrumb')
@@ -616,7 +668,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   await panel.getByText(/压缩原轮次：completed/).waitFor();
-  eq(await count(), 5);
+  eq(await count(), 6);
   await quitOwned();
   console.log(
     'Native Compression Node assertions:',

@@ -2883,6 +2883,8 @@ export type CompressContextRequest = {
   commandId: string;
   expectedContextSelectionId: string;
   focus?: string;
+  modelId?: string;
+  reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultar';
 };
 export type ResetCompressionRequest = {
   expectedStoreId: string;
@@ -3201,6 +3203,8 @@ export type ModelSettingsView = {
     protocol?: 'chat-completions' | 'responses';
     model?: string;
     connectionId?: string;
+    contextWindowTokens?: number;
+    usableInputTokens?: number;
     reasoningEffort?:
       | ('none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultar')
       | null;

@@ -74,6 +74,19 @@ function latestCovers(
 
 const contextRetryDelays = [500, 1000, 2000, 4000, 8000, 16000, 30000] as const;
 
+function forSelectedModel(
+  context: NativeContextUsage | undefined,
+  modelId: string | undefined,
+  contextWindowTokens: number | undefined,
+): NativeContextUsage | undefined {
+  if (!context || !modelId) return context;
+  if (context.modelId === modelId && context.contextWindowTokens !== undefined) return context;
+  if (contextWindowTokens === undefined) return context.modelId === modelId ? context : undefined;
+  // The input and breakdown are local estimates of recorded content. Only the
+  // denominator is model-specific; provider-reported input is never used here.
+  return { ...context, modelId, contextWindowTokens };
+}
+
 /** Current-context forecast only; cache-hit and cumulative token counts never enter this ratio. */
 export function useNativeContextUsage({
   bridge,
@@ -84,6 +97,7 @@ export function useNativeContextUsage({
   messages,
   historyComplete,
   modelId,
+  modelContextWindow,
   modelRevision,
   suspended = false,
 }: {
@@ -95,6 +109,7 @@ export function useNativeContextUsage({
   messages: readonly Message[];
   historyComplete: boolean;
   modelId?: string;
+  modelContextWindow?: number;
   modelRevision?: number;
   suspended?: boolean;
 }) {
@@ -165,14 +180,7 @@ export function useNativeContextUsage({
     BigInt(revision.upperSeq) > 200n
       ? revision
       : messageTarget;
-  const basis = JSON.stringify([
-    boundary,
-    storeId,
-    displayKey,
-    viewSelection,
-    modelId,
-    modelRevision,
-  ]);
+  const basis = JSON.stringify([boundary, storeId, displayKey, viewSelection, modelRevision]);
   const readable =
     !suspended &&
     !!selection &&
@@ -190,12 +198,13 @@ export function useNativeContextUsage({
       ? undefined
       : latestObservation.compressionContextUsage
     : selection?.compressionContextUsage;
-  const checkpoint =
-    readable &&
-    published?.contextSelectionId === contextSelectionId &&
-    (!modelId || published?.modelId === modelId)
-      ? published
-      : undefined;
+  const checkpoint = useMemo(
+    () =>
+      readable && published?.contextSelectionId === contextSelectionId
+        ? forSelectedModel(published, modelId, modelContextWindow)
+        : undefined,
+    [readable, published, contextSelectionId, modelId, modelContextWindow],
+  );
   const canStart =
     readable &&
     !checkpoint &&
@@ -289,7 +298,6 @@ export function useNativeContextUsage({
       if (
         previous &&
         previous.modelRevision === modelRevision &&
-        (!modelId || previous.context.modelId === modelId) &&
         (latestCovers(previous.latest, next, current.current.revision) ||
           (next.kind === 'latest' && sameRevision(previous.revision, next)))
       )
@@ -365,36 +373,31 @@ export function useNativeContextUsage({
         )
           return;
         if (waitingForEvidence) awaitingEvidence = requested;
-        if (!modelId || context.modelId === modelId) {
-          const previous = cache.get(displayKey);
-          const previousWindow =
-            waitingForEvidence &&
-            context.contextWindowTokens === undefined &&
-            previous?.modelRevision === modelRevision &&
-            previous?.context.modelId === context.modelId
-              ? previous.context.contextWindowTokens
-              : undefined;
-          const value = {
-            basis,
-            target: requested,
-            modelRevision,
-            revision:
-              page.revision?.upperSeq === requestRevision?.upperSeq &&
-              page.revision?.snapshotCursor === requestRevision?.snapshotCursor
-                ? requestRevision
-                : undefined,
-            latest,
-            context:
-              previousWindow === undefined
-                ? context
-                : { ...context, contextWindowTokens: previousWindow },
-          };
-          latestVerified.current = { cache, value };
-          cache.set(displayKey, value);
-        } else {
-          cache.delete(displayKey);
-          latestVerified.current = undefined;
-        }
+        const previous = cache.get(displayKey);
+        const previousWindow =
+          waitingForEvidence &&
+          context.contextWindowTokens === undefined &&
+          previous?.modelRevision === modelRevision &&
+          previous?.context.modelId === context.modelId
+            ? previous.context.contextWindowTokens
+            : undefined;
+        const value = {
+          basis,
+          target: requested,
+          modelRevision,
+          revision:
+            page.revision?.upperSeq === requestRevision?.upperSeq &&
+            page.revision?.snapshotCursor === requestRevision?.snapshotCursor
+              ? requestRevision
+              : undefined,
+          latest,
+          context:
+            previousWindow === undefined
+              ? context
+              : { ...context, contextWindowTokens: previousWindow },
+        };
+        latestVerified.current = { cache, value };
+        cache.set(displayKey, value);
         setObservation({ basis, cache, target: requested, waitingForEvidence });
       } catch (error) {
         if (isCurrent() && error instanceof Error && error.message === 'native_read_timeout')
@@ -435,7 +438,6 @@ export function useNativeContextUsage({
     contextSelectionId,
     viewSelection,
     historyEpoch,
-    modelId,
     modelRevision,
   ]);
 
@@ -445,11 +447,11 @@ export function useNativeContextUsage({
       ? local.value
       : cache.get(displayKey)
     : undefined;
-  const compatible =
-    snapshot?.modelRevision === modelRevision && (!modelId || snapshot?.context.modelId === modelId)
-      ? snapshot
-      : undefined;
-  const context = compatible?.context;
+  const compatible = snapshot?.modelRevision === modelRevision ? snapshot : undefined;
+  const context = useMemo(
+    () => forSelectedModel(compatible?.context, modelId, modelContextWindow),
+    [compatible, modelId, modelContextWindow],
+  );
   const hasExactEstimate =
     sameTarget(compatible?.target, target) ||
     latestCovers(compatible?.latest, target, revision) ||
@@ -472,12 +474,13 @@ export function useNativeContextUsage({
     target &&
     previousCheckpoint?.basis === basis &&
     !(checked && observation !== previousCheckpoint.observation)
-      ? previousCheckpoint.value
+      ? forSelectedModel(previousCheckpoint.value, modelId, modelContextWindow)
       : undefined;
   useLayoutEffect(() => {
-    if (checkpoint) retainedCheckpoint.current = { basis, value: checkpoint, observation };
+    if (checkpoint && published)
+      retainedCheckpoint.current = { basis, value: published, observation };
     else if (!retained) retainedCheckpoint.current = undefined;
-  }, [basis, checkpoint, observation, retained]);
+  }, [basis, checkpoint, observation, published, retained]);
   const metrics = useMemo(
     () =>
       checkpoint ??

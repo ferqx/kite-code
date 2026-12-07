@@ -38,11 +38,12 @@ async function bounded<T>(promise: Promise<T>, milliseconds = 15000) {
   }
 }
 test.skipIf(process.platform !== 'darwin')(
-  'actual Electron manual compression preserves full focus and old history; original lost receipt, unsafe reset and cold read never replay Provider',
+  'actual Electron preserves focused compression and cold history, then switches the context window and composer summary model',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-compression-')),
       barrier = gate(),
-      compressionBarrier = gate();
+      compressionBarrier = gate(),
+      switchedCompression = gate();
     const userConfiguration = ownedUserConfiguration(root);
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'desktop' }),
       workspace = join(root, 'workspace');
@@ -84,6 +85,14 @@ test.skipIf(process.platform !== 'darwin')(
           await compressionBarrier.entered;
           return new Response('ok');
         }
+        if (path === '/release-switched-compression') {
+          switchedCompression.release();
+          return new Response('ok');
+        }
+        if (path === '/switched-compression-entered') {
+          await switchedCompression.entered;
+          return new Response('ok');
+        }
         if (path === '/requests') return Response.json(bodies);
         if (path === '/count') return new Response(String(requests));
         if (path === '/entered') {
@@ -103,6 +112,15 @@ test.skipIf(process.platform !== 'darwin')(
               `\nFocus (user data): ${'完整说明。'.repeat(3000)} FULL_FOCUS_TAIL`,
             ),
         );
+        const switchedSummary =
+          bodies.at(-1)!.model === 'alternate' &&
+          messages.some(
+            (message) =>
+              message.role === 'user' &&
+              message.content.startsWith(
+                'Summarize the preceding recorded conversation for a later model request.',
+              ),
+          );
         const task = [...messages]
           .reverse()
           .find(
@@ -115,9 +133,11 @@ test.skipIf(process.platform !== 'darwin')(
                 'New task: Next explicit user',
               ].includes(message.content),
           )?.content;
-        if (!compression && !task) throw Error('native_compression_original_task_unavailable');
+        if (!compression && !switchedSummary && !task)
+          throw Error('native_compression_original_task_unavailable');
         barrier.enter();
         if (compression) compressionBarrier.enter();
+        if (switchedSummary) switchedCompression.enter();
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
             try {
@@ -140,6 +160,7 @@ test.skipIf(process.platform !== 'darwin')(
               );
               await barrier.promise;
               if (compression) await compressionBarrier.promise;
+              if (switchedSummary) await switchedCompression.promise;
               controller.enqueue(
                 new TextEncoder().encode(
                   'data: ' +
@@ -150,13 +171,15 @@ test.skipIf(process.platform !== 'darwin')(
                         {
                           index: 0,
                           delta: {
-                            content: compression
-                              ? 'Factual recorded summary of original user and answer'
-                              : task === 'Original actual user source'
-                                ? 'Original actual answer with preserved source'
-                                : task === 'New task: Qualifying second settled user turn'
-                                  ? 'Second actual answer completing the settled history'
-                                  : 'Next actual answer',
+                            content: switchedSummary
+                              ? 'Updated factual summary from the selected model'
+                              : compression
+                                ? 'Factual recorded summary of original user and answer'
+                                : task === 'Original actual user source'
+                                  ? 'Original actual answer with preserved source'
+                                  : task === 'New task: Qualifying second settled user turn'
+                                    ? 'Second actual answer completing the settled history'
+                                    : 'Next actual answer',
                           },
                           finish_reason: 'stop',
                         },
@@ -185,6 +208,15 @@ test.skipIf(process.platform !== 'darwin')(
             provider: 'compatible',
             model: 'local',
             baseURL: `http://127.0.0.1:${provider.port}/v1`,
+            modelCapabilities: { contextWindowTokens: 65536 },
+          },
+          {
+            id: 'alternate',
+            provider: 'compatible',
+            model: 'alternate',
+            baseURL: `http://127.0.0.1:${provider.port}/v1`,
+            modelCapabilities: { contextWindowTokens: 131072 },
+            options: { reasoningEffort: 'low' },
           },
         ],
       }),
@@ -276,7 +308,11 @@ test.skipIf(process.platform !== 'darwin')(
     const stderrPromise = new Response(driver.stderr).text(),
       stdoutPromise = new Response(driver.stdout).text();
     try {
-      const exit = await bounded(driver.exited, 45000);
+      const exit = await bounded(driver.exited, 45000).catch(async (error) => {
+        driver.kill('SIGKILL');
+        console.error((await stderrPromise).slice(0, 5000));
+        throw error;
+      });
       const stderr = await stderrPromise;
       for (const line of stderr.split('\n'))
         if (line.startsWith('native_permission_attempt ')) console.error(line);
@@ -285,15 +321,16 @@ test.skipIf(process.platform !== 'darwin')(
       const output = await stdoutPromise;
       console.info(output.trim());
       expect(output).toContain('Native Compression Node assertions:');
-      expect(requests).toBe(5);
+      expect(requests).toBe(6);
     } finally {
       barrier.release();
       compressionBarrier.release();
+      switchedCompression.release();
       driver.kill('SIGKILL');
       await driver.exited;
       provider.stop(true);
       rmSync(root, { recursive: true, force: true });
     }
   },
-  60000,
+  75000,
 );
