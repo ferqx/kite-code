@@ -127,7 +127,7 @@ export function createConfiguredSkillSource(
       const source = sources.get(summary.id)?.source;
       return source !== undefined && builtinSources.has(source);
     },
-    installedBinding(summary: SkillSummary) {
+    installedBinding(summary: Pick<SkillSummary, 'id'>) {
       return sources.get(summary.id)?.installed;
     },
     list() {

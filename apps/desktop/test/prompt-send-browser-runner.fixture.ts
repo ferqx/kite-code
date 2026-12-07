@@ -2472,8 +2472,47 @@ async function verifyCompression() {
   }
 }
 
+async function verifyInstallerText() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const input = page.locator('textarea.prompt-editor');
+  const text = '/skill installer';
+  const installer = page.getByRole('option', { name: /\/skill installer/ });
+  try {
+    await page.goto(server.url.toString());
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await input.fill('/');
+    await page.getByRole('option', { name: /\/new/ }).waitFor();
+    assert.equal(await installer.count(), 0);
+    await input.fill(text);
+    assert.equal(await input.inputValue(), text);
+    assert.equal(await page.locator('.kite-marketplace').count(), 0);
+    assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
+    await input.press('Enter');
+    const pending = page.locator('.message.user.sending .user-message-body');
+    await pending.waitFor();
+    assert.equal(await pending.innerText(), text);
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await page.locator('.kite-marketplace').count(), 0);
+    await page.evaluate(() => window.promptSendFixture.accept());
+    await page.evaluate(() => window.promptSendFixture.save());
+    const saved = page.locator('.message.user[data-message-id^="saved-"] .user-message-body');
+    await saved.waitFor();
+    assert.equal(await saved.innerText(), text);
+    assert.equal(await page.locator('.message.user').count(), 1);
+    assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
-  if (process.argv.includes('--compression')) {
+  if (process.argv.includes('--installer-text')) {
+    await verifyInstallerText();
+    console.log(JSON.stringify({ installerTextCases: 1, artifact }));
+  } else if (process.argv.includes('--compression')) {
     await verifyCompression();
     console.log(JSON.stringify({ compressionCases: 1, artifact }));
   } else if (process.argv.includes('--plan')) {

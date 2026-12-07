@@ -966,6 +966,8 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
     );
     const run = (await f.store.getView('s')).runs.at(-1)!;
     const expected = [
+      'kite.skill-creator',
+      'kite.skill-installer',
       ...skills.slice(0, 301).map((s) => s.id),
       'office.docx',
       'office.pdf',

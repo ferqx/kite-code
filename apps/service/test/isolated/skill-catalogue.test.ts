@@ -13,7 +13,14 @@ import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createConfiguredSkillSource } from '../../src/skill-source';
 
-const officeSkillIds = ['office.docx', 'office.pdf', 'office.pptx', 'office.xlsx'];
+const availableBuiltinSkillIds = [
+  'kite.skill-creator',
+  'kite.skill-installer',
+  'office.docx',
+  'office.pdf',
+  'office.pptx',
+  'office.xlsx',
+];
 
 test('default scoped Skill HTTP catalogue is complete, locally unavailable and strictly read only', async () => {
   const started = Date.now();
@@ -188,7 +195,7 @@ test('default scoped Skill HTTP catalogue is complete, locally unavailable and s
     }
     timing('paging_complete', { entries: all.length });
     expect(all.map((entry) => entry.id).sort()).toEqual(
-      [...skills.map((skill) => skill.id), 'computer-use', ...officeSkillIds].sort(),
+      [...skills.map((skill) => skill.id), 'computer-use', ...availableBuiltinSkillIds].sort(),
     );
     expect(all.find((entry) => entry.id === 'computer-use')).toMatchObject({
       name: 'computer-use',
@@ -389,7 +396,7 @@ test('configured aliases keep the first configured identity and reject both bind
     expect(source.configuredId(shared)).toBe('first-pinned');
     expect(listed.entries.map((entry) => source.configuredId(entry))).toEqual([
       'independent',
-      ...officeSkillIds,
+      ...availableBuiltinSkillIds,
     ]);
     expect(listed.states.find((entry) => entry.id === 'disabled')).toMatchObject({
       state: 'disabled',
@@ -405,7 +412,7 @@ test('configured aliases keep the first configured identity and reject both bind
       'skill_version_changed',
     );
     const fresh = await source.list();
-    expect(fresh.entries).toHaveLength(1 + officeSkillIds.length);
+    expect(fresh.entries).toHaveLength(1 + availableBuiltinSkillIds.length);
     expect(fresh.entries[0]!.version).not.toBe(independent.version);
     expect(source.configuredId(fresh.entries[0]!)).toBe('independent');
   } finally {
@@ -504,7 +511,7 @@ test('configured Skill source reports bounded location facts and never reads dis
       state: 'unavailable',
       source: { scope: 'project', origin: 'configured' },
     });
-    expect(listed.entries).toHaveLength(4 + officeSkillIds.length);
+    expect(listed.entries).toHaveLength(4 + availableBuiltinSkillIds.length);
     expect(JSON.stringify(listed.states)).not.toContain(root);
     expect(JSON.stringify(listed.states)).not.toContain('private-body');
   } finally {

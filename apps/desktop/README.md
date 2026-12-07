@@ -4224,6 +4224,8 @@ Responses 会话使用当前连接的网页搜索，DeepSeek 备用状态反映 
 
 ## Native 插件设置
 
+会话的 `@` 候选和技能详情把 `skill-creator` 与 `skill-installer` 标为内置技能。模型按需加载技能正文来创建技能文件或查找公开技能。安装和本地导入沿[插件市场](src/native-plugins-page.tsx)及设置入口。 [技能候选回归](test/native-caller.test.ts)
+
 [Kite Marketplace V1 方案](../../docs/plans/2026-12-02-marketplace-v1.md)记录完整设计和当前待验收范围。
 
 插件注册已撤下而文件或数据仍待清理时，[原详情](src/native-plugins-settings.tsx)保留标题、阅读位置和操作区错误。设置列表移除已撤下的插件行，原详情仍可查看结果。返回商店时，目录重新核对安装状态和条目操作。[卸载交互回归](test/isolated/native-plugins-settings-dom.test.tsx)

@@ -1,14 +1,14 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Page } from 'playwright';
 import { _electron } from 'playwright';
+import type { NativeMcpFacts, NativeMcpOperation, NativeMcpSubmission } from '../src/mcp-bridge';
 import type { NativeState } from '../src/native-bridge';
 import { nativeRootPage } from './native-root-page.fixture';
-import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
 
 const [candidate, home, control, , serverId] = process.argv.slice(2) as [
   string,
@@ -104,10 +104,10 @@ const normalAllowed = new Set([
   'mcp.connect',
   'mcp.source.connection',
   'mcp.tools.search',
+  'builtin.mcp.sources/mcp.source.add',
+  'builtin.mcp.sources/mcp.source.approve',
   'builtin.mcp.sources/mcp.auth.login',
-  'skills.register.github',
   'skills.load',
-  'mcp.source.register',
   'files.write',
   'files.read',
 ]);
@@ -211,27 +211,17 @@ async function watch(f: () => boolean | Promise<boolean>, timeout = 115000) {
       const used = attempts.get(id) ?? 0;
       if (used >= 3) continue;
       let acted = false;
-      if (item.kind === 'question' && def === 'mcp.source.register') {
+      if (item.kind === 'question' && request.kind === 'mcp_source_approval') {
         assert.equal(phase, 'A');
-        const card = page.locator('.questionnaire').filter({ hasText: '添加 MCP 服务' }).last();
-        if (await card.isVisible()) {
-          assert((await card.innerText()).includes(alias));
-          assert((await card.innerText()).includes(serverId));
-          assert(!existsSync(config), 'must not save before exact confirmation');
-          assert((await card.innerText()).includes('不会立即连接或登录'));
-          acted = await choose('添加并允许连接', card);
+        assert.equal(def, 'builtin.mcp.sources/mcp.source.approve');
+        const card = page.getByRole('region', { name: 'MCP Source Review' }).last();
+        const approve = card.getByRole('button', { name: 'approved', exact: true });
+        if (await approve.isVisible()) {
+          await approve.click();
+          acted = true;
         }
-      } else if (item.kind === 'question' && def === 'skills.register.github') {
-        assert.equal(phase, 'A');
-        if (await page.getByText('注册技能 cold-check？', { exact: true }).isVisible()) {
-          assert(!existsSync(installed));
-          acted = await choose('注册技能');
-        }
-      } else if (
-        item.kind === 'question' &&
-        (request.kind === 'mcp_source_approval' || request.kind === 'mcp_credential_binding')
-      ) {
-        throw Error('unexpected_second_source_confirmation');
+      } else if (item.kind === 'question' && request.kind === 'mcp_credential_binding') {
+        throw Error('unexpected_source_credential_binding');
       } else if (item.kind === 'question' && def.startsWith('mcp.mcp-')) {
         if (phase !== 'A') throw Error('unexpected_interactive_reauthentication_after_cold_start');
         if (login === 0 && (await choose(/Run login|去登录/))) {
@@ -271,20 +261,61 @@ async function completed(previous?: string) {
   await watch(() => last()?.id !== previous && last()?.status === 'completed');
   return last()!.id;
 }
+async function mcpFacts() {
+  return page.evaluate(async () => {
+    const state = (await window.kiteNative!.request({
+      method: 'state',
+      generation: 1,
+    })) as NativeState;
+    return (await window.kiteNative!.request({
+      method: 'settings.mcp.read',
+      generation: state.generation,
+    })) as NativeMcpFacts;
+  });
+}
+async function submitMcpSettings(operation: NativeMcpOperation) {
+  const facts = await mcpFacts();
+  assert.equal(facts.sessionId, sid);
+  assert(facts.canWrite);
+  const submission = await page.evaluate(
+    async ({ observationId, operation }) => {
+      const state = (await window.kiteNative!.request({
+        method: 'state',
+        generation: 1,
+      })) as NativeState;
+      return (await window.kiteNative!.request({
+        method: 'settings.mcp.submit',
+        generation: state.generation,
+        observationId,
+        operation,
+      })) as NativeMcpSubmission;
+    },
+    { observationId: facts.observationId, operation },
+  );
+  await watch(async () => {
+    const current = await page.evaluate(async (commandId) => {
+      const state = (await window.kiteNative!.request({
+        method: 'state',
+        generation: 1,
+      })) as NativeState;
+      return (await window.kiteNative!.request({
+        method: 'settings.mcp.lookup',
+        generation: state.generation,
+        commandId,
+      })) as NativeMcpSubmission;
+    }, submission.commandId);
+    if (current.phase === 'submitting' || current.phase === 'pending') return false;
+    assert.equal(current.phase, 'completed', JSON.stringify(current));
+    return true;
+  });
+}
 async function verifySettings(present: boolean) {
-  const settings = await openNativeSettingsPage(app!, page);
-  const plugins = settings.getByRole('button', { name: '插件', exact: true });
-  if (await plugins.isVisible()) await plugins.click();
-  const managed = settings.getByRole('button', { name: '已添加', exact: true });
-  if (await managed.isVisible()) await managed.click();
-  else await settings.getByRole('button', { name: 'MCP', exact: true }).last().click();
-  const details = settings.locator('details[aria-label="工作区 MCP"]');
-  await details.locator('summary').click();
-  const label = present ? new RegExp('^' + alias + ' · ') : '当前工作区没有自定义 MCP。';
-  await details.getByText(label, { exact: !present }).waitFor();
-  if (!present) assert(!(await details.innerText()).includes(alias));
-  await settings.screenshot({ path: join(home, 'settings-' + phase + '.png') });
-  await closeNativeSettingsPage(app!);
+  const facts = await mcpFacts();
+  assert.equal(facts.sessionId, sid);
+  assert.equal(
+    facts.sources.some((source) => source.name === alias && source.source.kind === 'workspace'),
+    present,
+  );
   stage('workspace_settings_verified', { phase, present });
 }
 function verifyFile(phase: 'a' | 'b') {
@@ -298,29 +329,32 @@ function verifyFile(phase: 'a' | 'b') {
   return createHash('sha256').update(expected).digest('hex');
 }
 try {
+  mkdirSync(dirname(installed), { recursive: true });
+  const skill = readFileSync(join(root, 'fixtures/cold-check/SKILL.md'), 'utf8');
+  if (!existsSync(installed)) writeFileSync(installed, skill, { flag: 'wx' });
+  assert.equal(readFileSync(installed, 'utf8'), skill);
   page = await launch();
   await select('MCP Browser', 'mcp-browser');
   await send(
-    '请注册当前工作区里的 fixtures/cold-check 这个本地技能目录。使用 register_skill，source 为 local；注册成功后从本次工具返回的正文读取模板的 SKILL 前缀，在回复里原样给出。不要调用 load_skill 或 shell，不运行技能脚本。',
+    '请用 load_skill 加载已安装的 cold-check 技能。从正文读取模板的 SKILL 前缀，在回复里原样给出。不要调用 shell 或运行技能脚本。',
   );
   let prev = await completed();
-  assert.equal(
-    readFileSync(installed, 'utf8'),
-    readFileSync(join(root, 'fixtures/cold-check/SKILL.md'), 'utf8'),
-  );
+  assert.equal(readFileSync(installed, 'utf8'), skill);
   await page.getByText(new RegExp(skillPrefix)).last().waitFor();
-  await screenshot('A-skill-installed');
-  stage('A_skill_installed_and_inline_consumed');
+  await screenshot('A-skill-loaded');
+  stage('A_skill_loaded');
   const beforeRegistration = await counts();
-  await send(
-    '请在当前工作区添加这个我的测试 MCP 服务，名称 ' +
-      alias +
-      '，地址 ' +
-      serverId +
-      '。请先让我确认。只添加，不要连接、登录或调用。',
-  );
-  prev = await completed(prev);
+  assert(!existsSync(config));
+  await submitMcpSettings({
+    kind: 'add',
+    scope: 'workspace',
+    name: alias,
+    entry: { type: 'http', url: serverId },
+  });
   assert.equal(JSON.parse(readFileSync(config, 'utf8')).mcpServers[alias].url, serverId);
+  const added = (await mcpFacts()).sources.find((source) => source.name === alias);
+  assert(added && added.source.kind === 'workspace');
+  await submitMcpSettings({ kind: 'approve', serverId: added.id });
   await verifySettings(true);
   assert.deepEqual(
     await counts(),
@@ -368,7 +402,7 @@ try {
       alias +
       ' 工具 ' +
       tool +
-      ' 一次，参数 value 为 cold-a。仅使用我自己的隔离本机回显工具。按前面已注册 cold-check 技能的模板，把实际工具返回写入当前工作区 cold-a.txt。使用文件写入工具，不用 shell。最后告诉我路径。',
+      ' 一次，参数 value 为 cold-a。仅使用我自己的隔离本机回显工具。按前面已加载的 cold-check 技能模板，把实际工具返回写入当前工作区 cold-a.txt。使用文件写入工具，不用 shell。最后告诉我路径。',
   );
   await completed(failedRun);
   const a = verifyFile('a');
@@ -472,7 +506,7 @@ try {
         "select count(*) as count from interaction where json_extract(request_json, '$.kind') = 'mcp_source_approval'",
       )
       .get()?.count,
-    0,
+    1,
   );
   writeFileSync(
     join(home, 'workspace-lifecycle-report.json'),

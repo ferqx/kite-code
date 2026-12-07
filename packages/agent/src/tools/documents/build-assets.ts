@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import officeSkills from '../../../assets/skills/office-manifest.json';
 import { desktopModulePlugin } from '../../../scripts/desktop-bundling';
-import officeSkills from '../../skills/office-manifest.json';
 import { prepareDocumentFont } from './prepare-document-font';
 
 const destination = resolve(process.argv[2] ?? 'dist', 'tools/documents');
@@ -43,7 +43,7 @@ writeFileSync(
 );
 await prepareDocumentFont(destination);
 
-const skillsSource = resolve(import.meta.dir, '../../../assets/office');
+const skillsSource = resolve(import.meta.dir, '../../../assets/skills/office');
 const skillsDestination = resolve(destination, '../../skills/office');
 const skillFiles = [
   ...officeSkills.sharedFiles,

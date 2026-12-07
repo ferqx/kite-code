@@ -134,11 +134,6 @@ test('Skills reject escaped paths and oversized/binary text locally, preserving 
       locations: [join(outside, 'SKILL.md')],
     });
     expect((await escaped.list()).errors[0]?.code).toBe('skill_path_denied');
-    writeFileSync(join(root, 'SKILL.md'), '[reference](../secret.txt)');
-    const traversal = (await source.list()).entries[0]!;
-    await expect(source.load({ id: traversal.id })).rejects.toMatchObject({
-      code: 'skill_resource_denied',
-    });
     writeFileSync(join(root, 'SKILL.md'), 'x'.repeat(20));
     const bounded = createSkillSource({
       trustedRoots: [root],
@@ -158,6 +153,31 @@ test('Skills reject escaped paths and oversized/binary text locally, preserving 
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('loads Markdown with links outside the Skill and exposes only local resources', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kite-skills-links-'));
+  const source = createSkillSource({ trustedRoots: [root], locations: [root] });
+  try {
+    const body = '[parent](../../../AGENTS.md) [absolute](/secret.txt) [reference](guide.md)';
+    writeFileSync(join(root, 'SKILL.md'), body);
+    writeFileSync(join(root, 'guide.md'), 'Local reference');
+    const { id: skillId, version } = (await source.list()).entries[0]!;
+    const loaded = await source.load({ id: skillId, version });
+    expect(loaded.body).toBe(body);
+    expect(loaded.resources.map(({ path }) => path)).toEqual(['guide.md']);
+    for (const path of ['../../../AGENTS.md', '/secret.txt']) {
+      await expect(source.readResource({ skillId, version, path })).rejects.toMatchObject({
+        code: 'skill_resource_denied',
+      });
+    }
+    expect(await source.readResource({ skillId, version, path: 'guide.md' })).toMatchObject({
+      body: 'Local reference',
+    });
+  } finally {
+    await source.dispose();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

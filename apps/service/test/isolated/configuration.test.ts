@@ -572,8 +572,6 @@ test('ordinary paired Auto reads directly and reviews exact-baseline edits while
       'read_file',
       'view_images',
       'reinspect_images',
-      'propose_mcp_source',
-
       'write_file',
       'edit_file',
       'spawn_agent',
@@ -1462,7 +1460,7 @@ test('ordinary Office skill readers depend on Shell, not browser availability, a
         unifiedBrowser,
       ).tools.map((tool) => tool.id);
       expect(ids.filter((id) => id === 'skills.load')).toHaveLength(1);
-      expect(ids.filter((id) => id === 'skills.resource')).toHaveLength(1);
+      expect(ids).not.toContain('skills.resource');
       expect(new Set(ids).size).toBe(ids.length);
     }
   }

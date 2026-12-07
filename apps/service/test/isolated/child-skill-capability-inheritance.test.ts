@@ -169,6 +169,8 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
   );
   const parentSkillIds = selectedSkills ?? [
     'computer-use',
+    'kite.skill-creator',
+    'kite.skill-installer',
     'office.docx',
     'office.pdf',
     'office.pptx',
@@ -280,8 +282,11 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
       ).toBe(true);
       expect(parents.get(role)!.requests.length).toBeGreaterThanOrEqual(2);
       const parentToolNames = parents.get(role)!.requests[0]!.tools.map((tool) => tool.id);
-      expect(parentToolNames).toContain('propose_mcp_source');
-      expect(parentToolNames).toContain('register_skill');
+      expect(parentToolNames).not.toContain('propose_mcp_source');
+      expect(parentToolNames).not.toContain('register_skill');
+      expect(
+        (parentFacts.tools as { id: string }[]).some(({ id }) => id === 'skills.register.github'),
+      ).toBe(false);
       expect(
         (await store.listExecutions(role)).filter(
           (execution) => execution.definitionId === 'task.spawn',

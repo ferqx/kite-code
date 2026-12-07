@@ -595,6 +595,14 @@ Core 用同一选区与历史上界读取已提交 Skill 回执，核 Store、�
 
 Service 依据实际注册的知识源资格签发系统级内置 Skill 目录。项目、用户和插件目录保持用户级数据的信任边界。Agent 核目录的来源身份、范围与角色，新请求封存实际提供的目录。装配和验证归 [Service](../../apps/service/README.md#同源-skill-知识目录)。
 
+新模型请求用 `load_skill` 加载正文。`read_file` 读取技能资料时沿本次 Run 选择的准确来源、技能版本及声明路径核验，内置与受管资料地址只提供单文件只读访问。原 Run 封存的 `skills.resource` 继续按原目录恢复，读取回执沿原归属。[Service 知识目录](../../apps/service/README.md#同源-skill-知识目录)
+
+桌面用户通过插件市场或设置确认技能安装。新 Run 移除技能注册工具，已封存的 `skills.register.github` v1 仅按原桌面 Run 的能力配置继续校验和恢复。[历史注册与安装](../../apps/service/README.md#桌面技能安装与历史注册)
+
+`skill-installer` 的官方 GitHub 查找指引随内置技能正文提供，由模型使用本轮可用的联网工具。插件市场和用户设置负责安装与本地导入。 [技能正文](../../packages/agent/assets/skills/skill-installer/SKILL.md)
+
+新 Run 的模型目录移除 `propose_mcp_source`。MCP 新增沿宿主现有的市场、设置和项目配置入口。已封存 `mcp.source.register` v1 的原 Run 继续使用准确的历史定义，连接和工具调用仍独立核验。[MCP 来源装配](../../apps/service/README.md#自定义-mcp-表单与启动配置)
+
 受管插件的共享资料仅沿原 Run 绑定的安装快照取得。技能内引用和原安装清单均须命中，真实文件必须处于同一包根内并通过原始字节摘要校验。装配已核对路径时沿既有 Skill 知识角色提供给后续请求。普通项目和用户技能不取得插件包根的读取资格。[Service owner](../../apps/service/README.md#同源-skill-知识目录)
 
 接续首先核准确原封存请求。根任务普通 Model 的可证未派发、无派生效果和同源内容变化可持久退役该尝试，原 Run 最多保存一个对应后继。退役切点已有受理引导时，同一事务应用原引导。后继完成后，工具仍沿实际成功 Model 的 Step、原调用和已封存 Skill 内容确认恢复资格。上下文超限的减量派发、摘要发布与已确认工具效果沿各自独立证明。 [恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md) · [压缩 owner](../../packages/agent/src/storage/sqlite/context/compression.README.md)

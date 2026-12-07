@@ -372,6 +372,8 @@ test('unselected local errors do not gate default assembly; explicit selectors s
     // The built-in knowledge is available, but does not become a user configuration.
     expect(assembly.snapshotFacts.skills.map((s) => s.id)).toEqual([
       'good',
+      'kite.skill-creator',
+      'kite.skill-installer',
       'office.docx',
       'office.pdf',
       'office.pptx',

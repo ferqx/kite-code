@@ -933,6 +933,8 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 ## 同源 Skill 知识目录
 
+新 Run 通过 `load_skill` 取得技能正文，参考资料由模型用 `read_file` 按需读取。项目技能摘要提供已核实的技能目录。内置和位于工作区外的技能由 [Skill 文件读取](src/skill-file-reads.ts)解析 `load_skill` 提供的只读地址，沿本次 Run 的技能绑定和版本读取声明资料。资料内容摘要进入本次文件读取授权，实际执行前重新核对。文件读取支持行范围和分页。旧 Run 的 `skills.resource` 由原封存目录恢复。[设计取舍](../../.agents/notes/implemented/simplification/2026-12-07-read-skill-files-with-read-file.md)
+
 受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。共享资料清单读取上限为 16 MiB；超限只让共享资料不可用，技能正文仍可加载。技能声明的包内父相对引用经 Agent 核对文件路径和原始字节摘要后才交付。已验证的原路径随知识正文在工具结果及后继请求中提供，保留正文版本和资源回执各自的身份。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
 
 [Workspace 装配](src/assembly.ts)按实际绑定的注册知识源判断内置身份。本轮可用内置摘要作为 `skills.catalogue.builtin` 进入系统上下文。项目、用户和插件摘要作为带 Kite 来源标记的 `skills.catalogue.external` 用户级数据。目录包括模型使用的技能 ID、名称、描述和所需能力。来源摘要按完整目录正文计算，角色和来源身份随当次模型请求封存。
@@ -1027,7 +1029,9 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 
 ### 自定义 MCP 表单与启动配置
 
-用户设置的 Add 支持闭合结构化声明：STDIO 的 `command`、`args`、`env`、`envPassthrough`、`cwd`；HTTP 的 `url`、`bearerTokenEnv`、`headers`、`headersFromEnv`。Main、Service 和 SQL HostMutation 复核同一[非秘密声明语法](../../packages/agent/src/config/mcp-entry.ts)，请求和冷回执保原字段与摘要，不增加公开协议／工具版本。普通 Session Source Add 工具的既有 basic 输入保持。实际发布仍经完整 Source CAS、准确 creation marker 与原 HostMutation 回执。
+用户设置的 Add 支持闭合结构化声明：STDIO 的 `command`、`args`、`env`、`envPassthrough`、`cwd`；HTTP 的 `url`、`bearerTokenEnv`、`headers`、`headersFromEnv`。Main、Service 和 SQL HostMutation 复核同一[非秘密声明语法](../../packages/agent/src/config/mcp-entry.ts)，请求和冷回执保原字段与摘要，不增加公开协议／工具版本。现有的 Session 来源添加 Action 保留原声明输入。实际发布仍经完整 Source CAS、准确 creation marker 与原 HostMutation 回执。
+
+新 Run 的模型目录移除 `propose_mcp_source`，包括旧配置显式列出该工具的情况。只有原 Run 封存了 `builtin.mcp.sources` 的 `mcp.source.register` v1 才重新选择旧 Tool。已有来源继续通过模型的来源目录和连接能力使用。原用户设置、插件市场和项目来源走各自的配置入口及授权。[装配与恢复回归](test/isolated/mcp-source-default-configuration.test.ts)
 
 [启动配置](src/mcp-launch-configuration.ts)仅在保存时将明确命令名解析为宿主 PATH 中的准确程序，忽略当前目录和相对 PATH 项，并展开 `~/` 工作目录；不执行命令或安装依赖。Windows `npx`／`npm` 的已知安装布局转换为准确 Node `.exe` 与 CLI 脚本 argv，任意批处理包装器继续拒绝；底层 port 仍只接收绝对程序和独立 argv。设置中的 STDIO 初始化期限为60秒，HTTP保持10秒；原取消和已停止／未知资源语义不变，SDK request timeout 映射为有限连接超时提示。 插件目录经同一个启动配置解析器进入 Electron Main。运行时校验直接引用 MCP 声明模块，[Node 打包回归](../desktop/test/isolated/native-mcp-input-node.test.ts)核对插件目录能从独立 CJS 制品启动。
 
@@ -1299,9 +1303,13 @@ Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用
 普通搜索按获准的 Tool Execution 派发，Service 不为每个 Run 设置搜索次数上限。派发去重、历史预留兼容和 SQLite 回归见[普通网页搜索](../../packages/agent/src/tools/web-search/README.md)。
 
 
-### 会话内注册用户技能
+### 桌面技能安装与历史注册
 
-桌面主会话的 [注册技能工具](src/conversation-skill-registration.ts) 对模型公开为 `register_skill`，保持既有持久定义 `skills.register.github` v1。它接受固定版本的 GitHub 目录、相对当前执行工作树的本地目录和无跳转的公开 HTTPS 技能文档。GitHub 只读取目标目录；本地来源经过工作树与保护路径校验；直接 HTTPS 使用独立联网确认及绑定调用的 DNS/TLS 准入。注册确认绑定 Store、Session、Run、Execution、尝试序号及精确快照摘要。拒绝不写用户目录，批准后同名不覆盖。安装后使用常规技能读取规则校验已批准文档摘要，并把正文通过工具执行专属制品交给模型，不将正文附到简短工具提示，也不自动执行或提升能力。
+桌面公开技能安装沿插件市场接口和用户确认处理。本地目录由用户在插件设置中选择。新 Run 的模型工具目录移除 `register_skill`。仅当原 Run 已封存 `builtin.skills.registration` 下的 `skills.register.github` v1 时装配旧执行入口。旧回执、安装快照和确认绑定沿原记录读取。
+
+内置 `skill-installer` 以 `kite.skill-installer` 身份进入同源目录。正文指引模型通过当前可用的联网工具查阅 Codex 和 Claude Code 的官方 GitHub 目录或 skills.sh，再说明 Kite 的添加入口。市场与设置处理安装和本地导入。 [技能正文](../../packages/agent/assets/skills/skill-installer/SKILL.md)
+
+内置 `skill-creator` 以 `kite.skill-creator` 身份进入同源目录。Service 在模型请求中提供摘要，正文经 `load_skill` 按需读取。模型通过本轮已授权的文件工具写入或修改技能文件。 [技能正文](../../packages/agent/assets/skills/skill-creator/SKILL.md) · [加载与写入回归](test/isolated/assembly-http.test.ts)
 
 默认子 Agent 装配从父轮封存的工具中继承能力，并按准确的扩展、定义及版本排除工作区 MCP 来源提议 `mcp.source.register` v1 和桌面用户技能注册 `skills.register.github` v1 这两项根会话能力。[子配置](src/child-configuration.ts) · [能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)
 

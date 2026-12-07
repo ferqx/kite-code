@@ -31,6 +31,7 @@ export interface SkillDocument extends SkillSummary {
 export interface SkillBody extends SkillDocument {
   resources: { id: string; path: string }[];
   sharedResourcePaths?: string[];
+  fileReadBody?: string;
 }
 export interface SkillSourceOptions {
   knowledgeScope?: KnowledgeReadScope;
@@ -155,6 +156,8 @@ export function createSkillSource(options: SkillSourceOptions) {
     });
   }
   const hasParent = (path: string) => path.split(/[\\/]/).includes('..');
+  const isLocalResourcePath = (path: string) =>
+    !isAbsolute(path) && path.length <= 4096 && !hasParent(path);
   function sharedTarget(location: string, path: string) {
     const reference = /^((?:\.\.\/)+)([^\p{Cc}\s\\<>:"|?*#%]+)$/u.exec(path);
     if (!shared || !reference || path.length > 4096) return;
@@ -254,9 +257,7 @@ export function createSkillSource(options: SkillSourceOptions) {
         sharedReferences.set(path, sharedTarget(current.location, path));
         continue;
       }
-      if (isAbsolute(path) || path.length > 4096 || hasParent(path))
-        throw new SkillError('skill_resource_denied');
-      add(path);
+      if (isLocalResourcePath(path)) add(path);
     }
     if (shared) {
       // Imported Skills also use inline code spans for literal Markdown file references.
@@ -354,6 +355,7 @@ export function createSkillSource(options: SkillSourceOptions) {
             throw cause;
           }
         } else {
+          if (!isLocalResourcePath(input.path)) throw new SkillError('skill_resource_denied');
           if (!skill.resources.some((resource) => resource.path === input.path))
             throw new SkillError('skill_resource_not_declared');
           value = await read(resolve(skill.location, '..', input.path), files);

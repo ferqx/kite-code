@@ -387,7 +387,12 @@ test('global Skills reads only merged user configuration and trusted user/Profil
       });
       all.push(...page.entries);
     }
-    const builtinIds = new Set(['computer-use', ...officeEntries.map(({ id }) => id)]);
+    const builtinIds = new Set([
+      'computer-use',
+      'kite.skill-creator',
+      'kite.skill-installer',
+      ...officeEntries.map(({ id }) => id),
+    ]);
     expect(all.filter((row) => builtinIds.has(row.id)).map((row) => row.id)).toEqual([
       ...builtinIds,
     ]);
@@ -469,6 +474,8 @@ test('global user source lists builtins without creating a missing configuration
           requiredCapabilities: ['browser.execute'],
           missingCapabilities: ['browser.execute'],
         },
+        { id: 'kite.skill-creator', name: 'skill-creator', source: null, state: 'available' },
+        { id: 'kite.skill-installer', name: 'skill-installer', source: null, state: 'available' },
         ...officeEntries,
       ],
       complete: true,

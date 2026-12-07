@@ -15,9 +15,11 @@ const officeSkills = [
   ['xlsx', 'xlsx'],
 ] as const;
 
-test('packaged registry lists the OfficeCLI and PDF skills alongside computer use', () => {
+test('packaged registry lists all built-in skills', () => {
   expect(createBuiltinSkillSources().map(({ id }) => id)).toEqual([
     'computer-use',
+    'kite.skill-creator',
+    'kite.skill-installer',
     ...officeSkills.map(([key]) => `office.${key}`),
   ]);
 });

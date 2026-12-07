@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import upstream from '../../assets/skills/office-manifest.json';
 import { SkillError, type SkillSummary } from './index';
-import upstream from './office-manifest.json';
 
 type OfficeSkill = keyof typeof upstream.skills;
 type File = (typeof upstream.skills)[OfficeSkill]['files'][number];
@@ -13,7 +13,7 @@ const hash = (value: Uint8Array | string) => createHash('sha256').update(value).
 export function bundledOfficeSkillDirectory(): string | undefined {
   const roots =
     import.meta.file === 'office-source.ts'
-      ? [join(import.meta.dirname, '..', '..', 'assets', 'office')]
+      ? [join(import.meta.dirname, '..', '..', 'assets', 'skills', 'office')]
       : [join(import.meta.dirname, 'office'), join(import.meta.dirname, 'skills', 'office')];
   for (const root of roots) {
     if (!existsSync(root)) continue;

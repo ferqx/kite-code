@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { AgentError, ConfigurationPreparationCleanupError } from '@kite-ai/agent';
 import type { JsonObject, NamedConfiguration } from '@kite-ai/agent/config';
 import { estimateModelContext } from '@kite-ai/agent/context-estimate';
@@ -37,16 +37,18 @@ import {
   isManagedPluginSkillId,
   type SealedPluginSkill,
 } from './installed-user-skills';
+import { isSkillFilePath, skillFilePath, skillFileTarget } from './skill-file-reads';
 import { createConfiguredSkillSource } from './skill-source';
 
 const fileIds = ['files.read', 'files.write', 'files.edit'];
 const optionalFileIds = ['files.view_images', 'files.reinspect_images'];
-const skillIds = ['skills.load', 'skills.resource'];
+export const legacySkillResourceToolId = 'skills.resource';
+const skillIds = ['skills.load', legacySkillResourceToolId];
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 function source(id: string, kind: string, content: string): ContextSource {
   return { id, kind, scope: 'run-knowledge', digest: digest(content), content };
 }
-function skillBodyContent(skill: SkillBody): string {
+function legacySkillBodyContent(skill: SkillBody): string {
   if (!skill.sharedResourcePaths?.length) return skill.body;
   return `${skill.body}\n\nKite package resource paths (pass an exact path to read_skill_resource):\n${JSON.stringify(skill.sharedResourcePaths)}`;
 }
@@ -380,7 +382,48 @@ export async function createWorkspaceAssembly(options: {
         throw new AgentError(error instanceof SkillError ? error.code : 'skill_unavailable');
       }
     }
-    const tools: ToolDefinition[] = skillIds.map((id) => ({
+    const legacySkillReads = selectedToolIds.includes(legacySkillResourceToolId);
+    const workspaceSkillDirectory = (
+      skill: Pick<SkillSummary, 'id' | 'location'>,
+    ): string | undefined => {
+      if (!isAbsolute(skill.location) || skillSource.installedBinding(skill)) return;
+      const path = relative(root, skill.location);
+      if (path && !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`))
+        return dirname(skill.location);
+      return undefined;
+    };
+    function skillBodyContent(id: string, skill: SkillBody) {
+      if (legacySkillReads) return legacySkillBodyContent(skill);
+      const text = skill.fileReadBody ?? skill.body;
+      if (
+        !selectedToolIds.includes('files.read') ||
+        workspaceSkillDirectory(skill) ||
+        !skill.resources.length
+      )
+        return text;
+      const paths = Object.fromEntries(
+        skill.resources.map(({ path }) => [path, skillFilePath(id, skill.version, path)]),
+      );
+      return `${text}\n\nSkill file paths for read_file:\n${JSON.stringify(paths)}`;
+    }
+    async function readSkillFile(path: string) {
+      const target = skillFileTarget(path);
+      const skill = await body(target.id, target.version);
+      if (workspaceSkillDirectory(skill)) throw new AgentError('skill_resource_denied');
+      try {
+        return await skillSource.readResource({
+          skillId: skill.id,
+          version: skill.version,
+          path: target.path,
+          availableCapabilities: allowed,
+        });
+      } catch (error) {
+        if (error instanceof KnowledgeReadCleanupError) throw error;
+        throw new AgentError(error instanceof SkillError ? error.code : 'skill_unavailable');
+      }
+    }
+    const activeSkillTools = legacySkillReads ? skillIds : ['skills.load'];
+    const tools: ToolDefinition[] = activeSkillTools.map((id) => ({
       id,
       version: '1',
       model: {
@@ -420,7 +463,7 @@ export async function createWorkspaceAssembly(options: {
             return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
           if (id === 'skills.load') {
             const sourceId = skillKnowledgeSourceId(value.id);
-            const content = skillBodyContent(selected);
+            const content = skillBodyContent(value.id, selected);
             const alreadyLoaded = await skillContentAlreadyVisible(
               context,
               id,
@@ -503,7 +546,7 @@ export async function createWorkspaceAssembly(options: {
         )
           return [];
         const path = request.input.path;
-        if (typeof path !== 'string' || path.includes('\0')) return [];
+        if (typeof path !== 'string' || isSkillFilePath(path) || path.includes('\0')) return [];
         // A rejected file target contributes no project instructions. The Files
         // boundary still rejects it as an ordinary Tool result, allowing the Run
         // to explain the failure without reading beyond its Workspace.
@@ -573,12 +616,17 @@ export async function createWorkspaceAssembly(options: {
         const builtin = catalogue === 'builtin';
         const entries = current
           .filter((entry) => entry.builtin === builtin)
-          .map(({ id, name, description, requiredCapabilities }) => ({
-            id,
-            name,
-            description,
-            requiredCapabilities,
-          }));
+          .map(({ id, sourceId, location, name, description, requiredCapabilities }) => {
+            const directory =
+              !legacySkillReads && workspaceSkillDirectory({ id: sourceId, location });
+            return {
+              id,
+              name,
+              description,
+              requiredCapabilities,
+              ...(directory ? { directory } : {}),
+            };
+          });
         if (entries.length)
           result.push({
             ...source(
@@ -628,7 +676,7 @@ export async function createWorkspaceAssembly(options: {
         const sourceId = skillKnowledgeSourceId(id);
         if (selection?.skillBodyIds && !selection.skillBodyIds.has(sourceId)) continue;
         const selected = await checkpointBody(id);
-        if (selected) result.push(source(sourceId, 'skill', skillBodyContent(selected)));
+        if (selected) result.push(source(sourceId, 'skill', skillBodyContent(id, selected)));
       }
       const resourceIds = new Set([
         ...(selection?.skillResourceIds ?? []),
@@ -751,6 +799,7 @@ export async function createWorkspaceAssembly(options: {
     return {
       extensions,
       toolIds: [...selectedToolIds],
+      readSkillFile,
       sources,
       knowledgeScope: skillSource.knowledgeScope,
       skillConfigurations: [

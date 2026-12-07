@@ -5,6 +5,13 @@ import { chromium } from 'playwright';
 
 for (const scenario of [
   {
+    name: 'the former skill installer command submits as ordinary conversation text',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--installer-text'],
+    env: {},
+    completed: '"installerTextCases":1',
+  },
+  {
     name: 'the composer executes compression once and preserves the next draft through the original result',
     runner: 'prompt-send-browser-runner.fixture.ts',
     args: ['--compression'],

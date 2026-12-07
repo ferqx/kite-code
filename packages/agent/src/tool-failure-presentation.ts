@@ -95,8 +95,7 @@ const explanations: Readonly<Record<string, string>> = {
     'This target is outside the permitted output directory. Use the registered output path and its creation rules.',
   file_dispatch_scope_changed:
     'The file authorization or target identity changed before publication could be verified. Inspect the original result and current scope before continuing.',
-  skill_input_invalid:
-    'Use skill_id from the current catalogue. For read_skill_resource, also use the path declared by that skill.',
+  skill_input_invalid: 'Use the skill_id from the current catalogue.',
   skill_not_discovered:
     'The requested skill is not in the current trusted catalogue. Use an actually discovered skill.',
   skill_version_changed:

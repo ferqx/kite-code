@@ -45,6 +45,7 @@ async function fixture(
     broken?: boolean;
     disabled?: boolean;
     stoppedStdio?: boolean;
+    retiredToolConfigured?: boolean;
     register?: boolean;
     registrationMode?: 'accept_edits' | 'auto' | 'full';
     validRegistrationReview?: boolean;
@@ -265,7 +266,10 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
           credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
         },
       ],
-      tools: [{ id: 'files.read', definitionVersion: '5' }],
+      tools: [
+        { id: 'files.read', definitionVersion: '5' },
+        ...(options.retiredToolConfigured ? [{ id: 'mcp.source.register' }] : []),
+      ],
       ...(options.disabled ? { mcp: [] } : {}),
     }),
   );
@@ -309,7 +313,19 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     permissions: host.permissions!,
     extensions: host.extensions,
     supportsExtensionInputs: host.supportsExtensionInputs,
-    resolveRunConfiguration: host.resolveRunConfiguration,
+    async resolveRunConfiguration(input) {
+      const binding = await host.resolveRunConfiguration!(input);
+      if (!options.register || !input.command.id.startsWith('register')) return binding;
+      // Create the original tool selection so the legacy adapter can still exercise its approvals.
+      return {
+        ...binding,
+        toolIds: [...(binding.toolIds ?? []), 'mcp.source.register'],
+        async readStepCapabilities(context) {
+          const step = await binding.readStepCapabilities!(context);
+          return { ...step, toolIds: [...(step.toolIds ?? []), 'mcp.source.register'] };
+        },
+      };
+    },
     resolveRecoveryRunConfiguration: host.resolveRecoveryRunConfiguration,
   });
   host.permissionManagement?.(runtime);
@@ -422,8 +438,10 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       return (await store.getView('s')).runs.find((run) => run.originCommandId === workId)!;
     },
     async queryAfterColdRestart(sessionIds: string[]) {
+      client.disposeNetwork();
       await service.close();
       serviceClosed = true;
+      await workspaceSerialLocks?.close();
       const coldStore = await openSqliteStore({
         dataRoot: profile.dataRoot,
         profile: profile.profile,
@@ -470,10 +488,13 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
         );
       } finally {
         await coldService.close();
+        await coldLocks.close();
       }
     },
     async close() {
+      client.disposeNetwork();
       if (!serviceClosed) await service.close();
+      await workspaceSerialLocks?.close();
       provider.stop(true);
       remote.stop(true);
       rmSync(root, { recursive: true, force: true });
@@ -493,6 +514,7 @@ test('default raw user MCP selection reaches actual Model and independently appr
     const directoryApproval = await f.pending();
     expect(directoryApproval.definitionId).toBe('mcp.sources.list');
     expect(f.bodies).toHaveLength(1);
+    expect(JSON.stringify(f.bodies[0]!.tools)).not.toContain('propose_mcp_source');
     expect(f.rpc).toEqual([]);
     await f.approve(directoryApproval);
     const connect = await f.pending();
@@ -558,6 +580,47 @@ test('default raw user MCP selection reaches actual Model and independently appr
     await f.close();
   }
 }, 25000);
+
+test('a configured MCP registration tool is retired for new Runs and restored only with the original manifest identity', async () => {
+  const f = await fixture({ retiredToolConfigured: true, disabled: true });
+  try {
+    await f.submit();
+    const run = await f.done();
+    expect(run.status).toBe('completed');
+    expect(JSON.stringify(f.bodies[0]!.tools)).not.toContain('propose_mcp_source');
+    const original = run.configuration as {
+      tools: { id: string; version: string; extensionId: string }[];
+    };
+    expect(original.tools.map(({ id }) => id)).not.toContain('mcp.source.register');
+    const input = {
+      run,
+      command: (await f.runtime.getCommand(run.originCommandId))!,
+      session: (await f.runtime.getSession('s'))!,
+      workspace: (await f.runtime.getWorkspace('w'))!,
+      signal: AbortSignal.timeout(5000),
+    };
+    for (const extensionId of ['builtin.mcp.sources', 'different.extension']) {
+      const configuration = {
+        ...original,
+        tools: [...original.tools, { id: 'mcp.source.register', version: '1', extensionId }],
+      };
+      const binding = await f.host.resolveRecoveryRunConfiguration!({
+        ...input,
+        run: { ...run, configuration },
+      });
+      try {
+        expect(binding.toolIds?.includes('mcp.source.register')).toBe(
+          extensionId === 'builtin.mcp.sources',
+        );
+      } finally {
+        await binding.dispose?.();
+      }
+    }
+    expect((await f.runtime.getRun(run.id))!.configuration).toEqual(run.configuration);
+  } finally {
+    await f.close();
+  }
+}, 15000);
 
 test('default selected source recovery rejects changed raw source before Model credential lookup and does not retag the original binding', async () => {
   const f = await fixture();
@@ -852,6 +915,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const) {
       await f.done();
       const nextTools = f.bodies.at(-1)?.tools as { function: { name: string } }[];
       expect(nextTools.some((t) => t.function.name === 'connect_mcp_server')).toBe(true);
+      expect(nextTools.some((t) => t.function.name === 'propose_mcp_source')).toBe(false);
     } finally {
       await f.close();
     }

@@ -49,6 +49,7 @@ import type {
 } from '@kite-ai/agent/storage';
 import { createPermissionManagement } from './permission-management';
 import { resolveSessionExecutionRoot } from './session-execution-root';
+import { withSkillFileReads } from './skill-file-reads';
 
 const maxBytes = 16 * 1024 * 1024;
 const maxMessages = 8192;
@@ -116,6 +117,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
   profile: ProfileSelection;
   userConfigurationRoot?: string;
   runtime(): AgentRuntime;
+  readSkillFile?: Parameters<typeof withSkillFileReads>[0]['read'];
   /** Actual trusted loader selections, never Model, JSONC or a public query. Called only in scope. */
   runtimeAssets(): readonly string[];
 }) {
@@ -1133,6 +1135,12 @@ export function createDefaultFileCheckpointConfiguration(options: {
         ),
   );
   const fileDescriptions = new Map(extension.tools?.map((tool) => [tool.id, tool.description]));
+  const skillFiles =
+    options.readSkillFile &&
+    withSkillFileReads({
+      tools: planFiles.tools!,
+      read: options.readSkillFile,
+    });
   function describeFilePath(schema: ToolDefinition['inputSchema']): ToolDefinition['inputSchema'] {
     const properties = object(schema.properties ?? null)!;
     return {
@@ -1147,7 +1155,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       },
     };
   }
-  const tools = [...planFiles.tools!, images.tool, reinspect].map((tool) => {
+  const tools = [...(skillFiles?.tools ?? planFiles.tools!), images.tool, reinspect].map((tool) => {
     const operation = fileDescriptions.get(tool.id);
     if (operation === undefined) return tool;
     return {
@@ -1249,6 +1257,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
           const input = object(request.input);
           if (
             typeof input?.path !== 'string' ||
+            skillFiles?.matches(request.input) ||
             (await images.describeRequest(request)) ||
             (await planFiles.describeRequest(request)) ||
             (await inputFiles.describeRequest(request)) ||
@@ -1279,6 +1288,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
         async prepareTool(request, decision) {
           // Scoped input/plan/image adapters keep their own authorization contracts.
           if (
+            skillFiles?.matches(request.input) ||
             (await images.describeRequest(request)) ||
             (await planFiles.describeRequest(request)) ||
             (await inputFiles.describeRequest(request))
@@ -1388,6 +1398,8 @@ export function createDefaultFileCheckpointConfiguration(options: {
       request: import('@kite-ai/agent/extensions').AuthorizationRequest,
       policy?: Readonly<PermissionPolicySnapshot>,
     ) {
+      const skillFile = await skillFiles?.describeRequest(request);
+      if (skillFile) return skillFile;
       const special =
         (await images.describeRequest(request)) ??
         (await planFiles.describeRequest(request)) ??

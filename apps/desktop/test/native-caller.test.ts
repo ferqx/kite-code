@@ -99,6 +99,8 @@ test('prompt references include available skills and preserve verified sources w
     ['code-simplification', 'code-simplification', 'workspace'],
     ['computer-use', 'computer-use', 'builtin'],
     ['document-before-commit', 'document-before-commit', 'workspace'],
+    ['kite.skill-creator', 'skill-creator', 'builtin'],
+    ['kite.skill-installer', 'skill-installer', 'builtin'],
     ['legacy', 'legacy-skill', undefined],
     ['office.docx', 'docx', 'builtin'],
     ['office.pdf', 'pdf', 'builtin'],
@@ -166,6 +168,14 @@ test('prompt references include available skills and preserve verified sources w
       source,
     }));
     expect(await search('')).toEqual({ kind: 'input.references.search', entries: expected });
+    expect(await search('skill-creator')).toEqual({
+      kind: 'input.references.search',
+      entries: expected.filter(({ id }) => id === 'kite.skill-creator'),
+    });
+    expect(await search('skill-installer')).toEqual({
+      kind: 'input.references.search',
+      entries: expected.filter(({ id }) => id === 'kite.skill-installer'),
+    });
     expect(await search('office.')).toEqual({
       kind: 'input.references.search',
       entries: expected.filter(({ id }) => id.startsWith('office.')),

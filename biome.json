@@ -9,7 +9,7 @@
     "includes": [
       "**",
       "!packages/client/src/generated/validators.js",
-      "!!packages/agent/assets/office"
+      "!!packages/agent/assets/skills/office"
     ]
   },
   "formatter": {

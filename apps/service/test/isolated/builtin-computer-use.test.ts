@@ -7,6 +7,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { skillCatalogueSourceIds, skillKnowledgeSourceId } from '@kite-ai/agent/sources';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createWorkspaceAssembly } from '../../src/assembly';
+import { skillFilePath } from '../../src/skill-file-reads';
 import { createConfiguredSkillSource } from '../../src/skill-source';
 
 function fixture() {
@@ -117,6 +118,33 @@ test('the same packaged computer-use skill is discoverable in different workspac
     );
   } finally {
     for (const assembly of assemblies) await assembly.dispose();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('fresh computer-use instructions advertise the Browser API through read_file', async () => {
+  const f = fixture();
+  const assembly = await createWorkspaceAssembly({
+    workspaceRoot: f.workspaces[0]!,
+    profile: f.profile,
+    toolIds: ['browser.execute', 'skills.load', 'files.read'],
+    knownToolIds: ['browser.execute'],
+    allowedCapabilities: ['browser.execute'],
+  });
+  try {
+    const tools = assembly.extensions.flatMap((extension) => extension.tools ?? []);
+    const loaded = await tools
+      .find(({ id }) => id === 'skills.load')!
+      .execute({ id: 'computer-use' }, context);
+    const { version } = loaded.details as { version: string };
+    const path = skillFilePath('computer-use', version, 'references/browser-api.md');
+    expect(loaded.outcome).toBe('succeeded');
+    expect(loaded.content).toContain(path);
+    expect(loaded.content).not.toContain('read_skill_resource');
+    expect(tools.some(({ id }) => id === 'skills.resource')).toBe(false);
+    expect((await assembly.readSkillFile(path)).body).toContain('# Browser tools');
+  } finally {
+    await assembly.dispose();
     rmSync(f.root, { recursive: true, force: true });
   }
 });

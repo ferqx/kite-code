@@ -8,7 +8,13 @@ export function isNativeBuiltinSkill({
   id,
   source,
 }: Pick<SkillCataloguePage['entries'][number], 'id' | 'source'>) {
-  return source === null && (id === 'computer-use' || /^office\.(docx|pdf|pptx|xlsx)$/.test(id));
+  return (
+    source === null &&
+    (id === 'computer-use' ||
+      id === 'kite.skill-creator' ||
+      id === 'kite.skill-installer' ||
+      /^office\.(docx|pdf|pptx|xlsx)$/.test(id))
+  );
 }
 
 export type NativeSkillsScope = {

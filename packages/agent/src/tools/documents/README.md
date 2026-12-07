@@ -4,7 +4,7 @@
 
 Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `docx`、`xlsx` 和 `pptx` 与 `pdf` 位于同一级，分别对应配置 ID `office.docx`、`office.xlsx`、`office.pptx` 和 `office.pdf`。OfficeCLI 技能标注修改，办公资源根目录收录上游 `LICENSE`、`NOTICE` 和 `THIRD-PARTY-NOTICES.txt`。 [OfficeCLI 上游技能](https://github.com/iOfficeAI/OfficeCLI/tree/5fbf766408a9d55f02dc94874e48634999c854c2/skills) · [PDF 上游](https://github.com/anthropics/skills/tree/1780c5e5a552fd4d1c9d6a7b0cab26b0c2bef064/skills/pdf)
 
-构建核对清单里的字节数与摘要，将资源复制到 `skills/office`。知识源按 `builtin:office.<配置后缀>` 提供校验后的正文和声明的文本资源。四个技能目录直接位于只读的 `KITE_OFFICE_SKILLS_DIR` 下。技能直接调用随包工具目录中的 `officecli`，编辑、保存和收集产物沿当前 Shell 的授权、进程监督和 `KITE_OUTPUT_DIR`。 [资源清单](../../skills/office-manifest.json) · [构建](build-assets.ts) · [知识源](../../skills/office-source.ts) · [随包运行时取舍](../../../../../.agents/notes/implemented/architecture/2026-11-18-bundled-officecli-runtime.md)
+构建核对清单里的字节数与摘要，将资源复制到 `skills/office`。知识源按 `builtin:office.<配置后缀>` 提供校验后的正文和声明的文本资源。四个技能目录直接位于只读的 `KITE_OFFICE_SKILLS_DIR` 下。技能直接调用随包工具目录中的 `officecli`，编辑、保存和收集产物沿当前 Shell 的授权、进程监督和 `KITE_OUTPUT_DIR`。 [资源清单](../../../assets/skills/office-manifest.json) · [构建](build-assets.ts) · [知识源](../../skills/office-source.ts) · [随包运行时取舍](../../../../../.agents/notes/implemented/architecture/2026-11-18-bundled-officecli-runtime.md)
 
 改编后的技能按 Shell 工具报告的环境执行，提供 PowerShell 和 Git Shell 示例。常规编辑通过 OfficeCLI 的单进程批处理落盘，跨调用复用工作区副本和 UTF-8 操作文件。可用的预览或查看器用于版面复核，结构校验读取退出状态和 JSON 结果。 [Shell 约定](../shell.README.md) · [交付约定](../../business/output-collection.README.md)
 
@@ -12,7 +12,7 @@ Kite 从 OfficeCLI 上游提交 `5fbf766` 改编三个办公技能。随包的 `
 
 在工作区或用户指定的已授权位置保存并核验成品后，调用 `kite-documents stage --input <文件>`。该命令支持任何可交付的普通文件，排他复制到当前 Job 的 `KITE_OUTPUT_DIR`，并通过 stdout 返回 JSON。`absolutePath` 是实际源文件的规范绝对路径，`markdownTarget` 是同一路径的 Markdown 表示，使用正斜杠并转义有语法含义的字符。模型从本次 Shell 结果直接取得路径，将原样的 `markdownTarget` 写入 `[文件名](<路径>)`。暂存目录在归档后清理。原保存位置仍可由桌面按现有权限打开，文件卡提供归档快照。
 
-Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技能的 `verify-sum.ts` 仅支持用户任务中明确指定的独立同表整数 SUM，检查直接数值输入和预期值，通过已校验的文档 helper 识别目标单元格的 OOXML 公式结构，拒绝共享、数组、数据表或无法验证的结构。对于独立公式，使用宿主已校验的 OfficeCLI 重写未缓存的同一公式，再重新打开核对缓存；成功后排他发布新文件。原稿和通用 `stage` 不会重算或改写。OfficeCLI 保存时可能刷新或清除同一副本中的其他公式缓存，不保证其他缓存不变；交付前仍需核对其他重要结果。未通过或超出范围的公式保留原样，并在交付中明确哪些数字需要在 Excel 中重算。[XLSX 技能](../../../assets/office/xlsx/SKILL.md#verify-a-summary-before-delivery)
+Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技能的 `verify-sum.ts` 仅支持用户任务中明确指定的独立同表整数 SUM，检查直接数值输入和预期值，通过已校验的文档 helper 识别目标单元格的 OOXML 公式结构，拒绝共享、数组、数据表或无法验证的结构。对于独立公式，使用宿主已校验的 OfficeCLI 重写未缓存的同一公式，再重新打开核对缓存；成功后排他发布新文件。原稿和通用 `stage` 不会重算或改写。OfficeCLI 保存时可能刷新或清除同一副本中的其他公式缓存，不保证其他缓存不变；交付前仍需核对其他重要结果。未通过或超出范围的公式保留原样，并在交付中明确哪些数字需要在 Excel 中重算。[XLSX 技能](../../../assets/skills/office/xlsx/SKILL.md#verify-a-summary-before-delivery)
 
 ## PDF 读取、渲染与交付
 
@@ -26,7 +26,7 @@ Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技�
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" stage --input report.pdf
 ~~~
 
-`pdf-text` 从物理第 1 页起算，默认一页，单次最多 20 页。结果保留页标签、总页数、`nextPage` 和 `no_extractable_text` 状态。stdout 的 JSON 上限为 48 KiB，大结果可用 `--out` 排他保存到新的工作区 JSON 文件。`pdf-render` 单次最多四页，在 `--out` 指定的现有目录下创建专用子目录，stdout 返回所选 PNG 的绝对路径。模型通过后续显式调用 `view_images` 接收所需图像。 [PDF Skill](../../../assets/office/pdf/SKILL.md#read-selected-pages)
+`pdf-text` 从物理第 1 页起算，默认一页，单次最多 20 页。结果保留页标签、总页数、`nextPage` 和 `no_extractable_text` 状态。stdout 的 JSON 上限为 48 KiB，大结果可用 `--out` 排他保存到新的工作区 JSON 文件。`pdf-render` 单次最多四页，在 `--out` 指定的现有目录下创建专用子目录，stdout 返回所选 PNG 的绝对路径。模型通过后续显式调用 `view_images` 接收所需图像。 [PDF Skill](../../../assets/skills/office/pdf/SKILL.md#read-selected-pages)
 
 成功结束的 Shell 将当前输出目录交给现有收集器。非零退出按原 Shell 结果处理，结果未知时先核原执行。需要重新导出时，从已核实的可用源文件出发，使用当前 Shell 的输出目录。 [交付 owner](../../business/output-collection.README.md)
 

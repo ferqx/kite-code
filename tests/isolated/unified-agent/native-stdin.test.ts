@@ -258,7 +258,6 @@ test.skipIf(process.platform !== 'darwin')(
         'poll_command',
         'terminate_session',
         'load_skill',
-        'read_skill_resource',
         'wait_agent',
         'follow_up_agent',
         'interrupt_agent',

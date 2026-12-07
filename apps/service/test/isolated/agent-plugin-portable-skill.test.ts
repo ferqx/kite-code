@@ -20,6 +20,7 @@ import { createAgentPluginStore } from '../../src/agent-plugin-store';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { readSkillSelection } from '../../src/child-configuration';
 import { inheritEnabledPluginSkills } from '../../src/installed-user-skills';
+import { skillFilePath } from '../../src/skill-file-reads';
 import { createConfiguredSkillSource } from '../../src/skill-source';
 
 test('an installed plugin exposes its declared shared files from the original verified package', async () => {
@@ -67,6 +68,7 @@ test('an installed plugin exposes its declared shared files from the original ve
       installedUserSkills: [binding],
       selectedSkills: [id],
     });
+    let current: Awaited<ReturnType<typeof createWorkspaceAssembly>> | undefined;
     try {
       const tools = assembly.extensions.flatMap((extension) => extension.tools ?? []);
       const load = tools.find((tool) => tool.id === 'skills.load')!;
@@ -89,6 +91,24 @@ test('an installed plugin exposes its declared shared files from the original ve
         content: 'Shared second step.',
       });
       const loadedDetails = loaded.details as { version: string; catalogueDigest: string };
+      current = await createWorkspaceAssembly({
+        workspaceRoot,
+        profile: { profilePath } as Parameters<typeof createConfiguredSkillSource>[0]['profile'],
+        toolIds: ['skills.load', 'files.read'],
+        installedUserSkills: [binding],
+        selectedSkills: [id],
+      });
+      const currentLoad = current.extensions
+        .flatMap(({ tools }) => tools ?? [])
+        .find(({ id }) => id === 'skills.load')!;
+      const currentBody = await currentLoad.execute({ id }, context);
+      const path = skillFilePath(id, loadedDetails.version, shared);
+      expect(currentBody.content).toContain(path);
+      expect(currentBody.content).not.toContain('read_skill_resource');
+      expect(await current.readSkillFile(path)).toMatchObject({ body: 'Shared first step.' });
+      await expect(
+        current.readSkillFile(skillFilePath(id, loadedDetails.version, outside)),
+      ).rejects.toMatchObject({ code: 'skill_resource_denied' });
       const resourceDetails = sharedRead.details as { version: string; catalogueDigest: string };
       const knowledge = await assembly.sources.capture(
         {
@@ -148,6 +168,9 @@ test('an installed plugin exposes its declared shared files from the original ve
       });
       const target = join(snapshot.root, 'references', 'pre-flight.md');
       writeFileSync(target, 'Modified after installation.');
+      await expect(current.readSkillFile(path)).rejects.toMatchObject({
+        code: 'skill_resource_changed',
+      });
       expect(await read(shared)).toMatchObject({
         outcome: 'failed',
         content: 'skill_resource_changed',
@@ -172,6 +195,7 @@ test('an installed plugin exposes its declared shared files from the original ve
         content: 'skill_resource_snapshot_unavailable',
       });
     } finally {
+      await current?.dispose();
       await assembly.dispose();
     }
   } finally {

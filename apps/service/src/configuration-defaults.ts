@@ -35,9 +35,7 @@ export function ordinaryHostConfigurationDefaults(
           : []),
         'web_fetch',
         ...(browserAllowed ? (unifiedBrowser ? ['browser.execute'] : browserToolIds) : []),
-        ...(shellAvailable || (browserAllowed && unifiedBrowser)
-          ? ['skills.load', 'skills.resource']
-          : []),
+        ...(shellAvailable || (browserAllowed && unifiedBrowser) ? ['skills.load'] : []),
         ...(taskAvailable
           ? [
               'task.spawn',

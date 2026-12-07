@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,6 +19,7 @@ import type { StartCommandRequest } from '@kite-ai/client';
 import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
+import { skillFilePath } from '../../src/skill-file-reads';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 interface AssemblyObservation {
@@ -120,6 +129,7 @@ async function setup(
   skills: unknown[] = [],
   gate = false,
   observation?: AssemblyObservation,
+  prepareProfile?: (path: string) => void,
 ) {
   observation?.stage('setup.begin');
   const root = mkdtempSync(join(tmpdir(), 'kite-assembly-http-'));
@@ -127,6 +137,7 @@ async function setup(
   mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   privateDirectory(profile.profilePath);
+  prepareProfile?.(profile.profilePath);
   writeFileSync(
     join(profile.profilePath, 'config.jsonc'),
     JSON.stringify({
@@ -376,12 +387,98 @@ test.each([
   15000,
 );
 
-test('paired Skills reuse exact knowledge until compaction removes it and preserve the original receipts', async () => {
+test('the packaged skill installer loads official source guidance without adding installer tools', async () => {
+  const provider = endpoint([
+    { name: 'load_skill', input: { skill_id: 'kite.skill-installer' } },
+    undefined,
+  ]);
+  const f = await setup(provider, ['skills.load']);
+  try {
+    await f.handle.client.startRun('session', {
+      commandId: 'run',
+      kind: 'run.start',
+      content: '请使用 @skill-installer 从官方目录找前端相关技能。',
+      expectedStoreId: f.storeId,
+    });
+    const view = await finished(f);
+    expect(view.runs[0]?.status).toBe('completed');
+    expect(provider.requests).toHaveLength(2);
+    expect(JSON.stringify(provider.requests[0]!.messages)).toContain('kite.skill-installer');
+    expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('添加自定义技能');
+    const guidance = JSON.stringify(provider.requests[1]!.messages);
+    expect(guidance).toContain('https://github.com/openai/plugins');
+    expect(guidance).toContain('https://github.com/anthropics/skills/tree/main/skills');
+    expect(guidance).toContain('https://github.com/anthropics/claude-plugins-official');
+    expect(guidance).toContain('https://skills.sh/');
+    expect(guidance).toContain('Plugins (插件)');
+    expect(guidance).not.toContain('/skill installer');
+    expect(guidance).toContain('添加自定义技能');
+    const tools = JSON.stringify(provider.requests[0]!.tools);
+    for (const name of [
+      'register_skill',
+      'read_skill_resource',
+      'list_official_skills',
+      'install_official_skills',
+      'install_frontend_skills',
+    ])
+      expect(tools).not.toContain(name);
+    expect(view.executions.filter(({ kind }) => kind === 'tool')).toMatchObject([
+      { definitionId: 'skills.load', status: 'succeeded' },
+    ]);
+  } finally {
+    await f.close();
+    provider.close();
+  }
+}, 15000);
+
+test('the packaged skill creator loads on demand before the run writes a project skill', async () => {
+  const skillPath = '.agents/skills/release-notes/SKILL.md';
+  const skillContent = [
+    '---',
+    'name: release-notes',
+    'description: Draft release notes from the merged changes for a release.',
+    '---',
+    '',
+    'Group the changes by their effect on users.',
+    '',
+  ].join('\n');
+  const provider = endpoint([
+    { name: 'load_skill', input: { skill_id: 'kite.skill-creator' } },
+    { name: 'write_file', input: { path: skillPath, content: skillContent } },
+    undefined,
+  ]);
+  const f = await setup(provider, ['skills.load', 'files.write']);
+  try {
+    await f.handle.client.startRun('session', {
+      commandId: 'run',
+      kind: 'run.start',
+      content: '用 @skill-creator 创建一个按用户影响整理发布说明的项目技能。',
+      expectedStoreId: f.storeId,
+    });
+    const view = await finished(f);
+    expect(view.runs[0]?.status).toBe('completed');
+    expect(provider.requests).toHaveLength(3);
+    const first = JSON.stringify(provider.requests[0]!.messages);
+    expect(first).toContain('kite.skill-creator');
+    expect(first).not.toContain('# Create skills in Kite');
+    expect(JSON.stringify(provider.requests[1]!.messages)).toContain('# Create skills in Kite');
+    expect(view.executions.filter(({ kind }) => kind === 'tool')).toMatchObject([
+      { definitionId: 'skills.load', status: 'succeeded' },
+      { definitionId: 'files.write', status: 'succeeded' },
+    ]);
+    expect(readFileSync(join(f.workspace, skillPath), 'utf8')).toBe(skillContent);
+  } finally {
+    await f.close();
+    provider.close();
+  }
+}, 15000);
+
+test('paired Skills reuse exact instructions and let the model read project resources on demand', async () => {
   const started = performance.now();
   const load = { name: 'load_skill', input: { skill_id: 'guide' } };
   const read = {
-    name: 'read_skill_resource',
-    input: { skill_id: 'guide', path: 'scripts/helper.sh' },
+    name: 'read_file',
+    input: { path: 'skills/guide/scripts/helper.sh' },
   };
   const provider = endpoint([
     load,
@@ -403,11 +500,17 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     'assembly_skill_compaction',
   );
   observation.stage('test.begin');
-  const f = await setup(provider, ['skills.load', 'skills.resource'], [], false, observation);
+  const f = await setup(
+    provider,
+    ['skills.load', 'skills.resource', 'files.read'],
+    [],
+    false,
+    observation,
+  );
   try {
     const skill = join(f.workspace, 'skills/guide');
     const body =
-      '---\nname: Guide\ndescription: summary-only-marker\n---\nbody-on-demand-marker\n[helper](scripts/helper.sh)\n';
+      '---\nname: Guide\ndescription: summary-only-marker\n---\nbody-on-demand-marker\n[project rules](../../AGENTS.md)\n[helper](scripts/helper.sh)\n';
     const resource = `echo harmless > ${join(f.workspace, 'must-not-run')}\n`;
     mkdirSync(join(skill, 'scripts'), { recursive: true });
     writeFileSync(join(skill, 'SKILL.md'), body);
@@ -456,17 +559,31 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
               message.content.startsWith('Current Skill resource ')) &&
             message.content.endsWith(`\n${content}`)),
       ).length;
+    const seesResource = (request: number) =>
+      (provider.requests[request]!.messages as { content: unknown }[]).some(
+        ({ content }) => typeof content === 'string' && content.includes(resource.trim()),
+      );
+    expect(JSON.stringify(provider.requests[0]!.tools)).not.toContain('read_skill_resource');
     expect(JSON.stringify(provider.requests[0]!.messages)).toContain('summary-only-marker');
+    const catalogue = (provider.requests[0]!.messages as { content: string }[]).find(
+      ({ content }) => content?.startsWith('<available_skills'),
+    )!;
+    expect(JSON.parse(catalogue.content.split('\n').at(-2)!)).toContainEqual(
+      expect.objectContaining({ id: 'guide', directory: realpathSync(skill) }),
+    );
     expect(messageCopies(0, body)).toBe(0);
     expect(messageCopies(1, body)).toBe(1);
+    expect(seesResource(1)).toBe(false);
     for (const request of [2, 3, 4]) {
       expect(messageCopies(request, body)).toBe(1);
-      expect(messageCopies(request, resource)).toBe(1);
+      expect(seesResource(request)).toBe(true);
     }
     const first = await f.store.getView('session');
     const modelExecutions = first.executions.filter((execution) => execution.kind === 'model');
     expect(JSON.stringify(modelExecutions[1]!.decisionSource)).toContain('skill.body:guide');
-    expect(JSON.stringify(modelExecutions[2]!.decisionSource)).toContain('skill.resource:guide:');
+    expect(JSON.stringify(modelExecutions[2]!.decisionSource)).not.toContain(
+      'skill.resource:guide:',
+    );
 
     observation.stage('reuse.start');
     await client.startRun('session', {
@@ -478,7 +595,7 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     await waitCompleted('reuse');
     expect(provider.requests).toHaveLength(8);
     expect(messageCopies(5, body)).toBe(1);
-    expect(messageCopies(5, resource)).toBe(1);
+    expect(seesResource(5)).toBe(true);
 
     observation.stage('compact.start');
     const context = await client.getContext('session', { storeId: f.storeId });
@@ -501,9 +618,9 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     await waitCompleted('reload');
     expect(provider.requests).toHaveLength(12);
     expect(messageCopies(9, body)).toBe(0);
-    expect(messageCopies(9, resource)).toBe(0);
+    expect(seesResource(9)).toBe(false);
     expect(messageCopies(11, body)).toBe(1);
-    expect(messageCopies(11, resource)).toBe(1);
+    expect(seesResource(11)).toBe(true);
 
     observation.stage('receipts.verify');
     const results = (await f.store.listExecutions('session')).filter(
@@ -511,11 +628,15 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     );
     expect(results.map(({ status }) => status)).toEqual(Array(8).fill('succeeded'));
     expect(results[0]!.result).toMatchObject({ content: body });
-    expect(results[1]!.result).toMatchObject({ content: resource });
-    for (const request of results.slice(2, 6))
-      expect(request.result).toMatchObject({ details: { alreadyLoaded: true } });
+    for (const index of [1, 2, 5, 7]) {
+      expect(results[index]).toMatchObject({ definitionId: 'files.read', input: read.input });
+      expect(JSON.parse((results[index]!.result as { content: string }).content)).toMatchObject({
+        content: resource,
+      });
+    }
+    for (const index of [3, 4])
+      expect(results[index]!.result).toMatchObject({ details: { alreadyLoaded: true } });
     expect(results[6]!.result).toMatchObject({ content: body });
-    expect(results[7]!.result).toMatchObject({ content: resource });
     expect(existsSync(join(f.workspace, 'must-not-run'))).toBe(false);
   } catch (error) {
     observation.failed(error);
@@ -574,22 +695,75 @@ test('Skill dependency claims do not grant a host capability and unknown selecte
   }
 });
 
+test('read_file reads selected installed Skill resources with no access to other private files', async () => {
+  const skillId = 'user-skill.bound-guide';
+  const body = '---\nname: bound-guide\ndescription: Fixture skill\n---\nRead [guide](guide.md).\n';
+  const version = createHash('sha256').update(body).digest('hex');
+  const path = skillFilePath(skillId, version, 'guide.md');
+  const outside = skillFilePath(skillId, version, '../unrelated.md');
+  const provider = endpoint([
+    { name: 'load_skill', input: { skill_id: skillId } },
+    { name: 'read_file', input: { path, offset: 2, limit: 1 } },
+    { name: 'read_file', input: { path: outside } },
+  ]);
+  const f = await setup(
+    provider,
+    ['skills.load', 'skills.resource', 'files.read'],
+    [],
+    false,
+    undefined,
+    (profile) => {
+      const directory = join(profile, 'skills', 'bound-guide');
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, 'SKILL.md'), body);
+      writeFileSync(join(directory, 'guide.md'), 'First line.\nSecond line.\nThird line.\n');
+      writeFileSync(join(directory, '..', 'unrelated.md'), 'Unrelated private content.');
+    },
+  );
+  try {
+    await run(f);
+    const view = await finished(f);
+    expect(JSON.stringify(provider.requests[0]!.tools)).not.toContain('read_skill_resource');
+    expect(JSON.stringify(provider.requests[1]!.messages)).toContain(path);
+    expect(JSON.stringify(provider.requests[1]!.messages)).not.toContain('Second line.');
+    expect(JSON.stringify(provider.requests[2]!.messages)).toContain('Second line.');
+    expect(JSON.stringify(provider.requests)).not.toContain('Unrelated private content.');
+    const read = view.executions.find(
+      (execution) => execution.definitionId === 'files.read' && execution.status === 'succeeded',
+    );
+    expect(read).toBeDefined();
+    expect(JSON.parse((read!.result as { content: string }).content)).toMatchObject({
+      path,
+      content: 'Second line.\n',
+      selection: { fromLine: 2, toLine: 2, totalLines: 3, nextOffset: 3 },
+    });
+    expect(
+      view.executions.some(
+        (execution) => execution.definitionId === 'files.read' && execution.status === 'failed',
+      ),
+    ).toBe(true);
+  } finally {
+    await f.close();
+    provider.close();
+  }
+}, 20000);
+
 test.each([
   ['description', '读取任务技能'],
   ['version', 'a'.repeat(64)],
 ])('Skill tools reject the removed %s field, continue with selectors and preserve original historical calls', async (key, value) => {
   const oldLoad = { skill_id: 'guide', [key]: value },
-    oldResource = { skill_id: 'guide', path: 'reference.md', [key]: value };
+    oldResource = { path: 'skill/reference.md', [key]: value };
   const provider = endpoint([
     { name: 'load_skill', input: oldLoad },
     { name: 'load_skill', input: { skill_id: 'guide' } },
-    { name: 'read_skill_resource', input: oldResource },
+    { name: 'read_file', input: oldResource },
     {
-      name: 'read_skill_resource',
-      input: { skill_id: 'guide', path: 'reference.md' },
+      name: 'read_file',
+      input: { path: 'skill/reference.md' },
     },
   ]);
-  const f = await setup(provider, ['skills.load', 'skills.resource'], []);
+  const f = await setup(provider, ['skills.load', 'files.read'], []);
   try {
     const skill = join(f.workspace, 'skill');
     mkdirSync(skill);
@@ -612,14 +786,14 @@ test.each([
         };
       };
     }[];
-    for (const name of ['load_skill', 'read_skill_resource']) {
-      const schema = declarations.find((tool) => tool.function.name === name)!.function.parameters;
-      expect(schema.required).toEqual(name === 'load_skill' ? ['skill_id'] : ['skill_id', 'path']);
-      expect(Object.keys(schema.properties).sort()).toEqual(
-        name === 'load_skill' ? ['skill_id'] : ['path', 'skill_id'],
-      );
-      expect(schema.additionalProperties).toBe(false);
-    }
+    expect(
+      declarations.find((tool) => tool.function.name === 'read_skill_resource'),
+    ).toBeUndefined();
+    const schema = declarations.find((tool) => tool.function.name === 'load_skill')!.function
+      .parameters;
+    expect(schema.required).toEqual(['skill_id']);
+    expect(Object.keys(schema.properties)).toEqual(['skill_id']);
+    expect(schema.additionalProperties).toBe(false);
     const executions = (await f.store.listExecutions('session')).filter(
       (execution) => execution.kind === 'tool',
     );
@@ -635,8 +809,7 @@ test.each([
     }
     expect(executions[1]!.input).toEqual({ id: 'guide' });
     expect(executions[3]!.input).toEqual({
-      id: 'guide',
-      path: 'reference.md',
+      path: 'skill/reference.md',
     });
     const history = (
       provider.requests[4]!.messages as {
@@ -703,10 +876,7 @@ test('a newly disabled file capability affects the next Run while an admitted wa
       rootWorkCommandId: 'future',
     });
     expect(future.configuration).toMatchObject({
-      tools: [
-        { id: 'ask_user', version: '1' },
-        { id: 'mcp.source.register', version: '1' },
-      ],
+      tools: [{ id: 'ask_user', version: '1' }],
     });
     expect(future.status).toBe('completed');
     const actual = await f.store.getView('session');
@@ -760,10 +930,6 @@ test('a newly disabled file capability affects the next Run while an admitted wa
       expect.objectContaining({
         type: 'function',
         function: expect.objectContaining({ name: 'ask_user' }),
-      }),
-      expect.objectContaining({
-        type: 'function',
-        function: expect.objectContaining({ name: 'propose_mcp_source' }),
       }),
     ]);
     expect(provider.requests[0]!.tools).toContainEqual(

@@ -1,8 +1,12 @@
 # Skills leaf
 
+产品内置技能统一维护在 [`assets/skills`](../../assets/skills/)。`computer-use`、`skill-creator` 和 `skill-installer` 的 Markdown 随 Agent 模块构建，`office/` 内的办公技能和资源按 `office-manifest.json` 随包复制。
+
 [createSkillSource](index.ts) 只提供可加载知识，不创建执行器或授予权限。import/factory 无 I/O；宿主显式选择绝对 `trustedRoots` 与 `locations`（Skill 目录或 SKILL.md），不自动查找 home、工作区、旧配置或旧数据。默认不会把全部正文送入模型。
 
 `list()` 返回 `SkillSummary[]` 与各 location 的局部错误；正文不在目录中。`load({id, version?, availableCapabilities?})` 按需返回正文及声明引用。默认 ID 绑定规范位置。可信宿主可为单个已封存来源提供稳定的 `sealedIdentity`；这只替代身份推导，不替代当前文件位置、可信根、原正文摘要和权限核对。版本为正文 SHA-256，目录后的内容变化使旧 version 拒绝加载。资源 ID 绑定 Skill ID/版本/相对引用，`readResource({skillId,version,path,availableCapabilities?})` 返回资源自身正文 SHA-256；未声明路径不能读取。
+
+`load` 原样返回 Markdown 正文。普通技能的资源列表仅收录符合路径要求的相对引用。显式通过 `readResource` 请求绝对路径或含 `..` 路径段的引用时返回 `skill_resource_denied`。
 
 Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取器。来源识别 Markdown 链接及行内代码中的包内父相对 Markdown 路径，按原路径发布有清单条目的资料。读取核包根、真实文件身份、单链接及原始字节摘要。清单不可用仍可读技能正文；明确资料请求保留未声明、路径越界、缺失、内容变化和快照不可核验各自的结果。普通 Skill 继续按自身来源读取。
 
@@ -16,7 +20,7 @@ Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取�
 
 [模型上下文](../model-context.ts)只接纳宿主提供的 `run-knowledge` 内置目录进入系统消息，并把它放在用户级数据前面。外部目录带 Kite 来源标记，按用户级数据装配。目录两段均计入 Skill 上下文估算。宿主分类与受控 Responses 请求证据见 [Service owner](../../../../apps/service/README.md#同源-skill-知识目录)。
 
-模型用 `load_skill(skill_id)` 加载技能正文，用 `read_skill_resource(skill_id,path)` 读取声明资源。宿主按当前有权使用的原来源解析和核对内容。封存 Model 请求已包含同一来源的完整内容时，重复加载正文或读取资料均返回 `already_loaded`。请求组装按 Skill ID、声明路径、内容身份与原文核对。首次配对的完整资料继续可见，同一请求中后续完全相同的结果呈现为带原调用和来源的短提示。不同来源、内容变化的历史结果和原始工具回执各自保留。
+模型用 `load_skill(skill_id)` 加载正文，并按任务需要用 `read_file` 读取资料。项目技能按技能目录解析普通文件路径。对内置或已安装技能，Service 提供绑定技能版本的只读资料路径。封存 Model 请求已包含同一来源的完整正文时，重复加载返回 `already_loaded`。原 Run 的 `skills.resource` 声明与回执沿封存目录恢复并保留原始出处。
 
 内置读取的派发判定来自[宿主注册的知识适配器](../execution/definition-owner.ts)。它按原调用选择目标，权限、当前能力与用户输入由 Runtime 核对，来源身份与实际字节由知识适配器核对。同批 Skill 结果和其他 Model 来源的变化分别由下一次组装消费。
 
@@ -26,7 +30,7 @@ Runtime 以模型历史的选区和冻结上界读取本 Run 的成功回执，�
 
 [连续压缩回归](../../../../apps/service/test/isolated/skill-context-compression.test.ts)通过实际 SQLite 和受控的 DeepSeek SDK 请求核对已完成读取、新指令、资料变更和 `already_loaded` 的先后顺序及供应商消息配对。
 
-后续真实模型曾填入不存在的资源版本并调用未定义的 `browser.help()`。正文现直接给出原 `read_skill_resource` 的准确内置身份与声明路径，避免猜摘要、使用空代码或调用帮助 API；资源仍由原来源核版本与能力，没有新增工具或别名。API 说明同时约定解释器只交付有限错误类型和消息，不包含栈或任意拒绝对象。API现明确使用observation.elements中的opaque ref，而非snapshot内的eN后端标记；初始、继续及核实示例只输出有限相关文本与元素，普通可恢复批次保留变量／页面，结束环境的实际结果另核。[内置源回归](../../test/isolated/skills/builtin-computer-use.test.ts)核该指导；真实开发实例随后成功读取同一声明资源，后续人工继续的实际缺口仍归 Desktop owner，不能以资源读取成功代称全流程通过。
+`computer-use` 的 Browser API 资料继续绑定其内置来源、版本和能力。Service 给新模型请求提供 `read_file` 路径，并为已封存的旧工具目录保留原正文。API 说明约定解释器交付有限错误类型和消息，操作引用使用 `observation.elements` 中的 opaque ref。初始、继续及核实示例只输出有限相关文本与元素，普通可恢复批次保留变量和页面，结束环境的实际结果另核。[内置源回归](../../test/isolated/skills/builtin-computer-use.test.ts)
 
 等价语义观察不再增加证据时，正文与资源指导模型改用一次合适的独立观察，例如正式截图；仍不足则说明限制，核对close的实际释放结果并正常回复。不得只更换变量或文本切片重复读取，也不能点击已disabled的控件后推定状态改变；这属于通用指导，不是新的Loop、全局次数取消或从文本补造派发权限。真实模型是否遵循仍归Desktop实际过程证据。
 
@@ -41,6 +45,10 @@ API中的close只缩减当前准确页面控制；固定浏览器能力均免审
 加载 `.sh` 等文本仅返回内容，不执行脚本；需要执行时仍由宿主通过获准工具及 UnifiedExecution。Skill 文本和依赖字段不能改变文件、网络、Shell 或凭据权限。
 
 [内置 Office 来源](office-source.ts)按固定清单核对正文和声明资源的字节。内置目录包含 OfficeCLI 的 Word、Excel 和 PPT 基础技能以及独立的 PDF 技能。知识资源接口返回清单中声明的文本。 [Office 资产和执行条件](../tools/documents/README.md#内置-office-skills)
+
+[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)以 `kite.skill-installer` 发布正文 SHA-256。模型按正文指引查阅 Codex 和 Claude Code 的官方 GitHub 目录或 skills.sh，再说明 Kite 的添加入口。
+
+[内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。模型按正文使用本轮文件工具创建或更新技能，按实际任务验证正文、相对资源和代表性用例。两个技能共用[单文件 Markdown 知识源](builtin-markdown.ts)，以准确正文的 SHA-256 作为版本。
 
 实际文件资源由 Agent 的[知识读取作用域](../platform/knowledge-reads.ts)保有，factory 本身仍无 I/O。具体 Skill／项目 factory 提供 `dispose()`，可信宿主可显式传入同一 `knowledgeScope`；关闭封新操作、等待已准入的完整正文／资源读取，并缓存同一次结果。只有原 FileHandle／fd 关闭确认成功才释放，失败保原读取错误、关闭错误和全部原资源；`KnowledgeReadCleanupError` 不能降为目录局部错误或取消成功，不自动重试关闭。普通坏文本等错误在关闭成功后仍按原合同局部不可用。`ContextSources` 和持久来源身份不增加生命周期或取消字段。
 

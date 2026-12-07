@@ -8,7 +8,7 @@ import {
   createConversationSkillRegistration,
 } from '../../src/conversation-skill-registration';
 
-test('Skill registration keeps the stable durable identity and publishes the register_skill model name', () => {
+test('the historical Skill registration adapter preserves its durable and model identities', () => {
   const ext = createConversationSkillRegistration({
     userSkillRoot: join(tmpdir(), '.kite-skill-name-test'),
     runtime: () => {

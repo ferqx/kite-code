@@ -4,10 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Json, ToolResult } from '@kite-ai/agent/extensions';
+import { createBuiltinComputerUseSkillSource } from '@kite-ai/agent/skills';
+import { skillFilePath } from '../../src/skill-file-reads';
 
 // Module/asset stand-ins live only in a child process. No Native, interpreter,
 // SDK request, local HTTP server or external network is launched by this test.
 async function scenario(kind: string) {
+  const retiredSkills = kind === 'retired-skills';
+  const browserDisabled = kind === 'disabled' || retiredSkills;
   const browser = await import('@kite-ai/agent/browser');
   const mcp = await import('@kite-ai/agent/mcp');
   mock.module('@kite-ai/agent/mcp', () => ({
@@ -69,11 +73,22 @@ async function scenario(kind: string) {
       },
     ],
     ...(kind === 'legacy' ? { tools: [{ id: 'browser.open' }] } : {}),
-    ...(kind === 'disabled'
-      ? { tools: [{ id: 'browser.execute' }, { id: 'skills.load' }, { id: 'skills.resource' }] }
+    ...(browserDisabled
+      ? {
+          tools: [
+            { id: 'browser.execute' },
+            { id: 'skills.load' },
+            { id: 'skills.resource' },
+            { id: 'skills.register.github' },
+          ],
+        }
       : {}),
   };
   const save = () => writeFileSync(file, JSON.stringify(configuration));
+  const builtinSkill = createBuiltinComputerUseSkillSource();
+  const { version: skillVersion } = (await builtinSkill.list()).entries[0]!;
+  await builtinSkill.dispose();
+  const browserApiPath = skillFilePath('computer-use', skillVersion, 'references/browser-api.md');
   save();
   const executable = realpathSync(process.execPath);
   const host = configModule.createDefaultProcessConfiguration({
@@ -83,16 +98,15 @@ async function scenario(kind: string) {
     credentialBackend: credentialModule.createTemporaryCredentialBackend(),
     child: [],
     desktopBrowser: { endpoint: 'http://127.0.0.1:9/kite-page', token: 'a'.repeat(72) },
-    browser:
-      kind === 'disabled'
-        ? false
-        : {
-            executable,
-            browserPath: executable,
-            linux: { bubblewrapPath: executable, initExecutable: executable },
-            darwin: { guardianPath: executable, bunExecutable: executable },
-            runtimeDirectory: join(root, 'browser-private'),
-          },
+    browser: browserDisabled
+      ? false
+      : {
+          executable,
+          browserPath: executable,
+          linux: { bubblewrapPath: executable, initExecutable: executable },
+          darwin: { guardianPath: executable, bunExecutable: executable },
+          runtimeDirectory: join(root, 'browser-private'),
+        },
   });
   const finish = {
     type: 'finish' as const,
@@ -104,7 +118,7 @@ async function scenario(kind: string) {
     { ...finish, reason: 'tool_calls' as const },
   ];
   const model = ai.createFixedModel(
-    kind === 'legacy'
+    kind === 'legacy' || retiredSkills
       ? [[finish]]
       : [
           call('load', 'load_skill', {
@@ -112,9 +126,8 @@ async function scenario(kind: string) {
           }),
           ...(kind !== 'disabled'
             ? [
-                call('resource', 'read_skill_resource', {
-                  skill_id: 'computer-use',
-                  path: 'references/browser-api.md',
+                call('resource', 'read_file', {
+                  path: browserApiPath,
                 }),
               ]
             : []),
@@ -229,6 +242,83 @@ async function scenario(kind: string) {
     const command = await runtime.waitForCommand('work', { timeoutMs: 5000 });
     const runId = (command.receipt as { runId: string }).runId;
     const run = (await store.getRun(runId))!;
+    const manifest = run.configuration as {
+      tools: { id: string; version: string; extensionId: string }[];
+      snapshot: {
+        configuration: { tools: { id: string }[] };
+        browser: { execution?: string };
+        modelHiddenToolIds?: string[];
+        planning: {
+          binding: {
+            tools: {
+              extensionId: string;
+              extensionVersion: string;
+              definitionId: string;
+              definitionVersion: string;
+            }[];
+          };
+          tools: { id: string }[];
+        };
+        actualCapabilities: {
+          tools: { id: string; definitionVersion: string }[];
+          skills: { id: string }[];
+        };
+      };
+    };
+    const snapshot = manifest.snapshot;
+    const names = model.requests[0]!.tools.map((tool) => tool.id);
+    expect(names).not.toContain('register_skill');
+    const preserved = JSON.stringify(run.configuration);
+    const cursor = (await store.getMetadata()).lastChangeCursor;
+    const recoveryInput = {
+      command: (await store.getCommand(run.originCommandId))!,
+      run,
+      session: (await store.getSession('session'))!,
+      workspace: (await store.getWorkspace('workspace'))!,
+      signal: AbortSignal.timeout(5000),
+    };
+    const rebound = await host.resolveRecoveryRunConfiguration!(recoveryInput);
+    try {
+      expect(rebound.modelHiddenToolIds ?? []).toEqual(snapshot.modelHiddenToolIds ?? []);
+      expect(rebound.toolIds).toEqual(manifest.tools.map((tool) => tool.id));
+      if (retiredSkills) {
+        expect(rebound.toolIds).not.toContain('skills.register.github');
+        expect(names).not.toContain('read_skill_resource');
+        const legacy = structuredClone(run);
+        const legacyManifest = legacy.configuration as typeof manifest;
+        const registration = {
+          id: 'skills.register.github',
+          extensionId: 'builtin.skills.registration',
+        };
+        legacyManifest.tools.push({ ...registration, version: '1' });
+        legacyManifest.snapshot.actualCapabilities.tools.push({
+          ...registration,
+          definitionVersion: '1',
+        });
+        const planningTools = legacyManifest.snapshot.planning.binding.tools;
+        planningTools.splice(
+          planningTools.findIndex(({ definitionId }) => definitionId === 'ask_user') + 1,
+          0,
+          {
+            extensionId: registration.extensionId,
+            extensionVersion: '1',
+            definitionId: registration.id,
+            definitionVersion: '1',
+          },
+        );
+        const legacyBinding = await host.resolveRecoveryRunConfiguration!({
+          ...recoveryInput,
+          run: legacy,
+        });
+        try {
+          expect(legacyBinding.toolIds).toContain(registration.id);
+        } finally {
+          await legacyBinding.dispose?.();
+        }
+      }
+    } finally {
+      await rebound.dispose?.();
+    }
     expect({
       status: run.status,
       reason: run.reason,
@@ -240,24 +330,10 @@ async function scenario(kind: string) {
           result: execution.status === 'succeeded' ? null : execution.result,
         })),
     }).toMatchObject({ status: 'completed' });
-    const manifest = run.configuration as {
-      tools: { id: string; version: string; extensionId: string }[];
-      snapshot: {
-        configuration: { tools: { id: string }[] };
-        browser: { execution?: string };
-        modelHiddenToolIds?: string[];
-        planning: {
-          binding: { tools: { definitionId: string }[] };
-          tools: { id: string }[];
-        };
-        actualCapabilities: {
-          tools: { id: string; definitionVersion: string }[];
-          skills: { id: string }[];
-        };
-      };
-    };
-    const snapshot = manifest.snapshot;
-    const names = model.requests[0]!.tools.map((tool) => tool.id);
+    if (retiredSkills) {
+      expect(networkRequests).toBe(0);
+      return;
+    }
     const browserNames = names.filter((name) => name.startsWith('browser_'));
     const structuredNames = browser.browserStructuredToolIds
       .filter((id) => kind !== 'disabled' || id !== browser.browserObservePagesToolId)
@@ -281,7 +357,7 @@ async function scenario(kind: string) {
         [...structuredNames, ...(kind === 'available' ? ['browser_execute'] : [])].sort(),
       );
       expect(names).toContain('load_skill');
-      expect(names).toContain('read_skill_resource');
+      expect(names).not.toContain('read_skill_resource');
       expect(snapshot.browser.execution).toBe('isolated-browser-code-1');
       expect(snapshot.modelHiddenToolIds).toEqual(
         expect.arrayContaining([...browser.browserToolIds]),
@@ -306,10 +382,15 @@ async function scenario(kind: string) {
           status: 'succeeded',
         });
         expect(JSON.stringify(loaded.result)).toContain('Computer use');
+        expect(JSON.stringify(loaded.result)).toContain(browserApiPath);
         expect(
-          executions.find((execution) => execution.definitionId === 'skills.resource')?.status,
-        ).toBe('succeeded');
-        expect(JSON.stringify(model.requests[2]!.messages)).toContain('Browser API');
+          executions.find((execution) => execution.definitionId === 'files.read'),
+        ).toMatchObject({
+          status: 'succeeded',
+          input: { path: browserApiPath },
+          result: { content: expect.stringContaining('# Browser tools') },
+        });
+        expect(JSON.stringify(model.requests[2]!.messages)).toContain('# Browser tools');
         expect(snapshot.actualCapabilities.skills).toEqual(
           expect.arrayContaining([
             {
@@ -350,22 +431,6 @@ async function scenario(kind: string) {
           executions.find((execution) => execution.definitionId === 'browser.execute')?.status,
         ).toBeUndefined();
       }
-    }
-    const preserved = JSON.stringify(run.configuration);
-    const cursor = (await store.getMetadata()).lastChangeCursor;
-    const recoveryInput = {
-      command: (await store.getCommand(run.originCommandId))!,
-      run,
-      session: (await store.getSession('session'))!,
-      workspace: (await store.getWorkspace('workspace'))!,
-      signal: AbortSignal.timeout(5000),
-    };
-    const rebound = await host.resolveRecoveryRunConfiguration!(recoveryInput);
-    try {
-      expect(rebound.modelHiddenToolIds ?? []).toEqual(snapshot.modelHiddenToolIds ?? []);
-      expect(rebound.toolIds).toEqual(manifest.tools.map((tool) => tool.id));
-    } finally {
-      await rebound.dispose?.();
     }
     if (kind === 'available') {
       const olderTools = manifest.tools.filter(
@@ -444,9 +509,11 @@ if (process.argv[2] === '--fixture') {
   process.stdout.write('BROWSER_EXECUTION_CONFIGURATION_OK\n');
 } else {
   const nativeTest = process.platform === 'darwin' ? test : test.skip;
-  for (const kind of ['available', 'legacy', 'disabled', 'missing-executor'])
-    nativeTest(
-      `Native configuration ${kind} exposes the available browser tools and preserves frozen recovery`,
+  for (const kind of ['available', 'legacy', 'disabled', 'missing-executor', 'retired-skills'])
+    (kind === 'retired-skills' ? test : nativeTest)(
+      kind === 'retired-skills'
+        ? 'new Runs retire the Skill tools while the frozen registration tool can recover'
+        : `Native configuration ${kind} exposes the available browser tools and preserves frozen recovery`,
       async () => {
         const child = Bun.spawn(
           [process.execPath, fileURLToPath(import.meta.url), '--fixture', kind],

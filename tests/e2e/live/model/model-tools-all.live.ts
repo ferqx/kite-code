@@ -123,7 +123,6 @@ const expected = [
   'request_plan_review',
   'update_plan_progress',
   'load_skill',
-  'read_skill_resource',
   'list_mcp_sources',
   'connect_mcp_server',
   'refresh_mcp_catalogue',
@@ -461,7 +460,6 @@ try {
       skills: [{ id: 'synthetic-knowledge', path: 'skill' }],
       tools: [
         'skills.load',
-        'skills.resource',
         'mcp.catalogue.refresh',
         'mcp.resources.list',
         'mcp.resources.read',
@@ -855,9 +853,7 @@ try {
             .every(
               (row) =>
                 (row.definitionId === 'git.worktree' && object(row.input).action === 'list') ||
-                ['skills.load', 'skills.resource', 'files.read', 'files.view_images'].includes(
-                  row.definitionId,
-                ),
+                ['skills.load', 'files.read', 'files.view_images'].includes(row.definitionId),
             ),
           'worktree_substitute_or_mutation_used',
         );
@@ -875,9 +871,15 @@ try {
       }
       if (id === 'skills') {
         const reference = executions.find(
-          (execution) => execution.definitionId === 'skills.resource',
+          (execution) =>
+            execution.definitionId === 'files.read' &&
+            /(?:^|[\\/])skill[\\/]reference\.txt$/.test(String(object(execution.input).path)),
         );
-        check(object(reference?.result).content === `skill-${marker}\n`, 'skill_actual_resource');
+        const result = object(reference?.result).content;
+        check(
+          typeof result === 'string' && object(JSON.parse(result)).content === `skill-${marker}\n`,
+          'skill_actual_resource',
+        );
       }
       if (id === 'planning') {
         const update = executions.find((execution) => execution.definitionId === 'planning.update');
@@ -972,7 +974,7 @@ try {
   );
   await runCase(
     'skills',
-    'Use load_skill for the selected synthetic-knowledge skill, then read_skill_resource to read its declared reference.txt. Report the exact reference token from the actual tool result. Do not use read_file or Shell to replace either Skill tool.',
+    'Use load_skill for the selected synthetic-knowledge skill. Read its reference.txt with read_file, resolving the relative path from the skill directory in the catalogue. Report the exact reference token from the actual tool result.',
   );
   await runCase(
     'mcp',
@@ -1063,7 +1065,7 @@ try {
     ],
     question: ['ask_user'],
     planning: ['read_plan', 'write_plan', 'request_plan_review', 'update_plan_progress'],
-    skills: ['load_skill', 'read_skill_resource'],
+    skills: ['load_skill', 'read_file'],
     mcp: expected.filter((name) => name.includes('mcp')),
     web: ['web_fetch'],
     images: ['view_images'],

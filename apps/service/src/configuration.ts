@@ -67,7 +67,7 @@ import { WebFetchError, webExtractorAssets, webFetchBatchLimits } from '@kite-ai
 import { reasoningEfforts } from '@kite-ai/ai';
 import { createCompatibleModelBinding, type ReasoningEffort } from '@kite-ai/ai/sdk';
 import { createAgentPluginStore, PluginSkillSnapshotUnavailable } from './agent-plugin-store';
-import { createWorkspaceAssembly } from './assembly';
+import { createWorkspaceAssembly, legacySkillResourceToolId } from './assembly';
 import { createRunModelAdapters } from './authorization-check-model';
 import type { ProcessHostConfiguration } from './bootstrap';
 import {
@@ -88,6 +88,7 @@ import {
 import { defaultConfiguration, ordinaryHostConfigurationDefaults } from './configuration-defaults';
 import { createConfigurationManagement } from './configuration-management';
 import {
+  conversationSkillRegistrationExtensionId,
   conversationSkillToolId,
   createConversationSkillRegistration,
 } from './conversation-skill-registration';
@@ -106,6 +107,7 @@ import {
   createMcpSourceConfiguration,
   type McpSourceConfigurationOptions,
   mcpSourceRegistrationToolId,
+  mcpSourcesExtensionId,
 } from './mcp-source-configuration';
 import { parseModelPreset } from './model-options';
 import {
@@ -676,10 +678,23 @@ export function createDefaultProcessConfiguration(options: {
       ...(options.runtimeAssets ?? []),
     ];
   };
+  const skillFileReaders = new Map<
+    string,
+    {
+      sessionId: string;
+      read: Awaited<ReturnType<typeof createWorkspaceAssembly>>['readSkillFile'];
+    }
+  >();
   const files = createDefaultFileCheckpointConfiguration({
     profile: options.profile,
     userConfigurationRoot: dirname(userConfiguration.path),
     runtimeAssets,
+    readSkillFile(context, path) {
+      const reader = context.runId ? skillFileReaders.get(context.runId) : undefined;
+      if (!reader || reader.sessionId !== context.sessionId)
+        throw new AgentError('skill_resource_denied');
+      return reader.read(path);
+    },
     runtime: () => {
       if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
       return policyRuntime;
@@ -1124,6 +1139,7 @@ export function createDefaultProcessConfiguration(options: {
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
       signal: AbortSignal;
       runIdentity?: { runId: string; sessionId: string };
+      manifestTools?: Json;
       newChildTurn?: boolean;
       allowProjectSkillContentChange?: true;
       sealedSkillSources?: readonly ContextSource[];
@@ -1150,6 +1166,51 @@ export function createDefaultProcessConfiguration(options: {
         !options.authorizationCheck && !options.permissions ? inheritedReview : undefined;
       const businessInputs = readBusinessRunInputs(command.request);
       const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
+      const frozenCapabilities = recovery?.actualCapabilities ?? activeSnapshot?.actualCapabilities;
+      const hasFrozenSkillTool = (id: string, extensionId: string) =>
+        frozenCapabilities &&
+        typeof frozenCapabilities === 'object' &&
+        !Array.isArray(frozenCapabilities) &&
+        Array.isArray(frozenCapabilities.tools) &&
+        frozenCapabilities.tools.some(
+          (tool) =>
+            tool &&
+            typeof tool === 'object' &&
+            !Array.isArray(tool) &&
+            tool.id === id &&
+            tool.definitionVersion === '1' &&
+            tool.extensionId === extensionId,
+        );
+      const keepLegacySkillResource = hasFrozenSkillTool(
+        legacySkillResourceToolId,
+        'builtin.skills',
+      );
+      const keepLegacySkillRegistration =
+        !!conversationSkillRegistration &&
+        hasFrozenSkillTool(conversationSkillToolId, conversationSkillRegistrationExtensionId);
+      // MCP source tools are owned by the process extension, so their frozen selection
+      // is recorded in the Run manifest rather than the workspace assembly's facts.
+      const activeManifest = activeRun?.configuration;
+      const frozenTools = recovery
+        ? recovery.manifestTools
+        : activeManifest && typeof activeManifest === 'object' && !Array.isArray(activeManifest)
+          ? activeManifest.tools
+          : undefined;
+      const keepLegacyMcpRegistration =
+        Array.isArray(frozenTools) &&
+        frozenTools.some(
+          (tool) =>
+            tool &&
+            typeof tool === 'object' &&
+            !Array.isArray(tool) &&
+            tool.id === mcpSourceRegistrationToolId &&
+            tool.version === '1' &&
+            tool.extensionId === mcpSourcesExtensionId,
+        );
+      const currentTool = (id: string) =>
+        (id !== legacySkillResourceToolId || keepLegacySkillResource) &&
+        (id !== conversationSkillToolId || keepLegacySkillRegistration) &&
+        (id !== mcpSourceRegistrationToolId || keepLegacyMcpRegistration);
       let planningIntent =
         recovery || activeSnapshot
           ? readPlanningIntent(recovery?.planningSnapshot ?? activeSnapshot?.planning ?? null)
@@ -1279,7 +1340,14 @@ export function createDefaultProcessConfiguration(options: {
             )
           : configurationDefaults;
       const effective = resolveConfiguration({
-        defaults: runDefaults,
+        defaults: keepLegacySkillResource
+          ? {
+              ...runDefaults,
+              tools: runDefaults.tools.flatMap((tool) =>
+                tool.id === 'skills.load' ? [tool, { id: legacySkillResourceToolId }] : [tool],
+              ),
+            }
+          : runDefaults,
         user,
         workspace: withoutProjectModels(project),
         explicit: current,
@@ -1406,7 +1474,9 @@ export function createDefaultProcessConfiguration(options: {
         ...(recovery ? { restore: { route: recovery.searchRoute } } : {}),
       });
       const toolIds = (effective.tools ?? [])
-        .filter((tool) => tool.enabled !== false && tool.id !== 'web.search')
+        .filter(
+          (tool) => tool.enabled !== false && tool.id !== 'web.search' && currentTool(tool.id),
+        )
         .map((tool) => tool.id);
       if (searchBinding.extension) toolIds.push('web.search');
       if (selection?.toolIds) {
@@ -1414,10 +1484,11 @@ export function createDefaultProcessConfiguration(options: {
         assertSelectedToolVersions(selection.toolIds, effective.tools, [parentTools]);
         // A root turn's temporary model preset can change its search binding.
         // An unrestricted fresh child uses its own preset and can start without that search tool.
-        const selectedToolIds =
+        const selectedToolIds = (
           selection.allowMissingInheritedSearch && !searchBinding.extension
             ? selection.toolIds.filter((id) => id !== 'web.search')
-            : selection.toolIds;
+            : selection.toolIds
+        ).filter(currentTool);
         const inheritedDynamic = (id: string) =>
           selection.inheritDynamicMcp === true &&
           !effective.tools?.some((tool) => tool.id === id && tool.enabled === false) &&
@@ -1579,6 +1650,7 @@ export function createDefaultProcessConfiguration(options: {
             )
         : mcpSources.unboundSelection({ command, session, workspace }, sourceSelection);
       if (
+        keepLegacyMcpRegistration &&
         policyRuntime &&
         !selection?.toolIds &&
         !selection?.readOnlyTask &&
@@ -1594,7 +1666,7 @@ export function createDefaultProcessConfiguration(options: {
             toolIds.push(id);
       }
       if (
-        conversationSkillRegistration &&
+        keepLegacySkillRegistration &&
         !selection?.toolIds &&
         !requirePlan &&
         !selection?.readOnlyTask &&
@@ -1713,7 +1785,9 @@ export function createDefaultProcessConfiguration(options: {
           externallyRegisteredFileTools: files.tools,
           externallyRegisteredExtensions: [
             askUser,
-            ...(conversationSkillRegistration ? [conversationSkillRegistration] : []),
+            ...(keepLegacySkillRegistration && conversationSkillRegistration
+              ? [conversationSkillRegistration]
+              : []),
             browser.extension,
             ...(searchBinding.extension ? [searchBinding.extension] : []),
           ],
@@ -1751,6 +1825,7 @@ export function createDefaultProcessConfiguration(options: {
         });
       const assembly = await makeAssembly(root, shell);
       const epochAssemblies = new Set([assembly]);
+      const ownSkillFileReaders = new Map<string, typeof assembly.readSkillFile>();
       let webBinding: ReturnType<typeof web.bind> | undefined;
       let runWeb = web;
       const batchFetch =
@@ -1760,6 +1835,8 @@ export function createDefaultProcessConfiguration(options: {
       const dispose = () =>
         (disposal ??= Promise.allSettled([
           Promise.resolve().then(async () => {
+            for (const [runId, read] of ownSkillFileReaders)
+              if (skillFileReaders.get(runId)?.read === read) skillFileReaders.delete(runId);
             await Promise.all([...epochAssemblies].map((entry) => entry.dispose()));
           }),
           Promise.resolve().then(() => webBinding?.dispose()),
@@ -2202,6 +2279,12 @@ export function createDefaultProcessConfiguration(options: {
                   permissions: runPermissions,
                   role: readOnlyTaskSource,
                 };
+            const readSkillFile = bundle.assembly.readSkillFile;
+            ownSkillFileReaders.set(input.run.id, readSkillFile);
+            skillFileReaders.set(input.run.id, {
+              sessionId: input.session.id,
+              read: readSkillFile,
+            });
             const step = await selectedMcp.readStepCapabilities({
               ...input,
               ...(saved ? { originalSnapshot: saved.catalogue } : {}),
@@ -2408,6 +2491,7 @@ export function createDefaultProcessConfiguration(options: {
         ...recovery,
         signal: input.signal,
         runIdentity: { runId: input.run.id, sessionId: input.run.sessionId },
+        manifestTools: manifest.tools,
         allowProjectSkillContentChange: input.allowProjectSkillContentChange,
         sealedSkillSources: input.sealedSkillSources,
       },

@@ -44,7 +44,7 @@ for (const entry of [
   {
     id: 'skill-input',
     code: 'skill_input_invalid',
-    hint: 'For read_skill_resource, also use the path',
+    hint: 'Use the skill_id from the current catalogue',
   },
   { id: 'skill-changed', code: 'skill_version_changed', hint: 'by its skill_id' },
   { id: 'shell-input', code: 'invalid_shell_arguments', hint: 'Check the current tool schema' },
@@ -78,7 +78,7 @@ for (const entry of [
 ] as const) {
   test(`actual next Model receives understandable ${entry.id} without changing raw receipts`, async () => {
     const root = mkdtempSync(join(tmpdir(), 'kite-failure-presentation-'));
-    const profile = { dataRoot: root, profile: 'test' };
+    const profile = { dataRoot: join(root, 'data'), profile: 'test' };
     const store = await openSqliteStore(profile);
     const expectedStoreId = (await store.getMetadata()).storeId;
     let attempts = 0;

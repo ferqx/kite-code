@@ -79,11 +79,13 @@ test('changed bytes, including a BOM the ordinary loader would strip, are never 
   }
 });
 
-test('unsafe linked resource paths use the ordinary Skill loader rejection', async () => {
-  const f = await fixture(body.replace('references/guide.md', '../private.md'));
+test('registered Skill text can link outside its directory without declaring a resource', async () => {
+  const contents = `${body}\nSee [repository rules](../../../AGENTS.md).\n`;
+  const f = await fixture(contents);
   try {
-    await expect(loadRegisteredSkillKnowledge(f.input)).rejects.toMatchObject({
-      code: 'skill_resource_denied',
+    expect(await loadRegisteredSkillKnowledge(f.input)).toMatchObject({
+      body: contents,
+      resources: [{ path: 'references/guide.md' }],
     });
   } finally {
     await f.dispose();
