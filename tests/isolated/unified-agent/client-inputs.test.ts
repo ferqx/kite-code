@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,8 @@ import { openSqliteStore, resolveProfile } from '@kite-ai/agent/sqlite';
 import { createFixedModel, type ModelAdapter, type ModelRequest } from '@kite-ai/ai';
 import { NativeCallerJournal } from '../../../apps/desktop/electron/caller-journal';
 import { NativeCaller } from '../../../apps/desktop/electron/native-caller';
+import type { NativeInputQueue } from '../../../apps/desktop/electron/native-input-queue';
+import type { DesktopController } from '../../../apps/desktop/src/controller';
 import type { NativeEvent, NativeState } from '../../../apps/desktop/src/native-bridge';
 import { memoryPrivateData } from '../../../apps/desktop/test/private-data.fixture';
 import { startService } from '../../../apps/service/src';
@@ -551,6 +553,119 @@ test('real Native Main sends one observed queue item and publishes durable calle
     await f.runtime.waitForCommand('original', { timeoutMs: 5000 });
     expect(f.effects).toBe(1);
   } finally {
+    f.model.release();
+    await native.disposeNetwork();
+    await f.close();
+  }
+}, 15000);
+
+test.each([
+  false,
+  true,
+])('real Native Main waits for queue write admission (switch session: %s)', async (switchSession) => {
+  const f = await fixture();
+  const native = new NativeCaller(f.client, () => {}, memoryPrivateData());
+  const caller = native as unknown as {
+    controller: DesktopController;
+    inputQueue: NativeInputQueue;
+    observer: AbortController;
+    scheduleSelectionRefresh(signal: AbortSignal): void;
+  };
+  const hold = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  try {
+    await f.client.createSession({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 'other',
+      workspaceId: 'w',
+      commandId: 'create-other',
+      title: 'Other session',
+    });
+    await f.client.followUp('s', {
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'refresh-queued',
+      kind: 'input.follow_up',
+      afterRunId: f.run.id,
+      contextSelectionId: f.contextSelectionId,
+      content: '只发送到原轮次',
+    });
+    const attached = (await native.invoke({ method: 'attach' })) as NativeState;
+    const { generation } = attached;
+    const state = (await native.invoke({
+      method: 'select',
+      generation,
+      sessionId: 's',
+    })) as NativeState;
+    const observed = await native.invoke({
+      method: 'input.queue.read',
+      generation,
+      viewSelection: state.selection!.viewSelection!,
+      historyEpoch: state.historyEpoch ?? 0,
+      readId: 'refresh-guide',
+    });
+    if (!observed || !('observationId' in observed)) throw Error('queue observation absent');
+    const refresh = caller.controller.refreshSession.bind(caller.controller);
+    const prepare = caller.inputQueue.prepareSteer.bind(caller.inputQueue);
+    spyOn(caller.inputQueue, 'prepareSteer').mockImplementationOnce(async (request) => {
+      const result = await prepare(request);
+      spyOn(caller.controller, 'refreshSession').mockImplementationOnce(async (...args) => {
+        entered.resolve();
+        await hold.promise;
+        if (switchSession) return undefined;
+        return refresh(...args);
+      });
+      caller.controller.invalidateSelection();
+      caller.scheduleSelectionRefresh(caller.observer.signal);
+      return result;
+    });
+    const pending = native
+      .invoke({
+        method: 'input.queue.steer',
+        generation,
+        observationId: observed.observationId,
+        targetCommandId: 'refresh-queued',
+      })
+      .then(
+        (result) => ({ result }),
+        (error) => ({ error }),
+      );
+    await Promise.race([
+      entered.promise,
+      pending.then(() => {
+        throw Error('steer did not wait for readback');
+      }),
+    ]);
+    expect((await f.client.getCommand('refresh-queued')).status).toBe('accepted');
+    const submissions = async () => {
+      const next = (await native.invoke({ method: 'state', generation })) as NativeState;
+      return next.callerSubmissions?.filter((row) => row.request.kind === 'input.steer') ?? [];
+    };
+    expect(await submissions()).toHaveLength(0);
+    if (switchSession) {
+      await native.invoke({ method: 'select', generation, sessionId: 'other' });
+      hold.resolve();
+      expect(await pending).toMatchObject({
+        error: { code: 'input_queue_observation_unavailable' },
+      });
+      expect(await submissions()).toHaveLength(0);
+      expect((await f.client.getCommand('refresh-queued')).status).toBe('accepted');
+    } else {
+      hold.resolve();
+      expect(await pending).toMatchObject({
+        result: {
+          phase: 'accepted',
+          request: {
+            kind: 'input.steer',
+            queuedInputCommandId: 'refresh-queued',
+          },
+          target: { kind: 'run', id: f.run.id },
+        },
+      });
+      expect(await submissions()).toHaveLength(1);
+      expect((await f.client.getCommand('refresh-queued')).status).toBe('rejected');
+    }
+  } finally {
+    hold.resolve();
     f.model.release();
     await native.disposeNetwork();
     await f.close();

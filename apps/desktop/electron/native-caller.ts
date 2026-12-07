@@ -1128,6 +1128,17 @@ export class NativeCaller {
       throw new ClientError('child_session_readonly');
     return snapshot;
   }
+  private async finishQueueSelectionRefresh(stillSelected: () => boolean) {
+    // The execution read does not itself restore the Controller's writable snapshot.
+    await this.executionRefreshing;
+    if (!stillSelected() || this.controller.snapshot) return;
+    if (this.refreshRequested && !this.refreshing && this.observer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = undefined;
+      this.scheduleSelectionRefresh(this.observer.signal);
+    }
+    await this.refreshing;
+  }
   private assertDraftAssociationLive(sessionId: string) {
     if (this.wasSelectionDeleted(sessionId)) throw new ClientError('draft_association_unavailable');
   }
@@ -3149,10 +3160,36 @@ export class NativeCaller {
           result = deferred;
           break;
         }
-        const { sessionId, intent } = prepared;
-        this.writableScope(sessionId);
+        const { scope, intent } = prepared;
+        const { sessionId } = scope;
+        const stillSelected = () =>
+          !this.closed &&
+          this.generation === scope.generation &&
+          this.selection === scope.viewSelection &&
+          this.historyEpoch === scope.historyEpoch &&
+          this.selected === sessionId &&
+          this.client.serverInfo?.storeId === scope.storeId &&
+          this.client.serverInfo.subjectId === scope.subjectId &&
+          !this.observationUnavailable &&
+          !this.permissionUnavailable;
+        if (
+          stillSelected() &&
+          !this.controller.snapshot &&
+          (this.executionRefreshing || this.refreshing || this.refreshRequested)
+        )
+          await nativeReadDeadline(this.finishQueueSelectionRefresh(stillSelected), 2500);
+        if (!stillSelected()) throw new ClientError('input_queue_observation_unavailable');
+        const snapshot = this.availableWorkspaceScope(sessionId);
+        if (
+          snapshot.view.storeId !== scope.storeId ||
+          snapshot.view.session.workspaceId !== scope.workspaceId ||
+          snapshot.view.session.deletedAt !== null
+        )
+          throw new ClientError('input_queue_observation_unavailable');
         const journal = this.requireCaller();
-        await journal.prepare(sessionId, intent);
+        await journal.prepare(sessionId, intent, undefined, async () => {
+          if (!stillSelected()) throw new ClientError('input_queue_observation_unavailable');
+        });
         this.changed();
         try {
           await journal.submit(intent.commandId);

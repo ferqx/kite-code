@@ -263,7 +263,7 @@ export class NativeInputQueue {
   }
   async prepareSteer(
     request: Extract<NativeInputQueueRequest, { method: 'input.queue.steer' }>,
-  ): Promise<{ sessionId: string; intent: SteerCommandRequest } | { deferred: true }> {
+  ): Promise<{ scope: Scope; intent: SteerCommandRequest } | { deferred: true }> {
     const { scope, facts, inputs } = this.observation(request.observationId);
     if (
       request.generation !== scope.generation ||
@@ -299,7 +299,7 @@ export class NativeInputQueue {
       return { deferred: true };
     this.observed = undefined;
     return {
-      sessionId: scope.sessionId,
+      scope,
       intent: {
         expectedStoreId: scope.storeId,
         commandId: randomUUID(),
