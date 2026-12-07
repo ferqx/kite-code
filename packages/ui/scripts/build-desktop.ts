@@ -99,6 +99,7 @@ for (const name of [
   'file-diff.css',
   'spinner.css',
   'selection-popup.css',
+  'native-select.css',
   'fonts.css',
 ])
   await copyFile(join(source, name), join(outdir, name));
