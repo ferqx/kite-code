@@ -32,7 +32,6 @@ export interface NativeChildDetailProps {
   bridge?: NativeBridge;
   imagePreviews?: NativeImagePreviews;
   generation: number;
-  clientStartedAt?: number;
   storeId: string;
   sessionId: string;
   executionId?: string;
@@ -55,7 +54,6 @@ export function NativeChildDetail({
   bridge,
   imagePreviews,
   generation,
-  clientStartedAt,
   storeId,
   sessionId,
   executionId,
@@ -94,6 +92,10 @@ export function NativeChildDetail({
     if (title) onTitleChange(title);
   }, [title, onTitleChange]);
   const readingKey = JSON.stringify([generation, storeId, sessionId, executionId]);
+  const failureNoticeWindow = useRef({ readingKey, since: Date.now() });
+  if (failureNoticeWindow.current.readingKey !== readingKey)
+    failureNoticeWindow.current = { readingKey, since: Date.now() };
+  const failureNoticesSince = failureNoticeWindow.current.since;
   const savedMessages = facts?.messages;
   const savedOutputs = facts?.modelOutputs;
   const parentSessionId = facts?.item.session.id;
@@ -179,7 +181,7 @@ export function NativeChildDetail({
             : undefined,
         storeId,
         sessionId,
-        clientStartedAt,
+        failureNoticesSince,
         traceTurns: true,
         fullReply: (message) => {
           const displayed = displayedReplies.get(message.id);
@@ -194,7 +196,7 @@ export function NativeChildDetail({
       messages,
       storeId,
       sessionId,
-      clientStartedAt,
+      failureNoticesSince,
       outputs,
       readingKey,
       displayedReplies,

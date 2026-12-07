@@ -563,7 +563,7 @@ export function desktopTranscript({
   executions = [],
   storeId,
   sessionId,
-  clientStartedAt,
+  failureNoticesSince,
   fullReply,
   compressionProgress,
   compressionMessages = [],
@@ -579,7 +579,7 @@ export function desktopTranscript({
   executions?: readonly NativeToolExecution[];
   storeId: string;
   sessionId: string;
-  clientStartedAt?: number;
+  failureNoticesSince?: number;
   fullReply?: (message: Message) => string | undefined;
   compressionProgress?: NativeSelection['compressionProgress'];
   compressionMessages?: NativeSelection['compressionMessages'];
@@ -595,8 +595,6 @@ export function desktopTranscript({
   const observed = new Map(
     runs.filter((run) => presentableRun(run, storeId, sessionId)).map((run) => [run.id, run]),
   );
-  const showFailureNotice = (run: NativeRunFact) =>
-    clientStartedAt === undefined || (run.finishedAt !== null && run.finishedAt >= clientStartedAt);
   const runsByCommand = new Map<string, string | null>();
   for (const run of observed.values()) {
     if (run.originStoreId !== storeId || !run.originCommandId) continue;
@@ -1216,8 +1214,7 @@ export function desktopTranscript({
       if (
         !run.isActive &&
         !manualCompressionResults.has(run.id) &&
-        ['failed', 'cancelled', 'interrupted'].includes(run.status) &&
-        showFailureNotice(run)
+        ['failed', 'cancelled', 'interrupted'].includes(run.status)
       ) {
         const title =
           run.status === 'cancelled'
@@ -1243,6 +1240,8 @@ export function desktopTranscript({
       continue;
     }
     const stoppedByService = run.status === 'cancelled' && run.reason === 'service_shutdown';
+    const failedOrInterrupted =
+      run.status === 'failed' || run.status === 'interrupted' || stoppedByService;
     const continuation = continuationByRun.get(run.id);
     const conversationTurnId = conversationTurnByRun.get(run.id);
     modeled.push({
@@ -1272,6 +1271,7 @@ export function desktopTranscript({
         text: '',
         settled: true,
         ...(planReviewStops.has(run.id) ? { suppressStopNotice: true } : {}),
+        ...(failedOrInterrupted ? { suppressFailureNotice: true } : {}),
         turnTerminalStatus:
           run.status === 'interrupted' || stoppedByService
             ? 'aborted'
@@ -1279,8 +1279,10 @@ export function desktopTranscript({
       });
     if (
       !run.isActive &&
-      showFailureNotice(run) &&
-      (run.status === 'failed' || run.status === 'interrupted' || stoppedByService)
+      failedOrInterrupted &&
+      run.reason !== 'model_reconnect_exhausted' &&
+      (failureNoticesSince === undefined ||
+        (run.finishedAt !== null && run.finishedAt >= failureNoticesSince))
     ) {
       const failure =
         nativeImageFailure(run.reason) ??
@@ -1350,10 +1352,6 @@ export function desktopTranscript({
     storeId,
     sessionId,
     identity,
-    showFailureNotice,
-  );
-  const failedConnections = new Set(
-    modeled.filter((message) => message.modelConnectionFailure).map((message) => message.turnId),
   );
   return {
     messages: modeled.filter(
@@ -1364,8 +1362,7 @@ export function desktopTranscript({
           model.role === 'user' ||
           (model.systemKind === 'turn_timing' &&
             model.agentReportContinuation &&
-            model.conversationTurnId)) &&
-        !(model.systemKind === 'turn_failure' && failedConnections.has(model.turnId)),
+            model.conversationTurnId)),
     ),
     ...(active
       ? {
@@ -1499,7 +1496,7 @@ export class NativeTranscriptProjection {
       before.historyLoading === input.historyLoading &&
       before.storeId === input.storeId &&
       before.sessionId === input.sessionId &&
-      before.clientStartedAt === input.clientStartedAt &&
+      before.failureNoticesSince === input.failureNoticesSince &&
       sameRows(before.runs, input.runs) &&
       sameRows(before.tools, input.tools) &&
       before.pendingToolMessages === input.pendingToolMessages &&

@@ -1049,9 +1049,10 @@ for (const planningStop of ['skip', 'manual'] as const) {
       await f.release('runs');
       expect(f.host.textContent).not.toContain('你已停止');
       await f.release('tools');
-      await f.until(() => !!f.host.querySelector(elapsedTrigger));
+      await f.until(() => !!f.host.querySelector('.agent-turn-summary-static'));
+      expect(f.host.querySelectorAll(elapsedTrigger)).toHaveLength(0);
+      expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
       expect(f.host.textContent?.includes('你已停止')).toBe(planningStop === 'manual');
-      await act(async () => f.host.querySelector<HTMLButtonElement>(elapsedTrigger)!.click());
       let file = f.host.querySelector<HTMLButtonElement>('.tool-step-target button');
       if (!file) {
         await act(async () =>

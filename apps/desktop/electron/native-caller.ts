@@ -57,7 +57,11 @@ import {
   nativeReferenceMatches,
 } from '../src/prompt-references-bridge';
 import { isNativeBuiltinSkill } from '../src/skills-bridge';
-import { nativeShellExitCode } from '../src/tool-messages-bridge';
+import {
+  type NativeToolExecution,
+  nativeExecutionWindowLimit,
+  nativeShellExitCode,
+} from '../src/tool-messages-bridge';
 import { NativeAnswerJournal } from './answer-journal';
 import { NativeBackground } from './background';
 import {
@@ -87,6 +91,7 @@ import { verifyNativeMcpSourceAnswer } from './mcp-source-answer';
 import { type HistoryBaselineRead, NativeMessageHistoryResume } from './message-history-resume';
 import { NativeModelOutputReads } from './model-output-reads';
 import type { nativeDisplayPreferences } from './model-preference';
+import { mergeNativeModelRetryHistory, readNativeModelRetryHistory } from './model-retry-history';
 import { type NativeAgentPluginPorts, NativeAgentPlugins } from './native-agent-plugins';
 import { NativeInputQueue } from './native-input-queue';
 import { NativeProcessOwner } from './native-processes';
@@ -165,6 +170,15 @@ export class NativeCaller {
   private refreshRequested = false;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private executionObservation?: NativeExecutionObservation;
+  private modelRetryHistory?: {
+    key: string;
+    epoch: number;
+    abort: AbortController;
+    view: SessionView;
+    floor?: string;
+    history?: Awaited<ReturnType<typeof readNativeModelRetryHistory>>;
+    reading?: Promise<void>;
+  };
   private executionRefreshing?: Promise<void>;
   private executionTarget?: { selection: number; cursor: string };
   private admissionRevision = 0;
@@ -310,7 +324,6 @@ export class NativeCaller {
   private initialAdmission: (() => boolean) | undefined;
   private readonly processes: NativeProcessOwner;
   private readonly nextGeneration: () => number;
-  private readonly clientStartedAt?: number;
   private readonly setUserSkillEnabled?: (input: {
     expectedStoreId: string;
     revision: string;
@@ -331,14 +344,12 @@ export class NativeCaller {
     localFileReferences = false,
     workspaceNamePreferences?: ReturnType<typeof nativeDisplayPreferences<string>>,
     agentPlugins?: NativeAgentPluginPorts,
-    clientStartedAt?: number,
     gitWorkerPath?: string,
     setUserSkillEnabled?: NativeCaller['setUserSkillEnabled'],
     startupWorktree?: import('./conversation-worktree').StartupWorktreePort,
     closePlanMode?: (storeId: string, sessionId: string) => void,
   ) {
     this.setUserSkillEnabled = setUserSkillEnabled;
-    this.clientStartedAt = clientStartedAt;
     this.closePlanMode = closePlanMode;
     this.workspaceNamePreferences = workspaceNamePreferences;
     this.localFileReferences = localFileReferences;
@@ -1473,6 +1484,77 @@ export class NativeCaller {
       });
   }
 
+  private resetModelRetryHistory() {
+    this.modelRetryHistory?.abort.abort();
+    this.modelRetryHistory = undefined;
+  }
+
+  private observedModelRetryHistory(view: SessionView): readonly NativeToolExecution[] {
+    const scope = {
+      storeId: view.storeId,
+      sessionId: view.session.id,
+      workspaceId: view.session.workspaceId,
+    };
+    const generation = this.generation;
+    const selection = this.selection;
+    const epoch = this.historyEpoch;
+    const key = JSON.stringify([
+      generation,
+      selection,
+      scope.storeId,
+      scope.sessionId,
+      scope.workspaceId,
+    ]);
+    const previous = this.modelRetryHistory;
+    const floor = view.executions.at(-nativeExecutionWindowLimit)?.id;
+    if (!floor || !this.client.serverInfo?.capabilities.includes('trajectory')) {
+      if (previous?.key !== key) this.resetModelRetryHistory();
+      return this.modelRetryHistory?.history?.executions ?? [];
+    }
+    if (previous?.key !== key || previous.epoch !== epoch) {
+      this.resetModelRetryHistory();
+      this.modelRetryHistory = {
+        key,
+        epoch,
+        view,
+        abort: new AbortController(),
+        history: previous?.key === key ? previous.history : undefined,
+      };
+    }
+    const owner = this.modelRetryHistory!;
+    owner.view = view;
+    if (!owner.reading && owner.floor !== floor) {
+      const current = () =>
+        this.modelRetryHistory === owner &&
+        !owner.abort.signal.aborted &&
+        !this.closed &&
+        this.generation === generation &&
+        this.selection === selection &&
+        this.historyEpoch === epoch &&
+        this.selected === scope.sessionId &&
+        this.client.serverInfo?.storeId === scope.storeId;
+      owner.reading = readNativeModelRetryHistory(
+        this.client,
+        scope,
+        owner.abort.signal,
+        owner.history,
+      ).then(
+        (history) => {
+          owner.reading = undefined;
+          if (!current()) return;
+          owner.history = history;
+          owner.floor = floor;
+          this.observeExecution(owner.view);
+        },
+        () => {
+          // The current observation remains available. A later View can retry this history read.
+          owner.reading = undefined;
+        },
+      );
+    }
+    return owner.history?.executions ?? [];
+  }
+
   private observeExecution(view: SessionView) {
     if (view.session.id !== this.selected || view.storeId !== this.client.serverInfo?.storeId)
       return;
@@ -1495,7 +1577,8 @@ export class NativeCaller {
       BigInt(previous.observedCursor) > BigInt(view.snapshotCursor)
     )
       return;
-    this.executionObservation = {
+    const history = this.observedModelRetryHistory(view);
+    const observation: NativeExecutionObservation = {
       generation: this.generation,
       storeId: view.storeId,
       sessionId: view.session.id,
@@ -1555,6 +1638,12 @@ export class NativeCaller {
       })),
       compressionProgress: view.compressionProgress,
     };
+    this.executionObservation = history.length
+      ? {
+          ...observation,
+          executions: mergeNativeModelRetryHistory(history, observation.executions),
+        }
+      : observation;
     this.changed();
   }
   private scheduleExecutionRefresh(signal: AbortSignal, cursor: string) {
@@ -1735,6 +1824,7 @@ export class NativeCaller {
       this.permissionUnavailable = true;
       this.historyEpoch++;
       this.historyResume.clear();
+      this.modelRetryHistory?.abort.abort();
       this.executionObservation = undefined;
       this.executionTarget = undefined;
       this.admissionRevision++;
@@ -1806,6 +1896,7 @@ export class NativeCaller {
                 this.controller.resetObservation();
                 this.historyEpoch++;
                 this.historyResume.clear();
+                this.modelRetryHistory?.abort.abort();
                 this.executionObservation = undefined;
                 this.executionTarget = undefined;
                 this.admissionView = undefined;
@@ -2360,7 +2451,6 @@ export class NativeCaller {
         : undefined;
     return {
       generation: this.generation,
-      clientStartedAt: this.clientStartedAt,
       ...this.conversation.worktrees?.state(),
       localFileReferences: this.localFileReferences,
       pendingAttachmentDrafts: !!this.privateData?.attachments,
@@ -4239,6 +4329,7 @@ export class NativeCaller {
         this.releaseReads(false, true);
         this.lastView = undefined;
         this.contextWorkspace = undefined;
+        this.resetModelRetryHistory();
         this.selection++;
         this.selected = request.sessionId;
         void this.conversation.worktrees?.readHistory(request.sessionId);
@@ -5860,6 +5951,7 @@ export class NativeCaller {
     return this.workspaceChanges.githubUrl(path);
   }
   detach() {
+    this.resetModelRetryHistory();
     this.clearOutputLibraryRefresh();
     this.outputLibraryThumbnails.reset();
     if (this.selected && this.client.serverInfo?.storeId)
@@ -5945,6 +6037,7 @@ export class NativeCaller {
       this.selected = undefined;
       this.lastView = undefined;
       this.contextWorkspace = undefined;
+      this.resetModelRetryHistory();
       this.selection++;
     }
     this.invalidateDirectory();
@@ -6087,6 +6180,7 @@ export class NativeCaller {
       this.lastView = undefined;
       this.contextWorkspace = undefined;
       this.permissionUnavailable = true;
+      this.resetModelRetryHistory();
       this.selection++;
     }
     try {

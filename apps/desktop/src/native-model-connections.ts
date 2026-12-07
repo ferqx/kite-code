@@ -94,45 +94,49 @@ export function nativeModelConnections(
   storeId: string,
   sessionId: string,
   identity: (runId: string) => string,
-  showFailureNotice: (run: NativeRunFact) => boolean,
 ) {
   const models = executions.filter(
     (execution) =>
       execution.kind === 'model' &&
+      execution.parentExecutionId == null &&
       execution.originStoreId === storeId &&
       execution.sessionId === sessionId &&
       execution.runId &&
       runs.has(execution.runId),
   );
   const roots = new Map<string, string>();
-  const chains = new Map<string, NativeToolExecution>();
+  const chains = new Map<
+    string,
+    { execution: NativeToolExecution; retry: NonNullable<NativeToolExecution['modelRetry']> }
+  >();
   const latestByRun = new Map<string, NativeToolExecution>();
   const byId = new Map(models.map((execution) => [execution.id, execution]));
   for (const execution of models) {
     latestByRun.set(execution.runId!, execution);
     const retry = execution.modelRetry;
+    if (!retry) continue;
+    const previous = byId.get(retry.previousExecutionId);
     if (
-      retry &&
-      Number.isSafeInteger(retry.attempt) &&
-      retry.attempt >= 2 &&
-      reasons.includes(retry.reason) &&
-      retry.previousExecutionId !== execution.id
-    ) {
-      const previous = byId.get(retry.previousExecutionId);
-      if (previous && (previous.runId !== execution.runId || previous.status !== 'failed'))
-        continue;
-      const root = roots.get(retry.previousExecutionId) ?? retry.previousExecutionId;
-      roots.set(execution.id, root);
-      chains.set(root, execution);
-    }
-    if (retryable(execution)) {
-      const root = roots.get(execution.id) ?? execution.id;
-      roots.set(execution.id, root);
-      chains.set(root, execution);
-    }
+      !Number.isSafeInteger(retry.attempt) ||
+      retry.attempt < 2 ||
+      !reasons.includes(retry.reason) ||
+      retry.previousExecutionId === execution.id ||
+      (previous && (previous.runId !== execution.runId || previous.status !== 'failed'))
+    )
+      continue;
+    const root =
+      retry.attempt === 2
+        ? retry.previousExecutionId
+        : previous?.modelRetry?.attempt === retry.attempt - 1
+          ? roots.get(previous.id)
+          : undefined;
+    // A clipped prefix can take away the original identity of the row.
+    if (!root) continue;
+    roots.set(execution.id, root);
+    chains.set(root, { execution, retry });
   }
   const originals = new Map(messages.map((message) => [message.id, message]));
-  for (const [root, execution] of chains) {
+  for (const [root, { execution, retry }] of chains) {
     const run = runs.get(execution.runId!)!;
     const result = execution.result;
     const imageOutcomeUnknown =
@@ -141,8 +145,8 @@ export function nativeModelConnections(
         typeof result === 'object' &&
         !Array.isArray(result) &&
         imageRequestOutcomeUnknown(result.code));
-    const attempts = execution.modelRetry?.attempt ?? 1;
-    if (imageOutcomeUnknown && attempts === 1) continue;
+    const attempt = retry.attempt - 1;
+    const maxRetries = retry.maxAttempts === null ? null : retry.maxAttempts - 1;
     const turnId = identity(run.id);
     const receiving = messages.some(
       (message) =>
@@ -158,8 +162,7 @@ export function nativeModelConnections(
         !retryable(execution) &&
         !(imageOutcomeUnknown && execution.status === 'failed'));
     const cancelled = run.status === 'cancelled' || execution.status === 'cancelled';
-    const maximumAttempts = execution.modelRetry?.maxAttempts ?? 6;
-    const canRetry = attempts < maximumAttempts;
+    const canRetry = maxRetries === null || attempt < maxRetries;
     const exhausted =
       !run.isActive &&
       run.status === 'failed' &&
@@ -178,7 +181,6 @@ export function nativeModelConnections(
       latestByRun.get(run.id)?.id === execution.id &&
       ((retryable(execution) && canRetry) ||
         ['planned', 'dispatching', 'running'].includes(execution.status));
-    const attempt = attempts - 1 + (pending && retryable(execution) ? 1 : 0);
     const row: DesktopMessage = {
       id: `native-model-connection:${identity(run.id)}:${root}`,
       turnId,
@@ -195,13 +197,8 @@ export function nativeModelConnections(
               : cancelled
                 ? '重新连接已停止'
                 : '重新连接未完成',
-      text:
-        execution.modelRetry?.maxAttempts === null
-          ? `第 ${attempt} 次重连`
-          : `第 ${attempt}/${maximumAttempts - 1} 次重连`,
-      ...(exhausted && showFailureNotice(run)
-        ? { modelConnectionFailure: readableFailure(execution) }
-        : {}),
+      text: maxRetries === null ? `第 ${attempt} 次重连` : `第 ${attempt}/${maxRetries} 次重连`,
+      ...(exhausted ? { modelConnectionFailure: readableFailure(execution) } : {}),
       settled: !pending && !stopping && !finishing,
       status: connected
         ? 'completed'

@@ -962,6 +962,7 @@ function NativeDesktopContent({
     draftRevision = useRef(0),
     compressionRequest = useRef(false),
     writing = useRef(false);
+  const failureNoticeWindow = useRef(Date.now());
   const errorPresentationScope = JSON.stringify([
     state?.generation ?? generation.current,
     directory?.storeId,
@@ -1776,6 +1777,7 @@ function NativeDesktopContent({
       );
     // Keep the submitted preparation visible until its own selected facts arrive.
     if (firstHandoff) firstOpenPage.current = pageIntent.current;
+    else failureNoticeWindow.current = Date.now();
     if (keepPage !== 'scheduled') {
       if (!firstHandoff) setPreparing(false);
       if (!keepPage) setPrimaryUtility(undefined);
@@ -6847,6 +6849,7 @@ function NativeDesktopContent({
     // replaced by verified history. Keep its receipt/retry owner intact.
     if (firstSaved) savedFirstInput.current = firstInputIdentity;
   }, [firstSaved, firstInputIdentity]);
+  const failureNoticesSince = failureNoticeWindow.current;
   const freshTranscript = useMemo(() => {
     if (!readingParent || !selection) {
       transcriptProjection.current.clear();
@@ -6873,7 +6876,7 @@ function NativeDesktopContent({
       manualCompressionNotice,
       storeId: selection.storeId,
       sessionId: selection.session.id,
-      clientStartedAt: state?.clientStartedAt,
+      failureNoticesSince,
       historyLoading: historyState.phase === 'loading',
       traceTurns: true,
       fullReply: (message) => {
@@ -6899,7 +6902,7 @@ function NativeDesktopContent({
     manualCompressionNotice,
     replyDisplayScope,
     state?.historyEpoch,
-    state?.clientStartedAt,
+    failureNoticesSince,
     historyState.phase,
     verifiedReplyRevision,
   ]);
@@ -10121,7 +10124,6 @@ function NativeDesktopContent({
           imagePreviews={imageDrafts.previews}
           child={environment.child}
           generation={state?.generation ?? generation.current}
-          clientStartedAt={state?.clientStartedAt}
           storeId={selection?.storeId ?? ''}
           sessionId={sessionId}
           executionId={executionId}

@@ -1794,8 +1794,13 @@ test('each live Native turn shows its process immediately and retains the readin
         expect(nextProcess.hasAttribute('data-instant-open')).toBe(false);
       }
       await draw('completed', { ...next, status: 'failed', settled: true });
-      expect(nextSummary.getAttribute('aria-expanded')).toBe(String(!manuallyClose));
-      expect(nextSummary.textContent).toContain('用时');
+      expect(summaries[0]?.getAttribute('aria-expanded')).toBe(String(!manuallyClose));
+      expect(nextSummary.isConnected).toBe(false);
+      expect(nextProcess.querySelector('.agent-turn-summary-static')?.textContent).toContain(
+        '用时',
+      );
+      expect(nextProcess.getAttribute('data-state')).toBe('open');
+      expect(nextProcess.querySelectorAll('.shell-activity')).toHaveLength(1);
     });
   }
 });
@@ -2278,6 +2283,128 @@ test('a connection notice separates a tool result from later reasoning', () => {
     expect(dom.window.document.querySelectorAll('.model-connection')).toHaveLength(1);
     dom.window.close();
   }
+});
+
+test.each([
+  'completed',
+  'failed',
+  'cancelled',
+  'aborted',
+] as const)('reopening a %s Turn preserves its process rules and recorded reconnect', async (status) => {
+  await withConversationRoot(async (host, root) => {
+    const failed = status === 'failed';
+    const completed = status === 'completed';
+    const reconnect: Message = {
+      id: 'reconnect-visible',
+      turnId: 'run',
+      role: 'system',
+      systemKind: 'model_connection',
+      title: failed ? '重连失败' : '已重新连接模型服务',
+      text: failed ? '第 5/5 次重连' : '第 1/5 次重连',
+      status: failed ? 'failed' : 'completed',
+      settled: true,
+      ...(failed ? { modelConnectionFailure: { description: '连接模型服务超时' } } : {}),
+    };
+    const messages: Message[] = [
+      { ...user('original request'), turnId: 'run' },
+      {
+        id: 'elapsed',
+        turnId: 'run',
+        role: 'system',
+        systemKind: 'turn_timing',
+        turnStartedAtMs: 1000,
+        turnFinishedAtMs: 8000,
+        text: '',
+        settled: true,
+      },
+      {
+        id: 'read-step',
+        turnId: 'run',
+        role: 'tool',
+        toolName: 'read_file',
+        status: 'completed',
+        text: 'saved tool result',
+        settled: true,
+      },
+      reconnect,
+      {
+        id: 'reply-after-retry',
+        turnId: 'run',
+        role: 'assistant',
+        text: 'saved reply',
+        finalReply: true,
+        settled: true,
+      },
+      {
+        id: 'completed-state',
+        turnId: 'run',
+        role: 'system',
+        systemKind: 'turn_terminal',
+        turnTerminalStatus: status,
+        text: '',
+        settled: true,
+      },
+    ];
+    const initialReading = { top: 0, follow: true, expanded: { 'turn:run:complete': false } };
+    const render = (active = false) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            traceTurns
+            messages={active ? messages.slice(0, -2) : messages}
+            turnActivity={active ? { turnId: 'run', status: 'running' } : undefined}
+            initialReading={initialReading}
+            selected
+            connected
+            loading={false}
+            saveReading={() => {}}
+          />,
+        ),
+      );
+    const summary = () => host.querySelector<HTMLElement>('.agent-turn-summary')!;
+    const process = () => host.querySelector<HTMLElement>('.agent-turn-process')!;
+    const row = () => host.querySelector('.model-connection');
+    const expectFinishedProcess = () => {
+      expect(summary().textContent).toBe('用时 7 秒');
+      expect(summary().matches('button')).toBe(completed);
+      expect(process().getAttribute('data-state')).toBe(completed ? 'closed' : 'open');
+      expect(summary().getAttribute('aria-expanded')).toBe(completed ? 'false' : null);
+    };
+
+    await render(true);
+    expect(process().getAttribute('data-state')).toBe('closed');
+    const originalRow = row();
+    await render();
+    expectFinishedProcess();
+    expect(row()).toBe(originalRow);
+    expect(originalRow).not.toBeNull();
+    expect(originalRow?.textContent).toContain(reconnect.text);
+    expect(originalRow?.closest('.agent-turn-content')).toBeNull();
+    expect(host.querySelector('.agent-turn-final')?.textContent).toContain('saved reply');
+    await act(async () => summary().click());
+    expect(process().getAttribute('data-state')).toBe('open');
+    expect(process().querySelectorAll('.conversation-trace')).toHaveLength(1);
+    expect(row()).toBe(originalRow);
+    if (completed) await act(async () => summary().click());
+    expectFinishedProcess();
+    expect(row()).toBe(originalRow);
+
+    await act(async () => root.render(null));
+    await render();
+    expectFinishedProcess();
+    expect(host.querySelectorAll('.model-connection')).toHaveLength(1);
+    expect(row()?.textContent).toContain(reconnect.text);
+    if (failed) {
+      const details = row()!.querySelector<HTMLButtonElement>(
+        'button[aria-label="展开重连失败详情"]',
+      )!;
+      await act(async () => details.click());
+      expect(row()?.querySelector('[aria-label="重连失败详情"]')?.textContent).toContain(
+        '连接模型服务超时',
+      );
+      expectFinishedProcess();
+    }
+  });
 });
 
 test('Model and Tool handoff markers have no activity row of their own', () => {

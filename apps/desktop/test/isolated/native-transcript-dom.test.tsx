@@ -11,6 +11,8 @@ import { JSDOM } from 'jsdom';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { markdownMarkup } from '../../../../packages/ui/test/markdown-dom.fixture';
+import { readNativeModelRetryHistory } from '../../electron/model-retry-history';
+import { NativeCaller } from '../../electron/native-caller';
 import { nativeToolMessageFact } from '../../electron/tool-message-fact';
 import type { NativeAgentActivity } from '../../src/native-agent-activity';
 import { projectNativeAgentGroups } from '../../src/native-agent-groups';
@@ -660,7 +662,7 @@ test('a saved prompt takes over its submission DOM without changing Markdown, se
   }
 });
 
-test('model reconnection keeps its process history and expires the generic failure notice after client restart', async () => {
+test('model reconnection keeps its process history after the temporary failure notice expires', async () => {
   const f = fixture();
   const failed = (
     id: string,
@@ -696,7 +698,7 @@ test('model reconnection keeps its process history and expires the generic failu
     executions: NativeToolExecution[],
     extra: Message[] = [],
     fact: NativeRunFact = { ...run(), status: 'running', isActive: true, finishedAt: null },
-    clientStartedAt = 1000,
+    failureNoticesSince = 1000,
   ) => {
     const transcript = desktopTranscript({
       messages: [input, ...extra],
@@ -705,7 +707,7 @@ test('model reconnection keeps its process history and expires the generic failu
       tools: [],
       storeId: 'store',
       sessionId: 's',
-      clientStartedAt,
+      failureNoticesSince,
     });
     await act(async () =>
       f.root.render(
@@ -716,8 +718,12 @@ test('model reconnection keeps its process history and expires the generic failu
   };
   try {
     const waiting = await draw([first]);
+    expect(waiting.messages.some((model) => model.systemKind === 'model_connection')).toBe(false);
+    expect(f.host.querySelector('.model-connection')).toBeNull();
+    const planned = { ...second, status: 'planned' as const };
+    const plannedTurn = await draw([first, planned]);
     const row = () => f.host.querySelector('.model-connection')!;
-    const rowId = waiting.messages.find((model) => model.systemKind === 'model_connection')!.id;
+    const rowId = plannedTurn.messages.find((model) => model.systemKind === 'model_connection')!.id;
     expect(row().closest('.agent-turn-process')).not.toBeNull();
     expect(row().classList.contains('is-running')).toBe(true);
     expect(row().textContent).toBe('正在重新连接模型服务第 1/5 次重连');
@@ -728,14 +734,35 @@ test('model reconnection keeps its process history and expires the generic failu
       sourceIds: ['initial'],
       status: 'incomplete' as const,
     };
-    const interrupted = await draw([first], [partial]);
-    expect(interrupted.messages.findIndex((model) => model.id === partial.id)).toBeLessThan(
-      interrupted.messages.findIndex((model) => model.systemKind === 'model_connection'),
+    const withPartial = await draw([first, planned], [partial]);
+    expect(withPartial.messages.findIndex((model) => model.id === partial.id)).toBeLessThan(
+      withPartial.messages.findIndex((model) => model.id === rowId),
     );
-    const stopping = await draw([first], [], { ...run(), status: 'cancelling', isActive: true });
-    expect(stopping.messages.find((model) => model.systemKind === 'model_connection')?.title).toBe(
-      '正在停止重新连接',
-    );
+    const stopping = await draw([first, planned], [partial], {
+      ...run(),
+      status: 'cancelling',
+      isActive: true,
+    });
+    expect(stopping.messages.find((model) => model.id === rowId)).toMatchObject({
+      title: '正在停止重新连接',
+      text: '第 1/5 次重连',
+    });
+    const stoppedRun = { ...run(), status: 'cancelled' as const, isActive: false };
+    const stoppedBeforeDispatch = [first, { ...planned, status: 'cancelled' as const }];
+    const stopped = await draw(stoppedBeforeDispatch, [partial], stoppedRun);
+    const stoppedRow = stopped.messages.find((model) => model.id === rowId)!;
+    expect(stoppedRow).toMatchObject({
+      title: '重新连接已停止',
+      text: '第 1/5 次重连',
+      settled: true,
+    });
+    await act(async () => f.root.render(null));
+    const reopened = await draw(stoppedBeforeDispatch, [partial], stoppedRun);
+    expect(reopened.messages.filter((model) => model.systemKind === 'model_connection')).toEqual([
+      stoppedRow,
+    ]);
+    const backoff = await draw([first, failed('second', 2)]);
+    expect(backoff.messages.find((model) => model.id === rowId)?.text).toBe('第 1/5 次重连');
     await draw([first, second]);
     expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
     const third = { ...failed('third', 3, 'second'), status: 'running' as const, result: null };
@@ -776,12 +803,10 @@ test('model reconnection keeps its process history and expires the generic failu
       status: 'cancelled',
       isActive: false,
     });
-    expect(f.host.querySelector('.agent-turn-summary')?.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
+    expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
     expect(row().textContent).toContain('重新连接已停止');
     expect(f.host.querySelector('.turn-failure')).toBeNull();
-    await act(async () =>
-      (f.host.querySelector('.agent-turn-summary') as HTMLButtonElement).click(),
-    );
     const receivedThenCancelled = await draw(
       [first, { ...second, status: 'cancelled' }],
       [{ ...recovered, sourceIds: ['second'] }],
@@ -800,13 +825,8 @@ test('model reconnection keeps its process history and expires the generic failu
       1,
     );
     expect(f.host.querySelector('.agent-turn-failure') === null).toBe(true);
-    // The reader explicitly collapsed this same Turn earlier; keep that choice.
-    expect(f.host.querySelector('.agent-turn-summary')?.getAttribute('aria-expanded')).toBe(
-      'false',
-    );
-    await act(async () =>
-      (f.host.querySelector('.agent-turn-summary') as HTMLButtonElement).click(),
-    );
+    expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
+    expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
     const notice = f.host.querySelector('.turn-failure')!;
     expect(notice.closest('.agent-turn-process-messages') !== null).toBe(true);
     expect(notice.getAttribute('role')).toBe('alert');
@@ -822,15 +842,15 @@ test('model reconnection keeps its process history and expires the generic failu
         <Conversation {...terminal} loading={false} selected connected saveReading={() => {}} />,
       ),
     );
-    expect(f.host.querySelector('.agent-turn-summary')?.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
     expect(f.host.querySelectorAll('.agent-turn-process-messages .turn-failure')).toHaveLength(1);
     expect(f.host.querySelector('[data-status="running"]')).toBeNull();
     await act(async () => f.root.render(null));
     const cold = await draw([first, failed('second', 2)], [], { ...run(), status: 'failed' }, 3001);
     expect(cold.messages).toEqual(
-      terminal.messages.filter((model) => model.systemKind !== 'turn_failure'),
+      terminal.messages.filter((row) => row.systemKind !== 'turn_failure'),
     );
-    expect(f.host.querySelector('.turn-failure')).toBeNull();
+    expect(f.host.querySelectorAll('.turn-failure')).toHaveLength(0);
     expect(f.host.querySelector('[data-turn-status="failed"]')).not.toBeNull();
     for (const execution of [
       { ...first, originStoreId: 'foreign' },
@@ -846,22 +866,22 @@ test('model reconnection keeps its process history and expires the generic failu
   }
 });
 
-test('unmet completion conditions retain their saved output after the temporary notice expires', async () => {
+test('saved output survives reloading a session with an unmet completion notice', async () => {
   const f = fixture();
   const saved = [
     message('input', 'user', '1', '按批准计划写入并读回文件'),
     message('saved-result', 'tool', '2', '已写入并读回确认 approved-full'),
     message('reply', 'assistant', '3', '文件已经写入并读回确认。'),
   ];
-  const project = (clientStartedAt: number) =>
+  const project = (failureNoticesSince: number) =>
     desktopTranscript({
       messages: saved,
       runs: [{ ...run(), status: 'failed', reason: 'necessary_condition_unsatisfied' }],
+      failureNoticesSince,
       executions: [],
       tools: [tool('saved-result')],
       storeId: 'store',
       sessionId: 's',
-      clientStartedAt,
     });
   try {
     for (const cold of [false, true]) {
@@ -886,9 +906,10 @@ test('unmet completion conditions retain their saved output after the temporary 
         ),
       );
       const notice = f.host.querySelector('.turn-failure');
+      expect(f.host.querySelector('[data-turn-status="failed"]')).not.toBeNull();
       if (cold) {
         expect(notice).toBeNull();
-        expect(f.host.querySelector('[data-turn-status="failed"]')).not.toBeNull();
+        expect(f.host.textContent).not.toContain('本轮异常结束');
       } else {
         expect(failure[0]?.failure?.reasonCode).toBe('necessary_condition_unsatisfied');
         expect(notice?.getAttribute('role')).toBe('alert');
@@ -913,7 +934,6 @@ test('plan completion failure distinguishes unsaved progress from already saved 
     tools: [tool('result')],
     storeId: 'store',
     sessionId: 's',
-    clientStartedAt: 1000,
   });
   expect(transcript.messages.some((entry) => entry.id === 'result')).toBe(true);
   const notice = transcript.messages.find((entry) => entry.systemKind === 'turn_failure');
@@ -1005,7 +1025,7 @@ test('ordinary model request limits explain the rejection without claiming an im
   expect(failed[0]!.text).not.toContain('model_request_body_too_large');
 });
 
-test('image delivery failures remain source-free in their original Turn across cold reads', async () => {
+test('image delivery advisories disappear on reload without a generic failure row', async () => {
   const f = fixture();
   const cases = [
     ['image_delivery_outcome_unknown', '图片处理结果未确认', '已停止自动重发'],
@@ -1032,14 +1052,18 @@ test('image delivery failures remain source-free in their original Turn across c
           tools: [],
           storeId: 'store',
           sessionId: 's',
+          failureNoticesSince: cold ? 3001 : 1000,
+          traceTurns: true,
         });
         const failures = transcript.messages.filter((m) => m.systemKind === 'turn_failure');
-        expect(failures).toHaveLength(1);
-        expect(failures[0]!.failure?.reasonCode).toBe(reason);
-        expect(failures[0]!.text).not.toContain(reason!);
-        expect(transcript.messages.findIndex((m) => m.systemKind === 'turn_failure')).toBeLessThan(
-          transcript.messages.findIndex((m) => m.id === 'next'),
-        );
+        expect(failures).toHaveLength(cold ? 0 : 1);
+        if (!cold) {
+          expect(failures[0]!.failure?.reasonCode).toBe(reason);
+          expect(failures[0]!.text).not.toContain(reason!);
+          expect(
+            transcript.messages.findIndex((m) => m.systemKind === 'turn_failure'),
+          ).toBeLessThan(transcript.messages.findIndex((m) => m.id === 'next'));
+        }
         await act(async () =>
           f.root.render(
             <Conversation
@@ -1047,17 +1071,26 @@ test('image delivery failures remain source-free in their original Turn across c
               loading={false}
               selected
               connected
+              traceTurns
               saveReading={() => {}}
             />,
           ),
         );
-        const notice = f.host.querySelector('.turn-failure')!;
-        expect(notice.getAttribute('role')).toBe('alert');
-        expect(notice.getAttribute('aria-label')).toBe(summary!);
-        expect(notice.textContent).toContain(detail!);
-        expect(notice.textContent).not.toContain('原文件已丢失');
-        expect(notice.textContent).not.toContain('32 MiB');
-        expect(f.host.querySelectorAll('.turn-failure')).toHaveLength(1);
+        const notice = f.host.querySelector('.turn-failure');
+        if (cold) {
+          expect(notice).toBeNull();
+          expect(f.host.textContent).not.toContain('本轮异常结束');
+          expect(f.host.textContent).toContain('已保存的阶段回复');
+          expect(f.host.textContent).toContain('用时');
+          expect(transcript.messages.some((row) => row.turnTerminalStatus === 'failed')).toBe(true);
+        } else {
+          expect(notice?.getAttribute('role')).toBe('alert');
+          expect(notice?.getAttribute('aria-label')).toBe(summary!);
+          expect(notice?.textContent).toContain(detail!);
+          expect(notice?.textContent).not.toContain('原文件已丢失');
+          expect(notice?.textContent).not.toContain('32 MiB');
+          expect(f.host.querySelectorAll('.turn-failure')).toHaveLength(1);
+        }
       }
     }
     const unknown = desktopTranscript({
@@ -1085,7 +1118,7 @@ test('image delivery failures remain source-free in their original Turn across c
   }
 });
 
-test('image failures show only reconnections that actually started', () => {
+test('image failures show only reconnections with a recorded retry', () => {
   const initial: NativeToolExecution = {
     id: 'model-first',
     originStoreId: 'store',
@@ -1125,11 +1158,18 @@ test('image failures show only reconnections that actually started', () => {
     }).messages;
   const failed = { ...run(), status: 'failed' as const, reason: 'image_delivery_outcome_unknown' };
   const legacy = project(failed, [initial]);
+  for (const status of ['failed', 'cancelled', 'interrupted'] as const) {
+    const stoppedBeforeRetry = project({ ...run(), status, reason: null }, [initial]);
+    expect(stoppedBeforeRetry.some((row) => row.systemKind === 'model_connection')).toBe(false);
+  }
   expect(legacy.filter((row) => row.systemKind === 'model_connection')).toHaveLength(0);
   expect(legacy.find((row) => row.systemKind === 'turn_failure')?.text).toContain('已停止自动重发');
 
   const running = { ...run(), status: 'running' as const, isActive: true, reason: null };
-  const waiting = project(running, [initial]);
+  expect(project(running, [initial]).some((row) => row.systemKind === 'model_connection')).toBe(
+    false,
+  );
+  const waiting = project(running, [initial, { ...blocked, status: 'planned', result: null }]);
   expect(waiting.find((row) => row.systemKind === 'model_connection')).toMatchObject({
     title: '正在重新连接模型服务',
     text: '第 1/5 次重连',
@@ -1219,7 +1259,7 @@ test('legacy cumulative image failure stays failed while a new successful contin
   }
 });
 
-test('five failed reconnections keep the original process row and expire its error details after client restart', async () => {
+test('five failed reconnections keep the original row, failure detail and count on reopen', async () => {
   const f = fixture();
   const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
     id: `model-${index}`,
@@ -1251,7 +1291,7 @@ test('five failed reconnections keep the original process row and expire its err
         }
       : {}),
   }));
-  const project = (fact: NativeRunFact, executions = attempts, clientStartedAt = 1000) =>
+  const project = (fact: NativeRunFact, executions = attempts) =>
     desktopTranscript({
       messages: [message('input', 'user', '1', '原任务')],
       runs: [fact],
@@ -1259,7 +1299,6 @@ test('five failed reconnections keep the original process row and expire its err
       tools: [],
       storeId: 'store',
       sessionId: 's',
-      clientStartedAt,
     });
   const failed: NativeRunFact = {
     ...run(),
@@ -1298,7 +1337,8 @@ test('five failed reconnections keep the original process row and expire its err
       later.messages.findIndex((model) => model.systemKind === 'model_connection'),
     ).toBeLessThan(later.messages.findIndex((model) => model.id === 'next-input'));
     await act(async () => draw());
-    expect(f.host.querySelector('.agent-turn-summary')?.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
+    expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
     expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
     const button = () =>
       f.host.querySelector<HTMLButtonElement>('[aria-label="展开重连失败详情"]')!;
@@ -1315,16 +1355,23 @@ test('five failed reconnections keep the original process row and expire its err
     expect(f.host.querySelector('.is-running')).toBeNull();
     await act(async () => f.root.render(null));
     await act(async () => draw());
-    expect(f.host.querySelector('.agent-turn-summary')?.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
+    expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
     await act(async () => button().click());
     expect(f.host.querySelectorAll('[aria-label="重连失败详情"]')).toHaveLength(1);
     await act(async () => f.root.render(null));
-    await act(async () => draw(project(failed, attempts, 3001)));
-    expect(button()).toBeNull();
-    expect(f.host.querySelector('.turn-failure')).toBeNull();
-    expect(f.host.querySelector('.model-connection')?.textContent).toContain(
-      '重连失败第 5/5 次重连',
+    const partial = project(failed, attempts.slice(-2));
+    expect(partial.messages.some((row) => row.systemKind === 'model_connection')).toBe(false);
+    expect(partial.messages.some((row) => row.systemKind === 'turn_failure')).toBe(false);
+    const reopened = project(failed);
+    expect(reopened.messages).toEqual(terminal.messages);
+    await act(async () => draw(reopened));
+    expect(button().textContent).toContain('重连失败第 5/5 次重连');
+    await act(async () => button().click());
+    expect(f.host.querySelector('[aria-label="重连失败详情"]')?.textContent).toBe(
+      detail.textContent,
     );
+    expect(f.host.querySelector('.turn-failure')).toBeNull();
     for (const [code, detail, expected] of [
       ['provider_unavailable', 'rate_limited', '限制了请求频率'],
       ['provider_unavailable', 'service_unavailable', '暂时不可用'],
@@ -1362,7 +1409,7 @@ test('a payment failure appears once in the original running Turn without a reco
   const failed: NativeRunFact = { ...run(), status: 'failed', reason: 'model_payment_required' };
   const userMessage = () => f.host.querySelector('[data-message-id="payment-input"]');
   const notice = () => f.host.querySelectorAll('.turn-failure');
-  const draw = (fact: NativeRunFact, clientStartedAt = 1000) =>
+  const draw = (fact: NativeRunFact, failureNoticesSince = 1000) =>
     f.root.render(
       <Conversation
         {...desktopTranscript({
@@ -1371,7 +1418,7 @@ test('a payment failure appears once in the original running Turn without a reco
           tools: [],
           storeId: 'store',
           sessionId: 's',
-          clientStartedAt,
+          failureNoticesSince,
         })}
         selected
         connected
@@ -1397,7 +1444,7 @@ test('a payment failure appears once in the original running Turn without a reco
     expect(notice()).toHaveLength(1);
     expect(notice()[0]?.textContent).toContain('HTTP 402');
     await act(async () => f.root.render(null));
-    await act(async () => draw(failed, 3001));
+    await act(async () => draw({ ...failed }, 3001));
     expect(userMessage()).not.toBeNull();
     expect(notice()).toHaveLength(0);
     expect(f.host.querySelector('.model-connection')).toBeNull();
@@ -1466,6 +1513,10 @@ test('private provider diagnostics survive the lightweight session state and app
   };
   const service = await startService({
     runtime,
+    trajectory: {
+      open: (input) => store.openTrajectory(input),
+      readEvents: (input) => store.readTrajectoryEvents(input),
+    },
     profile: target,
     buildId: 'private-error',
     subjectId: 'owner',
@@ -1480,20 +1531,30 @@ test('private provider diagnostics survive the lightweight session state and app
     },
   });
   const f = fixture();
-  const draw = async () => {
+  let caller: NativeCaller | undefined;
+  const draw = async (replaceExecutions?: readonly NativeToolExecution[]) => {
     const state = await client.getSessionState('s');
     const { messages } = await client.getView('s');
+    const traceTurns = !state.runs.some((run) => run.isActive);
     const transcript = desktopTranscript({
       messages,
       runs: state.runs,
-      executions: state.executions,
+      executions: replaceExecutions ?? state.executions,
       tools: [],
       storeId,
       sessionId: 's',
+      traceTurns,
     });
     await act(async () => {
       f.root.render(
-        <Conversation {...transcript} selected connected loading={false} saveReading={() => {}} />,
+        <Conversation
+          {...transcript}
+          selected
+          connected
+          loading={false}
+          traceTurns={traceTurns}
+          saveReading={() => {}}
+        />,
       );
     });
     return state;
@@ -1558,18 +1619,66 @@ test('private provider diagnostics survive the lightweight session state and app
     expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
     expect(f.host.querySelector('.is-running')).toBeNull();
     await act(async () => f.root.render(null));
-    await draw();
+    const history = await readNativeModelRetryHistory(
+      client,
+      { storeId, sessionId: 's', workspaceId: 'w' },
+      new AbortController().signal,
+    );
+    expect(history.executions.map(({ id }) => id)).toEqual(terminal.executions.map(({ id }) => id));
+    const recent = Array.from(
+      { length: 200 },
+      (_, index): Execution => ({
+        id: `more-recent-tool-${index}`,
+        originStoreId: storeId,
+        sessionId: 's',
+        runId: 'newer',
+        kind: 'tool',
+        definitionId: 'test.tool',
+        definitionVersion: '1',
+        status: 'succeeded',
+        resultRevision: '1',
+        cancelRequestedAt: null,
+        result: null,
+      }),
+    );
+    await draw(recent);
+    expect(f.host.querySelector('.model-connection')).toBeNull();
+    expect(f.host.querySelector('.turn-failure')).toBeNull();
+    expect(f.host.textContent).not.toContain('本轮异常结束');
+    const getSessionState = client.getSessionState.bind(client);
+    client.getSessionState = async (...args) => ({
+      ...(await getSessionState(...args)),
+      executions: recent,
+    });
+    caller = new NativeCaller(client, () => {});
+    await caller.invoke({ method: 'attach' });
+    await caller.invoke({
+      method: 'select',
+      generation: caller.state().generation,
+      sessionId: 's',
+    });
+    const deadline = Date.now() + 5000;
+    let observed = caller.state().executionObservation;
+    while (!observed?.executions.some((execution) => execution.id === history.executions[0]!.id)) {
+      if (Date.now() >= deadline) throw Error('model_retry_history_not_restored');
+      await Bun.sleep(10);
+      observed = caller.state().executionObservation;
+    }
+    await draw(observed!.executions);
+    expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
+    expect(f.host.textContent).not.toContain('本轮异常结束');
     await open();
     expect(calls).toBe(6);
   } finally {
     releaseRetry.resolve();
     await f.close();
+    await caller?.close();
     await service.close();
     await store.close();
     provider.stop(true);
     removeTemporaryDirectory(folder);
   }
-});
+}, 20000);
 
 test.each([
   'failed',
@@ -1678,7 +1787,7 @@ test.each([
     const current = display.project({ ...input, loading: true, transcript: fresh });
     expect(current.messages.find((row) => row.systemKind === 'model_connection')).toEqual(expected);
     await draw(current);
-    // Completed/cancelled turns retain their ordinary collapsed process behavior.
+    // A successful Turn can retain a collapsed process.
     if (!f.host.querySelector('.model-connection')) {
       const toggle = f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -4066,7 +4175,10 @@ test('same reading identity retains terminal Conversation nodes and manual proce
       f.root.render(<Harness epoch={1} current={[{ ...run('r-32'), status: 'cancelled' }]} />),
     );
     expect(nodes[32]!.getAttribute('data-turn-status')).toBe('cancelled');
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(nodes[32]!.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
+    expect(nodes[32]!.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe(
+      'open',
+    );
     await act(async () => f.root.render(<Harness epoch={2} />));
     expect(nodes[32]!.getAttribute('data-turn-status')).toBe('cancelled');
     expect(nodes[32]!.isConnected).toBe(true);

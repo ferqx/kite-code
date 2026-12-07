@@ -230,6 +230,8 @@ export type NativeToolMessagePage = {
   scope: NativeToolMessageScope;
   entries: NativeToolMessageFact[];
 };
+export const nativeExecutionWindowLimit = 200;
+
 export type NativeToolRunPage = {
   kind: 'toolMessages.runs';
   readId: string;

@@ -652,8 +652,9 @@ function fixture(
       workspaceGit = value;
     },
     observedRun: () => structuredClone(item.run),
-    settleParent: (status: 'interrupted' | 'completed') => {
+    settleParent: (status: 'interrupted' | 'completed' | 'failed', reason?: string) => {
       item.run!.status = status;
+      if (reason !== undefined) item.run!.reason = reason;
       item.run!.isActive = false;
       item.run!.finishedAt = Date.now();
       item.execution.status = 'cancelled';
@@ -1287,6 +1288,46 @@ test('opening the selected parent preserves its child tab without selecting agai
       'Original private draft',
     );
     expect(f.requests.filter((request) => request.method === 'select')).toHaveLength(selections);
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  ['failed', 'image_delivery_outcome_unknown', '图片处理结果未确认', '本轮异常结束'],
+  ['interrupted', 'owner_lost', '本轮执行已中断', '本轮执行已中断'],
+] as const)('reloading the selected conversation closes the %s advisory without replacing it', async (status, reason, label, fallback) => {
+  const f = fixture(true);
+  f.runningParent();
+  try {
+    await f.render();
+    await f.click('Original');
+    await f.waitForText('Parent transcript');
+    f.settleParent(status, reason);
+    await f.update('Unchanged child');
+    await until(() => f.host.querySelector('.turn-failure')?.getAttribute('aria-label') === label);
+
+    await f.resetHistory();
+    await until(() => f.host.querySelector('.turn-failure')?.getAttribute('aria-label') === label);
+
+    await f.unmount();
+    const renderedNotices: string[] = [];
+    const observer = new f.host.ownerDocument.defaultView!.MutationObserver(() => {
+      if (f.host.querySelector('.turn-failure')) renderedNotices.push(label);
+      if (f.host.textContent?.includes(fallback)) renderedNotices.push(fallback);
+    });
+    observer.observe(f.host, { childList: true, characterData: true, subtree: true });
+    try {
+      await f.render();
+      await f.click('Original');
+      await f.waitForText('Parent transcript');
+      expect(f.host.querySelector('.turn-failure')).toBeNull();
+      expect(f.host.textContent).not.toContain(fallback);
+      expect(f.host.textContent).toContain('用时');
+      expect(renderedNotices).toEqual([]);
+    } finally {
+      observer.disconnect();
+    }
   } finally {
     await f.close();
   }

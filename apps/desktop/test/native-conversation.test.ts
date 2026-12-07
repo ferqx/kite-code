@@ -467,7 +467,6 @@ function fixture(protectMissingUserDirectory = false, savedText = text, cleaning
     undefined,
     undefined,
     undefined,
-    undefined,
     cleaningWorktree
       ? async (input) => {
           expect(input.operation).toBe('lookup');

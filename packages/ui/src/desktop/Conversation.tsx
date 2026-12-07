@@ -1585,7 +1585,10 @@ export function Conversation({
         .filter((message) => message.systemKind === 'turn_terminal' && message.turnId)
         .map((message) => [message.turnId!, message]),
     );
+    const detailedFailureTurns = new Set<string>();
     for (const message of shown) {
+      if (message.turnId && (isTurnFailure(message) || message.modelConnectionFailure))
+        detailedFailureTurns.add(message.turnId);
       if (
         message.role === 'assistant' &&
         message.turnId &&
@@ -2093,6 +2096,7 @@ export function Conversation({
             group.some((message) => message.role === 'assistant' && message.status === 'cancelled'),
           );
       const aborted = terminalStatus === 'aborted';
+      const unsuccessful = failed || cancelled || aborted;
       const runningTool = runningToolTurns.has(entry.turnId);
       const waitingForContent = processGroups.length === 0;
       const preparationLabel =
@@ -2105,9 +2109,7 @@ export function Conversation({
         thinkingTurns.has(entry.turnId) ||
         (waitingForContent && activity?.responsePhase === 'thinking');
       const completed =
-        !failed &&
-        !cancelled &&
-        !aborted &&
+        !unsuccessful &&
         ((!!finalGroup && !ongoing) ||
           terminalStatus === 'completed' ||
           activity?.status === 'completed');
@@ -2121,9 +2123,7 @@ export function Conversation({
         !processGroups.some((group) =>
           group.some((message) => message.systemKind === 'model_connection' && !message.settled),
         ) &&
-        (activity
-          ? isLiveTurn(activity)
-          : active && !completed && !failed && !cancelled && !aborted);
+        (activity ? isLiveTurn(activity) : active && !completed && !unsuccessful);
       const waitingForAgents =
         responding && !activity?.executionUnconfirmed && activity?.status !== 'cancelling'
           ? activity?.waitingForAgents
@@ -2134,7 +2134,7 @@ export function Conversation({
           : waitingForAgents
             ? '正在等待子 Agent 结果'
             : undefined;
-      const ended = completed || failed || cancelled || aborted;
+      const ended = completed || unsuccessful;
       const finishedDuration =
         lastTurnEntry && ended
           ? turnElapsedMilliseconds(timing?.turnStartedAtMs, timing?.turnFinishedAtMs)
@@ -2148,7 +2148,6 @@ export function Conversation({
         !finalReplyByTurn.has(entry.turnId) &&
         lastProcessMessage?.role === 'assistant' &&
         !lastProcessMessage.settled;
-      const incompleteFailure = (failed || aborted) && !finalReplyByTurn.has(entry.turnId);
       const trackOpen = (id: string) => {
         openTurns.push(id);
         if (restore.current) restoredExpanded.current.add(id);
@@ -2201,15 +2200,19 @@ export function Conversation({
         }
         const segments: { start: number; blocks: Message[][]; collapsible: boolean }[] = [];
         for (const [index, block] of blocks.entries()) {
-          const collapsible = block[0]!.role !== 'assistant';
+          const message = block[0]!;
+          const collapsible =
+            message.role !== 'assistant' && message.systemKind !== 'model_connection';
           const previous = segments.at(-1);
           if (collapsible && previous?.collapsible) previous.blocks.push(block);
           else segments.push({ start: index, blocks: [block], collapsible });
         }
+        const showFailureFallback =
+          !terminal?.suppressFailureNotice && !detailedFailureTurns.has(entry.turnId);
         const waitingLabel = lastTurnEntry
-          ? failed && !failureGroups.length
+          ? failed && showFailureFallback
             ? '本轮异常结束'
-            : aborted && !failureGroups.length
+            : aborted && showFailureFallback
               ? '本轮执行已中断'
               : cancelled
                 ? terminal?.suppressStopNotice
@@ -2242,11 +2245,12 @@ export function Conversation({
           lastTurnEntry &&
           (showElapsed || ongoing) &&
           segments.some((segment) => segment.collapsible);
+        const canToggleProcess = hasProcess && !unsuccessful;
         const pendingChildren = blocks.some((block) => block[0]?.agentWorkPending);
         const open =
-          expanded[turnKey] ??
-          (pendingChildren ||
-            (committedTraceProcesses.current.get(turnKey) ?? (ongoing || incompleteFailure)));
+          unsuccessful ||
+          (expanded[turnKey] ??
+            (pendingChildren || (committedTraceProcesses.current.get(turnKey) ?? ongoing)));
         if (!agentSummaryContinuation && lastTurnEntry) {
           if (ongoing || showElapsed) traceProcesses.set(turnKey, open);
           if (open && (hasProcess || ongoing)) trackOpen(turnKey);
@@ -2393,7 +2397,7 @@ export function Conversation({
         };
         const processId = (start: number) =>
           `${traceContentId}-${encodeURIComponent(JSON.stringify(entry.key))}-${start}`;
-        const process = hasProcess ? (
+        const process = canToggleProcess ? (
           <TurnSummary
             label={processLabel}
             open={open}
@@ -2405,7 +2409,7 @@ export function Conversation({
           >
             {statusContent}
           </TurnSummary>
-        ) : sharedHeader || showOwnElapsed || showRunning ? (
+        ) : hasProcess || sharedHeader || showOwnElapsed || showRunning ? (
           <div key={turnKey} className="agent-turn-summary agent-turn-summary-static">
             {statusContent}
           </div>
@@ -2439,7 +2443,7 @@ export function Conversation({
             <ConversationTraceSegment
               key={entry.key}
               open={hasProcess && open}
-              onOpenChange={(next) => onTraceToggle(turnKey, next)}
+              onOpenChange={canToggleProcess ? (next) => onTraceToggle(turnKey, next) : undefined}
               className={cn('conversation-trace-turn', hasProcess && 'agent-turn-process')}
               data-conversation-entry-key={
                 preserveReadingAnchor && entry.anchorWithinTurn ? entry.key : undefined
@@ -2450,7 +2454,9 @@ export function Conversation({
               data-intermediate-reply={entry.intermediateReply || undefined}
               tabIndex={chainLinkTarget ? -1 : undefined}
               data-instant-open={
-                (hasProcess && (ongoing || pendingChildren) && expanded[turnKey] === undefined) ||
+                (hasProcess &&
+                  (unsuccessful ||
+                    ((ongoing || pendingChildren) && expanded[turnKey] === undefined))) ||
                 undefined
               }
               data-restored-expanded={
@@ -2475,7 +2481,7 @@ export function Conversation({
                 <small
                   className={cn(
                     'conversation-turn-notice',
-                    (failed || aborted || cancelled) && 'conversation-turn-terminal',
+                    unsuccessful && 'conversation-turn-terminal',
                   )}
                   role="status"
                 >
@@ -2525,8 +2531,6 @@ export function Conversation({
                         ? runningTurnLabel
                         : '处理过程';
       const showProcess = processGroups.length > 0;
-      // Failed/interrupted work without a final reply stays readable by default.
-      // Explicit reading choices still win; a final reply preserves normal collapse.
       const settled =
         !!terminalStatus ||
         failureGroups.length > 0 ||
@@ -2535,7 +2539,8 @@ export function Conversation({
       // Settlement regroups the final reply outside the process. Start a new
       // container so the old process cannot repaint during its exit animation.
       const turnKey = `turn:${entry.turnId}:${settled && !retainingReply ? 'complete' : 'process'}`;
-      const open = !settled || (expanded[turnKey] ?? (incompleteFailure || retainingReply));
+      const canToggleProcess = settled && !unsuccessful;
+      const open = !canToggleProcess || (expanded[turnKey] ?? retainingReply);
       // Cold history and restored readings start at their full height. Replaying
       // the default-open process moves the transcript for the entire animation.
       // A later user toggle removes this marker and keeps the normal animation.
@@ -2575,15 +2580,15 @@ export function Conversation({
                 key={turnKey}
                 asChild
                 open={open}
-                disabled={!settled}
-                onOpenChange={settled ? (next) => onToggle(turnKey, next) : undefined}
+                disabled={!canToggleProcess}
+                onOpenChange={canToggleProcess ? (next) => onToggle(turnKey, next) : undefined}
               >
                 <div
                   className="agent-turn-process"
-                  data-instant-open={!settled || undefined}
+                  data-instant-open={!canToggleProcess || undefined}
                   data-restored-expanded={restoredExpanded.current.has(turnKey) || undefined}
                 >
-                  {settled ? (
+                  {canToggleProcess ? (
                     <TurnSummary
                       label={finishedDuration === undefined ? label : finishedLabel}
                       open={open}
@@ -2592,7 +2597,10 @@ export function Conversation({
                     </TurnSummary>
                   ) : (
                     <div className="agent-turn-summary-row">
-                      <div className="agent-turn-summary agent-turn-summary-static" role="status">
+                      <div
+                        className="agent-turn-summary agent-turn-summary-static"
+                        role={settled ? undefined : 'status'}
+                      >
                         {statusContent}
                       </div>
                     </div>

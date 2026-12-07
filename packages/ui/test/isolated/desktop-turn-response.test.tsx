@@ -130,9 +130,12 @@ for (const status of ['completed', 'failed', 'cancelled', 'aborted'] as const)
     ])
       inspect([assistant('unfinished'), terminal(status)], activity, (document) => {
         expect(document.querySelector('.response-status')).toBeNull();
-        expect(
-          document.querySelector('button.agent-turn-summary')?.getAttribute('aria-expanded'),
-        ).toBe(status === 'cancelled' ? 'false' : 'true');
+        expect(document.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe(
+          'open',
+        );
+        expect(document.querySelectorAll('button.agent-turn-summary')).toHaveLength(
+          status === 'completed' ? 1 : 0,
+        );
       });
   });
 
@@ -140,9 +143,12 @@ for (const status of ['completed', 'failed', 'cancelled'] as const)
   test(`terminal activity ${status} suppresses unfinished model fallback`, () => {
     inspect([assistant('unfinished')], { turnId: 'run', status }, (document) => {
       expect(document.querySelector('.response-status')).toBeNull();
-      expect(
-        document.querySelector('button.agent-turn-summary')?.getAttribute('aria-expanded'),
-      ).toBe(status === 'cancelled' ? 'false' : 'true');
+      expect(document.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe(
+        'open',
+      );
+      expect(document.querySelectorAll('button.agent-turn-summary')).toHaveLength(
+        status === 'completed' ? 1 : 0,
+      );
     });
   });
 
@@ -172,7 +178,7 @@ test('unscoped legacy streaming keeps its body and reserves metadata for the set
   );
 });
 
-test('the unfinished process stays expanded through models, tools and waits; only actual termination unlocks collapse', async () => {
+test('the process stays expanded through model, tool and wait phases and remains locked after interruption', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
   const keys = [
     'window',
@@ -285,13 +291,12 @@ test('the unfinished process stays expanded through models, tools and waits; onl
     locked();
     await render([user, assistant('first', true), tool, assistant('later'), terminal('aborted')]);
     expect(host.querySelector('.response-status')).toBeNull();
-    const finished = host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
-    expect(finished.disabled).toBe(false);
-    expect(finished.getAttribute('aria-expanded')).toBe('true');
+    const finished = host.querySelector<HTMLElement>('.agent-turn-summary-static')!;
+    expect(host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
+    expect(finished.getAttribute('aria-expanded')).toBeNull();
+    expect(host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
     await act(async () => finished.click());
-    expect(finished.getAttribute('aria-expanded')).toBe('false');
-    await act(async () => finished.click());
-    expect(finished.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
   } finally {
     await act(async () => root.unmount());
     dom.window.close();
@@ -435,9 +440,15 @@ test('all settled outcomes share the same known elapsed summary and keep their a
       (document) => {
         const summary = document.querySelector('.agent-turn-summary')!;
         expect(summary.textContent).toBe('用时 38 秒');
-        expect(summary.getAttribute('aria-label')).toBe(
-          `用时 38 秒，${status === 'failed' || status === 'aborted' ? '收起' : '展开'}本轮处理过程`,
-        );
+        if (status === 'completed') {
+          expect(summary.getAttribute('aria-label')).toBe('用时 38 秒，展开本轮处理过程');
+        } else {
+          expect(summary.matches('.agent-turn-summary-static')).toBe(true);
+          expect(summary.getAttribute('aria-label')).toBeNull();
+          expect(document.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe(
+            'open',
+          );
+        }
         expect(document.querySelector('.agent-turn')?.getAttribute('data-turn-status')).toBe(
           status,
         );
@@ -461,15 +472,17 @@ test('a committed terminal wins over a stale active unconfirmed Turn observation
     );
 });
 
-test('a checked final reply keeps normal collapse even when the Turn later has an exceptional terminal fact', () => {
-  for (const status of ['failed', 'aborted'] as const)
+test('a saved final reply does not hide the process of an unsuccessful Turn', () => {
+  for (const status of ['failed', 'aborted', 'cancelled'] as const)
     inspect(
       [tool, { ...assistant('final', true), finalReply: true }, terminal(status)],
       undefined,
       (document) => {
+        expect(document.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
         expect(document.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe(
-          'closed',
+          'open',
         );
+        expect(document.querySelector('.agent-turn-process-messages')).not.toBeNull();
         expect(document.querySelector('.agent-turn-final')?.textContent).toContain('final content');
       },
     );

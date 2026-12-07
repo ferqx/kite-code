@@ -27,6 +27,16 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
     : undefined;
   if (!turns.size && !openedSummaries.size && !awaitingOpening) return previous.messages;
   const fresh = new Map(current.messages.map((message) => [message.id, message]));
+  const unchangedTerminalTurns = new Set(
+    previous.messages.flatMap((message) =>
+      message.systemKind === 'turn_terminal' &&
+      message.turnId &&
+      message.turnTerminalStatus &&
+      fresh.get(message.id)?.turnTerminalStatus === message.turnTerminalStatus
+        ? [message.turnId]
+        : [],
+    ),
+  );
   const messages = previous.messages.flatMap((message) => {
     const next = fresh.get(message.id);
     if (awaitingOpening && message.turnId === awaitingOpening && message.role !== 'user') return [];
@@ -36,7 +46,17 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
       !openedSummaries.has(next?.turnId)
     )
       return [message];
-    if (lifecycle(message)) return next ? [next] : [];
+    if (lifecycle(message)) {
+      if (next) return [next];
+      if (
+        message.systemKind === 'model_connection' &&
+        message.settled &&
+        message.turnId &&
+        unchangedTerminalTurns.has(message.turnId)
+      )
+        return [message];
+      return [];
+    }
     if (!next) return [message];
     // Preserve verified tool grouping while the metadata/body readers are held.
     // Keep the observed model phase current independently of tool metadata.
@@ -129,7 +149,16 @@ export class NativeTranscriptDisplay {
       this.cache.set(input.key, {
         messages: [...input.messages],
         replies: [...input.replies],
-        transcript: input.transcript,
+        transcript: input.transcript.messages.some(
+          (message) => message.systemKind === 'turn_failure',
+        )
+          ? {
+              ...input.transcript,
+              messages: input.transcript.messages.filter(
+                (message) => message.systemKind !== 'turn_failure',
+              ),
+            }
+          : input.transcript,
       });
     return input.transcript;
   }

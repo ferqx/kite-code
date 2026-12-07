@@ -19,6 +19,7 @@ import type { NativeFileChangeDetail } from '../src/file-changes-bridge';
 import type { NativeJobOutputScope } from '../src/job-output-bridge';
 import {
   type NativeToolMessageFact,
+  nativeExecutionWindowLimit,
   nativeRunFact,
   nativeToolExecution,
   nativeToolMessagePageBytes,
@@ -31,6 +32,7 @@ import {
 } from './file-changes';
 import { NativeInputImageReads } from './input-image-reads';
 import { NativeJobOutputReads } from './job-output-reads';
+import { mergeNativeModelRetryHistory, readNativeModelRetryHistory } from './model-retry-history';
 import {
   nativeLiveShellInputFact,
   nativeToolMessageEligible,
@@ -918,6 +920,20 @@ export class NativeBackground {
         }
         const compression = final.compressionProgress;
         const compressing = compression && runs.get(compression.runId);
+        const modelHistory =
+          final.executions.length >= nativeExecutionWindowLimit &&
+          this.client.serverInfo?.capabilities.includes('trajectory')
+            ? await readNativeModelRetryHistory(
+                this.client,
+                {
+                  storeId: lease.scope.storeId,
+                  sessionId: childId,
+                  workspaceId: final.session.workspaceId,
+                },
+                signal,
+              ).catch(() => undefined)
+            : undefined;
+        this.check(lease);
         presentation = {
           ...(unavailable ? { unavailable } : {}),
           ...(compressing?.isActive && compression?.originStoreId === compressing.originStoreId
@@ -930,20 +946,25 @@ export class NativeBackground {
           imageHandles,
           ...(steering.length ? { steering } : {}),
           liveTools,
-          executions: final.executions
-            .filter(
-              (execution) =>
-                (execution.kind === 'tool' ||
-                  (execution.kind === 'model' && execution.parentExecutionId == null)) &&
-                execution.sessionId === childId &&
-                execution.originStoreId === lease.scope.storeId &&
-                execution.runId !== null &&
-                runs.has(execution.runId),
-            )
-            .map((execution) => ({
-              ...nativeToolExecution(execution, receiptRuns.get(execution.runId ?? '')),
-              parentExecutionId: execution.parentExecutionId ?? null,
-            })),
+          executions: [
+            ...mergeNativeModelRetryHistory(
+              modelHistory?.executions ?? [],
+              final.executions
+                .filter(
+                  (execution) =>
+                    (execution.kind === 'tool' ||
+                      (execution.kind === 'model' && execution.parentExecutionId == null)) &&
+                    execution.sessionId === childId &&
+                    execution.originStoreId === lease.scope.storeId &&
+                    execution.runId !== null &&
+                    runs.has(execution.runId),
+                )
+                .map((execution) => ({
+                  ...nativeToolExecution(execution, receiptRuns.get(execution.runId ?? '')),
+                  parentExecutionId: execution.parentExecutionId ?? null,
+                })),
+            ),
+          ],
         };
       }
       for (const original of parents) {

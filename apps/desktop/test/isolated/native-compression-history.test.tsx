@@ -457,7 +457,6 @@ test('Cold Native history restores the original manual compression refusal befor
         tools: [],
         storeId,
         sessionId,
-        clientStartedAt: Date.now() + 1000,
         compressionMessages,
       }).messages.filter((message) => message.systemKind === 'compaction');
     const cold = transcript(rows);

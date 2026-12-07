@@ -140,6 +140,7 @@ export interface Message {
   /** Exact terminal fact for a hidden Turn marker; independent of message status. */
   readonly turnTerminalStatus?: 'completed' | 'failed' | 'cancelled' | 'aborted';
   readonly suppressStopNotice?: true;
+  readonly suppressFailureNotice?: true;
   readonly approval?: {
     readonly state:
       | 'checking'
