@@ -921,7 +921,12 @@ html[data-native-window][data-platform="windows"] .native-window-titlebar {
 html[data-native-window][data-platform="windows"]
   .native-window-frame:has(
     > .native-window-content
-      :is(.new-conversation-page, .scheduled-tasks-page, .output-library-page, .plugins-page)
+      :is(
+        .new-conversation-page,
+        .scheduled-tasks-page,
+        .client-content-frame:not([data-library-preview]) .output-library-page,
+        .plugins-page
+      )
   ) {
   --native-titlebar-bottom-border-width: 0px;
 }

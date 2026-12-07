@@ -997,6 +997,26 @@ export async function verifyPageNavigation(
         { border: '1px', radius: '0px', right: true },
       );
       await page.screenshot({ path: path.join(artifact, `output-library-${platform}.png`) });
+      if (platform === 'windows') {
+        for (const width of [650, 1440]) {
+          await page.setViewportSize({ width, height: 730 });
+          await secondFile.locator('.output-library-file').click();
+          const preview = page.getByRole('complementary', { name: '资料预览', exact: true });
+          await expect(preview).toBeVisible();
+          const details = page.locator('#details');
+          if (width === 650) await expect(details).toHaveCSS('position', 'absolute');
+          else await expect(details).not.toHaveCSS('position', 'absolute');
+          await expect.poll(titlebarBottomBorderWidth).toBe('1px');
+          await page.screenshot({
+            path: path.join(artifact, `output-library-preview-${width}.png`),
+          });
+          await preview.getByRole('button', { name: '关闭', exact: true }).click();
+          await expect(preview).toHaveCount(0);
+          await expect.poll(titlebarBottomBorderWidth).toBe('0px');
+          await expect(librarySearch).toHaveValue('报告');
+        }
+        await page.setViewportSize({ width: 800, height: 730 });
+      }
       const librarySizes = await utilityControlSizes(page.locator('.output-library-header'));
       assert.deepEqual(librarySizes.title, scheduledSizes.title);
       assert.deepEqual(librarySizes.search, scheduledSizes.search);
