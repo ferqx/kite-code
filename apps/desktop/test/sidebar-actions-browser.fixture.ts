@@ -288,6 +288,7 @@ export async function verifyPageNavigation(
       const toggle = bar.locator('.sidebar-toggle');
       const search = bar.getByRole('button', { name: '搜索会话', exact: true });
       const layout = page.locator('#client-layout');
+      const macHeader = page.locator('.client-main-panel > .session-header');
       const titlebarAlignment = () =>
         bar.locator('.session-header-heading').evaluate((heading) => {
           const divider = getComputedStyle(heading, '::before');
@@ -540,6 +541,7 @@ export async function verifyPageNavigation(
       await bar.screenshot({ path: path.join(artifact, `page-navigation-${platform}.png`) });
 
       await page.evaluate(() => {
+        const scheduledBorders: string[] = [];
         const frames: {
           title: string;
           x: number;
@@ -570,6 +572,17 @@ export async function verifyPageNavigation(
           const content = document.querySelector('.client-content-frame');
           const windowContent = document.querySelector('.native-window-content');
           const searches = document.querySelectorAll('button[aria-label="搜索会话"]');
+          if (document.querySelector('main.scheduled-tasks-page') && toolbar && windowContent) {
+            if (document.documentElement.dataset.platform === 'macos') {
+              const header = document.querySelector('.client-main-panel > .session-header');
+              scheduledBorders.push(header ? getComputedStyle(header).boxShadow : 'missing header');
+            } else {
+              const fallback = getComputedStyle(toolbar, '::before');
+              const border =
+                fallback.content === 'none' ? getComputedStyle(windowContent, '::after') : fallback;
+              scheduledBorders.push(border.borderBottomWidth);
+            }
+          }
           if (
             breadcrumb &&
             pageTitle &&
@@ -627,7 +640,7 @@ export async function verifyPageNavigation(
         Reflect.set(window, 'navigationFrames', () => {
           cancelAnimationFrame(frame);
           clearTimeout(timer);
-          return frames;
+          return { frames, scheduledBorders };
         });
       });
       if (platform === 'windows') {
@@ -748,8 +761,10 @@ export async function verifyPageNavigation(
       );
       if (platform === 'windows') {
         assert.equal(await titlebarBottomBorderWidth(), '0px');
-        await page.screenshot({ path: path.join(artifact, 'scheduled-titlebar-windows.png') });
+      } else {
+        await expect(macHeader).toHaveCSS('box-shadow', 'none');
       }
+      await page.screenshot({ path: path.join(artifact, `scheduled-titlebar-${platform}.png`) });
 
       const create = page.getByRole('button', { name: '新建', exact: true });
       const dialog = page.getByRole('dialog', { name: '新建定时任务' });
@@ -822,7 +837,11 @@ export async function verifyPageNavigation(
       await page.evaluate(() => window.sessionShellFixture.hold());
       await back.click();
       await expect(title).toHaveText('Session B');
-      if (platform === 'windows') assert.equal(await titlebarBottomBorderWidth(), '1px');
+      if (platform === 'windows') {
+        assert.equal(await titlebarBottomBorderWidth(), '1px');
+      } else {
+        assert.equal((await macTitlebarLayout()).outline, macExpanded?.outline);
+      }
       await page.waitForFunction(() => window.sessionShellFixture.pending('selection') === 1);
       await expect(content('b')).toBeVisible();
       await expect(content('a')).toHaveCount(0);
@@ -844,7 +863,12 @@ export async function verifyPageNavigation(
       await expect(taskTitle).toBeVisible();
       await expect(title).toHaveCount(0);
       await expect(forward).toBeDisabled();
-      const frames = (await page.evaluate(() => Reflect.get(window, 'navigationFrames')())) as {
+      const { frames: capturedFrames, scheduledBorders } = await page.evaluate(() =>
+        Reflect.get(window, 'navigationFrames')(),
+      );
+      assert.ok(scheduledBorders.length > 0);
+      assert.deepEqual([...new Set(scheduledBorders)], [platform === 'macos' ? 'none' : '0px']);
+      const frames = capturedFrames as {
         title: string;
         x: number;
         searchCount: number;
@@ -1155,8 +1179,29 @@ export async function verifyPageNavigation(
           );
         }
       }
+      await page.getByRole('button', { name: '新对话', exact: true }).click();
+      const newConversation = page.locator('.new-conversation-page');
+      await expect(newConversation).toBeVisible();
+      await expect(title).toHaveCount(0);
+      if (platform === 'macos') {
+        const dragRegion = () =>
+          newConversation.evaluate((node) => {
+            const style = getComputedStyle(node, '::before');
+            return [style.content, style.height, style.getPropertyValue('-webkit-app-region')];
+          });
+        assert.deepEqual(await dragRegion(), ['""', '48px', 'drag']);
+        await toggle.click();
+        await expect(toggle).toHaveAccessibleName('展开侧栏');
+        assert.deepEqual(await dragRegion(), ['""', '48px', 'drag']);
+        await search.click();
+        await expect(search).toHaveAttribute('aria-expanded', 'true');
+        await page.evaluate(() => window.dismissFixtureSearch?.());
+        await expect(search).toBeFocused();
+      } else {
+        await expect(bar).toHaveCSS('-webkit-app-region', 'drag');
+      }
       assert.deepEqual(errors, []);
-      cases.push({ platform, before, frames, errors });
+      cases.push({ platform, before, frames, scheduledBorders, errors });
     } finally {
       await page.close();
     }

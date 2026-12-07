@@ -847,10 +847,21 @@ html[data-native-window][data-platform="macos"]
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  :is(.output-library-page, .plugins-page) {
-  position: relative;
-  padding-block-start: var(--native-macos-header-height);
+  .client-main-panel:has(> .scheduled-tasks-page)
+  > .session-header {
+  box-shadow: none;
+}
 
+html[data-native-window][data-platform="macos"]
+  .kite-client
+  :is(.output-library-page, .plugins-page) {
+  padding-block-start: var(--native-macos-header-height);
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client
+  :is(.new-conversation-page, .output-library-page, .plugins-page) {
+  position: relative;
   &::before {
     position: absolute;
     inset: 0 0 auto;

@@ -933,6 +933,10 @@ Native [renderer 入口](src/native-main.tsx)明确开启 `NativeDesktop` 的 `n
 
 [Native CSS](src/native-tailwind.css)通过明确的 `data-native-window`和平台属性限定窗口展示；共享 Web 页面不因此变为可拖拽。Windows／Linux 只由独立顶栏声明 drag，内容区使用剩余高度，设置由独立的原生浮窗承载，所有宽度的侧栏都留在该内容区内，仅由按钮收展。macOS 的顶栏元素改为左上角80×48px的绝对定位区域，不占流式高度；侧栏顶部隐藏重复品牌文字，侧栏收起时通过已有 `sidebar-visible` 状态将安全间距转移到主 header。设置侧栏顶部统一保留48px窗口操作空间，导航另留与主侧栏一致的8px顶部间距，保持键盘焦点轮廓完整；“返回应用”置于同一分类导航首项，在其下方按正常列表排列，不再单独增加横向避让。返回按钮使用共享ghost按钮，带14px返回箭头，32px高、10px图文间距，与主侧栏“新对话”规范一致；其余四个分类沿共享SettingsNavigationIcon提供齿轮、链接、插头及书本，统一14px、10px间距和左右10px内边距，宽窄窗口均与返回行的图标及文字列对齐，分类保留原36px行高；关闭设置仍恢复原会话、草稿与焦点生命周期。macOS 的侧栏、会话、右栏与设置 header 空白声明 drag，内部按钮、链接和表单控件声明 no-drag。顶栏区域在 modal 遮罩之上保留窗口操作。此变更不增加 Service 能力，不改变关闭隐藏与原退出收尾。
 
+macOS 的新对话准备页复用资料空间和插件页的 48px 原生拖动区。主内容沿用原布局，窗口导航按钮由既有点击区域保留交互。[顶栏回归](test/session-shell-browser-runner.fixture.ts)用 `--window-header` 核对新对话进入后、侧栏收起时的拖动区域和搜索按钮。
+
+2026-12-07，macOS arm64／Electron 44.3.0，`d4cd2109d` 加工作树。隔离根窗口对照显示，侧栏展开和收起时，新对话页均从没有拖动区变为 48px 拖动区。欢迎标题和输入区的实测位置、尺寸一致。渲染器输入可收起侧栏、打开搜索并返回原会话。系统鼠标事件未送达测试窗口，实际窗口位移未取得。
+
 2026-10-15 macOS／Electron 44.3.0／Bun 1.4.2 的隔离实际 Main／preload／renderer 与配套 Service 验证了整合布局：1100×780窗口的业务区从 y=0 开始，侧栏 header 高52px，原生按钮位置为 `{x:13,y:19}`；侧栏收起、设置往返、文件变更及760／550／400px窗口的窄侧栏与设置控件均避开按钮区域，草稿往返保留，页面无异常。Windows／Linux 的平台 CSS 切换核实独立32px行保留，不代替这两平台的原生窗口验证。现有窗口交互、启动与共享页面三个完整测试文件共16项／171断言、Desktop typecheck、定向 Biome 和文档检查通过；drag／no-drag 核对为计算样式证据，未进行物理鼠标拖拽验收。
 
 2026-10-31 修复 macOS 会话 header 无法拖窗：[共享样式](../../packages/ui/src/desktop/style.css)的全高 `.conversation-viewport` 在历史启用标题栏叠层后延伸到 header 背后，原整块 `no-drag` 区域在 Electron 中扣除了 header 的原生拖动区域。该视口恢复默认客户端区域；header 与其按钮、侧栏按钮占位仍由上述 Native CSS 分别声明 drag／no-drag。问题在没有 Native 网页时也能复现，首次回复出现与右侧网页打开常在同一轮发生；修复不改变网页容器、控制租约或缩放策略。
@@ -1986,7 +1990,9 @@ Main 核实准备项目的规范路径后即可校验提示词引用和保存首
 
 ## Native 定时任务
 
-[定时任务页面](../../packages/ui/src/desktop/ScheduledTasks.tsx)在 NativeWindowFrame 的窗口层打开新增和编辑弹窗，遮罩覆盖应用顶栏、侧栏和内容区。Windows 应用菜单的打开快捷键和原生菜单转发的应用操作在此期间暂停。Windows 定时任务页关闭顶栏下边线，锚定与兼容样式共用同一宽度规则。任务卡片进入同一内容区的详情页，返回恢复列表位置。模型读取失败同时传给弹窗内模型字段，仍沿原目录读和重试。
+[定时任务页面](../../packages/ui/src/desktop/ScheduledTasks.tsx)在 NativeWindowFrame 的窗口层打开新增和编辑弹窗，遮罩覆盖应用顶栏、侧栏和内容区。Windows 应用菜单的打开快捷键和原生菜单转发的应用操作在此期间暂停。定时任务页在 macOS 隐藏主区 header 的底部阴影，在 Windows 将顶栏下边线宽度设为零。Windows 的锚定与兼容样式共用该宽度规则。任务卡片进入同一内容区的详情页，返回恢复列表位置。模型读取失败同时传给弹窗内模型字段，仍沿原目录读和重试。
+
+2026-12-07，macOS arm64／Chromium 158，`d4cd2109d` 加本轮工作树。[窗口布局回归](test/session-shell-browser-runner.fixture.ts)的 `--window-header` 使用生产样式驱动两种布局进入定时任务、返回会话和前进。macOS 与 Windows 在任务页分别采样 17 帧和 16 帧，均未绘制顶栏下边线，返回会话时恢复边线。本轮验证范围为隔离渲染器。
 
 2026-11-26，Windows x64／Electron 44.3.0 实窗中，800px 宽度下按 Enter 打开表单，焦点进入名称字段，21 次 Tab 没有进入覆盖区，取消回到原新建按钮，拉宽到 1380px 后保留草稿。截图像素采样中，「定时任务」的焦点环浅色为 14.59:1，深色为 13.26:1，Chromium 强制配色模拟为 21:1。鼠标点击没有显示键盘焦点环。
 
