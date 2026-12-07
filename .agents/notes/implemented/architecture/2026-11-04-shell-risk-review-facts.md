@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[Auto Shell 最终审批决定](2026-12-07-shell-auto-model-only.md)替代默认 Shell 的人工转交和 Auto 人工范围复用。冻结的审核分类及派生回执、风险材料和当前实际范围继续适用。
+
 [默认 Shell 风险审核超时停止](2026-11-14-shell-risk-review-timeout-stops.md)替代了默认 Shell 审核的输出上限和超时放行。原时间预算、审核材料与执行证据继续适用。
 
 默认可信内置 Shell 使用独立风险合同；Shell owner 提供可核实 argv、参数消费关系和允许读取的直接入口快照，模型只输出 ordinary/high/critical 与短理由，Core 按冻结合同映射为原 approve_once/ask_user/reject，并分别保留原风险输出和派生决定。新合同不读取或发送任务、计划、委派、历史输出，也不因材料不全回完整业务窗口。其他可信内置能力跳过这项语义审核，仍核原硬准入与独立人工要求；自定义能力不因同名取得该标记。

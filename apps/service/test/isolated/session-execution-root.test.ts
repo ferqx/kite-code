@@ -124,14 +124,14 @@ async function exerciseRootSwitch(
             'exec_command',
             {
               cmd: 'set -e; head -n 2 ledger.csv; "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-text --input brief.pdf --pages 1; printf root-inspected > inspection.txt',
-              yield_time_ms: 10000,
+              wait_ms: 10000,
             },
           ],
           [
             'exec_command',
             {
               cmd: '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-render --input scan.pdf --pages 2 --out .',
-              yield_time_ms: 10000,
+              wait_ms: 10000,
             },
           ],
           ['view_images', {}],

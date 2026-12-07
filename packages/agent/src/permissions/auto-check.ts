@@ -29,6 +29,7 @@ export function autoCheckOptions(checks: readonly NonNullable<PermissionDecision
         }
       : {}),
     ...(stopOnTimeout ? { stopOnTimeout: true as const } : {}),
+    ...(checks.some((check) => check.modelOnly) ? { modelOnly: true as const } : {}),
     ...(!stopOnTimeout &&
     scopes.length &&
     scopes.every(

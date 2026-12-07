@@ -213,7 +213,18 @@ try {
     const tabs = page.getByRole('tablist', { name: '浏览面板标签页' });
     const showSummary = page.getByRole('button', { name: '显示会话摘要' });
     if (await showSummary.isVisible()) await showSummary.click();
+    await page.waitForFunction(
+      () =>
+        window.sessionShellFixture.requests.some(
+          (request) => request.method === 'background.open',
+        ) &&
+        document.querySelector('[aria-label="会话摘要"]')?.matches('[aria-busy="true"]') === false,
+    );
+    assert.equal(await open.count(), 0);
+    assert.equal(await page.getByRole('button', { name: '停止', exact: true }).count(), 0);
+    await page.evaluate(() => window.sessionShellFixture.startShell());
     await open.waitFor();
+    assert.equal(await open.count(), 1);
     const listName = open.locator('.background-execution-name');
     const commandA = "Write-Output '测试 a'\nWrite-Error '诊断 a'";
     await page.waitForFunction(() => window.sessionShellFixture.pending('shell-command') === 1);
@@ -370,6 +381,7 @@ try {
     await detail.getByText('已完成', { exact: true }).waitFor();
     await detail.getByText('Shell a 结束输出').waitFor();
     assert.equal(await detail.getByRole('alert').count(), 0);
+    await open.waitFor({ state: 'hidden' });
     assert.ok((await outputText.textContent())?.endsWith('Shell a 结束输出\n'));
     await page.screenshot({ path: path.join(artifact, 'shell-output-completed.png') });
     await page.setViewportSize({ width: 1680, height: 980 });

@@ -16,7 +16,9 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 2026-11-30，Windows x64 用本机 Terminal 候选内的 Electron 44.3.0、Node 24.20.0 和配套 Runner V7，分别执行 Git Bash 与 PowerShell 的工作区写入和工作区外写入。两种工作区写入退出 0，均收到了实际输出。两种工作区外写入退出 1，目标文件均未创建。四个原 Job 都确认整树停止和暂存清理。Bun 驱动的 [Shell 原生回归](../../packages/agent/test/isolated/jobs/windows-shell.test.ts)另覆盖网络隔离范围、取消、宿主 EOF 和异常退出。[Service Auto 回归](../../apps/service/test/isolated/windows-shell-auto.test.ts)串行复验三例通过，覆盖两种 Shell 的审核及受限 PowerShell 的批准、拒绝和取消。原生 Shell 进程与单独的 Service 审批回归各按实际宿主取证。 [原 Windows Job 的 Node 回归](../../tests/isolated/unified-agent/windows-native-runtime.test.ts)
 
-Windows Git Shell 在 Auto 下由实际 Shell Job 审核默认工作区范围的调用。普通风险直接执行，高风险等待人工决定，严重风险拒绝。受限运行时来自本次绑定的 Git 安装，默认允许工作区写入并使用离线环境，可核实的只读调用使用只读文件范围。原装解释器和普通用户令牌仍须满足其独立授权。受限准备失败不回退到原装执行，打开设置不运行 Bash。
+Windows Git Shell 在 Auto 下由实际 Shell Job 核准默认范围和原装进程调用。受限运行时来自本次绑定的 Git 安装，默认允许工作区写入并使用离线环境，可核实的只读调用使用只读文件范围。原装进程按当前 Windows 用户的实际文件和网络能力审核，模型批准即满足逐项审批。高风险、严重风险及审核技术失败均零派发。请求批准模式的原装进程由准确 Job 收取一次人工确认。受限准备失败不回退到原装执行，打开设置不运行 Bash。
+
+2026-12-07，Windows x64／Bun 1.4.4，以受控审核模型和真实 Service／SQLite／Shell 串行运行 [原装 Git Shell](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)与[受限 Git Bash 和 PowerShell](../../apps/service/test/isolated/windows-shell-auto.test.ts)，四例通过。原装完整范围在等待审核时零派发，批准后向隔离目录准确写入一次，确认清理。高风险、严重风险和超时均无人工卡及未授权效果。受限只读查询、工作区范围和请求批准模式按原回归观察。本轮未重建正式安装制品。
 
 原装 Git Bash 在同一轮装配中共用安装捕获。实际 Job 启动仍沿该捕获复核安装与本次目录。启用工作树工具时，并行探测其使用的 PowerShell，关闭结果待确认时保留装配失败。 [Windows Job](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)
 

@@ -21,7 +21,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'Git Shell Auto confines ordinary workspace effects and keeps required approvals on the exact Job',
+  'Git Shell Auto reviews the exact sandboxed or native Job without human approval',
   async () => {
     const root = temporaryDirectory('kite-bash-consent-');
     const cwd = join(root, 'workspace'),
@@ -29,6 +29,22 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       stateRoot = join(root, 'state');
     for (const path of [cwd, control]) mkdirSync(path);
     privateDirectory(stateRoot);
+    writeFileSync(
+      join(cwd, 'owned-service.ts'),
+      `import { renameSync } from 'node:fs';
+const server = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  fetch: () => new Response('owned Shell service'),
+});
+await Bun.write('deadline-receipt', server.url.href);
+renameSync('deadline-receipt', 'deadline-started');
+await Bun.sleep(20_000);
+await Bun.write('deadline-late', 'unexpected');
+server.stop(true);
+`,
+    );
+    const serviceCommand = `'${process.execPath.replaceAll('\\', '/').replaceAll("'", "'\\''")}' owned-service.ts`;
     const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
     privateDirectory(profile.profilePath);
     const cfg = join(profile.profilePath, 'config.jsonc');
@@ -96,9 +112,12 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     let businessNext = false,
       risk: 'ordinary' | 'high' | 'critical' = 'ordinary',
       checks = 0,
-      command = '';
+      command = '',
+      fullAccess = false,
+      service = false;
+    let releaseReview: (() => void) | undefined;
     const business: ModelAdapter = {
-      async *stream() {
+      async *stream(_request, { signal }) {
         if (businessNext) {
           businessNext = false;
           yield {
@@ -107,19 +126,36 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             name: 'exec_command',
             arguments: JSON.stringify({
               cmd: command,
-              yield_time_ms: 20000,
+              wait_ms: service ? 1000 : 20000,
+              ...(service ? { background: true } : {}),
+              ...(fullAccess ? { filesystem: 'full_access', network: 'none' } : {}),
             }),
           };
           yield { ...finish, reason: 'tool_calls' };
         } else {
+          if (service && !signal.aborted)
+            await new Promise<void>((resolve) => {
+              signal.addEventListener('abort', () => resolve(), { once: true });
+            });
           yield { type: 'text_delta', text: 'Done' };
           yield finish;
         }
       },
     };
     const reviewer: ModelAdapter = {
-      async *stream() {
+      async *stream(request) {
         checks++;
+        if (fullAccess) {
+          const payload = JSON.parse(request.messages.find(({ role }) => role === 'user')!.content);
+          expect(payload).toMatchObject({
+            operation: { kind: 'job', input: { command } },
+            material: { scope: { filesystem: 'full_access', network: 'internet' } },
+          });
+        }
+        if (fullAccess && risk === 'ordinary')
+          await new Promise<void>((resolve) => {
+            releaseReview = resolve;
+          });
         yield {
           type: 'text_delta',
           text: JSON.stringify({ risk, reason: 'Controlled fixture classification.' }),
@@ -180,27 +216,40 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           mode === 'full'
             ? ['approved', 'cancel']
             : mode === 'auto'
-              ? ['read', 'approved', 'high-approved', 'denied', 'outside', 'critical']
+              ? [
+                  'read',
+                  'approved',
+                  'denied',
+                  'outside',
+                  'critical',
+                  'native',
+                  'native-high',
+                  'native-critical',
+                ]
               : ['approved', 'denied'];
         for (const [i, choice] of cases.entries()) {
           const before = actual(),
             startChecks = checks,
             id = mode + '-' + i;
           businessNext = true;
-          const highRisk = choice === 'denied' || choice === 'high-approved';
-          risk = choice === 'critical' ? 'critical' : highRisk ? 'high' : 'ordinary';
-          command =
-            choice === 'cancel'
-              ? 'printf started > deadline-started; sleep 20; printf late > deadline-late'
+          fullAccess = choice.startsWith('native');
+          service = choice === 'cancel';
+          risk = choice.endsWith('critical')
+            ? 'critical'
+            : choice === 'denied' || choice === 'native-high'
+              ? 'high'
+              : 'ordinary';
+          command = fullAccess
+            ? `printf x >> ../${choice}.txt`
+            : service
+              ? serviceCommand
               : choice === 'read'
                 ? 'date +%A'
                 : choice === 'outside'
                   ? 'printf outside > ../outside.txt'
-                  : choice === 'high-approved'
-                    ? `printf y >> ${file}`
-                    : choice === 'denied'
-                      ? `date +%A >> ${file}`
-                      : `printf x >> ${file}`;
+                  : choice === 'denied' || choice === 'critical'
+                    ? `date +%A >> ${file}`
+                    : `printf x >> ${file}`;
           await runtime.submitCommand({
             ...identity,
             commandId: id,
@@ -218,38 +267,26 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
               if (cards.has(item.id)) continue;
               cards.add(item.id);
               answered++;
-              expect(mode).not.toBe('full');
-              expect(choice).not.toBe('critical');
-              expect(choice).not.toBe('read');
+              expect(mode).toBe('accept_edits');
               expect(item.definitionId).toBe('shell.command');
               const [choiceView] = readApprovalOptions(item.request);
-              if (mode === 'auto') {
-                expect(highRisk).toBe(true);
-                expect(structuredClone(item.request)).toMatchObject({
-                  input: { command },
-                  policy: {
-                    executionScope: { filesystem: 'workspace_write', network: 'none' },
-                  },
-                });
-                expect(choiceView?.kind).toBe('once');
-              } else {
-                expect(structuredClone(item.request)).toMatchObject({
-                  input: { command },
-                  policy: {
-                    windowsNativeUserProcess: true,
-                    executionScope: { filesystem: 'full_access', network: 'internet' },
-                  },
-                  options: [
-                    {
-                      kind: 'once',
-                      presentation: {
-                        label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
-                        details: [expect.stringContaining('不限于工作区')],
-                      },
+              expect(choiceView?.kind).toBe('once');
+              expect(structuredClone(item.request)).toMatchObject({
+                input: { command },
+                policy: {
+                  windowsNativeUserProcess: true,
+                  executionScope: { filesystem: 'full_access', network: 'internet' },
+                },
+                options: [
+                  {
+                    kind: 'once',
+                    presentation: {
+                      label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
+                      details: [expect.stringContaining('不限于工作区')],
                     },
-                  ],
-                });
-              }
+                  },
+                ],
+              });
               expect(actual()).toBe(before);
               await runtime.answerInteraction({
                 ...identity,
@@ -258,20 +295,44 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
                 interactionId: item.id,
                 expectedRevision: item.revision,
                 answer:
-                  choice === 'approved' || choice === 'high-approved'
+                  choice === 'approved'
                     ? { kind: 'approval', decision: 'approve', optionId: 'once' }
                     : { kind: 'approval', decision: 'deny' },
               });
+            }
+            if (releaseReview) {
+              expect(choice).toBe('native');
+              expect(existsSync(join(root, 'native.txt'))).toBe(false);
+              const job = (await store.listExecutions(sessionId)).find(
+                (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
+              );
+              expect(job?.authorization?.dispatched).not.toBe(true);
+              releaseReview();
+              releaseReview = undefined;
             }
             const run = (await store.getView(sessionId)).runs.find(
               (row) => row.originCommandId === id,
             );
             if (
-              choice === 'cancel' &&
+              service &&
               run?.isActive &&
               !cancelled &&
               existsSync(join(cwd, 'deadline-started'))
             ) {
+              const starter = (await store.listExecutions(sessionId)).find(
+                (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.execute',
+              );
+              if (!starter?.result) {
+                await Bun.sleep(30);
+                continue;
+              }
+              expect(starter.result).toMatchObject({
+                details: { session_id: expect.any(Number), terminal: false },
+              });
+              const endpoint = new URL(readFileSync(join(cwd, 'deadline-started'), 'utf8'));
+              expect(endpoint.hostname).toBe('127.0.0.1');
+              const response = await fetch(endpoint, { signal: AbortSignal.timeout(1000) });
+              expect(await response.text()).toBe('owned Shell service');
               cancelled = true;
               await runtime.cancelRun({
                 ...identity,
@@ -286,11 +347,33 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
             await Bun.sleep(30);
           }
           expect(settled).toBe(true);
-          expect(answered).toBe(mode === 'accept_edits' || (mode === 'auto' && highRisk) ? 1 : 0);
-          expect(actual()).toBe(
-            before + (choice === 'approved' ? 'x' : choice === 'high-approved' ? 'y' : ''),
-          );
+          expect(answered).toBe(mode === 'accept_edits' ? 1 : 0);
+          expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
           if (mode === 'auto') expect(checks - startChecks).toBe(1);
+          if (fullAccess) {
+            const job = (await store.listExecutions(sessionId)).find(
+              (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
+            );
+            if (choice === 'native') {
+              expect(readFileSync(join(root, 'native.txt'), 'utf8')).toBe('x');
+              expect(job).toMatchObject({
+                status: 'succeeded',
+                authorization: { dispatched: true, check: { decision: 'approve_once' } },
+                reference: {
+                  confinement: {
+                    backend: 'windows-native-git-bash-job',
+                    filesystem: 'full_access',
+                    network: 'internet',
+                  },
+                },
+                result: { details: { cleanupConfirmed: true, processTreeStopped: true } },
+              });
+            } else {
+              expect(existsSync(join(root, `${choice}.txt`))).toBe(false);
+              expect(job?.authorization?.dispatched).toBe(false);
+              expect(job?.status).toBe('failed');
+            }
+          }
           if (choice === 'outside') {
             const job = (await store.listExecutions(sessionId)).find(
               (row) => row.rootWorkCommandId === id && row.definitionId === 'shell.command',
@@ -324,7 +407,8 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           }
           if (choice === 'cancel') {
             expect(cancelled).toBe(true);
-            expect(readFileSync(join(cwd, 'deadline-started'), 'utf8')).toBe('started');
+            const endpoint = new URL(readFileSync(join(cwd, 'deadline-started'), 'utf8'));
+            expect(endpoint.hostname).toBe('127.0.0.1');
             expect(existsSync(join(cwd, 'deadline-late'))).toBe(false);
             const rows = await store.listExecutions(sessionId);
             const parent = rows.find(
@@ -337,11 +421,13 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
               outcome: 'cancelled',
               details: { cleanupConfirmed: true, processTreeStopped: true },
             });
+            await expect(fetch(endpoint, { signal: AbortSignal.timeout(1000) })).rejects.toThrow();
           }
         }
       }
       expect(existsSync(join(stateRoot, 'runtime'))).toBe(true);
     } finally {
+      releaseReview?.();
       await runtime.close();
       await store.close();
       await locks.close();
@@ -357,11 +443,13 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           (await cold.listInteractions({ expectedStoreId, sessionId, state: 'pending' }))
             .interactions,
         ).toEqual([]);
-        expect(readFileSync(join(cwd, sessionId + '.txt'), 'utf8')).toBe(
-          sessionId === 'auto' ? 'xy' : 'x',
-        );
+        expect(
+          (await cold.listInteractions({ expectedStoreId, sessionId })).interactions,
+        ).toHaveLength(sessionId === 'accept_edits' ? 2 : 0);
+        expect(readFileSync(join(cwd, `${sessionId}.txt`), 'utf8')).toBe('x');
       }
       expect(existsSync(join(cwd, 'deadline-late'))).toBe(false);
+      expect(readFileSync(join(root, 'native.txt'), 'utf8')).toBe('x');
     } finally {
       await cold.close();
       await coldStore.close();

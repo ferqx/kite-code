@@ -211,7 +211,7 @@ test.skipIf(process.platform !== 'darwin')(
                         name: 'exec_command',
                         arguments: JSON.stringify({
                           cmd: `printf '%s' '${'LONG SAFE QUEUE SHELL '.repeat(18)}' > queue.marker; while [ ! -f queue.release ]; do sleep 0.05; done`,
-                          yield_time_ms: 30000,
+                          wait_ms: 30000,
                           filesystem: 'full_access',
                           network: 'none',
                         }),
@@ -276,7 +276,7 @@ test.skipIf(process.platform !== 'darwin')(
                 const label = actor.toUpperCase();
                 delta = call('exec_command', {
                   cmd: `printf '${label} STARTED\\n' > ${actor}.marker; while [ ! -f ${actor}.release ]; do sleep 0.05; done; printf '${label} FINISHED\\n' >> ${actor}.marker`,
-                  yield_time_ms: 30000,
+                  wait_ms: 30000,
                 });
               } else if (tools.length === (actor === 'main' ? 2 : 1)) {
                 const shell = JSON.parse(String(tools.at(-1)!.content));

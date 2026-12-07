@@ -1,6 +1,6 @@
 # Ordinary Shell Tools
 
-模型侧使用 `exec_command(cmd,workdir?,yield_time_ms?,max_output_tokens?,description?,filesystem?,network?)`、`poll_command(session_id,yield_time_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。启动和续读默认等待 1000ms，允许 0 至 30000ms。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
+模型侧使用 `exec_command(cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,filesystem?,network?)`、`poll_command(session_id,wait_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。工具描述与参数说明约定 `background:true` 仅用于需要留在后台的耗时任务或持续服务，短命令使用默认值 `false`。启动默认等待 10000ms，续读默认等待 1000ms，两者均允许 0 至 30000ms。等待时长与后台用途独立。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 
 新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。当前模型续读已受理命令时使用同一 `session_id` 调用 `poll_command`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。前台、后台和内部 `shell.launch` 一致提供两种身份；后续 read/wait/stop 的可信模型反馈仍显示原启动 Tool 的 `execution_id`，不把查询 Tool 或内部 Job 身份冒充原调用。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
 
@@ -26,21 +26,23 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 `shell_read({shell_id,cursor?,limit?})` 的 cursor 绑定原 Job 和流位置；`caught_up` 只表示读到当前水位，`terminal` 才表示原执行终态，暂时无输出不表示完成。`shell_stop({shell_id})` 由宿主按原取消 Tool 稳定派生 command 身份，结果同时保原启动 `execution_id` 和独立 `cancellation_execution_id`；请求取消不冒充进程已停止，也不重放命令。`shell_wait({shell_id,wait_ms?})` 仅观察，期限到达不取消业务。
 
-当前 [模型目录](shell.ts)提供 `yield_time_ms` 控制 `exec_command` 和 `poll_command` 本次等待。原 Job 尚未结束时用原 `session_id` 查询终态，有剩余输出时按同一会话续读。首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。持久原回执保留当时的状态、输出和续读位置。确需停止时通过 `terminate_session` 请求停止，并核原 Job 终态。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts)
+当前 [模型目录](shell.ts)提供 `wait_ms` 控制 `exec_command` 和 `poll_command` 本次等待。原 Job 尚未结束时用原 `session_id` 查询终态，有剩余输出时按同一会话续读。首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。持久原回执保留当时的状态、输出和续读位置。确需停止时通过 `terminate_session` 请求停止，并核原 Job 终态。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts)
 
-内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏该字段和 `background`。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
+内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏执行期限字段，公开已有的 `background` 布尔值。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
 
 `filesystem` 和 `network` 是独立的顶层申请，省略分别为 `workspace_write`、`none`；只填一个不会开放另一个。`network:internet` 包括 localhost、127.0.0.1、::1、局域网和互联网；风险通过不为 `network:none` 申请增加联网能力。`filesystem:full_access` 申请外部写入，不切换 Full 审批模式，也不自动扩大实际执行范围。默认普通宿主不再额外遮挡 Profile、配置、认证、controlBase 或整目录运行资产；自定义显式保护及 confined 宿主仍沿其原约束。原权限模块统一解析新申请与旧 Job 输入，执行器仍只使用最终接纳的授权证明。description 不进入风险模型输入、命令语义指纹或 Job input；原调用参数和完整性绑定仍保真。
 
-内部调用的显式执行期限从原 Job 进入派发或运行后计算。模型入口的 `yield_time_ms` 只控制本次观察时长，时间到后原 Job 继续。用户取消、后台清理和实际停止证明沿原执行路径。
+内部调用的显式执行期限从原 Job 进入派发或运行后计算。模型入口的 `wait_ms` 只控制本次观察时长，时间到后原 Job 继续。模型投影将 `wait_ms` 转为内部和持久调用使用的 `yield_time_ms`。已封存的模型请求与调用历史按原字段呈现。用户取消、后台清理和实际停止证明沿原执行路径。
+
+Windows x64 源码运行使用 Codex 提供商的 `gpt-6-luna`（思考强度中）验证模型收到的工具声明及实际启动和续读。合成长任务使用 `background:true`，同轮短检索省略后台标记。使用 10000ms 等待的另一条短检索在首次回执后沿原会话续读一次并成功，Job 只派发一次。省略参数时的两个默认值及显式零等待由 [Shell 定向回归](../../test/isolated/tools/shell/shell.test.ts) 单独验证。
 
 原装 Windows Git Bash 的工具说明明确指出它没有文件或网络沙箱；若任务必须由系统强制窄范围，不应选择它。非完全模式不能把旧 detached 调用转为原装用户进程；正常后台运行仍跟随父操作。其他支持范围请求的宿主在工具说明开头和参数中要求 Agent 先选范围。当前技能所需的执行、验证和交付步骤在任务允许时显式申请 `filesystem:full_access`，遵守用户指定的较窄范围。普通工作区命令使用 `workspace_write`。Windows 本地辅助进程的启动和双向管道可能需要完整文件范围，即使源文件在工作区内。本地文件和管道操作使用 `network:none`。Windows 工作区命令失败且原 Job 确认已清理时，模型反馈标明原实际范围，提示先核实受限原因和落盘效果再申请新调用。执行范围由本次授权、当前模式和硬上限决定。
 
-新默认 Auto 的调用事实和直接脚本读取复用[权限 owner](../permissions/README.md)的 Shell 领域实现；[Shell 行为工厂](shell-approval.ts)随准确执行定义提供审核材料、指引、风险输出解释和同命令候选，再由可信宿主登记。材料保完整命令与执行事实，模型 description 不成为风险依据。ordinary/high/critical 由 Shell owner 映射为统一 approve_once/ask_user/reject；核心和 SQLite 不重新解析领域风险文本。显式自定义 checker 不被替换为该风险解释器。
+新默认 Auto 的调用事实和直接脚本读取复用[权限 owner](../permissions/README.md)的 Shell 领域实现；[Shell 行为工厂](shell-approval.ts)随准确执行定义提供审核材料、指引、风险输出解释和同命令候选，再由可信宿主登记。材料保完整命令与执行事实，模型 description 不成为风险依据。ordinary/high/critical 由 Shell owner 映射为统一 approve_once/ask_user/reject。Auto 的内置 Shell 只接受明确的 approve_once，ask_user 保存原审核理由并结束原调用。核心和 SQLite 不重新解析领域风险文本。显式自定义 checker 不被替换为该风险解释器。
 
 macOS 正式宿主的请求批准模式将默认人工审批保留在父 Tool：批准只结算这条实际命令，且准确绑定的附着 Job 才可消费父批准。Job 仍独立核验现行权限和原批准证据，并在原派发事务复核。仅此次不留后续授权；已保存的后续范围保留父 Tool 完整命令摘要（含原期限与执行方式），不把 Job 不含的父参数从授权中去掉。未核实的父子关系或独立审批策略按原规则处理。 [macOS Service 端到端回归](../../../../apps/service/test/isolated/shell-configuration.test.ts)覆盖一次批准不重复确认、同会话复用及参数变化后的独立审批。
 
-同命令 scope 原样包装现有完整可信 commandDigest，不引入 trim、前缀、别名或脚本等价。有效同命令授权可以满足默认审核，独立 checker、固定危险拒绝和当前权限继续核验。Shell owner 比对真实父定义、命令与规范化范围后构造自身 Job 的 parentProof，并绑定原父 Execution/inputDigest。Tool 的执行期限与 cancellation 保留原完整调用和 ensure 来源。默认风险审核超时结束本次调用，原 Tool 无派发和后续 Job。启动前材料复核只消费已接受的 materialReviewed 事实。
+同命令 scope 原样包装现有完整可信 commandDigest，不引入 trim、前缀、别名或脚本等价。同命令人工授权在当前策略允许时复用。Auto 仍要求实际模型批准或已有符合当前调用的模型审核依据。固定危险拒绝和当前权限继续核验。Shell owner 比对真实父定义、命令与规范化范围后构造自身 Job 的 parentProof，并绑定原父 Execution/inputDigest。Tool 的执行期限与 cancellation 保留原完整调用和 ensure 来源。默认风险审核超时结束本次调用，原 Tool 无派发和后续 Job。启动前材料复核只消费已接受的 materialReviewed 事实。
 
 `createShellExtension({job})` is a pure factory containing five ordinary Tools and one trusted `shell.command` Job. `shell.execute` 的前后台及内部旧 `shell.launch` 共用普通 `operations.ensure` 和不可变 own-record OperationRef，不嵌套调用另一个 Tool。 Only the registered Job's `start` may start a process. Import/factory/read/wait never create another manager or restart a cold reference. JSON input contains no cwd, environment, executable or guardian authority.
 

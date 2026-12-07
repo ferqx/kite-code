@@ -132,7 +132,7 @@ async function fixture(
     subjectId: 'owner',
     expectedStoreId,
   });
-  const run = async () => {
+  const run = async (timeoutMs?: number) => {
     await runtime.submitCommand({
       commandId: 'original',
       sessionId: 's',
@@ -140,7 +140,7 @@ async function fixture(
       expectedStoreId,
       request: { kind: 'run.start', content: 'inspect the exact original Shell' },
     });
-    await runtime.waitForCommand('original');
+    await runtime.waitForCommand('original', { timeoutMs });
     return runtime.getView('s');
   };
   return {
@@ -232,78 +232,83 @@ test('wrong reference does not alter or restart an existing original Job', async
   }
 });
 
-test('the directory proves a numeric Shell handoff from the exact saved starter and keeps its Job identity through exit', async () => {
-  const reachedHandoff = Promise.withResolvers<void>();
-  const releaseModel = Promise.withResolvers<void>();
-  const releaseJob = Promise.withResolvers<void>();
-  const f = await fixture(
-    [
-      calls(['exec_command', { cmd: 'controlled command', yield_time_ms: 0 }]),
-      calls(['poll_command', { session_id: 'original-shell' }]),
-      [finish],
-    ],
-    false,
-    {
-      job: releaseJob.promise,
-      async beforeModel(index) {
-        if (index === 1) {
-          reachedHandoff.resolve();
-          await releaseModel.promise;
-        }
+for (const input of [
+  { wait_ms: 0 },
+  { background: false, wait_ms: 0 },
+  { background: true, wait_ms: 0 },
+  { background: true },
+])
+  test(`numeric Shell handoff preserves the exact background intent through exit: ${JSON.stringify(input)}`, async () => {
+    const reachedHandoff = Promise.withResolvers<void>();
+    const releaseModel = Promise.withResolvers<void>();
+    const releaseJob = Promise.withResolvers<void>();
+    const f = await fixture(
+      [
+        calls(['exec_command', { cmd: 'controlled command', ...input }]),
+        calls(['poll_command', { session_id: 'original-shell' }]),
+        [finish],
+      ],
+      false,
+      {
+        job: releaseJob.promise,
+        async beforeModel(index) {
+          if (index === 1) {
+            reachedHandoff.resolve();
+            await releaseModel.promise;
+          }
+        },
       },
-    },
-  );
-  const run = f.run();
-  try {
-    await Promise.race([
-      reachedHandoff.promise,
-      run.then(() => {
-        throw Error('handoff_missing');
-      }),
-    ]);
-    const expectedStoreId = (await f.store.getMetadata()).storeId;
-    const scope = { expectedStoreId, rootSessionId: 's', subjectId: 'owner' };
-    const first = (await f.store.listBackgroundExecutions({ ...scope, includeSourceTool: true }))
-      .items[0]!;
-    expect(first.sourceTool).toEqual({
-      id: first.execution.parentExecutionId!,
-      definitionId: 'shell.execute',
-      definitionVersion: '1',
-      continued: true,
-    });
-    expect(['planned', 'dispatching', 'running']).toContain(first.execution.status);
-    expect((await f.store.listBackgroundExecutions(scope)).items[0]?.sourceTool).toBeUndefined();
-    releaseJob.resolve();
-    releaseModel.resolve();
-    const view = await run;
-    const final = (await f.store.listBackgroundExecutions({ ...scope, includeSourceTool: true }))
-      .items[0]!;
-    expect(final.execution.id).toBe(first.execution.id);
-    expect(final.execution.status).toBe('succeeded');
-    expect(final.sourceTool).toEqual(first.sourceTool!);
-    expect(
-      view.executions.find((entry) => entry.definitionId === 'shell.read')?.result,
-    ).toMatchObject({ details: { outputStart: { afterSeq: '0', offset: 0 } } });
-    expect(f.counts()).toEqual({ starts: 1, cancels: 0, probes: 0 });
-  } finally {
-    releaseJob.resolve();
-    releaseModel.resolve();
-    await f.close();
-  }
-});
+    );
+    const run = f.run(15000);
+    try {
+      await Promise.race([
+        reachedHandoff.promise,
+        run.then(() => {
+          throw Error('handoff_missing');
+        }),
+      ]);
+      const expectedStoreId = (await f.store.getMetadata()).storeId;
+      const scope = { expectedStoreId, rootSessionId: 's', subjectId: 'owner' };
+      const first = (await f.store.listBackgroundExecutions({ ...scope, includeSourceTool: true }))
+        .items[0]!;
+      expect(first.sourceTool).toEqual({
+        id: first.execution.parentExecutionId!,
+        definitionId: 'shell.execute',
+        definitionVersion: '1',
+        continued: true,
+        ...(input.background === true ? { background: true } : {}),
+      });
+      const started = await f.store.getExecution(first.execution.parentExecutionId!);
+      expect(started?.result).toMatchObject({
+        details: { session_id: expect.any(Number), terminal: false },
+      });
+      expect(['planned', 'dispatching', 'running']).toContain(first.execution.status);
+      expect((await f.store.listBackgroundExecutions(scope)).items[0]?.sourceTool).toBeUndefined();
+      releaseJob.resolve();
+      releaseModel.resolve();
+      const view = await run;
+      const final = (await f.store.listBackgroundExecutions({ ...scope, includeSourceTool: true }))
+        .items[0]!;
+      expect(final.execution.id).toBe(first.execution.id);
+      expect(final.execution.status).toBe('succeeded');
+      expect(final.sourceTool).toEqual(first.sourceTool!);
+      expect(
+        view.executions.find((entry) => entry.definitionId === 'shell.read')?.result,
+      ).toMatchObject({ details: { outputStart: { afterSeq: '0', offset: 0 } } });
+      expect(f.counts()).toEqual({ starts: 1, cancels: 0, probes: 0 });
+    } finally {
+      releaseJob.resolve();
+      releaseModel.resolve();
+      await f.close();
+    }
+  }, 20000);
 
-for (const yieldTime of [undefined, 0])
-  test(`exec_command yield ${yieldTime ?? 'default'} assigns two distinct session IDs`, async () => {
+for (const waitMs of [undefined, 0])
+  test(`exec_command wait ${waitMs ?? 'default'} assigns two distinct session IDs`, async () => {
     const f = await fixture([
       calls(
-        [
-          'exec_command',
-          { cmd: 'same read', yield_time_ms: yieldTime, description: 'First operation' },
-        ],
-        [
-          'exec_command',
-          { cmd: 'same read', yield_time_ms: yieldTime, description: 'Second operation' },
-        ],
+        ['exec_command', { cmd: 'same read', wait_ms: waitMs, description: 'First operation' }],
+        ['exec_command', { cmd: 'same read', wait_ms: waitMs, description: 'Second operation' }],
         ['fixture.read', {}],
       ),
       calls(['poll_command', { session_id: 'original-shell' }]),

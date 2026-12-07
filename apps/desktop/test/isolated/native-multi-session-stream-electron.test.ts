@@ -442,7 +442,7 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
                         name: 'exec_command',
                         arguments: JSON.stringify({
                           cmd: shell.shellCommand(original),
-                          yield_time_ms: 0,
+                          wait_ms: 0,
                         }),
                       },
                     },

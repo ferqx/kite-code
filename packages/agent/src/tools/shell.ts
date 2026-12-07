@@ -52,6 +52,8 @@ const contentType = 'application/vnd.kite.shell-reference+json';
 const counterType = 'application/vnd.kite.shell-session-counter+json';
 const sessionIdSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const yieldSchema = { type: 'integer', minimum: 0, maximum: 30000 };
+const defaultExecWaitMs = 10000;
+const defaultPollWaitMs = 1000;
 function args(input: Json): Record<string, Json> {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new AgentError('invalid_shell_arguments');
@@ -347,7 +349,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
                 type: 'boolean',
                 default: false,
                 description:
-                  'Omit or use false to wait for completion. True returns the original shell_id and acceptance state. Confirm completion with shell_wait.',
+                  'Set true only for a long-running task, such as a large build or full test suite, or a persistent process, such as a development server. Defaults to false for ordinary commands. Run the task or process directly as the supervised command. In either mode, wait_ms controls the initial wait. Use the returned session_id to check status, read output, or stop the command.',
               },
               execution_timeout_ms: {
                 type: 'integer',
@@ -477,21 +479,21 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         model: {
           name: 'exec_command',
           snakeCase: true,
-          parameterNames: { command: 'cmd' },
+          parameterNames: { command: 'cmd', yield_time_ms: 'wait_ms' },
           inputSchema: schema(true),
           omitParameters: [
             'key',
             'permissions',
             'cancellation',
             'timeoutMs',
-            'background',
             'execution_timeout_ms',
           ],
         },
         version: '1',
         description: [
-          `Run one supervised command and wait up to yield_time_ms (default 1000ms) for a result.${scopeGuidance}`,
-          'Use poll_command with the returned numeric session_id to check a command with terminal:false or to read remaining output when has_more:true. When a command succeeds with terminal:true and has_more:false, continue the task without polling it.',
+          `Run one supervised command and wait up to wait_ms milliseconds (default ${defaultExecWaitMs}) for it to finish. Use 0 to skip waiting for completion.${scopeGuidance}`,
+          'Use background:true only for a long-running task or a persistent process. Omit background or set it to false for short commands. wait_ms controls the wait independently of background. The command can keep running after this wait ends.',
+          'Use poll_command with the returned numeric session_id to check a command with terminal:false, verify a service is ready before using it, or read remaining output when has_more:true. When a command succeeds with terminal:true and has_more:false, continue the task without polling it.',
           'Use terminate_session with the same session_id to stop an active command. Use execution_id as planning evidence. A poll continues the original command and a new exec_command starts separate work. Commands follow parent cancellation. Create Git worktrees only with git_worktree.',
           windowsGuidance,
           outputGuidance,
@@ -527,7 +529,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               execution: await waitSession(
                 context,
                 ref,
-                typeof yieldMs === 'number' ? yieldMs : 1000,
+                typeof yieldMs === 'number' ? yieldMs : defaultExecWaitMs,
               ),
               args: args(input),
               starter: true,
@@ -573,7 +575,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         model: {
           name: 'poll_command',
           snakeCase: true,
-          parameterNames: { shellId: 'session_id' },
+          parameterNames: { shellId: 'session_id', yield_time_ms: 'wait_ms' },
           inputSchema: object(
             {
               shellId: sessionIdSchema,
@@ -584,8 +586,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           ),
         },
         version: '1',
-        description:
-          'Wait for the specified command up to yield_time_ms (default 1000ms) and read retained output from its last delivered position. Use zero for an immediate poll.',
+        description: `Wait up to wait_ms milliseconds (default ${defaultPollWaitMs}) for the specified command and read retained output from its last delivered position. Use zero for an immediate poll. The command can keep running after this wait ends.`,
         inputSchema: object(
           {
             shellId: { anyOf: [idSchema, sessionIdSchema] },
@@ -613,7 +614,11 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               context,
               ref,
               sessionId: shellId,
-              execution: await waitSession(context, ref, Number(inputArgs.yield_time_ms ?? 1000)),
+              execution: await waitSession(
+                context,
+                ref,
+                Number(inputArgs.yield_time_ms ?? defaultPollWaitMs),
+              ),
               args: inputArgs,
             });
           const execution = await context.operations.get(ref);

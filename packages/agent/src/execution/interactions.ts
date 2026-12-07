@@ -664,6 +664,8 @@ export class InteractionGate {
         return { ...decision, allowed: true, policyEvidenceId: inherited.policyEvidenceId };
     }
     if (request.kind === 'model') throw new AgentError('permission_denied', decision.reason);
+    if (decision.check?.modelOnly && decision.check.requireApproval)
+      throw publicDenial('approval_required');
     if (
       decision.check &&
       (!execution.interactionBinding || decision.check.requireApproval || reference)
@@ -857,7 +859,11 @@ export class InteractionGate {
           } satisfies AcceptedAuthorization;
         reviewerHandoff = checked.decision === 'ask_user' && !decision.check?.requireApproval;
         if (checked.decision === 'approve_once') checkedGrant = checked.checkExecutionId;
-        if (checked.decision === 'reject') throw publicDenial(checked.reason, true);
+        if (
+          checked.decision === 'reject' ||
+          (checked.decision === 'ask_user' && decision.check?.modelOnly)
+        )
+          throw publicDenial(checked.reason, true);
         if (scope.final && !checkedGrant && !execution.interactionBinding)
           throw new AgentError('authorization_refresh_required');
       }

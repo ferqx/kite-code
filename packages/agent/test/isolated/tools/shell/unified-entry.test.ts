@@ -367,6 +367,15 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
           parameters: [{ path: ['timeoutMs'], name: 'execution_timeout_ms' }],
         },
       },
+      {
+        id: 'historical-poll',
+        name: 'shell.read',
+        arguments: JSON.stringify({ shellId: 8, yield_time_ms: 250 }),
+        model: {
+          name: 'poll_command',
+          parameters: [{ path: ['shellId'], name: 'session_id' }],
+        },
+      },
     ];
     const surface = createModelToolSurface(
       {
@@ -387,6 +396,18 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       'poll_command',
       'terminate_session',
     ]);
+    expect(surface.tools[0]!.description).toContain(
+      'Use background:true only for a long-running task or a persistent process.',
+    );
+    expect(surface.tools[0]!.description).toContain('wait_ms milliseconds (default 10000)');
+    expect(surface.tools[1]!.description).toContain('wait_ms milliseconds (default 1000)');
+    expect(surface.tools[0]!.inputSchema.properties).toMatchObject({
+      background: {
+        type: 'boolean',
+        default: false,
+        description: expect.stringContaining('a large build or full test suite'),
+      },
+    });
     const lifecycle = 'Kite stops remaining child processes when the command exits';
     const fileSafety = 'perform file deletions or moves in the same shell';
     const hiddenHelper = 'use -WindowStyle Hidden unless the user explicitly requests';
@@ -447,12 +468,18 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
           execution_timeout_ms: 100,
         }),
       },
+      {
+        id: historical[2]!.id,
+        name: 'poll_command',
+        arguments: JSON.stringify({ yield_time_ms: 250, session_id: 8 }),
+      },
     ]);
     expect(Object.keys(surface.tools[0]!.inputSchema.properties!).sort()).toEqual(
       [
         'cmd',
+        'background',
         'description',
-        'yield_time_ms',
+        'wait_ms',
         'filesystem',
         'network',
         'workdir',
@@ -465,12 +492,19 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
         name: 'exec_command',
         arguments: JSON.stringify({ cmd: 'read', ...input }),
       });
-    const valid = decode({ yield_time_ms: 30000, network: 'internet' });
+    const valid = decode({ wait_ms: 30000, network: 'internet' });
     expect(valid.model?.error).toBeUndefined();
     expect(JSON.parse(valid.arguments)).toEqual({
       command: 'read',
       yield_time_ms: 30000,
       network: 'internet',
+    });
+    const service = decode({ background: true, wait_ms: 0 });
+    expect(service.model?.error).toBeUndefined();
+    expect(JSON.parse(service.arguments)).toEqual({
+      command: 'read',
+      background: true,
+      yield_time_ms: 0,
     });
     for (const input of [
       { permissions: { filesystem: 'workspace_write', network: 'none' } },
@@ -478,16 +512,34 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       { cancellation: 'detached' },
       { timeoutMs: 1 },
       { background: true, execution_timeout_ms: 1 },
+      { background: 'true' },
       { execution_timeout_ms: 1 },
-      { yield_time_ms: -1 },
-      { yield_time_ms: 30001 },
-      { yield_time_ms: 1.5 },
+      { wait_ms: -1 },
+      { wait_ms: 30001 },
+      { wait_ms: 1.5 },
+      { yield_time_ms: 0 },
       { filesystem: 'outside' },
       { network: 'localhost' },
       { max_output_tokens: 0 },
       { max_output_tokens: 1.5 },
     ])
       expect(decode(input).model?.error).toBe('invalid_tool_arguments');
+    expect(Object.keys(surface.tools[1]!.inputSchema.properties!).sort()).toEqual([
+      'max_output_tokens',
+      'session_id',
+      'wait_ms',
+    ]);
+    const poll = (input: Record<string, unknown>) =>
+      surface.decode({
+        id: 'poll',
+        name: 'poll_command',
+        arguments: JSON.stringify({ session_id: 8, ...input }),
+      });
+    const immediatePoll = poll({ wait_ms: 0 });
+    expect(immediatePoll.model?.error).toBeUndefined();
+    expect(JSON.parse(immediatePoll.arguments)).toEqual({ shellId: 8, yield_time_ms: 0 });
+    expect(poll({ yield_time_ms: 0 }).model?.error).toBe('invalid_tool_arguments');
+    expect(poll({ wait_ms: 30001 }).model?.error).toBe('invalid_tool_arguments');
     expect(
       surface.decode({ id: 'old', name: 'shell_launch', arguments: '{"key":"x","command":"x"}' })
         .model?.error,
@@ -517,7 +569,7 @@ test('default foreground execution waits for one original Job and preserves its 
     expect(shell.description).not.toContain('commands required by the active skill');
     expect(shell.inputSchema.properties).toMatchObject({
       background: {
-        description: expect.stringContaining('returns the original shell_id and acceptance state'),
+        description: expect.stringContaining('a long-running task'),
       },
       execution_timeout_ms: {
         description: expect.stringContaining('excluding approval and resource queues'),
@@ -925,7 +977,7 @@ test('invalid new model arguments create no Job and preserve ordinary independen
     { cancellation: 'detached' },
     { permissions: { filesystem: 'full_access', network: 'internet' } },
     { key: 'not-a-model-parameter' },
-    { yield_time_ms: 30001 },
+    { wait_ms: 30001 },
   ];
   const f = await fixture([
     calls(
@@ -1010,7 +1062,10 @@ test.each([
   ['running without output', true, 'running'],
 ] as const)('the current Shell receipt for a command %s distinguishes completion from silence', async (_name, hold, status) => {
   const f = await fixture(
-    [calls(['exec_command', { cmd: 'silent command' }]), [finish]],
+    [
+      calls(['exec_command', { cmd: 'silent command', ...(hold ? { wait_ms: 1000 } : {}) }]),
+      [finish],
+    ],
     hold,
     false,
     [],

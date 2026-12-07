@@ -271,7 +271,7 @@ test.skipIf(process.platform !== 'darwin')(
                   name: 'exec_command',
                   arguments: JSON.stringify({
                     cmd: `${quote(executable)} ${quote(join(workspace, `${label}.pids`))} ${quote(effects)} ${quote(label)} ${quote(provider.url.port)}`,
-                    yield_time_ms: 0,
+                    wait_ms: 0,
                     network: 'internet',
                   }),
                 },

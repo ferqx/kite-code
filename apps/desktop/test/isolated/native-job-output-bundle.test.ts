@@ -465,10 +465,10 @@ async function seedJob({
         results === 0
           ? {
               name: 'exec_command',
-              input: { cmd: `/bin/sh '${script}'`, yield_time_ms: 0 },
+              input: { cmd: `/bin/sh '${script}'`, wait_ms: 0 },
             }
           : !succeeded
-            ? { name: 'poll_command', input: { session_id: sessionId, yield_time_ms: 10000 } }
+            ? { name: 'poll_command', input: { session_id: sessionId, wait_ms: 10000 } }
             : undefined;
       const frame = (delta: unknown, reason: string | null) =>
         `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;

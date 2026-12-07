@@ -236,6 +236,18 @@ function validDescription(description: CapabilityDescription) {
         description.effects.every((effect) => effect === 'read' || effect === 'record_write')))
   );
 }
+function modelOnlyShell(
+  policy: PermissionPolicySnapshot,
+  description: CapabilityDescription | null,
+) {
+  return (
+    policy.mode === 'auto' &&
+    (description?.windowsNativeUserProcess === true ||
+      description?.grantBehavior?.contractRef === 'builtin.shell.risk-and-command' ||
+      description?.reviewBehavior?.contractRef === 'builtin.shell.risk-and-command')
+  );
+}
+
 function revision(policy: PermissionPolicySnapshot, description: CapabilityDescription | null) {
   // Reordering host sets is immaterial; semantic changes invalidate an old single-call approval.
   const allowed = policy.allowed
@@ -278,6 +290,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           ...(description.requiresApproval ? ['requires_approval'] : []),
           ...(description.schedulesPowerShellJob ? ['schedules-powershell-job'] : []),
           ...(description.windowsNativeUserProcess ? ['windows-native-user-process'] : []),
+          ...(modelOnlyShell(policy, description) ? ['shell-model-only'] : []),
           ...(description.worktreeAuthorization ? [description.worktreeAuthorization] : []),
         ],
       }),
@@ -303,6 +316,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       !facts.description?.hardAllowed ||
       facts.description.requiresApproval ||
       facts.description.windowsNativeUserProcess ||
+      modelOnlyShell(facts.policy, facts.description) ||
       !facts.policy.allowed.some((entry) => sameCapability(entry, capability))
     )
       return null;
@@ -461,8 +475,8 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return { ...offerProof, allowed: true, revision: boundRevision };
       if (!description.requiresApproval && policy.mode === 'full')
         return { ...offerProof, allowed: true, revision: boundRevision };
-      // This Tool can only submit the typed shell.command Job. Do not ask twice; only
-      // the dispatching Job owns a user-process confirmation. Independent policies still apply.
+      // This Tool can only submit the typed shell.command Job. The dispatching Job
+      // owns approval of the actual user process.
       if (description.windowsNativeUserProcess && request.kind === 'tool')
         return { ...controlProof, allowed: true, revision: boundRevision };
       if (
@@ -474,8 +488,9 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         )
       )
         return { ...controlProof, allowed: true, revision: boundRevision };
-      const nativeUserConsent =
+      const nativeUserProcessJob =
         description.windowsNativeUserProcess === true && request.kind === 'job';
+      const modelOnly = modelOnlyShell(policy, description);
       const safeRead =
         description.safeRead && description.effects.every((effect) => effect === 'read');
       const workspaceEdit = description.effects.every(
@@ -486,14 +501,14 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         description.executionScope.network === 'none';
       if (
         !description.requiresApproval &&
-        !nativeUserConsent &&
+        !nativeUserProcessJob &&
         (safeRead ||
           description.internalRecordOnly === true ||
           (policy.mode === 'accept_edits' && (workspaceEdit || scopedWorkspace)))
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
       if (!description.requiresApproval && policy.mode === 'auto') {
-        if (description.autoReview === 'none' && !nativeUserConsent)
+        if (description.autoReview === 'none' && !nativeUserProcessJob)
           return { ...offerProof, allowed: true, revision: boundRevision };
         const riskOnly = description.autoReview === 'check';
         const context =
@@ -509,11 +524,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           revision: boundRevision,
           reason: 'auto_check_required',
           check: {
-            ...(nativeUserConsent ? { requireApproval: true as const } : {}),
+            ...(modelOnly ? { modelOnly: true as const } : {}),
             ...(description.autoReviewKey ? { operationKey: description.autoReviewKey } : {}),
             ...(behavior
               ? { behavior, stopOnTimeout: true }
-              : description.autoTimeoutScope === 'stop'
+              : modelOnly || description.autoTimeoutScope === 'stop'
                 ? { stopOnTimeout: true }
                 : { timeoutScope: description.autoTimeoutScope ?? 'governed' }),
             request: {
@@ -531,18 +546,24 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
               ...(context ? { context: context as unknown as Json } : {}),
             },
           },
-          approval: {
-            options: approvalOptions(grantOffers),
-            request: {
-              mode: policy.mode,
-              reason: 'auto_check_unavailable',
-              ...(nativeUserConsent ? { windowsNativeUserProcess: true } : {}),
-              effects: [...description.effects],
-              ...(description.executionScope ? { executionScope: description.executionScope } : {}),
-            },
-          },
+          ...(modelOnly
+            ? {}
+            : {
+                approval: {
+                  options: approvalOptions(grantOffers),
+                  request: {
+                    mode: policy.mode,
+                    reason: 'auto_check_unavailable',
+                    effects: [...description.effects],
+                    ...(description.executionScope
+                      ? { executionScope: description.executionScope }
+                      : {}),
+                  },
+                },
+              }),
         };
       }
+      if (modelOnly) return deny('approval_required');
       const reason = 'approval_required';
       return {
         ...offerProof,
@@ -553,7 +574,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           request: {
             mode: policy.mode,
             reason,
-            ...(nativeUserConsent ? { windowsNativeUserProcess: true } : {}),
+            ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
             effects: [...description.effects],
             ...(description.executionScope ? { executionScope: description.executionScope } : {}),
           },

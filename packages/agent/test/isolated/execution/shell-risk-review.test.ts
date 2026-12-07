@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -10,6 +9,10 @@ import {
   type ModelEvent,
   type ModelRequest,
 } from '@kite-ai/ai';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { Extension } from '../../../src/extensions';
@@ -39,9 +42,10 @@ async function fixture(
     reviewBudgetMs?: number;
     calls?: number;
     mode?: 'auto' | 'accept_edits' | 'full';
+    shellPolicy?: boolean;
   } = {},
 ) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-shell-risk-loop-')));
+  const root = temporaryDirectory('kite-shell-risk-loop-');
   const profile = { dataRoot: root, profile: 'test' };
   const script = join(root, 'script.sh');
   if (options.replaceScriptAt) writeFileSync(script, '#!/bin/sh\nprintf before\n');
@@ -169,7 +173,12 @@ async function fixture(
       ],
     },
   ];
-  const behaviors = [fixtureRiskBehavior(extensions[0]!.tools![0]!, 'tool', prepareRiskReview)];
+  const fixtureBehavior = fixtureRiskBehavior(extensions[0]!.tools![0]!, 'tool', prepareRiskReview);
+  const behaviors = [
+    options.shellPolicy
+      ? { ...fixtureBehavior, contractRef: 'builtin.shell.risk-and-command' }
+      : fixtureBehavior,
+  ];
   const runtime = createRuntime({
     store,
     artifacts: createArtifactStore({ profile, store }),
@@ -262,7 +271,7 @@ async function fixture(
       releaseReview();
       await runtime.close();
       await store.close();
-      rmSync(root, { recursive: true, force: true });
+      removeTemporaryDirectory(root);
     },
   };
 }
@@ -342,6 +351,27 @@ test('hung fact preparation times out without a model call or waiting for the re
     const check = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'reviewer')!;
     expect(check.result).toMatchObject({ code: 'authorization_check_timeout' });
     expect(f.reviewedExecutions).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Auto Shell ends a high-risk check without dispatch or a human card', async () => {
+  const f = await fixture({ risk: 'high', shellPolicy: true, calls: 1 });
+  try {
+    const work = f.run();
+    const outcome = await Promise.race([work, Bun.sleep(4000).then(() => null)]);
+    expect(outcome?.status).toBe('completed');
+    expect(f.counts()).toMatchObject({ effects: 0, reviews: 1 });
+    expect(
+      (await f.runtime.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 's' }))
+        .interactions,
+    ).toEqual([]);
+    const effect = (await f.store.listExecutions('s')).find(
+      (e) => e.definitionId === 'fixture.effect',
+    );
+    expect(effect?.authorization?.dispatched).toBe(false);
+    expect(effect?.result).toMatchObject({ details: { code: 'permission_denied' } });
   } finally {
     await f.close();
   }
@@ -473,7 +503,7 @@ test('Shell risk reviewed material change prevents the second model request and 
   }
 });
 test('Shell risk reviewer timeout budget exhausts closed without sandbox continuation', async () => {
-  const f = await fixture({ hangReview: true, reviewBudgetMs: 50, calls: 1 });
+  const f = await fixture({ hangReview: true, reviewBudgetMs: 250, calls: 1 });
   try {
     await f.run();
     expect(f.counts().reviews).toBeGreaterThan(1);

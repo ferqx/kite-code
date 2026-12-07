@@ -40,6 +40,13 @@ export function sessionSwitchBridge(
   } = {},
 ) {
   const base = backgroundShellItem();
+  const ordinary = backgroundShellItem(2);
+  ordinary.sourceTool!.definitionId = 'shell.execute';
+  ordinary.sourceTool!.continued = true;
+  if (options.shellDetails) {
+    base.sourceTool!.definitionId = 'shell.execute';
+    base.sourceTool!.background = true;
+  }
   const shellCommand = (id: string) => `Write-Output '测试 ${id}'\nWrite-Error '诊断 ${id}'`;
   const sessions = ['a', 'b'].map((id) => ({
     ...base.rootSession,
@@ -66,6 +73,7 @@ export function sessionSwitchBridge(
   const pendingInteractions = new Map<string, number>();
   let receiptFailure = false;
   const completedShells = new Set<string>();
+  let startingShell = !!options.shellDetails;
   let shellOutputFailed = false;
   let shellOutputExpanded = false;
   let navigationSource = true;
@@ -554,7 +562,27 @@ export function sessionSwitchBridge(
             },
           }));
         }
-        case 'background.open':
+        case 'background.open': {
+          const entries = (options.shellDetails ? [base, ordinary] : [base]).map((item) => ({
+            ...item,
+            session: session(),
+            rootSession: session(),
+            run: run(),
+            execution: {
+              ...item.execution,
+              id: item === base ? `shell-${selected}` : `ordinary-${selected}`,
+              sessionId: selected,
+              rootSessionId: selected,
+              status:
+                item !== base
+                  ? item.execution.status
+                  : completedShells.has(selected)
+                    ? ('succeeded' as const)
+                    : startingShell
+                      ? ('dispatching' as const)
+                      : item.execution.status,
+            },
+          }));
           return {
             kind: 'background.page',
             viewGeneration: 1,
@@ -564,25 +592,12 @@ export function sessionSwitchBridge(
             readId: request.readId,
             observationId: revision,
             startIndex: 0,
-            nextIndex: 1,
-            total: 1,
+            nextIndex: entries.length,
+            total: entries.length,
             complete: true,
-            entries: [
-              {
-                ...base,
-                session: session(),
-                rootSession: session(),
-                run: run(),
-                execution: {
-                  ...base.execution,
-                  id: `shell-${selected}`,
-                  sessionId: selected,
-                  rootSessionId: selected,
-                  status: completedShells.has(selected) ? 'succeeded' : base.execution.status,
-                },
-              },
-            ],
+            entries,
           };
+        }
         case 'background.shellCommand': {
           if (!options.shellDetails) return null;
           if (
@@ -737,6 +752,11 @@ export function sessionSwitchBridge(
           historyEpoch,
           cursor,
         });
+    },
+    startShell() {
+      startingShell = false;
+      revision++;
+      send();
     },
     completeShell() {
       completedShells.add(selected);

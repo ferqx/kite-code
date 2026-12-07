@@ -293,17 +293,18 @@ test('retained environment card separates Shell and named children, exact stop, 
     foreground = backgroundShellItem(4),
     background = backgroundShellItem(5);
   foreground.sourceTool!.definitionId = 'shell.execute';
+  foreground.sourceTool!.continued = true;
   foreground.execution.cancelWithParent = false;
   shell.execution.definitionId = 'shell.command';
   shell.sourceTool!.definitionId = 'shell.execute';
-  shell.sourceTool!.continued = true;
+  shell.sourceTool!.background = true;
   shell.execution.status = 'dispatching';
   other.execution.definitionId = 'mcp.job';
   child.childSession!.title = '原子智能体';
   child.execution.status = 'running';
   const items = [shell, child, other, foreground, background],
     calls: NativeRequest[] = [];
-  const continuedCommand = "printf '%s\\n' 'Kite 中文'\nsleep 30";
+  const serviceCommand = 'python -m http.server 4173';
   const backgroundCommand = `printf '%s\\n' '${'long-argument-'.repeat(12)}' && sleep 30`;
   let shellCommands: ReadonlyMap<string, string> | undefined;
   const selection: NativeSelection = {
@@ -442,15 +443,13 @@ test('retained environment card separates Shell and named children, exact stop, 
       await render(port);
       const region = host.querySelector('[aria-label="会话摘要"]')!;
       expect(region.querySelector('[aria-label="后台 Shell"] h3')?.textContent).toBe('后台 Shell');
-      const startingShell = region.querySelector(`[data-execution-id="${shell.execution.id}"]`);
-      expect(!!startingShell).toBe(true);
-      expect(startingShell?.querySelector('.background-execution-stop')).toBeNull();
+      expect(region.querySelector(`[data-execution-id="${shell.execution.id}"]`)).toBeNull();
+      expect(region.querySelector(`[data-execution-id="${foreground.execution.id}"]`)).toBeNull();
       const shellName = (row: Element | null | undefined) =>
         row?.querySelector('.background-execution-name');
       const backgroundRow = region.querySelector(
         `[data-execution-id="${background.execution.id}"]`,
       );
-      expect(shellName(startingShell)?.textContent).toBe('Shell');
       expect(shellName(backgroundRow)?.textContent).toBe('Shell');
       shellCommands = nativeBackgroundShellCommands([
         {
@@ -458,7 +457,7 @@ test('retained environment card separates Shell and named children, exact stop, 
           shellResultVerified: true,
           shellInput: {
             operation: 'execute',
-            command: continuedCommand,
+            command: serviceCommand,
             commandOffset: 0,
             commandNextOffset: null,
           },
@@ -498,17 +497,12 @@ test('retained environment card separates Shell and named children, exact stop, 
       expect(region.querySelector(`[data-execution-id="${background.execution.id}"]`)).toBe(
         backgroundRow,
       );
-      expect(shellName(startingShell)?.textContent).toBe(continuedCommand);
       expect(shellName(backgroundRow)?.textContent).toBe(backgroundCommand);
-      expect(shellName(startingShell)?.getAttribute('title')).toBe(continuedCommand);
       expect(shellName(backgroundRow)?.getAttribute('title')).toBe(backgroundCommand);
       expect(region.textContent).not.toContain(background.execution.id);
       shell.execution.status = 'running';
       revision++;
       await render(port);
-      expect(
-        region.querySelector(`[data-execution-id="${shell.execution.id}"]`) === startingShell,
-      ).toBe(true);
       expect(region.querySelector('[aria-label="后台 Shell"] h3')?.textContent).toBe('后台 Shell');
       expect(region.querySelector('header')).toBeNull();
       const children = region.querySelector('[aria-label="子智能体"]')!;
@@ -518,7 +512,7 @@ test('retained environment card separates Shell and named children, exact stop, 
       const shellRow = region.querySelector(`[data-execution-id="${shell.execution.id}"]`)!;
       expect(shellRow).not.toBeNull();
       expect(shellRow.querySelector('.background-execution-name')?.textContent).toBe(
-        continuedCommand,
+        serviceCommand,
       );
       expect(shellRow.querySelector('.background-execution-status')).toBeNull();
       expect(region.textContent).not.toContain(shell.execution.id);
@@ -551,6 +545,13 @@ test('retained environment card separates Shell and named children, exact stop, 
       expect(calls.filter((request) => request.method === 'background.stop')).toHaveLength(1);
       expect(activeShellRow() === beforeStop).toBe(true);
       expect(activeShellRow()?.querySelector('[aria-label="停止"]')).toBeNull();
+      shell.execution.cancelRequested = true;
+      revision++;
+      await render(port);
+      expect(activeShellRow()).toBe(beforeStop);
+      expect(activeShellRow()?.querySelector('.background-execution-status')?.textContent).toBe(
+        '正在停止',
+      );
       shell.execution.status = 'cancelled';
       background.execution.status = 'succeeded';
       revision++;
@@ -637,7 +638,11 @@ test('environment Shell rows require exact background request facts, independent
   const continued = backgroundShellItem(1);
   continued.sourceTool!.definitionId = 'shell.execute';
   continued.sourceTool!.continued = true;
-  expect(environmentDisplay([continued], 'store').rows[0]).toMatchObject({ continued: true });
+  expect(environmentDisplay([continued], 'store').rows).toEqual([]);
+  continued.sourceTool!.background = true;
+  expect(environmentDisplay([continued], 'store').rows.map((row) => row.executionId)).toEqual([
+    continued.execution.id,
+  ]);
   for (const variant of ['missing', 'wrong-parent', 'unknown-version']) {
     const shell = structuredClone(continued);
     if (variant === 'missing') delete shell.sourceTool;

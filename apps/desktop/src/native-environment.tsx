@@ -173,11 +173,12 @@ export function environmentDisplay(
       e.definitionId === 'agent/session-title' ||
       (!e.childSessionId &&
         (e.definitionId !== 'shell.command' ||
+          e.definitionVersion !== '1' ||
           item.sourceTool?.id !== e.parentExecutionId ||
           !(
             item.sourceTool?.definitionId === 'shell.launch' ||
             (item.sourceTool?.definitionId === 'shell.execute' &&
-              (item.sourceTool.background === true || item.sourceTool.continued === true))
+              item.sourceTool.background === true)
           ) ||
           item.sourceTool?.definitionVersion !== '1'))
     )
@@ -211,7 +212,6 @@ export function environmentDisplay(
       ...(displayName ? { displayName } : {}),
       ...(childAgentIdentity ? { childAgentIdentity } : {}),
       kind: e.childSessionId ? 'subagent' : 'shell',
-      ...(item.sourceTool?.continued ? { continued: true as const } : {}),
       status,
       cleanupConfirmed: false,
       canStop:
@@ -845,10 +845,7 @@ export function useNativeEnvironment({
     const controller = new AbortController();
     const visibleShells = observedRows
       .filter(
-        (row) =>
-          row.kind === 'shell' &&
-          (row.status === 'running' ||
-            (row.continued && ['queued', 'starting', 'stopping'].includes(row.status))),
+        (row) => row.kind === 'shell' && (row.status === 'running' || row.status === 'stopping'),
       )
       .map((row) => row.executionId);
     const retained = new Set(visibleShells);

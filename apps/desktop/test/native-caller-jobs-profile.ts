@@ -54,7 +54,7 @@ export async function nativeCallerJobsProfile() {
               call[0]!.function.name !== 'exec_command'
             )
               return false;
-            const input = JSON.parse(call[0]!.function.arguments) as { yield_time_ms: number };
+            const input = JSON.parse(call[0]!.function.arguments) as { wait_ms: number };
             const output = JSON.parse(result[0]!.content!) as {
               session_id: number;
               execution_id: string;
@@ -70,7 +70,7 @@ export async function nativeCallerJobsProfile() {
             const saved = JSON.parse(originals[0]!.result_json);
             sessions.add(output.session_id);
             return (
-              input.yield_time_ms === 0 &&
+              input.wait_ms === 0 &&
               Number.isSafeInteger(output.session_id) &&
               output.session_id > 0 &&
               output.execution_id === originals[0]!.id &&
@@ -95,7 +95,7 @@ export async function nativeCallerJobsProfile() {
                 name: 'exec_command',
                 arguments: JSON.stringify({
                   cmd: `printf 'NATIVE_JOB_${key}_中🙂\\n'; while :; do /bin/sleep 1; done`,
-                  yield_time_ms: 0,
+                  wait_ms: 0,
                 }),
               },
             })),

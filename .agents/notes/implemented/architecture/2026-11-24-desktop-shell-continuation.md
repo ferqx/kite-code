@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[后台服务意图](2026-12-07-shell-service-background-intent.md)替代本记录的环境卡扩展条件。数字会话的同一工具行输出归并、目录来源事实和原执行身份继续适用。
+
 Desktop 把同一原启动 Tool 和 Job 的连续输出补入原命令行。持久结果保留原调用身份。目录只在请求来源事实时，根据原回执投影继续执行，环境卡沿原 Job 检查实际状态和停止资格。此处扩展[原环境卡来源规则](2026-10-20-background-shell-origin-filter.md)的成员条件，其作用域和权限边界继续适用。
 
 ## Alternatives considered

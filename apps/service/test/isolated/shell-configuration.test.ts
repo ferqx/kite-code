@@ -138,18 +138,16 @@ function endpoint(
                 input: {
                   cmd: actualCommand,
                   ...(workdir === undefined ? {} : { workdir }),
-                  yield_time_ms: 0,
+                  wait_ms: 0,
                   ...(description === undefined ? {} : { description }),
                   ...(permissions ?? {}),
                 },
               },
               {
                 name: stop ? 'terminate_session' : 'poll_command',
-                input: stop
-                  ? { session_id: sessionId }
-                  : { session_id: sessionId, yield_time_ms: 4000 },
+                input: stop ? { session_id: sessionId } : { session_id: sessionId, wait_ms: 4000 },
               },
-              { name: 'poll_command', input: { session_id: sessionId, yield_time_ms: 4000 } },
+              { name: 'poll_command', input: { session_id: sessionId, wait_ms: 4000 } },
             ];
       const call =
         reviewPayload ||
@@ -1346,13 +1344,13 @@ nativeTest(
   30000,
 );
 nativeTest(
-  'default delegated Shell preserves accepted parent/child policy snapshots for Full and Auto human fallback',
+  'default delegated Shell preserves accepted parent/child policy snapshots for Full and Auto model approval',
   async () => {
     const f = await fixture({
       hostBoundary: true,
       persistentPermissions: true,
       child: true,
-      review: 'ask_user',
+      review: 'approve_once',
     });
     const outside = join(f.root, 'child-outside-effect');
     const dispatch = f.store.markDispatching.bind(f.store);
@@ -1374,10 +1372,15 @@ nativeTest(
         makeDefault: true,
       });
     };
-    const childJob = () =>
+    const childJob = (commandId: string) =>
       until(async () => {
         const child = (await f.store.listExecutions('s'))
-          .filter((row) => row.childSessionId && row.definitionId === 'agent/general')
+          .filter(
+            (row) =>
+              row.rootWorkCommandId === commandId &&
+              row.childSessionId &&
+              row.definitionId === 'agent/general',
+          )
           .at(-1);
         if (!child?.childSessionId) return undefined;
         const job = (await f.store.listExecutions(child.childSessionId)).find(
@@ -1390,29 +1393,27 @@ nativeTest(
       f.a.command(`printf full > '${outside}'; printf full >> effect`);
       await f.submit();
       expect((await f.done()).status).toBe('applied');
-      expect(await childJob()).toMatchObject({
+      expect(await childJob('work')).toMatchObject({
         status: 'succeeded',
         result: { details: { processTreeStopped: true } },
       });
       expect(readFileSync(outside, 'utf8')).toBe('full');
       expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('full');
       await setMode('auto', 'child-auto');
-      f.a.command(`printf denied > '${outside}'; printf ask >> effect`);
+      f.a.command(`printf denied > '${outside}'; printf auto >> effect`);
       await f.submit('grant-child');
-      // Unchanged finite default roles create only internal records; their
-      // real Shell effects still require their own Auto fallback decisions.
-      const pending = await until(async () => {
-        for (const session of await f.store.listSessions()) {
-          const cards = (
-            await f.store.listInteractions({ ...f.base, sessionId: session.id, state: 'pending' })
-          ).interactions;
-          if (cards.length) return cards;
-        }
-        return undefined;
+      expect((await f.done('grant-child')).status).toBe('applied');
+      const approvedJob = await childJob('grant-child');
+      expect(approvedJob).toMatchObject({
+        status: 'succeeded',
+        authorization: { policy: { reason: 'parent_review' } },
+        result: { details: { processTreeStopped: true } },
       });
-      expect(pending.map((card) => card.definitionId)).toEqual(['shell.execute']);
-      expect(pending[0]!.presentationSessionId).toBe('s');
-      expect((await f.store.getExecution(pending[0]!.executionId))?.sessionId).not.toBe('s');
+      expect(approvedJob.sessionId).not.toBe('s');
+      expect(
+        (await f.store.listInteractions({ ...f.base, sessionId: approvedJob.sessionId }))
+          .interactions,
+      ).toHaveLength(0);
       expect(
         (await f.store.listExecutions('s')).filter(
           (row) =>
@@ -1429,16 +1430,9 @@ nativeTest(
           authorization: { dispatched: true },
         }),
       ]);
-      await f.approve('shell.execute', 'child-approve-launch');
-      expect((await f.done('grant-child')).status).toBe('applied');
-      expect(await childJob()).toMatchObject({
-        status: 'succeeded',
-        authorization: { policy: { reason: 'parent_review' } },
-        result: { details: { processTreeStopped: true } },
-      });
       expect(f.a.reviews).toHaveLength(1);
       expect(readFileSync(outside, 'utf8')).toBe('full');
-      expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('fullask');
+      expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('fullauto');
       expect(snapshots.map(permissionSnapshot)).toEqual(
         ['full', 'auto'].map((mode) => {
           const leaf = expect.objectContaining({
@@ -1506,7 +1500,7 @@ nativeTest(
         cursor,
         changes: [],
       });
-      expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('fullask');
+      expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('fullauto');
     } finally {
       await f.close();
     }
@@ -1634,7 +1628,7 @@ nativeTest(
       hostBoundary: true,
       persistentPermissions: true,
       background: true,
-      review: 'ask_user',
+      review: 'approve_once',
     });
     const outside = join(f.root, 'outside-effect');
     const dispatch = f.store.markDispatching.bind(f.store);
@@ -1679,8 +1673,8 @@ nativeTest(
       await setMode('auto', 'host-auto');
       f.a.command(`printf denied > '${outside}'; printf workspace >> effect`);
       await f.submit('grant-workspace');
-      await f.approve('shell.execute', 'host-approve-tool');
       await f.done('grant-workspace');
+      expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
       const job = await finishedJob();
       expect(job).toMatchObject({
         status: 'succeeded',

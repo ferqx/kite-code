@@ -12,7 +12,6 @@ export interface BackgroundExecutionSummary {
   readonly executionId: string;
   readonly displayName?: string;
   /** The originating Tool returned while this Shell Job was still active. */
-  readonly continued?: true;
   /** Stable original Store/child Session decoration; grants no navigation or control. */
   readonly childAgentIdentity?: string;
   readonly kind: 'shell' | 'service' | 'subagent';
@@ -82,8 +81,7 @@ export function BackgroundExecutions({
     const shells = executions.filter(
       (execution) =>
         execution.kind === 'shell' &&
-        (execution.status === 'running' ||
-          (execution.continued && ['queued', 'starting', 'stopping'].includes(execution.status))),
+        (execution.status === 'running' || execution.status === 'stopping'),
     );
     const subagents = executions.filter((execution) => execution.kind === 'subagent');
     return (
@@ -242,7 +240,7 @@ function ExecutionGroup({
                 )}
               </span>
               {(execution.kind === 'subagent' ||
-                (execution.continued && execution.status !== 'running')) && (
+                (execution.kind === 'shell' && execution.status === 'stopping')) && (
                 <span className="background-execution-status" title={status}>
                   {execution.status === 'completed' && (
                     <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />

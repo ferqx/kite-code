@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[后台服务意图](2026-12-07-shell-service-background-intent.md)记录当前的显式 `shell.execute` 和历史 `shell.launch` 准入条件。这里的直接父 Tool 核对与闭合目录边界继续适用。
+
 [数字 Shell 会话的后续决定](2026-11-24-desktop-shell-continuation.md)扩展了环境卡的成员条件。原目录请求边界、直接父 Tool 来源要求和取消关系的解释继续适用。以下保留当时仅识别明确后台启动的取舍。
 后台目录在原读取事务内核对 Job 的直接父 Tool 与同 Session、origin Store、root work，只在显式 `includeSourceTool:true` 时投影 `sourceTool` 的 ID、定义和版本。默认与 false 的响应保持原结构，不加入工具正文、结果、引用或授权材料。无 SQL 迁移，也不修改原操作意图。
 

@@ -68,7 +68,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | --- | --- | --- |
 | `files.read` | `read_file` | `path,offset?,limit?`。UTF-8 源码和工程文本按行读取，起始行从 1 开始。文档和表格走受管 Shell |
 | `files.write/edit` | `write_file`、`edit_file` | `path,content` 或 `path,old_string,new_string,replace_all?`。宿主从本次封存请求选用准确同路径基线 |
-| `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,yield_time_ms?,max_output_tokens?,description?,filesystem?,network?`。续读和停止用整数 `session_id`，续读可指定等待和输出上限 |
+| `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,background?,wait_ms?,max_output_tokens?,description?,filesystem?,network?`。续读和停止用整数 `session_id`，续读可指定 `wait_ms` 和输出上限 |
 | 普通问题、网页 | `ask_user`、`web_fetch` | 问题保留闭合 `{questions}`；网页使用 `max_chars/timeout_ms` |
 | `task.spawn/follow_up/message/interrupt` | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | `spawn_agent(task_name,message,agent_type?)`。后续用 `target` 指定协作者，发消息和续派使用 `message`。子 Agent 可向 `parent` 投递 |
 | `task.events` | `wait_agent` | 仅在原目录开放的父轮使用。`{}` 等待该轮原派发，`{dispatch_ids}` 等待指定派发，`{timeout_ms}` 有限观察父邮箱 |

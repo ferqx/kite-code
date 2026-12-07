@@ -40,6 +40,66 @@ test('Shell Tool factory is pure and wraps only the selected Job output observer
   expect(extension.records?.[0]?.contentType).toBe('application/vnd.kite.shell-reference+json');
 });
 
+test('numeric Shell launch and poll use their own default waits and honor zero', async () => {
+  const { tools } = createShellExtension({ job: definition() });
+  const execute = tools!.find((tool) => tool.id === 'shell.execute')!;
+  const poll = tools!.find((tool) => tool.id === 'shell.read')!;
+  const ref = {
+    originStoreId: 'store',
+    sessionId: 's',
+    extensionId: 'builtin.shell',
+    key: 'original-handle',
+    commandId: 'original-operation',
+    executionId: 'original-job',
+  };
+  const execution = { id: ref.executionId, status: 'running' };
+  const records = new Map<string, unknown>();
+  const waits: number[] = [];
+  const context = {
+    executionId: 'e6c8e6bf-ccdd-4a0c-b247-d310e837ad78',
+    signal: new AbortController().signal,
+    async readDecisionToolResults() {
+      return [];
+    },
+    records: {
+      async get(key: string) {
+        return records.get(key) ?? null;
+      },
+      async write(record: { key: string }) {
+        records.set(record.key, record);
+      },
+    },
+    operations: {
+      async ensure() {
+        return ref;
+      },
+      async wait(original: unknown, options: { timeoutMs: number }) {
+        expect(original).toEqual(ref);
+        waits.push(options.timeoutMs);
+        throw new AgentError('wait_timeout');
+      },
+      async get(original: unknown) {
+        expect(original).toEqual(ref);
+        return execution;
+      },
+      async readOutput() {
+        return { items: [], highWaterSeq: '0' };
+      },
+    },
+  } as unknown as ToolContext;
+  const command = { key: ref.key, command: 'original command' };
+  expect(await execute.execute(command, context)).toMatchObject({
+    details: { session_id: 1, terminal: false },
+  });
+  await poll.execute({ shellId: 1 }, context);
+  expect(waits).toEqual([10000, 1000]);
+  expect(
+    await execute.execute({ ...command, background: true, yield_time_ms: 0 }, context),
+  ).toMatchObject({ details: { session_id: 2, terminal: false } });
+  await poll.execute({ shellId: 2, yield_time_ms: 0 }, context);
+  expect(waits).toEqual([10000, 1000]);
+});
+
 for (const entry of [
   { id: 'shell.execute', background: false },
   { id: 'shell.execute', background: true },

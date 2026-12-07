@@ -36,7 +36,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
 for (const backend of ['powershell', 'git-bash'] as const) {
   test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     backend +
-      ' Auto skips review for verified reads, executes ordinary scripts and asks only for high risk',
+      ' Auto skips review for verified reads, executes approved scripts and refuses high risk',
     async () => {
       const root = temporaryDirectory('kite-windows-shell-auto-');
       const workspace = join(root, 'workspace');
@@ -151,7 +151,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
         ];
         const scripts = [
           { name: 'ordinary', risk: 'ordinary' },
-          { name: 'approved', risk: 'high' },
           { name: 'denied', risk: 'high' },
           { name: 'critical', risk: 'critical' },
           { name: 'timed-out', risk: 'high' },
@@ -169,9 +168,6 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           };
         });
         const commands = [...reads, ...scripts.map((step) => step.command), reads[0]!];
-        const highRisk = scripts.filter(
-          (step) => step.risk === 'high' && step.name !== 'timed-out',
-        );
         const indexBefore = readFileSync(join(workspace, '.git/index'));
         let index = 0;
         const reviews: string[] = [];
@@ -320,47 +316,22 @@ for (const backend of ['powershell', 'git-bash'] as const) {
               content: 'Read the fixture, run the exact scripts, then query the workspace again.',
             },
           });
-          const seen = new Set<string>();
-          const answered: string[] = [];
           const deadline = Date.now() + 40000;
           while (Date.now() < deadline) {
-            const cards = (
-              await store.listInteractions({ expectedStoreId, sessionId, state: 'pending' })
-            ).interactions;
-            for (const card of cards) {
-              if (seen.has(card.id)) continue;
-              seen.add(card.id);
-              const request = card.request as { input: { command: string } };
-              const command = request.input.command;
-              expect(card.definitionId).toBe('shell.execute');
-              const expected = highRisk[answered.length]!;
-              expect(command).toBe(expected.command);
-              answered.push(command);
-              const approving = expected.name === 'approved';
-              expect(existsSync(join(workspace, `${expected.name}.txt`))).toBeFalse();
-              await runtime.answerInteraction({
-                ...identity,
-                commandId: crypto.randomUUID(),
-                presentationSessionId: sessionId,
-                interactionId: card.id,
-                expectedRevision: card.revision,
-                answer: approving
-                  ? { kind: 'approval', decision: 'approve', optionId: 'once' }
-                  : { kind: 'approval', decision: 'deny' },
-              });
-            }
+            expect(
+              (await store.listInteractions({ expectedStoreId, sessionId, state: 'pending' }))
+                .interactions,
+            ).toHaveLength(0);
             if ((await store.getView(sessionId)).runs.some((run) => !run.isActive)) break;
             await Bun.sleep(10);
           }
           expect((await store.getView(sessionId)).runs.every((run) => !run.isActive)).toBeTrue();
-          expect(answered).toEqual(highRisk.map((step) => step.command));
           expect(reviews.slice(0, scripts.length)).toEqual(scripts.map((step) => step.name));
           // Review preparation shares the deadline, so fewer than two retries may fit.
           const retries = reviews.slice(scripts.length);
           expect(retries.length).toBeLessThanOrEqual(2);
           expect(retries.every((name) => name === 'timed-out')).toBeTrue();
           expect(readFileSync(join(workspace, 'ordinary.txt'), 'utf8').trim()).toBe('ordinary');
-          expect(existsSync(join(workspace, 'approved.txt'))).toBeTrue();
           expect(existsSync(join(workspace, 'denied.txt'))).toBeFalse();
           expect(existsSync(join(workspace, 'critical.txt'))).toBeFalse();
           expect(existsSync(join(workspace, 'timed-out.txt'))).toBeFalse();
@@ -388,7 +359,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           });
           expect(
             (await store.listInteractions({ expectedStoreId, sessionId })).interactions,
-          ).toHaveLength(2);
+          ).toHaveLength(0);
           const checkId = timedOut.authorization!.check!.executionId;
           const stoppedCheck = await store.getExecution(checkId);
           expect(stoppedCheck).toMatchObject({
@@ -410,7 +381,7 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             expect(job.authorization?.policy?.checkExecutionId).toBeDefined();
           }
           expect(jobs.map((execution) => execution.status)).toEqual(
-            Array(reads.length + 3).fill('succeeded'),
+            Array(reads.length + 2).fill('succeeded'),
           );
           expect(
             [...jobs.slice(0, reads.length), jobs.at(-1)!].map((execution) => execution.reference),
@@ -545,7 +516,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
                   cmd: command,
                   filesystem: 'workspace_write',
                   network: 'none',
-                  yield_time_ms: 10000,
+                  wait_ms: 10000,
                 }),
               };
               yield { ...finish, reason: 'tool_calls' };

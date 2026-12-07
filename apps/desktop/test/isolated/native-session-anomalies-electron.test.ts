@@ -225,7 +225,7 @@ test.skipIf(process.platform !== 'darwin')(
                               name: 'exec_command',
                               arguments: JSON.stringify({
                                 cmd: "printf '%s\\n' ANOMALY_TOOL_CRASH >> effects/ANOMALY_TOOL_CRASH.txt; sleep 45",
-                                yield_time_ms: 30000,
+                                wait_ms: 30000,
                               }),
                             }
                           : {

@@ -586,6 +586,8 @@ export interface PermissionDecision {
     behavior?: import('../tool-behavior').ToolBehaviorBinding;
     request: Json;
     requireApproval?: boolean;
+    /** Only an explicit check approval can authorize this call. */
+    modelOnly?: true;
     /** Host-derived equivalent operation, independent of logical call IDs. */
     operationKey?: string;
     /** An expired or unavailable check cannot authorize or become a human fallback. */
