@@ -225,6 +225,69 @@ test('numeric Shell receipts keep one command and expanded output through pollin
   }
 });
 
+test('tool failures replace the action in place and preserve the target and original detail', async () => {
+  const f = fixture();
+  const fact = {
+    definitionId: 'skills.resource',
+    definitionVersion: '1',
+    target: 'example · references/guide.md',
+  };
+  const render = async (message: ReturnType<typeof desktopToolMessage>) => {
+    await act(async () => f.root.render(<NativeToolMessage message={message} />));
+    return f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
+  };
+  const failed = desktopToolMessage({ ...fact, status: 'failed' }, 'read', '原始读取错误');
+  try {
+    const row = await render({ ...failed, status: 'running', settled: false, text: '读取中' });
+    expect(row.textContent).not.toContain('技能资料读取失败');
+    await act(async () => row.click());
+    row.focus();
+    expect(await render(failed)).toBe(row);
+    expect(row.textContent).toContain('技能资料读取失败');
+    expect(row.textContent).toContain('example · references/guide.md');
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.ownerDocument.activeElement).toBe(row);
+    expect(f.host.textContent).toContain('原始读取错误');
+    for (const state of [
+      { status: 'cancelled' as const },
+      { status: 'unknown' as const },
+      { status: 'not_executed' as const },
+      { status: 'running' as const, settled: false, executionUnconfirmed: true },
+      {
+        dispatchCommitted: false,
+        approval: { state: 'rejected' as const, source: 'auto' as const },
+      },
+    ]) {
+      await render({ ...failed, ...state });
+      expect(f.host.textContent).not.toContain('技能资料读取失败');
+    }
+    await act(async () => f.root.render(null));
+    const reopened = await render(failed);
+    expect(reopened.textContent).toContain('技能资料读取失败');
+    await act(async () => reopened.click());
+    expect(f.host.textContent).toContain('原始读取错误');
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  ['files.edit', '2', undefined, '文件编辑失败'],
+  ['files.reinspect_images', '1', 'list', '图片来源获取失败'],
+  ['git.worktree', '1', 'remove', '工作树移除失败'],
+  ['browser.structured.tabs', '1', 'close', '标签页关闭失败'],
+  ['browser.structured.wait', '1', 'timeout', '等待网页状态超时'],
+  ['mcp.demo.0123456789abcdef0123456789abcdef', '1', undefined, 'MCP 工具调用失败'],
+  ['browser.structured.tabs', '999', 'close', '工具执行失败'],
+])('uses the saved tool identity and operation for %s', (id, version, operation, title) => {
+  const message = desktopToolMessage(
+    { definitionId: id, definitionVersion: version, status: 'failed', failureOperation: operation },
+    'tool',
+    '原始错误',
+  );
+  expect(message.failureTitle).toBe(title);
+});
+
 test('collaboration tool labels use exact new definitions and versions without inferring an Agent outcome', () => {
   expect(
     desktopToolPresentation({ definitionId: 'task.spawn', definitionVersion: '1' }),
@@ -748,7 +811,7 @@ test('Agent directory and actionable stop details remain readable, while verifie
     for (const [title, detail] of [
       ['列出子 Agent', directoryText],
       ['停止『兼容性』 · 已请求', '尚未确认原任务是否停止。'],
-      ['停止子 Agent', errorText],
+      ['子 Agent 停止请求失败', errorText],
     ] as const) {
       const control = summary(title);
       expect(control?.tagName).toBe('BUTTON');
@@ -2277,8 +2340,9 @@ test('a verified MCP name replaces its generic title in place without closing th
     const viewport = f.host.querySelector('.tool-detail-viewport');
     expect(f.host.textContent).toContain('ORIGINAL_MCP_ERROR 雪🙂');
     await render('MCP · Docs-Service · search_docs');
-    expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
-    expect(f.host.textContent).not.toContain('search_docs');
+    expect(f.host.textContent).toContain('MCP 工具调用失败');
+    expect(f.host.textContent).toContain('MCP · Docs-Service · search_docs');
+
     expect(f.host.textContent).not.toContain(fact.definitionId);
     expect(f.host.querySelector('.tool-activity-summary')).toBe(summary);
     expect(summary.getAttribute('aria-expanded')).toBe('true');
@@ -2313,9 +2377,8 @@ test('the retained tool UI shows exact failures without exposing unverified Shel
       node.textContent?.includes('missing.txt'),
     )!;
     expect(failed.querySelector('.tool-activity-summary')?.textContent).toContain(
-      '已读取missing.txt',
+      '文件读取失败missing.txt',
     );
-    expect(failed.querySelector('.tool-activity-summary')?.textContent).not.toContain('失败');
     expect(failed.querySelector('button.file-link')).toBeNull();
     expect(failed.querySelector('.tool-step-preview')).toBeNull();
     expect(f.host.textContent).not.toContain('file_not_found');
@@ -3471,10 +3534,10 @@ test('mixed Trace keeps first-seen search, Skill, MCP category order and both se
 test('single Native tools keep their own card, verified target and original result reader', async () => {
   const f = fixture();
   try {
-    for (const [definitionId, definitionVersion, originalTitle] of [
-      ['files.edit', '2', '修改'],
-      ['task.events', '1', '等待 Agent 事件'],
-      ['files.read', '4', '读取'],
+    for (const [definitionId, definitionVersion, originalTitle, failureTitle] of [
+      ['files.edit', '2', '修改', '文件编辑失败'],
+      ['task.events', '1', '等待 Agent 事件', '等待子 Agent 结果失败'],
+      ['files.read', '4', '读取', '文件读取失败'],
     ] as const) {
       for (const verified of [false, true]) {
         for (const status of ['succeeded', 'running', 'failed'] as const) {
@@ -3533,7 +3596,9 @@ test('single Native tools keep their own card, verified target and original resu
               ? '编辑了文件'
               : status === 'succeeded' && definitionId === 'files.read'
                 ? '读取了文件'
-                : originalTitle;
+                : status === 'failed'
+                  ? failureTitle
+                  : originalTitle;
           expect(label?.textContent).toBe(expected);
           expect(f.host.querySelector('.conversation-trace > button')).toBeNull();
           expect(f.host.querySelector('.conversation-trace-steps')).toBeNull();

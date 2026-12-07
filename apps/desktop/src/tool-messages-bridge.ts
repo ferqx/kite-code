@@ -100,6 +100,8 @@ export type NativeToolMessageFact = Pick<
 > & {
   messageId: string;
   executionId: string;
+  /** Allowlisted action or timeout from the original execution, for the failure title. */
+  failureOperation?: string;
   planReadFile?: true;
   planWriteFile?: true;
   planReviewSkipped?: true;

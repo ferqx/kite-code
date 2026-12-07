@@ -77,7 +77,39 @@ const TOOL_LABELS: Record<string, string> = {
   write_plan: '编写计划',
 };
 
+function confirmedToolFailure(message: Message): boolean {
+  return (
+    message.status === 'failed' &&
+    !executionUnconfirmed(message) &&
+    message.dispatchCommitted !== false &&
+    message.approval?.state !== 'rejected' &&
+    message.approval?.state !== 'cancelled' &&
+    !message.decisionRefresh &&
+    !message.fileEditBatchRejectedMember &&
+    !message.mcpLogin &&
+    !message.ask?.cancelled
+  );
+}
+
+function toolFailureTitle(message: Message): string | undefined {
+  if (isShellMessage(message)) {
+    const commandFailure = shellCommandFailureTitle(message);
+    if (commandFailure) return commandFailure;
+    if (confirmedToolFailure(message))
+      return {
+        execute: undefined,
+        launch: undefined,
+        read: '命令输出读取失败',
+        wait: '等待命令失败',
+        stop: '命令停止请求失败',
+      }[shellOperation(message)];
+    return undefined;
+  }
+  return confirmedToolFailure(message) ? message.failureTitle : undefined;
+}
+
 function toolTitle(message: Message): string {
+  if (message.failureTitle && confirmedToolFailure(message)) return message.failureTitle;
   const label = toolActionTitle(message);
   if (
     message.toolName === 'web_search' &&
@@ -219,6 +251,8 @@ function shellCommandFailureTitle(message: Message): string | undefined {
   const operation = shellOperation(message);
   const jobStatus = message.shell?.jobStatus;
   if (
+    executionUnconfirmed(message) ||
+    message.approval?.state === 'cancelled' ||
     (operation !== 'execute' && operation !== 'launch') ||
     message.dispatchCommitted === false ||
     message.approval?.state === 'rejected' ||
@@ -240,7 +274,7 @@ function shellCommandFailureTitle(message: Message): string | undefined {
 }
 
 function shellTitle(message: Message): string {
-  const failureTitle = shellCommandFailureTitle(message);
+  const failureTitle = toolFailureTitle(message);
   if (failureTitle) return failureTitle;
   const operation = shellOperation(message);
   const action = {
@@ -567,6 +601,8 @@ function activityLabel(messages: readonly Message[]): string {
 }
 
 function toolTraceLabel(message: Message): string {
+  const failure = toolFailureTitle(message);
+  if (failure) return failure;
   if (message.fileCreated) return '已创建文件';
   if (isShellMessage(message)) return shellTitle(message);
   return toolTextFailed(message) ? toolActionTitle(message) : toolTitle(message);
@@ -1322,6 +1358,7 @@ export function ToolActivity({
   );
   if (grouped) ask = undefined;
   const shell = !grouped && isShellMessage(message);
+  const failureTitle = !grouped ? toolFailureTitle(message) : undefined;
   const shellFailureTitle = shell ? shellCommandFailureTitle(message) : undefined;
   const managedShell = !grouped ? shellSnapshot(message) : undefined;
   const read =
@@ -1440,7 +1477,7 @@ export function ToolActivity({
   const showTarget = ask || shell || !ownSummaryTitle || (!canExpand && message.settled);
   const label =
     webFetchBatch?.label ??
-    shellFailureTitle ??
+    failureTitle ??
     ownSummaryTitle ??
     (imageOnly
       ? imageCount && !issues.length && !running
@@ -1458,7 +1495,7 @@ export function ToolActivity({
               ? shellTitle(message)
               : toolTitle(message));
   const target =
-    imageOnly || webFetchBatch?.succeeded
+    (imageOnly && !failureTitle) || webFetchBatch?.succeeded
       ? undefined
       : ask
         ? !askMultiple
@@ -1479,6 +1516,7 @@ export function ToolActivity({
   const showDetailStatus =
     status &&
     !statusInTitle &&
+    !(failureTitle && status === '失败') &&
     !message.mcpLogin &&
     status !== '成功' &&
     !(message.toolName === 'web_search' && (status === '等待执行' || status === '执行中'));
@@ -1598,7 +1636,7 @@ export function ToolActivity({
         aria-label={
           agent
             ? `${agent.name} · ${childOperationLabel}`
-            : `${label}${!grouped && !statusInTitle && !shellFailureTitle && accessibleStatus ? ` · ${accessibleStatus}` : ''}`
+            : `${label}${!grouped && !statusInTitle && !failureTitle && accessibleStatus ? ` · ${accessibleStatus}` : ''}`
         }
       >
         {directTraceDetails && canExpand ? (

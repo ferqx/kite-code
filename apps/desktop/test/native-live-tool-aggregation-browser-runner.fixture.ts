@@ -1326,7 +1326,11 @@ try {
         const activity = group.locator('.tool-activity-steps > .tool-activity').first();
         const summary = activity.locator(':scope > .tool-activity-summary');
         await summary.waitFor();
-        assert.ok((await summary.innerText()).includes('Git 工作树'));
+        const title = await summary.locator('.tool-activity-title').innerText();
+        assert.match(title, /^(?:工作树(?:操作|创建|移除)失败|Git 工作树)$/u);
+        if (entry.id === 'process' || entry.id === 'git') {
+          assert.match(title, /失败$/u, `${entry.id}: confirmed failure lost its row title`);
+        }
         await stage(`worktree-${entry.id}-group-open`);
         if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
         await page.waitForFunction(

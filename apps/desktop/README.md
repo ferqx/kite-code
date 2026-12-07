@@ -1276,6 +1276,8 @@ Windows 的[集成终端 Shell](src/native-shell-settings.tsx)复用设置下拉
 
 数字 Shell 会话的 [Main 回执校验](electron/tool-message-fact.ts)核对原 Tool、Job、Session、Store、请求和已保存正文。[会话投影](src/native-transcript.ts)按原 Job 与启动 Tool 绑定同轮连续的读取页，按游标追加原输出并在同一命令行更新终态。缺少启动记录、跨轮或无法确认相接的页继续按原记录展示。未被轮询的终态可沿原 Job 复核，输出以已读取的内容为准。旧回执没有起始游标时只接入首个可用的后续页。元数据读取不重跑命令。[过程回归](test/isolated/native-tool-messages-dom.test.tsx)覆盖首张回执、分段追加、非零退出、展开节点保留和重新打开。[后台目录回归](../../packages/agent/test/isolated/tools/shell/reference-runtime.test.ts)验证同一原 Job 在会话交回和终态之间保留来源事实。
 
+桌面工具失败标题按原工具定义和已支持版本选择。Git 工作树、浏览器标签页和图片复看使用原执行输入中可核实的操作，动态 MCP 和其他扩展使用通用失败标题及原身份。原回执的错误详情仍在同一工具行展开。
+
 2026-12-06，Windows Chrome 隔离桌面夹具在浅色 1280px 和深色 780px 检查原 Shell 行从运行、等待回执核实到「命令执行失败」的过程。两种主题下，前缀沿用运行时的常规文字颜色，输出和退出码在原行展开后可读。回执接管时工具行、输出节点、键盘焦点以及输入草稿保留。数字会话冷读由上面的过程回归覆盖。本次浏览器观察使用受控回执。
 
 同日，Windows x64／Electron 44.3.0 使用当前源码构建的桌面窗口、配套 Service、独立 Profile 和本地模型替身执行一次真实 Git Bash 命令。原工具行在运行中展开，失败后保持同一行、输出节点、焦点与未发送草稿。前缀从「运行命令」更新为常规颜色的「命令执行失败」，展开详情显示原始错误流 `KITE_SHELL_FAILURE_CHECK` 和退出码 `7`。关闭客户端再打开原会话，收起和展开均可核对同一结果。只读检查确认该测试会话只有一个 Shell Job，已保存终态为 `failed`，错误流和退出码与窗口显示一致。

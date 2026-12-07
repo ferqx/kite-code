@@ -1396,8 +1396,28 @@ export function nativeToolMessageFact({
     execution.status === 'succeeded'
       ? nativeImageReinspection(execution, result, call)
       : undefined;
+  const input = object(execution.toolInput);
+  const failureAction = typeof input?.action === 'string' ? input.action : undefined;
+  const failureOperation =
+    execution.status !== 'failed' || execution.definitionVersion !== '1'
+      ? undefined
+      : execution.definitionId === 'git.worktree' &&
+          failureAction &&
+          ['list', 'create', 'remove', 'observe', 'use', 'exit'].includes(failureAction)
+        ? failureAction
+        : execution.definitionId === 'browser.structured.tabs' &&
+            failureAction &&
+            ['list', 'new', 'select', 'close'].includes(failureAction)
+          ? failureAction
+          : execution.definitionId === 'files.reinspect_images' && input?.list === true
+            ? 'list'
+            : execution.definitionId === 'browser.structured.wait' &&
+                details?.code === 'browser_native_request_timeout'
+              ? 'timeout'
+              : undefined;
   const fact: NativeToolMessageFact = {
     messageId: message.id,
+    ...(failureOperation ? { failureOperation } : {}),
     executionId: execution.id,
     definitionId: execution.definitionId,
     definitionVersion: execution.definitionVersion,

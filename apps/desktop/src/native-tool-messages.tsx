@@ -81,6 +81,70 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   'browser.structured.history': [['1'], '浏览网页历史'],
   'browser.structured.pointer': [['1'], '操作网页图像'],
 };
+const failureTitles: Readonly<Record<string, string>> = {
+  'files.read': '文件读取失败',
+  'files.write': '文件写入失败',
+  'files.edit': '文件编辑失败',
+  'files.view_images': '图片读取失败',
+  'files.reinspect_images': '图片复看失败',
+  'git.worktree': '工作树操作失败',
+  ask_user: '提问失败',
+  web_fetch: '网页读取失败',
+  'web.search': '网页搜索失败',
+  'task.spawn': '子 Agent 创建失败',
+  'task.follow_up': '子 Agent 续派失败',
+  'task.message': 'Agent 消息发送失败',
+  'task.events': '等待子 Agent 结果失败',
+  'task.list': '子 Agent 列表获取失败',
+  'task.interrupt': '子 Agent 停止请求失败',
+  'planning.read': '计划读取失败',
+  'planning.write': '计划保存失败',
+  'planning.review': '计划审阅请求失败',
+  [PLAN_PROGRESS_TOOL]: '计划进度更新失败',
+  'mcp.source.register': 'MCP 服务添加失败',
+  'mcp.sources.list': 'MCP 服务列表获取失败',
+  'mcp.connect': 'MCP 服务连接失败',
+  'mcp.catalogue.refresh': 'MCP 工具目录刷新失败',
+  'mcp.reconnection': 'MCP 重连记录读取失败',
+  'mcp.tools.search': 'MCP 工具搜索失败',
+  'mcp.resources.list': 'MCP 资源列表获取失败',
+  'mcp.resources.read': 'MCP 资源读取失败',
+  'mcp.prompts.list': 'MCP 提示词列表获取失败',
+  'mcp.prompts.get': 'MCP 提示词读取失败',
+  'skills.register.github': '技能注册失败',
+  'skills.load': '技能加载失败',
+  'skills.resource': '技能资料读取失败',
+  'browser.execute': '浏览器操作失败',
+  'browser.structured.navigate': '网页打开失败',
+  'browser.structured.observe_pages': '批量网页观察失败',
+  'browser.structured.snapshot': '网页读取失败',
+  'browser.structured.click': '网页元素点击失败',
+  'browser.structured.type': '网页字段填写失败',
+  'browser.structured.fill_form': '网页表单填写失败',
+  'browser.structured.tabs': '浏览器标签页操作失败',
+  'browser.structured.screenshot': '网页截图失败',
+  'browser.structured.press': '浏览器按键发送失败',
+  'browser.structured.wait': '等待网页状态失败',
+  'browser.structured.dialog': '网页对话框处理失败',
+  'browser.structured.history': '网页历史导航失败',
+  'browser.structured.pointer': '网页图像操作失败',
+};
+
+const operationFailureTitles: Readonly<Record<string, string>> = {
+  'git.worktree:list': '工作树列表获取失败',
+  'git.worktree:create': '工作树创建失败',
+  'git.worktree:remove': '工作树移除失败',
+  'git.worktree:observe': '工作树操作记录读取失败',
+  'git.worktree:use': '工作树切换失败',
+  'git.worktree:exit': '返回原工作区失败',
+  'browser.structured.tabs:list': '标签页列表获取失败',
+  'browser.structured.tabs:new': '标签页新建失败',
+  'browser.structured.tabs:select': '标签页切换失败',
+  'browser.structured.tabs:close': '标签页关闭失败',
+  'browser.structured.wait:timeout': '等待网页状态超时',
+  'files.reinspect_images:list': '图片来源获取失败',
+};
+
 const exploration = new Set(['files.read']);
 const standalone = new Set(['task.spawn', 'task.follow_up']);
 // Request targets are also used to validate a saved call. Only filter the displayed value.
@@ -567,6 +631,7 @@ export function desktopToolMessage(
       | 'shellSession'
       | 'shellJobExecutionId'
       | 'shellJobSettlement'
+      | 'failureOperation'
       | 'worktreeFailure'
       | 'mcpConnection'
       | 'label'
@@ -576,6 +641,15 @@ export function desktopToolMessage(
 ): DesktopMessage {
   const shell = desktopShell(fact, text);
   const worktreeIssue = desktopWorktreeFailure(fact);
+  const mcpTool = /^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/u.test(fact.definitionId);
+  const knownDefinition =
+    Object.hasOwn(labels, fact.definitionId) &&
+    labels[fact.definitionId]?.[0].includes(fact.definitionVersion);
+  const failureTitle =
+    (knownDefinition &&
+      (operationFailureTitles[`${fact.definitionId}:${fact.failureOperation}`] ??
+        failureTitles[fact.definitionId])) ||
+    (mcpTool ? 'MCP 工具调用失败' : '工具执行失败');
   const agentControl = verifiedNativeAgentControl(fact);
   const wait = fact.agentWait;
   const waitText =
@@ -648,12 +722,22 @@ export function desktopToolMessage(
     settled: !['planned', 'dispatching', 'running'].includes(fact.status),
     ...(fact.fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
     ...desktopToolPresentation(fact),
+    ...(fact.status === 'failed' && !shell && !verifiedNativeAgentUnstartedSpawn(fact)
+      ? { failureTitle }
+      : {}),
     target:
-      hiddenMcpTargets.has(fact.definitionId) ||
-      agentControl ||
-      (fact.definitionId === 'task.message' && fact.definitionVersion === '1')
+      hiddenMcpTargets.has(fact.definitionId) || agentControl
         ? undefined
-        : fact.target,
+        : fact.definitionId === 'task.message' && fact.definitionVersion === '1'
+          ? fact.status === 'failed'
+            ? (fact.agentMessageRecipient ?? (fact.target === 'parent' ? '主 Agent' : fact.target))
+            : undefined
+          : (fact.target ??
+            (fact.status === 'failed' && mcpTool
+              ? fact.label
+              : fact.status === 'failed' && !knownDefinition
+                ? fact.definitionId
+                : undefined)),
     ...(shell ? { shell } : {}),
     ...(worktreeIssue ? { toolResult: { ok: false, stderr: worktreeIssue } } : {}),
     ...(fact.ask ? { ask: fact.ask } : {}),

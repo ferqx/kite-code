@@ -256,6 +256,8 @@ export interface Message {
   readonly toolSummaryCategory?: 'mcp' | 'skill';
   /** Host has a verified, dedicated results reader for this ordinary search tool. */
   readonly webSearchReceipt?: true;
+  /** Desktop tool-specific title, displayed only for a confirmed failure. */
+  readonly failureTitle?: string;
   /** Host-verified batch page outcomes only, without addresses, bodies or action authority. */
   readonly webFetchBatch?: { readonly pages: readonly WebFetchBatchPage[] };
   /** A verified write receipt establishes creation of a new file. */
