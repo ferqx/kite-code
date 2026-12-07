@@ -589,7 +589,7 @@ test('plugin Skill rows keep the saved name through live, failure and history', 
     for (const historyRun of [pinned, { ...pinned, isActive: false }]) {
       const fact = read(historyRun);
       await render(desktopToolMessage(fact, receipt.id, receipt.content), false, true);
-      expect(host.querySelector('.tool-activity-title')?.textContent).toBe('读取技能资料');
+      expect(host.querySelector('.tool-activity-title')?.textContent).toBe('技能资料读取失败');
       expect(host.querySelector('.tool-step-target')?.getAttribute('title')).toBe(target);
       expect(host.textContent).toContain('已安装的插件版本中缺少这份资料。');
       expect(host.textContent).not.toContain(id);

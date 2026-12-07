@@ -337,7 +337,7 @@ test('confirmed Windows Shell cleanup presents the actual scope and recovery wit
   }
 });
 
-test('the current Shell model surface has four tools and rejects hidden legacy parameters before execution', async () => {
+test('the current Shell model surface has three tools and rejects hidden legacy parameters before execution', async () => {
   const f = await fixture([[finish]]);
   try {
     const tools = f.extension.tools!;
@@ -383,10 +383,9 @@ test('the current Shell model surface has four tools and rejects hidden legacy p
       new Map(tools.map((tool) => [tool.id, tool])),
     );
     expect(surface.tools.map((tool) => tool.id)).toEqual([
-      'shell_execute',
-      'shell_read',
-      'shell_wait',
-      'shell_stop',
+      'exec_command',
+      'poll_command',
+      'terminate_session',
     ]);
     const lifecycle = 'Kite stops remaining child processes when the command exits';
     const fileSafety = 'perform file deletions or moves in the same shell';
@@ -395,9 +394,7 @@ test('the current Shell model surface has four tools and rejects hidden legacy p
     expect(surface.tools[0]!.description).not.toContain(fileSafety);
     expect(surface.tools[0]!.description).not.toContain(hiddenHelper);
     const windows = createShellExtension({ job: f.job, permissionsSchema, windows: true });
-    for (const tool of windows.tools!.filter(({ id }) =>
-      ['shell.execute', 'shell.launch'].includes(id),
-    )) {
+    for (const tool of windows.tools!.filter(({ id }) => id === 'shell.execute')) {
       expect(tool.description).not.toMatch(/Shell:|user locale|rg --files|ripgrep.*version/i);
       expect(tool.inputSchema.properties).toMatchObject({
         command: { type: 'string', minLength: 1, maxLength: 262144 },
@@ -416,7 +413,7 @@ test('the current Shell model surface has four tools and rejects hidden legacy p
     expect(description).toContain('Remove-Item or Move-Item with -LiteralPath');
     expect(description).toContain('verify that each resolved absolute target');
     expect(description).toContain(hiddenHelper);
-    expect(description).toContain(`${lifecycle}, including with background:true.`);
+    expect(description).toContain(`${lifecycle}.`);
     expect(description).toContain('flush changes, and close them within the same command');
     expect(description).toContain(
       'Bidirectional local named pipes may be denied under workspace_write',
@@ -428,7 +425,9 @@ test('the current Shell model surface has four tools and rejects hidden legacy p
       windows: true,
       windowsNativeGitBash: true,
     }).tools!.find(({ id }) => id === 'shell.execute')!;
-    expect(nativeGitBash.description).toContain('without confinement');
+    expect(nativeGitBash.description).toContain(
+      'ordinary Windows user file and network access follow the authorization policy',
+    );
     expect(nativeGitBash.description).toContain(fileSafety);
     expect(nativeGitBash.description).toContain(lifecycle);
     expect(nativeGitBash.description).not.toContain('Bidirectional local named pipes');
@@ -451,10 +450,9 @@ test('the current Shell model surface has four tools and rejects hidden legacy p
     ]);
     expect(Object.keys(surface.tools[0]!.inputSchema.properties!).sort()).toEqual(
       [
-        'command',
+        'cmd',
         'description',
-        'background',
-        'execution_timeout_ms',
+        'yield_time_ms',
         'filesystem',
         'network',
         'workdir',
@@ -464,15 +462,14 @@ test('the current Shell model surface has four tools and rejects hidden legacy p
     const decode = (input: Record<string, unknown>) =>
       surface.decode({
         id: 'call',
-        name: 'shell_execute',
-        arguments: JSON.stringify({ command: 'read', ...input }),
+        name: 'exec_command',
+        arguments: JSON.stringify({ cmd: 'read', ...input }),
       });
-    const valid = decode({ background: false, execution_timeout_ms: 3600000, network: 'internet' });
+    const valid = decode({ yield_time_ms: 30000, network: 'internet' });
     expect(valid.model?.error).toBeUndefined();
     expect(JSON.parse(valid.arguments)).toEqual({
       command: 'read',
-      background: false,
-      execution_timeout_ms: 3600000,
+      yield_time_ms: 30000,
       network: 'internet',
     });
     for (const input of [
@@ -481,9 +478,10 @@ test('the current Shell model surface has four tools and rejects hidden legacy p
       { cancellation: 'detached' },
       { timeoutMs: 1 },
       { background: true, execution_timeout_ms: 1 },
-      { execution_timeout_ms: 0 },
-      { execution_timeout_ms: 3600001 },
-      { execution_timeout_ms: 1.5 },
+      { execution_timeout_ms: 1 },
+      { yield_time_ms: -1 },
+      { yield_time_ms: 30001 },
+      { yield_time_ms: 1.5 },
       { filesystem: 'outside' },
       { network: 'localhost' },
       { max_output_tokens: 0 },
@@ -861,13 +859,13 @@ test('background execution accepts one original Job and read/wait/stop keep that
 
 test('flat permission dimensions normalize independently and description is excluded from original Job input', async () => {
   const inputs = [
-    { command: 'read' },
-    { command: 'read', filesystem: 'full_access', description: 'First purpose' },
-    { command: 'read', network: 'internet', description: 'Second purpose' },
-    { command: 'read', filesystem: 'full_access', network: 'internet' },
-    { command: 'read', filesystem: 'workspace_write', network: 'none' },
+    { cmd: 'read' },
+    { cmd: 'read', filesystem: 'full_access', description: 'First purpose' },
+    { cmd: 'read', network: 'internet', description: 'Second purpose' },
+    { cmd: 'read', filesystem: 'full_access', network: 'internet' },
+    { cmd: 'read', filesystem: 'workspace_write', network: 'none' },
   ];
-  const f = await fixture([...inputs.map((input) => calls(['shell_execute', input])), [finish]]);
+  const f = await fixture([...inputs.map((input) => calls(['exec_command', input])), [finish]]);
   try {
     const view = await f.run();
     expect(view.executions.filter((execution) => execution.kind === 'job')).toHaveLength(
@@ -927,13 +925,13 @@ test('invalid new model arguments create no Job and preserve ordinary independen
     { cancellation: 'detached' },
     { permissions: { filesystem: 'full_access', network: 'internet' } },
     { key: 'not-a-model-parameter' },
-    { execution_timeout_ms: 3600001 },
+    { yield_time_ms: 30001 },
   ];
   const f = await fixture([
     calls(
       ...invalid.map((input): [string, Record<string, unknown>] => [
-        'shell_execute',
-        { command: 'must not execute', ...input },
+        'exec_command',
+        { cmd: 'must not execute', ...input },
       ]),
       ['fixture.probe', {}],
     ),
