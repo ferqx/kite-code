@@ -70,25 +70,6 @@ function sealedReportConversationTurnSql(report: string, source: string): string
     AND turn.context_selection_id=${source}.selection_id AND opening.seq<${source}.seq LIMIT 1)`;
 }
 
-/** Only a verified follow-up admission can supply a different label for this dispatch. */
-function followUpReceiptAssignment(tool: string, carrier: string): string {
-  const request = safeJson(`${tool}.intent_json`);
-  const assignment = safeJson(`${carrier}.intent_json`);
-  return `CASE WHEN ${tool}.adapter_id='task.follow_up' AND ${tool}.definition_version='1'
-    AND ${carrier}.predecessor_execution_id IS NOT NULL
-    AND json_type(${request},'$.content')='text'
-    AND json_extract(${request},'$.content')=json_extract(${assignment},'$.content')
-    THEN substr(json_extract(${assignment},'$.content'),1,65) END`;
-}
-
-function receiptName(title: string, assignment: unknown): string {
-  if (typeof assignment !== 'string') return title;
-  const firstClause = assignment.trim().split(/[。；：\r\n]|[.!?;:](?=\s|$)/u, 1)[0]!;
-  const label = firstClause.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
-  const points = Array.from(label);
-  return points.length > 48 ? `${points.slice(0, 48).join('')}…` : label || title;
-}
-
 /** Exact original dispatch Run used by both the result row and the fast Run view. */
 function originalDispatchRun(targetId: string): string {
   const reportRequest = safeJson('report.request_json');
@@ -339,7 +320,6 @@ function readCompletionBatch(
   // order when it is provable; leave the existing ordering for older receipts.
   const rows = db.rows(
     `SELECT peer.id,peer.child_session_id,peer.state,child.title,
-      ${followUpReceiptAssignment('tool', 'peer')} AS follow_up_assignment,
       (SELECT MIN(CAST(call.key AS INTEGER)) FROM json_each(${modelResult},'$.toolCalls') call
        WHERE json_type(${modelResult},'$.toolCalls')='array'
          AND json_extract(${safeJson('call.value')},'$.id')=tool.call_id
@@ -405,7 +385,7 @@ function readCompletionBatch(
     members.push({
       executionId: String(row.id),
       childSessionId: String(row.child_session_id),
-      name: receiptName(String(row.title), row.follow_up_assignment),
+      name: String(row.title),
       outcome,
     });
   }
@@ -483,18 +463,6 @@ export function readPublicMessages(
     const completionBatch = request.targetRunId
       ? readCompletionBatch(db, receipt, request.targetRunId)
       : undefined;
-    const followUp = execution.predecessor_execution_id
-      ? db.row(
-          `SELECT ${followUpReceiptAssignment('tool', 'carrier')} AS assignment
-          FROM execution carrier JOIN execution tool ON tool.id=carrier.parent_execution_id
-            AND tool.id=json_extract(${safeJson('carrier.after_turn_json')},'$.sourceExecutionId')
-            AND tool.session_id=carrier.session_id AND tool.origin_store_id=carrier.origin_store_id
-            AND tool.root_work_command_id=carrier.root_work_command_id
-            AND tool.root_work_seq=carrier.root_work_seq AND tool.kind='tool' AND tool.state='succeeded'
-          WHERE carrier.id=?`,
-          execution.id!,
-        )?.assignment
-      : undefined;
     return {
       id: String(source.id),
       seq: String(source.seq),
@@ -514,7 +482,7 @@ export function readPublicMessages(
         ...(typeof row.conversation_turn_id === 'string'
           ? { conversationTurnId: row.conversation_turn_id }
           : {}),
-        name: receiptName(String(child.title), followUp),
+        name: String(child.title),
         contentComplete: result.modelContent === undefined,
         ...(completionBatch ? { completionBatch } : {}),
       },

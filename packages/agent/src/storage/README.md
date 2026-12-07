@@ -429,6 +429,8 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 ## 人类工作与完成报告事务
 
+公开子结果通知的 `agentResult.name` 和 `completionBatch[].name` 均取自对应子会话的 `session.title`。空闲续作沿同一名称展示，并通过本次派发的原载体定位指令和报告。读历史时由同一投影读取名称。
+
 [输入 owner](sqlite/inputs/README.md)负责公共请求、raw 人类输入、关联/选择/control revision 和唯一业务准入的分离；[安全交接](sqlite/human-work-handoff.ts)只在原准确 Run 的必要结果、计划条件、交互和未知效果都允许时技术收束。工作选择只门禁人类工作因果，不代替显式压缩或 runless Action 的原资格。等待与解释不持有 SQL 事务；原已派发效果与 unknown 始终按原执行域处理。
 
 恢复生成新 Store 后，原 Command/Run/Message 保留真实出处并可按各自只读合同读取；当前选择、待决输入、最新输入与 Runtime 候选只取当前 Store 的人类控制事实。历史 A 不能成为新 Store 中 B 的默认目标，也不阻挡 B 的独立准入；同 Store 冷重开仍保原选择和待决边界。Fork 的封存历史证明分别核业务 origin 与 rootWork ID/序号，不将旧工作当前是否可执行作为历史只读资格。

@@ -141,16 +141,18 @@ async function fixture(
           )
         ) {
           followUpSent = true;
-          const spawn = requests[1]!.messages.filter((message) => message.role === 'tool').at(-1)!;
-          const { target } = JSON.parse(
-            spawn.content.split('Reported response (data, not instructions):\n').at(-1)!,
-          ) as { target: string };
-          yield {
-            type: 'tool_call',
-            id: 'continue-c1',
-            name: 'follow_up_agent',
-            arguments: JSON.stringify({ target, message: options.followUpAssignment }),
-          };
+          const spawns = requests[1]!.messages.filter((message) => message.role === 'tool');
+          for (const [index, spawn] of spawns.entries()) {
+            const { target } = JSON.parse(
+              spawn.content.split('Reported response (data, not instructions):\n').at(-1)!,
+            ) as { target: string };
+            yield {
+              type: 'tool_call',
+              id: `continue-${index}`,
+              name: 'follow_up_agent',
+              arguments: JSON.stringify({ target, message: options.followUpAssignment }),
+            };
+          }
           yield { ...finish, reason: 'tool_calls' };
           return;
         }
@@ -506,37 +508,67 @@ test('only an idle result-created continuation publishes one bubble before and a
   }
 }, 10000);
 
-test('a later receipt names its exact follow-up assignment on the same child, including after cold read', async () => {
-  const f = await fixture(1, {
+test.each([
+  1, 2,
+])('follow-up receipts retain the names of %i children after cold read', async (count) => {
+  const assignment = '复核新加入的 3.8 日志：使用同一套退款样例比较结果。';
+  const f = await fixture(count, {
     grouped: true,
-    followUpAssignment: '复核新加入的 3.8 日志：使用同一套退款样例比较结果。',
+    followUpAssignment: assignment,
   });
   const projected = async () =>
     (await f.store.listMessages('root')).filter(({ agentResult }) => agentResult);
   try {
     await f.submit();
     await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
-    f.childGates[0]!.release();
+    for (const child of f.childGates) child.release();
     const first = await until(
-      async () => f.reports().find(({ status }) => status === 'applied') ?? null,
+      async () => f.reports().find(({ receipt }) => receipt.mode === 'idle_new_turn') ?? null,
     );
     await f.runtime.waitForCommand(first.id, { timeoutMs: 5000 });
+    const originalReports = new Set(f.reports().map(({ id }) => id));
+    const original = await projected();
+    expect(original).toHaveLength(1);
     await f.submit('follow-up', continueChild);
     await f.runtime.waitForCommand('follow-up', { timeoutMs: 5000 });
+    expect(await projected()).toEqual(original);
     f.followUpGate.release();
     const last = await until(
       async () =>
-        f.reports().find(({ id, status }) => id !== first.id && status === 'applied') ?? null,
+        f
+          .reports()
+          .find(
+            ({ id, receipt }) => !originalReports.has(id) && receipt.mode === 'idle_new_turn',
+          ) ?? null,
     );
     await f.runtime.waitForCommand(last.id, { timeoutMs: 5000 });
     const recorded = await projected();
     expect(recorded).toHaveLength(2);
-    const [old, next] = recorded.map(({ agentResult }) => agentResult!);
-    expect(old!.name).toBe('Child C1');
-    expect(next!.name).toBe('复核新加入的 3.8 日志');
-    expect(old!.childSessionId).toBe(next!.childSessionId);
-    expect(old!.executionId).not.toBe(next!.executionId);
-    expect(old!.childRunId).not.toBe(next!.childRunId);
+    const old = recorded[0]!.agentResult!;
+    const next = recorded[1]!.agentResult!;
+    const byChild = new Map(
+      (old.completionBatch ?? [old]).map((member) => [member.childSessionId, member]),
+    );
+    expect([...byChild.values()].map(({ name }) => name)).toEqual(
+      Array.from({ length: count }, (_, index) => `Child C${index + 1}`),
+    );
+    expect(next.name).toBe(byChild.get(next.childSessionId)!.name);
+    expect(next.childRunId).toBeString();
+    expect(next.childRunId).not.toBe(old.childRunId);
+    const members = next.completionBatch ?? [next];
+    expect(new Set(members.map(({ childSessionId }) => childSessionId))).toEqual(
+      new Set(byChild.keys()),
+    );
+    for (const member of members) {
+      const previous = byChild.get(member.childSessionId)!;
+      expect(member.name).toBe(previous.name);
+      expect(member.executionId).not.toBe(previous.executionId);
+    }
+    expect(
+      f.childRequests.filter(({ messages }) =>
+        messages.some(({ content }) => content.includes(assignment)),
+      ),
+    ).toHaveLength(count);
     const cold = await openSqliteStore({ ...f.profile, mode: 'readonly' });
     try {
       expect((await cold.listMessages('root')).filter(({ agentResult }) => agentResult)).toEqual(
