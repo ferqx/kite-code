@@ -348,10 +348,6 @@ export interface TurnActivity {
 export interface SessionSummary {
   /** A Desktop first send whose Session is not yet in the durable directory. */
   readonly pendingFirstSend?: boolean;
-  /** Newly observed in this window, awaiting its first saved message time. */
-  readonly awaitingFirstMessage?: boolean;
-  /** Window-local observation order among pending rows; larger means newer, not a time. */
-  readonly awaitingFirstMessageOrder?: number;
   readonly worktreePreparation?: 'creating' | 'cancelling';
   /** Host-confirmed successful worktree creation history; not a live path check. */
   readonly hasCreatedWorktree?: boolean;

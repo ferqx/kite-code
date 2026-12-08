@@ -65,7 +65,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 # UI
 
-`Sidebar` 接受宿主的窗口内 `SessionSummary.awaitingFirstMessage` 展示标记，优先排列新出现且尚无首条消息时间的会话；这些会话之间按可选 `awaitingFirstMessageOrder` 从大到小排列，只传原布尔标记时保留原排序。标记撤下后忽略次序，继续按 `updatedAt` 排序，不改变悬浮提示中的消息时间。Native 的新增识别与冷读隔离归 [Desktop owner](../../apps/desktop/README.md)。
+`Sidebar` 按宿主提供的 `SessionSummary.updatedAt` 从新到旧排序，缺少时间的行排在末尾。
 
 [Sidebar](src/desktop/Sidebar.tsx) 通过可选的 `renameWorkspace` 动作在更多菜单中提供「编辑名称」，并将项目 ID 和焦点触发器传给宿主。项目行的「新对话」是「更多」右侧的独立图标按钮。名称编辑、保存与展示值由 [Desktop owner](../../apps/desktop/README.md#native-项目会话目录) 负责。
 

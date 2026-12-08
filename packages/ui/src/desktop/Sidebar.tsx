@@ -406,15 +406,7 @@ const Workspace = memo(function Workspace({
   }, [pendingFirstSession]);
   const sortedSessions = useMemo(
     () =>
-      [...workspace.sessions].sort(
-        (a, b) =>
-          Number(!!b.pendingFirstSend) - Number(!!a.pendingFirstSend) ||
-          Number(!!b.awaitingFirstMessage) - Number(!!a.awaitingFirstMessage) ||
-          (a.awaitingFirstMessage && b.awaitingFirstMessage
-            ? (b.awaitingFirstMessageOrder ?? 0) - (a.awaitingFirstMessageOrder ?? 0)
-            : 0) ||
-          updatedTime(b.updatedAt) - updatedTime(a.updatedAt),
-      ),
+      [...workspace.sessions].sort((a, b) => updatedTime(b.updatedAt) - updatedTime(a.updatedAt)),
     [workspace.sessions],
   );
   const sessions = useMemo(

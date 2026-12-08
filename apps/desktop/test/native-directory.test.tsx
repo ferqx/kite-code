@@ -454,51 +454,7 @@ function projectionFixture() {
   return { directory, selection };
 }
 
-test('new empty directory rows stay first through refresh and first saved message without inventing a time', () => {
-  const { directory, selection } = projectionFixture();
-  const projection = new NativeDirectoryProjection();
-  projection.project(directory);
-  const session = { ...directory.sessions[0]!, id: 'new', title: '新对话' };
-  const published = { ...directory, sessions: [...directory.sessions, session] };
-  const render = (value: NativeDirectory) => {
-    const workspaces = projection.project(value);
-    const summary = workspaces.flatMap((w) => w.sessions).find((s) => s.sessionId === 'new')!;
-    const html = renderToStaticMarkup(
-      <Sidebar workspaces={workspaces} actions={{}} connectionLabel="" onOpen={() => {}} />,
-    );
-    const dom = new JSDOM(html);
-    const rows = [
-      ...dom.window.document.querySelectorAll('.workspace-group:first-child .session-row'),
-    ];
-    expect(rows[0]?.getAttribute('aria-label')).toBe('新对话');
-    expect(rows.filter((row) => row.getAttribute('aria-label') === '新对话')).toHaveLength(1);
-    dom.window.close();
-    return summary;
-  };
-  expect(render(published).updatedAt).toBeUndefined();
-  const selected = projection.project(published, { ...selection('a'), session });
-  expect(selected[0]!.sessions.find((s) => s.sessionId === 'new')!.awaitingFirstMessage).toBe(true);
-  projection.project(published, selection('a'));
-  expect(render({ ...published }).awaitingFirstMessage).toBe(true);
-  const saved = {
-    ...published,
-    sessions: published.sessions.map((s) =>
-      s.id === 'new'
-        ? {
-            ...s,
-            activity: { updatedAt: Date.now(), queued: false, pendingInteractions: 0, run: null },
-          }
-        : s,
-    ),
-  };
-  expect(render(saved).awaitingFirstMessage).toBeUndefined();
-  const cold = new NativeDirectoryProjection().project(published);
-  expect(cold.flatMap((w) => w.sessions).every((s) => !s.awaitingFirstMessage)).toBe(true);
-  const switched = projection.project({ ...published, storeId: 'other' });
-  expect(switched.flatMap((w) => w.sessions).every((s) => !s.awaitingFirstMessage)).toBe(true);
-});
-
-test('multiple pending rows keep newest observation first until real times take over, without retaining removed or other Store rows', () => {
+test('sidebar sorts published sessions by persisted time on refresh and cold open', () => {
   const { directory, selection } = projectionFixture();
   const activity = (updatedAt: number | null) => ({
     updatedAt,
@@ -506,100 +462,29 @@ test('multiple pending rows keep newest observation first until real times take 
     pendingInteractions: 0,
     run: null,
   });
-  const old = { ...directory.sessions[0]!, activity: activity(2000) };
-  const base = { ...directory, sessions: [old] };
-  const first = { ...old, id: 'first', title: 'First', activity: activity(null) };
-  // No activity exercises the same-directory selection projection branch too.
-  const second = { ...old, id: 'second', title: 'Second', activity: undefined };
+  const older = { ...directory.sessions[0]!, activity: activity(2000) };
+  const fork = { ...older, id: 'fork', title: 'Fork', activity: activity(3000) };
+  const unknown = { ...older, id: 'unknown', title: 'Unknown', activity: activity(null) };
+  const published = { ...directory, sessions: [unknown, older, fork] };
   const projection = new NativeDirectoryProjection();
-  const rows = (workspaces: ReturnType<typeof desktopDirectory>) => {
+  projection.project({ ...directory, sessions: [older] });
+  for (const workspaces of [
+    projection.project(published),
+    projection.project(structuredClone(published), selection('a')),
+    new NativeDirectoryProjection().project(published),
+  ]) {
     const dom = new JSDOM(
       renderToStaticMarkup(
         <Sidebar workspaces={workspaces} actions={{}} connectionLabel="" onOpen={() => {}} />,
       ),
     );
-    try {
-      return [...dom.window.document.querySelectorAll('.session-row')].map((row) =>
+    expect(
+      [...dom.window.document.querySelectorAll('.session-row')].map((row) =>
         row.getAttribute('aria-label'),
-      );
-    } finally {
-      dom.window.close();
-    }
-  };
-  const summary = (workspaces: ReturnType<typeof desktopDirectory>, id: string) =>
-    workspaces
-      .flatMap((workspace) => workspace.sessions)
-      .find((session) => session.sessionId === id)!;
-  projection.project(base);
-  projection.project({ ...base, sessions: [old, first] });
-  const published = { ...base, sessions: [old, first, second] };
-  const pending = projection.project(published);
-  expect(rows(pending)).toEqual(['Second', 'First', 'Session a']);
-  const firstOrder = summary(pending, 'first').awaitingFirstMessageOrder!;
-  const secondOrder = summary(pending, 'second').awaitingFirstMessageOrder!;
-  expect(secondOrder).toBeGreaterThan(firstOrder);
-  expect(summary(pending, 'first').updatedAt).toBeUndefined();
-  expect(summary(pending, 'second').updatedAt).toBeUndefined();
-  const refreshed = structuredClone(published);
-  expect(projection.project(refreshed)).toBe(pending);
-  const selected = projection.project(refreshed, { ...selection('a'), session: second });
-  expect(rows(selected)).toEqual(['Second', 'First', 'Session a']);
-  expect(summary(selected, 'second').awaitingFirstMessageOrder).toBe(secondOrder);
-  expect(summary(selected, 'first')).toBe(summary(pending, 'first'));
-  expect(projection.project(refreshed)).toEqual(pending);
-  const reordered = { ...published, sessions: [second, first, old] };
-  expect(rows(projection.project(reordered))).toEqual(['Second', 'First', 'Session a']);
-  expect(summary(projection.project(reordered), 'second').awaitingFirstMessageOrder).toBe(
-    secondOrder,
-  );
-
-  const saved = { ...published, sessions: [old, first, { ...second, activity: activity(1000) }] };
-  const handoff = projection.project(saved);
-  expect(rows(handoff)).toEqual(['First', 'Session a', 'Second']);
-  expect(summary(handoff, 'second')).not.toHaveProperty('awaitingFirstMessage');
-  expect(summary(handoff, 'second')).not.toHaveProperty('awaitingFirstMessageOrder');
-  expect(summary(handoff, 'second').updatedAt).toBe(new Date(1000).toISOString());
-  const bothSaved = {
-    ...saved,
-    sessions: [old, { ...first, activity: activity(3000) }, saved.sessions[2]!],
-  };
-  expect(rows(projection.project(bothSaved))).toEqual(['First', 'Session a', 'Second']);
-  expect(summary(projection.project(bothSaved), 'first')).not.toHaveProperty(
-    'awaitingFirstMessageOrder',
-  );
-
-  for (const cold of [
-    new NativeDirectoryProjection().project(published),
-    projection.project({ ...published, storeId: 'other' }),
-    projection.project(published),
-  ]) {
-    expect(rows(cold)).toEqual(['Session a', 'First', 'Second']);
-    for (const session of cold.flatMap((workspace) => workspace.sessions)) {
-      expect(session).not.toHaveProperty('awaitingFirstMessage');
-      expect(session).not.toHaveProperty('awaitingFirstMessageOrder');
-    }
+      ),
+    ).toEqual(['Fork', 'Session a', 'Unknown']);
+    dom.window.close();
   }
-  // Both new entries in one complete read get deterministic observation order.
-  projection.project(base);
-  const batch = projection.project(published);
-  expect(rows(batch)).toEqual(['Second', 'First', 'Session a']);
-  const removedOrder = summary(batch, 'second').awaitingFirstMessageOrder!;
-  projection.project({ ...published, sessions: [old, first, { ...second, deletedAt: 1 }] });
-  const restored = projection.project(published);
-  expect(summary(restored, 'second').awaitingFirstMessageOrder).toBeGreaterThan(removedOrder);
-  expect(summary(restored, 'first')).toBe(summary(batch, 'first'));
-  expect(rows(restored)).toEqual(['Second', 'First', 'Session a']);
-  projection.project({ ...published, sessions: [old, second] });
-  expect(rows(projection.project(published))).toEqual(['First', 'Second', 'Session a']);
-
-  // Older hosts supplying only the boolean keep their original stable ordering.
-  const legacy = batch.map((workspace) => ({
-    ...workspace,
-    sessions: workspace.sessions.map(
-      ({ awaitingFirstMessageOrder: _order, ...session }) => session,
-    ),
-  }));
-  expect(rows(legacy)).toEqual(['First', 'Second', 'Session a']);
 });
 
 test('window directory projection reuses untouched workspaces and ignores non-display selection revisions', () => {

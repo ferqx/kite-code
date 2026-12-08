@@ -637,6 +637,7 @@ test('worktree creation history reaches HTTP directories, survives removal and c
     expect(await store.getMetadata()).toEqual(beforeRead);
     // A later remove receipt does not erase the original create history.
     insert('created', receipt('remove'), { key: 'git-worktree/remove' });
+    const beforeFork = Date.now();
     await runtime.forkSession({
       expectedStoreId: storeId,
       subjectId: 'owner',
@@ -646,6 +647,7 @@ test('worktree creation history reaches HTTP directories, survives removal and c
       newSessionId: 'forked',
       title: 'forked',
     });
+    const afterFork = Date.now();
     expect(
       await store.listExtensionRecords({ extensionId: 'builtin.shell', sessionId: 'forked' }),
     ).toEqual([]);
@@ -673,6 +675,10 @@ test('worktree creation history reaches HTTP directories, survives removal and c
     expect(
       publicItems.find((item) => item.session.id === 'created')!.activity!.updatedAt,
     ).toBeNull();
+    const forkTime = publicItems.find((item) => item.session.id === 'forked')!.activity!.updatedAt;
+    expect(forkTime).not.toBeNull();
+    expect(forkTime!).toBeGreaterThanOrEqual(beforeFork);
+    expect(forkTime!).toBeLessThanOrEqual(afterFork);
     expect(publicItems.some((item) => item.session.id === 'child')).toBe(false);
     expect(await store.getMetadata()).toEqual(metadata);
     const cold = await openSqliteStore({ ...options, mode: 'readonly' });
@@ -680,6 +686,9 @@ test('worktree creation history reaches HTTP directories, survives removal and c
       const coldItems = (
         await cold.listSessionDirectory({ expectedStoreId: storeId, subjectId: 'owner' })
       ).items;
+      expect(coldItems.find((item) => item.session.id === 'forked')!.activity.updatedAt).toBe(
+        forkTime,
+      );
       expect(
         coldItems.filter((item) => item.activity.hasCreatedWorktree).map((item) => item.session.id),
       ).toEqual(['created']);

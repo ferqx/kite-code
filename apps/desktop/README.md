@@ -243,7 +243,7 @@ CDP重载后曾出现原生窗口／View均报告可见而文档为hidden，原�
 
 2026-11-09，Windows x64／Bun1.4.4，`4a527742c` 加当前工作树：Controller、Native caller、执行 scope、历史和会话五份完整文件在宿主共109项／986断言通过；两份 transcript／history-presentation DOM 完整文件共49项／970断言通过。可控权限 gate 证明它未释放时原 Run completed 与较新同 Run running 均可发布，旧 selection 仍不含权限；突发事件最大在途 View GET 为1，当前选择未追赶外会话水位。旧链路同 gate 下151ms观察窗内零后继 View GET；新链路单样本执行发布约0.4ms，只是本地替身的因果证据，不是实际 Service／Provider 启动预算或性能分布。最终渲染微调已按上述两份完整 DOM 文件复验；这是早期受控gate结果；后续可见窗口过程已在前述段落归位，不扩展安装版、远端模型或其他平台资格。
 
-新会话目录位置由 [NativeDirectoryProjection](src/native-presentation.ts)在同 Store 的连续完整目录间识别新增项；缺少首条消息时间时投影 `awaitingFirstMessage` 和递增的窗口内 `awaitingFirstMessageOrder`，由 Sidebar 优先展示，多个待消息项按观察顺序后者在前（同批按目录遍历顺序登记）。刷新与选择不推进次序，时间到齐后移交原最近消息排序并移除次序；移除的项不保留标记，Store 切换重置计数。该窗口内标记不写数据库、不伪造 `updatedAt`，冷读和 Store 切换不将旧空历史置顶。[目录回归](test/native-directory.test.tsx)覆盖首次发布、多个待消息项、刷新／选择稳定、消息时间接管、移除、单行和冷读／Store 隔离。
+[NativeDirectoryProjection](src/native-presentation.ts)将目录中已保存的 `activity.updatedAt` 传给 Sidebar。Fork 使用存储层已记录的创建事件时间，后续消息更新接管排序。刷新和重开沿用目录返回的同一时间。[目录回归](test/native-directory.test.tsx)覆盖发布时间、刷新和重开的排序。
 
 2026-11-09，Windows／Bun1.4.4：目录与两份隔离 Sidebar 回归分别运行，共24项537断言通过；Desktop／UI 类型、四文件 Biome、文档结构与影响检查通过。Chrome156 的实际投影／Sidebar 生产样式隔离夹具按空项发布、刷新、消息时间接管逐步观察，145个连续动画帧中新增行始终第一、单份且保留原节点；阶段截图已核对，页面错误为0。不以该受控目录过程代替真实 Service／Electron 端到端或其他平台验收。本机原始证据已缺失。
 
