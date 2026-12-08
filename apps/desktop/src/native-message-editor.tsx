@@ -13,12 +13,14 @@ type Scope = {
   storeId: string;
   viewSelection: number;
   historyEpoch: number;
+  contextSelectionId: string;
 };
 type Draft = {
   messageId: string;
   message: Message;
   sessionId: string;
   storeId: string;
+  contextSelectionId?: string;
   editorId: string;
   commandId: string;
   text: string;
@@ -103,7 +105,10 @@ function editError(code?: string) {
   return '消息未重新发送，草稿已保留。';
 }
 
-type AcceptedEdit = Pick<Draft, 'storeId' | 'sessionId' | 'message' | 'text'> & {
+type AcceptedEdit = Pick<
+  Draft,
+  'storeId' | 'sessionId' | 'message' | 'text' | 'contextSelectionId'
+> & {
   inputCommandId: string;
 };
 
@@ -226,7 +231,10 @@ export function useNativeMessageEditor(
     const attempt = Symbol();
     sending.current.set(key, attempt);
     report();
-    setDraft({ ...draft, sending: true });
+    const submission = draft.unknown
+      ? draft
+      : { ...draft, contextSelectionId: scope.contextSelectionId };
+    setDraft({ ...submission, sending: true });
     const check = () => {
       if (!current()) throw Error('message_edit_source_changed');
     };
@@ -270,14 +278,14 @@ export function useNativeMessageEditor(
           throw Error('message_edit_outcome_unknown');
         // The replacement is already saved. Use its identity until history catches up.
         flushSync(() => {
-          setAccepted((previous) => new Map(previous).set(key, { ...draft, inputCommandId }));
+          setAccepted((previous) => new Map(previous).set(key, { ...submission, inputCommandId }));
           setDraft(undefined);
         });
         opening.current.delete(key);
         triggers.current.delete(key);
       } else {
         setDraft({
-          ...draft,
+          ...submission,
           commandId: result.phase === 'failed' ? crypto.randomUUID() : draft.commandId,
           sending: false,
           unknown: result.phase === 'unknown',

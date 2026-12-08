@@ -38,10 +38,13 @@ const persisted = JSON.parse(sessionStorage.getItem('prompt-fixture-history') ??
   forkOrigins?: [string, NonNullable<NativeSelection['forkOrigin']>][];
   runs: [string, Run[]][];
   submissions: InputMetadata[];
+  messageEditSelectionId: string;
   drafts: [string, FixtureDraft][];
   posts: NativeRequest[];
 } | null;
 let epoch = persisted?.epoch ?? 0;
+let publishMessageEditInput: (() => void) | undefined;
+let messageEditSelectionId = persisted?.messageEditSelectionId ?? 'message-edit-original';
 let sequence = persisted?.sequence ?? 0;
 let pending: Extract<NativeRequest, { method: 'submit' | 'conversation.send' }> | undefined;
 let pendingDraft: FixtureDraft | undefined;
@@ -349,6 +352,7 @@ function persist() {
       forkOrigins: [...forkOrigins],
       runs: [...runs],
       submissions,
+      messageEditSelectionId,
       drafts: [...drafts],
       posts,
     }),
@@ -477,18 +481,6 @@ const bridge: NativeBridge = {
       (request.method === 'messageEdit.send' || request.method === 'messageEdit.lookup')
     ) {
       posts.push(request);
-      const outcome = await new Promise<MessageEditOutcome>((resolve) => {
-        finishMessageEdit = resolve;
-      });
-      if (outcome !== 'applied')
-        return {
-          kind: 'messageEdit.result',
-          phase: outcome === 'unsettled' ? 'failed' : outcome,
-          error:
-            outcome === 'unsettled'
-              ? 'context_execution_unsettled'
-              : 'message_edit_attachment_unavailable',
-        };
       const id = request.sessionId;
       const edited = posts.filter((post) => post.method === 'messageEdit.send').at(-1);
       if (edited?.method !== 'messageEdit.send') throw Error('missing_edit');
@@ -515,7 +507,24 @@ const bridge: NativeBridge = {
         },
       ];
       const original = runs.get(id)![0]!;
+      publishMessageEditInput = () => {
+        histories.set(id, next.slice(0, 1));
+        transport.publish();
+      };
+      const outcome = await new Promise<MessageEditOutcome>((resolve) => {
+        finishMessageEdit = resolve;
+      });
+      if (outcome !== 'applied')
+        return {
+          kind: 'messageEdit.result',
+          phase: outcome === 'unsettled' ? 'failed' : outcome,
+          error:
+            outcome === 'unsettled'
+              ? 'context_execution_unsettled'
+              : 'message_edit_attachment_unavailable',
+        };
       finishMessageEditSelection = () => {
+        messageEditSelectionId = 'message-edit-cut';
         runs.set(id, [{ ...original, id: 'edit-run', originCommandId: edited.commandId }]);
         histories.set(id, next);
         epoch++;
@@ -887,6 +896,7 @@ const bridge: NativeBridge = {
           ...historyIsolation?.cursor(),
           session: {
             ...result.selection.session,
+            ...(withMessageEdit && id === 'a' && { contextSelectionId: messageEditSelectionId }),
             ...(withPlanning && { contextSelectionId: `plan-context-${id}` }),
             nextSeq: String(
               (histories.get(id)!.at(-1)?.seq ? Number(histories.get(id)!.at(-1)!.seq) : 0) + 1,
@@ -981,13 +991,16 @@ const control = {
   publishMessageEditPrefix() {
     if (!finishMessageEditSelection) throw Error('missing_message_edit_selection');
     histories.set('a', []);
-    runs.set('a', []);
-    epoch++;
     transport.publish();
+  },
+  publishMessageEditInput() {
+    if (!publishMessageEditInput) throw Error('missing_message_edit_selection');
+    publishMessageEditInput();
   },
   releaseMessageEditSelection() {
     const finish = finishMessageEditSelection;
     finishMessageEditSelection = undefined;
+    publishMessageEditInput = undefined;
     if (!finish) throw Error('missing_message_edit_selection');
     finish();
   },

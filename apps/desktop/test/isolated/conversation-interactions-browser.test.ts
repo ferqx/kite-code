@@ -26,6 +26,13 @@ for (const scenario of [
     completed: '"passed":4',
   },
   {
+    name: 'resending edits keeps one stable message as saved history replaces the original turn',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--message-edit'],
+    env: {},
+    completed: '"messageEditCases":2',
+  },
+  {
     name: 'the ordinary composer supports /plan for existing and first messages',
     runner: 'prompt-send-browser-runner.fixture.ts',
     args: ['--plan'],

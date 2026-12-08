@@ -2709,22 +2709,77 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     assert.equal(posts[0].reasoningEffort, 'medium');
     assert.notEqual(posts[0].commandId, posts[1].commandId);
     assert.equal(posts[1].commandId, lookup.commandId);
+    const editHandoff = await page.evaluateHandle(() => {
+      let bubble: HTMLElement | undefined;
+      let position: number[] | undefined;
+      let sampledSavedInput = false;
+      let frame = 0;
+      const issues = new Set<string>();
+      const sample = () => {
+        const messages = document.querySelectorAll<HTMLElement>(
+          'article[data-message-id="original-input"], article[data-message-id="edited-input"]',
+        );
+        const message = messages[0];
+        if (
+          message?.querySelector('.user-message-body')?.textContent === '已修改的问题' &&
+          !message.closest('[inert]')
+        ) {
+          bubble ??= message;
+          if (message !== bubble) issues.add('replacement remounted');
+          if (messages.length !== 1) issues.add('replacement duplicated');
+          if (message.dataset.messageId === 'edited-input') sampledSavedInput = true;
+          if (!document.querySelector('[data-message-id="edited-reply"]')) {
+            const { x, y, width, height } = message.getBoundingClientRect();
+            position ??= [x, y, width, height];
+            if (
+              [x, y, width, height].some((value, index) => Math.abs(value - position![index]!) > 1)
+            )
+              issues.add('replacement moved before the new reply');
+            if (document.querySelector('.agent-turn[data-turn-status="completed"]'))
+              issues.add('old turn reappeared');
+          }
+        } else if (bubble) {
+          issues.add('replacement disappeared');
+        }
+        frame = requestAnimationFrame(sample);
+      };
+      frame = requestAnimationFrame(sample);
+      return () => {
+        cancelAnimationFrame(frame);
+        return { issues: [...issues], sampledSavedInput };
+      };
+    });
+    const edited = page.locator('[data-message-id="edited-input"]');
+    if (theme === 'light') {
+      await page.evaluate(() => window.promptSendFixture.publishMessageEditInput());
+      await edited.waitFor();
+      assert.equal(await originalReply.count(), 0);
+    }
     await page.evaluate(() => window.promptSendFixture.settleMessageEdit('applied'));
     await page.waitForFunction(() => window.promptSendFixture.messageEditSelectionPending());
-    await originalReply.waitFor({ state: 'detached' });
-    await original.getByText('已修改的问题').waitFor();
-    await original.getByText('原消息附件.pdf').waitFor();
+    if (theme === 'dark') {
+      await originalReply.waitFor({ state: 'detached' });
+      await original.getByText('已修改的问题').waitFor();
+      await original.getByText('原消息附件.pdf').waitFor();
+      await page.evaluate(async () => {
+        window.promptSendFixture.publishMessageEditPrefix();
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      });
+      assert.equal(await original.getByText('已修改的问题').count(), 1);
+      assert.equal(await original.getByText('原消息附件.pdf').count(), 1);
+      await page.evaluate(() => window.promptSendFixture.publishMessageEditInput());
+    }
+    await edited.waitFor();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     assert.equal(await page.locator('[data-message-id="original-guidance"]').count(), 0);
-    await page.evaluate(async () => {
-      window.promptSendFixture.publishMessageEditPrefix();
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
-    });
-    assert.equal(await original.getByText('已修改的问题').count(), 1);
-    assert.equal(await original.getByText('原消息附件.pdf').count(), 1);
+    assert.equal(
+      await page.locator('.agent-turn[data-turn-status="completed"]').count(),
+      0,
+      'the previous turn must not reappear when the saved input arrives ahead of Run metadata',
+    );
     await page.evaluate(() => window.promptSendFixture.releaseMessageEditSelection());
-    const edited = page.locator('[data-message-id="edited-input"]');
     const reply = page.locator('[data-message-id="edited-reply"]');
     await edited.waitFor();
     assert.equal(await originalReply.count(), 0);
@@ -2742,6 +2797,11 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
           ),
       ),
     );
+    assert.deepEqual(await editHandoff.evaluate((finish) => finish()), {
+      issues: [],
+      sampledSavedInput: true,
+    });
+    await editHandoff.dispose();
     await screenshot('original-session-updated');
     const sourceReturn = await page.evaluateHandle(() => {
       let editorReappeared = false;

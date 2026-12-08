@@ -7693,23 +7693,37 @@ function NativeDesktopContent({
           sessionId: selection.session.id,
           viewSelection: selection.viewSelection ?? selection.viewGeneration,
           historyEpoch: state.historyEpoch ?? 0,
+          contextSelectionId: selection.session.contextSelectionId,
         }
       : undefined;
   const messageEditor = useNativeMessageEditor(bridge, editorScope, showOperationMessage);
-  const { acceptedTarget: accepted, acknowledge: acknowledgeMessageEdit } = messageEditor;
-  const acceptedTarget =
-    accepted &&
-    accepted.storeId === selection?.storeId &&
-    accepted.sessionId === selection.session.id &&
-    !displayMessages.some((message) =>
-      savedNativeInput(message, accepted.inputCommandId, accepted, selection),
-    )
-      ? accepted
+  const {
+    acceptedTarget: accepted,
+    draft: editDraft,
+    acknowledge: acknowledgeMessageEdit,
+  } = messageEditor;
+  const submittedEdit =
+    accepted ?? (editDraft?.sending || editDraft?.unknown ? editDraft : undefined);
+  const editCommandId = accepted?.inputCommandId ?? editDraft?.commandId;
+  const savedEdit =
+    submittedEdit && editCommandId
+      ? displayMessages.find((message) =>
+          savedNativeInput(message, editCommandId, submittedEdit, selection),
+        )
       : undefined;
-  const acceptedEditMessageId = acceptedTarget?.message.id;
+  // History can publish the replacement before the View retires the old Run
+  // facts. Keep the edit's cut in both receipt orders until the new View and row agree.
+  const currentEditSelectionId = selection?.session.contextSelectionId;
+  const editHistoryReady =
+    savedEdit &&
+    currentEditSelectionId &&
+    submittedEdit?.contextSelectionId !== currentEditSelectionId &&
+    transcript.messages.some((row) => row.id === savedEdit.id);
+  const pendingEdit = !editHistoryReady && (accepted || savedEdit) ? submittedEdit : undefined;
+  const acceptedEditMessageId = pendingEdit && (savedEdit?.id ?? pendingEdit.message.id);
   useEffect(() => {
-    if (accepted && !acceptedTarget) acknowledgeMessageEdit(accepted.inputCommandId);
-  }, [accepted, acceptedTarget, acknowledgeMessageEdit]);
+    if (accepted && editHistoryReady) acknowledgeMessageEdit(accepted.inputCommandId);
+  }, [accepted, editHistoryReady, acknowledgeMessageEdit]);
   const messageModels = useMemo(() => {
     const creationUpper = executionObservation?.session.nextSeq ?? selection?.session.nextSeq;
     const knownExecutions = new Set(executionRecords?.map(({ id }) => id));
@@ -7904,16 +7918,17 @@ function NativeDesktopContent({
         );
       },
     );
-    if (!acceptedTarget) return groupNativeToolMessages(visible);
-    const { message, text, inputCommandId } = acceptedTarget;
-    const prefix = visibleEditPrefix(visible, message.id, text);
-    const staged = desktopMessages([{ ...message, content: text, deferredText: undefined }])[0]!;
+    if (!pendingEdit || !editCommandId) return groupNativeToolMessages(visible);
+    const source = savedEdit ?? pendingEdit.message;
+    const { text } = pendingEdit;
+    const rows = visible.some((row) => row.id === source.id)
+      ? visible
+      : [...visible, desktopMessages([{ ...source, content: text, deferredText: undefined }])[0]!];
+    const prefix = visibleEditPrefix(rows, source.id, text);
     return groupNativeToolMessages(
-      prefix.some((row) => row.id === message.id)
-        ? prefix.map((row) =>
-            row.id === message.id ? { ...row, presentationKey: inputCommandId } : row,
-          )
-        : [...prefix, { ...staged, presentationKey: inputCommandId }],
+      prefix.map((row) =>
+        row.id === source.id ? { ...row, presentationKey: editCommandId } : row,
+      ),
     );
   }, [
     preparing,
@@ -7945,7 +7960,9 @@ function NativeDesktopContent({
     historyState.phase,
     preparationWorktrees,
     selection,
-    acceptedTarget,
+    pendingEdit,
+    savedEdit,
+    editCommandId,
   ]);
   const pendingTraceToolTurns = toolMessages.loading ? new Set<string>() : undefined;
   let waitingForVisibleSavedTools = false;
@@ -7965,9 +7982,9 @@ function NativeDesktopContent({
   }
   const messagesById = useMemo(() => {
     const values = new Map(displayMessages.map((message) => [message.id, message]));
-    if (acceptedTarget) values.set(acceptedTarget.message.id, acceptedTarget.message);
+    if (pendingEdit && !savedEdit) values.set(pendingEdit.message.id, pendingEdit.message);
     return values;
-  }, [displayMessages, acceptedTarget]);
+  }, [displayMessages, pendingEdit, savedEdit]);
   const toolFactsById = useMemo(
     () => new Map(toolMessages.entries.map((fact) => [fact.messageId, fact])),
     [toolMessages.entries],
@@ -10620,7 +10637,10 @@ function NativeDesktopContent({
         !(firstVisible && !firstSaved) &&
         (!!pendingReading ||
           (selectionHandoff && !messages.length) ||
-          (!!selection && historyState.phase !== 'complete' && !messages.length))
+          (!!selection &&
+            historyState.phase !== 'complete' &&
+            !messages.length &&
+            !acceptedEditMessageId))
       }
       renderBrowser={(props) => (
         <NativeBrowserPane
