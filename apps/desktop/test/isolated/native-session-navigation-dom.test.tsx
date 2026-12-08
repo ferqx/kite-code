@@ -532,6 +532,19 @@ function fixture(
       });
       item.rootSession.nextSeq = '5';
     },
+    appendAssistantPhase(content: string) {
+      const seq = parentHistory.length + 1;
+      parentHistory.push({
+        id: `parent-phase-${seq}`,
+        sessionId: 'root',
+        runId: item.run!.id,
+        seq: String(seq),
+        role: 'assistant',
+        status: 'complete',
+        content,
+      });
+      item.rootSession.nextSeq = String(seq + 1);
+    },
     appendCreation(
       title: string,
       status: 'succeeded' | 'outcome_unknown' = 'succeeded',
@@ -2365,6 +2378,8 @@ test('Native starts adjacent creations in one disclosure while child identities 
     const testing = scenario.appendCreation('核查测试');
     testing.confirm();
     scenario.appendCreation('无法核对的创建', 'outcome_unknown');
+    // An unknown receipt remains in this group. A visible phase starts the independent creation.
+    scenario.appendAssistantPhase('开始独立检查交付物。');
     scenario.appendCreation('后续独立创建').confirm();
     await scenario.update('Child prefix');
     await until(() => memberNames().length === 3 && !!childButton('核查测试'));
@@ -2383,7 +2398,8 @@ test('Native starts adjacent creations in one disclosure while child identities 
     expect(article.contains(childButton('后续独立创建'))).toBe(false);
     const unknown = scenario.host.querySelector('article[aria-label="创建子 Agent · 结果未知"]');
     expect(unknown).not.toBeNull();
-    expect(article.contains(unknown)).toBe(false);
+    expect(article.contains(unknown)).toBe(true);
+    expect(article.textContent).not.toContain('开始独立检查交付物。');
     expect(scenario.host.querySelector('textarea.prompt-editor')).toBe(input);
     expect(promptValue(input)).toBe('Keep the current draft');
 
