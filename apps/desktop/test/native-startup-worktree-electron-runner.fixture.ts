@@ -50,6 +50,60 @@ const failedLabel = '工作树创建失败';
 const subjectId = 'local-user';
 const windows = process.platform === 'win32' && process.arch === 'x64';
 const operationTimeout = windows ? 40_000 : 30_000;
+const mainStages = [
+  'fixture_entered',
+  'main_loaded',
+  'electron_ready',
+  'startup_dialog',
+  'window_created',
+  'renderer_loaded',
+] as const;
+
+function installMainStageProbe(outdir: string, stageFile: string) {
+  const manifest = join(outdir, 'package.json');
+  const metadata = JSON.parse(readFileSync(manifest, 'utf8'));
+  assert.equal(metadata.main, 'main.cjs');
+  // Instrument only the disposable fixture copy. Do not change startup
+  // dialog choices or capture their potentially private details.
+  writeFileSync(
+    join(outdir, 'worktree-fixture-main.cjs'),
+    `
+const { appendFileSync } = require('node:fs');
+const { app, dialog } = require('electron');
+const seen = new Set();
+const stage = (value) => {
+  if (seen.has(value)) return;
+  seen.add(value);
+  try { appendFileSync(${JSON.stringify(stageFile)}, value + '\\n'); } catch {}
+};
+stage('fixture_entered');
+app.once('ready', () => stage('electron_ready'));
+app.once('browser-window-created', (_, window) => {
+  stage('window_created');
+  window.webContents.once('did-finish-load', () => stage('renderer_loaded'));
+});
+const showMessageBox = dialog.showMessageBox;
+dialog.showMessageBox = function (...args) {
+  stage('startup_dialog');
+  return Reflect.apply(showMessageBox, this, args);
+};
+require('./main.cjs');
+stage('main_loaded');
+`,
+  );
+  writeFileSync(manifest, JSON.stringify({ ...metadata, main: 'worktree-fixture-main.cjs' }));
+}
+
+function readMainStages(stageFile: string): string[] {
+  try {
+    return readFileSync(stageFile, 'utf8')
+      .slice(0, 1024)
+      .split('\n')
+      .filter((value) => mainStages.some((stage) => stage === value));
+  } catch {
+    return [];
+  }
+}
 
 async function waitFor<T>(read: () => Promise<T | undefined>, label: string): Promise<T> {
   const deadline = Date.now() + operationTimeout;
@@ -259,10 +313,12 @@ async function verifyWindow(root: string, ordinaryProject: string) {
   );
   assert.ok(lease, 'fixture_startup_worktree_lease_unavailable');
   const userData = join(fixtureHome, 'electron-data');
+  const stageFile = join(root, 'main-stages.log');
   const launched = Promise.withResolvers<Bun.Subprocess<'pipe', 'pipe', 'inherit'>>();
   const desktop = runDevelopmentDesktop({
     argv: [],
     spawnElectron(executable, outdir, env) {
+      if (windows) installMainStageProbe(outdir, stageFile);
       const child = Bun.spawn(
         [executable, outdir, '--remote-debugging-port=0', `--user-data-dir=${userData}`],
         { env, stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
@@ -1124,6 +1180,13 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       'Native startup worktree passed cancellation retry before cleanup, sent draft removal after switching, and later draft preservation after switching and reload.',
     );
   } catch (error) {
+    if (windows && !window)
+      console.error(
+        JSON.stringify({
+          stage: 'startup_worktree_main_stages',
+          observed: readMainStages(stageFile),
+        }),
+      );
     if (window) {
       const { page } = window;
       await page
