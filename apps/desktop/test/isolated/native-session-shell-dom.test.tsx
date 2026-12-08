@@ -1498,9 +1498,15 @@ test('window page history includes search results and skips a superseded convers
     f.query<HTMLButtonElement>(`.native-window-titlebar button[aria-label="${label}"]`);
   const press = async (label: string) => act(async () => titlebar(label).click());
   const page = (label: string) =>
-    f.until(() => f.query('.breadcrumb strong').textContent === label);
+    f.until(() => f.query('.breadcrumb strong')?.textContent === label);
   const scheduledPage = () =>
     f.until(() => f.query('.scheduled-page h1')?.textContent === '定时任务');
+  const newConversation = () =>
+    f.until(
+      () =>
+        !!f.query('.new-conversation-page .composer') &&
+        f.query<HTMLTextAreaElement>('[aria-label="新对话草稿"]')?.readOnly === false,
+    );
   const draft = () => promptValue(f.query('.composer [role="textbox"]'));
   try {
     await f.render();
@@ -1554,12 +1560,12 @@ test('window page history includes search results and skips a superseded convers
     await press('后退');
     await f.ready('b');
     await act(async () => f.query<HTMLButtonElement>('.new-session').click());
-    await page('新对话');
+    await newConversation();
     expect(titlebar('前进').getAttribute('aria-disabled')).toBe('true');
     await press('后退');
     await f.ready('b');
     await press('前进');
-    await page('新对话');
+    await newConversation();
     expect(titlebar('前进').getAttribute('aria-disabled')).toBe('true');
     const navigationRequests = f.requests.slice(before);
     const draftWrites = navigationRequests.filter((request) => request.method === 'draft.write');
