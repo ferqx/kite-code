@@ -1254,7 +1254,8 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       fields[method as NativeRequest['method']].includes(key) &&
       !(
         (method.startsWith('input.attachments.') ||
-          (method === 'input.references.search' && input.sessionId === 'new-conversation') ||
+          ((method === 'input.references.search' || method === 'input.references.resolve') &&
+            input.sessionId === 'new-conversation') ||
           method === 'draft.read' ||
           method === 'draft.write') &&
         key === 'workspaceId' &&

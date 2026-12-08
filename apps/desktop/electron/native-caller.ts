@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open, rename, rm, rmdir, stat } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, rename, rm, rmdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { OutputFileTarget } from '@kite-ai/client';
 import {
   type AgentClient,
@@ -49,6 +49,12 @@ import type {
 import type { NativeBrowserRestoreScope } from '../src/native-browser-bridge';
 import { nativeHasUnsettledWork } from '../src/native-execution-observation';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
+import {
+  isProjectlessWorkspace,
+  projectlessDraftWorkspace,
+  projectlessGroupLabel,
+  projectlessWorkspaceId,
+} from '../src/native-projectless';
 import { nativeReadDeadline } from '../src/native-read-deadline';
 import { sessionSidebarTerminalTurn } from '../src/native-session-sidebar-bridge';
 import { isWorkspaceDisplayName } from '../src/native-workspace-name-policy';
@@ -352,6 +358,7 @@ export class NativeCaller {
   }
   private readonly client: AgentClient;
   private readonly emit: (event: NativeEvent) => void;
+  private readonly projectlessRoot?: string;
   private readonly privateData: PrivateData | undefined;
   private officeEditor?: NativeOfficeEditor;
   private initialAdmission: (() => boolean) | undefined;
@@ -384,7 +391,9 @@ export class NativeCaller {
     sessionSidebar?: ReturnType<typeof createNativeSessionSidebar>,
     sharedWorktreesFrom?: NativeCaller,
     worktreesChanged?: () => void,
+    projectlessRoot?: string,
   ) {
+    this.projectlessRoot = projectlessRoot;
     this.setUserSkillEnabled = setUserSkillEnabled;
     this.settingsMutations = sharedWorktreesFrom?.settingsMutations ?? { tail: Promise.resolve() };
     this.closePlanMode = closePlanMode;
@@ -672,6 +681,7 @@ export class NativeCaller {
       },
       sharedWorktreesFrom?.conversation.worktrees,
       worktreesChanged,
+      (request) => this.prepareProjectlessWorkspace(request),
     );
     const current = () =>
       !this.closed && this.selected
@@ -1420,6 +1430,7 @@ export class NativeCaller {
     return this.directory
       ? {
           ...this.directory,
+          ...(this.projectlessRoot ? { canStartProjectless: true } : {}),
           ...(this.workspaceNamePreferences
             ? {
                 canRenameWorkspaces: true,
@@ -2766,6 +2777,38 @@ export class NativeCaller {
     return assertScope;
   }
 
+  private async readGlobalPromptSkills(
+    storeId: string,
+    signal: AbortSignal,
+    assertScope: () => void,
+  ) {
+    let page = await this.client.listUserSkills({ storeId, signal });
+    const revision = page.revision;
+    const entries = [];
+    for (;;) {
+      assertScope();
+      signal.throwIfAborted();
+      if (page.availability !== 'available') {
+        throw new ClientError('prompt_references_unavailable');
+      }
+      entries.push(
+        ...page.entries.filter(
+          (entry) =>
+            entry.enabled &&
+            entry.state === 'available' &&
+            (entry.source?.scope === 'user' || isNativeBuiltinSkill(entry)),
+        ),
+      );
+      if (page.complete) return entries;
+      page = await this.client.listUserSkills({
+        storeId,
+        signal,
+        revision,
+        afterId: page.nextAfterId!,
+      });
+    }
+  }
+
   private async readDraftReferences(
     request: NativeDraftReferencesRequest,
   ): Promise<NativeDraftReferencesResult> {
@@ -2774,9 +2817,14 @@ export class NativeCaller {
     // Distinguish a missing identity in a verified catalogue from an unavailable catalogue.
     const readSkills = async () => {
       if (!request.ids.some((id) => id.startsWith('skill:'))) return [];
+      const signal = AbortSignal.timeout(3200);
+      if (!request.workspaceId)
+        return (
+          await this.readGlobalPromptSkills(request.expectedStoreId, signal, assertScope)
+        ).map((entry) => `skill:${entry.id}`);
       const catalogue = await this.client.listAllSkills(request.workspaceId, {
         storeId: request.expectedStoreId,
-        signal: AbortSignal.timeout(3200),
+        signal,
       });
       if (catalogue.availability !== 'available')
         throw new ClientError('prompt_references_unavailable');
@@ -2785,7 +2833,7 @@ export class NativeCaller {
         .map((entry) => `skill:${entry.id}`);
     };
     const readPlugins = async () => {
-      if (!request.ids.some((id) => id.startsWith('plugin:'))) return [];
+      if (!request.workspaceId || !request.ids.some((id) => id.startsWith('plugin:'))) return [];
       const catalogue = await this.agentPlugins?.invoke({
         method: 'settings.plugins.list',
         generation: request.generation,
@@ -2881,32 +2929,7 @@ export class NativeCaller {
           }
           return catalogue.entries.filter((entry) => entry.enabled && entry.state === 'available');
         }
-        let page = await this.client.listUserSkills({ storeId, signal });
-        const revision = page.revision;
-        const entries = [];
-        for (;;) {
-          assertScope();
-          signal.throwIfAborted();
-          if (page.availability !== 'available') {
-            cacheable = false;
-            return [];
-          }
-          entries.push(
-            ...page.entries.filter(
-              (entry) =>
-                entry.enabled &&
-                entry.state === 'available' &&
-                (entry.source?.scope === 'user' || isNativeBuiltinSkill(entry)),
-            ),
-          );
-          if (page.complete) return entries;
-          page = await this.client.listUserSkills({
-            storeId,
-            signal,
-            revision,
-            afterId: page.nextAfterId!,
-          });
-        }
+        return this.readGlobalPromptSkills(storeId, signal, assertScope);
       })();
       const skillEntries = availableSkills.then((entries) =>
         entries.flatMap((item): NativePromptReference[] =>
@@ -5726,7 +5749,8 @@ export class NativeCaller {
             observed?.generation !== generation ||
             observed.storeId !== storeId ||
             (request.workspaceId !== undefined &&
-              !observed.workspaces.some((workspace) => workspace.id === request.workspaceId))
+              !observed.workspaces.some((workspace) => workspace.id === request.workspaceId) &&
+              !(this.projectlessRoot && request.workspaceId === projectlessDraftWorkspace))
           )
             throw new ClientError('draft_association_unavailable');
           // Preparation text follows the composer across workspace choices; attachments
@@ -6504,7 +6528,8 @@ export class NativeCaller {
         this.observationUnavailable ||
         observed?.generation !== generation ||
         observed.storeId !== storeId ||
-        !observed.workspaces.some((workspace) => workspace.id === workspaceId)
+        (!observed.workspaces.some((workspace) => workspace.id === workspaceId) &&
+          !(this.projectlessRoot && workspaceId === projectlessDraftWorkspace))
       )
         throw new ClientError('attachment_scope_unavailable');
       return { storeId, workspaceId, rootSessionId: sessionId };
@@ -6633,6 +6658,67 @@ export class NativeCaller {
     this.assertGeneration(generation);
     this.acceptWorkspaceRemoval(result);
     return result;
+  }
+  private async prepareProjectlessWorkspace(
+    request: Extract<NativeRequest, { method: 'conversation.send' }>,
+  ) {
+    const { generation, creation } = request;
+    const { workspaceId, sessionId, expectedStoreId } = creation;
+    const check = () => {
+      this.assertGeneration(generation);
+      if (this.client.serverInfo?.storeId !== expectedStoreId)
+        throw new ClientError('store_identity_mismatch');
+    };
+    const root = this.projectlessRoot;
+    if (
+      !root ||
+      !this.localFileReferences ||
+      !isProjectlessWorkspace(workspaceId) ||
+      workspaceId !== projectlessWorkspaceId(sessionId) ||
+      request.worktree ||
+      request.targetBranch !== undefined ||
+      request.intent.files?.length
+    )
+      throw new ClientError('projectless_workspace_unavailable');
+    try {
+      check();
+      const registered = await this.client.listAllWorkspaces();
+      check();
+      const existing = registered.find(({ id }) => id === workspaceId);
+      if (!existing) await mkdir(root, { recursive: true, mode: 0o700 });
+      const parent = await realpath(dirname(root));
+      const physicalRoot = await realpath(root);
+      if (!(await lstat(root)).isDirectory() || physicalRoot !== join(parent, 'projectless'))
+        throw new Error('invalid projectless root');
+      const path = join(physicalRoot, sessionId);
+      const rootUri = pathToFileURL(path).href;
+      if (
+        (existing && existing.rootUri !== rootUri) ||
+        registered.some((row) => row.rootUri === rootUri && row.id !== workspaceId)
+      )
+        throw new Error('projectless workspace identity conflict');
+      if (!existing)
+        await mkdir(path, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'EEXIST') throw error;
+        });
+      if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path)
+        throw new Error('invalid projectless directory');
+      check();
+      if (!existing)
+        await this.client.createWorkspace({
+          expectedStoreId,
+          id: workspaceId,
+          rootUri,
+          name: projectlessGroupLabel,
+        });
+      check();
+      const directory = await this.readDirectory();
+      if (!directory.workspaces.some((row) => row.id === workspaceId)) await this.readDirectory();
+      check();
+    } catch {
+      check();
+      throw new ClientError('projectless_workspace_unavailable');
+    }
   }
   async registerWorkspace(
     generation: number,

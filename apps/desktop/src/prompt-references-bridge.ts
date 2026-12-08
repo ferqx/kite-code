@@ -19,7 +19,6 @@ export type NativeDraftReferencesRequest = Omit<
   'method' | 'query'
 > & {
   method: 'input.references.resolve';
-  workspaceId: string;
   ids: readonly string[];
 };
 export type NativeDraftReferencesResult = {

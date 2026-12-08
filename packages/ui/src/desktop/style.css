@@ -6392,6 +6392,56 @@ body {
   max-inline-size: min(240px, var(--selection-available-width), calc(100vi - 16px));
   max-block-size: min(280px, var(--selection-available-height));
 }
+.project-search-menu {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  overflow: hidden;
+}
+.project-search-field {
+  position: relative;
+  flex: none;
+  margin-bottom: 4px;
+}
+.project-search-menu .project-search-field > svg {
+  position: absolute;
+  inset-inline-start: 8px;
+  inset-block-start: 50%;
+  width: var(--select-icon-size);
+  height: var(--select-icon-size);
+  color: var(--muted-foreground);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.project-search-menu .project-search-field > input {
+  width: 100%;
+  padding-inline-start: 30px;
+  font-size: inherit;
+}
+.project-search-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.project-search-option:is(:hover, [aria-pressed="true"]) {
+  background: var(--control-hover);
+}
+.project-search-menu .project-search-option > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-search-menu .project-search-option > svg {
+  flex: none;
+  width: var(--select-icon-size);
+  height: var(--select-icon-size);
+}
+.project-search-empty {
+  margin: 0;
+  padding: var(--select-padding-block) var(--select-padding-inline);
+  color: var(--muted-foreground);
+}
 .context-menu-item {
   width: 100%;
   text-align: start;

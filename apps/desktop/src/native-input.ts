@@ -91,6 +91,8 @@ function runningToolAwaitingAnswer(selection: NativeSelection, definitionId: str
 
 export function nativeInputErrorText(phase: 'failed' | 'unknown', reason?: string): string {
   if (phase === 'unknown') return '发送结果尚未确认，稍后将自动核对原提交。';
+  if (reason === 'projectless_workspace_unavailable')
+    return '无法准备此会话的工作目录。请检查目录是否可用，再重试发送。';
   if (reason === 'shell_asset_unavailable' || reason === 'native_asset_unavailable')
     return '本地执行环境尚未就绪，请恢复后重新发送。';
   if (reason === 'file_native_unavailable')

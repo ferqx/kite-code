@@ -490,7 +490,7 @@ Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源�
 
 新对话项目菜单由 [NewConversationContext](src/desktop/NewConversation.tsx) 显示项目名称与选中标记。`path` 用于选中、React key 和 `onProject` 回调。没有项目时只显示「添加项目…」操作，有项目时显示选项列表与分隔线。读取分支期间，分支控件可保留上次的显示并暂停选择，项目控件仍可操作。
 
-`ProjectSelector` 供新对话与定时任务共用。项目和分支菜单采用共享 `.context-menu` 的 13px 文字和 18px 行高。单行选项最小高度 28px，上下内边距 4px，右侧为选中标记预留 32px。菜单随内容调整，常规窗口限制在 160–240px，窄窗口随浮层可用宽度缩小。项目名和分支名均按单行显示，溢出时省略，悬停可查看完整名称。当前分支标记留在同一行。
+`ProjectSelector` 供新对话与定时任务共用。新对话的项目选择启用搜索，使用共享 Popover 和 Input，关闭后由 Popover 恢复焦点。宿主提供无项目模式时，底部操作区保留添加项目和无项目入口，侧栏的无项目会话组省略项目重命名和移除操作。定时任务和分支继续使用 DropdownMenu。项目和分支菜单采用共享 `.context-menu` 的 13px 文字和 18px 行高。单行选项最小高度 28px，上下内边距 4px，右侧为选中标记预留 32px。菜单随内容调整，常规窗口限制在 160–240px，窄窗口随浮层可用宽度缩小。项目名和分支名均按单行显示，溢出时省略，悬停可查看完整名称。当前分支标记留在同一行。
 
 共享[桌面样式](src/desktop/style.css)将交互状态与静态背景分开：`--control-hover`、`--control-selected`、`--control-pressed` 分别为亮色黑色5%／9%／12%、暗色白色7%／11%／15%的中性叠层，在控件所在的实色或系统材质上合成。普通按钮、问卷选项和设置内容沿用这些状态；左侧 `.client-sidebar-panel` 将 `--control-pressed` 局部映射到 `--control-hover`，使导航、空间与会话行、用户按钮和收展按钮的悬停／按下底色一致。选中导航与会话行局部将按下变量映射到 `--control-selected`，按下时也保持选中高亮；ghost 按钮静止时透明，主操作仍使用原实色配色。空间行内添加／移除等原本仅变图标的入口保持透明。状态标签等静态内容继续消费 `--accent`／`--sidebar-accent`；Markdown表格保持透明底与细线，代码使用独立的中性底色变量。Native 设置、菜单焦点映射与材质验证归 [Desktop owner](../../apps/desktop/README.md#交互状态与透明材质)，本层不取得壁纸或宿主材质读取能力。
 

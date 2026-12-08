@@ -362,6 +362,7 @@ export interface SessionSummary {
   readonly pendingInteractions?: number;
 }
 export interface WorkspaceSummary {
+  readonly projectless?: boolean;
   /** Registered location for distinguishing projects with the same display name. */
   readonly rootUri?: string;
   readonly muted?: boolean;

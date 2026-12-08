@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,6 +18,7 @@ import { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import type { NativeWorktreeStart } from '../electron/private-data';
 import type { NativeConversationResult, NativeDraft, NativeRequest } from '../src/native-bridge';
+import { projectlessWorkspaceId } from '../src/native-projectless';
 import {
   desktopTranscript,
   NativePlainHistory,
@@ -218,7 +219,12 @@ test('Native reuses historical transcript rows only for text changes to the same
   const complete = project([revised, { ...appended, status: 'complete' }], 'reconnected', 1);
   expect(complete.messages[1]?.settled).toBe(true);
 });
-function fixture(protectMissingUserDirectory = false, savedText = text, cleaningWorktree = false) {
+function fixture(
+  protectMissingUserDirectory = false,
+  savedText = text,
+  cleaningWorktree = false,
+  projectless = false,
+) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'native-conversation-')));
   const data = memoryPrivateData(),
     drafts = new Map<string, NativeDraft>();
@@ -253,9 +259,11 @@ function fixture(protectMissingUserDirectory = false, savedText = text, cleaning
   let releaseCreate: (() => void) | undefined;
   const commands = new Map<string, Command>(),
     mutations = new Map<string, PermissionMutation>();
+  const workspaces = [{ id: 'w', name: 'Workspace', rootUri: pathToFileURL(root).href }];
+  const registeredSessions = new Map<string, string>();
   const session = (sessionId: string) => ({
     id: sessionId,
-    workspaceId: 'w',
+    workspaceId: registeredSessions.get(sessionId) ?? 'w',
     rootSessionId: sessionId,
     parentSessionId: null,
     title: sessionId,
@@ -286,10 +294,17 @@ function fixture(protectMissingUserDirectory = false, savedText = text, cleaning
       executions: [],
       messages: [],
     }),
-    listAllSessions: async () => (active ? [session('busy')] : []),
-    listAllWorkspaces: async () => [
-      { id: 'w', name: 'Workspace', rootUri: pathToFileURL(root).href },
+    listAllSessions: async () => [
+      ...[...registeredSessions.keys()].map(session),
+      ...(active ? [session('busy')] : []),
     ],
+    listAllWorkspaces: async () => [...workspaces],
+    async createWorkspace(input: (typeof workspaces)[number]) {
+      const { id, name, rootUri } = input;
+      const workspace = { id, name, rootUri };
+      workspaces.push(workspace);
+      return workspace;
+    },
     getModelSettings: async (scope: string, options: { workspaceId?: string }) => ({
       storeId: 'store',
       scope,
@@ -360,10 +375,15 @@ function fixture(protectMissingUserDirectory = false, savedText = text, cleaning
       gets++;
       return mutations.get(commandId)!;
     },
-    async createSession(input: { commandId: string; sessionId: string }) {
+    async createSession(input: { commandId: string; sessionId: string; workspaceId: string }) {
       creates++;
+      if (projectless) registeredSessions.set(input.sessionId, input.workspaceId);
       expect(
-        data.read({ storeId: 'store', workspaceId: 'w', rootSessionId: input.sessionId }).content,
+        data.read({
+          storeId: 'store',
+          workspaceId: input.workspaceId,
+          rootSessionId: input.sessionId,
+        }).content,
       ).toBe(savedText);
       commands.set(input.commandId, {
         id: input.commandId,
@@ -452,42 +472,50 @@ function fixture(protectMissingUserDirectory = false, savedText = text, cleaning
       original = value;
     };
   }
-  const caller = new NativeCaller(
-    port,
-    () => {},
-    data,
-    protectMissingUserDirectory ? [join(root, '.kite-code')] : [],
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    cleaningWorktree
-      ? async (input) => {
-          expect(input.operation).toBe('lookup');
-          return {
-            attempts: [
-              {
-                storeId: 'store',
-                workspaceId: 'w',
-                sessionId: oldCreation.sessionId,
-                creationCommandId: oldCreation.commandId,
-                commandId: oldCommandId,
-                phase: 'cleaning',
-                revision: '2',
-              },
-            ],
-          };
-        }
-      : undefined,
-  );
+  const createCaller = () =>
+    new NativeCaller(
+      port,
+      () => {},
+      data,
+      protectMissingUserDirectory ? [join(root, '.kite-code')] : [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      projectless,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      cleaningWorktree
+        ? async (input) => {
+            expect(input.operation).toBe('lookup');
+            return {
+              attempts: [
+                {
+                  storeId: 'store',
+                  workspaceId: 'w',
+                  sessionId: oldCreation.sessionId,
+                  creationCommandId: oldCreation.commandId,
+                  commandId: oldCommandId,
+                  phase: 'cleaning',
+                  revision: '2',
+                },
+              ],
+            };
+          }
+        : undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      projectless ? join(root, 'projectless') : undefined,
+    );
+  const caller = createCaller();
   return {
     caller,
+    createCaller,
     root,
     data,
     request,
@@ -1454,6 +1482,63 @@ test('an edit during first creation owns a newer preparation and survives origin
     expect(f.counts()).toMatchObject({ creates: 1, starts: 1 });
   } finally {
     f.releaseCreate();
+    await f.close();
+  }
+});
+
+test('projectless first send allocates one directory, retry reuses it, and a fresh caller sees the original workspace', async () => {
+  const f = fixture(false, text, false, true);
+  try {
+    await f.ready();
+    const base = join(f.root, 'projectless');
+    expect(existsSync(base)).toBe(false);
+    const sessionId = randomUUID();
+    const workspaceId = projectlessWorkspaceId(sessionId);
+    const path = join(base, sessionId);
+    const parked = join(f.root, 'parked');
+    const request = {
+      ...f.request,
+      creation: { ...f.request.creation, sessionId, workspaceId },
+      permissionMode: undefined,
+    };
+    f.failPermission(true);
+    const failed = (await f.caller.invoke({
+      ...request,
+      intent: { ...request.intent, commandId: 'projectless-first' },
+      permissionMode: 'accept_edits',
+    })) as NativeConversationResult;
+    expect(failed.phase).toBe('failed');
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 0 });
+    expect(existsSync(path)).toBe(true);
+    writeFileSync(join(path, 'marker.txt'), 'original directory');
+    renameSync(path, parked);
+    const missing = (await f.caller.invoke({
+      ...request,
+      intent: { ...request.intent, commandId: 'projectless-missing' },
+    })) as NativeConversationResult;
+    expect(missing).toMatchObject({ phase: 'failed', code: 'projectless_workspace_unavailable' });
+    expect(existsSync(path)).toBe(false);
+    renameSync(parked, path);
+    f.failPermission(false);
+    const accepted = (await f.caller.invoke(request)) as NativeConversationResult;
+    expect(accepted.phase).toBe('accepted');
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 1 });
+    await f.caller.close();
+    const reopened = f.createCaller();
+    try {
+      await reopened.invoke({ method: 'attach' });
+      const directory = await reopened.invoke({ method: 'directory', generation: 1 });
+      expect(directory).toMatchObject({
+        sessions: [{ id: sessionId, workspaceId }],
+        workspaces: expect.arrayContaining([
+          { id: workspaceId, rootUri: pathToFileURL(path).href, name: '无项目会话' },
+        ]),
+      });
+      expect(await Bun.file(join(path, 'marker.txt')).text()).toBe('original directory');
+    } finally {
+      await reopened.close();
+    }
+  } finally {
     await f.close();
   }
 });

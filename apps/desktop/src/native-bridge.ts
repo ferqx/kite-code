@@ -585,6 +585,7 @@ export type NativeFileRecoveryObservation = {
   boundary: FileCheckpointRecoveryBoundary;
 };
 export type NativeDirectory = {
+  canStartProjectless?: boolean;
   storeId: string;
   canManageSessions?: boolean;
   canConfigureWorktrees?: boolean;

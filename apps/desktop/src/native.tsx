@@ -191,6 +191,13 @@ import {
   NativeDirectoryProjection,
 } from './native-presentation';
 import { afterNativePresentation } from './native-presentation-frame';
+import {
+  isProjectlessWorkspace,
+  preparationWorkspaceId,
+  projectlessDraftWorkspace,
+  projectlessGroupLabel,
+  projectlessWorkspaceId,
+} from './native-projectless';
 import { nativeReadDeadline } from './native-read-deadline';
 import { NativeReasoningCache, renderNativeReasoning } from './native-reasoning';
 import { NativeRecoveryView } from './native-recovery';
@@ -748,8 +755,15 @@ function NativeDesktopContent({
     value: NativeDirectory;
   }>();
   const directory = directoryObservation?.value;
+  const projectlessCreation = useRef<NativeCreation['input'] | undefined>(undefined);
   const newWorkspace =
-    workspaceChoice?.storeId === directory?.storeId ? (workspaceChoice?.id ?? '') : '';
+    workspaceChoice?.storeId === directory?.storeId && workspaceChoice
+      ? workspaceChoice.id
+      : directory?.canStartProjectless &&
+          !directory.workspaces.some(({ id }) => !isProjectlessWorkspace(id))
+        ? projectlessDraftWorkspace
+        : '';
+  const projectless = newWorkspace === projectlessDraftWorkspace;
   const [workspaceNameTarget, setWorkspaceNameTarget] = useState<{
     generation: number;
     storeId: string;
@@ -1278,7 +1292,8 @@ function NativeDesktopContent({
         state.selection.storeId === boundWorktreeDraft.expectedStoreId &&
         !state.selection.viewLoading));
   const preparationWorkspaceRegistered =
-    !!newWorkspace && !!directory?.workspaces.some((workspace) => workspace.id === newWorkspace);
+    (projectless && directory?.canStartProjectless) ||
+    (!!newWorkspace && !!directory?.workspaces.some((workspace) => workspace.id === newWorkspace));
   // Restoring a draft is read-only; no restart path invokes submit.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Keys, not changing hook closures, own hydration.
   useEffect(() => {
@@ -2465,29 +2480,42 @@ function NativeDesktopContent({
         startupEpoch === readLifecycle.current.epoch &&
         pageIntent.current === page &&
         !restoredSelection &&
-        !initialDirectory?.unavailable &&
-        initialDirectory?.workspaces[0]
-      )
-        void chooseWorkspace(
-          keepPreparation &&
-            workspaceChoice?.storeId === initialDirectory.storeId &&
-            initialDirectory.workspaces.some((row) => row.id === newWorkspace)
-            ? newWorkspace
-            : (
-                initialDirectory.workspaces.find(
-                  ({ id }) =>
-                    id === rememberedNewWorkspace ||
-                    (rememberedNewWorkspace === undefined &&
-                      !resumeWorktreePreparation &&
-                      value.removedSelection?.storeId === initialDirectory.storeId &&
-                      id === value.removedSelection.workspaceId) ||
-                    (resumeWorktreePreparation &&
-                      initialDirectory.storeId === previousWorktree?.creation.expectedStoreId &&
-                      id === previousWorktree.workspaceId),
-                ) ?? initialDirectory.workspaces[0]
-              ).id,
-          initialDirectory,
-        ).catch(() => {});
+        initialDirectory &&
+        !initialDirectory.unavailable
+      ) {
+        const projects = initialDirectory.workspaces.filter(
+          ({ id }) => !isProjectlessWorkspace(id),
+        );
+        if (
+          initialDirectory.canStartProjectless &&
+          (rememberedNewWorkspace === projectlessDraftWorkspace ||
+            (keepPreparation && projectless) ||
+            !projects.length)
+        ) {
+          setWorkspaceChoice({ storeId: initialDirectory.storeId, id: projectlessDraftWorkspace });
+        } else if (projects[0]) {
+          void chooseWorkspace(
+            keepPreparation &&
+              workspaceChoice?.storeId === initialDirectory.storeId &&
+              projects.some((row) => row.id === newWorkspace)
+              ? newWorkspace
+              : (
+                  projects.find(
+                    ({ id }) =>
+                      id === rememberedNewWorkspace ||
+                      (rememberedNewWorkspace === undefined &&
+                        !resumeWorktreePreparation &&
+                        value.removedSelection?.storeId === initialDirectory.storeId &&
+                        id === value.removedSelection.workspaceId) ||
+                      (resumeWorktreePreparation &&
+                        initialDirectory.storeId === previousWorktree?.creation.expectedStoreId &&
+                        id === previousWorktree.workspaceId),
+                  ) ?? projects[0]
+                ).id,
+            initialDirectory,
+          ).catch(() => {});
+        }
+      }
     })().catch(async (cause) => {
       if (!alive || startupEpoch !== readLifecycle.current.epoch) return;
       const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
@@ -4429,7 +4457,7 @@ function NativeDesktopContent({
   const promptReferenceStoreId = directory?.storeId;
   const promptReferenceGeneration = state?.generation;
   const unavailablePromptReferences = useCallback(
-    async (workspaceId: string, sessionId: string, ids: readonly string[]) => {
+    async (workspaceId: string | undefined, sessionId: string, ids: readonly string[]) => {
       if (!ids.length) return [];
       if (!bridge || !promptReferenceStoreId || !promptReferenceGeneration)
         throw Error('prompt_references_unavailable');
@@ -4461,7 +4489,11 @@ function NativeDesktopContent({
       ...new Set(splitPromptReferences(content).references.map((ref) => `${ref.kind}:${ref.id}`)),
     ];
   }
-  async function validateDraftReferences(content: string, workspaceId: string, sessionId: string) {
+  async function validateDraftReferences(
+    content: string,
+    workspaceId: string | undefined,
+    sessionId: string,
+  ) {
     const ids = draftReferenceKeys(content);
     if (!ids.length) return content;
     const unavailable = await unavailablePromptReferences(workspaceId, sessionId, ids);
@@ -4471,7 +4503,11 @@ function NativeDesktopContent({
     const available = references.filter((ref) => !unavailable.includes(`${ref.kind}:${ref.id}`));
     return joinPromptReferences(text, available);
   }
-  const referenceDraftWorkspace = preparing ? newWorkspace : selection?.session.workspaceId;
+  const referenceDraftWorkspace = preparing
+    ? projectless
+      ? undefined
+      : newWorkspace
+    : selection?.session.workspaceId;
   const referenceDraftSession = preparing ? 'new-conversation' : selection?.session.id;
   const referenceDraftKeys = JSON.stringify(draftReferenceKeys(preparing ? newDraft : draft));
   const referenceDraftScope = JSON.stringify([
@@ -4596,6 +4632,17 @@ function NativeDesktopContent({
         { content },
       );
   }
+  function chooseProjectless() {
+    if (!directory?.canStartProjectless) return;
+    if (!projectless) void persistPreparationDraft.current().catch(() => {});
+    contextIntent.current++;
+    setWorkspaceChoice({ storeId: directory.storeId, id: projectlessDraftWorkspace });
+    setNewBranch(undefined);
+    setTargetBranch(undefined);
+    setNewWorktree(false);
+    setTargetWorktreeBranch(undefined);
+    setContextBusy(false);
+  }
   async function chooseWorkspace(workspaceId: string, observedDirectory = directory) {
     if (!bridge || !observedDirectory?.workspaces.some((workspace) => workspace.id === workspaceId))
       return;
@@ -4705,7 +4752,11 @@ function NativeDesktopContent({
       setNewPermission(selection.permissions.mode.mode);
     const previousWorktree = firstRef.current?.worktree && firstRef.current;
     setReopenWorktree(undefined);
-    const target = workspaceId ?? directory?.workspaces[0]?.id;
+    const target =
+      workspaceId ??
+      directory?.workspaces.find(({ id }) => !isProjectlessWorkspace(id))?.id ??
+      (directory?.canStartProjectless ? projectlessDraftWorkspace : undefined);
+    projectlessCreation.current = undefined;
     if (
       firstRef.current?.result?.phase !== 'unknown' &&
       !pending &&
@@ -4723,7 +4774,8 @@ function NativeDesktopContent({
         void imageDrafts.restore(targetScope, 'new-conversation', target);
     }
     // Selection comes from the directory. The optional branch read only updates its picker.
-    if (target) void chooseWorkspace(target).catch(() => {});
+    if (target === projectlessDraftWorkspace) chooseProjectless();
+    else if (target) void chooseWorkspace(target).catch(() => {});
     else {
       contextIntent.current++;
       setWorkspaceChoice(undefined);
@@ -4894,7 +4946,11 @@ function NativeDesktopContent({
           (row) => row.id === route.id && !row.deletedAt && !row.parentSessionId,
         );
       if (route.kind === 'new')
-        return !route.id || directory.workspaces.some((workspace) => workspace.id === route.id);
+        return (
+          !route.id ||
+          (route.id === projectlessDraftWorkspace && !!directory.canStartProjectless) ||
+          directory.workspaces.some((workspace) => workspace.id === route.id)
+        );
       return true;
     });
     if (!destination) return;
@@ -5516,7 +5572,7 @@ function NativeDesktopContent({
       const ownsPreparation =
         firstOpenPage.current === pageIntent.current &&
         original.preparationScope === newDraftOwner.current &&
-        original.creation.workspaceId === newWorkspace;
+        preparationWorkspaceId(original.creation.workspaceId) === newWorkspace;
       if (
         scope !== target &&
         value.creation?.phase === 'created' &&
@@ -5763,19 +5819,40 @@ function NativeDesktopContent({
       firstWorktreeOwnsPreparation &&
       (prior?.result?.worktree?.status === 'cancelled' ||
         prior?.result?.worktree?.status === 'failed');
+    const sessionId = crypto.randomUUID();
+    if (
+      projectless &&
+      projectlessCreation.current &&
+      prior?.creation.commandId === projectlessCreation.current.commandId &&
+      prior.result?.creation?.phase === 'rejected'
+    )
+      projectlessCreation.current = {
+        ...projectlessCreation.current,
+        commandId: crypto.randomUUID(),
+      };
+    if (projectless && projectlessCreation.current?.expectedStoreId !== directory.storeId)
+      projectlessCreation.current = {
+        expectedStoreId: directory.storeId,
+        workspaceId: projectlessWorkspaceId(sessionId),
+        commandId: crypto.randomUUID(),
+        sessionId,
+        title: '',
+      };
     const original: NonNullable<typeof firstSubmission> & {
       imageScope: string;
       preparationScope: string;
     } = {
-      creation: retry
-        ? prior.creation
-        : {
-            expectedStoreId: directory.storeId,
-            workspaceId: newWorkspace,
-            commandId: crypto.randomUUID(),
-            sessionId: crypto.randomUUID(),
-            title: '',
-          },
+      creation: (projectless
+        ? projectlessCreation.current
+        : retry
+          ? prior.creation
+          : undefined) ?? {
+        expectedStoreId: directory.storeId,
+        workspaceId: newWorkspace,
+        commandId: crypto.randomUUID(),
+        sessionId,
+        title: '',
+      },
       commandId: crypto.randomUUID(),
       text: promptTextForSend(draft.content),
       draft,
@@ -5810,7 +5887,7 @@ function NativeDesktopContent({
         if (draftReferenceKeys(original.draft.content).length) {
           const normalized = await validateDraftReferences(
             original.draft.content,
-            original.creation.workspaceId,
+            projectless ? undefined : original.creation.workspaceId,
             'new-conversation',
           );
           if (
@@ -5838,13 +5915,17 @@ function NativeDesktopContent({
             annotationImageOffset: 0,
             outputFiles: [],
           },
-          original.creation.workspaceId,
+          projectless ? undefined : original.creation.workspaceId,
         );
         const savedDraft = noteDraftStates.current.get(original.preparationScope)!;
         const savedDraftId = savedDraft.id;
         original.savedPreparationRevision = savedDraft.revision;
         original.attachmentRevision = await imageDrafts.flush(original.imageScope);
-        if (generation.current !== current || pageIntent.current !== page)
+        if (
+          generation.current !== current ||
+          pageIntent.current !== page ||
+          contextIntent.current !== preparationContext
+        )
           throw Error('native_selection_changed');
         if (preparationDraftStore.current.get(original.preparationScope) !== original.draft)
           throw Error('draft_changed_before_send');
@@ -7240,7 +7321,8 @@ function NativeDesktopContent({
     firstDirectorySession?.id ??
     (preparing &&
     firstOpenPage.current === pageIntent.current &&
-    pendingFirstRow?.workspaceId === newWorkspace
+    pendingFirstRow &&
+    preparationWorkspaceId(pendingFirstRow.workspaceId) === newWorkspace
       ? pendingFirstRow?.sessionId
       : undefined);
   const firstTitleScope =
@@ -7260,7 +7342,7 @@ function NativeDesktopContent({
     firstOpenPage.current === pageIntent.current &&
     localFirstProgress?.creation &&
     localFirstProgress.creation.expectedStoreId === directory?.storeId &&
-    localFirstProgress.creation.workspaceId === newWorkspace &&
+    preparationWorkspaceId(localFirstProgress.creation.workspaceId) === newWorkspace &&
     !firstVisible &&
     !directory?.unavailable &&
     !state?.backgroundUnavailable
@@ -9412,10 +9494,13 @@ function NativeDesktopContent({
       : undefined,
   );
   const loadedWorkspaces = useMemo(
-    () => workspaceModels.filter((workspace) => workspace.state === 'loaded'),
+    () =>
+      workspaceModels.filter(
+        (workspace) => workspace.state === 'loaded' && !isProjectlessWorkspace(workspace.id),
+      ),
     [workspaceModels],
   );
-  const sidebarWorkspaces = useMemo(() => {
+  const rawSidebarWorkspaces = useMemo(() => {
     if (!firstTitleScope || !initialFirstTitle) return workspaceModels;
     const saved = directory?.sessions.find(
       (session) =>
@@ -9452,10 +9537,41 @@ function NativeDesktopContent({
       };
     });
   }, [workspaceModels, pendingFirstRow, firstTitleScope, initialFirstTitle, directory?.sessions]);
+  const sidebarWorkspaces = useMemo(() => {
+    const projects = rawSidebarWorkspaces.filter(({ id }) => !isProjectlessWorkspace(id));
+    const sessions = rawSidebarWorkspaces
+      .filter(({ id }) => isProjectlessWorkspace(id))
+      .flatMap((workspace) => workspace.sessions);
+    if (
+      pendingFirstRow &&
+      initialFirstTitle &&
+      isProjectlessWorkspace(pendingFirstRow.workspaceId) &&
+      !sessions.some(({ sessionId }) => sessionId === pendingFirstRow.sessionId)
+    )
+      sessions.unshift({
+        sessionId: pendingFirstRow.sessionId,
+        displayName: initialFirstTitle,
+        status: 'idle',
+        pendingFirstSend: true,
+      });
+    return sessions.length
+      ? [
+          ...projects,
+          {
+            id: projectlessDraftWorkspace,
+            label: projectlessGroupLabel,
+            projectless: true,
+            sessions,
+            sessionCount: sessions.length,
+            state: 'loaded' as const,
+          },
+        ]
+      : projects;
+  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle]);
   const firstHeaderTitle =
     firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
       ? (sidebarWorkspaces
-          .find((workspace) => workspace.id === firstTitleScope.workspaceId)
+          .find((workspace) => workspace.id === preparationWorkspaceId(firstTitleScope.workspaceId))
           ?.sessions.find((session) => session.sessionId === firstTitleScope.sessionId)
           ?.displayName ?? initialFirstTitle)
       : undefined;
@@ -11278,6 +11394,10 @@ function NativeDesktopContent({
         newSession: () => prepareConversation(),
         resumeNewConversation: utilityView && preparing ? () => prepareConversation() : undefined,
         newWorkspaceSession: prepareConversation,
+        openProjectlessFolder:
+          summaryWorkspace && isProjectlessWorkspace(summaryWorkspace.id)
+            ? openSummaryFolder
+            : undefined,
         addWorkspace: requestAddWorkspace,
         renameWorkspace:
           directory?.canRenameWorkspaces && directoryObservation?.generation === generation.current
@@ -11347,10 +11467,12 @@ function NativeDesktopContent({
         preparing && !utilityView
           ? {
               projects:
-                directory?.workspaces.map((workspace) => ({
-                  path: workspace.id,
-                  label: workspace.name,
-                })) ?? [],
+                directory?.workspaces
+                  .filter(({ id }) => !isProjectlessWorkspace(id))
+                  .map((workspace) => ({
+                    path: workspace.id,
+                    label: workspace.name,
+                  })) ?? [],
               workspace: newWorkspace,
               sessionBound: !!boundWorktreeDraft,
               branch: preparationBranch
@@ -11381,6 +11503,9 @@ function NativeDesktopContent({
               branchBusy: contextBusy,
               onProject: (id) => void chooseWorkspace(id).catch(() => {}),
               onAddProject: () => void addWorkspace(),
+              projectless: directory?.canStartProjectless
+                ? { selected: projectless, onSelect: chooseProjectless }
+                : undefined,
               onBranch: (branch) =>
                 setTargetBranch(branch === newBranch?.current ? undefined : branch),
               onRefreshBranch: () => void chooseWorkspace(newWorkspace).catch(() => {}),
@@ -11698,8 +11823,12 @@ function NativeDesktopContent({
                 promptReferenceRevision: JSON.stringify([...referenceRevision, newBranch?.current]),
                 unavailablePromptReferenceKeys: unavailableDraftReferences,
                 promptReferences: (query) =>
-                  searchPromptReferences(newWorkspace, 'new-conversation', query),
-                onFileReferences: imageDrafts.fileReferences,
+                  searchPromptReferences(
+                    projectless ? undefined : newWorkspace,
+                    'new-conversation',
+                    query,
+                  ),
+                onFileReferences: projectless ? undefined : imageDrafts.fileReferences,
                 imageLimit: inputImageCount,
                 ...visibleComposerAttachments(newImageScope),
                 imageError:

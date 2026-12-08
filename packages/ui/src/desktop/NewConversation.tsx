@@ -1,8 +1,11 @@
 import {
+  Cancel01Icon,
   Folder01Icon,
   GitBranchIcon,
   GitForkIcon,
   MoreHorizontalIcon,
+  Search01Icon,
+  Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { type ComponentProps, useId, useState } from 'react';
@@ -16,6 +19,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
+import { Input } from './components/ui/input';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Switch } from './components/ui/switch';
@@ -39,14 +43,15 @@ export interface NewConversationProps {
   branchBusy?: boolean;
   onProject: (path: string) => void;
   onAddProject: () => void;
+  projectless?: { selected: boolean; onSelect: () => void };
   onBranch: (branch: string) => void;
   onRefreshBranch: () => void;
 }
 
-export function NewConversationWelcome() {
+export function NewConversationWelcome({ projectless = false }: { projectless?: boolean }) {
   return (
     <section className="new-conversation-welcome" aria-label="新对话">
-      <h1>今天想在这个项目中完成什么？</h1>
+      <h1>{projectless ? '今天想完成什么？' : '今天想在这个项目中完成什么？'}</h1>
     </section>
   );
 }
@@ -152,18 +157,135 @@ export function ProjectSelector(props: {
   disabled?: boolean;
   onChange: (id: string) => void;
   onAddProject?: () => void;
+  projectless?: NewConversationProps['projectless'];
 }) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const label = props.projectless?.selected
+    ? '不在项目中工作'
+    : (props.projects.find((project) => project.id === props.value)?.label ?? '选择项目');
+  const query = search.trim().toLocaleLowerCase();
+  const matches = props.projects.filter((project) =>
+    project.label.toLocaleLowerCase().includes(query),
+  );
+  if (props.onAddProject)
+    return (
+      <div className="context-selector">
+        <Popover
+          modal
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (next) setSearch('');
+          }}
+        >
+          <PopoverTrigger asChild>
+            <PillSelectTrigger
+              className="context-trigger"
+              aria-label="项目"
+              title={label}
+              disabled={props.disabled}
+              leading={
+                <HugeiconsIcon icon={props.projectless?.selected ? Cancel01Icon : Folder01Icon} />
+              }
+            >
+              {label}
+            </PillSelectTrigger>
+          </PopoverTrigger>
+          <PopoverContent
+            variant="selection"
+            className="context-menu project-search-menu"
+            aria-label="项目"
+            align="start"
+            side="top"
+            sideOffset={6}
+            collisionPadding={16}
+          >
+            <div className="project-search-field">
+              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+              <Input
+                aria-label="搜索项目"
+                placeholder="搜索项目"
+                value={search}
+                onChange={(event) => setSearch(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  if (!query || matches.length !== 1 || props.disabled) return;
+                  setOpen(false);
+                  props.onChange(matches[0]!.id);
+                }}
+              />
+            </div>
+            <div data-slot="selection-menu-viewport">
+              {matches.map((project) => (
+                <button
+                  key={project.id}
+                  type="button"
+                  className="selection-option context-menu-item project-search-option"
+                  title={project.label}
+                  aria-pressed={props.value === project.id}
+                  disabled={props.disabled}
+                  onClick={() => {
+                    setOpen(false);
+                    props.onChange(project.id);
+                  }}
+                >
+                  <span>{project.label}</span>
+                  {props.value === project.id && (
+                    <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
+                  )}
+                </button>
+              ))}
+              {query && !matches.length && (
+                <p className="project-search-empty" role="status">
+                  没有匹配的项目
+                </p>
+              )}
+            </div>
+            <div className="selection-divider" />
+            <button
+              type="button"
+              className="selection-option context-menu-item project-search-option"
+              disabled={props.disabled}
+              onClick={() => {
+                setOpen(false);
+                props.onAddProject?.();
+              }}
+            >
+              添加项目…
+            </button>
+            {props.projectless && (
+              <button
+                type="button"
+                className="selection-option context-menu-item project-search-option"
+                aria-pressed={props.projectless.selected}
+                disabled={props.disabled}
+                onClick={() => {
+                  setOpen(false);
+                  props.projectless?.onSelect();
+                }}
+              >
+                <span>不在项目中工作</span>
+                {props.projectless.selected && (
+                  <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
+                )}
+              </button>
+            )}
+          </PopoverContent>
+        </Popover>
+      </div>
+    );
   return (
     <ContextMenu
       name="项目"
-      label={props.projects.find((project) => project.id === props.value)?.label ?? '选择项目'}
+      label={label}
       icon={Folder01Icon}
       selected={props.value}
       options={props.projects.map((project) => ({ value: project.id, label: project.label }))}
       singleLine
       disabled={!!props.disabled}
       onSelect={props.onChange}
-      action={props.onAddProject ? { label: '添加项目…', run: props.onAddProject } : undefined}
     />
   );
 }
@@ -297,6 +419,7 @@ export function NewConversationContext(props: NewConversationProps) {
             disabled={props.busy}
             onChange={props.onProject}
             onAddProject={props.onAddProject}
+            projectless={props.projectless}
           />
           {worktreeLabel ? (
             <span className="new-conversation-worktree-summary" title={worktreeLabel}>

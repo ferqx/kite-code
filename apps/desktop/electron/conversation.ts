@@ -12,6 +12,7 @@ import type {
   NativeDraft,
   NativeRequest,
 } from '../src/native-bridge';
+import { isProjectlessWorkspace, preparationWorkspaceId } from '../src/native-projectless';
 import { promptTextForSend } from '../src/prompt-text';
 import { callerDigest, type NativeCallerJournal, nativeDraftProof } from './caller-journal';
 import { NativeConversationWorktrees, type StartupWorktreePort } from './conversation-worktree';
@@ -62,6 +63,7 @@ export class NativeConversation {
   private readonly input: DesktopInput;
   private readonly hasActiveWork: () => Promise<boolean>;
   private readonly notify: () => void;
+  private readonly prepareProjectlessWorkspace?: (request: Send) => Promise<void>;
   private readonly protectedRoots: readonly string[];
   private readonly git: Pick<NativeGitThread, 'listBranches' | 'queryBranch' | 'switchBranch'>;
   private readonly publishImages: (
@@ -97,7 +99,9 @@ export class NativeConversation {
     publishWorktreeAttachments?: PublishWorktreeAttachments,
     sharedWorktrees?: NativeConversationWorktrees,
     worktreesChanged?: () => void,
+    prepareProjectlessWorkspace?: (request: Send) => Promise<void>,
   ) {
+    this.prepareProjectlessWorkspace = prepareProjectlessWorkspace;
     this.publishWorktreeAttachments = publishWorktreeAttachments;
     this.publishFiles =
       publishFiles ??
@@ -251,6 +255,11 @@ export class NativeConversation {
         Buffer.byteLength(request.intent.content + request.draftLineEndings) > 1048576)
     )
       throw new ClientError('invalid_native_request');
+    if (
+      isProjectlessWorkspace(request.creation.workspaceId) &&
+      (request.worktree || request.targetBranch !== undefined)
+    )
+      throw new ClientError('projectless_workspace_unavailable');
     if (request.worktree) {
       const scope = this.current();
       if (
@@ -347,7 +356,8 @@ export class NativeConversation {
     const request = entry.request;
     let preparedCommand: string | undefined;
     try {
-      const path = await this.path(request.creation.workspaceId);
+      const projectless = isProjectlessWorkspace(request.creation.workspaceId);
+      const path = projectless ? undefined : await this.path(request.creation.workspaceId);
       this.check(scope);
       const attachmentData = this.data().attachments;
       if (request.attachmentRevision !== undefined && !attachmentData)
@@ -358,7 +368,7 @@ export class NativeConversation {
           : attachmentData!.capture(
               {
                 storeId: scope.storeId,
-                workspaceId: request.creation.workspaceId,
+                workspaceId: preparationWorkspaceId(request.creation.workspaceId),
                 rootSessionId: request.attachmentSessionId ?? 'new-conversation',
               },
               request.attachmentRevision,
@@ -399,7 +409,7 @@ export class NativeConversation {
         };
         return structuredClone(entry.result);
       }
-      if (!savedCreation && request.targetBranch) {
+      if (!savedCreation && request.targetBranch && path) {
         const branch = await this.git.queryBranch(path);
         this.check(scope);
         if (!branch.repository) throw new ClientError('git_branch_unavailable');
@@ -422,6 +432,13 @@ export class NativeConversation {
         }
       }
       await this.validateModel(request.intent, scope);
+      if (projectless) {
+        if (!this.prepareProjectlessWorkspace)
+          throw new ClientError('projectless_workspace_unavailable');
+        await this.prepareProjectlessWorkspace(request);
+        await this.path(request.creation.workspaceId);
+      }
+      this.check(scope);
       const draftScope = {
         storeId: scope.storeId,
         workspaceId: request.creation.workspaceId,

@@ -186,6 +186,7 @@ function useNavigationCallbacks(
       outputLibrary: () => committed.current.props.actions.outputLibrary?.(),
       settings: () => committed.current.props.actions.settings?.(),
       connection: () => committed.current.props.actions.connection?.run(),
+      openProjectlessFolder: () => committed.current.props.actions.openProjectlessFolder?.(),
       openFile: (path: string) => committed.current.props.actions.openFile?.(path),
     }),
     [],
@@ -248,6 +249,7 @@ function useNavigationCallbacks(
   const outputLibrary = !!props.actions.outputLibrary;
   const settings = !!props.actions.settings;
   const openFile = !!props.actions.openFile;
+  const openProjectlessFolder = !!props.actions.openProjectlessFolder;
   const connection = props.actions.connection?.label;
   const actions = useMemo<PageActions>(
     () => ({
@@ -275,6 +277,7 @@ function useNavigationCallbacks(
       outputLibrary: outputLibrary ? callbacks.outputLibrary : undefined,
       settings: settings ? callbacks.settings : undefined,
       openFile: openFile ? callbacks.openFile : undefined,
+      openProjectlessFolder: openProjectlessFolder ? callbacks.openProjectlessFolder : undefined,
       connection:
         connection === undefined ? undefined : { label: connection, run: callbacks.connection },
     }),
@@ -303,6 +306,7 @@ function useNavigationCallbacks(
       outputLibrary,
       settings,
       openFile,
+      openProjectlessFolder,
       connection,
       callbacks,
     ],
@@ -2129,7 +2133,9 @@ function SessionPageContent({
                           <InitialConversationPresentationContext value={holdInitialPresentation}>
                             {historyVisible &&
                               (welcoming ? (
-                                <NewConversationWelcome />
+                                <NewConversationWelcome
+                                  projectless={newConversationContext?.projectless?.selected}
+                                />
                               ) : keepAlive ? null : (
                                 <WebLinkContext.Provider value={props.onOpenMessageLink}>
                                   {conversation}

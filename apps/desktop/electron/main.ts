@@ -449,6 +449,7 @@ function makeNativeCaller({
     sessionSidebar,
     originalCaller,
     () => broadcastSessionPresentation(admittedService.bootstrap.storeId!),
+    join(app.getPath('userData'), 'projectless'),
   );
 }
 async function openCaller(): Promise<NativeCaller> {

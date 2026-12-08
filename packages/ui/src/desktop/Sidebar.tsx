@@ -313,6 +313,7 @@ const SessionRow = memo(function SessionRow({
   sessionMenu,
   sessionSections,
   trackSessionMove,
+  onOpenFolder,
   mutationBusy,
 }: {
   session: SessionSummary;
@@ -322,6 +323,7 @@ const SessionRow = memo(function SessionRow({
   sessionMenu?: SessionMenuActions;
   sessionSections?: readonly SessionSection[];
   trackSessionMove?: TrackSessionMove;
+  onOpenFolder?: () => void;
   mutationBusy?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -513,6 +515,9 @@ const SessionRow = memo(function SessionRow({
                 }}
               >
                 <DropdownMenuGroup>
+                  {onOpenFolder && (
+                    <DropdownMenuItem onSelect={onOpenFolder}>打开工作目录</DropdownMenuItem>
+                  )}
                   {onManage && (
                     <DropdownMenuItem onSelect={() => openDialog('rename')}>
                       <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" />
@@ -658,6 +663,7 @@ type SessionListProps = {
   sessionMenu?: SessionMenuActions;
   sessionSections?: readonly SessionSection[];
   trackSessionMove?: TrackSessionMove;
+  onOpenFolder?: () => void;
   sessionMutationBusy?: boolean;
   pendingSessionMutationIds?: PageActions['pendingSessionMutationIds'];
 };
@@ -687,6 +693,11 @@ function SessionList({
           selected={props.selected === session.sessionId}
           onOpen={session.pendingFirstSend ? undefined : props.onOpen}
           onManage={session.pendingFirstSend ? undefined : props.onManage}
+          onOpenFolder={
+            !session.pendingFirstSend && props.selected === session.sessionId
+              ? props.onOpenFolder
+              : undefined
+          }
           sessionMenu={session.pendingFirstSend ? undefined : props.sessionMenu}
           sessionSections={props.sessionSections}
           trackSessionMove={props.trackSessionMove}
@@ -963,7 +974,8 @@ const Workspace = memo(function Workspace({
           </SidebarNavigationButton>
         )}
         <SessionList
-          label="当前项目会话"
+          label={workspace.projectless ? '无项目会话' : '当前项目会话'}
+          onOpenFolder={props.onOpenFolder}
           busy={workspace.state === 'loading'}
           sessions={sessions}
           selected={props.selected}
@@ -995,6 +1007,7 @@ const Workspace = memo(function Workspace({
 
 /** Only granted operations are supplied by the entry point. Absence means unavailable. */
 export interface PageActions {
+  openProjectlessFolder?: () => void;
   newSession?: () => void;
   resumeNewConversation?: () => void;
   newWorkspaceSession?: (workspaceId: string) => void;
@@ -1379,8 +1392,9 @@ export function Sidebar({
                     sessionMenu={workspace.state === 'loaded' ? actions.sessionMenu : undefined}
                     onExpand={props.onExpand}
                     onNewSession={actions.newWorkspaceSession}
-                    onRename={actions.renameWorkspace}
-                    onRemove={actions.removeWorkspace}
+                    onRename={workspace.projectless ? undefined : actions.renameWorkspace}
+                    onRemove={workspace.projectless ? undefined : actions.removeWorkspace}
+                    onOpenFolder={workspace.projectless ? actions.openProjectlessFolder : undefined}
                   />
                 ))}
               </SidebarFold>

@@ -89,6 +89,7 @@ function fixture(
     interactions?: Interaction[];
     executions?: Execution[];
     canReadContext?: boolean;
+    projectless?: boolean;
   } = {},
 ) {
   const fixtureStoreId = options.storeId ?? 'store';
@@ -136,9 +137,10 @@ function fixture(
       ['a', 'saved A'],
       ['b', 'saved B'],
     ]);
+  const projectlessWorkspaces = new Map<string, { id: string; name: string; rootUri: string }>();
   const session = (id: string): Session => ({
     id,
-    workspaceId: 'w',
+    workspaceId: projectlessWorkspaces.has(id) ? `projectless-${id}` : 'w',
     rootSessionId: id,
     parentSessionId: null,
     title: id === 'a' ? 'Original A' : id === 'b' ? 'Other B' : '新对话',
@@ -161,10 +163,14 @@ function fixture(
   const directoryFacts = () => ({
     storeId: fixtureStoreId,
     sessions,
-    workspaces: workspaceIds.map((id) => ({
-      ...registeredWorkspaces.find((workspace) => workspace.id === id)!,
-      ...(id === 'w' && options.workspaceUnavailable ? { rootUnavailable: true } : {}),
-    })),
+    canStartProjectless: options.projectless,
+    workspaces: [
+      ...workspaceIds.map((id) => ({
+        ...registeredWorkspaces.find((workspace) => workspace.id === id)!,
+        ...(id === 'w' && options.workspaceUnavailable ? { rootUnavailable: true } : {}),
+      })),
+      ...projectlessWorkspaces.values(),
+    ],
   });
   let publishDirectory = false,
     holdDirectory = options.holdDirectory,
@@ -520,6 +526,14 @@ function fixture(
           ],
         };
       if (input.method === 'conversation.send') {
+        if (options.projectless && input.creation.workspaceId.startsWith('projectless-')) {
+          projectlessWorkspaces.set(input.creation.sessionId, {
+            id: input.creation.workspaceId,
+            name: '无项目会话',
+            rootUri: `file:///managed/projectless/${input.creation.sessionId}`,
+          });
+          publishDirectory = true;
+        }
         drafts.set(input.creation.sessionId, input.intent.content);
         if (rejectNext) {
           rejectNext = false;
@@ -4602,16 +4616,12 @@ test('global preparation selects the default first space while project entries, 
     await f.edit('keep this preparation');
     await f.click('在 Ordinary directory 中新建对话');
     expect(project().textContent).toBe('Ordinary directory');
+    await f.until(() => f.host.activeElement === f.input());
+    await f.click('项目');
     await act(async () => {
-      project().focus();
-      project().dispatchEvent(
-        new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-      );
-    });
-    await act(async () => {
-      const item = [...f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-        (element) => element.textContent === 'Workspace',
-      );
+      const item = [
+        ...f.host.querySelectorAll<HTMLElement>('[role="dialog"][aria-label="项目"] button'),
+      ].find((element) => element.textContent === 'Workspace');
       expect(item).toBeDefined();
       item!.click();
     });
@@ -4652,18 +4662,45 @@ test('startup preparation selects the default first space after directory loadin
       await act(async () => {
         const project = f.host.querySelector<HTMLButtonElement>('[aria-label="项目"]')!;
         project.focus();
-        project.dispatchEvent(
-          new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        project.click();
+      });
+      const menu = f.host.querySelector('[role="dialog"][aria-label="项目"]')!;
+      expect(menu).not.toBeNull();
+      const search = menu.querySelector<HTMLInputElement>('input[aria-label="搜索项目"]')!;
+      expect(f.host.activeElement).toBe(search);
+      const projects = () => [...menu.querySelectorAll('button[aria-pressed]')];
+      expect(projects()).toHaveLength(workspaceIds.length);
+      expect(menu.querySelector('button:not([aria-pressed])')?.textContent).toBe('添加项目…');
+      await act(async () => {
+        const setValue = Object.getOwnPropertyDescriptor(
+          f.dom.window.HTMLInputElement.prototype,
+          'value',
+        )!.set!;
+        setValue.call(search, '  WORK  ');
+        search.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
+      });
+      expect(projects().map((row) => row.textContent)).toEqual(
+        workspaceIds.length ? ['Workspace'] : [],
+      );
+      expect(menu.querySelector('[role="status"]')?.textContent).toBe(
+        workspaceIds.length ? undefined : '没有匹配的项目',
+      );
+      await act(async () => {
+        search.dispatchEvent(
+          new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
         );
       });
-      const menu = f.host.querySelector('[role="menu"][aria-label="项目"]')!;
-      expect(menu).not.toBeNull();
-      expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(workspaceIds.length);
-      expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(workspaceIds.length ? 1 : 0);
-      expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(1);
-      expect(menu.querySelector('[role="menuitem"]')?.textContent).toBe('添加项目…');
+      expect(f.host.querySelector('[role="dialog"][aria-label="项目"]')).toBeNull();
+      await f.until(() => f.host.activeElement?.getAttribute('aria-label') === '项目');
+      await f.click('项目');
+      const reopened = f.host.querySelector('[role="dialog"][aria-label="项目"]')!;
+      expect(reopened.querySelector<HTMLInputElement>('input')?.value).toBe('');
+      expect(reopened.querySelectorAll('button[aria-pressed]')).toHaveLength(workspaceIds.length);
+      expect(reopened.querySelector('[aria-pressed="true"]')?.textContent).toBe(
+        workspaceIds.length ? 'Ordinary directory' : undefined,
+      );
       await act(async () => {
-        menu.dispatchEvent(
+        reopened.dispatchEvent(
           new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
         );
       });
@@ -4783,9 +4820,7 @@ test('new conversation can select a global skill before choosing a project', asy
     await act(async () => {
       const project = f.host.querySelector<HTMLButtonElement>('[aria-label="项目"]')!;
       project.focus();
-      project.dispatchEvent(
-        new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-      );
+      project.click();
     });
     await f.click('添加项目…');
     await f.until(
@@ -4920,15 +4955,13 @@ test('optional branch read failures stay silent and leave the selected project r
     await act(async () => {
       const project = f.host.querySelector<HTMLButtonElement>('[aria-label="项目"]')!;
       project.focus();
-      project.dispatchEvent(
-        new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-      );
+      project.click();
     });
     f.rejectBranch();
     await act(async () => {
-      const option = [...f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-        (item) => item.textContent === 'Ordinary directory',
-      );
+      const option = [
+        ...f.host.querySelectorAll<HTMLElement>('[role="dialog"][aria-label="项目"] button'),
+      ].find((item) => item.textContent === 'Ordinary directory');
       expect(option).toBeDefined();
       option!.click();
     });
@@ -10181,6 +10214,77 @@ test('draft feedback does not replay an earlier autosave Toast after the explici
     expect(f.host.querySelector('.native-toast-card')).toBeNull();
     expect(promptValue(f.input('当前会话私有草稿'))).toBe('unsaved text remains');
     expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('projectless selection preserves the draft, retries its original first conversation and opens the ungrouped history', async () => {
+  const f = fixture(true, true, 'accept_edits', { projectless: true });
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('在 Workspace 中新建对话');
+    await f.edit('独立工作目录里的首条消息');
+    await f.chooseModel();
+    await f.until(
+      () =>
+        f.host.activeElement === f.input() ||
+        f.host.activeElement?.getAttribute('data-model-trigger') === 'true',
+    );
+    await f.click('项目');
+    await f.click('不在项目中工作');
+    expect(f.host.querySelector('button[aria-label="项目"]')?.textContent).toBe('不在项目中工作');
+    expect(f.host.querySelector('[aria-label="分支"]')).toBeNull();
+    expect(promptValue(f.input())).toBe('独立工作目录里的首条消息');
+    expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
+
+    await f.click('发送首条消息');
+    const failed = await f.resolve('failed', false, 'projectless_workspace_unavailable');
+    expect(failed.creation.workspaceId).toBe(`projectless-${failed.creation.sessionId}`);
+    expect(promptValue(f.input())).toBe('独立工作目录里的首条消息');
+    await f.click('发送首条消息');
+    const accepted = await f.resolve('accepted');
+    expect(accepted.creation).toEqual(failed.creation);
+    expect(accepted.intent.commandId).not.toBe(failed.intent.commandId);
+    await f.until(() => f.selected() === accepted.creation.sessionId);
+    await f.until(() => !!f.host.querySelector('[aria-label="无项目会话"] .session-row'));
+    expect(f.host.querySelector('[aria-label="无项目会话"] .session-row.selected')).not.toBeNull();
+    expect(f.host.body.textContent).toContain('独立工作目录里的首条消息');
+
+    await f.reconnect();
+    await f.until(
+      () =>
+        f.selected() === accepted.creation.sessionId &&
+        !!f.host.querySelector('[aria-label="无项目会话"] .session-row'),
+    );
+    expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an empty desktop project list makes projectless preparation the default', async () => {
+  const f = fixture(false, true, 'accept_edits', {
+    projectless: true,
+    workspaceIds: [],
+    withoutSelection: true,
+  });
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    expect(f.host.querySelector('button[aria-label="项目"]')?.textContent).toBe('不在项目中工作');
+    expect(f.host.querySelector('.new-conversation-welcome h1')?.textContent).toBe(
+      '今天想完成什么？',
+    );
+    await f.edit('空项目列表也能直接发消息');
+    await f.chooseModel();
+    expect(f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled).toBe(
+      false,
+    );
+    expect(
+      f.calls.some(
+        (call) => call.method === 'conversation.branch' || call.method === 'conversation.send',
+      ),
+    ).toBe(false);
   } finally {
     await f.close();
   }
