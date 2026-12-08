@@ -217,7 +217,13 @@ Native 使用现有 SDK 的单次 `observe({reconnect:false})`，由 Main 原观
 
 同 generation／Store／Session／selection／historyEpoch 的 ready 与显式选择共用一次原激活结果；ready 水位更高时只补新鲜读取，失败或低于目标不能开放准入。Renderer 的 attach 若已带恢复选择，沿该准确结果建立模型、草稿和历史 reader，不再提交第二次 select。首次输入的后续原回执查询也沿用已经选中的 activation；读取失败由同 nonce 的既有只读重试恢复，不为准备页另起激活。实际重载原会话的协调 POST 从2次降为1次、View GET从9次降为6次，业务 POST 为0；这是该次请求计数，未取得 Native 启动耗时分布。
 
-首次创建的会话先进入已核实目录时，[Native renderer](src/native.tsx)按原 Store／Workspace／Session 及仍打开的首次提交页立即给出侧栏选中目标，不再等待首次回执、selection 或模型读取。未确认目录、已删除／child 行、被拒绝的创建和后来页面不取得该展示目标。共享页面的 `sidebarSelected` 只接管导航高亮，正文 `selected`、原输入节点与准备／操作准入保持原链路，该展示更新不提交 Main 选择或额外业务。
+[Native renderer](src/native.tsx)用本次首发的 Session ID 在所属项目顶部先显示临时行，并仅在原发起页选中它、显示会话顶栏。两处复用首条输入的临时标题，等真实目录中同 ID 的已保存标题接管，导航与菜单仍以正式目录为准。Store 在首条输入应用后发布正式目录行。局部准备失败或首发结果待核实时退回既有草稿或回执核对。首发和已有会话启动新轮均沿原命令身份显示“正在准备回复…”，实际 Run 和保存的对话接管原位置。正常的草稿保存与权限准入继续控制业务派发。[首发及续发 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)覆盖待保存、标题与单行接管、迟到响应及执行接管。
+
+新对话准备页和普通首发等待选择接管时，[Native renderer](src/native.tsx)通过共享 SessionPage 隐藏摘要与右侧详情，浏览面板的标签恢复也停用。正式会话接管后可手动打开右栏，新会话的摘要采用独立的初始收起状态，防止宽窗自动展开或继承先前的摘要选择。已有会话的浏览标签按原会话范围恢复。[首发右栏回归](test/isolated/native-new-conversation-dom.test.tsx)从打开右栏的已有会话切入新对话并扣住选择回执，核对右栏隐藏、标题与回复占位同步、输入焦点和正式会话接管。
+
+2026-12-08 在 macOS arm64 隔离 Electron 窗口使用合成模型，按 1100px 与 1780px 渲染宽度从已有会话切入新对话。165 个准备阶段采样帧均未显示右侧面板或入口，右侧栏宽度均为零。两次首发的标题与回复占位分别在 18ms 和 9ms 出现。正式接管后至首轮回复，右侧没有自动展开。手动可打开摘要和浏览面板，返回已有会话恢复原浏览标签。
+
+[Main 首发准备](electron/conversation.ts)在同一次提交内确认新建普通文本根会话后，使用现有 Session State 读取身份及活动 Run，照常读取待办交互和权限。工作区信任与权限模式仍走原准入及回执。首条命令日志复用该次验证过的会话范围。已有会话的选择和重连、首发恢复、切分支、Worktree 与附件首发沿各自原流程。[主进程首发回归](test/native-conversation.test.ts)核对读路径、原权限回执和阅读选择隔离。
 
 2026-11-10，完整首次会话 DOM 111项／2378断言、共享页面与侧栏两个完整文件25项／313断言通过；新增回归先复现“行已出现但无选中”，再核首条回执前、selection／模型读取持有期间、输入焦点／草稿及迟到目录／回执不覆盖后来选择。全仓6716文件／9项目类型检查通过。Windows／Bun1.4.4／Electron44.3.0 的相同隔离 Native 制品中，旧renderer直到回执释放才选中新行；修复后10个可见变化状态里，新行首次出现即为唯一导航选中项，fallback到AI标题及完整读取接管均保原行、原输入节点和下一条草稿，每条用户消息单份，实际仅一次`conversation.send`及一次`run.start`，原Run真实completed。测试后台按键未提交的样本保留，前台可见驱动补验无页面异常；普通renderer诊断关闭，使用本地合成Provider，不外推安装版或远端模型资格。本机原始证据已缺失。
 
@@ -1097,7 +1103,7 @@ macOS 复用上述玻璃透明层、左栏灰色叠层、设置遮盖、导航�
 
 会话标题的键盘焦点框绘制在整行内缘，与悬停和选中背景共用边界。Tab 聚焦行尾更多按钮时显示按钮自身的焦点框，按 Esc 关闭菜单后焦点回到该按钮。2026-11-28 在 150% 显示缩放的 Windows 实窗以深浅主题核对方向键移动、Tab 与 Shift+Tab、Enter 打开菜单或会话、Esc 关闭菜单及鼠标点击。 [共享样式](../../packages/ui/src/desktop/style.css)
 
-Native消费[UI共享语义色](../../packages/ui/README.md#原桌面展示层)的深浅两套红、暖橙、绿、蓝和紫：应用确认及提供商删除按钮使用独立实色填充阶，提供商错误／成功／信息提示使用对应文字、边框与底色；未读提醒、浏览器标注及错误页图标沿信息蓝色。实际网页中的[可信浏览器装饰](electron/browser-decoration.ts)使用同族中蓝固定值，2px内框及白描边光标在网页深浅底色上保持可见，不读取网页主题或引入新的执行权限。权限确认、操作准入、取消与原数据身份保持；组件配色验证与适用范围归上述UI owner。
+Native消费[UI共享语义色](../../packages/ui/README.md#原桌面展示层)的深浅两套红、暖橙、绿、蓝和紫：应用确认及提供商删除按钮使用独立实色填充阶，提供商错误／成功／信息提示使用对应文字、边框与底色；浏览器标注及错误页图标沿信息蓝色。实际网页中的[可信浏览器装饰](electron/browser-decoration.ts)使用同族中蓝固定值，2px内框及白描边光标在网页深浅底色上保持可见，不读取网页主题或引入新的执行权限。权限确认、操作准入、取消与原数据身份保持；组件配色验证与适用范围归上述UI owner。
 
 2026-11-01，设置分类恢复持续选中高亮：Windows x64／Electron44.3.0、独立Profile及普通生产renderer实际核常规、MCP、Skills、提供商与模型四项，鼠标移开后仍只有当前项保留底色；Tab把焦点移到Skills时仍保留MCP选中，Enter后选中转到Skills，键盘焦点环保持，返回原页面正常。零模型请求，窗口正常退出0，5个所属进程全部结束。本轮仅改CSS及当前文档，未改页面状态或TypeScript；原窗口动作DOM结果沿用前轮，CSS Biome与文档检查通过，不扩展安装或其他平台资格。本机原始证据已缺失。
 
@@ -1924,7 +1930,7 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 2026-11-06，`8364d9e40` 加本轮工作树／Windows x64／Bun1.4.4：以 `bun test --parallel=1 --max-concurrency=1` 定向运行共享 Sidebar、Native 目录及后端／Client 相关整文件，共34项／737断言通过，原macOS真实 Git Tool／Job场景在Windows按既有条件跳过1项；其新增HTTP目录断言未计实机通过。跨层目录回归实际走SQLite持久回执→Service→生成SDK，核失败／未知不误标、Fork omit、冷只读与零写入。`bun apps/desktop/test/session-shell-browser-runner.fixture.ts --worktree-indicator` 在Chrome156.0.8078.80通过深浅主题×200／300px导航四组40阶段；逐阶段核创建→运行／待输入→切换→完成未读→刷新→已读→提示→完整UI重挂，正文消息、输入位置与阅读位置保持，786帧图标节点未替换、页面异常0。沙箱内首次Chrome启动失败，成功结果来自批准后的同一隔离运行器。全仓typecheck、API生成一致性、定向Biome、边界／workspace／测试归属及文档检查通过。该浏览器使用隔离目录桥，不执行真实Git或模型，不取得完整Electron安装版或其他平台资格。本机原始证据已缺失。
 
-[完成提醒](src/native-turn-notifications.ts)沿完整目录中准确的最新 Run ID、inactive 与 terminal status 生成本机未读状态，通过共享 Sidebar 的 `hasUnreadTurn` 在右侧显示蓝色光点。[Main 私有库](electron/private-data.ts)在首次已读写入时惰性迁移到 DB12 的 `session_read_turns`，以 Store／Session 为主键，仅保存最后已读 Run ID 与终态；旧草稿、队列、定时任务及其他 journal 保留，沿原私有路径检查、FULL 与原子事务，不改变业务 Store、公开 API 或工具版本。选择此位置的理由归[取舍](../../.agents/notes/implemented/bug-fix/2026-11-04-native-turn-read-receipts.md)。
+[完成提醒](src/native-turn-notifications.ts)沿完整目录中准确的最新 Run ID、inactive 与 terminal status 生成本机未读状态，通过共享 Sidebar 的 `hasUnreadTurn` 在右侧显示随深浅主题变化的灰色圆点。[Main 私有库](electron/private-data.ts)在首次已读写入时惰性迁移到 DB12 的 `session_read_turns`，以 Store／Session 为主键，仅保存最后已读 Run ID 与终态；旧草稿、队列、定时任务及其他 journal 保留，沿原私有路径检查、FULL 与原子事务，不改变业务 Store、公开 API 或工具版本。选择此位置的理由归[取舍](../../.agents/notes/implemented/bug-fix/2026-11-04-native-turn-read-receipts.md)。
 
 目录的 `readTurns` 由 Main 从当前 Store 的私有库读取；首次读取未知时不把所有历史当作未读，后续失败保留该窗口已有的核实记录。[内部 IPC](electron/native-ipc.ts)的 `session.markRead` 沿原主 frame／generation 门禁，Main 再核当前选择、原 Store、准确 Run inactive／终态与最新目录一致后写库。renderer 只在实际会话页面可见、历史完整且读取资格有效时提交；已经显示的圆点等 SQLite 提交成功后才消失，保存失败保留提醒并可随后续观察重试。持续查看的活动 Run 在当前页面结束时，按 generation／Store／Session／Run 保留观察身份，在普通历史刷新和已读保存期间不先插入圆点；此展示抑制不写已读事实，切走、隐藏窗口、读取失败或保存失败立即恢复未提交的提醒。切换等待、失败、设置页及隐藏窗口不消费提醒；完整退出、开发随机端口或制品路径变化不影响数据库记录，下一 Run 或恢复后不同终态重新提醒，不写 Runtime、最近消息时间或执行状态。
 

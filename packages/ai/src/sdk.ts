@@ -19,6 +19,7 @@ import type {
   Json,
   ModelAdapter,
   ModelRequest,
+  ModelStreamOptions,
   ModelUsage,
   NativeWebSearchCapability,
 } from './index';
@@ -47,12 +48,27 @@ const compatibleSnapshots = new WeakMap<
 const providerDiagnosticCredentials = new WeakMap<object, readonly string[]>();
 const officialSearchBindings = new WeakSet<object>();
 const querySearchBindings = new WeakSet<object>();
+const codexSessionBindings = new WeakMap<object, string>();
 export const CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
 const nativeToolName = 'web_search';
 const nativeDialect = 'openai-web-search';
 const nativeSerializer = 'openai-4.0.19-websearch-backport-v1';
 const deepSeekBindings = new WeakMap<object, DeepSeekHistory>();
 const responseBindings = new WeakMap<object, string>();
+
+async function codexSessionId(
+  binding: string,
+  session: NonNullable<ModelStreamOptions['session']>,
+): Promise<string> {
+  const identity = JSON.stringify([
+    'kite-codex-session',
+    binding,
+    session.storeId,
+    session.sessionId,
+  ]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 function wireObject(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -418,7 +434,7 @@ export function createSdkModelAdapter(options: {
     },
     nativeWebSearchCapability,
     describeRequest,
-    async *stream(request, { signal }) {
+    async *stream(request, { signal, session }) {
       signal.throwIfAborted();
       const model = models.get(request.modelId);
       if (!model) throw new Error('model_not_bound');
@@ -508,11 +524,15 @@ export function createSdkModelAdapter(options: {
       const history = messages(request, names.encode, binding, await deepSeek?.restore(request));
       try {
         const { reasoningEffort, ...settings } = presets.get(request.modelId) ?? {};
+        const codexBinding = codexSessionBindings.get(model as object);
+        const sessionId =
+          session && codexBinding ? await codexSessionId(codexBinding, session) : undefined;
         let continuation: Json | undefined;
         let oversizedNativeHistory = false;
         const response = streamText({
           model,
           ...settings,
+          ...(sessionId ? { headers: { 'session-id': sessionId } } : {}),
           ...(binding
             ? {
                 providerOptions: {
@@ -1025,6 +1045,8 @@ export function createCompatibleModelBinding(options: {
     );
   if (official) officialSearchBindings.add(model);
   if (querySearch) querySearchBindings.add(model);
+  if (identity !== undefined && options.baseURL === CODEX_BASE_URL)
+    codexSessionBindings.set(model, identity.value);
   if (protocol === 'responses')
     responseBindings.set(
       model,

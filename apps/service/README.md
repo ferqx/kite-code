@@ -1142,6 +1142,8 @@ saved 要求 Command applied、准确原 Execution 状态、非准备下一 atte
 
 私有绑定复用 SDK Responses。派发前重新核验账户，向绑定的固定端点提交请求并拒绝重定向，继续使用原取消信号。相同来源与账户轮换凭据后，后续轮次及冷重建仍可延续私有推理状态。来源、账户、模型或端点变化隔离旧状态。凭据刷新由登录来源负责。缺失、过期、格式错误和无法读取均返回有限公开错误，其他协议与模型仅由显式选择确定。
 
+ChatGPT／Codex 会话请求通过 `session-id` 复用缓存路由。SDK 用本机登录来源、Store 和实际执行会话派生该值。同一会话的后续轮次、同账户凭据轮换和同 Store 服务重建复用该值。独立会话、子会话、Store 或登录来源各自隔离。用户模型、思考程度和缓存用量仍沿现有选择与供应商回执。
+
 [认证与传输回归](test/isolated/codex-auth.test.ts)、[用户源偏好](test/isolated/user-configuration.test.ts)和[真实 Service／Client／SQLite 集成](test/isolated/codex-connection.test.ts)分别覆盖文件与账户绑定、只读发现、工具链，以及凭据轮换和冷重建。无效可选目录的手动路由和 Shell 证据见[默认 Host 与原生 Shell](test/isolated/shell-configuration.test.ts)。
 
 ## 会话模型协议

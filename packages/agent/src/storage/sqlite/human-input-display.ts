@@ -21,14 +21,57 @@ const same = (a: Row, b: Row) =>
   a.subject_id === b.subject_id;
 const intact = (row: Row) => digest(object(row.request_json)) === row.request_digest;
 
+/** Shared by input verification and display within one root Session context page. */
+export function readHumanInputPage(db: SqliteOperations, sessionId: string, messages: Row[]) {
+  const commandIds = new Set<string>();
+  const runIds = new Set<string>();
+  for (const message of messages) {
+    if (message.role !== 'user' || message.fork_source_message_id || message.run_id === null)
+      continue;
+    const { sourceIds } = object(message.source_json);
+    if (!Array.isArray(sourceIds) || sourceIds.length !== 1 || typeof sourceIds[0] !== 'string')
+      continue;
+    commandIds.add(sourceIds[0]);
+    runIds.add(String(message.run_id));
+  }
+  if (!runIds.size) return;
+  const runKeys = JSON.stringify([...runIds]);
+  const runs = db.rows(
+    'SELECT * FROM run WHERE session_id=? AND id IN (SELECT value FROM json_each(?))',
+    sessionId,
+    runKeys,
+  );
+  for (const run of runs) commandIds.add(String(run.origin_command_id));
+  const commands = db.rows(
+    'SELECT * FROM command WHERE id IN (SELECT value FROM json_each(?))',
+    JSON.stringify([...commandIds]),
+  );
+  // Session sequence is unique, so SQLite returns the id from the row with min(seq).
+  const firstInputs = db.rows(
+    `SELECT run_id, id, min(seq) FROM message
+     WHERE session_id=? AND role='user' AND run_id IN (SELECT value FROM json_each(?))
+     GROUP BY run_id`,
+    sessionId,
+    runKeys,
+  );
+  return {
+    commands: new Map(commands.map((command) => [String(command.id), command])),
+    runs: new Map(runs.map((run) => [String(run.id), run])),
+    firstInputs: new Map(firstInputs.map((input) => [String(input.run_id), input.id])),
+  };
+}
+
+export type HumanInputPage = NonNullable<ReturnType<typeof readHumanInputPage>>;
+
 /** Presentation proof comes from sealed SQL relations, never message source metadata. */
 export function humanInputDisplay(
   db: SqliteOperations,
   message: Row,
   source: Record<string, Json>,
+  page?: HumanInputPage,
 ): MessageRecord['humanInput'] {
   if (message.fork_source_message_id === null || message.fork_source_message_id === undefined)
-    return originalHumanInputDisplay(db, message, source);
+    return originalHumanInputDisplay(db, message, source, page);
   if (message.role !== 'user' || message.run_id !== null) return;
   const creator = db.row(
     "SELECT c.subject_id FROM session s JOIN command c ON c.session_id=s.root_id AND c.kind='session.create' WHERE s.id=?",
@@ -78,6 +121,7 @@ function originalHumanInputDisplay(
   db: SqliteOperations,
   message: Row,
   source: Record<string, Json>,
+  page?: HumanInputPage,
 ): MessageRecord['humanInput'] {
   if (
     message.role !== 'user' ||
@@ -87,14 +131,15 @@ function originalHumanInputDisplay(
     typeof source.sourceIds[0] !== 'string'
   )
     return;
-  const command = db.row('SELECT * FROM command WHERE id=?', source.sourceIds[0]);
-  const run = db.row(
-    'SELECT * FROM run WHERE id=? AND session_id=?',
-    message.run_id!,
-    message.session_id!,
-  );
+  const command = page
+    ? page.commands.get(source.sourceIds[0])
+    : db.row('SELECT * FROM command WHERE id=?', source.sourceIds[0]);
+  const run = page
+    ? page.runs.get(String(message.run_id))
+    : db.row('SELECT * FROM run WHERE id=? AND session_id=?', message.run_id!, message.session_id!);
   if (
     !command ||
+    command.target_command_id === null ||
     !run ||
     !intact(command) ||
     command.session_id !== message.session_id ||
@@ -123,15 +168,17 @@ function originalHumanInputDisplay(
   )
     return;
   if (processing) {
-    const initial = db.row(
-      "SELECT id FROM message WHERE session_id=? AND run_id=? AND role='user' ORDER BY seq LIMIT 1",
-      message.session_id!,
-      run.id!,
-    );
+    const initial = page
+      ? page.firstInputs.get(String(run.id))
+      : db.row(
+          "SELECT id FROM message WHERE session_id=? AND run_id=? AND role='user' ORDER BY seq LIMIT 1",
+          message.session_id!,
+          run.id!,
+        )?.id;
     if (
       receipt.processingCommandId !== command.id ||
       object(command.receipt_json).runId !== run.id ||
-      initial?.id !== message.id
+      initial !== message.id
     )
       return;
   } else if (

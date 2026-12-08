@@ -256,3 +256,30 @@ test('confirmed worktree history appears once and persists beside running, input
     await f.close();
   }
 });
+
+test('unread status updates preserve session navigation and the More trigger', async () => {
+  const f = await fixture();
+  try {
+    await f.render({ actions: { manageSession: () => {} } });
+    const row = f.row('a0');
+    const more = () => row.parentElement!.querySelector<HTMLButtonElement>('.session-more');
+    const trigger = more();
+    expect(trigger).not.toBeNull();
+
+    f.changeSession('a0', { hasUnreadTurn: true });
+    await f.render();
+    expect(f.row('a0')).toBe(row);
+    expect(row.querySelector('.session-unread-dot')).not.toBeNull();
+    expect(more()).toBe(trigger);
+    expect(trigger!.hidden || trigger!.parentElement!.hidden).toBe(false);
+    await act(async () => row.click());
+    expect(f.calls).toEqual(['open:a0']);
+
+    f.changeSession('a0', { hasUnreadTurn: false });
+    await f.render();
+    expect(row.querySelector('.session-unread-dot')).toBeNull();
+    expect(more()).toBe(trigger);
+  } finally {
+    await f.close();
+  }
+});

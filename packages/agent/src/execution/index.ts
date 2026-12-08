@@ -1443,7 +1443,10 @@ export class UnifiedExecution {
       modelInvoked = true;
       const boundRequest = await boundModelHistory(modelRequest, model);
       scope.signal.throwIfAborted();
-      for await (const event of model.stream(boundRequest, { signal: scope.signal })) {
+      for await (const event of model.stream(boundRequest, {
+        signal: scope.signal,
+        session: { storeId: scope.run.originStoreId, sessionId: scope.run.sessionId },
+      })) {
         if (finish) throw new AgentError('model_event_after_finish');
         const contentStarted =
           event.type === 'text_delta' && event.text.length > 0 && content.length === 0;

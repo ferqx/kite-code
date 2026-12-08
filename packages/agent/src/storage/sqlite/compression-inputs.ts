@@ -3,7 +3,7 @@ import { canonicalJson } from '../../json';
 import { AgentError, type Json } from '../types';
 import { verifyFirstActivation } from './child-first-activation';
 import { messageOriginRow } from './context-lineage';
-import { humanInputDisplay } from './human-input-display';
+import { type HumanInputPage, humanInputDisplay } from './human-input-display';
 import type { SqliteOperations } from './operations';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -223,17 +223,20 @@ export function originalCompressionInput(
   db: SqliteOperations,
   selected: Row,
   subjectId: string,
+  rootPage?: HumanInputPage,
 ): { duplicateOfMessageId?: string } | null {
   if (selected.role !== 'user' || selected.status !== 'complete') return null;
   try {
     const row = selected.fork_source_message_id
       ? messageOriginRow(db, selected, subjectId)
       : selected;
-    if (agentCompressionInput(db, row, subjectId)) return {};
-    // Public human admission belongs to a group root. A damaged Agent marker
-    // must not downgrade a child-local command to the direct human protocol.
-    if (db.row('SELECT parent_id FROM session WHERE id=?', row.session_id!)?.parent_id !== null)
-      return null;
+    const page = row === selected ? rootPage : undefined;
+    if (!page) {
+      if (agentCompressionInput(db, row, subjectId)) return {};
+      // A damaged Agent marker must not downgrade child input to direct human admission.
+      if (db.row('SELECT parent_id FROM session WHERE id=?', row.session_id!)?.parent_id !== null)
+        return null;
+    }
     const body = object(row.source_json);
     if (
       !Array.isArray(body.sourceIds) ||
@@ -241,12 +244,12 @@ export function originalCompressionInput(
       typeof body.sourceIds[0] !== 'string'
     )
       return null;
-    const command = db.row('SELECT * FROM command WHERE id=?', body.sourceIds[0]);
-    const run = db.row(
-      'SELECT * FROM run WHERE id=? AND session_id=?',
-      row.run_id!,
-      row.session_id!,
-    );
+    const command = page
+      ? page.commands.get(body.sourceIds[0])
+      : db.row('SELECT * FROM command WHERE id=?', body.sourceIds[0]);
+    const run = page
+      ? page.runs.get(String(row.run_id))
+      : db.row('SELECT * FROM run WHERE id=? AND session_id=?', row.run_id!, row.session_id!);
     if (
       !command ||
       !run ||
@@ -269,7 +272,7 @@ export function originalCompressionInput(
       !same(body.files, request.files)
     )
       return null;
-    const legacy = humanInputDisplay(db, selected, object(selected.source_json));
+    const legacy = humanInputDisplay(db, selected, object(selected.source_json), page);
     if (legacy)
       return legacy.duplicateOfMessageId
         ? { duplicateOfMessageId: legacy.duplicateOfMessageId }
@@ -277,7 +280,12 @@ export function originalCompressionInput(
     // Historical interpretation commands need their original proof, not a
     // fallback to the modern direct-admission protocol.
     if (command.target_command_id !== null) return null;
-    const runOrigin = db.row('SELECT * FROM command WHERE id=?', run.origin_command_id!);
+    const runOrigin =
+      run.origin_command_id === command.id
+        ? command
+        : page
+          ? page.commands.get(String(run.origin_command_id))
+          : db.row('SELECT * FROM command WHERE id=?', run.origin_command_id!);
     if (
       !runOrigin ||
       runOrigin.session_id !== row.session_id ||
@@ -292,15 +300,14 @@ export function originalCompressionInput(
     )
       return null;
     if (command.kind === 'run.start') {
-      if (
-        run.origin_command_id !== command.id ||
-        db.row(
-          "SELECT id FROM message WHERE session_id=? AND run_id=? AND role='user' ORDER BY seq LIMIT 1",
-          row.session_id!,
-          run.id!,
-        )?.id !== row.id
-      )
-        return null;
+      const firstInput = page
+        ? page.firstInputs.get(String(run.id))
+        : db.row(
+            "SELECT id FROM message WHERE session_id=? AND run_id=? AND role='user' ORDER BY seq LIMIT 1",
+            row.session_id!,
+            run.id!,
+          )?.id;
+      if (run.origin_command_id !== command.id || firstInput !== row.id) return null;
     } else if (
       receipt.messageId !== row.id ||
       receipt.contextSelectionId !== command.input_context_selection_id ||

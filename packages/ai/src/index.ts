@@ -141,16 +141,19 @@ export type ModelEvent =
       readonly continuation?: Json;
     };
 
+export interface ModelStreamOptions {
+  readonly signal: AbortSignal;
+  /** The host's admitted execution scope, outside the model input. */
+  readonly session?: { readonly storeId: string; readonly sessionId: string };
+}
+
 export interface ModelAdapter {
   /** A one-way destination identifier for host-sealed private assistant history. */
   privateHistoryBinding?(modelId: string): Promise<string | undefined>;
   nativeWebSearchCapability?(modelId: string): NativeWebSearchCapability;
   /** Pure binding facts, captured before dispatch. Absence means adapter metadata is unavailable. */
   describeRequest?(request: ModelRequest): ModelAdapterSnapshot;
-  stream(
-    request: ModelRequest,
-    options: { readonly signal: AbortSignal },
-  ): AsyncIterable<ModelEvent>;
+  stream(request: ModelRequest, options: ModelStreamOptions): AsyncIterable<ModelEvent>;
 }
 
 export interface FixedModel extends ModelAdapter {

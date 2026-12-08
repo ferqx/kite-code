@@ -20,6 +20,8 @@
 
 可选入口 `@kite-ai/ai/sdk` 通过 `createSdkModelAdapter` 绑定显式 SDK LanguageModels。每次流请求只有一次 Provider 尝试，使用 `maxRetries: 0` 和 `stepCountIs(1)`。工具声明不带执行回调；完整调用在 finish 后交给 Agent Loop 授权。消息正文、assistant 工具调用与配对工具结果映射到 SDK 消息。来源 ID、请求 ID 和定义版本仍作为宿主出处保留在原中立请求中；凭据与 Provider 绑定配置不会成为 ModelRequest 字段或流事件。
 
+Adapter 的流选项可携带宿主核实的 Store 与会话身份。只有固定 ChatGPT／Codex endpoint 上显式绑定的本机登录使用这些字段，在派发时结合登录来源摘要派生 `session-id` 请求头。派生值仅用于 HTTP 缓存路由，模型请求正文、适配器配置快照和私有历史绑定各沿原合同。
+
 `createCompatibleModelBinding` 是接受显式 endpoint、模型和私有凭据的宿主工厂，直到流请求开始才建立连接。兼容用量转换保留缺失测量：未知输入/输出 token 数为 `null`，缺失的可选计数不输出。遇到过滤或未知终态原因、不完整调用、传输错误或缺少 Provider finish 的流时，适配器明确失败；不伪造 stop、不重试，也不执行工具。它抑制 SDK 错误日志，交付公开失败分类。兼容服务提供可展示的错误时，额外保留有限的状态、错误码和短消息。真实 AbortSignal 传递到 HTTP 传输。
 
 适配器用 Chat Completions 的 `tool_calls[].index` 和 Responses 的 `output_index` 确定模型调用顺序。SDK 即使先收到后项的工具名称或完成事件，也在完整批次验证后按原索引交给 Agent Loop。索引冲突或缺少配对时，整批以不完整模型响应结束。重送 Responses 历史时，适配器按原 `toolCalls` 映射已保存的工具片段并保留 Provider 标识。Agent 同顺序交回配对回执。[Chat Completions 请求回归](test/sdk.test.ts)覆盖延迟名称与索引冲突，[Responses 请求回归](../../apps/service/test/isolated/responses-loop.test.ts)核乱序到达、工具实际结算和请求里的调用／回执顺序。

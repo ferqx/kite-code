@@ -637,7 +637,7 @@ function fixture(
     refreshWhileSelecting: () => act(async () => watcher?.({ kind: 'changed', generation: 1 })),
     releaseModels: () => act(async () => releaseModels?.()),
     selected: () => selected,
-    publishFirstCreation: async (confirmed = false, publishProvisional = false) => {
+    publishFirstCreation: async (confirmed = false, publishProvisional = false, title?: string) => {
       const send = [...calls]
         .reverse()
         .find((call) => call.method === 'conversation.send') as Extract<
@@ -647,8 +647,10 @@ function fixture(
       if (
         (!options.provisionalFirst || publishProvisional) &&
         !sessions.some((item) => item.id === send.creation.sessionId)
-      )
-        sessions.push(session(send.creation.sessionId));
+      ) {
+        const created = session(send.creation.sessionId);
+        sessions.push(title === undefined ? created : { ...created, title });
+      }
       if (confirmed)
         creationSubmissions.push({
           input: options.provisionalFirst
@@ -659,6 +661,12 @@ function fixture(
       publishDirectory = true;
       await act(async () => watcher?.({ kind: 'changed', generation: 1 }));
       return send;
+    },
+    publishTitle: async (sessionId: string, title: string) => {
+      const index = sessions.findIndex((session) => session.id === sessionId);
+      sessions[index] = { ...sessions[index]!, title };
+      publishDirectory = true;
+      await act(async () => watcher?.({ kind: 'changed', generation: 1 }));
     },
     holdSelection: () => {
       holdSelection = true;
@@ -2081,6 +2089,8 @@ test('an original pending input precedes its Run status and reply while saved us
     await f.edit('original before its reply', '当前会话私有草稿');
     await f.click('发送明确的新轮次');
     expect(f.host.querySelector('.composer-action')?.getAttribute('aria-busy')).toBe('true');
+    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
+    assertUserFirst();
     const commandId = submitted!.intent.commandId;
     const active = {
       id: 'early-observed-run',
@@ -2671,7 +2681,7 @@ for (const phase of ['accepted', 'failed'] as const)
       const user = f.host.querySelector('.message.user');
       expect(user?.textContent).toContain(prompt);
       expect(f.host.querySelector('.composer-action')?.getAttribute('aria-busy')).toBe('true');
-      expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在创建会话…');
+      expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
 
       const send = await f.publishFirstCreation(true);
       const sessionId = send.creation.sessionId;
@@ -2737,11 +2747,11 @@ test('a first Session row with its applied input ends sending before the respons
     const original = f.host.querySelector('.message.user');
     expect(original?.classList.contains('sending')).toBe(true);
     expect(action().getAttribute('aria-busy')).toBe('true');
-    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在创建会话…');
+    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
 
     await f.publishFirstCreation(true);
     expect(action().getAttribute('aria-busy')).toBe('true');
-    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在创建会话…');
+    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
     await f.edit('下一条草稿');
 
     await f.publishFirstCreation(false, true);
@@ -2762,22 +2772,93 @@ test('a first Session row with its applied input ends sending before the respons
   }
 });
 
-test('a confirmed first Session row is selected before its send receipt and prepared readers without moving the editor focus', async () => {
+test('new conversations and pending first sends omit right-side content until Session handoff', async () => {
+  const f = fixture(true);
+  try {
+    await act(async () => f.root.render(<NativeDesktop nativeWindow />));
+    await f.until(() => !!f.host.querySelector('.native-window-titlebar'));
+    const browserToggle = () => f.host.querySelector('button[aria-label="浏览面板"]');
+    const summaryToggle = () => f.host.querySelector('button.environment-information-toggle');
+    const expectNoRightPanels = () => {
+      expect(summaryToggle()).toBeNull();
+      expect(browserToggle()).toBeNull();
+      expect(f.host.querySelector('button[aria-label="变更"]')).toBeNull();
+      expect(f.host.querySelector('button[aria-label="执行轨迹"]')).toBeNull();
+      expect(f.host.querySelector('#session-environment-information, #session-tabs')).toBeNull();
+      expect(f.host.querySelector('#details-resize')?.getAttribute('data-open')).toBe('false');
+    };
+
+    await f.click('浏览面板');
+    expect(browserToggle()?.getAttribute('aria-expanded')).toBe('true');
+    await f.click('显示会话摘要');
+    expect(summaryToggle()?.getAttribute('aria-expanded')).toBe('true');
+    await f.click('在 Workspace 中新建对话');
+    expectNoRightPanels();
+    await f.edit('首发时隐藏右栏');
+    await f.chooseModel();
+    await f.click('发送首条消息');
+    expectNoRightPanels();
+    expect(f.host.querySelector('.breadcrumb strong')?.textContent).toBe('首发时隐藏右栏');
+    expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
+
+    const send = await f.publishFirstCreation(false, false, '');
+    await f.edit('接管期间继续编辑');
+    const editor = f.input();
+    editor?.focus();
+    f.holdSelection();
+    await f.resolve('accepted');
+    await f.until(() => f.selected() === send.creation.sessionId);
+    await f.publishTitle(send.creation.sessionId, '首发会话');
+    expectNoRightPanels();
+    expect(f.host.querySelector('.breadcrumb strong')?.textContent).toBe('首发会话');
+    expect(
+      f.host.querySelector('.session-row[aria-current="page"]')?.getAttribute('aria-label'),
+    ).toBe('首发会话');
+
+    await f.releaseSelection();
+    await f.until(() => !!f.input('当前会话私有草稿'));
+    expect(f.input('当前会话私有草稿')).toBe(editor);
+    expect(f.host.activeElement).toBe(editor);
+    expect(promptValue(editor)).toBe('接管期间继续编辑');
+    expect(browserToggle()?.getAttribute('aria-expanded')).toBe('false');
+    expect(summaryToggle()?.getAttribute('aria-expanded')).toBe('false');
+    await f.click('显示会话摘要');
+    expect(summaryToggle()?.getAttribute('aria-expanded')).toBe('true');
+    await f.click('浏览面板');
+    expect(browserToggle()?.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector('#session-tabs [role="tab"]')?.textContent).toBe('新标签页');
+    await f.click('后退');
+    await f.until(() => f.host.querySelector('.breadcrumb strong')?.textContent === 'Original A');
+    expect(browserToggle()?.getAttribute('aria-expanded')).toBe('true');
+  } finally {
+    await f.close();
+  }
+});
+
+test('the first Session header and selected row share the title before the send receipt and through handoff', async () => {
   for (const held of ['selection', 'models'] as const) {
     const f = fixture(true);
     try {
       await act(async () => f.root.render(<NativeDesktop nativeWindow />));
       await f.until(() => !!f.host.querySelector('.native-window-titlebar'));
       await f.click('在 Workspace 中新建对话');
-      await f.edit('first input with a delayed handoff');
+      await f.edit('11111111');
       await f.chooseModel();
+      expect(f.host.querySelector('.session-header') === null).toBe(true);
       await f.click('发送首条消息');
-      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+      const row = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
+      const header = f.host.querySelector('.session-header .breadcrumb strong')!;
+      expect(row.getAttribute('aria-label')).toBe('11111111');
+      expect(header.textContent).toBe('11111111');
+      expect(row.disabled).toBe(true);
+      expect(row.getAttribute('aria-current')).toBe('page');
       const editor = f.input()!;
       editor.focus();
-      const send = await f.publishFirstCreation();
-      const row = f.host.querySelector('.session-row[aria-label="新对话"]')!;
-      expect(row).not.toBeNull();
+      const send = await f.publishFirstCreation(false, false, '');
+      expect(f.host.querySelector('.session-row[aria-current="page"]') === row).toBe(true);
+      expect(row.getAttribute('aria-label')).toBe('11111111');
+      expect(header.textContent).toBe('11111111');
+      expect(row.disabled).toBe(false);
       expect(row.getAttribute('aria-current')).toBe('page');
       expect(row.classList.contains('selected')).toBe(true);
       expect(f.host.querySelectorAll('.session-row[aria-current="page"]')).toHaveLength(1);
@@ -2800,10 +2881,15 @@ test('a confirmed first Session row is selected before its send receipt and prep
       expect(f.host.querySelector('.session-row[aria-current="page"]')).toBe(row);
       expect(f.input()).toBe(editor);
       expect(promptValue(editor)).toBe('next editable prompt');
+      await f.publishTitle(send.creation.sessionId, '数字会话');
+      expect(row.getAttribute('aria-label')).toBe('数字会话');
+      expect(header.textContent).toBe('数字会话');
       if (held === 'selection') await f.releaseSelection();
       else await f.releaseModels();
       await f.until(() => !!f.input('当前会话私有草稿'));
       expect(f.host.querySelector('.session-row[aria-current="page"]')).toBe(row);
+      expect(f.host.querySelector('.session-header .breadcrumb strong') === header).toBe(true);
+      expect(header.textContent).toBe('数字会话');
       expect(f.input('当前会话私有草稿')).toBe(editor);
       expect(promptValue(editor)).toBe('next editable prompt');
       expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
@@ -2839,6 +2925,7 @@ test('a late first Session directory row and receipt cannot select over a later 
     expect(f.host.querySelector('.session-row[aria-current="page"]')).toBe(row);
     await f.resolve('accepted');
     expect(f.host.querySelector('.session-row[aria-current="page"]')).toBe(row);
+    expect(f.host.querySelector('.session-header .breadcrumb strong')?.textContent).toBe('Other B');
     expect(promptValue(f.input('当前会话私有草稿'))).toBe('saved B');
     expect(
       f.calls.filter(
@@ -4804,7 +4891,7 @@ test('a failed first send ends loading and reports through one Toast while the c
   }
 });
 
-test('a rejected provisional first send keeps its preparation and only a successful retry enters the sidebar', async () => {
+test('a rejected first send removes its temporary sidebar row and preserves its editable draft', async () => {
   const f = fixture(false, true, 'accept_edits', { provisionalFirst: true });
   try {
     await act(async () => f.root.render(<NativeDesktop />));
@@ -4812,14 +4899,18 @@ test('a rejected provisional first send keeps its preparation and only a success
     await f.edit('retryable provisional input');
     await f.chooseModel();
     await f.click('发送首条消息');
+    const pending = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]');
+    expect(pending?.disabled).toBe(true);
     const original = await f.publishFirstCreation(true);
-    expect(f.host.querySelector('.session-row[aria-label="新对话"]')).toBeNull();
+    expect(pending?.disabled).toBe(true);
+    expect(f.host.querySelector('.session-row[aria-current="page"]') === pending).toBe(true);
     expect(f.input('新对话草稿')).toBeDefined();
     expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
     await f.resolve('failed', true, 'caller_capacity_exceeded');
     await f.until(() => !!f.host.querySelector('.native-toast-card'));
     expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('消息未发送');
-    expect(f.host.querySelector('.session-row[aria-label="新对话"]')).toBeNull();
+    expect(pending?.isConnected).toBe(false);
+    expect(f.host.querySelector('.session-header') === null).toBe(true);
     expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
     expect(promptValue(f.input('新对话草稿'))).toBe('retryable provisional input');
     expect(
@@ -4850,7 +4941,7 @@ test('returning from scheduled tasks keeps an accepted first input in preparatio
     await f.click('定时任务');
     await f.click('新对话');
     expect(f.input('新对话草稿')).toBeDefined();
-    expect(f.host.querySelector('.session-row[aria-label="新对话"]')).toBeNull();
+    expect(f.host.querySelectorAll('.session-row[aria-current="page"]:disabled')).toHaveLength(1);
     expect(
       f.calls.some(
         (call) => call.method === 'select' && call.sessionId === first.creation.sessionId,
@@ -5023,7 +5114,7 @@ test('the first reply starts timing with its Run and keeps its place through dis
         user.compareDocumentPosition(status) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
       ).not.toBe(0);
     };
-    expectStatus('正在创建会话…');
+    expectStatus('正在准备回复…');
     expect(footer.textContent).toBe('');
     expect(footer.hasAttribute('data-default-visible')).toBe(false);
     f.holdSelection();
@@ -8769,6 +8860,8 @@ for (const editing of ['append', 'replace'] as const)
       expect((f.input() as HTMLTextAreaElement).readOnly).toBe(false);
       expect((f.input() as HTMLTextAreaElement).disabled).toBe(false);
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
+      expect(f.host.querySelector('.session-row[aria-current="page"]:disabled')).not.toBeNull();
+      expect(f.host.querySelector('.conversation-turn-notice')?.textContent).toBe('正在准备回复…');
       await f.click('发送首条消息');
       expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
       const edited = editing === 'append' ? `${original}\nAdditional detail` : 'Replacement 雪🙂';
@@ -8783,6 +8876,8 @@ for (const editing of ['append', 'replace'] as const)
       expect(f.host.activeElement).toBe(editor);
       expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('消息没有发送');
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(0);
+      expect(f.host.querySelector('.session-row[aria-label="新对话"]')).toBeNull();
+      expect(f.host.querySelector('.conversation-turn-notice')).toBeNull();
       expect(
         f.calls.filter((call) =>
           ['conversation.send', 'conversation.lookup', 'submit', 'lookup'].includes(call.method),

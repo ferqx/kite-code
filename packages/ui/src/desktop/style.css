@@ -720,10 +720,9 @@ body {
     width: 8px;
     height: 8px;
     flex: 0 0 8px;
-    margin-inline: 3px;
+    margin-inline: calc((var(--icon-button-size-xs) - 8px) / 2);
     border-radius: 50%;
-    background: var(--info-foreground);
-    box-shadow: 0 0 6px color-mix(in srgb, var(--info-foreground) 65%, transparent);
+    background: var(--muted-foreground);
   }
   :is(.primary-navigation .button, .session-row, .settings-navigation):active:is(
       :not(:disabled),
@@ -2335,7 +2334,9 @@ body {
 .kite-client :where(.space-heading, .session-heading) .sidebar-actions {
   padding-inline-end: 4px;
 }
-.kite-client .session-heading:has(> .session-row > [data-slot="spinner"]) > .sidebar-actions {
+.kite-client
+  .session-heading:has(> .session-row > :is([data-slot="spinner"], .session-unread-dot))
+  > .sidebar-actions {
   position: absolute;
   inset-inline-end: 0;
 }
@@ -2384,7 +2385,7 @@ body {
     pointer-events: auto;
   }
 
-  &:has(> .sidebar-actions) > .session-row > [data-slot="spinner"] {
+  &:has(> .sidebar-actions) > .session-row > :is([data-slot="spinner"], .session-unread-dot) {
     visibility: hidden;
   }
 }

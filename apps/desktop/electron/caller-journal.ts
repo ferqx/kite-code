@@ -7,6 +7,7 @@ import {
   canonicalCallerCommandRequest,
   canonicalModelBody,
   readOrdinaryCommandApplication,
+  type SessionView,
   validateRequest,
 } from '@kite-ai/client';
 import {
@@ -216,7 +217,14 @@ export function callerMetadata(row: NativeCallerRecord): NativeCallerMetadata {
 }
 /** Node main owns durable requests. A persisted row grants no cold POST authority. */
 export class NativeCallerJournal {
-  private readonly first = new Map<string, { intent: NativeCallerIntent; verify?: () => void }>();
+  private readonly first = new Map<
+    string,
+    {
+      intent: NativeCallerIntent;
+      verify?: () => void;
+      observedView?: Pick<SessionView, 'storeId' | 'session'>;
+    }
+  >();
   private readonly inflight = new Map<string, Promise<Command>>();
   // One result per retained rejected queue input. Clearing the caller removes its result.
   private readonly inputWithdrawals = new Map<string, boolean>();
@@ -240,8 +248,9 @@ export class NativeCallerJournal {
     raw: NativeCallerCommandRequest,
     draft?: NativeCallerIntent['draft'],
     beforePersist?: () => Promise<void>,
+    observedView?: Pick<SessionView, 'storeId' | 'session'>,
   ) {
-    return this.prepareIntent(sessionId, raw, draft, undefined, beforePersist);
+    return this.prepareIntent(sessionId, raw, draft, { beforePersist, observedView });
   }
 
   prepareWorktree(sessionId: string, raw: NativeCallerCommandRequest) {
@@ -254,15 +263,9 @@ export class NativeCallerJournal {
       callerDigest(original.prepared) !== callerDigest(raw)
     )
       throw new ClientError('caller_intent_missing');
-    return this.prepareIntent(
-      sessionId,
-      raw,
-      nativeDraftProof(original.draft),
-      undefined,
-      undefined,
-      undefined,
-      original.draft,
-    );
+    return this.prepareIntent(sessionId, raw, nativeDraftProof(original.draft), {
+      originalDraft: original.draft,
+    });
   }
   /** Main supplies an authenticated original directory item; renderer cannot name a child Session. */
   async prepareBackgroundStop(
@@ -301,26 +304,36 @@ export class NativeCallerJournal {
         executionId: item.execution.id,
       },
       undefined,
-      root.session.id,
-      verify,
-      verify,
+      { backgroundRoot: root.session.id, beforePersist: verify, beforeDispatch: verify },
     );
   }
   private async prepareIntent(
     sessionId: string,
     raw: NativeCallerCommandRequest,
     draft?: NativeCallerIntent['draft'],
-    backgroundRoot?: string,
-    beforePersist?: () => Promise<void> | void,
-    beforeDispatch?: () => void,
-    originalDraft?: NativeDraft,
-    editSignal?: AbortSignal,
+    {
+      backgroundRoot,
+      beforePersist,
+      beforeDispatch,
+      originalDraft,
+      observedView,
+      editSignal,
+    }: {
+      backgroundRoot?: string;
+      beforePersist?: () => Promise<void> | void;
+      beforeDispatch?: () => void;
+      originalDraft?: NativeDraft;
+      observedView?: Pick<SessionView, 'storeId' | 'session'>;
+      editSignal?: AbortSignal;
+    } = {},
   ) {
     const canonical = canonicalNativeCallerRequest(raw),
       request = JSON.parse(JSON.stringify(raw)) as NativeCallerCommandRequest;
     const view = editSignal
         ? await this.client.getSessionState(sessionId, { signal: editSignal })
-        : await this.client.getView(sessionId),
+        : (observedView ??
+          this.first.get(request.commandId)?.observedView ??
+          (await this.client.getView(sessionId))),
       scope = {
         storeId: request.expectedStoreId,
         sessionId,
@@ -417,6 +430,7 @@ export class NativeCallerJournal {
       this.first.set(request.commandId, {
         intent: structuredClone(saved.value.intent),
         verify: beforeDispatch,
+        observedView,
       });
     return saved.value;
   }
@@ -431,16 +445,11 @@ export class NativeCallerJournal {
     verify: () => void,
     signal: AbortSignal,
   ) {
-    return this.prepareIntent(
-      sessionId,
-      request,
-      undefined,
-      undefined,
-      verify,
-      verify,
-      undefined,
-      signal,
-    );
+    return this.prepareIntent(sessionId, request, undefined, {
+      beforePersist: verify,
+      beforeDispatch: verify,
+      editSignal: signal,
+    });
   }
   private async checked(row: NativeCallerRecord, command: Command, signal?: AbortSignal) {
     const i = row.intent,

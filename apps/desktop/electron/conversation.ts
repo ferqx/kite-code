@@ -461,11 +461,21 @@ export class NativeConversation {
       if (creation.input.firstInputCommandId) entry.preparationDraft = draft;
       entry.result = { ...entry.result, stage: 'permission' };
       this.notify();
-      await this.withPermissionController(async () => {
+      const lightweightFirstSend =
+        first &&
+        !prior &&
+        !request.targetBranch &&
+        !request.imageIds?.length &&
+        !request.fileIds?.length &&
+        !request.intent.images?.length &&
+        !request.intent.files?.length &&
+        this.client.serverInfo?.capabilities.includes('session_state') === true;
+      const view = await this.withPermissionController(async () => {
         this.check(scope);
-        await this.controller.selectSession(creation.input.sessionId);
+        const snapshot = await this.controller.selectSession(creation.input.sessionId, [], {
+          fresh: lightweightFirstSend,
+        });
         this.check(scope);
-        const snapshot = this.controller.snapshot;
         if (
           snapshot?.view.storeId !== scope.storeId ||
           snapshot.view.session.id !== creation.input.sessionId ||
@@ -502,6 +512,7 @@ export class NativeConversation {
               entry.result = { ...entry.result, permissionCommandId: submission.intent.commandId };
           }
         }
+        return snapshot.view;
       });
       this.check(scope);
       entry.result = { ...entry.result, stage: 'input' };
@@ -532,6 +543,8 @@ export class NativeConversation {
         creation.input.sessionId,
         intent,
         nativeDraftProof(draft),
+        undefined,
+        lightweightFirstSend ? view : undefined,
       );
       preparedCommand = request.intent.commandId;
       bindAttachments?.(request.intent.commandId);

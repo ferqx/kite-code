@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { Json, ModelEvent, ModelRequest } from '../src';
+import type { Json, ModelEvent, ModelRequest, ModelStreamOptions } from '../src';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '../src/sdk';
 
 const event = (type: string, value: Record<string, unknown>) =>
@@ -95,6 +95,7 @@ function endpoint(respond: (n: number) => Response) {
       expect(['Bearer fixture-only', 'Bearer fixture-other']).toContain(
         req.headers.get('authorization') ?? '',
       );
+      expect(req.headers.has('session-id')).toBe(false);
       return respond(bodies.length);
     },
   });
@@ -127,9 +128,10 @@ async function collect(
   adapter: ReturnType<typeof createSdkModelAdapter>,
   value = request,
   signal = new AbortController().signal,
+  session?: ModelStreamOptions['session'],
 ) {
   const events: ModelEvent[] = [];
-  for await (const part of adapter.stream(value, { signal })) events.push(part);
+  for await (const part of adapter.stream(value, { signal, session })) events.push(part);
   return events;
 }
 
@@ -253,7 +255,10 @@ for (const family of ['openai', 'compatible', 'codex'] as const) {
 test('Responses HTTP preserves streaming, tool call IDs, encrypted reasoning and stateless multi-turn history', async () => {
   const data = endpoint((n) => sse(output(n === 1)));
   try {
-    const first = await collect(data.adapter);
+    const first = await collect(data.adapter, request, undefined, {
+      storeId: 'fixture-store',
+      sessionId: 'fixture-session',
+    });
     expect(first).toContainEqual({ type: 'reasoning_delta', text: 'Checking' });
     expect(first).toContainEqual({
       type: 'tool_call',

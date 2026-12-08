@@ -69,7 +69,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 [Sidebar](src/desktop/Sidebar.tsx) 通过可选的 `renameWorkspace` 动作在更多菜单中提供「编辑名称」，并将项目 ID 和焦点触发器传给宿主。项目行的「新对话」是「更多」右侧的独立图标按钮。名称编辑、保存与展示值由 [Desktop owner](../../apps/desktop/README.md#native-项目会话目录) 负责。
 
-[SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让宿主已核实的本次新会话行在正文仍准备时接管唯一导航高亮。它不改变正文的 `selected`、输入节点或操作资格；工作台／定时任务仍优先，未提供该字段时保原准备页的空间选中规则。[共享页面](test/isolated/desktop-session-page-render.test.tsx)与[侧栏](test/isolated/desktop-sidebar-render.test.tsx)两个完整文件25项／313断言通过；首次目录／回执的 DOM 和实际 Native 过程证据归上述 Desktop owner。
+[SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让首发行在正文准备期间取得唯一导航高亮，同时显示宿主提供的会话标题。宿主提供 `SessionSummary.pendingFirstSend` 时，侧栏展开所属项目并将临时行放在顶部，导航和管理动作在正式目录接管后才可用。两阶段用同一 Session ID 保留原行。正文的 `selected`、输入节点和操作准入继续由原链路控制。首次目录与回执的过程验证见[Desktop owner](../../apps/desktop/README.md#执行观察与操作准入)。
 
 宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。
 
@@ -85,7 +85,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 `ToolActivity` 为宿主已核实的 `view_images` 结果显示图像图标、「已查看 N 张图像」与 120px 圆角缩略图。标题按钮独立控制详情，多图自动换行。计数来自准确成功回执的展示字段。[Conversation](src/desktop/Conversation.tsx) 在轮次过程内原消息位置独立渲染该工具，思维链在该行前后分段。实时轮次默认展开工具卡，已呈现的工具卡在轮次结算时保持开合。历史工具卡默认收起，原阅读状态中的手动开合优先。轮次或工具详情收起时，宿主同步暂停图片读取，退出动画仍保留已显示画面。行身份沿原调用的 presentationKey 保持，运行行由持久回执接管。验证覆盖[轮次切换](test/desktop-reasoning-turns.test.tsx)和[工具回执](test/isolated/desktop-tool-aggregation.test.tsx)。缩略图的读取资格与生命周期归 [Desktop owner](../../apps/desktop/README.md#markdown-与附件输入)。
 
-[Sidebar](src/desktop/Sidebar.tsx)接受宿主确认的 `SessionSummary.hasUnreadTurn`，在会话行右侧显示8px蓝色微光圆点，并补充“有新结束的回复”无障碍描述；原运行中图标与待输入提示保留。提醒不增加行高、不执行读取或业务操作，已读与持久化由[Native owner](../../apps/desktop/README.md#native-项目会话目录)负责；Web 未提供该标记时保持原目录行为。
+[Sidebar](src/desktop/Sidebar.tsx)接受宿主确认的 `SessionSummary.hasUnreadTurn`，在会话行右侧显示使用 `--muted-foreground` 的 8px 实心灰色圆点，并补充“有新结束的回复”无障碍描述。圆点占用运行图标所在的行尾位置。悬停会话行、键盘聚焦操作入口或展开其菜单时，显示操作入口并隐藏运行图标和未读圆点。待输入提示沿用原状态。提醒不增加行高、不执行读取或业务操作，已读与持久化由[Native owner](../../apps/desktop/README.md#native-项目会话目录)负责；Web 未提供该标记时保持原目录行为。
 
 同一会话行接受宿主确认的 `SessionSummary.hasCreatedWorktree`，在右侧显示14px Git 分支图标，并在无障碍描述与原悬浮提示中说明“已创建 Git 工作树”；它与运行中、待输入及未读标记并存。UI 不自行检查目录或读取工具正文，字段缺失时不显示；[Sidebar 回归](test/isolated/desktop-sidebar-render.test.tsx)核对标记接管、原节点保留与状态共存。历史事实及持久读取由[Native owner](../../apps/desktop/README.md#native-项目会话目录)和其上游负责。
 
@@ -376,7 +376,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [ApplicationConfirmationDialog](src/desktop/FullPermissionConfirmationDialog.tsx)集中维护完全权限与移除空间两种应用确认的固定内容和相同视觉组件；Full包装继续由Composer的Web路径复用。取消保持默认焦点，Esc取消，危险操作按钮使用共享红色样式；组件只返回用户决定，不执行权限变更或空间移除；Native退出应用保留系统原生确认框。Native在独立WebContentsView渲染同一组件、CSS和主题，Main拥有原生层序及跨视图焦点；临时失败message由Native owner负责，不复用此模态组件。
 
-[共享主题](src/desktop/style.css)集中维护暖红、偏红的暖橙、柔绿、偏深的蓝色和淡紫，分别表达异常／危险、警告／注意、成功、信息和重要提示；中性灰表面与主操作颜色沿原规则。`--destructive`负责文字／图标，`--destructive-fill`及hover／pressed变量负责白字实心按钮，错误提示使用`--error-background`与`--error-border`；公共危险按钮和无效表单的焦点环使用75%异常色。`--success`及底色同时供成功提示、配置圆点和diff新增使用，diff删除沿异常色与底色。`--info-foreground`／`-background`／`-border`供信息提示、未读圆点、文件引用、浏览器标注与错误页图标使用，`--important-foreground`供重要提示和最高思考程度使用。Markdown五类提示直接消费对应语义色，与图表的中性线条颜色解耦。子 Agent 使用独立的十个身份色槽，深色主题用亮色，浅色主题用对应的深色。桌面从完整目录交付同一父会话内的子会话首次创建顺序，共享组件据此分配形状并循环分配颜色。未接入目录的独立视图可从稳定身份获取外观。代码diff的addition／deletion也消费这套颜色，字符串、数字等语法高亮保持各自颜色；Native内容框继承共享状态色，提供商提示与删除按钮沿相同文字／底色及填充阶。
+[共享主题](src/desktop/style.css)集中维护暖红、偏红的暖橙、柔绿、偏深的蓝色和淡紫，分别表达异常／危险、警告／注意、成功、信息和重要提示；中性灰表面与主操作颜色沿原规则。`--destructive`负责文字／图标，`--destructive-fill`及hover／pressed变量负责白字实心按钮，错误提示使用`--error-background`与`--error-border`；公共危险按钮和无效表单的焦点环使用75%异常色。`--success`及底色同时供成功提示、配置圆点和diff新增使用，diff删除沿异常色与底色。`--info-foreground`／`-background`／`-border`供信息提示、文件引用、浏览器标注与错误页图标使用，`--important-foreground`供重要提示和最高思考程度使用。Markdown五类提示直接消费对应语义色，与图表的中性线条颜色解耦。子 Agent 使用独立的十个身份色槽，深色主题用亮色，浅色主题用对应的深色。桌面从完整目录交付同一父会话内的子会话首次创建顺序，共享组件据此分配形状并循环分配颜色。未接入目录的独立视图可从稳定身份获取外观。代码diff的addition／deletion也消费这套颜色，字符串、数字等语法高亮保持各自颜色；Native内容框继承共享状态色，提供商提示与删除按钮沿相同文字／底色及填充阶。
 
 2026-11-07，警告色微调：浅色`--attention-foreground`改为`#9b4f34`，深色改为`#e5a184`，权限图标、名称、说明、警告提示底色与同族色槽通过原变量同步。生产CSS与单文件Biome通过；实际Native权限菜单在隔离浏览器逐步核深浅主题、打开、方向键高亮“完全访问”和Escape关闭。图标、名称与说明计算色一致，菜单普通／高亮文字对比度最低5.36:1；按源码配对的12%提示底色核对最低4.97:1。关闭后仍为自动审核、原草稿保留，无页面错误或警告。本轮只改两个CSS色值，沿用前述未变组件的193项行为回归与类型结果；未重验完整安装版或其他平台。本机原始证据已缺失。
 
@@ -820,6 +820,8 @@ TUI `/skills` 仅查看普通 Skill 知识目录；不再提供 Workflow 资格�
 Native宿主可给`useSessionTabs`提供只读保留页恢复回调：恢复期间不分配新Tab，3秒超时或失败保持明确未核实并只由用户重查；A-B-A旧回复也不覆盖新状态。没有标签时显示“正在核对保留页面…”，已有标签因新的恢复key再次核实时继续原读取和分配门禁，但不向现有标签内容前插入正常流提示，避免推移已保留浏览器的工具栏与视口；真实恢复失败仍显示错误和原重查入口。[真实组件回归](test/isolated/desktop-session-tabs.test.tsx)通过held恢复请求核读取次数、pending门禁、原Tab／toolbar／viewport节点及布局子节点保持，并保留新reading scope的首次等待和真实失败断言；该DOM证据不代证Native像素。恢复不导航或取消Job，关闭旧UI只通知宿主隐藏/关闭，由Main租约决定保留。当前入口归[SessionTabs](src/desktop/SessionTabs.tsx)，跨层mock与实机资格归[Native候选](../../apps/desktop/README.md#普通页面控制租约候选2026-10-27未发布)。
 
 保留的[SessionPage](src/desktop/SessionPage.tsx)切换tabs scope时，在layout阶段取消旧右栏的待执行布局，按目标已确认的右栏意图直接布局；loading／browserPending／restore未决时不把空tabs当作用户关闭。左侧导航独立管理宽度过渡。自动reveal与已有页请求在layout阶段采用；reveal去重只限当前scope的一次激活，返回原scope可重新接纳，而用户显式收起的记忆仍保留。任务编辑器退休不再另排一次无目标的collapse，由当前右栏意图统一决定。上述[回归](test/isolated/desktop-session-page-render.test.tsx)通过受控RAF和真实Group／Panel核提交前收栏、旧动作取消、未决原页恢复、目标详情、显式关闭和独立导航动画；原生连续画面与灰带限制仍归Desktop owner。
+
+Native 新对话准备页在 SessionPage 入口关闭摘要、右侧详情和标签恢复。隐藏期间保留既有会话的标签状态，以便返回原会话时恢复。首发接管后使用新会话自己的摘要收展选择，初始保持关闭。
 
 标题栏重开保留的浏览器标签、请求已有网页、首次空白标签、子会话及普通详情均直接切换到目标宽度。手动收起浏览器标签时，在待执行的布局提交中同步更新右栏宽度和网页可见性。实际折叠状态读取 Panel handle。重新打开时取消尚未执行的收起，沿用当前宽度。[回归](test/isolated/desktop-session-page-render.test.tsx)覆盖收起提交前后的重开、已有页请求、普通详情、旧回调取消及原页节点与输入保持。实际Page／文档是否可暖恢复仍由Desktop Main核实，UI标签存在不授显示或Agent能力；真实Electron连续画面及限制归[Desktop owner](../../apps/desktop/README.md#固定-renderer-布局收敛2026-11-02)。
 

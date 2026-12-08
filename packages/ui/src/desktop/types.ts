@@ -346,6 +346,8 @@ export interface TurnActivity {
 }
 
 export interface SessionSummary {
+  /** A Desktop first send whose Session is not yet in the durable directory. */
+  readonly pendingFirstSend?: boolean;
   /** Newly observed in this window, awaiting its first saved message time. */
   readonly awaitingFirstMessage?: boolean;
   /** Window-local observation order among pending rows; larger means newer, not a time. */

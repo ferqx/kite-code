@@ -179,7 +179,9 @@ export class DesktopController {
   private readonly byteLimit: number;
   private cacheBytes = 0;
   private generation = 0;
-  private selected: { sessionId: string; queries: readonly QuerySelection[] } | undefined;
+  private selected:
+    | { sessionId: string; queries: readonly QuerySelection[]; lightweight: boolean }
+    | undefined;
   private current: ObservedDesktopSnapshot | undefined;
   private permissionModeRead: AbortController | undefined;
   private permissionScope: SessionView | undefined;
@@ -270,6 +272,7 @@ export class DesktopController {
   async selectSession(
     sessionId: string,
     queries: readonly QuerySelection[] = [],
+    { fresh = false }: { fresh?: boolean } = {},
   ): Promise<DesktopSnapshot | undefined> {
     if (this.disposed) throw new Error('controller_disposed');
     this.executionRead?.abort();
@@ -278,7 +281,7 @@ export class DesktopController {
     this.cancelInteractionRead();
     this.clearAttachmentReads();
     const generation = ++this.generation;
-    this.selected = { sessionId, queries: structuredClone(queries) };
+    this.selected = { sessionId, queries: structuredClone(queries), lightweight: fresh };
     this.activatingSelection = this.selected;
     this.current = undefined;
     this.interactionPage = undefined;
@@ -288,7 +291,7 @@ export class DesktopController {
     this.selectionRead = activation;
     let reconciliationError: unknown;
     let reconciledView: SessionView | undefined;
-    if (this.client.serverInfo?.capabilities?.includes('session_reconciliation')) {
+    if (!fresh && this.client.serverInfo?.capabilities?.includes('session_reconciliation')) {
       try {
         reconciledView = await this.client.reconcileSessionState(sessionId, {
           signal: this.readSignal(activation.signal),
@@ -378,7 +381,7 @@ export class DesktopController {
   private readExecutionView(selection: NonNullable<typeof this.selected>): Promise<SessionView> {
     if (this.viewRead?.selection === selection) return this.viewRead.promise;
     const abort = new AbortController();
-    const promise = this.readView(selection.sessionId, abort.signal);
+    const promise = this.readView(selection.sessionId, abort.signal, selection.lightweight);
     const read = { selection, abort, promise };
     this.viewRead = read;
     void promise
@@ -389,9 +392,13 @@ export class DesktopController {
     return promise;
   }
 
-  private readView(sessionId: string, signal: AbortSignal): Promise<SessionView> {
+  private readView(
+    sessionId: string,
+    signal: AbortSignal,
+    lightweight = false,
+  ): Promise<SessionView> {
     const options = { signal: this.readSignal(signal) };
-    return this.options.lightweightSessionState &&
+    return (lightweight || this.options.lightweightSessionState) &&
       this.client.serverInfo?.capabilities.includes('session_state')
       ? this.client.getSessionState(sessionId, options)
       : this.client.getView(sessionId, options);
@@ -413,7 +420,7 @@ export class DesktopController {
   }
 
   private async readSelection(
-    selection: { sessionId: string; queries: readonly QuerySelection[] },
+    selection: NonNullable<typeof this.selected>,
     generation: number,
     previous?: { afterId: string; scope: Pick<SessionView, 'storeId' | 'session'> },
     sourceView?: SessionView,

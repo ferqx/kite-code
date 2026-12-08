@@ -6,6 +6,7 @@ import {
   type ModelEvent,
   type ModelRequest,
   ModelRequestLimitError,
+  type ModelStreamOptions,
 } from '@kite-ai/ai';
 import { AgentError, type Json } from '../storage/types';
 
@@ -38,6 +39,7 @@ export async function* approvalModelAttempts(options: {
   model: ModelAdapter;
   request: ModelRequest;
   signal: AbortSignal;
+  session?: ModelStreamOptions['session'];
   timeoutMs: number;
   checkpoint(): Promise<void>;
   record(attempt: Json): Promise<void>;
@@ -79,7 +81,10 @@ export async function* approvalModelAttempts(options: {
       await options.record({ attempt, startedAt, status: 'running' });
       checkDeadline();
       iterator = options.model
-        .stream(structuredClone(options.request), { signal: controller.signal })
+        .stream(structuredClone(options.request), {
+          signal: controller.signal,
+          session: options.session,
+        })
         [Symbol.asyncIterator]();
       for (;;) {
         pendingNext = iterator.next();

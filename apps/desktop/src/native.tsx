@@ -260,7 +260,7 @@ import {
 } from './native-worktree-preparation';
 import { isCommittedPlainDraftClear, reconciledNoteRevision } from './note-draft-revision';
 import { outputDraftLabel, outputDraftUri } from './output-files-bridge';
-import { promptTextForSend } from './prompt-text';
+import { firstInputDisplayTitle, promptTextForSend } from './prompt-text';
 import { cleanupNativeTrajectoryCaches } from './trajectory-bridge';
 import { useNativePermissionChange } from './use-native-permission-change';
 import type { NativeWorkspaceGitStatus } from './workspace-changes-bridge';
@@ -1146,7 +1146,16 @@ function NativeDesktopContent({
   }>();
   const [firstSendProgress, setFirstSendProgress] = useState<{
     commandId: string;
+    generation: number;
     created?: true;
+    creation?: NativeCreation['input'];
+    text?: string;
+  }>();
+  const [replyPreparation, setReplyPreparation] = useState<{
+    commandId: string;
+    scope: string;
+    generation: number;
+    submitted?: true;
   }>();
   const firstWorktreeOwnsPreparation =
     !!firstSubmission?.worktree &&
@@ -1363,6 +1372,7 @@ function NativeDesktopContent({
       ? firstWorktreeCreation
       : undefined;
   const preparationPage = preparing && !worktreeInSession;
+  const hideSessionPanels = preparationPage && !utilityView;
   const acceptRemovedSelection = useRef(finishRemovedSelection);
   acceptRemovedSelection.current = finishRemovedSelection;
   const parentHistoryVisible = useRef(true);
@@ -2627,7 +2637,7 @@ function NativeDesktopContent({
       ? browserRestoreCandidate
       : undefined;
   let browserDraft: string | undefined;
-  if (preparing && !utilityView && directory?.storeId && !directory.unavailable) {
+  if (worktreeInSession && !utilityView && directory?.storeId && !directory.unavailable) {
     browserDraft = browserDrafts.current.get(directory.storeId);
     if (!browserDraft) {
       const key = `kite.browserDraft:${JSON.stringify(directory.storeId)}`;
@@ -4004,6 +4014,7 @@ function NativeDesktopContent({
         if (code !== 'native_selection_changed')
           showInputError(nativeInputErrorText('failed', code));
       } finally {
+        setReplyPreparation((reply) => (reply?.submitted ? reply : undefined));
         setSending(false);
       }
     }, requiresHistory);
@@ -5401,7 +5412,7 @@ function NativeDesktopContent({
   function markFirstCreation(commandId: string) {
     setFirstSendProgress((progress) =>
       progress?.commandId === commandId && !progress.created
-        ? { commandId, created: true }
+        ? { ...progress, created: true }
         : progress,
     );
   }
@@ -5497,7 +5508,12 @@ function NativeDesktopContent({
       setFirstSubmission(undefined);
     }
     void writeInput(async () => {
-      setFirstSendProgress({ commandId: original.commandId });
+      setFirstSendProgress({
+        commandId: original.commandId,
+        generation: current,
+        creation: original.worktree ? undefined : original.creation,
+        text: original.worktree ? undefined : original.text,
+      });
       let dispatched = false;
       try {
         if (draftReferenceKeys(original.draft.content).length) {
@@ -6348,6 +6364,8 @@ function NativeDesktopContent({
         nonce = viewIntent.current,
         sessionId = selection.session.id,
         commandId = crypto.randomUUID();
+      if (!selection.runs.some((run) => run.isActive))
+        setReplyPreparation({ commandId, scope: draftKey, generation: current });
       if (draftReferenceKeys(submittedDraft.content).length) {
         const normalized = await validateDraftReferences(
           submittedDraft.content,
@@ -6502,6 +6520,9 @@ function NativeDesktopContent({
       const attachmentIds = [...imageIds, ...files.map((file) => file.id)];
       // Hand off the submitted draft's presentation to the sending bubble.
       // The original draft and attachment bytes still belong to the session until acceptance.
+      setReplyPreparation((reply) =>
+        reply?.commandId === commandId ? { ...reply, submitted: true } : reply,
+      );
       setDispatchingInputDraft({ key: draftKey, commandId, draft: submittedDraft, attachmentIds });
       setInputDeliveries((previous) => {
         const predecessor = [...previous]
@@ -6912,6 +6933,50 @@ function NativeDesktopContent({
   useLayoutEffect(() => {
     if (firstPublished) observedFirstPublication.current = firstInputIdentity;
   }, [firstPublished, firstInputIdentity]);
+  const localFirstProgress =
+    firstSendProgress?.generation === state?.generation ? firstSendProgress : undefined;
+  const pendingFirstCreation =
+    !directory?.unavailable &&
+    !state?.backgroundUnavailable &&
+    (!firstInputIdentity || observedFirstPublication.current !== firstInputIdentity) &&
+    firstSubmission?.result?.phase !== 'failed' &&
+    firstSubmission?.result?.phase !== 'unknown'
+      ? (localFirstProgress?.creation ?? (!firstSubmission?.worktree && firstSubmission?.creation))
+      : undefined;
+  const pendingFirstRow =
+    pendingFirstCreation && pendingFirstCreation.expectedStoreId === directory?.storeId
+      ? pendingFirstCreation
+      : undefined;
+  const firstSidebarSelection =
+    firstDirectorySession?.id ??
+    (preparing &&
+    firstOpenPage.current === pageIntent.current &&
+    pendingFirstRow?.workspaceId === newWorkspace
+      ? pendingFirstRow?.sessionId
+      : undefined);
+  const firstTitleScope =
+    pendingFirstRow ??
+    (firstVisible && !firstSubmission.worktree ? firstSubmission.creation : undefined);
+  const firstTitleText = firstTitleScope
+    ? firstSubmission?.creation.sessionId === firstTitleScope.sessionId
+      ? firstSubmission.text
+      : localFirstProgress?.text
+    : undefined;
+  const initialFirstTitle = useMemo(
+    () => (firstTitleText === undefined ? undefined : firstInputDisplayTitle(firstTitleText)),
+    [firstTitleText],
+  );
+  const visibleFirstPreparation =
+    preparing &&
+    firstOpenPage.current === pageIntent.current &&
+    localFirstProgress?.creation &&
+    localFirstProgress.creation.expectedStoreId === directory?.storeId &&
+    localFirstProgress.creation.workspaceId === newWorkspace &&
+    !firstVisible &&
+    !directory?.unavailable &&
+    !state?.backgroundUnavailable
+      ? localFirstProgress
+      : undefined;
   const firstSaved =
     firstVisible &&
     (savedFirstInput.current === firstInputIdentity ||
@@ -7477,6 +7542,50 @@ function NativeDesktopContent({
     (!firstRun || firstRun.isActive)
       ? firstSubmission.commandId
       : undefined;
+  const ordinaryReplyId =
+    replyPreparation?.scope === inputScopeKey && replyPreparation?.generation === state?.generation
+      ? replyPreparation?.commandId
+      : undefined;
+  const ordinaryDelivery = ordinaryReplyId ? inputDeliveries.get(ordinaryReplyId) : undefined;
+  const ordinaryRun = ordinaryReplyId
+    ? runMessages.runs.find(
+        (run) =>
+          run.originCommandId === ordinaryReplyId &&
+          run.originStoreId === inputScope?.expectedStoreId &&
+          run.sessionId === inputScope?.sessionId,
+      )
+    : undefined;
+  const ordinaryReplyObserved =
+    ordinaryRun &&
+    (!ordinaryRun.isActive ||
+      (transcript.turnActivity &&
+        !executionUnconfirmed &&
+        (!executionObservation ||
+          (executionOwner === 'held' && scopedActiveRun?.id === ordinaryRun.id))));
+  const ordinaryReplyFailed =
+    ordinaryReplyId &&
+    (ordinaryDelivery?.phase === 'failed' ||
+      ordinaryDelivery?.phase === 'unknown' ||
+      rejectedInputs.has(ordinaryReplyId));
+  useLayoutEffect(() => {
+    if (ordinaryReplyObserved || ordinaryReplyFailed)
+      setReplyPreparation((reply) => (reply?.commandId === ordinaryReplyId ? undefined : reply));
+  }, [ordinaryReplyObserved, ordinaryReplyFailed, ordinaryReplyId]);
+  const pendingOrdinaryReply =
+    ordinaryReplyId &&
+    !preparing &&
+    !ordinaryReplyObserved &&
+    !ordinaryReplyFailed &&
+    !state?.callerUnavailable &&
+    !state?.backgroundUnavailable &&
+    !directory?.unavailable &&
+    executionObservation?.phase !== 'unavailable' &&
+    historyState.phase !== 'unavailable' &&
+    (!transcript.turnActivity || ordinaryRun?.isActive)
+      ? ordinaryReplyId
+      : undefined;
+  const pendingReplyId =
+    visibleFirstPreparation?.commandId ?? pendingFirstReply ?? pendingOrdinaryReply;
   const toolPresentation = useRef(new NativeToolPresentation());
   const creationBatches = useMemo(
     () =>
@@ -8941,6 +9050,50 @@ function NativeDesktopContent({
     () => workspaceModels.filter((workspace) => workspace.state === 'loaded'),
     [workspaceModels],
   );
+  const sidebarWorkspaces = useMemo(() => {
+    if (!firstTitleScope || !initialFirstTitle) return workspaceModels;
+    const saved = directory?.sessions.find(
+      (session) =>
+        session.id === firstTitleScope.sessionId &&
+        session.workspaceId === firstTitleScope.workspaceId,
+    );
+    if (saved?.title || saved?.deletedAt) return workspaceModels;
+    return workspaceModels.map((workspace) => {
+      if (workspace.id !== firstTitleScope.workspaceId) return workspace;
+      const published = workspace.sessions.some(
+        (session) => session.sessionId === firstTitleScope.sessionId,
+      );
+      if (published)
+        return {
+          ...workspace,
+          sessions: workspace.sessions.map((session) =>
+            session.sessionId === firstTitleScope.sessionId
+              ? { ...session, displayName: initialFirstTitle }
+              : session,
+          ),
+        };
+      if (!pendingFirstRow) return workspace;
+      return {
+        ...workspace,
+        sessions: [
+          {
+            sessionId: pendingFirstRow.sessionId,
+            displayName: initialFirstTitle,
+            status: 'idle',
+            pendingFirstSend: true,
+          },
+          ...workspace.sessions,
+        ],
+      };
+    });
+  }, [workspaceModels, pendingFirstRow, firstTitleScope, initialFirstTitle, directory?.sessions]);
+  const firstHeaderTitle =
+    firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
+      ? (sidebarWorkspaces
+          .find((workspace) => workspace.id === firstTitleScope.workspaceId)
+          ?.sessions.find((session) => session.sessionId === firstTitleScope.sessionId)
+          ?.displayName ?? initialFirstTitle)
+      : undefined;
   const scheduledTaskProps = useNativeScheduledTasks({
     bridge,
     generation: state?.generation ?? 0,
@@ -10077,7 +10230,7 @@ function NativeDesktopContent({
             ),
           );
       }}
-      workspaces={workspaceModels}
+      workspaces={sidebarWorkspaces}
       sessionSearch={sessionSearch}
       windowNavigationHosts={
         nativeWindow
@@ -10088,7 +10241,16 @@ function NativeDesktopContent({
             }
           : undefined
       }
-      sidebarSelected={firstDirectorySession?.id}
+      sidebarSelected={firstSidebarSelection}
+      hideSessionPanels={hideSessionPanels}
+      initiallyClosedSummaryScope={
+        !preparationPage && !utilityView && firstVisible
+          ? JSON.stringify([
+              firstSubmission.creation.expectedStoreId,
+              firstSubmission.creation.sessionId,
+            ])
+          : undefined
+      }
       selected={
         !utilityView && !preparationPage
           ? (worktreeInSession?.sessionId ??
@@ -10100,7 +10262,8 @@ function NativeDesktopContent({
           : undefined
       }
       sessionLabel={
-        preparationPage
+        firstHeaderTitle ??
+        (preparationPage
           ? '新对话'
           : pendingReading
             ? pendingSession?.title || '新对话'
@@ -10108,20 +10271,25 @@ function NativeDesktopContent({
               ? selection.session.title || '新对话'
               : worktreeInSession
                 ? '新对话'
-                : 'Kite'
+                : 'Kite')
       }
       readingKey={
-        firstVisible && (!firstSaved || firstWorktreeVisible)
+        visibleFirstPreparation?.creation
           ? JSON.stringify([
-              firstSubmission.creation.expectedStoreId,
-              firstSubmission.creation.sessionId,
+              visibleFirstPreparation.creation.expectedStoreId,
+              visibleFirstPreparation.creation.sessionId,
             ])
-          : preparing
-            ? 'new-conversation'
-            : JSON.stringify([
-                pendingReading?.storeId ?? selection?.storeId,
-                pendingReading?.sessionId ?? selection?.session.id,
+          : firstVisible && (!firstSaved || firstWorktreeVisible)
+            ? JSON.stringify([
+                firstSubmission.creation.expectedStoreId,
+                firstSubmission.creation.sessionId,
               ])
+            : preparing
+              ? 'new-conversation'
+              : JSON.stringify([
+                  pendingReading?.storeId ?? selection?.storeId,
+                  pendingReading?.sessionId ?? selection?.session.id,
+                ])
       }
       tabsScopeKey={
         retainedChangesPreview
@@ -10157,6 +10325,7 @@ function NativeDesktopContent({
           : agentGroups.messages
       }
       hideEmptyWelcome={
+        !!visibleFirstPreparation ||
         (!preparing && rejectedInputs.size > 0) ||
         firstWorktreeVisible ||
         (firstVisible && firstSubmission.result?.phase === 'failed')
@@ -10287,18 +10456,11 @@ function NativeDesktopContent({
       turnActivity={
         acceptedEditMessageId
           ? undefined
-          : pendingFirstReply
+          : pendingReplyId
             ? {
-                turnId: transcript.turnActivity?.turnId ?? pendingFirstReply,
-                presentationKey: pendingFirstReply,
-                status:
-                  firstSendProgress?.commandId === pendingFirstReply &&
-                  !firstSendProgress.created &&
-                  !firstInputConfirmed &&
-                  (!confirmedFirstCreation ||
-                    confirmedFirstCreation.input.firstInputCommandId !== undefined)
-                    ? 'creating_session'
-                    : 'preparing',
+                turnId: transcript.turnActivity?.turnId ?? pendingReplyId,
+                presentationKey: pendingReplyId,
+                status: 'preparing',
               }
             : !preparing && transcript.turnActivity
               ? {
@@ -10889,7 +11051,7 @@ function NativeDesktopContent({
               返回来源会话
             </DesktopButton>
           )}
-          {!utilityView && (
+          {!utilityView && !hideSessionPanels && (
             <NativeDiagnostic>
               <DesktopButton
                 variant="ghost"

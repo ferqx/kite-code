@@ -17,6 +17,7 @@ import {
   projectCompressionAtSelection,
 } from './context-lineage';
 import { decimal, filter, has, selected } from './context-ranges';
+import { readHumanInputPage } from './human-input-display';
 import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
 import { readPendingInputQueue } from './pending-input-queue';
@@ -936,8 +937,12 @@ export function callContextSelection(
             )
           )`
         : "role='user'";
+      const modelContentCheck = modelContext
+        ? `, (NOT EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=message.id AND p.ordinal=0)
+            OR EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=message.id AND (p.kind<>'text' OR p.content_version<>1 OR p.ordinal<>0))) AS unsupported_content`
+        : '';
       const messageRows = db.rows(
-        `SELECT * FROM message WHERE session_id=? AND seq>? AND seq<=? AND status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelContext ? `(seq>${covered} OR (${coveredInputs}))` : `seq>${covered}`} ORDER BY seq LIMIT ?`,
+        `SELECT message.*${modelContentCheck} FROM message WHERE session_id=? AND seq>? AND seq<=? AND status='complete' AND ${mf.sql} AND ${historyOnlyCompression()} AND ${modelContext ? `(seq>${covered} OR (${coveredInputs}))` : `seq>${covered}`} ORDER BY seq LIMIT ?`,
         input.sessionId,
         after,
         upper,
@@ -958,13 +963,18 @@ export function callContextSelection(
       const retainedInputMessageIds: string[] = [];
       const resultSources: ResultContextSource[] = [];
       const inputSubject = identifyInputs ? subject(db, input.sessionId) : undefined;
+      const pageRows = messageRows.slice(0, messageLimit);
+      const inputPage =
+        identifyInputs && current.parent_id === null
+          ? readHumanInputPage(db, input.sessionId, pageRows)
+          : undefined;
       let scannedMessageSeq = after;
       let scannedMessages = 0;
       let bytes = compression ? Buffer.byteLength(JSON.stringify(compression)) : 0;
       if (bytes > byteLimit) throw new AgentError('context_item_too_large');
-      for (const row of messageRows.slice(0, messageLimit)) {
+      for (const row of pageRows) {
         const originalInput = identifyInputs
-          ? originalCompressionInput(db, row, inputSubject!)
+          ? originalCompressionInput(db, row, inputSubject!, inputPage)
           : null;
         const duplicate =
           originalInput?.duplicateOfMessageId &&
@@ -980,17 +990,11 @@ export function callContextSelection(
           scannedMessages++;
           continue;
         }
-        if (
-          modelContext &&
-          db.row(
-            "SELECT 1 FROM message m WHERE m.id=? AND (NOT EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=m.id AND p.ordinal=0) OR EXISTS(SELECT 1 FROM message_part p WHERE p.message_id=m.id AND (p.kind<>'text' OR p.content_version<>1 OR p.ordinal<>0)))",
-            row.id!,
-          )
-        )
+        if (row.unsupported_content === 1n)
           throw new AgentError(
             row.fork_source_message_id ? 'fork_content_unsupported' : 'context_content_unsupported',
           );
-        const value = db.message(row),
+        const value = db.message(row, inputPage),
           size = Buffer.byteLength(JSON.stringify(value));
         if (size > byteLimit) throw new AgentError('context_item_too_large');
         if (bytes + size > byteLimit) {

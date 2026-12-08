@@ -133,7 +133,7 @@ import { readForkRecordSources } from './fork-record-sources';
 import { readHistoricallyConfirmedImageMembers } from './historical-image-members';
 import { verifyHostControlDispatch, verifyHostControlReads } from './host-control-dispatch';
 import { callHostMutation } from './host-mutation-operations';
-import { humanInputDisplay } from './human-input-display';
+import { type HumanInputPage, humanInputDisplay } from './human-input-display';
 import {
   beginHumanInputProcessing,
   decideHumanInput,
@@ -1261,10 +1261,10 @@ export class SqliteOperations {
         row.context_selection_id === null ? null : String(row.context_selection_id),
     };
   }
-  message(row: Row): MessageRecord {
+  message(row: Row, inputPage?: HumanInputPage): MessageRecord {
     const source = parse(row.source_json) as Record<string, Json>;
     const compression = compressionDisplay(this, row, source);
-    const humanInput = humanInputDisplay(this, row, source);
+    const humanInput = humanInputDisplay(this, row, source, inputPage);
     const content = String(source.content ?? '');
 
     return {

@@ -246,6 +246,7 @@ async function fixture(
       remove: async () => {},
     },
   });
+  const initializeStore = !existsSync(profile.databasePath);
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const workspaceSerialLocks = autoApproval ? createWorkspaceSerialLocks(profile) : undefined;
   const runtime = createRuntime({
@@ -285,7 +286,7 @@ async function fixture(
   });
   await client.connect();
   const storeId = (await store.getMetadata()).storeId;
-  if (!existing) {
+  if (initializeStore) {
     await client.createWorkspace({
       expectedStoreId: storeId,
       id: 'w',
@@ -361,8 +362,8 @@ async function fixture(
         operation,
       });
     },
-    async run(commandId: string, modelId: string, timeoutMs?: number) {
-      await client.startRun('s', {
+    async run(commandId: string, modelId: string, timeoutMs?: number, sessionId = 's') {
+      await client.startRun(sessionId, {
         expectedStoreId: storeId,
         commandId,
         kind: 'run.start',
@@ -372,7 +373,7 @@ async function fixture(
       return until(
         async () => ({
           command: await client.getCommand(commandId),
-          view: await client.getView('s'),
+          view: await client.getView(sessionId),
         }),
         ({ command, view }) => {
           if (command.status === 'rejected') return true;
@@ -874,6 +875,8 @@ test('real Codex SDK Responses loop preserves the tool result, rereads rotated t
     expect(result.view.runs[0]?.reason).toBeNull();
     expect(result.view.runs[0]?.status).toBe('completed');
     expect(f.records).toHaveLength(2);
+    const sessionHeader = f.records[0]!.headers.get('session-id');
+    expect(sessionHeader).toMatch(/^[a-f0-9]{64}$/);
     for (const wire of f.records) {
       expect(wire.body).toMatchObject({ model: secondModel, store: false, stream: true });
       expect(wire.body.instructions.length).toBeGreaterThan(0);
@@ -885,6 +888,7 @@ test('real Codex SDK Responses loop preserves the tool result, rereads rotated t
       expect(wire.headers.get('chatgpt-account-id')).toBe('fixture-account-a');
       expect(wire.headers.get('originator')).toBe('kite-code');
       expect(wire.headers.get('openai-beta')).toBe('responses=experimental');
+      expect(wire.headers.get('session-id')).toBe(sessionHeader);
     }
     const outputs = f.records[1]!.body.input.filter((item) => item.type === 'function_call_output');
     expect(outputs).toHaveLength(1);
@@ -926,6 +930,7 @@ test('real Codex SDK Responses loop preserves the tool result, rereads rotated t
     expect(f.records).toHaveLength(3);
     expect(f.records[2]!.headers.get('authorization')).toBe(`Bearer ${rotated}`);
     expect(f.records[2]!.headers.get('chatgpt-account-id')).toBe('fixture-account-a');
+    expect(f.records[2]!.headers.get('session-id')).toBe(sessionHeader);
     expect(f.records[2]!.body.input.filter((item) => item.type === 'reasoning')).toMatchObject([
       { encrypted_content: 'fixture-encrypted-state' },
     ]);
@@ -968,6 +973,8 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
     const route = (await f.models()).defaultModelId!;
     expect((await f.run('before-cold', route)).view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(1);
+    const sessionHeader = f.records[0]!.headers.get('session-id');
+    expect(sessionHeader).toMatch(/^[a-f0-9]{64}$/);
     const rotated = f.writeAuth('fixture-account-a', 'cold-rotated');
     const root = f.root;
     await f.close(false);
@@ -978,6 +985,7 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
     expect(cold.view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(1);
     expect(f.records[0]!.headers.get('authorization')).toBe(`Bearer ${rotated}`);
+    expect(f.records[0]!.headers.get('session-id')).toBe(sessionHeader);
     expect(f.records[0]!.body.input.filter((item) => item.type === 'reasoning')).toMatchObject([
       { encrypted_content: 'fixture-cold-encrypted-state' },
     ]);
@@ -996,9 +1004,46 @@ test('Codex token rotation and cold Service reconstruction retain private Artifa
     expect((await f.run('different-source', route)).view.runs.at(-1)?.status).toBe('completed');
     expect(f.records).toHaveLength(1);
     expect(f.records[0]!.headers.get('authorization')).toBe(`Bearer ${rotated}`);
+    expect(f.records[0]!.headers.get('session-id')).not.toBe(sessionHeader);
     expect(f.records[0]!.body.input.some((item) => item.type === 'reasoning')).toBe(false);
     expect(f.credentialWrites).toBe(0);
     expect(existsSync(f.userFile)).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('local Codex isolates session affinity across sessions and Stores', async () => {
+  const f = await fixture();
+  try {
+    const route = (await f.models()).defaultModelId!;
+    await f.client.createSession({
+      expectedStoreId: f.storeId,
+      commandId: 'create-second-session',
+      sessionId: 'other',
+      workspaceId: 'w',
+      title: 'Other Codex fixture',
+    });
+    expect((await f.run('first-session', route)).view.runs.at(-1)?.status).toBe('completed');
+    expect(
+      (await f.run('second-session', route, undefined, 'other')).view.runs.at(-1)?.status,
+    ).toBe('completed');
+
+    const other = await fixture(undefined, false, {
+      root: temporaryDirectory('kite-codex-other-store-'),
+      codexHome: f.codexHome,
+    });
+    try {
+      expect((await other.run('other-store', route)).view.runs.at(-1)?.status).toBe('completed');
+      const routing = [...f.records, ...other.records].map(({ headers }) =>
+        headers.get('session-id'),
+      );
+      expect(routing).toHaveLength(3);
+      expect(routing.every((id) => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))).toBe(true);
+      expect(new Set(routing).size).toBe(3);
+    } finally {
+      await other.close();
+    }
   } finally {
     await f.close();
   }

@@ -21,6 +21,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -300,8 +301,16 @@ const SessionRow = memo(function SessionRow({
             )}
             {awaitingInteraction ? (
               <Badge>待用户输入</Badge>
-            ) : runBusy || worktreeLabel ? (
-              <Spinner aria-label={runBusy ? '会话运行中' : worktreeLabel} />
+            ) : runBusy || worktreeLabel || session.pendingFirstSend ? (
+              <Spinner
+                aria-label={
+                  session.pendingFirstSend
+                    ? '正在准备首条消息'
+                    : runBusy
+                      ? '会话运行中'
+                      : worktreeLabel
+                }
+              />
             ) : null}
             {session.hasUnreadTurn && (
               <span className="session-unread-dot" role="img" aria-label="有新结束的回复" />
@@ -390,10 +399,17 @@ const Workspace = memo(function Workspace({
   const [visibleCount, setVisibleCount] = useState(5);
   const list = useRef<HTMLElement>(null);
   const id = useId();
+  const pendingFirstSession = workspace.sessions.find(
+    (session) => session.pendingFirstSend,
+  )?.sessionId;
+  useLayoutEffect(() => {
+    if (pendingFirstSession) setExpanded(true);
+  }, [pendingFirstSession]);
   const sortedSessions = useMemo(
     () =>
       [...workspace.sessions].sort(
         (a, b) =>
+          Number(!!b.pendingFirstSend) - Number(!!a.pendingFirstSend) ||
           Number(!!b.awaitingFirstMessage) - Number(!!a.awaitingFirstMessage) ||
           (a.awaitingFirstMessage && b.awaitingFirstMessage
             ? (b.awaitingFirstMessageOrder ?? 0) - (a.awaitingFirstMessageOrder ?? 0)
@@ -470,8 +486,8 @@ const Workspace = memo(function Workspace({
               key={session.sessionId}
               session={session}
               selected={props.selected === session.sessionId}
-              onOpen={props.onOpen}
-              onManage={props.onManage}
+              onOpen={session.pendingFirstSend ? undefined : props.onOpen}
+              onManage={session.pendingFirstSend ? undefined : props.onManage}
               mutationBusy={
                 props.sessionMutationBusy || props.pendingSessionMutationIds?.has(session.sessionId)
               }

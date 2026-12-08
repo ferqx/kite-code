@@ -300,12 +300,16 @@ export interface SessionPageProps {
   };
   workspaces: readonly WorkspaceSummary[];
   selected?: string;
-  /** Confirmed navigation row while its conversation frame is still preparing. */
+  /** Show the title and navigation highlight while the first-send conversation frame prepares. */
   sidebarSelected?: string;
   sessionLabel: string;
   readingKey: string;
   /** Stable conversation identity for tab display; fresh reads keep their own readingKey. */
   tabsScopeKey?: string;
+  /** Hide the summary and details until the host has an active conversation. */
+  hideSessionPanels?: boolean;
+  /** A newly created session starts with its own collapsed summary preference. */
+  initiallyClosedSummaryScope?: string;
   fileChangesPreview?: boolean;
   trajectoryPreview?: boolean;
   /** Optional bounded retention; hosts still own fresh read and operation admission. */
@@ -413,6 +417,7 @@ export interface SessionPageProps {
 /** Keep tab-scope reconciliation outside the retained page's expensive render. */
 export function SessionPage(props: SessionPageProps) {
   const hasTabs =
+    !props.hideSessionPanels &&
     !props.workbench &&
     !props.scheduledTasks &&
     !props.pluginsPage &&
@@ -435,7 +440,13 @@ export function SessionPage(props: SessionPageProps) {
   );
   return (
     <NativeScrollbars enabled={!props.workbench && !props.scheduledTasks}>
-      <SessionPageContent {...props} hasTabs={hasTabs} tabModel={tabModel} />
+      <SessionPageContent
+        {...props}
+        detailPanel={props.hideSessionPanels ? undefined : props.detailPanel}
+        environmentInformation={props.hideSessionPanels ? undefined : props.environmentInformation}
+        hasTabs={hasTabs}
+        tabModel={tabModel}
+      />
     </NativeScrollbars>
   );
 }
@@ -538,8 +549,25 @@ function SessionPageContent({
   );
   const summaryDockMinWidth =
     SESSION_SUMMARY_WIDTH + (welcoming ? 836 : 740) + CONVERSATION_INLINE_RESERVE;
-  const [environmentPreference, setEnvironmentPreference] = useState<'default' | 'open' | 'closed'>(
-    'default',
+  type SummaryPreference = 'default' | 'open' | 'closed';
+  const [defaultEnvironmentPreference, setDefaultEnvironmentPreference] =
+    useState<SummaryPreference>('default');
+  const [sessionEnvironmentPreference, setSessionEnvironmentPreference] = useState<{
+    scope: string;
+    value: SummaryPreference;
+  }>();
+  const summaryScope = props.initiallyClosedSummaryScope;
+  const environmentPreference = summaryScope
+    ? sessionEnvironmentPreference?.scope === summaryScope
+      ? sessionEnvironmentPreference.value
+      : 'closed'
+    : defaultEnvironmentPreference;
+  const setEnvironmentPreference = useCallback(
+    (value: SummaryPreference) => {
+      if (summaryScope) setSessionEnvironmentPreference({ scope: summaryScope, value });
+      else setDefaultEnvironmentPreference(value);
+    },
+    [summaryScope],
   );
   const [environmentFits, setEnvironmentFits] = useState(false);
   const environmentToggle = useRef<HTMLButtonElement>(null);
@@ -571,7 +599,7 @@ function SessionPageContent({
     const document = panel.ownerDocument;
     document.addEventListener('click', dismissOnOutsideClick, true);
     return () => document.removeEventListener('click', dismissOnOutsideClick, true);
-  }, [environmentMode]);
+  }, [environmentMode, setEnvironmentPreference]);
   const lastMessageFocus = useRef(props.focusMessage);
   useLayoutEffect(() => {
     if (
@@ -581,7 +609,7 @@ function SessionPageContent({
     )
       setEnvironmentPreference('closed');
     lastMessageFocus.current = props.focusMessage;
-  }, [props.focusMessage, environmentMode]);
+  }, [props.focusMessage, environmentMode, setEnvironmentPreference]);
   const onEnvironmentVisibilityChange = props.onEnvironmentVisibilityChange;
   useLayoutEffect(() => {
     onEnvironmentVisibilityChange?.(environmentVisible);
@@ -1386,7 +1414,7 @@ function SessionPageContent({
     if (!previouslyFit || environmentFits || previousMode !== 'docked') return;
     // Restore automatic docking when enough space becomes available again.
     setEnvironmentPreference('default');
-  }, [environmentFits, environmentMode]);
+  }, [environmentFits, environmentMode, setEnvironmentPreference]);
   const readings = useRef(new ReadingStateCache());
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => {
@@ -1647,7 +1675,7 @@ function SessionPageContent({
   const headerSessionLabel = sessionHeaderLabel(props.sessionLabel);
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
   const headerInWindow = sessionHeaderHost !== undefined;
-  const showSessionHeader = !standalonePage && !preparingConversation;
+  const showSessionHeader = !standalonePage && (!preparingConversation || !!props.sidebarSelected);
   const headerOverlay = showSessionHeader && historyVisible && !props.beforeConversation;
   // Update the measurements when the preparation page switches to a session.
   // ResizeObserver also covers a new title wrapping or a changed composer height before paint.

@@ -583,6 +583,26 @@ test('fresh Full conversation applies its exact mode before the first Run and ne
 
 test('first send saves original text, reuses creation/permission/input callers and never changes the reading selection', async () => {
   const f = fixture();
+  const reads: string[] = [];
+  const getView = f.port.getView.bind(f.port);
+  const startRun = f.port.startRun.bind(f.port);
+  f.port.serverInfo!.capabilities.push('session_state', 'session_reconciliation');
+  f.port.getSessionState = async (id, options) => {
+    if (id === 'new-session') reads.push('state');
+    return getView(id, options);
+  };
+  f.port.getView = async (id, options) => {
+    if (id === 'new-session') reads.push('view');
+    return getView(id, options);
+  };
+  f.port.reconcileSessionState = async (id, options) => {
+    if (id === 'new-session') reads.push('reconcile');
+    return getView(id, options);
+  };
+  f.port.startRun = async (id, input, options) => {
+    if (id === 'new-session') reads.push('start');
+    return startRun(id, input, options);
+  };
   try {
     await f.ready();
     f.untrust();
@@ -593,6 +613,7 @@ test('first send saves original text, reuses creation/permission/input callers a
     await f.caller.invoke({ method: 'select', generation: 1, sessionId: 'later' });
     f.releaseCreate();
     const result = await sending;
+    expect(reads.slice(0, reads.indexOf('start') + 1)).toEqual(['state', 'state', 'start']);
     expect(result).toMatchObject({
       kind: 'conversation',
       phase: 'accepted',

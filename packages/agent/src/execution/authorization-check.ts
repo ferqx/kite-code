@@ -160,12 +160,14 @@ export async function runInternalModelCall(options: {
     );
     signal.throwIfAborted();
     if (options.timing) options.timing.providerStartedAt = Date.now();
+    const session = { storeId: execution.originStoreId, sessionId: execution.sessionId };
     const stream =
       permissionCheck && options.transientRetryTimeoutMs !== undefined
         ? approvalModelAttempts({
             model: options.model,
             request: neutralRequest,
             signal,
+            session,
             timeoutMs: options.transientRetryTimeoutMs,
             retainCleanup: (pending) => {
               reviewCleanups.push(pending);
@@ -181,7 +183,7 @@ export async function runInternalModelCall(options: {
               await partial();
             },
           })
-        : options.model.stream(neutralRequest, { signal });
+        : options.model.stream(neutralRequest, { signal, session });
     for await (const event of stream) {
       if (finished) throw new AgentError('model_event_after_finish');
       if (event.type === 'usage') usage = structuredClone({ ...event.usage });
