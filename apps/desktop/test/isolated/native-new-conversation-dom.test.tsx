@@ -4690,6 +4690,135 @@ test('startup preparation selects the default first space after directory loadin
   }
 });
 
+test('new conversation can select a global skill before choosing a project', async () => {
+  const f = fixture(false, true, 'accept_edits', { withoutSelection: true, workspaceIds: [] });
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const request = bridge.request;
+  const pending = Promise.withResolvers<void>();
+  let fail = true;
+  bridge.request = async (input) => {
+    if (input.method === 'workspace.pick') {
+      f.setWorkspaceOrder(['empty']);
+      return { kind: 'workspace.picked', workspaceId: 'empty' };
+    }
+    if (input.method !== 'input.references.search') return request(input);
+    f.calls.push(input);
+    if (fail) {
+      await pending.promise;
+      throw Error('catalogue unavailable');
+    }
+    return {
+      kind: 'input.references.search',
+      entries: [
+        { kind: 'skill', id: 'office.xlsx', name: 'xlsx', source: 'builtin' },
+        { kind: 'skill', id: 'user-review', name: 'review', source: 'user' },
+        ...(input.workspaceId
+          ? [
+              {
+                kind: 'skill' as const,
+                id: 'project-review',
+                name: 'project-review',
+                source: 'workspace' as const,
+              },
+              {
+                kind: 'file' as const,
+                id: 'README.md',
+                name: 'README.md',
+                detail: 'README.md',
+                uri: 'file:///ordinary/README.md',
+              },
+            ]
+          : []),
+      ],
+    };
+  };
+  const options = () => [
+    ...f.host.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'),
+  ];
+  const typeReference = async (value: string) => {
+    await act(async () => f.input()!.focus());
+    await f.edit(value);
+  };
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await typeReference('@');
+    await f.until(() => f.calls.some((call) => call.method === 'input.references.search'));
+    expect(f.host.querySelector('[role="listbox"][aria-busy="true"]')).not.toBeNull();
+    expect(options()).toHaveLength(0);
+    await act(async () => pending.resolve());
+    await f.until(() => Boolean(f.host.querySelector('.prompt-reference-empty')));
+    expect(promptValue(f.input())).toBe('@');
+    expect(f.dom.window.document.activeElement).toBe(f.input());
+
+    fail = false;
+    await typeReference('');
+    await typeReference('@');
+    await f.until(() => options().length === 2);
+    expect(options().map((option) => option.textContent)).toEqual(['xlsx内置', 'review用户']);
+    await act(async () => options()[1]!.click());
+    expect(f.host.querySelector('.prompt-editor-ink [data-prompt-mention]')?.textContent).toBe(
+      '@review',
+    );
+    expect(f.host.querySelector('[role="listbox"]')).toBeNull();
+    expect(f.dom.window.document.activeElement).toBe(f.input());
+    expect(f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled).toBe(
+      true,
+    );
+    expect(f.calls.filter((call) => call.method === 'input.references.search')).toEqual([
+      {
+        method: 'input.references.search',
+        generation: 1,
+        expectedStoreId: 'store',
+        sessionId: 'new-conversation',
+        query: '',
+      },
+      {
+        method: 'input.references.search',
+        generation: 1,
+        expectedStoreId: 'store',
+        sessionId: 'new-conversation',
+        query: '',
+      },
+    ]);
+    await act(async () => {
+      const project = f.host.querySelector<HTMLButtonElement>('[aria-label="项目"]')!;
+      project.focus();
+      project.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    });
+    await f.click('添加项目…');
+    await f.until(
+      () => f.host.querySelector('[aria-label="项目"]')?.textContent === 'Ordinary directory',
+    );
+    expect(f.host.querySelector('.prompt-editor-ink [data-prompt-mention]')?.textContent).toBe(
+      '@review',
+    );
+    await typeReference('@review @');
+    await f.until(() => options().length === 4);
+    expect(
+      options()
+        .map((option) => option.textContent)
+        .sort(),
+    ).toEqual(['README.mdOrdinary directory', 'project-review工作区', 'review用户', 'xlsx内置']);
+    expect(
+      options()
+        .find((option) => option.textContent?.startsWith('README.md'))
+        ?.querySelector('.prompt-reference-tag')?.textContent,
+    ).toBe('Ordinary directory');
+    expect(
+      f.calls.filter((call) => call.method === 'input.references.search').at(-1),
+    ).toMatchObject({
+      workspaceId: 'empty',
+      sessionId: 'new-conversation',
+    });
+    expect(f.calls.some((call) => call.method === 'conversation.send')).toBe(false);
+  } finally {
+    pending.resolve();
+    await f.close();
+  }
+});
+
 test('preparation displays its target throughout branch reads and preserves same-project controls on repeated clicks', async () => {
   const f = fixture();
   const project = () => f.host.querySelector<HTMLButtonElement>('[aria-label="项目"]')!;

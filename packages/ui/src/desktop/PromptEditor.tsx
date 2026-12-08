@@ -46,6 +46,7 @@ export interface PromptEditorProps {
   inlineFiles?: readonly string[];
   inlineCapabilities?: readonly PromptCapabilityReference[];
   referenceLabels?: readonly string[];
+  referenceRootLabel?: string;
   onReferenceQuery?: (query: string | undefined) => void;
   /** The query answered by shortcuts, or null while an asynchronous search is pending. */
   referenceResultsQuery?: string | null;
@@ -577,45 +578,42 @@ export function PromptEditor(props: PromptEditorProps) {
           ) : references && !choices.length ? (
             <div className="composer-popover-label prompt-reference-empty">暂无匹配项</div>
           ) : null}
-          {choices.map((choice, index) => (
-            <div key={choice.id}>
-              {choice.group && choice.group !== choices[index - 1]?.group && (
-                <div className="composer-popover-label prompt-reference-group">
-                  {referenceLabels[choice.group]}
-                </div>
-              )}
-              <NativeButton
-                type="button"
-                role="option"
-                tabIndex={-1}
-                id={`${menuId}-${index}`}
-                aria-selected={index === highlighted}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => root.current && chooseShortcut(root.current, choice)}
-              >
-                {choice.group && <PromptReferenceIcon kind={choice.group} />}
-                <span className="prompt-reference-label">
-                  <span className="prompt-reference-name" title={choice.label}>
-                    {choice.label}
+          {choices.map((choice, index) => {
+            const rootFile = choice.group === 'file' && choice.detail === choice.label;
+            const tag = rootFile ? props.referenceRootLabel : choice.tag;
+            const detail = rootFile ? (tag ? undefined : '工作区根目录') : choice.detail;
+            return (
+              <div key={choice.id}>
+                {choice.group && choice.group !== choices[index - 1]?.group && (
+                  <div className="composer-popover-label prompt-reference-group">
+                    {referenceLabels[choice.group]}
+                  </div>
+                )}
+                <NativeButton
+                  type="button"
+                  role="option"
+                  tabIndex={-1}
+                  id={`${menuId}-${index}`}
+                  aria-selected={index === highlighted}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => root.current && chooseShortcut(root.current, choice)}
+                >
+                  {choice.group && <PromptReferenceIcon kind={choice.group} />}
+                  <span className="prompt-reference-label">
+                    <span className="prompt-reference-name" title={choice.label}>
+                      {choice.label}
+                    </span>
+                    {tag && (
+                      <span className="prompt-reference-tag" title={rootFile ? tag : undefined}>
+                        {tag}
+                      </span>
+                    )}
+                    {detail && <small title={detail}>{detail}</small>}
                   </span>
-                  {choice.tag && <span className="prompt-reference-tag">{choice.tag}</span>}
-                  {choice.detail && (
-                    <small
-                      title={
-                        choice.group === 'file' && choice.detail === choice.label
-                          ? '工作区根目录'
-                          : choice.detail
-                      }
-                    >
-                      {choice.group === 'file' && choice.detail === choice.label
-                        ? '工作区根目录'
-                        : choice.detail}
-                    </small>
-                  )}
-                </span>
-              </NativeButton>
-            </div>
-          ))}
+                </NativeButton>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

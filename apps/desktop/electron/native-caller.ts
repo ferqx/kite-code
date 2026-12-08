@@ -2656,12 +2656,16 @@ export class NativeCaller {
       if (this.client.serverInfo?.storeId !== storeId || this.observationUnavailable)
         throw new ClientError('native_selection_changed');
       if (preparing) {
-        if (selection !== this.pluginDraftSelection || workspaceId !== this.pluginDraftWorkspaceId)
+        if (
+          selection !== this.pluginDraftSelection ||
+          (workspaceId !== undefined && workspaceId !== this.pluginDraftWorkspaceId)
+        )
           throw new ClientError('native_selection_changed');
       } else {
         const visible = this.controller.snapshot;
         if (
           !visible ||
+          workspaceId === undefined ||
           this.selected !== sessionId ||
           visible.sessionId !== sessionId ||
           visible.view.storeId !== storeId ||
@@ -2733,7 +2737,7 @@ export class NativeCaller {
     const previewLimit = hasQuery ? 4 : 1;
     try {
       const files = async () => {
-        if (!this.localFileReferences) return [];
+        if (!workspaceId || !this.localFileReferences) return [];
         const workspace = this.workspaceObservation?.workspaces.find(
           (item) => item.id === workspaceId,
         );
@@ -2755,6 +2759,7 @@ export class NativeCaller {
         return matches.slice(0, previewLimit);
       };
       const pluginMatches = async () => {
+        if (!workspaceId) return [];
         const result = await this.agentPlugins?.invoke({
           method: 'settings.plugins.list',
           generation,
@@ -2780,16 +2785,43 @@ export class NativeCaller {
         cacheable = false;
         return [];
       });
-      const availableSkills = this.client
-        .listAllSkills(workspaceId, { storeId, signal })
-        .then((catalogue) => {
+      const availableSkills = (async () => {
+        if (workspaceId) {
+          const catalogue = await this.client.listAllSkills(workspaceId, { storeId, signal });
           assertScope();
           if (catalogue.availability !== 'available') {
             cacheable = false;
             return [];
           }
           return catalogue.entries.filter((entry) => entry.enabled && entry.state === 'available');
-        });
+        }
+        let page = await this.client.listUserSkills({ storeId, signal });
+        const revision = page.revision;
+        const entries = [];
+        for (;;) {
+          assertScope();
+          signal.throwIfAborted();
+          if (page.availability !== 'available') {
+            cacheable = false;
+            return [];
+          }
+          entries.push(
+            ...page.entries.filter(
+              (entry) =>
+                entry.enabled &&
+                entry.state === 'available' &&
+                (entry.source?.scope === 'user' || isNativeBuiltinSkill(entry)),
+            ),
+          );
+          if (page.complete) return entries;
+          page = await this.client.listUserSkills({
+            storeId,
+            signal,
+            revision,
+            afterId: page.nextAfterId!,
+          });
+        }
+      })();
       const skillEntries = availableSkills.then((entries) =>
         entries.flatMap((item): NativePromptReference[] =>
           item.name &&
@@ -2811,6 +2843,7 @@ export class NativeCaller {
         ),
       );
       const plugins = async () => {
+        if (!workspaceId) return [];
         const needsMcp = matchingPlugins.some((plugin) => plugin.mcp.length > 0);
         const readiness = needsMcp
           ? await this.client.getPluginReadiness(workspaceId, storeId, { signal }).catch(() => {

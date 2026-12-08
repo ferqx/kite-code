@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from 'bun:test';
+import { expect, mock, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -18,6 +18,7 @@ import type {
   Run,
   ServerInfo,
   SkillCataloguePage,
+  UserSkillCataloguePage,
 } from '@kite-ai/client';
 import { ClientError, canonicalCallerCommandRequest, createClient } from '@kite-ai/client';
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
@@ -151,6 +152,51 @@ test('prompt references include available skills and preserve verified sources w
   const caller = new NativeCaller(connection, () => {});
   try {
     await caller.invoke({ method: 'attach' });
+    const globalRequest = {
+      method: 'input.references.search',
+      generation: 1,
+      expectedStoreId: 'store',
+      sessionId: 'new-conversation',
+      query: 'xlsx',
+    } as const;
+    const readUser = mock<AgentClient['listUserSkills']>(async (options) => {
+      const pageEntries = entries.flatMap<UserSkillCataloguePage['entries'][number]>((entry) =>
+        !options.afterId && entry.source === null
+          ? [{ ...entry, source: null }]
+          : options.afterId && entry.source?.scope === 'user'
+            ? [{ ...entry, source: { ...entry.source, scope: 'user' as const } }]
+            : [],
+      );
+      if (options.afterId && options.revision !== 'b'.repeat(64))
+        throw new ClientError('skill_catalogue_changed');
+      return {
+        version: 1,
+        scope: 'user',
+        storeId: options.storeId,
+        revision: 'b'.repeat(64),
+        availability: 'available',
+        reason: null,
+        entries: pageEntries,
+        nextAfterId: options.afterId ? null : 'office.xlsx',
+        complete: Boolean(options.afterId),
+      };
+    });
+    connection.listUserSkills = readUser;
+    const readWorkspace = spyOn(connection, 'listAllSkills');
+    expect(await caller.invoke(decodeNativeRequest(globalRequest))).toEqual({
+      kind: 'input.references.search',
+      entries: [
+        { kind: 'skill', id: 'office.xlsx', name: 'xlsx', source: 'builtin' },
+        { kind: 'skill', id: 'user-skill.xlsx', name: 'xlsx', source: 'user' },
+      ],
+    });
+    expect(readWorkspace).not.toHaveBeenCalled();
+    expect(readUser.mock.calls[1]?.[0]).toMatchObject({
+      afterId: 'office.xlsx',
+      revision: 'b'.repeat(64),
+    });
+    expect(() => decodeNativeRequest({ ...globalRequest, sessionId: 's' })).toThrow();
+    readWorkspace.mockRestore();
     await caller.invoke({ method: 'select', generation: 1, sessionId: 's' });
     const search = (query: string) =>
       caller.invoke({

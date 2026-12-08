@@ -158,6 +158,7 @@ export interface ComposerProps {
   onNewConversation?: () => void;
   onCompact?: () => void;
   promptReferences?: (query: string) => Promise<PromptReferenceSearchResult>;
+  promptReferenceRootLabel?: string;
   /** May outlive this Composer. Scope keys must include the host connection and workspace. */
   promptReferenceCache?: PromptReferenceCache;
   promptReferenceScope?: string;
@@ -1241,6 +1242,7 @@ export function Composer(incoming: ComposerProps) {
           </section>
         )}
         <PromptEditor
+          referenceRootLabel={props.promptReferenceRootLabel}
           beforeInput={
             legacyReferences.length > 0 && (
               <fieldset className="prompt-context-labels" aria-label="这条消息的引用">

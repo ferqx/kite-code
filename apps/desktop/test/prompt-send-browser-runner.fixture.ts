@@ -1511,6 +1511,7 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
       '项目插件',
     ]);
     assert.deepEqual(await options.locator('.prompt-reference-tag').allTextContents(), [
+      'Workspace',
       '内置',
       '内置',
       '内置',
@@ -1520,6 +1521,7 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
       '工作区',
       '工作区',
     ]);
+    assert.equal(await options.nth(1).locator('small').textContent(), 'docs/guide.md');
     const panel = await menu.boundingBox();
     const composer = await input.locator('xpath=ancestor::form').boundingBox();
     assert.ok(panel && composer);

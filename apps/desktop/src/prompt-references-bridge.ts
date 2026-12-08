@@ -6,7 +6,7 @@ export type NativePromptReferencesRequest = {
   method: 'input.references.search';
   generation: number;
   expectedStoreId: string;
-  workspaceId: string;
+  workspaceId?: string;
   sessionId: string;
   query: string;
 };
@@ -19,6 +19,7 @@ export type NativeDraftReferencesRequest = Omit<
   'method' | 'query'
 > & {
   method: 'input.references.resolve';
+  workspaceId: string;
   ids: readonly string[];
 };
 export type NativeDraftReferencesResult = {

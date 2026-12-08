@@ -4371,7 +4371,7 @@ function NativeDesktopContent({
     referenceFocusRevision,
   ];
   async function searchPromptReferences(
-    workspaceId: string,
+    workspaceId: string | undefined,
     sessionId: string,
     query: string,
   ): Promise<PromptReferenceSearchResult> {
@@ -4381,7 +4381,7 @@ function NativeDesktopContent({
       method: 'input.references.search',
       generation: state.generation,
       expectedStoreId: directory.storeId,
-      workspaceId,
+      ...(workspaceId ? { workspaceId } : {}),
       sessionId,
       query,
     });
@@ -11377,6 +11377,8 @@ function NativeDesktopContent({
                     ? visibleComposerDraft(newTextScope, newDraft)
                     : '',
                 scopeKey: newImageScope,
+                promptReferenceRootLabel: directory.workspaces.find(({ id }) => id === newWorkspace)
+                  ?.name,
                 promptReferenceCache: promptReferenceCache.current,
                 promptReferenceScope: JSON.stringify([
                   state.generation,
@@ -11386,9 +11388,8 @@ function NativeDesktopContent({
                 ]),
                 promptReferenceRevision: JSON.stringify([...referenceRevision, newBranch?.current]),
                 unavailablePromptReferenceKeys: unavailableDraftReferences,
-                promptReferences: newWorkspace
-                  ? (query) => searchPromptReferences(newWorkspace, 'new-conversation', query)
-                  : undefined,
+                promptReferences: (query) =>
+                  searchPromptReferences(newWorkspace, 'new-conversation', query),
                 onFileReferences: imageDrafts.fileReferences,
                 imageLimit: inputImageCount,
                 ...visibleComposerAttachments(newImageScope),
@@ -11546,6 +11547,9 @@ function NativeDesktopContent({
                   queue: inputQueue.queue,
                   queueFocusKey,
                   scopeKey: imageScope(selection.storeId, selection.session.id),
+                  promptReferenceRootLabel: directory?.workspaces.find(
+                    ({ id }) => id === selection.session.workspaceId,
+                  )?.name,
                   promptReferenceCache: promptReferenceCache.current,
                   promptReferenceScope: JSON.stringify([
                     state.generation,

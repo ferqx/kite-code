@@ -301,6 +301,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 ## Markdown 提示词编辑
 
+[`@` 候选菜单](src/desktop/PromptEditor.tsx)使用同一标签样式呈现技能来源和根目录文件所属项目。长项目名在窄菜单中省略，悬停可看到完整名称。子目录文件继续以辅助文字显示相对路径。
+
 输入框的 `@` 引用与桌面发现页共用[蓝色和紫色的主题色变量](src/desktop/style.css)。蓝色用于一般引用和 MCP 图标，紫色用于技能引用和技能图标。输入框与用户消息复用引用的文字、底色和圆角，引用底色两侧默认各留 2px。引用之间只有空白时，接缝两侧各留 1px。直接相邻时沿文字边缘收住。光标和换行按原文对齐。删除空格后，编辑器、草稿关联和消息渲染仍按顺序识别每个已选引用。
 
 用户确认提示词输入不再渲染Markdown。[PromptEditor](src/desktop/PromptEditor.tsx)使用原生多行`Textarea`编辑原始字符串，不解析、序列化或预览Markdown；已移除Milkdown、Lexical和专用编辑依赖。用户消息和Agent回复复用[MessageContent](src/desktop/MessageContent.tsx)，[PromptMarkdown](src/desktop/PromptMarkdown.tsx)仅增加用户正文高度与展开控件，内部复用同一renderer，沿同一GFM／CJK／公式及扩展语义显示表格、提示块、脚注、代码和图表。HTML不执行，Markdown图片不发起资源读取，附件仍走Composer原流程。当前取舍见[纯文本输入决定](../../.agents/notes/implemented/bug-fix/2026-11-07-plain-prompt-markdown-messages.md)。

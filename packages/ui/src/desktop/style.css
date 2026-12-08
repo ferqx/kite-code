@@ -10409,6 +10409,7 @@ body {
 }
 .kite-client .prompt-reference-tag {
   flex: none;
+  max-inline-size: 50%;
   margin-inline-start: 6px;
   padding-inline: 5px;
   border-radius: 4px;
@@ -10416,6 +10417,8 @@ body {
   color: var(--muted-foreground);
   font-size: 11px;
   line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .kite-client .prompt-reference-label > small {

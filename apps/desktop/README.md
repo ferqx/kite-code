@@ -2464,7 +2464,13 @@ ANGLE Metal同期123.22→15.59MiB、Skia资源4.79MiB→4096字节，SharedImag
 
 ## Native Skills 只读目录
 
-输入框的 `@` 技能候选由 [NativeCaller](electron/native-caller.ts) 在当前工作区读取完整技能目录，按可用性和筛选词返回候选。Kite 源码仓库通过 [项目配置](../../kite-agent.jsonc) 登记两个开发技能。基于 `c80e5f5ec` 的 macOS 隔离本地 Service 检查了工作区信任、五个内置和两个项目候选、名称筛选及引用身份复核。[Main 回归](test/native-caller.test.ts)固定完整候选行为，[浏览器回归](test/isolated/conversation-interactions-browser.test.ts)在 1280px 深色和 480px 浅色窗口核对菜单展开、滚动到项目项、键盘和鼠标选取及输入焦点。安装版 Electron 未参与本轮验证。
+输入框的 `@` 技能候选由 [NativeCaller](electron/native-caller.ts) 读取完整技能目录，按可用性和筛选词返回候选。未选项目的新对话通过既有用户目录按同一 revision 读取各页，仅返回可用的内置和用户级技能。选择项目后使用该工作区的候选查询，候选缓存随作用域切换，发送时仍按目标项目核验技能 ID。[Main 回归](test/native-caller.test.ts)核对两类目录、筛选和分页，[新对话 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)核对未选项目时等待、失败重试、选中技能、焦点和切换项目后的草稿与候选。
+
+2026-12-08，Windows／Bun 1.4.4，`c62f6f6bd` 加工作树。Main 引用回归 2 项、新对话与草稿 DOM 回归 5 项、Service 用户技能目录 6 项及共享引用浏览器回归通过。新对话过程使用 Native 生产组件和受控桥接，安装版 Electron 未复验。
+
+新对话和已有会话将项目目录中的显示名称传给共享输入框，作为 `@` 根目录文件候选的位置说明。
+
+Kite 源码仓库通过 [项目配置](../../kite-agent.jsonc) 登记两个开发技能。基于 `c80e5f5ec` 的 macOS 隔离本地 Service 检查了工作区信任、五个内置和两个项目候选、名称筛选及引用身份复核。[浏览器回归](test/isolated/conversation-interactions-browser.test.ts)在 1280px 深色和 480px 浅色窗口核对菜单展开、滚动到项目项、键盘和鼠标选取及输入焦点。安装版 Electron 未参与该轮验证。
 
 候选的来源标签使用工作区目录的作用域及与设置页共用的内置技能识别规则。来源缺失时省略标签。保存引用时继续使用原技能 ID 和名称。 [技能来源识别](src/skills-bridge.ts) · [UI 候选展示](../../packages/ui/README.md#markdown-提示词编辑)
 

@@ -261,6 +261,10 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
       selectedSkills: [binding.id],
     });
     try {
+      expect((await available.list()).states.find(({ id }) => id === binding.id)).toMatchObject({
+        source: { scope: 'user', origin: 'configured' },
+        state: 'available',
+      });
       const sealed = readSkillSelection({
         snapshot: {
           skillSelection: { requested: [binding.id], resolvedIds: [binding.id] },
