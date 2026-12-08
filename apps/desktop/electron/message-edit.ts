@@ -1,11 +1,9 @@
-import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { messageEditAttachments } from '@kite-ai/agent/artifacts';
 import {
   type AgentClient,
   ClientError,
   type Command,
-  type InputFileReference,
-  type InputImage,
   type Message,
   type SessionView,
 } from '@kite-ai/client';
@@ -181,73 +179,12 @@ export class NativeMessageEdit {
       verify();
       const sessionId = source.session.id;
       const current = { expectedStoreId: source.storeId };
-      const read = async (reference: NonNullable<InputFileReference['reference']>) => {
-        const value = await this.client.readArtifact(
-          reference.sessionId,
-          { ...current, refId: reference.id, scope: reference.scope },
-          { expectedReference: reference, signal: deadline(15000) },
-        );
-        verify();
-        return value.content;
-      };
-      const importId = (referenceId: string, index: number) =>
-        createHash('sha256')
-          .update(JSON.stringify([commandId, referenceId, index]))
-          .digest('hex');
-      const publishedImages: InputImage[] = [];
-      for (const [index, { name, reference }] of images.entries()) {
-        const bytes = await read(reference);
-        publishedImages.push(
-          await this.client.uploadInputImage(
-            sessionId,
-            {
-              ...current,
-              id: importId(reference.id, index),
-              name,
-              mediaType: reference.mediaType,
-              data: Buffer.from(bytes).toString('base64'),
-            },
-            { signal: deadline(15000) },
-          ),
-        );
-      }
-      const publishedFiles: InputFileReference[] = [];
-      for (const [index, file] of files.entries()) {
-        const { reference, name } = file;
-        if (!reference) {
-          publishedFiles.push({ name, uri: file.uri });
-          continue;
-        }
-        const bytes = await read(reference);
-        publishedFiles.push(
-          await this.client.uploadInputFile(
-            sessionId,
-            {
-              ...current,
-              id: importId(reference.id, index),
-              name,
-              mediaType: reference.mediaType,
-              size: reference.size,
-              hash: reference.hash,
-            },
-            bytes,
-            { signal: deadline(15000) },
-          ),
-        );
-      }
-      verify();
-      const imports = publishedFiles.filter((file) => !!file.reference);
-      if (imports.length)
-        await this.client.prepareWorkingInputs(
-          {
-            ...current,
-            targetSessionId: sessionId,
-            commandId,
-            files: imports,
-          },
-          { signal: deadline(15000) },
-        );
-      verify();
+      const { images: publishedImages, files: publishedFiles } = messageEditAttachments(
+        commandId,
+        sessionId,
+        images,
+        files,
+      );
       const intent: Extract<NativeCallerCommandRequest, { kind: 'run.start' }> = {
         kind: 'run.start',
         ...current,
@@ -272,7 +209,13 @@ export class NativeMessageEdit {
         throw error;
       }
       dispatched = true;
-      const receipt = await journal.submit(commandId, verify, AbortSignal.timeout(12000));
+      // The Service can prepare managed copies inside this request. The UI's
+      // shorter observation window is not a cancellation of that submission.
+      const receipt = await journal.submit(
+        commandId,
+        verify,
+        deadline(publishedFiles.some((file) => file.reference) ? 120000 : 12000),
+      );
       return await this.outcome(journal, request, receipt, signal);
     } catch (error) {
       return dispatched

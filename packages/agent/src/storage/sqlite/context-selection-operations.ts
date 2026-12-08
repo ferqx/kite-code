@@ -158,6 +158,7 @@ export function validateMessageEdit(db: SqliteOperations, input: AcceptCommandIn
   const selection = selected(db, current);
   if (!has(selection, edit.seq)) throw new AgentError('context_boundary_invalid');
   assertContextIdle(db, input.sessionId, {});
+  return original;
 }
 
 /** Commit the cut only in the same transaction as the replacement Message. */

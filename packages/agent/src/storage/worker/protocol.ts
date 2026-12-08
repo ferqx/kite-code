@@ -88,6 +88,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'getSession',
   'listSessions',
   'listStartupRecoveryTargets',
+  'prepareMessageEditAttachments',
   'validateCommandAdmission',
   'acceptCommand',
   'registerHumanInput',

@@ -309,7 +309,7 @@ Native 只将涉及目录投影的已知变化交给目录核对。已知 Artifa
 
 工作树仓库发现受已授权执行根约束。切换复核同时使用源与目标的 Git 登记和真实目录身份。普通文件快速读取及实际操作使用同一会话根身份核验，Windows 在原生句柄固定目录期间读取当前 Runtime 使用的目录身份。 [仓库边界](../../packages/agent/src/tools/git-worktree/README.md) [文件身份](../../packages/agent/src/tools/files/README.md#windows-workspace-文件源码)
 
-`read_file` 提供工程文本的分页与基线，范围外格式在读取正文前反馈处理入口。文档的工作副本供原受管 Shell 按权限处理，PDF 页图经显式 `view_images` 进入后续模型。私有原件解析、附件绑定和原生路径校验分别在原 owner 核实。 [文件范围](../../packages/agent/src/tools/files/README.md) [文档读取](../../packages/agent/src/tools/documents/README.md#pdf-读取渲染与交付)
+`read_file` 提供工程文本的分页与基线，范围外格式在读取正文前反馈处理入口。文档的工作副本供原受管 Shell 按权限处理，PDF 页图经显式 `view_images` 进入后续模型。私有原件解析、附件绑定和原生路径校验分别在原 owner 核实。桌面编辑重发只提交原已保存附件对应的新输入标识；Store 以原消息和历史切点核验附件再关联同一原件，Service 按新命令准备受管工作副本。普通输入和上传权限不变。 [文件范围](../../packages/agent/src/tools/files/README.md) [文档读取](../../packages/agent/src/tools/documents/README.md#pdf-读取渲染与交付)
 
 Worktree 新失败的可选分类由实际失败阶段产生，仍属于原版本1回执，不改变输入、权限或 Job 身份。spawn 失败与明确访问拒绝、Git 非零退出分开，旧 generic 不追溯猜测；清理未确认保主因与原 mutation。Native 仅从准确原消息／Execution／Run 注册投影有限可读说明，完整配置不进入展示 IPC。默认模型指导不得因错误码猜用户拒绝、自动扩权或换 key／参数／工具重放；原稳定记录、未知效果只查原 Job 的恢复合同保持，当前范围与验证归[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)。
 

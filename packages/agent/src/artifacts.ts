@@ -29,6 +29,7 @@ import {
 import type { Store } from './storage/port';
 import { AgentError, type ArtifactReference, type ArtifactScope, type Json } from './storage/types';
 
+export { messageEditAttachments } from './message-edit-attachments';
 export type { ArtifactReference, ArtifactScope } from './storage/types';
 export interface ArtifactReadInput {
   expectedStoreId: string;

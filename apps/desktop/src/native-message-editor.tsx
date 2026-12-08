@@ -87,6 +87,7 @@ async function originalText(
 }
 
 function editError(code?: string) {
+  if (code === 'message_edit_attachment_unavailable') return '原附件已不可用，未重发消息。';
   if (code?.includes('artifact') || code?.includes('attachment'))
     return '原附件暂不可读取，编辑内容已保留，请重试。';
   if (code === 'context_execution_unsettled') return '原会话还有未结算的工作，完成后可以重试。';
@@ -281,7 +282,12 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
     } catch (error) {
       if (sending.current.get(key) !== attempt) return;
       if (error instanceof Error && error.message === 'native_read_timeout') {
-        cancelWaiting(scope);
+        setDraft({
+          ...draft,
+          sending: false,
+          unknown: true,
+          error: '重发结果待确认，请查询原操作。',
+        });
         return;
       }
       const code = (error as { code?: string })?.code;

@@ -1,12 +1,22 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AgentError, createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { estimateModelContext } from '@kite-ai/agent/context-estimate';
+import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createTaskExtension } from '@kite-ai/agent/task';
 import type { ModelRequest } from '@kite-ai/ai';
@@ -259,6 +269,24 @@ test('message edits and nested edits recover the original cut and forecast acros
   const runtime = createRuntime({
     store,
     artifacts: createArtifactStore({ profile, store }),
+    workingInputFiles:
+      process.env.KITE_TEST_EDIT_ATTACHMENTS_NATIVE === '1'
+        ? createWorkingInputFiles()
+        : {
+            async materialize(input) {
+              expect(realpathSync(fileURLToPath(input.rootUri))).toBe(root);
+              const path = join(root, input.relativePath);
+              const content: Uint8Array[] = [];
+              for await (const chunk of input.content()) content.push(chunk);
+              mkdirSync(dirname(path), { recursive: true });
+              writeFileSync(path, Buffer.concat(content));
+              const identity = (file: string) => {
+                const info = statSync(file, { bigint: true });
+                return { device: String(info.dev), inode: String(info.ino) };
+              };
+              return { rootIdentity: identity(root), fileIdentity: identity(path) };
+            },
+          },
     extensions: [
       createTaskExtension({
         roles: [{ id: 'explore', configurationId: 'explore', description: 'Read-only review' }],
@@ -327,7 +355,23 @@ test('message edits and nested edits recover the original cut and forecast acros
       return typeof value === 'function' ? value.bind(parent) : value;
     },
   });
-  const editor = new NativeMessageEdit(client, () => new NativeCallerJournal(journalClient, data));
+  const noAttachmentTransport = new Proxy(client, {
+    get(parent, property) {
+      if (
+        ['readArtifact', 'uploadInputImage', 'uploadInputFile', 'prepareWorkingInputs'].includes(
+          String(property),
+        )
+      )
+        return () => {
+          throw Error('desktop_attachment_transport_used');
+        };
+      return Reflect.get(parent, property);
+    },
+  });
+  const editor = new NativeMessageEdit(
+    noAttachmentTransport,
+    () => new NativeCallerJournal(journalClient, data),
+  );
   const settle = async (sessionId: string, commandId: string) => {
     const deadline = Date.now() + 8000;
     do {
@@ -922,6 +966,90 @@ test('message edits and nested edits recover the original cut and forecast acros
     }
     expect(crossing).toBeDefined();
     expect(origin(await fork('early-fork', 'overlap-cut', crossing))).toBeUndefined();
+
+    const fileBytes = Buffer.from('immutable managed file');
+    const managed = await client.uploadInputFile(
+      'source',
+      {
+        expectedStoreId: storeId,
+        id: 'edit-managed-file',
+        name: 'original.txt',
+        mediaType: 'text/plain',
+        size: String(fileBytes.byteLength),
+        hash: new Bun.CryptoHasher('sha256').update(fileBytes).digest('hex'),
+      },
+      fileBytes,
+    );
+    await client.prepareWorkingInputs({
+      expectedStoreId: storeId,
+      targetSessionId: 'source',
+      commandId: 'mixed-source',
+      files: [managed],
+    });
+    await client.startRun('source', {
+      kind: 'run.start',
+      expectedStoreId: storeId,
+      commandId: 'mixed-source',
+      content: 'Mixed attachments',
+      images: [image, { ...image, name: 'second.png' }],
+      files: [managed],
+    });
+    await settle('source', 'mixed-source');
+    await fork('source', 'mixed-parent');
+    await fork('mixed-parent', 'mixed-child');
+    await fork('mixed-parent', 'mixed-missing');
+    const sendMixed = async (sessionId: string, commandId: string) => {
+      const view = await client.getView(sessionId);
+      const message = view.messages.find((row) => row.content === 'Mixed attachments')!;
+      return editor.send(
+        {
+          ...request,
+          sessionId,
+          commandId,
+          messageId: message.id,
+          content: 'Mixed edited',
+        },
+        message,
+        view,
+        () => {},
+      );
+    };
+    const mixed = await sendMixed('mixed-child', 'mixed-edit');
+    expect(mixed).toMatchObject({ phase: 'applied', sessionId: 'mixed-child' });
+    await settle('mixed-child', 'mixed-edit');
+    const savedMixed = (await client.listMessages('mixed-child')).find(
+      (row) => row.content === 'Mixed edited',
+    )!;
+    expect(
+      savedMixed.images?.map(({ name, reference }) => [name, reference.hash, reference.sessionId]),
+    ).toEqual([
+      ['original.png', image.reference.hash, 'mixed-child'],
+      ['second.png', image.reference.hash, 'mixed-child'],
+    ]);
+    expect(savedMixed.files?.[0]?.reference).toMatchObject({
+      hash: managed.reference!.hash,
+      sessionId: 'mixed-child',
+    });
+    expect(savedMixed.files?.[0]?.uri).toBe(managed.uri);
+    const working = await store.getWorkingInput({
+      expectedStoreId: storeId,
+      sessionId: 'mixed-child',
+      subjectId: 'owner',
+      commandId: 'mixed-edit',
+      importId: savedMixed.files![0]!.reference!.id.slice('input-file-'.length),
+    });
+    expect(working).toMatchObject({ state: 'bound', commandId: 'mixed-edit' });
+    expect(readFileSync(join(root, working!.workingRelativePath))).toEqual(fileBytes);
+    const beforeMissing = await client.getView('mixed-missing');
+    unlinkSync(fileURLToPath(managed.uri));
+    expect(await sendMixed('mixed-missing', 'missing-edit')).toMatchObject({
+      phase: 'failed',
+      error: 'message_edit_attachment_unavailable',
+    });
+    const afterMissing = await client.getView('mixed-missing');
+    expect(afterMissing.session.contextSelectionId).toBe(beforeMissing.session.contextSelectionId);
+    expect(afterMissing.messages).toEqual(beforeMissing.messages);
+    expect(await store.getCommand('missing-edit')).toBeNull();
   } finally {
     summaryReleased.resolve();
     editPreparation.resolve();

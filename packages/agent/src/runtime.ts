@@ -7516,7 +7516,7 @@ export class AgentRuntime {
       (raw.receipt as { processingCommandId?: string }).processingCommandId === command.id
     );
   }
-  async submitCommand(input: AcceptCommandInput): Promise<CommandRecord> {
+  async submitCommand(input: AcceptCommandInput, editSignal?: AbortSignal): Promise<CommandRecord> {
     // Public callers cannot supply the private evidence used to retire old work.
     const { reconciliationAdmission: _ignoredAdmission, ...ordinaryInput } = input;
     input = ordinaryInput;
@@ -7556,6 +7556,25 @@ export class AgentRuntime {
     if (input.request.kind === 'extension.invoke' && !existing)
       this.extensionHost.validateAction(input.request);
     if (this.closing) throw new AgentError('runtime_draining');
+    if (
+      !existing &&
+      input.request.kind === 'run.start' &&
+      input.request.edit &&
+      (input.request.images?.length || input.request.files?.some((file) => file.reference))
+    ) {
+      editSignal?.throwIfAborted();
+      const files = await this.options.store.prepareMessageEditAttachments(input);
+      if (files?.length)
+        await this.prepareWorkingInputs({
+          expectedStoreId: input.expectedStoreId,
+          targetSessionId: input.sessionId,
+          subjectId: input.subjectId,
+          commandId: input.commandId,
+          files,
+          signal: editSignal,
+        });
+      editSignal?.throwIfAborted();
+    }
     if (
       (!existing || existing.status === 'accepted') &&
       (input.request.kind === 'run.start' ||
@@ -7633,6 +7652,8 @@ export class AgentRuntime {
       this.compressionProgress.get(input.sessionId)?.runId === input.request.targetRunId
     )
       throw new AgentError('input_queue_steer_compression_active');
+    if (!existing && input.request.kind === 'run.start' && input.request.edit)
+      editSignal?.throwIfAborted();
     return this.scheduleAcceptedCommand(await this.options.store.acceptCommand(input));
   }
   private async scheduleAcceptedCommand(command: CommandRecord): Promise<CommandRecord> {

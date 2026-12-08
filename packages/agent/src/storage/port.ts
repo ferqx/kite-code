@@ -790,6 +790,9 @@ export interface Store {
   }): Promise<{ sessionId: string; ownerGeneration: string; runId: string | null }[]>;
   /** Pure admission observation before automatic lifecycle reconciliation.
    * Acceptance independently rechecks the same constraints in its write transaction. */
+  prepareMessageEditAttachments(
+    input: AcceptCommandInput,
+  ): Promise<import('./types').InputFileReference[] | null>;
   validateCommandAdmission(input: AcceptCommandInput): Promise<void>;
   acceptCommand(
     input: AcceptCommandInput,

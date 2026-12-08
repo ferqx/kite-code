@@ -690,6 +690,7 @@ export class NativeCallerJournal {
           (error.status === 400 || error.status === 409) &&
           [
             'context_boundary_invalid',
+            'message_edit_attachment_unavailable',
             'context_boundary_unpaired',
             'context_execution_unsettled',
             'context_selection_changed',

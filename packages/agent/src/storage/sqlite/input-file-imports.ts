@@ -149,60 +149,65 @@ export function registerInputFileImport(
   ops: SqliteOperations,
   input: Parameters<Store['registerInputFileImport']>[0],
 ): InputFileImport {
-  return ops.tx(() => {
-    scope(ops, input, true);
-    if (typeof input.name !== 'string' || !input.name || input.name.length > 512)
-      throw new AgentError('input_file_invalid');
-    const reference = input.reference;
+  return ops.tx(() => registerInputFileImportInTransaction(ops, input));
+}
+
+export function registerInputFileImportInTransaction(
+  ops: SqliteOperations,
+  input: Parameters<Store['registerInputFileImport']>[0],
+): InputFileImport {
+  scope(ops, input, true);
+  if (typeof input.name !== 'string' || !input.name || input.name.length > 512)
+    throw new AgentError('input_file_invalid');
+  const reference = input.reference;
+  if (
+    !reference ||
+    reference.id !== `input-file-${input.id}` ||
+    reference.storeId !== input.expectedStoreId ||
+    reference.sessionId !== input.sessionId ||
+    reference.subjectId !== input.subjectId ||
+    reference.scope.kind !== 'session' ||
+    reference.scope.id !== input.sessionId
+  )
+    throw new AgentError('input_file_scope_denied');
+  const old = readInputFileImportInTransaction(ops, input);
+  if (old) {
+    if (old.state === 'released') throw new AgentError('input_file_released');
     if (
-      !reference ||
-      reference.id !== `input-file-${input.id}` ||
-      reference.storeId !== input.expectedStoreId ||
-      reference.sessionId !== input.sessionId ||
-      reference.subjectId !== input.subjectId ||
-      reference.scope.kind !== 'session' ||
-      reference.scope.id !== input.sessionId
+      old.originStoreId !== input.expectedStoreId ||
+      old.name !== input.name ||
+      canonicalJson(old.reference as unknown as Json) !==
+        canonicalJson(reference as unknown as Json)
     )
-      throw new AgentError('input_file_scope_denied');
-    const old = readInputFileImportInTransaction(ops, input);
-    if (old) {
-      if (old.state === 'released') throw new AgentError('input_file_released');
-      if (
-        old.originStoreId !== input.expectedStoreId ||
-        old.name !== input.name ||
-        canonicalJson(old.reference as unknown as Json) !==
-          canonicalJson(reference as unknown as Json)
-      )
-        throw new AgentError('input_file_import_conflict');
-    }
-    const registered = lookupArtifactReference(ops, {
-      ...input,
-      refId: reference.id,
-      scope: reference.scope,
-    });
-    if (
-      !registered ||
-      canonicalJson(registered as unknown as Json) !== canonicalJson(reference as unknown as Json)
-    )
-      throw new AgentError('input_file_scope_denied');
-    if (old) return old;
-    if (ops.row('SELECT 1 FROM input_file_import WHERE id=?', input.id))
       throw new AgentError('input_file_import_conflict');
-    ops.run(
-      `INSERT INTO input_file_import(id,session_id,subject_id,origin_store_id,name,reference_id,
-       reference_json,state,bound_command_id,created_at) VALUES(?,?,?,?,?,?,?,'prepared',NULL,?)`,
-      input.id,
-      input.sessionId,
-      input.subjectId,
-      input.expectedStoreId,
-      input.name,
-      reference.id,
-      canonicalJson(reference as unknown as Json),
-      Date.now(),
-    );
-    ops.event(input.sessionId, input.id, 'input_file.prepared');
-    return readInputFileImportInTransaction(ops, input)!;
+  }
+  const registered = lookupArtifactReference(ops, {
+    ...input,
+    refId: reference.id,
+    scope: reference.scope,
   });
+  if (
+    !registered ||
+    canonicalJson(registered as unknown as Json) !== canonicalJson(reference as unknown as Json)
+  )
+    throw new AgentError('input_file_scope_denied');
+  if (old) return old;
+  if (ops.row('SELECT 1 FROM input_file_import WHERE id=?', input.id))
+    throw new AgentError('input_file_import_conflict');
+  ops.run(
+    `INSERT INTO input_file_import(id,session_id,subject_id,origin_store_id,name,reference_id,
+       reference_json,state,bound_command_id,created_at) VALUES(?,?,?,?,?,?,?,'prepared',NULL,?)`,
+    input.id,
+    input.sessionId,
+    input.subjectId,
+    input.expectedStoreId,
+    input.name,
+    reference.id,
+    canonicalJson(reference as unknown as Json),
+    Date.now(),
+  );
+  ops.event(input.sessionId, input.id, 'input_file.prepared');
+  return readInputFileImportInTransaction(ops, input)!;
 }
 
 export function releaseInputFileImport(

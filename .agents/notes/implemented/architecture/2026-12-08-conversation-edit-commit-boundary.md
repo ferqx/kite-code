@@ -20,4 +20,4 @@ Fork 走独立的会话创建事务。SQLite 的历史读取模块负责核对�
 
 ## Consequences
 
-准备或写入失败时，原聊天继续可见。重复请求沿原命令确认，分支继承的历史可再次作为包含式切点。文件写入和恢复仍沿各自的操作入口。 [桌面 owner](../../../../apps/desktop/README.md#真实输入消息的唯一展示) · [SQLite 回归](../../../../apps/desktop/test/native-message-edit.test.ts) · [Fork 回归](../../../../packages/agent/test/isolated/context/fork.test.ts)
+准备或写入失败时，原聊天继续可见。重复请求沿原命令确认，分支继承的历史可再次作为包含式切点。Service 核验原消息后为新输入关联同一不可变附件原件，受管文件在新命令下准备独立工作副本。普通附件上传准入不变，界面等待超时不取消业务提交。文件写入和恢复仍沿各自的操作入口。 [桌面 owner](../../../../apps/desktop/README.md#真实输入消息的唯一展示) · [SQLite 回归](../../../../apps/desktop/test/native-message-edit.test.ts) · [Fork 回归](../../../../packages/agent/test/isolated/context/fork.test.ts)

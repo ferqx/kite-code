@@ -181,6 +181,7 @@ import {
   verifyJobReportRecovery,
 } from './job-report-operations';
 import { readMessageChanges } from './message-changes';
+import { prepareMessageEditAttachments } from './message-edit-attachments';
 import { verifyModelBody } from './model-body';
 import { modelFirstOutput } from './model-first-output';
 import { getModelInputSnapshot, listModelInputs } from './model-input-operations';
@@ -1872,6 +1873,8 @@ export class SqliteOperations {
         return getAgentMessage(this, args[0] as Parameters<Store['getAgentMessage']>[0]);
       case 'listAgentMessages':
         return listAgentMessages(this, args[0] as Parameters<Store['listAgentMessages']>[0]);
+      case 'prepareMessageEditAttachments':
+        return prepareMessageEditAttachments(this, input);
       case 'validateCommandAdmission': {
         this.db.run('BEGIN');
         try {

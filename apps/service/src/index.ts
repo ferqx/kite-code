@@ -678,6 +678,7 @@ export async function startService(options: ServiceOptions) {
                     'invalid_context_cursor',
                     'invalid_model_input_cursor',
                     'context_boundary_invalid',
+                    'message_edit_attachment_unavailable',
                     'context_boundary_unpaired',
                     'invalid_fork',
                     'invalid_compression_request',
@@ -3136,26 +3137,29 @@ export async function startService(options: ServiceOptions) {
         });
         break;
       case 'run.start':
-        command = await runtime.submitCommand({
-          ...identity,
-          request: {
-            kind: request.kind,
-            content: request.content,
-            ...(request.edit === undefined ? {} : { edit: request.edit }),
-            ...(request.images === undefined ? {} : { images: request.images }),
-            ...(request.files === undefined ? {} : { files: request.files }),
-            ...(request.modelId ? { modelId: request.modelId } : {}),
-            ...(request.reasoningEffort === undefined
-              ? {}
-              : { reasoningEffort: request.reasoningEffort }),
-            ...(request.selectedSkills === undefined
-              ? {}
-              : { selectedSkills: request.selectedSkills }),
-            ...(request.extensionInputs === undefined
-              ? {}
-              : { extensionInputs: request.extensionInputs }),
+        command = await runtime.submitCommand(
+          {
+            ...identity,
+            request: {
+              kind: request.kind,
+              content: request.content,
+              ...(request.edit === undefined ? {} : { edit: request.edit }),
+              ...(request.images === undefined ? {} : { images: request.images }),
+              ...(request.files === undefined ? {} : { files: request.files }),
+              ...(request.modelId ? { modelId: request.modelId } : {}),
+              ...(request.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: request.reasoningEffort }),
+              ...(request.selectedSkills === undefined
+                ? {}
+                : { selectedSkills: request.selectedSkills }),
+              ...(request.extensionInputs === undefined
+                ? {}
+                : { extensionInputs: request.extensionInputs }),
+            },
           },
-        });
+          request.edit === undefined ? undefined : context.req.raw.signal,
+        );
         break;
     }
     return context.json(publicCommand(command), 202);

@@ -459,3 +459,60 @@ export function assertArtifactSessionScope(
     true,
   );
 }
+
+/** Only for a source proved by a durable input message in the current transaction. */
+export function linkMessageInputArtifact(
+  ops: SqliteOperations,
+  source: ArtifactReference,
+  target: ArtifactReference,
+): void {
+  const actual = lookupArtifactReference(ops, {
+    expectedStoreId: target.storeId,
+    sessionId: source.sessionId,
+    subjectId: target.subjectId,
+    refId: source.id,
+    scope: source.scope,
+  });
+  if (
+    !actual ||
+    canonicalJson(actual as unknown as import('../types').Json) !==
+      canonicalJson(source as unknown as import('../types').Json)
+  )
+    throw new AgentError('message_edit_attachment_unavailable');
+  try {
+    // No bytes are transferred or published again. Ordinary reads still verify the blob.
+    physicalIdentity(dirname(ops.db.filename), source);
+  } catch {
+    throw new AgentError('message_edit_attachment_unavailable');
+  }
+  const input = {
+    expectedStoreId: target.storeId,
+    sessionId: target.sessionId,
+    subjectId: target.subjectId,
+    scope: target.scope,
+    refId: target.id,
+  };
+  scope(ops, input, true);
+  if (ops.row('SELECT id FROM blob_ref WHERE id=?', target.id)) {
+    const existing = get(ops, input, true);
+    if (
+      !existing ||
+      canonicalJson(existing as unknown as import('../types').Json) !==
+        canonicalJson(target as unknown as import('../types').Json)
+    )
+      throw new AgentError('artifact_reference_conflict');
+    return;
+  }
+  ops.run(
+    'INSERT INTO blob_ref(id,blob_hash,session_id,owner_kind,owner_id,subject_id,origin_store_id,media_type) VALUES(?,?,?,?,?,?,?,?)',
+    target.id,
+    target.hash,
+    target.sessionId,
+    target.scope.kind,
+    target.scope.id,
+    target.subjectId,
+    target.storeId,
+    target.mediaType,
+  );
+  ops.event(target.sessionId, target.id, 'artifact.published');
+}
