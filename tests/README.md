@@ -4,6 +4,12 @@
 
 [客户端交互验收适用项](../docs/development/subsystems/clients.md#交互变更验收)。
 
+## 行为变更与现有测试
+
+变更用户操作或公开契约前，按新旧入口、操作或参数定位相关测试，并沿共享夹具找出受影响的用例。对照产品手册和本次确认的行为，核对用例实际触发的操作、前置状态、模拟回执和断言。随实现更新仍用旧方式验证当前行为的测试与夹具。
+
+仍受支持的旧用法保留兼容覆盖。入口退役时，按现行契约保留适用的拒绝、历史读取或恢复断言。
+
 ## 类型检查
 
 `bun run typecheck` 使用 Bun 1.4.4，以 `bun check -b -p tsconfig.typecheck.json` 单进程检查原根和精确十 workspace；[聚合配置](../tsconfig.typecheck.json)不覆盖项目设置，各包独立检查与[原 runner](../scripts/run-runtime-workspace-script.ts)保留。开发要求见[本地开发](../docs/development/local-development.md)。此前 2026-11-04，Windows x64、源码基线 `4f29be4e0` 加上一轮迁移改动，逐配置对照 `tsc --listFilesOnly -p <config>` 与 `bun check --listFilesOnly -p <config>`：排除外部依赖和检查器自带标准库后，仓库文件及本地声明的导入闭包完全相同。原九份 tsconfig 与严格选项未修改；相同文件范围不表示 TypeScript 5.9.3 和 Bun 内置 7.0.2 的标准库或诊断语义完全相同。

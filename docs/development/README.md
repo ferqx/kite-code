@@ -25,6 +25,10 @@
 
 ## 从产品问题进入实现
 
+排查已有问题时，优先从受影响客户端的正常入口复现，使用与症状有关的平台和运行方式。用最小可重现的操作核对偏差发生在哪一步。界面问题观察症状出现前后，执行问题沿原请求核对受理、派发或结算。多个入口应呈现同一事实时，核对各自实际读取的来源、版本或切点。
+
+无法使用原环境时，可用隔离数据走同一入口。若只能用夹具复现，说明正常入口上仍待核实的环节。已有实际执行记录按[验证细则](../../.agents/skills/document-before-commit/references/validation.md)复用。
+
 | 用户目标或症状 | 产品定义 | 当前负责模块与验证入口 |
 | --- | --- | --- |
 | 提交任务、运行中引导或排队后续输入 | [执行与结果](../handbook/features/execution.md) | [Agent](../../packages/agent/README.md)、[Service](../../apps/service/README.md)、[CLI/TUI](../../apps/cli/README.md)；核原 Command/Run 与真实终态 |
