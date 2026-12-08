@@ -352,6 +352,10 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     ),
     join(packageRoot, 'dist/storage/migrations/0007-startup-worktree-cancellation-retry.sql'),
   );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0008-turn-context-estimates.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0008-turn-context-estimates.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

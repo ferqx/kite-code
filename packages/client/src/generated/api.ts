@@ -2841,6 +2841,7 @@ export type ResultContextSource = {
 export type ContextEstimateQuery = {
   storeId: string;
   executionId: string;
+  atTurnEnd?: 'true';
   includeBreakdown?: 'true';
   includeModelBinding?: 'true';
 };

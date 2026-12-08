@@ -101,6 +101,7 @@ export function sqliteStorageAssets() {
       new URL('./storage/migrations/0005-startup-worktrees.sql', import.meta.url),
       new URL('./storage/migrations/0006-startup-worktree-failure-retry.sql', import.meta.url),
       new URL('./storage/migrations/0007-startup-worktree-cancellation-retry.sql', import.meta.url),
+      new URL('./storage/migrations/0008-turn-context-estimates.sql', import.meta.url),
     ]),
     preload: observer.preload,
     observerModules: observer.modules,

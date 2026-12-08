@@ -315743,6 +315743,7 @@ function validate306(
             !(
               key0 === 'storeId' ||
               key0 === 'executionId' ||
+              key0 === 'atTurnEnd' ||
               key0 === 'includeBreakdown' ||
               key0 === 'includeModelBinding'
             )
@@ -315883,14 +315884,14 @@ function validate306(
               var valid0 = true;
             }
             if (valid0) {
-              if (data.includeBreakdown !== undefined) {
-                let data2 = data.includeBreakdown;
+              if (data.atTurnEnd !== undefined) {
+                let data2 = data.atTurnEnd;
                 const _errs6 = errors;
                 if (typeof data2 !== 'string') {
                   validate306.errors = [
                     {
-                      instancePath: instancePath + '/includeBreakdown',
-                      schemaPath: '#/properties/includeBreakdown/type',
+                      instancePath: instancePath + '/atTurnEnd',
+                      schemaPath: '#/properties/atTurnEnd/type',
                       keyword: 'type',
                       params: { type: 'string' },
                       message: 'must be string',
@@ -315901,8 +315902,8 @@ function validate306(
                 if (data2 !== 'true') {
                   validate306.errors = [
                     {
-                      instancePath: instancePath + '/includeBreakdown',
-                      schemaPath: '#/properties/includeBreakdown/const',
+                      instancePath: instancePath + '/atTurnEnd',
+                      schemaPath: '#/properties/atTurnEnd/const',
                       keyword: 'const',
                       params: { allowedValue: 'true' },
                       message: 'must be equal to constant',
@@ -315915,14 +315916,14 @@ function validate306(
                 var valid0 = true;
               }
               if (valid0) {
-                if (data.includeModelBinding !== undefined) {
-                  let data3 = data.includeModelBinding;
+                if (data.includeBreakdown !== undefined) {
+                  let data3 = data.includeBreakdown;
                   const _errs8 = errors;
                   if (typeof data3 !== 'string') {
                     validate306.errors = [
                       {
-                        instancePath: instancePath + '/includeModelBinding',
-                        schemaPath: '#/properties/includeModelBinding/type',
+                        instancePath: instancePath + '/includeBreakdown',
+                        schemaPath: '#/properties/includeBreakdown/type',
                         keyword: 'type',
                         params: { type: 'string' },
                         message: 'must be string',
@@ -315933,8 +315934,8 @@ function validate306(
                   if (data3 !== 'true') {
                     validate306.errors = [
                       {
-                        instancePath: instancePath + '/includeModelBinding',
-                        schemaPath: '#/properties/includeModelBinding/const',
+                        instancePath: instancePath + '/includeBreakdown',
+                        schemaPath: '#/properties/includeBreakdown/const',
                         keyword: 'const',
                         params: { allowedValue: 'true' },
                         message: 'must be equal to constant',
@@ -315945,6 +315946,39 @@ function validate306(
                   var valid0 = _errs8 === errors;
                 } else {
                   var valid0 = true;
+                }
+                if (valid0) {
+                  if (data.includeModelBinding !== undefined) {
+                    let data4 = data.includeModelBinding;
+                    const _errs10 = errors;
+                    if (typeof data4 !== 'string') {
+                      validate306.errors = [
+                        {
+                          instancePath: instancePath + '/includeModelBinding',
+                          schemaPath: '#/properties/includeModelBinding/type',
+                          keyword: 'type',
+                          params: { type: 'string' },
+                          message: 'must be string',
+                        },
+                      ];
+                      return false;
+                    }
+                    if (data4 !== 'true') {
+                      validate306.errors = [
+                        {
+                          instancePath: instancePath + '/includeModelBinding',
+                          schemaPath: '#/properties/includeModelBinding/const',
+                          keyword: 'const',
+                          params: { allowedValue: 'true' },
+                          message: 'must be equal to constant',
+                        },
+                      ];
+                      return false;
+                    }
+                    var valid0 = _errs10 === errors;
+                  } else {
+                    var valid0 = true;
+                  }
                 }
               }
             }

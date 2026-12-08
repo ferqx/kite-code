@@ -1209,6 +1209,8 @@ SQLite 增量恢复证明由 Agent Store 的正常事务维护，公开 HTTP 保
 
 ## 上下文统计观察
 
+普通 Run 结算时，Service 使用 Core 保存该轮可核实的上下文估算。相同选区和窗口的默认查询直接读取持久统计；旧记录缺值或窗口有后续变化时走原只读投影。传入 `atTurnEnd=true` 可按原 Model Execution 读取对应回合的结算统计，缺值时返回 `context_estimate_unavailable`。压缩事务仍封存自己发布时的统计。 [冻结时点与准入](../../packages/agent/src/context-estimate.README.md#回合结算)
+
 `GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...` 以原 Model 输入的主体、Store、Session 权限读取所选历史和已封存来源布局，返回预测和本会话累计实际用量。显式传入 `includeBreakdown=true` 时，响应附带按原封存来源归类的本地估算与有界名称列表。原查询继续返回原字段。模型设置与上下文估算都可通过 `includeModelBinding=true` 读取可用于相等校验的模型绑定摘要。估算字段来自该次 Model 执行结算时封存的绑定，模型设置字段来自当前生效配置。旧查询格式保持。模型设置读取另公开配置可用模型的显示窗口和可核实的输入预算。未声明窗口时，显示窗口使用与压缩维护相同的 256K 估值。查询为只读，多次观察可复用 Core 的有界分词计数。同一快照游标用于客户端匹配已核实的显示结果。默认自动压缩使用当次实际工具和可复用的实测输入基线加新增估算，按本次模型的有效维护水位判断。摘要记录保留触发投影和同口径的替换估算。 [Core 用量规则](../../packages/agent/src/context-estimate.README.md) · [冷读取回归](test/isolated/context-token-estimate.test.ts)
 
 

@@ -263,6 +263,7 @@ import {
 } from './startup-worktree';
 import { recordTrajectoryFact, type VerificationTrajectoryFact } from './trajectory-facts';
 import { openTrajectory, readTrajectoryBinding, readTrajectoryEvents } from './trajectory-reader';
+import { readSavedTurnContext, saveTurnContext, turnContextModel } from './turn-context-estimates';
 import {
   readWorkspaceRemoval,
   removeWorkspace,
@@ -399,11 +400,15 @@ export class SqliteOperations {
   readonly recoveryAudit: RecoveryAudit;
   readonly outputFileIndex: OutputFileIndex;
   readonly hasStartupWorktrees: boolean;
+  readonly hasTurnContextEstimates: boolean;
   constructor(db: Database, readOnly: boolean) {
     this.db = this.timedDatabase(db);
     this.readonly = readOnly;
     this.hasStartupWorktrees = !!this.row(
       "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='startup_worktree'",
+    );
+    this.hasTurnContextEstimates = !!this.row(
+      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_context_estimate'",
     );
     this.recoveryAudit = new RecoveryAudit(this);
     this.outputFileIndex = new OutputFileIndex(this);
@@ -3048,17 +3053,12 @@ export class SqliteOperations {
         const row = this.row('SELECT * FROM execution WHERE id=?', String(args[0]));
         return row ? this.execution(row) : null;
       }
-      case 'getSessionTokenUsage': {
-        this.identity(input.expectedStoreId);
-        const rows = this.rows(
-          "SELECT json_extract(result_json,'$.usage') AS usage_json FROM execution WHERE session_id=? AND origin_store_id=? AND kind='model' AND state IN ('succeeded','failed','cancelled','outcome_unknown') ORDER BY rowid",
-          input.sessionId,
-          input.expectedStoreId,
-        );
-        return recordedTokenUsage(
-          rows.map((row) => (row.usage_json ? parse(row.usage_json) : undefined)),
-        );
-      }
+      case 'getSessionTokenUsage':
+        return this.sessionTokenUsage(input.expectedStoreId, input.sessionId);
+      case 'getTurnContextModel':
+        return turnContextModel(this, args[0] as Parameters<Store['getTurnContextModel']>[0]);
+      case 'readSavedTurnContext':
+        return readSavedTurnContext(this, args[0] as Parameters<Store['readSavedTurnContext']>[0]);
       case 'listExecutions':
         return this.rows(
           'SELECT * FROM execution WHERE session_id=? ORDER BY rowid LIMIT ?',
@@ -3678,6 +3678,17 @@ export class SqliteOperations {
         throw new AgentError('unsupported_store_operation');
     }
   }
+  sessionTokenUsage(expectedStoreId: string, sessionId: string) {
+    this.identity(expectedStoreId);
+    const rows = this.rows(
+      "SELECT json_extract(result_json,'$.usage') AS usage_json FROM execution WHERE session_id=? AND origin_store_id=? AND kind='model' AND state IN ('succeeded','failed','cancelled','outcome_unknown') ORDER BY rowid",
+      sessionId,
+      expectedStoreId,
+    );
+    return recordedTokenUsage(
+      rows.map((row) => (row.usage_json ? parse(row.usage_json) : undefined)),
+    );
+  }
   finishRun(input: Parameters<Store['finishRun']>[0]): RunRecord {
     this.identity(input.expectedStoreId);
     this.owner(input.owner);
@@ -3740,6 +3751,9 @@ export class SqliteOperations {
       input.runId,
     );
     this.event(String(run.session_id), String(input.runId), 'run.finished');
+    const turnContext = input.turnContext;
+    if (turnContext && turnContext.contextSelectionId === run.context_selection_id)
+      saveTurnContext(this, input.expectedStoreId, input.runId, turnContext);
     return this.runRecord(this.row('SELECT * FROM run WHERE id=?', input.runId)!);
   }
   /** Shared by ordinary and provisional creation. Callers own the write transaction. */

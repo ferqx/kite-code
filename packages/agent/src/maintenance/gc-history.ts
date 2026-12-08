@@ -325,6 +325,17 @@ export function collectHistory(db: Database, plan: HistoryCollectionPlan, now: n
         );
         db.run(`DELETE FROM message_part WHERE message_id IN (${messages})`, [id]);
         db.run(`DELETE FROM message WHERE session_id IN (${members})`, [id]);
+        if (
+          db
+            .query(
+              "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_context_estimate'",
+            )
+            .get()
+        )
+          db.run(
+            `DELETE FROM turn_context_estimate WHERE run_id IN (SELECT id FROM run WHERE session_id IN (${members}))`,
+            [id],
+          );
         db.run(
           `UPDATE run SET config_json='null',requirements_json='[]',waiting_results_json='[]'
                 WHERE session_id IN (${members})`,

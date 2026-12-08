@@ -295,6 +295,7 @@ describe('real unified SQLite Store', () => {
         'sqlite_sequence',
         'startup_worktree',
         'storage_meta',
+        'turn_context_estimate',
         'workspace',
       ]);
     } finally {

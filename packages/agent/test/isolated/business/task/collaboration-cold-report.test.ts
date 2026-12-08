@@ -169,6 +169,18 @@ test('explicit cold report recovers its committed lost response once and associa
       (run) => run.originCommandId === 'work',
     )!;
     expect(originalRun.status).toBe('completed');
+    const originalReply = (await store.listMessages('root'))
+      .filter(
+        (message) => message.content === 'Parent ordinary turn ended; child work is still pending.',
+      )
+      .at(-1)!;
+    const originalEstimateRequest = {
+      ...identity,
+      atTurnEnd: true,
+      executionId: originalReply.sourceIds![0]!,
+    };
+    const originalEstimate = await runtime.readContextEstimate(originalEstimateRequest);
+    expect(originalEstimate.runId).toBe(originalRun.id);
     childRelease.release();
     const carrier = await until(async () =>
       (await store.listExecutions('root')).find(
@@ -257,6 +269,16 @@ test('explicit cold report recovers its committed lost response once and associa
     ).toMatchObject({ conversationTurnId: originalRun.id });
     expect(coldCalls).toBe(1);
     expect(coldRequests).toHaveLength(1);
+    const continuedEstimate = await runtime.readContextEstimate({
+      ...identity,
+      atTurnEnd: true,
+      executionId: coldRequests[0]!.requestId,
+    });
+    expect(continuedEstimate.runId).toBe(finished.id);
+    expect(BigInt(continuedEstimate.snapshotCursor)).toBeGreaterThan(
+      BigInt(originalEstimate.snapshotCursor),
+    );
+    expect(await runtime.readContextEstimate(originalEstimateRequest)).toEqual(originalEstimate);
     expect(coldAdmissions).toEqual([
       { runId: accepted.runId, sourceId: accepted.sourceId, started: true },
       { runId: accepted.runId, sourceId: accepted.sourceId, started: false },

@@ -404,6 +404,9 @@ test.skipIf(process.platform === 'win32')(
       Date.now = () => originalNow() + 8 * 86400000;
       // A valid relational edge outside the removed Workspace must stop all history deletion.
       sql = new Database(join(f.path, 'core.db'));
+      expect(sql.query('SELECT count(*) AS count FROM turn_context_estimate').get()).toEqual({
+        count: 1,
+      });
       const source = sql
         .query<{ id: string }, []>("SELECT id FROM execution WHERE session_id='s' LIMIT 1")
         .get()!;
@@ -436,6 +439,9 @@ test.skipIf(process.platform === 'win32')(
       expect(gc).toMatchObject({ purgedWorkspaces: 1, purgedSessions: 2, retainedReferenced: 1 });
       expect(gc.removedFiles).toBeGreaterThan(1);
       sql = new Database(join(f.path, 'core.db'), { readonly: true });
+      expect(sql.query('SELECT count(*) AS count FROM turn_context_estimate').get()).toEqual({
+        count: 0,
+      });
       expect(sql.query('SELECT root_session_id FROM session_reconciliation').all()).toEqual([
         { root_session_id: 'other' },
       ]);

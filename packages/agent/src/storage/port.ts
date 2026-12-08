@@ -7,6 +7,7 @@ import type {
   TrajectoryScope,
   TrajectorySnapshot,
 } from '@kite-ai/trajectory';
+import type { ContextTokenProjection, estimateContextBreakdown } from '../context-estimate';
 import type {
   AdmitStartupWorktree,
   AdvanceStartupWorktree,
@@ -82,6 +83,24 @@ import type {
 
 export interface WriteContext {
   expectedStoreId: string;
+}
+export interface TurnContextProjection extends ContextTokenProjection {
+  storeId: string;
+  sessionId: string;
+  runId: string;
+  modelId: string;
+  modelInputExecutionId: string;
+  contextSelectionId: string;
+  highWaterSeq: string;
+  snapshotCursor: string;
+  breakdown?: ReturnType<typeof estimateContextBreakdown>;
+  modelBindingDigest?: string;
+  contextWindowTokens?: number;
+  usableInputTokens?: number;
+  utilization?: number;
+}
+export interface TurnContextEstimate extends TurnContextProjection {
+  cumulativeUsage: import('../token-usage').RecordedTokenUsage;
 }
 export interface OwnedWrite extends WriteContext {
   owner: OwnerRef;
@@ -962,6 +981,14 @@ export interface Store {
     expectedStoreId: string;
     sessionId: string;
   }): Promise<import('../token-usage').RecordedTokenUsage>;
+  getTurnContextModel(input: { expectedStoreId: string; runId: string }): Promise<string | null>;
+  readSavedTurnContext(input: {
+    expectedStoreId: string;
+    sessionId: string;
+    subjectId: string;
+    executionId: string;
+    atTurnEnd?: boolean;
+  }): Promise<TurnContextEstimate | null>;
   persistModelPartial(
     input: OwnedWrite & {
       executionId: string;
@@ -1116,6 +1143,7 @@ export interface Store {
       reason?: string;
       inputHandoffCommandId?: string;
       stoppedModelOutput?: import('./recovery-history').StoppedModelProof;
+      turnContext?: TurnContextProjection;
       requirements: RequirementEvaluation[];
     },
   ): Promise<RunRecord>;

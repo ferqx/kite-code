@@ -65,6 +65,14 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
     });
     const readonly = await openSqliteStore({ ...f.profile, mode: 'readonly' });
     expect((await readonly.getMetadata()).lastChangeCursor).toBe('9007199254740993');
+    expect(
+      await readonly.readSavedTurnContext({
+        expectedStoreId: 'legacy-origin',
+        sessionId: 'legacy',
+        executionId: 'before-upgrade',
+        subjectId: 'owner',
+      }),
+    ).toBeNull();
     await readonly.close();
     expect(readFileSync(f.databasePath)).toEqual(databaseBytes);
     expect(readFileSync(join(f.path, 'profile.json'))).toEqual(markerBytes);
@@ -80,6 +88,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0005-startup-worktrees',
       '0006-startup-worktree-failure-retry',
       '0007-startup-worktree-cancellation-retry',
+      '0008-turn-context-estimates',
     ]);
     expect(
       db
@@ -153,6 +162,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0005-startup-worktrees.sql',
       '0006-startup-worktree-failure-retry.sql',
       '0007-startup-worktree-cancellation-retry.sql',
+      '0008-turn-context-estimates.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -163,6 +173,7 @@ test.each([
   '0004-session-state-indexes',
   '0006-startup-worktree-failure-retry',
   '0007-startup-worktree-cancellation-retry',
+  '0008-turn-context-estimates',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {

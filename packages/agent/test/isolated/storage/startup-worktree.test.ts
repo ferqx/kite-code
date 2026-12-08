@@ -393,6 +393,7 @@ test.each([
       using database = new Database(f.databasePath);
       database.exec('DROP INDEX startup_worktree_active');
       database.exec(originalIndex.sql);
+      database.exec('DROP TABLE turn_context_estimate; DROP INDEX change_event_session_cursor');
       for (const { id } of latest.migrations.slice(previous.migrations.length)) {
         database.run('DELETE FROM schema_migration WHERE id=?', [id]);
       }

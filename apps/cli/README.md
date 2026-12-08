@@ -67,6 +67,8 @@ Context 公共薄接口（`rewindContext` 仅选择上下文，不提供 Files �
 
 正式 TUI 的 `/context` 与管理读取沿 [getCompleteContext](src/context.ts) 穷尽两条游标。备份恢复后的请求仍使用当前 Store 准入，已保存 `resultSources` 的 `originStoreId` 保留原出处；它不必等于当前 Store，也不提供旧工作执行资格。Service／Core 核准确 Session、selection 与原 Execution／resultRevision／origin，聚合继续拒绝其他 Session、重复来源和选择／上界漂移。[真实恢复消费者](../../tests/isolated/unified-agent/restored-context.test.ts)核实际 A→B 恢复后的两次冷 HTTP 读取、完整结果和原命令保持、零重放；实际 PTY 入口与恢复 HTTP 的证据分别保准确范围，见[本轮进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10恢复后完整-context-正式消费者)。
 
+TUI 的下一请求估算沿现有 Host 查询。冷重开时，Service 对同一上下文复用普通回合结算统计，TUI 继续核对原请求身份和当前观察游标。旧记录或变化后的窗口仍读取实时估算。 [估算 owner](../../packages/agent/src/context-estimate.README.md#回合结算)
+
 写入请求返回 `ContextOutcome`，保存原 request、Session 和准确 execution ID；applied 退出码 0 仅表示配置上下文事务落定，不代表模型已消费/执行成功。相同 Client/commandId 的重复提交不再发请求；同 ID 不同内容拒绝。未知响应只查询保存的原 Command，结果仍未知则返回原 intent（退出码 2），可用 `lookupContextOutcome` 显式再次读取，不能自动换 ID、Store、选择或改绑目标。Rewind 仍要求 idle；活动 include 必须由调用者明确封存 `targetRunId`，不从当前视图猜测。原 accepted/result_queued 返回 queued（退出码 2），只表示等待原 Run checkpoint；原 Command applied 才表示来源已纳入，不能把 202 当完成。CLI 不自行创造 steer。每 Client 最多保留 128 个写入意图。
 
 [test/context.test.ts](test/context.test.ts) 的自有结束标记由 fixture 直接读取，原 4 秒完成观察与 15 秒整例预算保持；失败诊断保最后实际 Job 状态与标记存在性，不猜完成。[该场景](test/context.test.ts)通过公开 paired launcher 启动实际 Service 子进程与 SQLite Worker：Job 完成后 Rewind suppressed，Desktop 显式 include 与 CLI 重复 include 只保存同一 source，原外置 ledger 一次，固定模型保持两次请求；另行 startRun 才以准确 source ID/原 execution 在第三次请求读到结果。未调用收费模型，未建立完整 TUI/PTy 或 Context 压缩资格。

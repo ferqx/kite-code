@@ -2760,6 +2760,7 @@ export async function startService(options: ServiceOptions) {
     const estimate = await runtime.readContextEstimate({
       expectedStoreId: query.data.storeId,
       executionId: query.data.executionId,
+      atTurnEnd: query.data.atTurnEnd === 'true',
       includeBreakdown: query.data.includeBreakdown === 'true',
       sessionId: context.req.param('id'),
       subjectId,

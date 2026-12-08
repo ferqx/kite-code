@@ -121,6 +121,8 @@ Windows daemon 的可信装配可借用本进程已经完成准入的原 live ar
 
 Model 用量通过 [AI 中立事件](../../packages/ai/src/index.ts)的独立 `usage` 快照交接，完整 finish 与工具派发仍分别核实。[Agent Execution](../../packages/agent/src/execution/index.ts)在成功、失败、取消结果中保留已收输入／输出、缓存、推理、原服务端总数及 `usage.raw`；只保存响应中的用量叶子，不复制 headers、凭据或其他原响应。未收到、无效或旧记录未保存的测量保持未知，原始明细不生成授权或执行成功。TUI 同原请求优先显示实测输入，缺失才用本地估算；完整 Model 输入身份与冻结容量仍独立核实，累计统计不代替当前上下文。既有 JSON result 承载新增可选字段，SQL baseline 与公开 HTTP schema 保持。当前接口、限制和实测范围归 [AI](../../packages/ai/README.md)、[Agent](../../packages/agent/README.md)和 [CLI Host](../../apps/cli/README.md)。 Native 可在长历史分页期间从固定上界的近期消息核实原模型回复。只有原执行、选定上下文和持久游标一致的只读估算才进入摘要与圆环。Core 可复用本地分块计数，公开统计字段保持。
 
+普通 Run 的上下文估算在结算时绑定原业务 Model、选区与会话，并随终态事务保存。Service 观察按原 Model 输入主体和身份准入。相同窗口可读取数字和有界名称，历史或选择变化后重新走封存来源核验。回合统计不会参与执行准入、授权、重试或恢复派发。 [Core 统计边界](../../packages/agent/src/context-estimate.README.md#回合结算)
+
 Workspace Files 模型工具在 [Files owner](../../packages/agent/src/tools/files/README.md#模型工具路径)按可信固定根把项目内绝对路径转换为相对路径，转换发生在原 IO／检查点 capture 前；原调用及审批保存完整原参数。底层相对路径和原目录对象约束、独立外部文件授权保持。Native 对退役工具记录只保通用 ID、状态和原结果展示，不为旧目录调用补默认路径或授予文件动作；原持久记录与导出保持。
 
 外部文件授权摘要、派发复查和读取 baseline 共用 [Files 原生身份](../../packages/agent/src/tools/files/README.md#绝对用户文件)；Windows 的 volume／128-bit FileID 不与 Node stat 身份混比。派发在实际已锚定的父目录对象上重核，目标或父对象替换继续拒绝；严格 owner／单链接、受保护路径、准确原参数和外部文件排除 Workspace 检查点的合同保持。

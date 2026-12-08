@@ -560,6 +560,41 @@ try {
     ),
   );
   const beforeSwitch = await ring.getAttribute('aria-description');
+  const originalContext = await page.evaluate(async () => {
+    const state = (await window.kiteNative!.request({
+      method: 'state',
+      generation: 1,
+    })) as NativeState;
+    const selection = state.selection!;
+    const page = await window.kiteNative!.request({
+      method: 'toolMessages.contextUsage',
+      generation: state.generation,
+      viewSelection: selection.viewSelection ?? selection.viewGeneration,
+      historyEpoch: state.historyEpoch ?? 0,
+      readId: crypto.randomUUID(),
+      messageIds: [],
+    });
+    if (page && 'kind' in page && page.kind === 'toolMessages.contextUsage' && 'context' in page)
+      return page.context;
+    throw new Error('native_context_usage_unavailable');
+  });
+  eq(originalContext?.modelId, 'local');
+  eq(originalContext?.reportedBaseline, true);
+  assert.ok(originalContext?.breakdown);
+  const { breakdown } = originalContext;
+  const localTokens =
+    breakdown.mcpTools +
+    breakdown.systemTools +
+    breakdown.systemPrompt +
+    breakdown.skills +
+    breakdown.messages +
+    breakdown.projectFiles +
+    breakdown.other;
+  eq(
+    beforeSwitch,
+    `上下文估算 ${originalContext.totalInputTokens} / 65536 tokens；暂无缓存用量数据`,
+  );
+  assert.notEqual(localTokens, originalContext.totalInputTokens);
   await ring.evaluate((element) => {
     const descriptions: string[] = [];
     Reflect.set(window, '__switchContextDescriptions', descriptions);
@@ -573,10 +608,14 @@ try {
     });
   });
   await selectNativeFixtureModel(page, 'alternate', 'alternate', 'local');
-  eq(
-    await ring.getAttribute('aria-description'),
-    beforeSwitch!.replace(' / 65536 tokens；', ' / 131072 tokens；'),
+  const switchedContext = `上下文估算 ${localTokens} / 131072 tokens；暂无缓存用量数据`;
+  await page.waitForFunction(
+    (expected) =>
+      document.querySelector('.composer-context-usage')?.getAttribute('aria-description') ===
+      expected,
+    switchedContext,
   );
+  eq(await ring.getAttribute('aria-description'), switchedContext);
   const seen = await page.evaluate(
     () => Reflect.get(window, '__switchContextDescriptions') as string[],
   );

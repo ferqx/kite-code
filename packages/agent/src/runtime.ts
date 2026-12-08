@@ -225,6 +225,8 @@ import type {
   CancelWorkInput,
   ReadAuthorizationCheckInput,
   Store,
+  TurnContextEstimate,
+  TurnContextProjection,
 } from './storage/port';
 import { isStorageTransactionUnconfirmed } from './storage/transaction-state';
 import {
@@ -4878,14 +4880,60 @@ export class AgentRuntime {
     return this.options.store.getSelectedContext(input);
   }
   /** Read-only forecast from complete selected history and the last recorded source layout. No fresh sources or Provider work. */
-  async readContextEstimate(input: {
-    expectedStoreId: string;
-    sessionId: string;
-    subjectId: string;
-    executionId: string;
-    includeBreakdown?: boolean;
-    signal?: AbortSignal;
-  }) {
+  async readContextEstimate(
+    input: Parameters<Store['readSavedTurnContext']>[0] & {
+      includeBreakdown?: boolean;
+      signal?: AbortSignal;
+    },
+  ): Promise<TurnContextEstimate> {
+    const { signal, includeBreakdown, atTurnEnd, ...scope } = input;
+    signal?.throwIfAborted();
+    const estimate = await this.options.store.readSavedTurnContext({ ...scope, atTurnEnd });
+    signal?.throwIfAborted();
+    if (estimate) {
+      const { breakdown, ...usage } = estimate;
+      return includeBreakdown && breakdown ? { ...usage, breakdown } : usage;
+    }
+    if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
+    const projection = await this.projectContextEstimate({ ...scope, includeBreakdown, signal });
+    const cumulativeUsage = await this.options.store.getSessionTokenUsage({
+      expectedStoreId: input.expectedStoreId,
+      sessionId: input.sessionId,
+    });
+    signal?.throwIfAborted();
+    return { ...projection, cumulativeUsage };
+  }
+  private async captureTurnContext(
+    run: RunRecord,
+    command: CommandRecord,
+    signal?: AbortSignal,
+  ): Promise<TurnContextProjection | undefined> {
+    if (this.closing || signal?.aborted) return;
+    try {
+      const executionId = await this.options.store.getTurnContextModel({
+        expectedStoreId: run.originStoreId,
+        runId: run.id,
+      });
+      if (!executionId) return;
+      return await this.projectContextEstimate({
+        expectedStoreId: run.originStoreId,
+        sessionId: run.sessionId,
+        subjectId: command.subjectId,
+        executionId,
+        includeBreakdown: true,
+        signal,
+      });
+    } catch {
+      // Missing observation evidence must not replace the original Run outcome.
+      return undefined;
+    }
+  }
+  private async projectContextEstimate(
+    input: Parameters<Store['getModelInputSnapshot']>[0] & {
+      includeBreakdown?: boolean;
+      signal?: AbortSignal;
+    },
+  ): Promise<TurnContextProjection> {
     const { includeBreakdown, ...modelInput } = input;
     const saved = await this.readModelInput(modelInput);
     if (!saved.metadata.context) throw new AgentError('context_estimate_unavailable');
@@ -5090,10 +5138,6 @@ export class AgentRuntime {
             ),
           }
         : {}),
-      cumulativeUsage: await this.options.store.getSessionTokenUsage({
-        expectedStoreId: input.expectedStoreId,
-        sessionId: input.sessionId,
-      }),
       ...(capacity.contextWindowTokens === undefined
         ? {}
         : { contextWindowTokens: capacity.contextWindowTokens }),
@@ -12291,12 +12335,15 @@ export class AgentRuntime {
               controller.signal.throwIfAborted();
             }
             try {
+              const turnContext = await this.captureTurnContext(run, command, controller.signal);
+              controller.signal.throwIfAborted();
               await this.options.store.finishRun({
                 expectedStoreId: command.originStoreId,
                 owner,
                 runId: run.id,
                 status: 'completed',
                 requirements: evaluations,
+                ...(turnContext ? { turnContext } : {}),
               });
               break complete;
             } catch (error) {
@@ -12649,7 +12696,12 @@ export class AgentRuntime {
           runId: run.id,
         });
         try {
-          await this.options.store.finishRun({ ...finish, stoppedModelOutput });
+          const turnContext = await this.captureTurnContext(run, command);
+          await this.options.store.finishRun({
+            ...finish,
+            stoppedModelOutput,
+            ...(turnContext ? { turnContext } : {}),
+          });
           break;
         } catch (error) {
           if (

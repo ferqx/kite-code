@@ -142,6 +142,9 @@ for (const mode of ['run', 'step'] as const)
       expect({ resolutions, capabilityReads, calls, models: requests.length }).toEqual(before);
       const toolId = requests[1]!.messages.find((message) => message.role === 'tool')!
         .sourceIds![0]!;
+      const readSavedTurnContext = store.readSavedTurnContext.bind(store);
+      // Exercise reconstruction for histories without a saved estimate as before.
+      store.readSavedTurnContext = async () => null;
       const readExecution = store.getExecution.bind(store);
       for (const fault of ['result', 'running', 'scope'] as const) {
         store.getExecution = async (id) => {
@@ -164,6 +167,7 @@ for (const mode of ['run', 'step'] as const)
         ).toBe('context_estimate_unavailable');
       }
       store.getExecution = readExecution;
+      store.readSavedTurnContext = readSavedTurnContext;
       await runtime.close();
       store = await openSqliteStore(profile);
       // New formatter code must not reinterpret a sealed historical presentation.

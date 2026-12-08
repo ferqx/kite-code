@@ -2882,6 +2882,7 @@ export class AgentClient {
     input: {
       storeId: string;
       executionId: string;
+      atTurnEnd?: 'true';
       includeBreakdown?: 'true';
       includeModelBinding?: 'true';
     },

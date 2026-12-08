@@ -852,6 +852,7 @@ export const schemas = {
   ContextEstimateQuery: z.strictObject({
     storeId: id,
     executionId: id,
+    atTurnEnd: z.literal('true').optional(),
     includeBreakdown: z.literal('true').optional(),
     includeModelBinding: z.literal('true').optional(),
   }),

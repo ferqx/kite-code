@@ -13660,6 +13660,10 @@
         "maxLength": 128,
         "pattern": "^[A-Za-z0-9_-]+$"
       },
+      "atTurnEnd": {
+        "type": "string",
+        "const": "true"
+      },
       "includeBreakdown": {
         "type": "string",
         "const": "true"
