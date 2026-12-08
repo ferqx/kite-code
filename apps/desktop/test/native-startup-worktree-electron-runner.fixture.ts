@@ -55,6 +55,10 @@ const mainStages = [
   'main_loaded',
   'electron_ready',
   'startup_dialog',
+  'startup_dialog_inspection_failed',
+  'startup_dialog_issue_unrepairable',
+  'startup_dialog_issue_repairable',
+  'startup_dialog_unclassified',
   'window_created',
   'renderer_loaded',
 ] as const;
@@ -83,8 +87,23 @@ app.once('browser-window-created', (_, window) => {
   window.webContents.once('did-finish-load', () => stage('renderer_loaded'));
 });
 const showMessageBox = dialog.showMessageBox;
+let sawStartupDialog = false;
 dialog.showMessageBox = function (...args) {
-  stage('startup_dialog');
+  if (!sawStartupDialog && !seen.has('window_created')) {
+    sawStartupDialog = true;
+    stage('startup_dialog');
+    const options = args[0];
+    const actionCount = Array.isArray(options?.buttons) ? options.buttons.length : 0;
+    // This startup call has no parent window. Report only a fixed class from
+    // the first inspection prompt, not its text, paths or permission details.
+    stage(options?.type === 'error' && actionCount === 2
+      ? 'startup_dialog_inspection_failed'
+      : options?.type === 'warning' && actionCount === 2
+        ? 'startup_dialog_issue_unrepairable'
+        : options?.type === 'warning' && actionCount === 3
+          ? 'startup_dialog_issue_repairable'
+          : 'startup_dialog_unclassified');
+  }
   return Reflect.apply(showMessageBox, this, args);
 };
 require('./main.cjs');
