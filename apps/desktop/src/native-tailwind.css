@@ -723,8 +723,9 @@ html[data-native-window][data-platform="macos"] {
 
 html[data-native-window][data-platform="macos"] .native-window-frame[data-window-navigation] {
   --native-navigation-start: var(--native-window-controls-width);
-  /* Leave the same gap before the sidebar edge and the collapsed separator. */
   --native-navigation-gap: 0px;
+  /* Match the visible search glyph's clearance from the default sidebar divider. */
+  --native-macos-title-inset: 16px;
   --native-navigation-end: calc(
     var(--native-navigation-start) +
     4 *
@@ -734,9 +735,9 @@ html[data-native-window][data-platform="macos"] .native-window-frame[data-window
   );
   --native-macos-title-start: calc(
     var(--native-navigation-end) +
-    2 *
     var(--native-window-action-gap) +
-    var(--native-window-separator-width)
+    var(--native-window-separator-width) +
+    var(--native-macos-title-inset)
   );
 }
 
@@ -837,7 +838,7 @@ html[data-native-window][data-platform="macos"]
   column-gap: var(--native-window-action-gap);
   /* Share one title position at the default sidebar width and when collapsed. */
   padding-left: max(
-    var(--native-window-action-gap),
+    var(--native-macos-title-inset),
     calc(var(--native-macos-title-start) - (100vw - 100cqw))
   );
   padding-right: var(--native-window-action-gap);

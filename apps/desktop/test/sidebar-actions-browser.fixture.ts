@@ -291,6 +291,7 @@ export async function verifyPageNavigation(
   for (const platform of ['windows', 'macos'] as const) {
     const page = await browser.newPage({
       viewport: { width: 800, height: 730 },
+      deviceScaleFactor: platform === 'macos' ? 2 : 1,
       colorScheme: platform === 'windows' ? 'dark' : 'light',
     });
     const errors: string[] = [];
@@ -317,10 +318,20 @@ export async function verifyPageNavigation(
         bar.evaluate((toolbar) => {
           const header = document.querySelector('.client-main-panel > .session-header')!;
           const heading = header.querySelector('.breadcrumb strong')!.getBoundingClientRect();
-          const search = toolbar.querySelector('.session-search-trigger')!.getBoundingClientRect();
+          const headerBounds = header.getBoundingClientRect();
+          const search = toolbar.querySelector('.session-search-trigger')!;
+          const searchIconRight = Math.max(
+            ...Array.from(
+              search.querySelectorAll('svg path'),
+              (path) => path.getBoundingClientRect().right,
+            ),
+          );
           const divider = getComputedStyle(toolbar, '::after');
           const toolbarLeft = toolbar.getBoundingClientRect().left;
-          const dividerLeft = toolbarLeft + Number.parseFloat(divider.left);
+          const dividerLeft =
+            divider.content === 'none'
+              ? document.querySelector('#navigation-resize')!.getBoundingClientRect().left
+              : toolbarLeft + Number.parseFloat(divider.left);
           const dividerRight = dividerLeft + Number.parseFloat(divider.width);
           const headerStyle = getComputedStyle(header);
           const actions = [...header.querySelectorAll(':scope > button')].map((button) =>
@@ -328,22 +339,24 @@ export async function verifyPageNavigation(
           );
           return {
             title: heading.left,
-            dividerLeft:
-              divider.content === 'none'
-                ? document.querySelector('#navigation-resize')!.getBoundingClientRect().left
-                : dividerLeft,
-            headerHeight: header.getBoundingClientRect().height,
+            titleInset: heading.left - headerBounds.left,
+            dividerLeft,
+            searchIconGap: dividerLeft - searchIconRight,
+            headerHeight: headerBounds.height,
             outline: headerStyle.boxShadow,
             actionGap: [
               actions[1]!.left - actions[0]!.right,
-              header.getBoundingClientRect().right - actions.at(-1)!.right,
+              headerBounds.right - actions.at(-1)!.right,
             ],
             divider:
               divider.content === 'none'
                 ? null
                 : {
                     dimensions: [divider.width, divider.height, divider.marginBlockStart],
-                    gaps: [dividerLeft - search.right, heading.left - dividerRight],
+                    gaps: [
+                      dividerLeft - search.getBoundingClientRect().right,
+                      heading.left - dividerRight,
+                    ],
                   },
           };
         });
@@ -522,7 +535,10 @@ export async function verifyPageNavigation(
       let collapsedAlignment: Awaited<ReturnType<typeof titlebarAlignment>> | undefined;
       const macExpanded = platform === 'macos' ? await macTitlebarLayout() : undefined;
       if (macExpanded) {
-        assert.equal(macExpanded.title - iconButtons.at(-1)!.right, 17);
+        const searchRight = iconButtons.at(-1)!.right;
+        assert.equal(macExpanded.titleInset, 16);
+        assert.ok(Math.abs(macExpanded.titleInset - macExpanded.searchIconGap) < 2);
+        assert.equal(macExpanded.dividerLeft - searchRight, 8);
         assert.equal(macExpanded.divider, null);
         assert.equal(macExpanded.headerHeight, 48);
         assert.deepEqual(macExpanded.actionGap, [8, 8]);
@@ -553,7 +569,15 @@ export async function verifyPageNavigation(
       await dockHeader.getByRole('button', { name: '关闭变更', exact: true }).click();
       await expect(dockHeader).toBeHidden();
       await page.setViewportSize({ width: 800, height: 730 });
-      await bar.screenshot({ path: path.join(artifact, `page-navigation-${platform}.png`) });
+      const navigationScreenshot = path.join(artifact, `page-navigation-${platform}.png`);
+      if (macExpanded) {
+        await page.screenshot({
+          path: navigationScreenshot,
+          clip: { x: 0, y: 0, width: 800, height: macExpanded.headerHeight },
+        });
+      } else {
+        await bar.screenshot({ path: navigationScreenshot });
+      }
 
       await page.evaluate(() => {
         const scheduledBorders: string[] = [];
@@ -721,7 +745,7 @@ export async function verifyPageNavigation(
         assert.deepEqual(macCollapsed.actionGap, [8, 8]);
         assert.deepEqual(macCollapsed.divider, {
           dimensions: ['1px', '18px', '15px'],
-          gaps: [8, 8],
+          gaps: [8, 16],
         });
         await page.screenshot({
           path: path.join(artifact, 'page-navigation-macos-collapsed.png'),
@@ -1027,13 +1051,14 @@ export async function verifyPageNavigation(
         await page.mouse.up();
         await expect.poll(async () => (await macTitlebarLayout()).title).toBeGreaterThan(300);
         const resized = await macTitlebarLayout();
+        assert.ok(Math.abs(resized.titleInset - 16) < 0.05);
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-expanded', 'false');
         await expect(layout).not.toHaveAttribute('data-animate-width', 'true');
         const collapsed = await macTitlebarLayout();
         assert.equal(collapsed.title, macCollapsed.title);
         assert.equal(collapsed.dividerLeft, macCollapsed.dividerLeft);
-        assert.deepEqual(collapsed.divider?.gaps, [8, 8]);
+        assert.deepEqual(collapsed.divider?.gaps, [8, 16]);
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
         await expect(layout).not.toHaveAttribute('data-animate-width', 'true');
