@@ -7721,10 +7721,22 @@ function NativeDesktopContent({
         )
       : undefined;
   // History can publish the replacement before the View retires the old Run
-  // facts. Keep the edit's cut in both receipt orders until the new View and row agree.
+  // facts. A history delta can also add the replacement before removing the old tail.
+  const editedTailIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!submittedEdit || (!accepted && !savedEdit)) return ids;
+    const cut = BigInt(submittedEdit.message.seq);
+    const replacement = savedEdit && BigInt(savedEdit.seq);
+    for (const message of displayMessages) {
+      const seq = BigInt(message.seq);
+      if (seq >= cut && (replacement === undefined || seq < replacement)) ids.add(message.id);
+    }
+    return ids;
+  }, [submittedEdit, accepted, savedEdit, displayMessages]);
   const currentEditSelectionId = selection?.session.contextSelectionId;
   const editHistoryReady =
     savedEdit &&
+    !editedTailIds.size &&
     currentEditSelectionId &&
     submittedEdit?.contextSelectionId !== currentEditSelectionId &&
     transcript.messages.some((row) => row.id === savedEdit.id);
@@ -7930,9 +7942,12 @@ function NativeDesktopContent({
     if (!pendingEdit || !editCommandId) return groupNativeToolMessages(visible);
     const source = savedEdit ?? pendingEdit.message;
     const { text } = pendingEdit;
-    const rows = visible.some((row) => row.id === source.id)
-      ? visible
-      : [...visible, desktopMessages([{ ...source, content: text, deferredText: undefined }])[0]!];
+    const retained = visible.filter(
+      (row) => row.id === source.id || !editedTailIds.has(row.reasoningSource ?? row.id),
+    );
+    const rows = retained.some((row) => row.id === source.id)
+      ? retained
+      : [...retained, desktopMessages([{ ...source, content: text, deferredText: undefined }])[0]!];
     const prefix = visibleEditPrefix(rows, source.id, text);
     return groupNativeToolMessages(
       prefix.map((row) =>
@@ -7972,6 +7987,7 @@ function NativeDesktopContent({
     pendingEdit,
     savedEdit,
     editCommandId,
+    editedTailIds,
   ]);
   const pendingTraceToolTurns = toolMessages.loading ? new Set<string>() : undefined;
   let waitingForVisibleSavedTools = false;

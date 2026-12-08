@@ -2324,6 +2324,7 @@ export function Conversation({
                 defaultImageOpen: imageTool && ongoing && turnActive,
                 parentDisclosureOpen: !imageTool || !hasProcess || open,
                 showReplyMetadata:
+                  message.finalReply === true &&
                   !entry.intermediateReply &&
                   (!agentSummaryContinuation ||
                     (message === finalGroup?.[0] && !!assistantTurnCopies.get(message.id))),

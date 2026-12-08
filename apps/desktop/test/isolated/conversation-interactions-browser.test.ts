@@ -60,6 +60,13 @@ for (const scenario of [
     env: {},
     completed: '"historyIsolationCases":2',
   },
+  {
+    name: 'reply metadata appears once the final reply is confirmed even while hovering',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--reply-metadata'],
+    env: {},
+    completed: '"replyMetadataCases":2',
+  },
 ]) {
   test(scenario.name, async () => {
     const bundled = process.env.PLAYWRIGHT_BROWSERS_PATH || existsSync(chromium.executablePath());

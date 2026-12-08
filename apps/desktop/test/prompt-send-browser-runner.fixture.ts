@@ -5,7 +5,11 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { chromium, type Locator, type Page } from 'playwright';
 import { build } from 'vite';
-import { countHistoryRenders, verifyHistoryIsolation } from './history-isolation-browser.fixture';
+import {
+  countHistoryRenders,
+  verifyHistoryIsolation,
+  verifyReplyMetadata,
+} from './history-isolation-browser.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 import type {} from './prompt-send-browser.fixture';
 
@@ -2655,7 +2659,7 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     }
     await send.locator('[data-slot="spinner"]').waitFor();
     assert.equal(await editor.inputValue(), '已修改的问题');
-    if (cancelWaiting) await original.getByRole('button', { name: '取消等待' }).click();
+    if (cancelWaiting) await original.getByRole('button', { name: '取消', exact: true }).click();
     else await page.clock.fastForward(25_000);
     await toast.getByText('重发结果待确认。请点击「查询重发结果」。').waitFor();
     assert.equal(await send.count(), 0);
@@ -2773,6 +2777,7 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     }
     await edited.waitFor();
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    assert.equal(await originalReply.count(), 0);
     assert.equal(await page.locator('[data-message-id="original-guidance"]').count(), 0);
     assert.equal(
       await page.locator('.agent-turn[data-turn-status="completed"]').count(),
@@ -3234,6 +3239,8 @@ try {
     await verifyReferences('dark', 1280);
     await verifyReferences('light', 480);
     console.log(JSON.stringify({ referenceCases: 2, artifact }));
+  } else if (process.argv.includes('--reply-metadata')) {
+    console.log(JSON.stringify({ ...(await verifyReplyMetadata(browser, server.url)), artifact }));
   } else if (historyIsolation)
     console.log(
       JSON.stringify({

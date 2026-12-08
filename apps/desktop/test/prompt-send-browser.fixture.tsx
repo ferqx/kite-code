@@ -507,8 +507,12 @@ const bridge: NativeBridge = {
         },
       ];
       const original = runs.get(id)![0]!;
+      const originalHistory = histories.get(id)!;
       publishMessageEditInput = () => {
-        histories.set(id, next.slice(0, 1));
+        histories.set(id, [
+          ...originalHistory.filter(({ id }) => id !== edited.messageId),
+          next[0]!,
+        ]);
         transport.publish();
       };
       const outcome = await new Promise<MessageEditOutcome>((resolve) => {
@@ -1296,7 +1300,7 @@ const control = {
     persist();
     transport.publish();
   },
-  stream(text: string) {
+  stream(text: string, complete = false) {
     if (!historyIsolation) throw Error('history_fixture_unavailable');
     const id = pendingSessionId();
     const run = runs.get(id)!.at(-1)!;
@@ -1304,7 +1308,11 @@ const control = {
     const previous = history.at(-1);
     const message: Message =
       previous?.id === `reply-${sequence}`
-        ? { ...previous, content: previous.content + text }
+        ? {
+            ...previous,
+            content: previous.content + text,
+            status: complete ? 'complete' : 'incomplete',
+          }
         : {
             id: `reply-${sequence}`,
             sessionId: id,

@@ -366,3 +366,48 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
   }
   return { historyIsolationCases };
 }
+
+export async function verifyReplyMetadata(browser: Browser, url: URL) {
+  url.searchParams.set('history-isolation', '');
+  let replyMetadataCases = 0;
+  for (const [theme, width] of [
+    ['light', 1280],
+    ['dark', 800],
+  ] as const) {
+    const replyPage = await browser.newPage({
+      viewport: { width, height: 750 },
+      colorScheme: theme,
+    });
+    try {
+      await replyPage.goto(url.toString());
+      const editor = replyPage.locator('textarea.prompt-editor');
+      await editor.fill('验证回复操作行');
+      await editor.press('Enter');
+      await replyPage.getByText('验证回复操作行', { exact: true }).waitFor();
+      await replyPage.evaluate(() => {
+        window.promptSendFixture.accept();
+        window.promptSendFixture.save();
+      });
+      await replyPage.locator('[data-message-id="saved-1"]').waitFor({ state: 'attached' });
+      await replyPage.evaluate(() => window.promptSendFixture.stream('新回复'));
+      const reply = replyPage.locator('[data-message-id="reply-1"]');
+      await reply.hover();
+      await replyPage.evaluate(() => window.promptSendFixture.stream('', true));
+      await replyPage.waitForFunction(() => {
+        const reply = document.querySelector('[data-message-id="reply-1"]');
+        return reply && !reply.classList.contains('responding');
+      });
+      assert.equal(await reply.locator('.message-meta').count(), 0);
+      await replyPage.evaluate(() => window.promptSendFixture.finishStream());
+      const metadata = reply.locator('.message-meta[data-default-visible]');
+      await metadata.waitFor();
+      await replyPage.mouse.move(0, 0);
+      assert.equal(await metadata.evaluate((row) => getComputedStyle(row).opacity), '1');
+      assert.equal(await metadata.locator('.message-copy').count(), 1);
+      replyMetadataCases++;
+    } finally {
+      await replyPage.close();
+    }
+  }
+  return { replyMetadataCases };
+}

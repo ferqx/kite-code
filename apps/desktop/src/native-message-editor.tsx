@@ -363,7 +363,7 @@ export function useNativeMessageEditor(
             variant="outline"
             onClick={busy ? () => cancelWaiting(scope) : cancel}
           >
-            {busy ? '取消等待' : '取消'}
+            取消
           </Button>
           <Button
             type="submit"
