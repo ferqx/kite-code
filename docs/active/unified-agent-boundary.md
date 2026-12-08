@@ -2,6 +2,8 @@
 
 Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，完整权限／交互／活动目标准入仍由原完整 Snapshot 提供。两者不能混合成新的操作证明；Run／Execution 或相关控制变化必须撤销旧准确目标。投影按连接 generation、Store、Session、Workspace、viewSelection 和 historyEpoch 隔离，更高 cursor 可表达同 Run 的明确恢复；终态不等待辅助读取，活动动画仍需准确热 owner 资格。实现候选及当前有限验证归 [Desktop owner](../../apps/desktop/README.md#执行观察与操作准入)，不新增公开协议版本或业务 writer。
 
+本机目录不可用时，桌面项目行的灰显来自本机目录观察。已有根会话沿原身份提交普通输入、手动压缩和权限模式修改。已保存附件通过原会话绑定及摘要核验读取。网页审批沿原工具请求、审批和当前权限派发。冷恢复从同一已验证的原执行前沿读取未消费审批，只为原待派发的内置网页读取和独立搜索重建绑定。同一批次未派发的其他调用按原身份记录目录不可用，已派发的未结调用仍走原恢复校验。实际项目文件、Shell 和依赖工作区的 MCP 效果仍需验证原目录与权限。[Service owner](../../apps/service/README.md#配置准备清理交接)
+
 已持久受理的子派发激活时验证原决策来源、配置读集及当前权限，父轮接收引导产生的输入版本变化只约束受理前的旧决策。针对排队派发的续作在原子 Run 激活时接纳，普通 Agent 邮件沿准确收件范围并保留入队与实际接纳的区别。已知取消可按持久续轮回执进入同批汇总，未知效果继续保留恢复边界。Desktop 显示本次派发任务并在现有子会话内定位准确报告。产品入口及真实样本归[执行手册](../handbook/features/execution.md)与[桌面实测](../../tests/e2e/live/model/collaboration-codex-native-cases.md)。
 
 模型选择沿输入或明确恢复命令提交。活动引导在原前台批次结束后和原输入同事务生效。恢复已封存调用仍核原配置，新的请求到达检查点后才应用恢复命令的选择。Store 保存切换前的私有配置及发布位置，使后台派发冷恢复能按准确原父工具核对。权限、已派发工作和未知效果仍由原身份与恢复证据决定。[执行 owner](../../packages/agent/README.md) · [Service 验证](../../apps/service/test/isolated/run-resume.test.ts)
@@ -20,6 +22,10 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desktop/README.md#native-项目会话目录)保存，Store／Session／Run 与终态仅作本机呈现依据，不是业务 receipt 或执行 authority。renderer 的 `session.markRead` 仍须原主 frame／generation、准确选择与 Main 已观察终态，写入不修改 Runtime、会话消息时间、Run、审批或命令，不授予 Service 写权；原业务 Store／公开工具协议版本保持。
 
 默认 Service 的模型代理选择归 [Service owner](../../apps/service/README.md)，不下沉到 AI／Core 或客户端。新 Run 的 `snapshot.modelTransport.digest` 只绑定宿主代理环境与系统选择的摘要；恢复前变化拒绝，旧无字段记录不追补。代理传输不改变模型请求、权限、工具身份、未知结果或零重放边界，也不把模型自动代理推广到 MCP 网络准入。
+
+无工具普通对话的空回复由 Agent 在原 Model Execution 结算时分类，沿原轮次以已确认关闭的尝试重试。Desktop 从持久诊断显示重试状态。旧轮只在完整历史证明正文和工具结果均为空时补充提示，保留原执行终态。[Agent owner](../../packages/agent/README.md) · [桌面手册](../handbook/clients/desktop/README.md#提示词与附件)
+
+Responses 成功结束时的正文核对在 AI 适配器完成。验证过的流式缺口沿原 `text_delta` 补齐，冲突沿原不完整传输失败进入 Agent 恢复。Core 和客户端按既有消息身份保存和展示同一条回复。[AI owner](../../packages/ai/README.md#responses-协议) · [恢复手册](../handbook/features/recovery.md)
 
 Windows Electron Node 配套 Service 持有模型上下文估算线程，并在就绪回执后启动。Core 使用同一估算算法，执行 Loop 的依赖边界保持纯计算。待处理输入和 Job 结果的首次读取只生成候选，Store 在原消费位置复核 Job 水位，原消费和派发事务保持权威。 [Service 生命周期](../../apps/service/README.md#生命周期性能测量) · [Store 检查点](../../packages/agent/src/storage/sqlite/context/README.md)
 

@@ -6,9 +6,10 @@ const event = (type: string, value: Record<string, unknown>) =>
   `event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`;
 const created = () =>
   event('response.created', { response: { id: 'resp_fixture', created_at: 1, model: 'gpt-5' } });
-const completed = () =>
+const completed = (output?: unknown[]) =>
   event('response.completed', {
     response: {
+      output,
       usage: {
         input_tokens: 17,
         output_tokens: 9,
@@ -134,6 +135,134 @@ async function collect(
   for await (const part of adapter.stream(value, { signal, session })) events.push(part);
   return events;
 }
+
+function completedText(id: string, index: number, deltas: string[], text: string) {
+  const item = {
+    type: 'message',
+    role: 'assistant',
+    status: 'completed',
+    phase: 'final_answer',
+    id,
+    content: [{ type: 'output_text', text, annotations: [] }],
+  };
+  const frames =
+    event('response.output_item.added', {
+      output_index: index,
+      item: { ...item, status: 'in_progress', content: [] },
+    }) +
+    deltas
+      .map((delta) =>
+        event('response.output_text.delta', {
+          output_index: index,
+          item_id: id,
+          content_index: 0,
+          delta,
+        }),
+      )
+      .join('') +
+    event('response.output_item.done', { output_index: index, item });
+  return { item, frames };
+}
+
+for (const source of [
+  'all-deltas',
+  'missing-tail',
+  'missing-deltas',
+  'terminal-only',
+  'items-only',
+] as const)
+  test(`Responses delivers completed text exactly once with ${source}`, async () => {
+    const first = completedText('msg_first', 0, ['原回复 '], '原回复 ');
+    const full = '最后一段 🌱';
+    const last = completedText(
+      'msg_last',
+      1,
+      source === 'all-deltas' ? ['最后', '一段 🌱'] : source === 'missing-deltas' ? [] : ['最后'],
+      full,
+    );
+    const terminal = completed([first.item, last.item]);
+    const f = endpoint(() =>
+      sse(
+        created() +
+          first.frames +
+          (source === 'terminal-only' ? '' : last.frames) +
+          (source === 'items-only' ? completed() : terminal),
+      ),
+    );
+    try {
+      const events = await collect(f.adapter);
+      const text = events.filter((part) => part.type === 'text_delta');
+      expect(text.map((part) => part.text).join('')).toBe(`原回复 ${full}`);
+      expect(events.at(-1)).toMatchObject({ type: 'finish', reason: 'stop' });
+      if (source === 'all-deltas') expect(events.at(-1)).toHaveProperty('continuation');
+      else expect(events.at(-1)).not.toHaveProperty('continuation');
+    } finally {
+      f.close();
+    }
+  });
+
+test('Responses recovers the first visible text from the terminal response alone', async () => {
+  const message = completedText('msg_first', 0, [], 'The complete answer.');
+  const f = endpoint(() => sse(created() + completed([message.item])));
+  try {
+    const events = await collect(f.adapter);
+    expect(events.filter((part) => part.type === 'text_delta')).toEqual([
+      { type: 'text_delta', text: 'The complete answer.' },
+    ]);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', reason: 'stop' });
+  } finally {
+    f.close();
+  }
+});
+
+for (const conflict of ['delta', 'finished-item'] as const)
+  test(`Responses rejects completed text conflicting with the ${conflict}`, async () => {
+    const message = completedText('msg_conflict', 0, ['Approved'], 'Approved');
+    const terminalItem = {
+      ...message.item,
+      content: [{ type: 'output_text', text: 'Rejected', annotations: [] }],
+    };
+    const call = {
+      type: 'function_call',
+      id: 'fc_conflict',
+      call_id: 'call_conflict',
+      name: 'count',
+      arguments: '{"value":2}',
+      status: 'completed',
+    };
+    const f = endpoint(() =>
+      sse(
+        created() +
+          (conflict === 'delta'
+            ? message.frames.slice(0, message.frames.indexOf('event: response.output_item.done'))
+            : message.frames) +
+          event('response.output_item.added', {
+            output_index: 1,
+            item: { ...call, status: 'in_progress', arguments: '' },
+          }) +
+          event('response.output_item.done', { output_index: 1, item: call }) +
+          completed([terminalItem, call]),
+      ),
+    );
+    try {
+      const emitted: ModelEvent[] = [];
+      const read = async () => {
+        for await (const part of f.adapter.stream(request, {
+          signal: new AbortController().signal,
+        }))
+          emitted.push(part);
+      };
+      await expect(read()).rejects.toMatchObject({ reason: 'stream_incomplete' });
+      expect(emitted.filter((part) => part.type === 'text_delta')).toEqual([
+        { type: 'text_delta', text: 'Approved' },
+      ]);
+      expect(emitted.some((part) => part.type === 'finish' || part.type === 'tool_call')).toBe(
+        false,
+      );
+    } finally {
+      f.close();
+    }
+  });
 
 for (const family of ['openai', 'compatible', 'codex'] as const) {
   test(`Responses ${family} keeps optional file parameters optional and round-trips a path-only call`, async () => {

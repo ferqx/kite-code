@@ -88,6 +88,7 @@ function fixture(
     workspaceUnavailable?: boolean | string;
     interactions?: Interaction[];
     executions?: Execution[];
+    canReadContext?: boolean;
   } = {},
 ) {
   const fixtureStoreId = options.storeId ?? 'store';
@@ -160,9 +161,10 @@ function fixture(
   const directoryFacts = () => ({
     storeId: fixtureStoreId,
     sessions,
-    workspaces: workspaceIds.map(
-      (id) => registeredWorkspaces.find((workspace) => workspace.id === id)!,
-    ),
+    workspaces: workspaceIds.map((id) => ({
+      ...registeredWorkspaces.find((workspace) => workspace.id === id)!,
+      ...(id === 'w' && options.workspaceUnavailable ? { rootUnavailable: true } : {}),
+    })),
   });
   let publishDirectory = false,
     holdDirectory = options.holdDirectory,
@@ -206,6 +208,7 @@ function fixture(
       ? {
           storeId: fixtureStoreId,
           canReadModelOutput: false,
+          ...(options.canReadContext ? { canReadContext: true } : {}),
           viewGeneration,
           viewSelection: 1,
           session: sessions.find((session) => session.id === selected)!,
@@ -214,6 +217,22 @@ function fixture(
           interactions: options.interactions ?? [],
           interactionsAfterId: null,
           ...(unavailableWorkspace() ? { workspaceUnavailable: true } : {}),
+          ...(withPermissions && unavailableWorkspace()
+            ? {
+                permissionModeFacts: {
+                  observationId: selected === 'a' ? 1 : 2,
+                  mode: {
+                    storeId: fixtureStoreId,
+                    sessionId: selected,
+                    scopeSessionId: selected,
+                    mode: modes.get(selected) ?? 'auto',
+                    revision: String(modeRevisions.get(selected) ?? 0),
+                    defaultMode: 'auto' as const,
+                    defaultRevision: '0',
+                  },
+                },
+              }
+            : {}),
           ...(withPermissions && !unavailableWorkspace()
             ? {
                 permissions: {
@@ -1036,8 +1055,7 @@ test('standalone source navigation input navigates without sending the command o
       await sendWorktreeExitInput(f);
       await f.until(() => f.selected() === 'a');
       expect(f.calls.filter((call) => worktreeBusinessMethods.has(call.method))).toEqual([]);
-      if (unavailable === 'a')
-        expect(f.host.querySelector('[aria-label="工作区目录不可用"]')).not.toBeNull();
+      expect(f.host.querySelector('[aria-label="工作区目录不可用"]')).toBeNull();
       await f.click('Other B');
       await f.until(() => promptValue(f.input('当前会话私有草稿')) === '返回来源会话');
     } finally {
@@ -1052,7 +1070,8 @@ test('source navigation needs no configured model and the header remains availab
     try {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click('Other B');
-      await f.until(() => !!f.host.querySelector('[aria-label="工作区目录不可用"]'));
+      await f.until(() => !!f.input('当前会话私有草稿'));
+      expect(f.host.querySelector('[aria-label="工作区目录不可用"]')).toBeNull();
       if (inputCommand) {
         await f.edit('返回来源会话', '当前会话私有草稿');
         await sendWorktreeExitInput(f);
@@ -3311,54 +3330,144 @@ test('switching from a Session to global or project preparation retains the inpu
   }
 });
 
-test('a missing workspace keeps its cold history and editable draft while new execution and permission controls remain closed', async () => {
+test('a missing workspace dims only the project while its original conversation sends and receives', async () => {
+  const original: Message = {
+    id: 'original-history',
+    sessionId: 'a',
+    runId: null,
+    seq: '1',
+    status: 'complete',
+    role: 'user',
+    content: '已保存且可阅读的原历史',
+  };
   const f = fixture(true, false, 'auto', {
     workspaceUnavailable: 'a',
-    messages: [
-      {
-        id: 'original-history',
-        sessionId: 'a',
-        runId: null,
-        seq: '1',
-        status: 'complete',
-        role: 'user',
-        content: '已保存且可阅读的原历史',
-      },
-    ],
+    messages: [original],
   });
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const request = bridge.request;
+  bridge.request = async (input) => {
+    const result = await request(input);
+    return input.method === 'submit'
+      ? { sessionId: input.sessionId, intent: input.intent, phase: 'accepted' }
+      : result;
+  };
   try {
     await act(async () => f.root.render(<NativeDesktop />));
+    const project = f.host.querySelector<HTMLButtonElement>('.space-row-muted')!;
+    expect(project.textContent).toContain('Workspace');
+    expect(project.disabled).toBe(false);
+    expect(project.closest('section')?.querySelector('.session-row:disabled')).toBeNull();
     await f.click('Original A');
-    await f.until(() => !!f.host.body.textContent?.includes('已保存且可阅读的原历史'));
-    expect(f.host.querySelector('[aria-label="工作区目录不可用"]')?.textContent).toContain(
-      '恢复原目录',
-    );
-    await f.edit('保留新的草稿', '当前会话私有草稿');
-    expect(promptValue(f.input('当前会话私有草稿'))).toBe('保留新的草稿');
-    expect(
-      f.host.querySelector<HTMLButtonElement>('[aria-label="发送明确的新轮次"]')?.disabled,
-    ).toBe(true);
+    await f.until(() => !!f.host.body.textContent?.includes(original.content));
+    expect(f.host.querySelector('[aria-label="工作区目录不可用"]')).toBeNull();
+    await f.edit('继续这段对话', '当前会话私有草稿');
+    const send = () => f.host.querySelector<HTMLButtonElement>('[aria-label="发送明确的新轮次"]');
+    await f.until(() => send()?.disabled === false);
     await f.click('发送明确的新轮次');
-    expect(
-      f.calls.some((call) =>
-        ['submit', 'permission.mode', 'permission.trust'].includes(call.method),
-      ),
-    ).toBe(false);
-    expect(f.calls.some((call) => call.method === 'messages')).toBe(true);
+    const submitted = f.calls.find((call) => call.method === 'submit')!;
+    expect(submitted).toMatchObject({
+      sessionId: 'a',
+      intent: { kind: 'run.start', content: '继续这段对话' },
+    });
+    expect(f.host.querySelectorAll('.message.user')).toHaveLength(2);
+    const run = {
+      id: 'new-run',
+      configuration: chatRunConfiguration(),
+      sessionId: 'a',
+      originStoreId: 'store',
+      originCommandId: submitted.intent.commandId,
+      status: 'completed',
+      isActive: false,
+      createdAt: 1,
+      finishedAt: 2,
+      reason: null,
+    } as Run;
+    const saved = {
+      ...original,
+      id: 'saved-input',
+      runId: run.id,
+      seq: '2',
+      content: '继续这段对话',
+      sourceIds: [run.originCommandId],
+    };
+    const reply: Message = {
+      ...original,
+      id: 'new-reply',
+      runId: run.id,
+      seq: '3',
+      role: 'assistant',
+      content: '原会话的新回复',
+    };
+    await f.publishMessages([original, saved, reply], [run]);
+    await f.until(() => !!f.host.body.textContent?.includes(reply.content));
+    expect(f.host.querySelectorAll('.message.user')).toHaveLength(2);
+    expect(f.host.querySelector('.delivery-status')).toBeNull();
     f.holdSelection();
     await f.click('Other B');
-    expect(f.host.querySelector('[aria-label="工作区目录不可用"]') === null).toBe(true);
+    expect(f.host.querySelector('.space-row-muted')).toBe(project);
     await f.releaseSelection();
-    expect(f.host.querySelector('[aria-label="工作区目录不可用"]') === null).toBe(true);
     await f.click('Original A');
-    expect(f.host.querySelector('[aria-label="工作区目录不可用"]')).not.toBeNull();
-    expect(promptValue(f.input('当前会话私有草稿'))).toBe('保留新的草稿');
+    await f.until(() => !!f.host.body.textContent?.includes(reply.content));
+    expect(f.host.querySelector('[aria-label="工作区目录不可用"]')).toBeNull();
+    expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(1);
+    expect(
+      f.calls.some((call) => ['permission.mode', 'permission.trust'].includes(call.method)),
+    ).toBe(false);
   } finally {
     await f.close();
   }
 });
 
-test('a pending interaction in a missing workspace retains the original Run stop action while approvals remain closed', async () => {
+test('a missing workspace retains composer permission changes and manual compression', async () => {
+  const f = fixture(true, false, 'full', { workspaceUnavailable: true, canReadContext: true });
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const request = bridge.request.bind(bridge);
+  bridge.request = async (input) => {
+    const value = await request(input);
+    if (input.method !== 'context.compressCurrent') return value;
+    return {
+      id: input.commandId!,
+      kind: 'context.compress',
+      sessionId: input.sessionId,
+      originStoreId: 'store',
+      status: 'applied',
+      receipt: null,
+    } as NativeResult;
+  };
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('Original A');
+    const permission = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
+    expect(permission.disabled).toBe(false);
+    await act(async () => {
+      permission.focus();
+      permission.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    });
+    await act(async () =>
+      f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[1]!.click(),
+    );
+    await f.until(() => permission.getAttribute('aria-label') === 'Permission: Auto');
+    expect(f.calls.find((call) => call.method === 'permission.mode')).toMatchObject({
+      observationId: 1,
+      mode: 'auto',
+    });
+    expect(f.calls.some((call) => call.method === 'permission.trust')).toBe(false);
+    await f.edit('/compact', '当前会话私有草稿');
+    await f.click('压缩当前会话上下文');
+    expect(f.calls.find((call) => call.method === 'context.compressCurrent')).toMatchObject({
+      sessionId: 'a',
+      viewSelection: 1,
+    });
+    expect(f.calls.some((call) => call.method === 'submit')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a pending question in a missing workspace accepts an answer and retains the original Run stop action', async () => {
   const run = {
     id: 'waiting-run',
     configuration: chatRunConfiguration(),
@@ -3372,7 +3481,7 @@ test('a pending interaction in a missing workspace retains the original Run stop
     reason: null,
   } as Run;
   const interaction = {
-    id: 'original-approval',
+    id: 'original-question',
     originStoreId: 'store',
     sessionId: 'a',
     presentationSessionId: 'a',
@@ -3386,7 +3495,27 @@ test('a pending interaction in a missing workspace retains the original Run stop
     inputDigest: 'digest',
     policyRevision: 'policy',
     requiredRefs: [],
-    request: { prompt: '原问题等待回答' },
+    request: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['q1'],
+            properties: {
+              q1: {
+                title: '原问题等待回答',
+                type: 'object',
+                properties: { text: { type: 'string', minLength: 1 } },
+                required: ['text'],
+                additionalProperties: false,
+              },
+            },
+          },
+          { const: null, title: '取消回答' },
+        ],
+      },
+    },
     answer: null,
     revision: '1',
     acceptedDecisionRevision: null,
@@ -3434,6 +3563,12 @@ test('a pending interaction in a missing workspace retains the original Run stop
     const action = f.host.querySelector('.composer-actions button');
     expect(action?.getAttribute('aria-label')).toBe('停止任务');
     expect(f.host.querySelectorAll('[aria-label="停止任务"]')).toHaveLength(1);
+    await f.click('取消回答');
+    expect(f.calls.find((call) => call.method === 'interaction.answer')).toMatchObject({
+      interactionId: interaction.id,
+      revision: interaction.revision,
+      answer: { kind: 'question', answers: null },
+    });
     await f.click('停止任务');
     expect(f.calls.find((call) => call.method === 'caller.prepare')).toMatchObject({
       sessionId: 'a',
@@ -3446,11 +3581,102 @@ test('a pending interaction in a missing workspace retains the original Run stop
     expect(f.calls.some((call) => call.method === 'caller.submit')).toBe(true);
     expect(
       f.calls.some((call) =>
-        ['interaction.answer', 'submit', 'permission.trust', 'permission.mode'].includes(
-          call.method,
-        ),
+        ['submit', 'permission.trust', 'permission.mode'].includes(call.method),
       ),
     ).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  ['web_fetch', 'builtin.web', true],
+  ['web.search', 'builtin.web-search', true],
+  ['shell.command', 'builtin.shell', false],
+] as const)('a recovered %s approval in a missing workspace follows its original scope', async (definitionId, extensionId, canConfirm) => {
+  const run = {
+    id: 'recovered-run',
+    configuration: {
+      ...chatRunConfiguration(),
+      tools: [{ id: definitionId, version: '1', extensionId }],
+    },
+    sessionId: 'a',
+    originStoreId: 'store',
+    originCommandId: 'original-command',
+    status: 'waiting_interaction',
+    isActive: true,
+    createdAt: 1,
+    finishedAt: null,
+    reason: null,
+  } satisfies Run;
+  const interaction = {
+    id: 'original-approval',
+    originStoreId: 'store',
+    sessionId: 'a',
+    presentationSessionId: 'a',
+    ancestry: ['a'],
+    runId: run.id,
+    executionId: 'waiting-tool',
+    attempt: 1,
+    kind: 'approval',
+    definitionId,
+    definitionVersion: '1',
+    inputDigest: 'digest',
+    policyRevision: 'policy',
+    requiredRefs: [],
+    request: {
+      definitionId,
+      definitionVersion: '1',
+      input:
+        definitionId === 'web_fetch'
+          ? { url: 'https://fixture.test' }
+          : definitionId === 'web.search'
+            ? { query: 'original query' }
+            : { command: 'fixture' },
+      options: [
+        { optionId: 'once', kind: 'once', presentation: { label: '允许一次', details: [] } },
+      ],
+    },
+    answer: null,
+    revision: '3',
+    acceptedDecisionRevision: null,
+    state: 'pending',
+  } as Interaction;
+  const f = fixture(true, false, 'accept_edits', {
+    workspaceUnavailable: true,
+    runs: [run],
+    interactions: [interaction],
+    messages: [
+      {
+        id: 'before-approval',
+        sessionId: 'a',
+        runId: run.id,
+        sourceIds: [run.originCommandId],
+        seq: '1',
+        status: 'complete',
+        role: 'user',
+        content: '原任务等待审批',
+      },
+    ],
+  });
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('Original A');
+    const approval = () =>
+      f.host.querySelector<HTMLButtonElement>('.tool-approval-form button.primary');
+    await f.until(() => approval()?.disabled === !canConfirm);
+    expect(f.host.querySelector('.tool-approval-form')).not.toBeNull();
+    expect(f.calls.filter((call) => call.method === 'interaction.answer')).toEqual([]);
+    if (canConfirm) {
+      await act(async () => approval()!.click());
+      expect(f.calls.filter((call) => call.method === 'interaction.answer')).toMatchObject([
+        {
+          interactionId: interaction.id,
+          revision: interaction.revision,
+          answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        },
+      ]);
+    }
   } finally {
     await f.close();
   }

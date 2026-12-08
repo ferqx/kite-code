@@ -207,6 +207,8 @@ Windows 本机的[隔离浏览器回归](test/initial-render-performance-browser
 
 模型重连行由当前执行观察更新标题、次数、状态和失败详情，不继承等待中正文缓存的旧重连事实；新增行按当前投影插入原历史位置。终态过程仍沿原规则折叠。[完整 DOM 回归](test/isolated/native-transcript-dom.test.tsx)补失败、取消、连接成功、继续重试及新增行五种交接，核正文节点、单行和后续输入顺序；该文件32项／551断言通过。同机隔离Chrome沿实际投影／Conversation及生产CSS连续观察失败详情、恢复重试、取消与成功，33帧保原输入／草稿节点、焦点及阅读位置且无页面错误；原记录保过程，夹具装配修正保留原失败，不代完整Native／Service或安装版资格。本机原始证据已缺失。
 
+无正文的模型回复使用同一原轮次的尝试链。Native 根据保存的 `empty_response` 诊断显示回复重试和耗尽详情，只有看到可读正文或已成功结算的模型响应才展示恢复。旧完成轮次在完整历史里只有已封存的空回复时，原位置显示原因，历史读回不产生模型请求。[会话投影](src/native-transcript.ts) · [界面过程回归](test/isolated/native-transcript-dom.test.tsx)
+
 底层只读后台目录保留内部fallback／generate记录；普通[环境投影](src/native-environment.tsx)只接纳有准确Tool来源的后台Shell或真实child，命名不进入业务列表。通用后台面板的既有诊断入口差异归[原专题](#native-跨会话后台总览)。
 
 2026-11-10，Windows x64／Bun1.4.4，本次Native开发范围的执行／准入拆分、重连、同Run恢复、首次创建和阅读保持已验。原全量159任务／234文件为131任务通过／28失败，1902pass／90fail／50skip，整体返回1，30个失败文件的85个用例有HEAD同名失败；当前独有差异中的刷新、Root重建和迟到回执夹具已对齐准确激活／重连契约，前两完整文件共8项／133断言通过，定时任务整文件2pass／1个HEAD既有表单失败。Node日志取消恢复宿主复验通过，但该文件另一次原本通过的启动用例触发原30秒时限及迟到错误，未取得全文件资格；其夹具直接使用未改的journal／私库／Client，不调用NativeCaller，根会话已明确命名。构建、平台及既有恢复限制保留，不能据这些定向通过宣称全量或发行通过。本机原始证据已缺失。
@@ -645,6 +647,8 @@ Agent输出图片与消息本地图片链接在[右侧预览](electron/output-pr
 
 当前会话出现活动轮次或未结算执行时，桌面阻止打开编辑框及提交新重发。用户点击受阻控件时，现有 Toast 根据已确认的轮次、子 Agent、后台 Shell 或待核实状态说明原因。主进程拒绝和提交结果待确认同样通过 Toast 反馈，原编辑稿与查询原回执的入口保留。Main 在准备和派发前核对已观察的执行状态，Store 负责受理与提交时的同一执行组核对。
 
+编辑重发沿用普通输入的原会话准入，附件准备核对原引用。工作目录缺失时，已有会话可提交修改后的消息、手动压缩及权限模式修改。Main 按会话身份和权限模式修订提交切换，项目授权继续使用目录身份。网页工具的待处理审批沿同一张原卡提交，Service 复核原请求和当前权限。依赖目录的审批继续等待目录核验。 [会话界面回归](test/isolated/native-new-conversation-dom.test.tsx) · [控制器回归](test/controller.test.ts) · [配套 Service 回归](../service/test/isolated/configuration.test.ts)
+
 主输入通过本地校验并开始发送时关闭当前会话中尚未提交的行内编辑，使尚未返回的全文读取失效并恢复原消息。主输入框保留自身发送流程的焦点，已在途及待确认的重发仍由原编辑框归集结果。
 
 2026-12-08，Windows 隔离 Electron 配套新 Service，以 Codex `gpt-6-luna`／Responses／`medium` 实测。连续两次 Fork 保留图片，共新增零次模型调用。在原会话编辑重发时，等待期间原回复和后续输入可见，替代消息保存后直接移除旧尾部。归档请求保留原前缀、新正文和原图片，Provider 输入为 7,555 tokens。回复保存和完全重开后，圆环均显示 7,563 / 262,144 tokens。模型准备拒绝和替代消息写入失败另由 [真实 SQLite 回归](test/native-message-edit.test.ts) 验证。
@@ -776,6 +780,8 @@ Windows 开发启动还会先运行 [Electron 权限预检](../../scripts/develo
 `desktop:dev` 在选定既有 Service 资产后，对实际 `~/.kite-code/development` 复用 Store 的只读格式预检，再准备 Electron、Vite 与新 Service。按用户要求，`store_incompatible` 由开发入口提示确认后自动解决：[准备函数](../../scripts/development/unified-desktop.ts)取得原 Profile 的 EX 使用锁，重新核对后，在交互终端展示准确备份位置、旧历史隔离及全局模型配置保留说明。只有明确输入 `y`／`yes`（忽略大小写）才将整个原目录原子改名为同一数据根下的 `development-backup-<时间戳>-<随机标识>`，再继续原启动流程，由 Service 初始化新 Profile。回车、其他输入、Ctrl+C 和 EOF 均取消并释放锁；非交互环境返回 `development_profile_confirmation_required`，不能通过管道自动接受。完整旧目录、附件、sidecar 与权限保留；不把旧授权事实转换成新版合同，不删除备份。新环境不显示备份中的历史，全局模型配置保持原位。兼容 Profile 直接复用且不询问；活跃 SH／EX 使用者、待处理 restore journal、权限／I/O／关闭未知或改名备份失败仍停止，不抢占资源或先清空目录。此处使用仓库内 Profile 锁与同步预检实现，不扩展公开 Store／维护 API，也不改变其他开发入口和正式客户端的格式拒绝。预检不代替 Service 启动时的正式准入，help、无效参数和缺失选定资产仍不触碰 Profile。
 
 [开发入口回归](../../tests/isolated/unified-agent/development-desktop.test.ts)覆盖旧同编号／伪造当前指纹／其他 major 在非交互环境拒绝、明确拒绝时零备份／原数据保持、确认后的原数据库／WAL／SHM／附件字节、全局配置保持、全新与兼容数据复用、活跃使用锁及 restore journal 拒绝。下面 2026-11-07 的拒绝／人工处置记录是当时行为的历史证据；当前确认后自动处置以本段为准。
+
+Windows 原生私有权限拒绝会进入单独的[开发终端权限检查](../../scripts/development/development-profile-permissions.ts)。它使用本次构建的同一原生组件，检查范围包含 Store 预检读取的 `profile.json`。它显示可修复对象和 ACL 备份路径，取得明确确认后按原句柄执行备份和修复。权限检查进程退出后，开发入口重新做原 Store 预检，再启动窗口和 Service。普通 I/O 拒绝保持原分类。权限修复与不兼容格式的备份确认分别处理。
 
 macOS 上 Apple SQLite 只读打开缺少 WAL／SHM 的冷库时可能报 `SQLITE_CANTOPEN`。[准备函数](../../scripts/development/unified-desktop.ts)在该错误后取得原 Profile 的 EX 使用锁，重新做完整只读预检。复查仍报同一错误、两个辅助文件均缺失且 Core 文件头确认启用 WAL 时，使用独占创建方式建立私有空 WAL，再沿原只读连接验证当前 schema 和 Store 身份。预检保留原 `core.db`、`profile.json` 和任何已经存在的 WAL；兼容数据直接启动。macOS 回归用已关闭的真实 WAL Store 验证辅助文件缺失、原字节和 Store 身份保持。隔离 Profile 的 `bun run desktop:dev` 实际完成 Electron／Service 握手并在 SIGTERM 后退出，重新打开仍取得原 Store 身份。
 
@@ -1930,7 +1936,7 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 [目录适配器](src/native-presentation.ts)将公开 `activity.hasCreatedWorktree` 的已确认历史事实投影给原 Sidebar；不可用观察保留上次目录中的历史标记，新的 Store 不继承旧标记。投影的行复用比较包含该字段，后台会话创建成功即可更新准确原行，不依赖当前选择或读取全部聊天正文。[目录回归](test/native-directory.test.tsx)核对从无标记到成功标记、无关行复用、刷新／切换／冷投影及 Store 隔离；图标与状态共存由[UI owner](../../packages/ui/README.md)负责。语义见[桌面手册](../../docs/handbook/clients/desktop/README.md)，原创建记录与读取边界归[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)和[Store owner](../../packages/agent/src/storage/README.md#目录分页)。
 
-工作树目录被移走或删除时，[Controller](src/controller.ts)只将已核实选择下的准确 `workspace_identity_unavailable` 转为内部 `workspaceUnavailable`；Main 首次／再次 attach 仍可返回原历史选择，消息、原 Model 完整输出及只读 Context 保留，旧权限事实撤下。网络／主体／Store 失败继续使原观察失效。新执行、授权新增、扩展／文件／Context 变更在 [Main](electron/native-caller.ts)及 renderer 关闭；本地草稿 CAS、准确原 Command／Execution 取消、原观察绑定的队列撤回／重排、原命令查询及会话管理保持既有准入，待决交互沿原“停止任务”入口收束。恢复目录后重开会话重新读取身份及信任，不沿旧缓存自动重发。缺目录说明由[Native](src/native.tsx)按当前会话在局部目录状态区呈现，不进入全局Toast映射；原会话不会改绑到新路径。[Controller 回归](test/controller.test.ts)、[Main 回归](test/native-caller.test.ts)、[真实页面回归](test/isolated/native-new-conversation-dom.test.tsx)核冷读取／重挂、原出处完整输出、迟到选择、草稿和取消／新执行分界；图标本身只记录创建历史，不探测实时路径。
+目录不可用时，[Controller](src/controller.ts)继续保留原历史选择、完整模型输出和只读 Context，并撤下旧权限事实。[Main](electron/native-caller.ts)独立读取本机已登记项目的目录状态，侧栏用原辅助文字色灰显图标和名称，项目可展开、会话可切换，输入区无常驻说明。窗口重新获得焦点时刷新项目目录，当前项目状态变化时重新观察会话权限。普通输入保留原 Session、草稿 CAS 和命令回执链，网络／主体／Store 失败仍使原观察失效。无有效目录身份时，授权、扩展、文件和 Context 操作继续核对自己的准入，待决审批可沿原“停止任务”入口收束。[默认 Service](../service/README.md#配置准备清理交接)持有模型和工作区权限边界。[Controller 回归](test/controller.test.ts)、[Main 回归](test/native-caller.test.ts)和[桌面 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)覆盖原历史与草稿、单次提交、已保存消息接管和重选。会话的 Git 工作树创建标记继续记录历史创建事实。
 
 同日普通`bun run desktop:dev`实机验收（Windows x64／Electron44.3.0／Bun1.4.4，真实development Profile和已配置gpt-6-luna）：初次创建获批后仍在只读prepare/list失败，原记录是`git_operation_failed/mutation:not_started`，没有图标误亮；原8次Tool均保留失败，模型末尾“授权问题”的概括不能代替原Job原因。修复[Windows Git stdio](../../packages/agent/src/tools/git-worktree/README.md#可信资产与验证)后，重新根build并完整退出／启动新Main和Service，新独立key`desktop-icon-r2`真实创建detached树，原Tool成功、两个Job均请求`full_access/none`，来源cwd保持，生产同源目录标记由0变1，真实侧栏显示Git图标。原创建意图没有重放。将`linked-r2`从普通“添加项目”登记后，新会话Shell/Worktree配置根均为它；相对read／write实际成功，写入仅出现在新根。Auto对来源`.git`的外写返回`permission_denied/file_full_access_required`，adapter和dispatch均未发生，未扩权或重试；该范围不证明已实际尝试Git commit。
 

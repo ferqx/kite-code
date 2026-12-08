@@ -163,7 +163,10 @@ export function withInputFileReads(options: {
     }
   }
   return {
-    async describeRequest(request: AuthorizationRequest): Promise<CapabilityDescription | null> {
+    async describeRequest(
+      request: AuthorizationRequest,
+      savedAttachmentOnly = false,
+    ): Promise<CapabilityDescription | null> {
       if (
         request.kind !== 'tool' ||
         !['files.read', 'files.write', 'files.edit'].includes(request.definitionId)
@@ -175,6 +178,8 @@ export function withInputFileReads(options: {
         definitionVersion: request.definitionVersion,
       };
       try {
+        if (savedAttachmentOnly && !pathOf(request.input))
+          throw new AgentError('input_file_scope_denied');
         if (request.definitionId !== 'files.read' || request.definitionVersion !== '5') {
           if (!pathOf(request.input)) return null;
           throw new AgentError('input_file_read_only');

@@ -121,6 +121,7 @@ import { resolveModelTransport } from './model-transport';
 import {
   createDefaultPermissionConfiguration,
   defaultAutoReviewContract,
+  directoryIndependentTool,
   parentAutoReviewContract,
 } from './permission-configuration';
 import {
@@ -135,7 +136,12 @@ import {
   compressionModelPreference,
   hasCompressionArchiveTools,
 } from './session-compression-model';
-import { resolveSessionExecutionRoot } from './session-execution-root';
+import {
+  executionRootUnavailable,
+  inspectExecutionRoot,
+  isUnavailableExecutionRoot,
+  resolveSessionExecutionRoot,
+} from './session-execution-root';
 import { assertSessionModelProtocol } from './session-model-protocol';
 import { createDefaultSkillCatalogueSource } from './skill-catalogue';
 import { disabledUserSkillIds } from './skill-source';
@@ -215,6 +221,7 @@ function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot,
     recovery: {
       digest: snapshot.digest,
+      workspaceUnavailable: snapshot.workspaceUnavailable === true,
       contextTokenModelBindingDigest: snapshot.contextTokenModelBindingDigest,
       authorizationCheckPreset: snapshot.authorizationCheckPreset,
       planningSnapshot: snapshot.planning ?? null,
@@ -1113,6 +1120,7 @@ export function createDefaultProcessConfiguration(options: {
       modelId: string;
       inheritedModelPreset?: { options?: JsonObject };
       modelOnly?: boolean;
+      unavailableWorkspaceSnapshot?: JsonObject;
       titleSource?: RunRecord;
       signal?: AbortSignal;
       toolIds?: readonly string[];
@@ -1138,6 +1146,8 @@ export function createDefaultProcessConfiguration(options: {
       newChildTurn?: boolean;
       allowProjectSkillContentChange?: true;
       sealedSkillSources?: readonly ContextSource[];
+      pendingWebApprovalTools?: readonly string[];
+      originalModelBindingDigest?: Json;
     },
   ) => {
     let modelTransport: Awaited<ReturnType<typeof resolveModelTransport>> | undefined;
@@ -1231,17 +1241,50 @@ export function createDefaultProcessConfiguration(options: {
         });
       const user = (await readHostState(() => userConfiguration.read(), signal)).value;
       const disabledSkills = restoringOriginal ? undefined : disabledUserSkillIds(user);
-      const rootSelection = policyRuntime
-        ? await resolveSessionExecutionRoot(policyRuntime, {
-            sessionId: session.id,
-            ...(recovery?.executionRoot &&
-            typeof recovery.executionRoot === 'object' &&
-            !Array.isArray(recovery.executionRoot) &&
-            typeof recovery.executionRoot.epoch === 'string'
-              ? { epoch: recovery.executionRoot.epoch, requireCurrent: false }
-              : {}),
-          })
-        : undefined;
+      let workspaceUnavailable =
+        selection?.unavailableWorkspaceSnapshot !== undefined ||
+        recovery?.pendingWebApprovalTools !== undefined ||
+        recovery?.workspaceUnavailable === true ||
+        (!selection && activeSnapshot?.workspaceUnavailable === true);
+      const legacyUnavailableRun =
+        selection?.unavailableWorkspaceSnapshot !== undefined ||
+        (!selection &&
+          activeSnapshot?.workspaceUnavailable === true &&
+          !Object.hasOwn(activeSnapshot, 'authorizationCheckPreset'));
+      let lostExecutionRoot = false;
+      const withoutWorkspace = () => workspaceUnavailable || lostExecutionRoot;
+      const canChatWithoutWorkspace =
+        !selection &&
+        !recovery &&
+        !activeRun &&
+        session.parentSessionId === null &&
+        (command.kind === 'context.compress' ||
+          ((command.kind === 'run.start' || command.kind === 'input.follow_up') && !requirePlan));
+      const rootSelection =
+        policyRuntime && !workspaceUnavailable
+          ? await resolveSessionExecutionRoot(policyRuntime, {
+              sessionId: session.id,
+              ...(recovery?.executionRoot &&
+              typeof recovery.executionRoot === 'object' &&
+              !Array.isArray(recovery.executionRoot) &&
+              typeof recovery.executionRoot.epoch === 'string'
+                ? { epoch: recovery.executionRoot.epoch, requireCurrent: false }
+                : {}),
+            })
+              .then(async (selectedRoot) => {
+                if (
+                  canChatWithoutWorkspace &&
+                  selectedRoot.binding.effectiveRootUri !== workspace.rootUri
+                )
+                  await inspectExecutionRoot(workspace.rootUri);
+                return selectedRoot;
+              })
+              .catch((error: unknown) => {
+                if (!canChatWithoutWorkspace || !isUnavailableExecutionRoot(error)) throw error;
+                workspaceUnavailable = true;
+                return undefined;
+              })
+          : undefined;
       let root: string;
       try {
         const uri = new URL(workspace.rootUri);
@@ -1261,12 +1304,14 @@ export function createDefaultProcessConfiguration(options: {
           : undefined;
       if (readOnlyTaskSource && !selection?.readOnlyTask)
         throw new AgentError('recovery_configuration_unavailable');
-      const project = (
-        await readHostState(
-          () => readConfigurationFile({ path: join(root, 'kite-agent.jsonc') }),
-          signal,
-        )
-      ).value;
+      const project = workspaceUnavailable
+        ? {}
+        : (
+            await readHostState(
+              () => readConfigurationFile({ path: join(root, 'kite-agent.jsonc') }),
+              signal,
+            )
+          ).value;
       if (project.webFetch !== undefined)
         throw new ConfigurationError('web_configuration_user_only');
       if (user.browser !== undefined || project.browser !== undefined)
@@ -1356,7 +1401,7 @@ export function createDefaultProcessConfiguration(options: {
       if (!selected.baseURL || !selected.model)
         throw new ConfigurationError('invalid_model_configuration');
       const contextTokenModelBindingDigest = modelBindingDigest(selected);
-      if (!selection || (recovery && !selection.modelOnly))
+      if (!selection || workspaceUnavailable || (recovery && !selection.modelOnly))
         await assertSessionModelProtocol(
           policyRuntime,
           session.id,
@@ -1369,7 +1414,7 @@ export function createDefaultProcessConfiguration(options: {
         else selected.options = structuredClone(selection.inheritedModelPreset.options);
       }
       if (
-        (!selection || recovery?.runIdentity || selection.titleSource) &&
+        (!selection || workspaceUnavailable || recovery?.runIdentity || selection.titleSource) &&
         request.reasoningEffort !== undefined
       ) {
         selected.options = { ...selected.options, reasoningEffort: request.reasoningEffort };
@@ -1383,14 +1428,19 @@ export function createDefaultProcessConfiguration(options: {
           reasoningEffort: compressionPreference.reasoningEffort,
         };
       const actualOptions = parseModelPreset(selected.options);
+      if (
+        recovery?.pendingWebApprovalTools &&
+        modelBindingDigest(selected) !== recovery.originalModelBindingDigest
+      )
+        throw new AgentError('recovery_configuration_changed');
       // Preserve the non-Skill credential/shape preflight before constructing any
       // adapters. Skill rows are validated locally by discovery, then the exact
       // selected subset is included in the final immutable snapshot below.
       createConfigurationSnapshot({ ...effective, skills: [] });
       modelTransport = await resolveModelTransport();
       signal?.throwIfAborted();
-      if (selection?.modelOnly) {
-        if (selection.titleSource) {
+      if (selection?.modelOnly || legacyUnavailableRun) {
+        if (selection?.titleSource) {
           const manifest = selection.titleSource.configuration as {
             modelId?: string;
             snapshot?: Json;
@@ -1423,6 +1473,23 @@ export function createDefaultProcessConfiguration(options: {
           )
             throw new AgentError('session_title_configuration_changed');
         }
+        const snapshot = {
+          ...createConfigurationSnapshot({ ...effective, tools: [], skills: [] }),
+          modelTransport: modelTransport.snapshot,
+          ...(workspaceUnavailable
+            ? {
+                workspaceUnavailable: true,
+                modelBindingDigest: modelBindingDigest(selected),
+                contextTokenModelBindingDigest,
+                ...(modelSelection ? { modelSelection } : {}),
+              }
+            : {}),
+        } as unknown as JsonObject;
+        if (
+          selection?.unavailableWorkspaceSnapshot &&
+          !isDeepStrictEqual(snapshot, selection.unavailableWorkspaceSnapshot)
+        )
+          throw new AgentError('recovery_configuration_changed');
         const resolved = await resolveModel(
           selected,
           modelTransport,
@@ -1436,11 +1503,8 @@ export function createDefaultProcessConfiguration(options: {
           dispose: modelTransport.close,
           toolIds: [],
           extensions: [],
-          permissions: permissionConfiguration.forModelOnly(selected.id),
-          snapshot: {
-            ...createConfigurationSnapshot({ ...effective, tools: [], skills: [] }),
-            modelTransport: modelTransport.snapshot,
-          } as unknown as Json,
+          permissions: permissionConfiguration.forModelOnly(selected.id, workspaceUnavailable),
+          snapshot,
         } satisfies RunConfiguration;
       }
       if (recovery?.searchPresent && !recovery.searchRoute)
@@ -1460,18 +1524,33 @@ export function createDefaultProcessConfiguration(options: {
         parent: selection?.parentSearch,
         enabled:
           !command.kind.startsWith('context.') &&
+          (!recovery?.pendingWebApprovalTools ||
+            recovery.pendingWebApprovalTools.includes('web.search')) &&
           !effective.tools?.some((t) => t.id === 'web.search' && t.enabled === false) &&
           (!selection?.toolIds ||
             selection.toolIds.includes('web.search') ||
             selection.allowChildNative === true),
         nativeAllowed:
-          !requirePlan && !selection?.readOnlyTask && selection?.allowChildNative !== false,
+          !workspaceUnavailable &&
+          !requirePlan &&
+          !selection?.readOnlyTask &&
+          selection?.allowChildNative !== false,
         modelFetch: modelTransport.fetch,
-        ...(recovery ? { restore: { route: recovery.searchRoute } } : {}),
+        ...(recovery &&
+        (!recovery.pendingWebApprovalTools ||
+          recovery.pendingWebApprovalTools.includes('web.search'))
+          ? { restore: { route: recovery.searchRoute } }
+          : {}),
       });
       const toolIds = (effective.tools ?? [])
         .filter(
-          (tool) => tool.enabled !== false && tool.id !== 'web.search' && currentTool(tool.id),
+          (tool) =>
+            tool.enabled !== false &&
+            tool.id !== 'web.search' &&
+            currentTool(tool.id) &&
+            (!recovery?.pendingWebApprovalTools ||
+              recovery.pendingWebApprovalTools.includes(tool.id)) &&
+            (!workspaceUnavailable || directoryIndependentTool(tool.id)),
         )
         .map((tool) => tool.id);
       if (searchBinding.extension) toolIds.push('web.search');
@@ -1548,6 +1627,7 @@ export function createDefaultProcessConfiguration(options: {
         if (index >= 0) toolIds.splice(index, 1);
       }
       const planningTools = ['planning.write', 'planning.review', 'planning.update'];
+      if (workspaceUnavailable && !recovery?.pendingWebApprovalTools) planningIntent = null;
       if (!recovery && !activeRun && planningIntent?.mode === 'revision') {
         const current =
           !session.parentSessionId &&
@@ -1567,7 +1647,7 @@ export function createDefaultProcessConfiguration(options: {
         if (!current[0]?.payload) planningIntent = null;
       }
       const revisionOnly = planningIntent?.mode === 'revision' && !requirePlan;
-      if (planningIntent) {
+      if (planningIntent && !recovery?.pendingWebApprovalTools) {
         for (const id of recovery?.planningReadSelected
           ? ['planning.read', ...planningTools]
           : planningTools) {
@@ -1637,14 +1717,15 @@ export function createDefaultProcessConfiguration(options: {
         configurations: effective.mcp ?? [],
         toolIds,
       };
-      const selectedSources = policyRuntime
-        ? selection?.mcpParent
-          ? await mcpSources.deriveChildSelection(selection.mcpParent, sourceSelection)
-          : mcpSources.select(
-              await mcpSources.capture({ command, session, workspace }),
-              sourceSelection,
-            )
-        : mcpSources.unboundSelection({ command, session, workspace }, sourceSelection);
+      const selectedSources =
+        policyRuntime && !workspaceUnavailable
+          ? selection?.mcpParent
+            ? await mcpSources.deriveChildSelection(selection.mcpParent, sourceSelection)
+            : mcpSources.select(
+                await mcpSources.capture({ command, session, workspace }),
+                sourceSelection,
+              )
+          : mcpSources.unboundSelection({ command, session, workspace }, sourceSelection);
       if (
         keepLegacyMcpRegistration &&
         policyRuntime &&
@@ -1673,11 +1754,13 @@ export function createDefaultProcessConfiguration(options: {
       )
         toolIds.push(conversationSkillToolId);
       const selectedMcp = mcp.select(
-        effective.mcp?.filter(
-          (server) =>
-            mcpRegistry.servers.some((registered) => registered.id === server.id) ||
-            !/^mcp-[a-f0-9]{64}$/.test(server.id),
-        ),
+        workspaceUnavailable
+          ? []
+          : effective.mcp?.filter(
+              (server) =>
+                mcpRegistry.servers.some((registered) => registered.id === server.id) ||
+                !/^mcp-[a-f0-9]{64}$/.test(server.id),
+            ),
         toolIds,
         selectedSources.servers,
       );
@@ -1686,27 +1769,28 @@ export function createDefaultProcessConfiguration(options: {
         createShellConfiguration({
           workspaceRoot,
           toolIds,
-          options: runShellOptions
-            ? {
-                ...runShellOptions,
-                host: {
-                  controlBase: options.profile.coordinationPath,
-                  protectedRoots: [],
-                  readonlyAssets: [],
-                  runtimeReadOnlyRoots: [],
-                  ...runShellOptions.host,
-                  temporaryRoot: prepareOutputStaging(
-                    join(options.profile.coordinationPath, 'shell-staging'),
-                  ),
-                },
-                outputCollection: {
-                  prepare(context, identity) {
-                    if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
-                    return policyRuntime.prepareOutputCollection(context, identity);
+          options:
+            runShellOptions && !workspaceUnavailable
+              ? {
+                  ...runShellOptions,
+                  host: {
+                    controlBase: options.profile.coordinationPath,
+                    protectedRoots: [],
+                    readonlyAssets: [],
+                    runtimeReadOnlyRoots: [],
+                    ...runShellOptions.host,
+                    temporaryRoot: prepareOutputStaging(
+                      join(options.profile.coordinationPath, 'shell-staging'),
+                    ),
                   },
-                },
-              }
-            : undefined,
+                  outputCollection: {
+                    prepare(context, identity) {
+                      if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
+                      return policyRuntime.prepareOutputCollection(context, identity);
+                    },
+                  },
+                }
+              : undefined,
           signal: recovery?.signal,
           worktreeHost,
         });
@@ -1745,7 +1829,7 @@ export function createDefaultProcessConfiguration(options: {
         mcp.tools.values(),
       ]);
       const managedSkills =
-        skillSelection?.length === 0
+        workspaceUnavailable || skillSelection?.length === 0
           ? []
           : (recoveredManagedSkills ??
             (inheritedSkills
@@ -1763,7 +1847,7 @@ export function createDefaultProcessConfiguration(options: {
             (id) => !disabledSkills?.has(id) && (!isManagedPluginSkillId(id) || managedIds.has(id)),
           );
       const installedUserSkills =
-        skillSelection?.length === 0
+        workspaceUnavailable || skillSelection?.length === 0
           ? []
           : [
               ...(await discoverInstalledUserSkills(
@@ -1776,6 +1860,7 @@ export function createDefaultProcessConfiguration(options: {
       const makeAssembly = (workspaceRoot: string, scopedShell: typeof shell) =>
         createWorkspaceAssembly({
           workspaceRoot,
+          workspaceUnavailable,
           workingEnvironment: scopedShell.workingEnvironment,
           profile: options.profile,
           externallyRegisteredFileTools: files.tools,
@@ -1876,6 +1961,9 @@ export function createDefaultProcessConfiguration(options: {
         // The original selection and parent fence narrow the catalogue before credential reads.
         const snapshot = createConfigurationSnapshot({
           ...effective,
+          ...(workspaceUnavailable
+            ? { tools: effective.tools?.filter((tool) => toolIds.includes(tool.id)), mcp: [] }
+            : {}),
           skills: assembly.skillConfigurations,
         });
         const runExtensions = [...builtinExtensions, ...assembly.extensions];
@@ -1917,13 +2005,16 @@ export function createDefaultProcessConfiguration(options: {
         // tool/extension/reviewer manifest before publishing any continuation.
         recovery?.signal.throwIfAborted();
         if (recovery) {
+          const pendingWeb = recovery.pendingWebApprovalTools;
           const matches = {
-            configuration: snapshot.digest === recovery.digest,
+            configuration: !!pendingWeb || snapshot.digest === recovery.digest,
             search:
+              (pendingWeb && !pendingWeb.includes('web.search')) ||
               !recovery.searchPresent ||
               planningSnapshotDigest(searchBinding.route) ===
                 planningSnapshotDigest(recovery.searchRoute),
             shell:
+              !!pendingWeb ||
               !options.shellForSession ||
               recovery.shellSnapshot === undefined ||
               planningSnapshotDigest(shell.snapshot as unknown as Json) ===
@@ -1933,24 +2024,28 @@ export function createDefaultProcessConfiguration(options: {
               planningSnapshotDigest(modelTransport.snapshot) ===
                 planningSnapshotDigest(recovery.modelTransportSnapshot),
             web:
+              (pendingWeb && !pendingWeb.includes('web_fetch')) ||
               planningSnapshotDigest(
                 (assembly.toolIds.includes('web_fetch')
                   ? runWeb.snapshotFor(batchFetch)
                   : null) as unknown as Json,
               ) === planningSnapshotDigest(recovery.webSnapshot),
             browser:
+              !!pendingWeb ||
               planningSnapshotDigest(
                 (assembly.toolIds.some((id) => browserTools.has(id))
                   ? browserRunSnapshot
                   : null) as Json,
               ) === planningSnapshotDigest(recovery.browserSnapshot),
             planning:
-              !!recovery.planningSnapshot &&
-              typeof recovery.planningSnapshot === 'object' &&
-              !Array.isArray(recovery.planningSnapshot) &&
-              planningSnapshotDigest(planningBinding as unknown as Json) ===
-                planningSnapshotDigest(recovery.planningSnapshot.binding ?? null),
+              !!pendingWeb ||
+              (!!recovery.planningSnapshot &&
+                typeof recovery.planningSnapshot === 'object' &&
+                !Array.isArray(recovery.planningSnapshot) &&
+                planningSnapshotDigest(planningBinding as unknown as Json) ===
+                  planningSnapshotDigest(recovery.planningSnapshot.binding ?? null)),
             mcp: (() => {
+              if (pendingWeb) return true;
               const authority = (value: Json) => {
                 if (
                   !recovery.newChildTurn ||
@@ -2045,6 +2140,7 @@ export function createDefaultProcessConfiguration(options: {
           ...(defaultAutoReview ? { defaultAutoReview } : {}),
           trustedExtensions: runExtensions,
           readOnlyTask: selection?.readOnlyTask === true,
+          workspaceUnavailable: withoutWorkspace,
         });
         const sourcesFor = (
           assembly: Awaited<ReturnType<typeof makeAssembly>>,
@@ -2207,6 +2303,9 @@ export function createDefaultProcessConfiguration(options: {
         }
         return {
           ...runPermissions,
+          ...(recovery?.pendingWebApprovalTools
+            ? { recoverWebApprovalsWithoutWorkspace: true as const }
+            : {}),
           ...(searchBinding.nativeWebSearch
             ? { nativeWebSearch: searchBinding.nativeWebSearch }
             : {}),
@@ -2246,7 +2345,7 @@ export function createDefaultProcessConfiguration(options: {
           extensions: assembly.extensions,
           readStepCapabilities: async (
             input: Parameters<NonNullable<RunConfiguration['readStepCapabilities']>>[0],
-          ) => {
+          ): ReturnType<NonNullable<RunConfiguration['readStepCapabilities']>> => {
             const saved =
               input.originalSnapshot &&
               typeof input.originalSnapshot === 'object' &&
@@ -2259,14 +2358,40 @@ export function createDefaultProcessConfiguration(options: {
               !Array.isArray(saved.executionRoot)
                 ? saved.executionRoot
                 : undefined;
-            const bound = policyRuntime
-              ? await resolveSessionExecutionRoot(policyRuntime, {
-                  sessionId: input.session.id,
-                  ...(savedRoot && typeof savedRoot.epoch === 'string'
-                    ? { epoch: savedRoot.epoch, requireCurrent: false }
-                    : {}),
-                })
-              : undefined;
+            const bound =
+              policyRuntime && !workspaceUnavailable
+                ? await resolveSessionExecutionRoot(policyRuntime, {
+                    sessionId: input.session.id,
+                    ...(savedRoot && typeof savedRoot.epoch === 'string'
+                      ? { epoch: savedRoot.epoch, requireCurrent: false }
+                      : {}),
+                  })
+                    .then(async (selectedRoot) => {
+                      if (selectedRoot.binding.effectiveRootUri !== workspace.rootUri)
+                        await inspectExecutionRoot(workspace.rootUri);
+                      return selectedRoot;
+                    })
+                    .catch((error: unknown) => {
+                      if (!isUnavailableExecutionRoot(error)) throw error;
+                      lostExecutionRoot = true;
+                      return undefined;
+                    })
+                : undefined;
+            if (bound) lostExecutionRoot = false;
+            if (lostExecutionRoot)
+              return {
+                extensions: assembly.extensions,
+                toolIds: assembly.toolIds.filter(directoryIndependentTool),
+                snapshot: { workspaceUnavailable: true },
+                sources: {
+                  async capture() {
+                    return [];
+                  },
+                },
+                permissions: runPermissions.permissions,
+                conditions: planning.conditions,
+                toolBehaviors: runPermissions.toolBehaviors,
+              };
             const bundle = bound
               ? await epochBundle(bound, input)
               : {
@@ -2329,6 +2454,7 @@ export function createDefaultProcessConfiguration(options: {
           dispose,
           snapshot: {
             ...snapshot,
+            ...(workspaceUnavailable ? { workspaceUnavailable: true } : {}),
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
             ...(!recovery || recovery.newChildTurn
@@ -2461,7 +2587,36 @@ export function createDefaultProcessConfiguration(options: {
       typeof manifest.modelId !== 'string'
     )
       throw new AgentError('recovery_configuration_unavailable');
+    if (
+      sourceSnapshot &&
+      typeof sourceSnapshot === 'object' &&
+      !Array.isArray(sourceSnapshot) &&
+      sourceSnapshot.workspaceUnavailable === true &&
+      !Object.hasOwn(sourceSnapshot, 'authorizationCheckPreset')
+    ) {
+      if (!Array.isArray(manifest.tools) || manifest.tools.length !== 0)
+        throw new AgentError('recovery_configuration_unavailable');
+      return resolveConfigurationBinding(
+        {
+          ...input,
+          modelSelection: sourceSnapshot.modelSelection as ResolveInput['modelSelection'],
+        },
+        {
+          modelId: manifest.modelId,
+          unavailableWorkspaceSnapshot: sourceSnapshot,
+          signal: input.signal,
+        },
+      );
+    }
     const { snapshot, recovery } = readServiceRecoverySnapshot(sourceSnapshot);
+    let pendingWebApprovalTools: readonly string[] | undefined;
+    if (
+      !recovery.workspaceUnavailable &&
+      input.pendingWebApprovalTools?.length &&
+      policyRuntime &&
+      (await executionRootUnavailable(policyRuntime, input.session.id, input.workspace.rootUri))
+    )
+      pendingWebApprovalTools = input.pendingWebApprovalTools;
     const modelSelection = snapshot.modelSelection;
     if (
       modelSelection !== undefined &&
@@ -2478,7 +2633,9 @@ export function createDefaultProcessConfiguration(options: {
       { ...input, modelSelection: modelSelection as ResolveInput['modelSelection'] },
       {
         modelId: manifest.modelId,
-        skillSelection: readSkillSelection({ ...manifest, snapshot }),
+        skillSelection: pendingWebApprovalTools
+          ? { requested: [], resolvedIds: [] }
+          : readSkillSelection({ ...manifest, snapshot }),
         readOnlyTask:
           !!snapshot.planning &&
           typeof snapshot.planning === 'object' &&
@@ -2495,6 +2652,8 @@ export function createDefaultProcessConfiguration(options: {
         manifestTools: manifest.tools,
         allowProjectSkillContentChange: input.allowProjectSkillContentChange,
         sealedSkillSources: input.sealedSkillSources,
+        pendingWebApprovalTools,
+        originalModelBindingDigest: snapshot.modelBindingDigest,
       },
     );
   };

@@ -52,6 +52,7 @@ export async function runInternalModelCall(options: {
   retainReviewCleanup?(pending: Promise<void>): void;
   controlReads?: readonly PermissionControlRead[];
   signal: AbortSignal;
+  dispatchAdmission?(signal: AbortSignal): Promise<never> | undefined;
   checkpoint(): Promise<void>;
   authorize?(): Promise<DispatchInput['authorization']>;
   publish(value: Json, signal: AbortSignal): Promise<ArtifactReference>;
@@ -113,13 +114,13 @@ export async function runInternalModelCall(options: {
     if (options.timing) options.timing.queueFinishedAt = Date.now();
     signal.throwIfAborted();
     await options.checkpoint();
+    const authorization = permissionCheck ? undefined : await options.authorize!();
+    const shutdown = options.dispatchAdmission?.(signal);
+    if (shutdown) await shutdown;
+    signal.throwIfAborted();
     if (permissionCheck)
       await store.dispatchAuthorizationCheck({ ...base, controlReads: options.controlReads });
-    else {
-      const authorization = await options.authorize!();
-      signal.throwIfAborted();
-      await store.dispatchInternalModel({ ...base, authorization });
-    }
+    else await store.dispatchInternalModel({ ...base, authorization: authorization! });
     dispatched = true;
     const command = await store.getCommand(execution.originCommandId);
     if (!command) throw new AgentError('authorization_check_unverifiable');

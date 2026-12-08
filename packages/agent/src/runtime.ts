@@ -64,6 +64,7 @@ import {
   skillReceiptMessage,
 } from './context-skill-receipts';
 import {
+  DesktopWebApprovalPaused,
   type ExecutionScope,
   PendingUserCancellation,
   type ScopedBindings,
@@ -209,7 +210,13 @@ import {
   modelMetadataJson,
 } from './model-snapshot';
 import { createModelToolSurface, modelToolMessages } from './model-tools';
-import { approvalOptions, intersectGrantOffers, sameCapability } from './permission-grants';
+import {
+  approvalOptions,
+  type GrantOffer,
+  intersectGrantOffers,
+  parseGrantOffer,
+  sameCapability,
+} from './permission-grants';
 import { autoCheckOptions } from './permissions/auto-check';
 import { intersectPermissionPolicies } from './permissions/inheritance';
 import { sealWorktreeDecision } from './permissions/worktree-authorization';
@@ -510,6 +517,8 @@ export interface RunConfiguration {
   readonly initializeRequirements?: RunRequirementInitializer;
   /** Pure cached selection at safe Steps and final freshness checks; never connects or executes. */
   readonly readStepCapabilities?: StepCapabilitiesReader;
+  /** Only the verified pending Web frontier of a Run whose directory disappeared. */
+  readonly recoverWebApprovalsWithoutWorkspace?: true;
   readonly dispose?: () => Promise<void>;
   /** The host supplies a desensitized immutable projection of the actual resolved configuration. */
   readonly snapshot: Json;
@@ -599,6 +608,10 @@ type RunExecutionCheckpoint = {
   modelSource?: Record<string, Json>;
   allowProjectSkillContentChange?: true;
   sealedSkillSources?: readonly ContextSource[];
+  webApprovalRecovery?: {
+    approvals: ReadonlyMap<string, import('./storage/types').InteractionRecord>;
+    unavailableCalls: ReadonlyMap<string, string>;
+  };
   sourceHistoryUpperSeq?: string;
   sourceRequests: readonly SourceRequest[];
   sourceRequestJournal?: import('./model-body').ModelBodyReference | null;
@@ -680,6 +693,8 @@ export interface RuntimeOptions {
     readonly allowProjectSkillContentChange?: true;
     /** Trusted Skill sources from the last dispatched Model's sealed decision. */
     readonly sealedSkillSources?: readonly ContextSource[];
+    /** Core-verified planned Web calls with their original, unconsumed approvals. */
+    readonly pendingWebApprovalTools?: readonly string[];
   }) => Promise<RunConfiguration>;
   /** Restores only an explicitly registered Job query implementation, never a Model binding. */
   resolveRecoveryJobConfiguration?: (input: {
@@ -729,6 +744,8 @@ export interface RuntimeShutdownOptions {
   readonly beforeResourceClose?: () => Promise<void>;
   /** Unexpected loss of the paired Desktop parent preserves cold-resumable work. */
   readonly desktopParentLost?: boolean;
+  /** Paired Desktop can park verified pending web approvals if the original directory is unavailable. */
+  readonly workspaceUnavailable?: (session: SessionRecord) => Promise<boolean>;
 }
 export type RuntimeShutdownResult =
   | { readonly accepted: false; readonly state: RuntimeLifecycleState }
@@ -858,6 +875,7 @@ export class AgentRuntime {
   private readonly admissionWaiters = new Set<() => void>();
   private readonly resourceWaiters = new Set<() => void>();
   private closeTask?: Promise<void>;
+  private shutdownCancellation?: Promise<void>;
   private readonly options: RuntimeOptions;
   constructor(options: RuntimeOptions) {
     this.options = {
@@ -983,6 +1001,11 @@ export class AgentRuntime {
     }
     this.execution = new UnifiedExecution({
       store: options.store,
+      dispatchAdmission: (signal) =>
+        this.shutdownCancellation?.then(() => {
+          signal.throwIfAborted();
+          throw new AgentError('service_shutdown');
+        }),
       artifacts: options.artifacts,
       toolBehaviors: this.options.toolBehaviors,
       sealModelInput: (scope, request) => this.sealModelInput(scope, request),
@@ -1374,17 +1397,13 @@ export class AgentRuntime {
     // No await between actual local owner facts and sealing all new work admission.
     this.closing = true;
     this.lifecycleState = 'draining';
-    if (options.desktopParentLost) {
-      for (const live of this.active.values())
-        if (live.resumableRun) live.controller.abort(new AgentError('desktop_parent_lost'));
-    }
+    const cancellation = Promise.withResolvers<void>();
+    this.shutdownCancellation = cancellation.promise;
     for (const preparation of this.reportRecoveryPreparations)
       preparation.abort(new AgentError('runtime_draining'));
     for (const controller of this.jobReconcileControllers.values())
       controller.abort(new AgentError('runtime_draining'));
-    for (const controller of this.runResumeControllers.values())
-      controller.abort(new AgentError('runtime_draining'));
-    this.closeTask = this.drain(options).then(
+    this.closeTask = this.drain(options, cancellation.resolve).then(
       () => {
         this.lifecycleState = 'closed';
       },
@@ -6562,6 +6581,171 @@ export class AgentRuntime {
     };
     return result;
   }
+
+  private webApprovalFrontier(
+    state: import('./storage/types').RunResumeState,
+    prepared: RunExecutionCheckpoint,
+  ) {
+    const response = prepared.loop?.kind === 'response' ? prepared.loop : undefined;
+    if (
+      !response ||
+      !prepared.modelRequest ||
+      !prepared.modelSource ||
+      state.session.parentSessionId !== null ||
+      state.children?.length
+    )
+      return undefined;
+    const queued = response.response.toolCalls.filter(
+      (call) => !response.settledCalls.some(({ callId }) => callId === call.id),
+    );
+    const approvals = new Map<string, import('./storage/types').InteractionRecord>();
+    const unavailableCalls = new Map<string, string>();
+    const bindings = prepared.modelSource.toolBindings;
+    if (!Array.isArray(bindings)) return undefined;
+    for (const call of queued) {
+      const tool = prepared.plannedTools.get(call.id);
+      // The narrow binding has no way to supervise a previously dispatched sibling.
+      if (tool && (tool.status !== 'planned' || tool.authorization?.dispatched)) return undefined;
+      const extensionId =
+        call.name === 'web_fetch'
+          ? 'builtin.web'
+          : call.name === 'web.search'
+            ? 'builtin.web-search'
+            : undefined;
+      if (
+        !extensionId ||
+        tool?.definitionVersion !== '1' ||
+        !tool.interactionBinding ||
+        !bindings.some(
+          (entry) =>
+            canonicalJson(entry) ===
+            canonicalJson({
+              id: call.name,
+              version: '1',
+              extensionId,
+            }),
+        )
+      ) {
+        unavailableCalls.set(
+          call.id,
+          tool?.definitionVersion ??
+            prepared.modelRequest.tools.find(({ id }) => id === call.name)?.definitionVersion ??
+            'unavailable',
+        );
+        continue;
+      }
+      const approval = state.interactions?.find(
+        ({ id }) => id === tool.interactionBinding?.interactionId,
+      );
+      if (
+        approval?.kind !== 'approval' ||
+        approval.executionId !== tool.id ||
+        approval.attempt !== tool.attempt ||
+        approval.definitionId !== tool.definitionId ||
+        approval.definitionVersion !== tool.definitionVersion ||
+        !['pending', 'answered'].includes(approval.state)
+      )
+        return undefined;
+      approvals.set(tool.id, approval);
+    }
+    return approvals.size ? { approvals, unavailableCalls } : undefined;
+  }
+
+  private webRecoveryPermissions(
+    state: import('./storage/types').RunResumeState,
+    permissions: Permissions,
+    approvals: ReadonlyMap<string, import('./storage/types').InteractionRecord>,
+    stepWasDetached: boolean,
+  ): Permissions {
+    return {
+      ...permissions,
+      authorize: async (request) => {
+        const decision = await permissions.authorize(request);
+        const approval = approvals.get(request.executionId);
+        if (!approval) return decision;
+        if (
+          request.kind !== 'tool' ||
+          request.sessionId !== state.session.id ||
+          request.runId !== state.run.id ||
+          request.definitionId !== approval.definitionId ||
+          request.definitionVersion !== approval.definitionVersion ||
+          (await semanticDigest(request.input)) !== approval.inputDigest
+        )
+          throw new AgentError('interaction_binding_changed');
+        const saved = approval.request as {
+          policy?: Json;
+          options?: Json;
+          approvalControlReads?: import('./storage/port').PermissionControlRead[];
+        };
+        const reads = saved?.approvalControlReads;
+        const root = reads?.find(({ kind }) => kind === 'session.execution_root');
+        const rootMatches = stepWasDetached
+          ? root === undefined
+          : root?.scope === `session:${state.session.id}` &&
+            root.revision ===
+              (
+                await this.options.store.getSessionExecutionRoot({
+                  sessionId: state.session.id,
+                })
+              ).epoch;
+        if (
+          !reads ||
+          !rootMatches ||
+          !decision.approval ||
+          canonicalJson(decision.approval.request) !== canonicalJson(saved.policy ?? null) ||
+          canonicalJson(
+            reads.filter(({ kind }) => kind !== 'session.execution_root') as unknown as Json,
+          ) !== canonicalJson((decision.controlReads ?? []) as unknown as Json)
+        )
+          throw new AgentError('interaction_binding_changed');
+        // The current checks still authorize the same request. Retain the
+        // original approval revision and rebind only still-offered single-tool scopes.
+        const originalOffers = Array.isArray(saved.options)
+          ? saved.options.flatMap((value) =>
+              value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'scope'
+                ? [parseGrantOffer(value)]
+                : [],
+            )
+          : [];
+        const scopeWithPolicy = (offer: GrantOffer) =>
+          canonicalJson({
+            ...offer,
+            policyBindings: offer.policyBindings.map(
+              ({ reuseRevision: _revision, ...binding }) => binding,
+            ),
+          } as unknown as Json);
+        const rebound = new Map<string, GrantOffer>();
+        for (const offer of decision.grantOffers ?? []) {
+          if (offer.bindings.length !== 1 || !sameCapability(offer.bindings[0]!, request)) continue;
+          const current = scopeWithPolicy(offer);
+          const previous = originalOffers.find(
+            (savedOffer) => scopeWithPolicy(savedOffer) === current,
+          );
+          if (previous) rebound.set(offer.scopeDigest, previous);
+        }
+        return {
+          ...decision,
+          revision: approval.policyRevision,
+          controlReads: reads,
+          ...(rebound.size
+            ? {
+                grantOffers: decision.grantOffers?.map(
+                  (offer) => rebound.get(offer.scopeDigest) ?? offer,
+                ),
+                approval: {
+                  ...decision.approval,
+                  options: decision.approval.options?.map((option) => {
+                    const offer = option.kind === 'scope' && rebound.get(option.scopeDigest);
+                    return offer ? { ...option, policyBindings: offer.policyBindings } : option;
+                  }),
+                },
+              }
+            : {}),
+        };
+      },
+    };
+  }
+
   async resumeRun(input: import('./storage/types').RunResumeInput): Promise<CommandRecord> {
     input = freeze(structuredClone(input));
     if (this.closing) throw new AgentError('runtime_draining');
@@ -6607,6 +6791,8 @@ export class AgentRuntime {
       void groupReady.catch(() => {});
       try {
         const prepared = await this.prepareRunCheckpoint(state, input.subjectId, controller.signal);
+        const webFrontier = this.webApprovalFrontier(state, prepared);
+        const webApprovals = webFrontier?.approvals;
         const checkpoint = {
           ...state.checkpoint!,
           boundary:
@@ -6643,6 +6829,15 @@ export class AgentRuntime {
                 : {}),
               ...(prepared.allowProjectSkillContentChange
                 ? { allowProjectSkillContentChange: true as const }
+                : {}),
+              ...(webApprovals
+                ? {
+                    pendingWebApprovalTools: [
+                      ...new Set(
+                        [...webApprovals.values()].map(({ definitionId }) => definitionId),
+                      ),
+                    ],
+                  }
                 : {}),
             }),
           );
@@ -6690,8 +6885,77 @@ export class AgentRuntime {
           checker,
           this.sealedGlobalChildCapacity(state.run.configuration),
         );
-        if (!matchesRecoveryConfiguration(configuration, state.run.configuration))
+        let permissions = resolved?.permissions;
+        let readStepCapabilities = resolved?.readStepCapabilities;
+        if (resolved?.recoverWebApprovalsWithoutWorkspace) {
+          const original = state.run.configuration as {
+            modelId?: string;
+            authorizationCheck?: Json;
+          };
+          const tools = new Set(
+            webApprovals && [...webApprovals.values()].map(({ definitionId }) => definitionId),
+          );
+          if (
+            !webFrontier ||
+            !webApprovals ||
+            !permissions ||
+            modelId !== original.modelId ||
+            canonicalJson((configuration as Record<string, Json>).authorizationCheck ?? null) !==
+              canonicalJson(original.authorizationCheck ?? null) ||
+            catalogue.definitions.size !== tools.size ||
+            [...catalogue.definitions.values()].some(
+              (definition) =>
+                !tools.has(definition.id) ||
+                definition.version !== '1' ||
+                !prepared.modelRequest?.tools.some(
+                  (tool) =>
+                    canonicalJson(tool as unknown as Json) ===
+                    canonicalJson({
+                      id: definition.id,
+                      definitionVersion: definition.version,
+                      description: definition.description,
+                      inputSchema: definition.inputSchema,
+                    } as Json),
+                ),
+            ) ||
+            canonicalJson(
+              catalogue.toolBehaviors.map((behavior) =>
+                this.reviewBinding(behavior),
+              ) as unknown as Json,
+            ) !==
+              canonicalJson(
+                (Array.isArray(prepared.modelSource?.toolBehaviorBindings)
+                  ? prepared.modelSource.toolBehaviorBindings.filter((item) => {
+                      const binding = item as { capability?: { definitionId?: string } };
+                      return tools.has(binding.capability?.definitionId ?? '');
+                    })
+                  : []) as Json,
+              )
+          )
+            throw new AgentError('run_configuration_mismatch');
+          const originalPermissions = permissions;
+          const originalReader = readStepCapabilities;
+          const modelCapabilities = prepared.modelSource?.capabilitySnapshot as
+            | { workspaceUnavailable?: boolean }
+            | undefined;
+          permissions = this.webRecoveryPermissions(
+            state,
+            originalPermissions,
+            webApprovals,
+            modelCapabilities?.workspaceUnavailable === true &&
+              !prepared.modelSource?.executionRoot,
+          );
+          if (originalReader)
+            readStepCapabilities = async (input) => {
+              const step = await originalReader(input);
+              if (step.permissions && step.permissions !== originalPermissions)
+                throw new AgentError('run_configuration_mismatch');
+              return { ...step, permissions };
+            };
+          prepared.webApprovalRecovery = webFrontier;
+        } else if (!matchesRecoveryConfiguration(configuration, state.run.configuration)) {
           throw new AgentError('run_configuration_mismatch');
+        }
         const binding: RunBinding = {
           model,
           modelId,
@@ -6702,12 +6966,12 @@ export class AgentRuntime {
           toolBehaviors: catalogue.toolBehaviors,
           extensions: catalogue.extensions,
           sources: sealSources(resolved?.sources),
-          permissions: resolved?.permissions,
+          permissions,
           conditions: resolved?.conditions,
           initializeRequirements:
             resolved?.initializeRequirements ?? this.options.initializeRunRequirements,
           authorizationCheck: checker,
-          readStepCapabilities: resolved?.readStepCapabilities,
+          readStepCapabilities,
           nativeWebSearch: resolved?.nativeWebSearch,
           afterTurn: resolved?.afterTurn ?? this.options.afterTurn,
           compressor: sealCompressor(resolved?.compressor ?? this.options.compressor),
@@ -11864,7 +12128,59 @@ export class AgentRuntime {
               return true;
             };
             const checkToolSources = async (executionId?: string) => {
-              await checkCapabilities(decisionCapabilities);
+              const capabilities = await readCapabilities();
+              if (capabilities && capabilities.fingerprint !== decisionCapabilities) {
+                // A saved Web approval still binds this exact network effect when
+                // its original project disappears. New decisions use fresh capabilities.
+                const extensionId = decisionBindings.extensions.find((extension) =>
+                  extension.tools?.some(
+                    (tool) => tool.id === definition?.id && tool.version === definition.version,
+                  ),
+                )?.id;
+                if (
+                  !executionId ||
+                  !decisionBindings.executionRoot ||
+                  definition?.version !== '1' ||
+                  !(
+                    (definition.id === 'web_fetch' && extensionId === 'builtin.web') ||
+                    (definition.id === 'web.search' && extensionId === 'builtin.web-search')
+                  ) ||
+                  !capabilities.snapshot ||
+                  typeof capabilities.snapshot !== 'object' ||
+                  Array.isArray(capabilities.snapshot) ||
+                  capabilities.snapshot.workspaceUnavailable !== true ||
+                  capabilities.selected.definitions.get(definition.id)?.version !==
+                    definition.version ||
+                  capabilities.selected.extensionIds.get(definition.id) !== extensionId
+                )
+                  throw new AgentError('capability_refresh_required');
+                const planned = await this.options.store.getExecution(executionId);
+                const interactionId = planned?.interactionBinding?.interactionId;
+                const approval = interactionId
+                  ? await this.options.store.getInteraction({
+                      expectedStoreId: run.originStoreId,
+                      sessionId: run.sessionId,
+                      interactionId,
+                    })
+                  : null;
+                if (
+                  planned?.kind !== 'tool' ||
+                  planned.runId !== run.id ||
+                  planned.sessionId !== run.sessionId ||
+                  planned.originStoreId !== run.originStoreId ||
+                  planned.callId !== call.id ||
+                  canonicalJson(planned.input) !== canonicalJson(request.input) ||
+                  approval?.kind !== 'approval' ||
+                  approval.executionId !== executionId ||
+                  approval.attempt !== planned.attempt ||
+                  approval.definitionId !== definition.id ||
+                  approval.definitionVersion !== definition.version ||
+                  !['pending', 'answered'].includes(approval.state)
+                )
+                  throw new AgentError('capability_refresh_required');
+                return;
+              }
+              if (executionId && resumed?.webApprovalRecovery?.approvals.has(executionId)) return;
               // The host Skill adapter validates the requested knowledge at the point of read.
               // Sibling results and other Model sources are not authority for that read.
               if (skillRead) return;
@@ -12027,6 +12343,10 @@ export class AgentRuntime {
               onRequirementsRegistered,
               toolAdmission: toolAdmission?.forCall(call.id),
               toolBatchSize,
+              unavailableRecoveryVersion:
+                source === recoveredResponse?.response.executionId
+                  ? resumed?.webApprovalRecovery?.unavailableCalls.get(call.id)
+                  : undefined,
             };
             if (batch && batchLeader) {
               const results = await this.execution.fileEditBatchExecution(
@@ -12071,7 +12391,14 @@ export class AgentRuntime {
           }
         },
       };
-      if (resumed?.modelRequest && resumed.modelSource) {
+      if (resumed?.webApprovalRecovery && resumed.modelSource) {
+        await selectCapabilities();
+        const originalSources = (resumed.modelSource.sources ?? []) as unknown as ContextSource[];
+        if (!Array.isArray(originalSources)) throw new AgentError('run_continuation_invalid');
+        for (const source of originalSources) assertContextSource(source);
+        captured = originalSources;
+        capturedInputVersion = inputVersion;
+      } else if (resumed?.modelRequest && resumed.modelSource) {
         await selectCapabilities(resumed.modelSource.capabilitySnapshot ?? null);
         if (
           canonicalJson(
@@ -12666,7 +12993,8 @@ export class AgentRuntime {
         await controller.signal.reason.persisted;
       if (
         this.closing &&
-        (controller.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost'
+        ((controller.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost' ||
+          controller.signal.reason instanceof DesktopWebApprovalPaused)
       )
         return; // The next Desktop boot reclaims the original Run after this owner drains.
       const finish = {
@@ -12982,12 +13310,60 @@ export class AgentRuntime {
     if (!result.accepted) throw new AgentError('shutdown_not_accepted');
     return result.completion;
   }
-  private async drain(options: RuntimeShutdownOptions): Promise<void> {
-    // Wake live waiters with their exact stop reason before closing shared notifications.
-    for (const live of this.active.values())
-      live.controller.abort(new AgentError('service_shutdown'));
-    for (const live of this.activeExecutions.values())
-      live.controller.abort(new AgentError('service_shutdown'));
+  private async pausePendingWebApprovals(
+    workspaceUnavailable: NonNullable<RuntimeShutdownOptions['workspaceUnavailable']>,
+  ) {
+    await Promise.allSettled(
+      [...this.active.values()].map(async (live) => {
+        if (!live.runId || !live.resumableRun || live.controller.signal.aborted) return;
+        const run = await this.options.store.getRun(live.runId);
+        if (run?.status !== 'waiting_interaction' || !run.isActive) return;
+        const session = await this.options.store.getSession(live.sessionId);
+        if (!session || session.parentSessionId !== null || !(await workspaceUnavailable(session)))
+          return;
+        const state = await this.options.store.verifyRunResume({
+          expectedStoreId: live.originStoreId,
+          subjectId: live.subjectId,
+          sessionId: live.sessionId,
+          runId: live.runId,
+          expectedOwnerGeneration: live.owner.generation,
+          commandId: crypto.randomUUID(),
+        });
+        const checkpoint = await this.prepareRunCheckpoint(
+          state,
+          live.subjectId,
+          live.controller.signal,
+        );
+        const frontier = this.webApprovalFrontier(state, checkpoint);
+        if (frontier && [...frontier.approvals.values()].every((card) => card.state === 'pending'))
+          live.controller.abort(
+            new DesktopWebApprovalPaused(
+              new Set([...checkpoint.plannedTools.values()].map(({ id }) => id)),
+            ),
+          );
+      }),
+    );
+  }
+  private async drain(options: RuntimeShutdownOptions, cancelled: () => void): Promise<void> {
+    try {
+      if (options.workspaceUnavailable)
+        await this.pausePendingWebApprovals(options.workspaceUnavailable);
+    } finally {
+      // Waiters at the dispatch boundary must see the exact stop reason chosen above.
+      for (const live of this.active.values())
+        live.controller.abort(
+          new AgentError(
+            options.desktopParentLost && live.resumableRun
+              ? 'desktop_parent_lost'
+              : 'service_shutdown',
+          ),
+        );
+      for (const controller of this.runResumeControllers.values())
+        controller.abort(new AgentError('runtime_draining'));
+      for (const live of this.activeExecutions.values())
+        live.controller.abort(new AgentError('service_shutdown'));
+      cancelled();
+    }
     for (const pending of this.deferredReports.values())
       pending.controller.abort(new AgentError('runtime_draining'));
     this.changeWaits.close();
@@ -13002,7 +13378,9 @@ export class AgentRuntime {
     if (this.admissions) await new Promise<void>((resolve) => this.admissionWaiters.add(resolve));
     for (const [commandId, active] of this.active) {
       if (
-        (active.controller.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost'
+        (active.controller.signal.reason as AgentError | undefined)?.code ===
+          'desktop_parent_lost' ||
+        active.controller.signal.reason instanceof DesktopWebApprovalPaused
       )
         continue;
       await this.options.store

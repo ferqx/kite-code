@@ -18,11 +18,13 @@
 
 Desktop 配套 Service 启动后，按当前 Store 与主体分页核查仍活动的 root、带原恢复记录的中断 root，以及已受理但从未开始的普通输入。候选读取只发现身份，后续接管沿原 OS 锁、核实事务、配置、来源和恢复 lease；同一 Run／generation 使用稳定命令 ID。活执行者仍占锁时，在后台重读原目标等待；已受理的独立输入按原 ID 入队。已有持久终态在下一次启动保持稳定。未知且无原续作能力的工具仍保留实际结算，并沿普通输入的历史闭合边界继续接收新消息。
 
-仅 Desktop 父进程异常消失时，配套 Service 仍执行实际资源清理，保留可接续的 Run。已派发的中断模型尝试保留为带 partial 的失败；未派发的 Model 可继续原计划。原用户取消和已提交的效果仍按其实际事实结算。用户明确退出由 Desktop 配套 launcher 先向原 Service 发起普通生命周期关闭，继续沿取消语义清理。硬杀两进程时仍由冷核实从最后提交的事实恢复。
+仅 Desktop 父进程异常消失时，配套 Service 仍执行实际资源清理，保留可接续的 Run。已派发的中断模型尝试保留为带 partial 的失败；未派发的 Model 可继续原计划。原用户取消和已提交的效果仍按其实际事实结算。用户明确退出时，配套 Service 在目录不可用且原批次有待人工确认的网页调用、未结调用均未派发时保留该前沿，其他工作沿原取消语义清理。硬杀两进程时仍由冷核实从最后提交的事实恢复。
 
 私有 `session_reconciliation` 已纳入当前 baseline，每个 root 最多保一个版本化 checkpoint，绑定原 Store、结算 Command、fence generation、组 Run、Session control／selection／stop、业务命令边界、准确原行与结算后完整摘要。闭合字段、版本、scope、唯一身份和 digest 均验证。普通 View 读取真实结算状态，不把 running 隐藏在公共投影。仅标题重命名不改变执行边界：校验原 v1 checkpoint 时按同 Store／主体、已落定且控制修订连续的 rename 命令扣除其准确修订增量；不重写 checkpoint，也不忽略其他控制、选择、停止或删除变化。
 
 显式 `run.resume` 预检／准备页仅在 SQL savepoint 临时叠加原 frontier，读后 rollback；最终 commit 在同一外层事务核 lease、结算行摘要及全部原恢复条件，通过后才还原并交普通 owner。未声明安全 continuation 的 unknown 仍拒绝，已确认效果不重放。显式放弃、取消、相关新工作或选择漂移使边界失效；旧 generation 不能再写。恢复 lease 的准确 generation 变化同步 snapshot，普通读不写入；原 accepted decision 不清除。
+
+恢复预检从同一份原前沿读取未消费的 Interaction 和关联执行。桌面先行状态核实后，Runtime 仍可用该私有快照核对原网页审批，直到提交恢复时原子还原原卡片。零派发的同批 Tool 因目录不可用而结束时，终态事务结束其准确关联且未消费的审批，保留已有答案。公开读取继续呈现当前持久状态。
 
 明确发送新的独立任务或公开后续输入时，后端先通过只读准入核对原 Store、主体、root、前驱与上下文，再自动核实遗留 owner。活 owner 不被抢占，正常 owner 交接的 CAS 变化有限重读；已落定原回执直接返回。旧快照的 `input.steer` 也先校验原目标并核实 owner；核实使原目标终结时准确拒绝，不能改为新任务或闭合旧 frontier。核实后，[Runtime](../../runtime.ts)核完整原 Model 输出与准确 Tool call，提供私有历史证明；[新任务受理](reconciliation-admission.ts)在原 accept／human-register 事务中复核 checkpoint、generation 和原 owner 已释放，补齐能够核实的未执行或结果未知 Tool 消息，再退休旧边界。新轮次使用当前输入与权限，原 Tool／Job 的未知结算保持。证据漂移仍拒绝，公共请求不能提供这项证明。会话重新核实后，已受理且从未启动的普通输入沿原 Command ID 完成同样的历史闭合与调度，GET 仍只读。存在历史未知时，只有准确的待派发普通输入可取得新轮次的 owner，旧独立 Action 仍留在原恢复边界。显式放弃恢复的只读观察与写事务使用同一组活动执行，校验可结算的工具消息。已尝试但结果未知的工具保留原执行和未知状态，不在显式中断时提前合成回执；后续新输入才沿旧边界配对可核实的未知回执。[真实协议回归](../../../test/isolated/recovery/history-followup-runtime.test.ts)核 inline／sealed 原输出、直接新任务、一次新效果、原消息配对、同 ID 幂等和旧 Run 不再接续。
 

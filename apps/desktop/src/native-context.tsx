@@ -167,6 +167,7 @@ export function NativeContextView({
   );
   const writable =
     !unresolved && !selection.permissionUnavailable && !selection.workspaceUnavailable;
+  const canCompress = !unresolved && !selection.permissionUnavailable;
   const scopedCompression = compressionSubmissions.filter(
     (value) =>
       value.sessionId === selection.session.id &&
@@ -238,7 +239,7 @@ export function NativeContextView({
               onChange={(event) => setFocus(event.target.value)}
             />
           </label>
-          {writable && selection.session.parentSessionId === null && (
+          {canCompress && selection.session.parentSessionId === null && (
             <>
               <NativeButton
                 type="button"
@@ -265,7 +266,7 @@ export function NativeContextView({
               </NativeButton>
               <NativeButton
                 type="button"
-                disabled={busy || !!pendingCompression}
+                disabled={!writable || busy || !!pendingCompression}
                 onClick={() =>
                   void mutate(() =>
                     bridge.request({

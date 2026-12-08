@@ -115,6 +115,7 @@ async function skillContentAlreadyVisible(
 /** Per-Run host registrations. Configuration chooses capabilities but never creates trusted roots or permission. */
 export async function createWorkspaceAssembly(options: {
   workspaceRoot: string;
+  workspaceUnavailable?: boolean;
   disabledSkills?: ReadonlySet<string>;
   workingEnvironment?: WorkingEnvironment;
   profile: ProfileSelection;
@@ -143,10 +144,6 @@ export async function createWorkspaceAssembly(options: {
   const selectedToolIds = options.toolIds.filter(
     (id) => id !== 'files.reinspect_images' || options.toolIds.includes('files.view_images'),
   );
-  const root = await realpath(options.workspaceRoot);
-  const stat = await lstat(options.workspaceRoot);
-  if (!stat.isDirectory() || stat.isSymbolicLink())
-    throw new AgentError('workspace_configuration_unavailable');
   const externalExtensions = options.externallyRegisteredExtensions ?? [];
   const externalFiles = options.externallyRegisteredFileTools;
   const known = new Set([
@@ -176,6 +173,42 @@ export async function createWorkspaceAssembly(options: {
     )
       throw new AgentError('unsupported_tool_options');
   }
+  if (options.workspaceUnavailable) {
+    const sources: ContextSources = {
+      async capture() {
+        return [];
+      },
+    };
+    const facts = {
+      tools: externalExtensions.flatMap((extension) =>
+        (extension.tools ?? [])
+          .filter((tool) => selectedToolIds.includes(tool.id))
+          .map((tool) => ({
+            id: tool.id,
+            definitionVersion: tool.version,
+            extensionId: extension.id,
+          })),
+      ),
+      skills: [],
+      allowedCapabilities: [],
+    };
+    return {
+      extensions: [] as Extension[],
+      toolIds: selectedToolIds,
+      async readSkillFile(_path: string): Promise<never> {
+        throw new AgentError('skill_unavailable');
+      },
+      sources,
+      skillConfigurations: [],
+      projectSkillBindings: [],
+      snapshotFacts: { ...facts, digest: digest(JSON.stringify(facts)) },
+      async dispose() {},
+    };
+  }
+  const root = await realpath(options.workspaceRoot);
+  const stat = await lstat(options.workspaceRoot);
+  if (!stat.isDirectory() || stat.isSymbolicLink())
+    throw new AgentError('workspace_configuration_unavailable');
   const files =
     !externalFiles && selectedToolIds.some((id) => fileIds.includes(id))
       ? createWorkspaceFiles({ root })

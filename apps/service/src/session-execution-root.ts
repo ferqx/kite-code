@@ -13,6 +13,18 @@ const object = (value: unknown): Record<string, Json> | null =>
     ? (value as Record<string, Json>)
     : null;
 
+export function isUnavailableExecutionRoot(error: unknown) {
+  return (
+    ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(
+      (error as NodeJS.ErrnoException | null)?.code ?? '',
+    ) ||
+    (error instanceof AgentError &&
+      error.code === 'execution_root_changed' &&
+      error.cause instanceof AgentError &&
+      error.cause.code === 'execution_root_not_directory')
+  );
+}
+
 export async function inspectExecutionRoot(uri: string) {
   const url = new URL(uri);
   if (
@@ -24,6 +36,11 @@ export async function inspectExecutionRoot(uri: string) {
     throw new AgentError('execution_root_unavailable');
   const lexical = fileURLToPath(url);
   const before = await lstat(lexical, { bigint: true });
+  // A regular file at the original path proves directory absence, not a new root.
+  if (before.isFile())
+    throw new AgentError('execution_root_changed', undefined, false, {
+      cause: new AgentError('execution_root_not_directory'),
+    });
   const root = await realpath(lexical);
   const after = await lstat(root, { bigint: true });
   if (
@@ -40,6 +57,23 @@ export async function inspectExecutionRoot(uri: string) {
     rootUri: pathToFileURL(root).href,
     identity: { dev: String(after.dev), ino: String(after.ino) },
   };
+}
+
+export async function executionRootUnavailable(
+  runtime: AgentRuntime,
+  sessionId: string,
+  workspaceRootUri: string,
+): Promise<boolean> {
+  const root = await runtime.getSessionExecutionRoot({ sessionId });
+  try {
+    await inspectExecutionRoot(workspaceRootUri);
+    if (root.effectiveRootUri !== workspaceRootUri)
+      await inspectExecutionRoot(root.effectiveRootUri);
+  } catch (error) {
+    if (isUnavailableExecutionRoot(error)) return true;
+    throw error;
+  }
+  return false;
 }
 
 /** Session selection and physical identity are one observation, never two independent path reads. */

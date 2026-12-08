@@ -960,7 +960,10 @@ test('child authoritative request projects only to root; detached parent complet
   }
 });
 
-test('a child tool fenced before dispatch closes only its own pending approval in the parent projection', async () => {
+test.each([
+  'permission_control_changed',
+  'workspace_unavailable',
+] as const)('a child tool fenced before dispatch by %s closes only its own pending approval in the parent projection', async (code) => {
   const f = await fixture();
   try {
     const { child, active } = await f.startChild();
@@ -982,9 +985,9 @@ test('a child tool fenced before dispatch closes only its own pending approval i
       status: 'failed',
       result: {
         outcome: 'failed',
-        content: 'permission_control_changed',
+        content: code,
         details: {
-          code: 'permission_control_changed',
+          code,
           adapterAttempted: false,
           dispatchCommitted: false,
         },

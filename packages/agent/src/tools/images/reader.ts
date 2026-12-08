@@ -23,7 +23,7 @@ export function createImageFileReads(options: {
 }) {
   const normalize = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
   const profile = normalize(resolve(options.profilePath));
-  async function target(request: Request, input: Json) {
+  async function target(request: Request, input: Json, savedAttachmentOnly = false) {
     const path = (input as { path?: string } | null)?.path;
     if (
       typeof path !== 'string' ||
@@ -56,6 +56,7 @@ export function createImageFileReads(options: {
           .digest('hex')}`,
       };
     }
+    if (savedAttachmentOnly) throw new AgentError('input_file_scope_denied');
     const workspace = await options.workspaceRoot(request);
     const external = await externalReadTarget(
       path,
@@ -68,9 +69,9 @@ export function createImageFileReads(options: {
       : { kind: 'workspace' as const, path };
   }
   type Target = Awaited<ReturnType<typeof target>>;
-  async function targets(request: Request, paths: readonly string[]) {
+  async function targets(request: Request, paths: readonly string[], savedAttachmentOnly = false) {
     const selected: Target[] = [];
-    for (const path of paths) selected.push(await target(request, { path }));
+    for (const path of paths) selected.push(await target(request, { path }, savedAttachmentOnly));
     return selected;
   }
   function revision(selected: readonly Target[]) {
@@ -161,7 +162,10 @@ export function createImageFileReads(options: {
   });
   return {
     tool,
-    async describeRequest(request: AuthorizationRequest): Promise<CapabilityDescription | null> {
+    async describeRequest(
+      request: AuthorizationRequest,
+      savedAttachmentOnly = false,
+    ): Promise<CapabilityDescription | null> {
       if (
         request.kind !== 'tool' ||
         request.definitionId !== tool.id ||
@@ -174,7 +178,7 @@ export function createImageFileReads(options: {
         definitionVersion: request.definitionVersion,
       };
       try {
-        const selected = await targets(request, imagePaths(request.input));
+        const selected = await targets(request, imagePaths(request.input), savedAttachmentOnly);
         return {
           ...identity,
           effects: ['read'],

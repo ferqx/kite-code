@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -76,7 +77,11 @@ async function until<T>(
     await Bun.sleep(5);
   }
 }
-function fakeEndpoint(gated = false, emitToolCall = false) {
+function fakeEndpoint(
+  gated = false,
+  emitToolCall = false,
+  toolForRequest?: (requestNumber: number) => { name: string; arguments: string } | undefined,
+) {
   const entered = gate();
   const release = gate();
   const requests: { body: Record<string, unknown>; authorization: string | null }[] = [];
@@ -95,7 +100,11 @@ function fakeEndpoint(gated = false, emitToolCall = false) {
           async start(controller) {
             const send = (text: string) => controller.enqueue(new TextEncoder().encode(text));
             try {
-              const call = emitToolCall && requests.length === 1;
+              const call =
+                toolForRequest?.(requests.length) ??
+                (emitToolCall && requests.length === 1
+                  ? { name: 'a', arguments: '{}' }
+                  : undefined);
               send(
                 chunk(
                   model,
@@ -107,7 +116,7 @@ function fakeEndpoint(gated = false, emitToolCall = false) {
                             index: 0,
                             id: 'same-name',
                             type: 'function',
-                            function: { name: 'a', arguments: '{}' },
+                            function: call,
                           },
                         ],
                       }
@@ -237,6 +246,8 @@ test('paired host streams saved attachments through scoped read_file and rejects
     );
     path = fileURLToPath(file.uri);
     expect((await client.getInputFileImport('session', metadata.id)).state).toBe('prepared');
+    const moved = join(f.root, 'moved-attachment-workspace');
+    renameSync(f.workspace, moved);
     await client.startRun('session', {
       expectedStoreId,
       commandId: 'saved-read',
@@ -249,6 +260,8 @@ test('paired host streams saved attachments through scoped read_file and rejects
     expect(requests).toHaveLength(2);
     expect(JSON.stringify(requests[1]!.messages)).toContain('SAVED_ATTACHMENT_BYTES');
     expect((await client.getInputFileImport('session', metadata.id)).state).toBe('bound');
+    expect(existsSync(f.workspace)).toBe(false);
+    renameSync(moved, f.workspace);
     await client.createSession({
       expectedStoreId,
       commandId: 'create-foreign',
@@ -712,6 +725,130 @@ async function launch(
     },
   };
 }
+
+test('an existing session completes a turn after its workspace moves, then uses the restored root', async () => {
+  const f = fixture();
+  const upstream = fakeEndpoint(false, false, (number) =>
+    number === 2
+      ? {
+          name: 'ask_user',
+          arguments: JSON.stringify({ questions: [{ question: 'Which sample?' }] }),
+        }
+      : undefined,
+  );
+  let child: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    writeFileSync(
+      f.file,
+      JSON.stringify({ models: [model('chat', upstream.baseURL)], modelId: 'chat' }),
+    );
+    child = await launch(f);
+    const client = child.handle.client;
+    const trust = await client.getWorkspaceTrust('workspace', { storeId: child.storeId });
+    await client.setWorkspaceTrust('workspace', {
+      expectedStoreId: child.storeId,
+      commandId: 'trust-before-move',
+      canonicalIdentity: trust.canonicalIdentity,
+      externalReadScopeDigest: trust.externalReadScopeDigest,
+      trusted: true,
+      ifRevision: trust.revision,
+    });
+    await child.run('before-move');
+    const first = await child.finished('before-move');
+    expect(first.commandRun.status).toBe('completed');
+    const moved = join(f.root, 'moved');
+    renameSync(f.workspace, moved);
+    await child.run('while-missing');
+    const waiting = await until(
+      () => client.getView('session'),
+      (view) => view.runs.some(({ status }) => status === 'waiting_interaction'),
+    );
+    const card = (
+      await client.listInteractions('session', { storeId: child.storeId })
+    ).interactions.find((item) => item.state === 'pending')!;
+    expect(card).toMatchObject({
+      kind: 'question',
+      definitionId: 'ask_user',
+      runId: waiting.runs.find(({ status }) => status === 'waiting_interaction')!.id,
+    });
+    await client.answerInteraction('session', card.id, {
+      expectedStoreId: child.storeId,
+      commandId: 'answer-while-missing',
+      expectedRevision: card.revision,
+      answer: { kind: 'question', answers: { q1: { text: 'North' } } },
+    });
+    const missing = await child.finished('while-missing');
+    expect(missing.commandRun).toMatchObject({
+      sessionId: 'session',
+      status: 'completed',
+      configuration: {
+        tools: expect.arrayContaining([expect.objectContaining({ id: 'ask_user' })]),
+        snapshot: { workspaceUnavailable: true },
+      },
+    });
+    expect(
+      missing.messages
+        .filter(({ role, content }) => role === 'assistant' && content)
+        .map(({ content }) => content),
+    ).toEqual(['selected:remote-chat', 'selected:remote-chat']);
+    expect(missing.executions.find((item) => item.id === card.executionId)?.status).toBe(
+      'succeeded',
+    );
+    expect(existsSync(f.workspace)).toBe(false);
+    const original = missing.messages.find(
+      ({ role, runId }) => role === 'user' && runId === missing.commandRun.id,
+    )!;
+    await child.handle.client.startRun('session', {
+      expectedStoreId: child.storeId,
+      commandId: 'edit-while-missing',
+      kind: 'run.start',
+      modelId: 'chat',
+      content: 'Revised question while the directory is missing',
+      edit: {
+        messageId: original.id,
+        seq: original.seq,
+        expectedContextSelectionId: missing.session.contextSelectionId,
+        expectedHighWaterSeq: missing.session.nextSeq,
+      },
+    });
+    const edited = await child.finished('edit-while-missing');
+    expect(edited.commandRun).toMatchObject({
+      sessionId: 'session',
+      status: 'completed',
+      configuration: {
+        tools: expect.arrayContaining([expect.objectContaining({ id: 'ask_user' })]),
+        snapshot: { workspaceUnavailable: true },
+      },
+    });
+    expect(edited.messages.map(({ id }) => id)).toContain(first.messages.at(-1)!.id);
+    expect(edited.messages.map(({ runId }) => runId)).not.toContain(missing.commandRun.id);
+    expect(edited.messages.slice(-2).map(({ content }) => content)).toEqual([
+      'Revised question while the directory is missing',
+      'selected:remote-chat',
+    ]);
+    expect(existsSync(f.workspace)).toBe(false);
+    renameSync(moved, f.workspace);
+    await child.run('after-restore');
+    const restored = await child.finished('after-restore');
+    expect(restored.commandRun.status).toBe('completed');
+    expect(restored.commandRun.configuration).not.toMatchObject({
+      snapshot: { workspaceUnavailable: true },
+    });
+    expect(upstream.requests).toHaveLength(5);
+    const names = upstream.requests.map(({ body }) =>
+      (body.tools as { function: { name: string } }[]).map(({ function: tool }) => tool.name),
+    );
+    expect(names[1]).toEqual(['ask_user', 'read_file', 'view_images', 'web_fetch']);
+    expect(names[2]).toEqual(names[1]);
+    expect(names[3]).toEqual(names[1]);
+    expect(names[0]).toContain('read_file');
+    expect(names[4]).toEqual(names[0]);
+  } finally {
+    await child?.handle.close();
+    upstream.close();
+    f.close();
+  }
+}, 20_000);
 
 test('actual paired production Service binds per-Run route/options and immutable persisted snapshots while an old stream continues', async () => {
   const f = fixture();

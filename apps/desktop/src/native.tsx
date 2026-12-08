@@ -43,6 +43,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -140,6 +141,7 @@ import {
 import { type HistoryState, NativeHistory } from './native-history';
 import { NativeImageGalleryProvider } from './native-image-gallery';
 import {
+  canAnswerWithoutWorkspace,
   isNativeAskUserQuestion,
   nativeAskUserAwaitingAnswer,
   nativeInputErrorText,
@@ -2664,12 +2666,13 @@ function NativeDesktopContent({
       !state?.backgroundUnavailable &&
       !(state?.selection?.permissionUnavailable && !state.selection.viewLoading) &&
       (!!state?.selection?.viewLoading || historyState.phase === 'loading'));
-  const permissionFailed =
-    state?.selection?.workspaceUnavailable ||
+  const sessionUnavailable =
     (state?.selection?.permissionUnavailable && !state.selection.viewLoading) ||
     state?.backgroundUnavailable ||
     state?.callerUnavailable;
-  const permissionFacts = !permissionFailed ? state?.selection?.permissions : undefined;
+  const permissionFacts = !sessionUnavailable
+    ? (state?.selection?.permissions ?? state?.selection?.permissionModeFacts)
+    : undefined;
   const composerPermission = permissionFacts?.mode.mode;
   const permissionScope = nativeHistoryScope(state);
   const observedPermissionRevision = permissionFacts?.mode.revision;
@@ -4020,12 +4023,13 @@ function NativeDesktopContent({
     }, requiresHistory);
   }
   async function setPermissionMode(mode: PermissionMode, makeDefault: boolean) {
-    if (!bridge || !selection?.permissions || !state) throw Error('permission_facts_unavailable');
+    if (!bridge || !selection || !permissionFacts || !state)
+      throw Error('permission_facts_unavailable');
     const sessionId = selection.session.id;
     const receipt = await bridge.request({
       method: 'permission.mode',
       generation: state.generation,
-      observationId: selection.permissions.observationId,
+      observationId: permissionFacts.observationId,
       mode,
       makeDefault,
     });
@@ -4050,7 +4054,7 @@ function NativeDesktopContent({
     historyState.phase === 'complete' &&
     !permissionChanging &&
     !hasUnresolvedPermission &&
-    !permissionFailed;
+    !sessionUnavailable;
   const fullPermissionRequest = useNativeSessionFullPermission({
     confirm: confirmFullPermission,
     scope:
@@ -4066,7 +4070,7 @@ function NativeDesktopContent({
           permissionFacts.mode.mode,
           permissionFacts.mode.revision,
           permissionFacts.mode.defaultRevision,
-          permissionFacts.trust.revision,
+          selection?.permissions?.trust.revision,
         ])
       : undefined,
     ready:
@@ -4077,7 +4081,7 @@ function NativeDesktopContent({
       !!composerPermission &&
       composerPermission !== 'full',
     unavailable:
-      !!permissionFailed ||
+      !!sessionUnavailable ||
       (!selection?.viewLoading && !permissionFacts) ||
       hasUnresolvedPermission ||
       historyState.phase === 'unavailable',
@@ -4349,8 +4353,15 @@ function NativeDesktopContent({
   }
   const promptReferenceCache = useRef<PromptReferenceCache>(new Map());
   const [referenceFocusRevision, setReferenceFocusRevision] = useState(0);
+  const refreshProjectRoots = useEffectEvent(() => {
+    if (startupPhase.current === 'ready' && state?.localFileReferences && !settingsOpen)
+      void readDirectory().catch(() => {});
+  });
   useEffect(() => {
-    const invalidate = () => setReferenceFocusRevision((value) => value + 1);
+    const invalidate = () => {
+      setReferenceFocusRevision((value) => value + 1);
+      refreshProjectRoots();
+    };
     window.addEventListener('focus', invalidate);
     return () => window.removeEventListener('focus', invalidate);
   }, []);
@@ -6186,8 +6197,6 @@ function NativeDesktopContent({
     const showCompressionRejection = (code: string) =>
       showOperationMessage(manualCompressionFailure(code, true).message);
     if (!selection.canReadContext) return showCompressionRejection('capability_unavailable');
-    if (selection.workspaceUnavailable)
-      return showCompressionRejection('workspace_identity_unavailable');
     const viewSelection = selection.viewSelection;
     if (viewSelection === undefined || selection.viewLoading || draftOwner.current !== draftKey)
       return showCompressionRejection('context_view_unavailable');
@@ -6758,7 +6767,7 @@ function NativeDesktopContent({
   useLayoutEffect(() => {
     if (!state || !selection || selected.current !== selection.session.id || frame.pendingSessionId)
       return;
-    if (!canCompose || permissionFailed || historyState.phase === 'unavailable') {
+    if (!canCompose || sessionUnavailable || historyState.phase === 'unavailable') {
       composerSnapshots.current.delete(imageScope(selection.storeId, selection.session.id));
       return;
     }
@@ -6799,7 +6808,7 @@ function NativeDesktopContent({
     selection,
     canCompose,
     composerPermission,
-    permissionFailed,
+    sessionUnavailable,
     historyState.phase,
     frame.pendingSessionId,
     resolvedChoice,
@@ -6821,9 +6830,9 @@ function NativeDesktopContent({
     selection && composerSnapshots.current.get(imageScope(selection.storeId, selection.session.id));
   const hasPermissionDisplay = retainedComposer?.sourceId === composerSource.current.id;
   const displayedPermission =
-    (!permissionFailed ? pendingPermissionChoice?.mode : undefined) ??
+    (!sessionUnavailable ? pendingPermissionChoice?.mode : undefined) ??
     composerPermission ??
-    (!permissionFailed && selection?.viewLoading && hasPermissionDisplay
+    (!sessionUnavailable && selection?.viewLoading && hasPermissionDisplay
       ? retainedComposer?.permission
       : undefined);
   const cancelCurrentRunBusinessDisabled =
@@ -8172,8 +8181,11 @@ function NativeDesktopContent({
     const answerView = viewIntent.current;
     const planReview = interaction.kind === 'plan_review';
     const sourceReview = isMcpSourceReview(interaction);
+    const needsWorkspace =
+      selection.workspaceUnavailable &&
+      !canAnswerWithoutWorkspace(interaction, scopedActiveRun ? [scopedActiveRun] : []);
     const answerUnavailable =
-      selection.workspaceUnavailable ||
+      needsWorkspace ||
       (planReview && executionUnconfirmed) ||
       ((planReview || sourceReview) && (selection.viewLoading || selection.permissionUnavailable));
     const draftKey = questionDraftKey(interaction);
@@ -8245,8 +8257,9 @@ function NativeDesktopContent({
             disabled={
               props.disabled ||
               !!selection.viewLoading ||
-              !!selection.permissionUnavailable ||
-              !!selection.workspaceUnavailable ||
+              (!!selection.permissionUnavailable &&
+                !(selection.workspaceUnavailable && !needsWorkspace)) ||
+              !!needsWorkspace ||
               historyState.phase !== 'complete' ||
               !!directory?.unavailable
             }
@@ -11157,13 +11170,6 @@ function NativeDesktopContent({
                   {worktreeExitNotice.text}
                 </p>
               )}
-            {state?.selection?.workspaceUnavailable &&
-              selected.current === state.selection.session.id &&
-              !state.selection.viewLoading && (
-                <p className="hint" role="status" aria-label="工作区目录不可用">
-                  工作区目录已不存在、已移动或无法访问。已有历史仍可阅读；恢复原目录后，请重新打开此会话。
-                </p>
-              )}
             <NativeDiagnostic>
               {inputQueue.error && (
                 <div className="queue-operation-notice" role="status">
@@ -11602,7 +11608,9 @@ function NativeDesktopContent({
                   cacheMetricsLoading:
                     usageLoadingAvailable && cacheMetrics.pending && !cacheMetrics.metrics,
                   stopping: activeExecutionRun?.status === 'cancelling',
-                  preferStop: selection.workspaceUnavailable || waitingForAskUser,
+                  preferStop:
+                    waitingForAskUser ||
+                    (selection.workspaceUnavailable && hasPendingRootInteraction),
                   cancelDisabled: cancelCurrentRunBusinessDisabled || !scopedActiveRun,
                   disabled: pending || inputQueue.busy,
                   readOnly: selected.current !== selection.session.id,
@@ -11630,7 +11638,7 @@ function NativeDesktopContent({
                   fullPermissionRequest,
                   permissionDisabled:
                     pending ||
-                    !!permissionFailed ||
+                    !!sessionUnavailable ||
                     !composerPermission ||
                     permissionChanging ||
                     hasUnresolvedPermission,
@@ -11643,7 +11651,7 @@ function NativeDesktopContent({
                     waitingForAskUser ||
                     waitingForPlanReview ||
                     sendContentBlocked ||
-                    (!localWorktreeExit && (!nextModelObserved || permissionFailed)) ||
+                    (!localWorktreeExit && (!nextModelObserved || sessionUnavailable)) ||
                     historyState.phase === 'unavailable',
                   inputLabel: '当前会话私有草稿',
                   inputPlaceholder: '输入新的想法',

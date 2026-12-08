@@ -162,7 +162,7 @@ import {
 import { getWorkingInput, getWorkingInputRoot, registerWorkingInput } from './input-working-files';
 import {
   callInteraction,
-  closeUndispatchedApprovalAfterPermissionChange,
+  closeUndispatchedApprovalAfterFailure,
   verifyInteractionDispatch,
 } from './interaction-operations';
 import {
@@ -2895,8 +2895,7 @@ export class SqliteOperations {
             canonicalJson(result),
             input.executionId,
           );
-          if (status === 'failed')
-            closeUndispatchedApprovalAfterPermissionChange(this, execution, result);
+          if (status === 'failed') closeUndispatchedApprovalAfterFailure(this, execution, result);
           registerOutputCollectionAtTerminal(this, input.executionId);
           registerTextOutputAtTerminal(this, input.executionId);
           settleMutation(this, this.row('SELECT * FROM execution WHERE id=?', input.executionId)!);

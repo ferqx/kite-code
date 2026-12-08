@@ -111,6 +111,14 @@ export class PendingUserCancellation extends AgentError {
     this.persisted = persisted;
   }
 }
+/** A paired Desktop quit preserves the verified, undispatched frontier of a Web approval. */
+export class DesktopWebApprovalPaused extends AgentError {
+  readonly executionIds: ReadonlySet<string>;
+  constructor(executionIds: ReadonlySet<string>) {
+    super('desktop_web_approval_paused');
+    this.executionIds = executionIds;
+  }
+}
 /** Policy reasons are public; arbitrary adapter error messages are not. */
 function authorizationDeniedContent(
   kind: 'tool' | 'job' | 'action',
@@ -217,6 +225,8 @@ export interface ExecutionScope {
   checkIndependentFileEditFreshness?: () => Promise<void>;
   /** Size of the actual complete Model tool batch, supplied by Core rather than Tool input. */
   toolBatchSize?: number;
+  /** Original version for a verified, undispatched sibling omitted by cold workspace recovery. */
+  unavailableRecoveryVersion?: string;
   modelRetry?: import('../model-attempt').ModelRetrySource;
   contextRefreshOf?: string;
   overflowRecovery?: import('../compression-window').ContextOverflowRecovery;
@@ -334,6 +344,8 @@ export interface ExecutionOptions {
     actual: Json,
   ) => Promise<void>;
   store: Store;
+  /** Owner admission is checked immediately before submitting a dispatch transaction. */
+  dispatchAdmission?: (signal: AbortSignal) => Promise<never> | undefined;
   permissions: Permissions;
   conditions?: NecessaryConditions;
   conditionContext?: (
@@ -1104,6 +1116,9 @@ export class UnifiedExecution {
       freshness: { checked: true, source },
     } satisfies Parameters<Store['markDispatching']>[0];
     try {
+      const shutdown = this.options.dispatchAdmission?.(scope.signal);
+      if (shutdown) await shutdown;
+      scope.signal.throwIfAborted();
       await this.options.store.markDispatching(dispatchInput);
     } catch (error) {
       if (error instanceof AgentError && error.code === 'cancelled_before_dispatch')
@@ -1136,7 +1151,7 @@ export class UnifiedExecution {
     scope: ToolScope,
     input: Omit<
       Parameters<typeof runInternalModelCall>[0],
-      'purpose' | 'store' | 'resources' | 'owner' | 'signal' | 'checkpoint'
+      'purpose' | 'store' | 'resources' | 'owner' | 'signal' | 'checkpoint' | 'dispatchAdmission'
     >,
   ): Promise<void> {
     await this.liveScope(scope, input.execution.id, async (bound) =>
@@ -1147,6 +1162,7 @@ export class UnifiedExecution {
         resources: this.options.resources,
         owner: bound.owner,
         signal: bound.signal,
+        dispatchAdmission: this.options.dispatchAdmission,
         checkpoint: async () => {
           bound.signal.throwIfAborted();
           await bound.checkpoint?.();
@@ -1159,7 +1175,14 @@ export class UnifiedExecution {
     scope: ToolScope,
     input: Omit<
       Parameters<typeof runInternalModelCall>[0],
-      'purpose' | 'store' | 'resources' | 'owner' | 'signal' | 'checkpoint' | 'publishReceipt'
+      | 'purpose'
+      | 'store'
+      | 'resources'
+      | 'owner'
+      | 'signal'
+      | 'checkpoint'
+      | 'publishReceipt'
+      | 'dispatchAdmission'
     >,
   ): Promise<ModelResponse> {
     const response = await this.liveScope(scope, input.execution.id, async (bound) =>
@@ -1170,6 +1193,7 @@ export class UnifiedExecution {
         resources: this.options.resources,
         owner: bound.owner,
         signal: bound.signal,
+        dispatchAdmission: this.options.dispatchAdmission,
         checkpoint: async () => {
           bound.signal.throwIfAborted();
           await bound.checkpoint?.();
@@ -1527,6 +1551,22 @@ export class UnifiedExecution {
       // Retrying the Model is safe because none of these calls has been dispatched.
       if (finish.reason === 'length' && (calls.length || !content.trim()))
         throw new ModelAttemptError('stream_incomplete');
+      // An ordinary tool-free turn cannot finish with private reasoning alone.
+      // No tool effects need reconciliation before retrying this closed response.
+      if (
+        finish.reason === 'stop' &&
+        !content.trim() &&
+        !calls.length &&
+        !surface.tools.length &&
+        !nativeSent &&
+        !windowScope &&
+        !scope.imageAvailabilityProjection &&
+        !scope.compressionId &&
+        !scope.humanInputInterpretation
+      ) {
+        recordedUsage ??= finish.usage;
+        throw new ModelAttemptError('stream_incomplete', 'empty_response');
+      }
       if (new Set(calls.map((call) => call.id)).size !== calls.length)
         throw new AgentError('duplicate_tool_call_id');
       await search?.finish(content, finish.webSearchTruncated);
@@ -2006,10 +2046,32 @@ export class UnifiedExecution {
         toolRecoveryVersion: definition.recovery.version,
       };
     if (!planned && this.options.sealSource) source = await this.options.sealSource(scope, source);
-    let input: Json;
+    let input: Json | undefined;
     try {
       input = JSON.parse(call.arguments) as Json;
     } catch {
+      // Rejections still record a result for invalid input under the original call ID.
+    }
+    const unavailableVersion = 'run' in scope ? scope.unavailableRecoveryVersion : undefined;
+    if (unavailableVersion) {
+      scope.signal.throwIfAborted();
+      if (planned && (planned.status !== 'planned' || planned.authorization?.dispatched))
+        throw new AgentError('resume_checkpoint_unavailable');
+      return {
+        result: await this.recordRejectedTool(
+          scope,
+          executionId,
+          call,
+          stepId,
+          source,
+          input ?? null,
+          'workspace_unavailable',
+          unavailableVersion,
+        ),
+        dispatched: false,
+      };
+    }
+    if (input === undefined) {
       return {
         result: await this.recordRejectedTool(
           scope,
@@ -2296,6 +2358,22 @@ export class UnifiedExecution {
         await this.options.validateArtifacts(scope, result.artifactRefs);
       }
     } catch (cause) {
+      const pause = scope.signal.reason;
+      if (
+        !dispatched &&
+        !attempted &&
+        !resuming &&
+        pause instanceof DesktopWebApprovalPaused &&
+        pause.executionIds.has(executionId)
+      ) {
+        try {
+          preparedTool?.dispose();
+          await progress.finish();
+        } finally {
+          release?.();
+        }
+        throw pause;
+      }
       let error = cause;
       if (
         !dispatched &&
@@ -2989,8 +3067,17 @@ export class UnifiedExecution {
     });
     const result: ToolResult = {
       outcome: 'failed',
-      content: code,
-      details: { code, ...(schemaError ? { schemaError } : {}) },
+      content:
+        code === 'workspace_unavailable'
+          ? 'The original working directory is unavailable. This tool was not run.'
+          : code,
+      details: {
+        code,
+        ...(schemaError ? { schemaError } : {}),
+        ...(code === 'workspace_unavailable'
+          ? { dispatchCommitted: false, adapterAttempted: false }
+          : {}),
+      },
     };
     await this.options.store.finishExecution({
       expectedStoreId: work.originStoreId,
@@ -3002,7 +3089,7 @@ export class UnifiedExecution {
         ? {
             message: {
               role: 'tool' as const,
-              content: code,
+              content: result.content,
               toolCallId: call.id,
               sourceIds: [executionId],
             },

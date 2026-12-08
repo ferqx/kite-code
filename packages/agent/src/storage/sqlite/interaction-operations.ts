@@ -56,6 +56,9 @@ function record(row: Row): InteractionRecord {
     state: row.state as InteractionRecord['state'],
   };
 }
+
+export { record as interactionRecord };
+
 function decimal(value: string): bigint {
   if (!/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
     throw new AgentError('invalid_revision');
@@ -201,8 +204,8 @@ function binding(
     throw new AgentError('interaction_binding_changed');
 }
 
-/** Close the exact pending card when its Tool fails the permission fence before dispatch. */
-export function closeUndispatchedApprovalAfterPermissionChange(
+/** Close the exact unconsumed card when its Tool loses required authority before dispatch. */
+export function closeUndispatchedApprovalAfterFailure(
   db: SqliteOperations,
   execution: Row,
   result: Json,
@@ -219,7 +222,7 @@ export function closeUndispatchedApprovalAfterPermissionChange(
     !details ||
     typeof details !== 'object' ||
     Array.isArray(details) ||
-    details.code !== 'permission_control_changed' ||
+    (details.code !== 'permission_control_changed' && details.code !== 'workspace_unavailable') ||
     details.dispatchCommitted !== false ||
     details.adapterAttempted !== false
   )
@@ -231,13 +234,15 @@ export function closeUndispatchedApprovalAfterPermissionChange(
   const row = db.row(
     `SELECT * FROM interaction WHERE id=? AND execution_id=? AND attempt=?
        AND origin_store_id=? AND session_id=? AND run_id IS ?
-       AND kind='approval' AND state='pending' AND accepted_decision_revision IS NULL`,
+       AND kind='approval' AND accepted_decision_revision IS NULL
+       AND (state='pending' OR (?='workspace_unavailable' AND state='answered'))`,
     ref.interactionId,
     execution.id!,
     execution.attempt!,
     execution.origin_store_id!,
     execution.session_id!,
     execution.run_id!,
+    details.code,
   );
   if (!row) return;
   binding(execution, record(row));
@@ -258,7 +263,7 @@ export function closeUndispatchedApprovalAfterPermissionChange(
       "UPDATE run SET status='running' WHERE id=? AND is_active=1 AND status='waiting_interaction'",
       row.run_id!,
     );
-  const reason = { reason: 'permission_control_changed' };
+  const reason = { reason: details.code };
   db.event(String(row.session_id), ref.interactionId, 'interaction.cancelled', reason);
   if (row.session_id !== row.presentation_session_id)
     db.event(

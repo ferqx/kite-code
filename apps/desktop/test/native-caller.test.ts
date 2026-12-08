@@ -599,12 +599,56 @@ test('execution bursts share the in-flight View and ignore foreign cursor pressu
   }
 });
 
-test('a missing workspace remains readable on cold selection while writes are refused until fresh identity and trust return', async () => {
+test('a missing workspace preserves cold history and ordinary submission while workspace writes require fresh trust', async () => {
   const port = client();
+  const message = {
+    id: 'original-input',
+    sessionId: 'root',
+    runId: 'original-run',
+    seq: '1',
+    role: 'user',
+    status: 'complete',
+    content: 'Original question',
+  } satisfies Message;
+  const getView = port.getView.bind(port);
+  port.getView = async (id) => {
+    const view = await getView(id);
+    return id === 'root' ? { ...view, session: { ...view.session, nextSeq: '1' } } : view;
+  };
+  port.getSessionState = port.getView;
   port.serverInfo!.capabilities.push('permission_controls');
   let missing = true;
+  let selectedMode: 'auto' | 'accept_edits' | 'full' = 'auto';
   Object.assign(port, {
-    getPermissionMode: async () => ({ storeId: 'store', sessionId: 'root', revision: '1' }),
+    getPermissionMode: async (sessionId: string) => ({
+      storeId: 'store',
+      sessionId,
+      scopeSessionId: sessionId,
+      mode: selectedMode,
+      revision: selectedMode === 'auto' ? '1' : '2',
+      defaultMode: 'auto',
+      defaultRevision: '0',
+    }),
+    setPermissionMode: async (
+      sessionId: string,
+      intent: import('@kite-ai/client').SetPermissionModeRequest,
+    ) => {
+      expect(sessionId).toBe('root');
+      expect(intent).toMatchObject({ expectedStoreId: 'store', ifRevision: '1' });
+      selectedMode = intent.mode;
+      return {
+        commandId: intent.commandId,
+        kind: 'permission.mode',
+        state: 'applied',
+        receipt: {
+          status: 'applied',
+          mode: selectedMode,
+          revision: '2',
+          defaultRevision: '0',
+          makeDefault: false,
+        },
+      };
+    },
     getWorkspaceTrust: async () => {
       if (missing) throw new ClientError('workspace_identity_unavailable');
       return {
@@ -616,7 +660,7 @@ test('a missing workspace remains readable on cold selection while writes are re
       };
     },
     verifyConnection: async () => port.serverInfo!,
-    listMessages: async () => [],
+    listMessages: async (id: string) => (id === 'root' ? [message] : []),
   });
   const caller = new NativeCaller(
     port,
@@ -651,28 +695,16 @@ test('a missing workspace remains readable on cold selection while writes are re
       expectedStoreId: 'store',
       readId: 'missing-root',
       afterSeq: '0',
-      upperSeq: '0',
+      upperSeq: '1',
       limit: 20,
     };
-    expect(await caller.invoke(history)).toMatchObject({ messages: [], highWaterSeq: '0' });
+    expect(await caller.invoke(history)).toMatchObject({ messages: [message], highWaterSeq: '1' });
     for (const request of [
       {
-        method: 'submit',
-        generation: 1,
-        sessionId: 'root',
-        intent: {
-          expectedStoreId: 'store',
-          commandId: 'new',
-          kind: 'run.start',
-          content: 'must not start',
-        },
-      },
-      {
-        method: 'permission.mode',
+        method: 'permission.trust',
         generation: 1,
         observationId: 1,
-        mode: 'full',
-        makeDefault: false,
+        trusted: true,
       },
       { method: 'context.rewind', generation: 1, observationId: 1, boundary: null },
       {
@@ -687,7 +719,29 @@ test('a missing workspace remains readable on cold selection while writes are re
       await expect(caller.invoke(request as NativeRequest)).rejects.toMatchObject({
         code: 'workspace_identity_unavailable',
       });
+    expect(
+      await caller.invoke({
+        method: 'permission.mode',
+        generation: 1,
+        observationId: state.selection!.permissionModeFacts!.observationId,
+        mode: 'accept_edits',
+        makeDefault: false,
+      }),
+    ).toMatchObject({ state: 'applied', receipt: { mode: 'accept_edits' } });
+    expect(caller.state().selection?.permissionModeFacts?.mode.mode).toBe('accept_edits');
     expect(port.writes).toBe(0);
+    await caller.invoke({
+      method: 'submit',
+      generation: 1,
+      sessionId: 'root',
+      intent: {
+        expectedStoreId: 'store',
+        commandId: 'new',
+        kind: 'run.start',
+        content: 'continue here',
+      },
+    });
+    expect(port.writes).toBe(1);
     await caller.invoke({ method: 'select', generation: 1, sessionId: 'other' });
     await expect(caller.invoke({ ...history, readId: 'retired-root' })).rejects.toMatchObject({
       code: 'native_selection_changed',
@@ -707,18 +761,17 @@ test('a missing workspace remains readable on cold selection while writes are re
         expectedStoreId: 'store',
         commandId: 'prepared-before-missing',
         kind: 'run.start',
-        content: 'must remain unsent',
+        content: 'send on the original session',
       },
     });
     missing = true;
     await caller.invoke({ method: 'permission.refresh', generation: 1 });
-    await expect(
-      caller.invoke({
-        method: 'caller.submit',
-        generation: 1,
-        commandId: 'prepared-before-missing',
-      }),
-    ).rejects.toMatchObject({ code: 'workspace_identity_unavailable' });
+    await caller.invoke({
+      method: 'caller.submit',
+      generation: 1,
+      commandId: 'prepared-before-missing',
+    });
+    expect(port.writes).toBe(2);
     expect(
       await caller.invoke({
         method: 'caller.lookup',
@@ -732,13 +785,65 @@ test('a missing workspace remains readable on cold selection while writes are re
       session: { id: 'root' },
       workspaceUnavailable: true,
     });
-    expect(port.writes).toBe(0);
+    expect(port.writes).toBe(2);
+    await caller.invoke({ ...history, generation: reattached.generation });
+    const edit = {
+      method: 'messageEdit.send',
+      generation: reattached.generation,
+      sessionId: 'root',
+      messageId: message.id,
+      commandId: 'edit-without-workspace',
+      content: 'Revised question',
+      modelId: 'selected-model',
+    } satisfies NativeRequest;
+    const command: Command = {
+      id: edit.commandId,
+      sessionId: edit.sessionId,
+      originStoreId: 'store',
+      subjectId: 'local-user',
+      kind: 'run.start',
+      status: 'applied',
+      receipt: { runId: 'edited-run' },
+      cancelRequestedAt: null,
+    };
+    Object.assign(port, {
+      getCommand: async () => command,
+      getRun: async () => ({
+        id: 'edited-run',
+        sessionId: edit.sessionId,
+        originStoreId: 'store',
+        originCommandId: edit.commandId,
+      }),
+    });
+    const dispatch = spyOn(port, 'startRun').mockImplementationOnce(async (_sessionId, intent) => {
+      command.requestDigest = callerTextDigest(canonicalCallerCommandRequest(intent));
+      return command;
+    });
+    expect(await caller.invoke(edit)).toMatchObject({
+      phase: 'applied',
+      sessionId: 'root',
+      inputCommandId: edit.commandId,
+    });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    const [sessionId, input] = dispatch.mock.calls[0]!;
+    expect(sessionId).toBe('root');
+    expect(input).toMatchObject({
+      commandId: edit.commandId,
+      content: edit.content,
+      modelId: edit.modelId,
+      edit: {
+        messageId: message.id,
+        seq: '1',
+        expectedContextSelectionId: 'selection',
+        expectedHighWaterSeq: '1',
+      },
+    });
   } finally {
     await caller.close();
   }
 });
 
-test('a missing workspace preserves local draft CAS and exact Command cancellation without granting new execution', async () => {
+test('a missing workspace preserves local draft CAS, exact cancellation and preparation of new input', async () => {
   const port = client(),
     data = memoryPrivateData();
   const cancelled: string[] = [],
@@ -917,8 +1022,8 @@ test('a missing workspace preserves local draft CAS and exact Command cancellati
       }),
     ).toMatchObject({ phase: 'applied' });
     expect(withdrawn).toEqual(['queued-input']);
-    await expect(
-      caller.invoke({
+    expect(
+      await caller.invoke({
         method: 'caller.prepare',
         generation: 1,
         sessionId: 'root',
@@ -926,10 +1031,10 @@ test('a missing workspace preserves local draft CAS and exact Command cancellati
           expectedStoreId: 'store',
           commandId: 'new-input',
           kind: 'run.start',
-          content: 'must not start',
+          content: 'prepare another turn',
         },
       }),
-    ).rejects.toMatchObject({ code: 'workspace_identity_unavailable' });
+    ).toMatchObject({ scope: { sessionId: 'root' }, request: { commandId: 'new-input' } });
     expect(port.writes).toBe(0);
   } finally {
     await caller.close();
@@ -6242,13 +6347,17 @@ test('workspace changes resolve the selected session root and reset only its roo
 test('the initial selected state carries the verified branch from a cold project directory', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-caller-project-git-')));
   const rootUri = pathToFileURL(root).href;
+  const otherRoot = join(root, 'another-project');
   const connection = client();
   const rootRequested = Promise.withResolvers<void>();
   const allowRoot = Promise.withResolvers<void>();
   let rootReads = 0;
   Object.assign(connection, {
     async listAllWorkspaces() {
-      return [{ id: 'w', rootUri }];
+      return [
+        { id: 'w', rootUri },
+        { id: 'another', rootUri: pathToFileURL(otherRoot).href },
+      ];
     },
     async getSessionExecutionRoot(sessionId: string, { signal }: { signal: AbortSignal }) {
       signal.throwIfAborted();
@@ -6274,6 +6383,9 @@ test('the initial selected state carries the verified branch from a cold project
   try {
     execFileSync('git', ['init', '-q', '-b', 'first-frame'], { cwd: root });
     const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
+    expect(await caller.invoke({ method: 'directory', generation })).toMatchObject({
+      workspaces: [{ id: 'w' }, { id: 'another', rootUnavailable: true }],
+    });
     let published = false;
     const selection = caller.invoke({ method: 'select', generation, sessionId: 's' });
     void selection.then(
@@ -6291,7 +6403,11 @@ test('the initial selected state carries the verified branch from a cold project
       executionRootUri: rootUri,
       executionRootRevision: '0',
     });
-    await caller.invoke({ method: 'directory', generation });
+    await mkdir(otherRoot);
+    const restored = await caller.invoke({ method: 'directory', generation });
+    expect(restored).not.toMatchObject({
+      workspaces: [{ id: 'w' }, { id: 'another', rootUnavailable: true }],
+    });
     expect(rootReads).toBe(1);
   } finally {
     allowRoot.resolve();

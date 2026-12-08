@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open, rename, rm, rmdir } from 'node:fs/promises';
+import { open, rename, rm, rmdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,7 @@ import {
 import { editableUserMessage } from '../src/message-edit';
 import { forkReplySource } from '../src/message-fork';
 import type {
+  NativeCallerCommandRequest,
   NativeCallerRecord,
   NativeCreation,
   NativeDirectory,
@@ -128,6 +129,29 @@ import { NativeWebSearch } from './web-search';
 import { NativeWorkspaceRemovalPort } from './workspace-removal';
 
 type PreviewRequestInputs = { image?: Buffer; upload?: UploadedPreviewRequestSource };
+
+const commandsWithoutWorkspace = new Set<NativeCallerCommandRequest['kind']>([
+  'run.start',
+  'input.follow_up',
+  'input.steer',
+  'command.cancel',
+  'execution.cancel',
+]);
+
+async function observeProjectRoot(
+  workspace: Workspace,
+): Promise<NativeDirectory['workspaces'][number]> {
+  try {
+    if (!(await stat(fileURLToPath(workspace.rootUri))).isDirectory())
+      return { ...workspace, rootUnavailable: true };
+  } catch (error) {
+    if (
+      ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')
+    )
+      return { ...workspace, rootUnavailable: true };
+  }
+  return workspace;
+}
 
 /** Share this allocator across replacement Callers owned by the same Main. */
 export function createNativeCallerGenerationOwner(): () => number {
@@ -399,7 +423,8 @@ export class NativeCaller {
       },
       onExecutionObservation: (view) => this.observeExecution(view),
       onPermissionSubmission: (submission) => {
-        const facts = this.controller.snapshot?.permissions;
+        const snapshot = this.controller.snapshot;
+        const facts = snapshot?.permissions ?? snapshot?.permissionModeFacts;
         if (
           submission.kind === 'permission.mode' &&
           facts &&
@@ -1332,9 +1357,12 @@ export class NativeCaller {
     const abort = new AbortController(),
       storeId = this.client.serverInfo!.storeId!;
     const promise = (async () => {
-      const workspaces = await this.client.listAllWorkspaces({
+      const registeredWorkspaces = await this.client.listAllWorkspaces({
         signal: abort.signal,
       });
+      const projectRoots = this.localFileReferences
+        ? Promise.all(registeredWorkspaces.map(observeProjectRoot))
+        : registeredWorkspaces;
       let snapshotCursor: string | undefined;
       const sessions = this.client.serverInfo!.capabilities.includes('session_directory_activity')
         ? (
@@ -1350,6 +1378,7 @@ export class NativeCaller {
             ...(item.worktreeSource ? { worktreeSource: item.worktreeSource } : {}),
           }))
         : await this.client.listAllSessions({ signal: abort.signal });
+      const workspaces: NativeDirectory['workspaces'] = await projectRoots;
       this.assertGeneration(generation);
       abort.signal.throwIfAborted();
       if (epoch !== this.directoryEpoch || this.client.serverInfo?.storeId !== storeId)
@@ -1366,6 +1395,12 @@ export class NativeCaller {
           (!this.directorySessionIndexes.has(id) && !this.directoryNewSessions.has(id))
         )
           this.directoryMessageActivity.delete(id);
+      const selectedWorkspace = this.controller.snapshot?.view.session.workspaceId;
+      const rootAvailabilityChanged =
+        selectedWorkspace &&
+        this.directory?.storeId === storeId &&
+        this.directory.workspaces.find(({ id }) => id === selectedWorkspace)?.rootUnavailable !==
+          workspaces.find(({ id }) => id === selectedWorkspace)?.rootUnavailable;
       this.directory = {
         storeId,
         workspaces,
@@ -1394,6 +1429,8 @@ export class NativeCaller {
       this.workspaceObservation = { generation, storeId, workspaces };
       this.workspaceChanges.initializeProjects(workspaces, this.localFileReferences);
       if (this.localFileReferences) this.workspaceChanges.selectedOverview();
+      if (rootAvailabilityChanged && this.observer)
+        this.scheduleSelectionRefresh(this.observer.signal);
       return this.directory;
     })().catch((error) => {
       if (generation === this.generation && epoch === this.directoryEpoch)
@@ -2464,6 +2501,7 @@ export class NativeCaller {
             interactions: snapshot.interactions,
             interactionsAfterId: snapshot.interactionsAfterId,
             permissions: unavailable ? undefined : snapshot.permissions,
+            permissionModeFacts: unavailable ? undefined : snapshot.permissionModeFacts,
             permissionModeRefreshing: this.controller.permissionModeRefreshing,
             ...(snapshot.workspaceUnavailable ? { workspaceUnavailable: true } : {}),
             permissionUnavailable: unavailable,
@@ -3072,7 +3110,6 @@ export class NativeCaller {
     if (
       this.controller.snapshot?.workspaceUnavailable &&
       [
-        'input.queue.steer',
         'fileRecovery.begin',
         'fileRecovery.continue',
         'extensions.invoke',
@@ -3080,8 +3117,6 @@ export class NativeCaller {
         'messageFile.open',
         'context.rewind',
         'context.include',
-        'context.compress',
-        'context.compressCurrent',
         'context.resetCompression',
       ].includes(request.method)
     )
@@ -3208,7 +3243,7 @@ export class NativeCaller {
         )
           await nativeReadDeadline(this.finishQueueSelectionRefresh(stillSelected), 2500);
         if (!stillSelected()) throw new ClientError('input_queue_observation_unavailable');
-        const snapshot = this.availableWorkspaceScope(sessionId);
+        const snapshot = this.writableScope(sessionId);
         if (
           snapshot.view.storeId !== scope.storeId ||
           snapshot.view.session.workspaceId !== scope.workspaceId ||
@@ -4083,7 +4118,7 @@ export class NativeCaller {
         break;
       }
       case 'messageEdit.send': {
-        const { view } = this.availableWorkspaceScope(request.sessionId);
+        const { view } = this.writableScope(request.sessionId);
         const selection = this.selection;
         const message = this.observedMessages.get(request.messageId);
         if (
@@ -4992,7 +5027,7 @@ export class NativeCaller {
         };
         break;
       case 'caller.prepare': {
-        if (request.intent.kind === 'command.cancel' || request.intent.kind === 'execution.cancel')
+        if (commandsWithoutWorkspace.has(request.intent.kind))
           this.writableScope(request.sessionId);
         else this.availableWorkspaceScope(request.sessionId);
         const row = await this.requireCaller().prepare(
@@ -5018,8 +5053,7 @@ export class NativeCaller {
         if (
           request.method === 'caller.submit' &&
           stored &&
-          stored.intent.request.kind !== 'command.cancel' &&
-          stored.intent.request.kind !== 'execution.cancel' &&
+          !commandsWithoutWorkspace.has(stored.intent.request.kind) &&
           this.controller.snapshot?.workspaceUnavailable &&
           this.controller.snapshot.sessionId === stored.intent.scope.sessionId
         )
@@ -5110,7 +5144,9 @@ export class NativeCaller {
         )
           throw new ClientError('caller_clear_unconfirmed');
         const originalSelection = this.selection;
-        const snapshot = this.availableWorkspaceScope(request.sessionId);
+        const snapshot = request.officeDocument
+          ? this.availableWorkspaceScope(request.sessionId)
+          : this.writableScope(request.sessionId);
         if (
           this.controller.permissionModeRefreshing ||
           this.controller.permissionSubmissions.some(
@@ -5430,7 +5466,9 @@ export class NativeCaller {
         break;
       case 'permission.mode':
       case 'permission.trust': {
-        this.availableWorkspaceScope(this.selected ?? '');
+        if (request.method === 'permission.trust')
+          this.availableWorkspaceScope(this.selected ?? '');
+        else this.writableScope(this.selected ?? '');
         if (this.permissionUnavailable || this.controller.permissionModeRefreshing)
           throw new ClientError('permission_facts_unavailable');
         if (

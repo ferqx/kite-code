@@ -1324,6 +1324,122 @@ test('legacy cumulative image failure stays failed while a new successful contin
   }
 });
 
+test('empty Model replies show a stable retry result and the saved blank turn has a readable explanation', async () => {
+  const f = fixture();
+  const input = message('input', 'user', '1', '继续原会话');
+  const blank: Message = {
+    ...message('blank-reply', 'assistant', '2', ''),
+    sourceIds: ['model-0'],
+    outputBody: {
+      kind: 'model_output',
+      executionId: 'model-0',
+      complete: true,
+      contentBytes: '0',
+      reasoningBytes: '0',
+      toolCallCount: 0,
+    },
+  };
+  const completed = { ...run(), status: 'completed' as const, isActive: false };
+  const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
+    id: `model-${index}`,
+    originStoreId: 'store',
+    sessionId: 's',
+    runId: 'r',
+    kind: 'model',
+    definitionId: 'model',
+    definitionVersion: '1',
+    status: 'failed',
+    resultRevision: '1',
+    cancelRequestedAt: null,
+    result: {
+      code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:stream_incomplete',
+      incomplete: true,
+      modelFailure: { detail: 'empty_response' },
+    },
+    ...(index && {
+      modelRetry: {
+        previousExecutionId: `model-${index - 1}`,
+        attempt: index + 1,
+        maxAttempts: 6,
+        reason: 'stream_incomplete',
+      },
+    }),
+  }));
+  const draw = (
+    messages: Message[],
+    fact: NativeRunFact,
+    executions: NativeToolExecution[] = [],
+  ) => {
+    const transcript = desktopTranscript({
+      messages,
+      runs: [fact],
+      executions,
+      tools: [],
+      storeId: 'store',
+      sessionId: 's',
+      failureNoticesSince: 1000,
+      traceTurns: true,
+    });
+    return act(async () =>
+      f.root.render(
+        <Conversation
+          {...transcript}
+          traceTurns
+          selected
+          connected
+          loading={false}
+          saveReading={() => {}}
+        />,
+      ),
+    );
+  };
+  try {
+    await draw([input, blank], completed);
+    expect(f.host.querySelector('.model-connection')?.textContent).toContain('模型未返回回复');
+    expect(completed.status).toBe('completed');
+    await draw([input, blank, message('reply', 'assistant', '3', '已保存的正文')], completed);
+    expect(f.host.querySelector('.model-connection')).toBeNull();
+    expect(f.host.textContent).toContain('已保存的正文');
+
+    const running = { ...run(), status: 'running' as const, isActive: true };
+    const retrying = [attempts[0]!, { ...attempts[1]!, status: 'running' as const, result: null }];
+    await draw([input], running, retrying);
+    const row = f.host.querySelector('.model-connection');
+    expect(row?.textContent).toContain('模型未返回回复，正在重试');
+    expect(row?.textContent).toContain('第 1/5 次重试');
+    await draw(
+      [
+        input,
+        {
+          ...message('reasoning-only', 'assistant', '2', ''),
+          status: 'incomplete',
+          firstOutput: 'reasoning',
+          sourceIds: ['model-1'],
+        },
+      ],
+      running,
+      retrying,
+    );
+    expect(f.host.querySelector('.model-connection')).toBe(row);
+    expect(row?.textContent).toContain('模型未返回回复，正在重试');
+    await draw(
+      [input],
+      { ...completed, status: 'failed', reason: 'model_reconnect_exhausted' },
+      attempts,
+    );
+    expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
+    expect(f.host.querySelector('.turn-failure')).toBeNull();
+    await act(async () => {
+      f.host.querySelector<HTMLButtonElement>('[aria-label="展开回复重试失败详情"]')!.click();
+    });
+    expect(f.host.querySelector('[aria-label="回复重试失败详情"]')?.textContent).toContain(
+      '模型结束了请求，但没有返回可显示的回复。',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test('five failed reconnections keep the original row, failure detail and count on reopen', async () => {
   const f = fixture();
   const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({

@@ -823,6 +823,35 @@ export function desktopTranscript({
     )
       conversationRuns.delete(run.id);
   }
+  const blankCompletedReplies = new Map<string, boolean>();
+  if (!historyLoading)
+    for (const message of displayMessages) {
+      const run = message.runId && conversationRuns.get(message.runId);
+      if (
+        !run ||
+        run.status !== 'completed' ||
+        run.originStoreId !== storeId ||
+        message.sessionId !== sessionId ||
+        message.originMessage ||
+        message.role === 'user'
+      )
+        continue;
+      // Older stores may have completed a turn with an empty sealed Model response.
+      // A separate visible response or tool result belongs to the original turn.
+      const output = message.outputBody;
+      blankCompletedReplies.set(
+        run.id,
+        blankCompletedReplies.get(run.id) !== false &&
+          message.role === 'assistant' &&
+          message.status === 'complete' &&
+          message.contentFormat !== 'unsupported' &&
+          !message.content &&
+          !message.toolCalls?.length &&
+          output?.complete === true &&
+          output.contentBytes === '0' &&
+          output.toolCallCount === 0,
+      );
+    }
   const shellPages = new Map<string, ShellPage>();
   const modeled = desktopMessages(displayMessages).map((model, index) => {
     const message = displayMessages[index]!;
@@ -1307,16 +1336,22 @@ export function desktopTranscript({
             ? 'aborted'
             : (run.status as 'completed' | 'failed' | 'cancelled'),
       });
+    const blankReply = blankCompletedReplies.get(run.id) === true;
     if (
       !run.isActive &&
-      failedOrInterrupted &&
-      run.reason !== 'model_reconnect_exhausted' &&
-      (failureNoticesSince === undefined ||
-        (run.finishedAt !== null && run.finishedAt >= failureNoticesSince))
+      (blankReply ||
+        (failedOrInterrupted &&
+          run.reason !== 'model_reconnect_exhausted' &&
+          (failureNoticesSince === undefined ||
+            (run.finishedAt !== null && run.finishedAt >= failureNoticesSince))))
     ) {
-      const failure =
-        nativeImageFailure(run.reason) ??
-        nativeRunFailure(run.reason, run.status === 'interrupted');
+      const failure = blankReply
+        ? {
+            summary: '模型未返回回复',
+            text: '模型结束了请求，但没有返回可显示的回复。可以重新发送，或切换模型后再试。',
+          }
+        : (nativeImageFailure(run.reason) ??
+          nativeRunFailure(run.reason, run.status === 'interrupted'));
       const uncertainTools = new Set(uncertainToolsByRun.get(run.id));
       const toolNotice = uncertainTools.size
         ? `本轮执行已中断。${[...uncertainTools].map((title) => `「${title}」`).join('、')}的执行结果待核实。你仍可发送新消息。`
@@ -1335,14 +1370,23 @@ export function desktopTranscript({
         id: `failure:${turnId}`,
         turnId,
         role: 'system',
-        systemKind: 'turn_failure',
-        text: toolNotice ?? failure.text,
+        ...(blankReply
+          ? {
+              systemKind: 'model_connection',
+              title: failure.summary,
+              text: '',
+              modelConnectionFailure: { description: failure.text },
+            }
+          : {
+              systemKind: 'turn_failure',
+              text: toolNotice ?? failure.text,
+              failure: {
+                summary: failure.summary,
+                ...(run.reason ? { reasonCode: run.reason } : {}),
+              },
+            }),
         settled: true,
         status: 'failed',
-        failure: {
-          summary: failure.summary,
-          ...(run.reason ? { reasonCode: run.reason } : {}),
-        },
       });
     }
   }

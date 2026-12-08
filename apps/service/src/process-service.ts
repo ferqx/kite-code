@@ -459,6 +459,7 @@ export async function assembleProcessService(
       startService({
         subjectId,
         runtime,
+        desktopPaired: !!desktopPair,
         outputPreviews: runtime
           ? createOutputPreviews(runtime, selected.profilePath, subjectId)
           : undefined,

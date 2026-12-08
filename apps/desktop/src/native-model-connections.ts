@@ -37,19 +37,27 @@ const failures = {
     description: '模型服务的回复提前结束，未收到完整结果。',
     suggestion: '请检查服务状态及网络或代理连接，稍后再试。已有消息和执行结果已保留。',
   },
+  empty_response: {
+    description: '模型结束了请求，但没有返回可显示的回复。',
+    suggestion: '可以重新发送，或切换模型后再试。',
+  },
   connection_failed: {
     description: '无法与模型服务建立连接，重连后仍未恢复。',
     suggestion: '请检查网络、代理和模型服务地址，确认服务可以访问后再试。',
   },
 };
-function readableFailure(execution: NativeToolExecution) {
-  const result = execution.result;
+function modelFailureDetail(execution: NativeToolExecution | undefined) {
+  const result = execution?.result;
   const failure =
     result && typeof result === 'object' && !Array.isArray(result) ? result.modelFailure : null;
+  return failure && typeof failure === 'object' && !Array.isArray(failure) ? failure.detail : null;
+}
+
+function readableFailure(execution: NativeToolExecution) {
+  const result = execution.result;
   const message = providerFailureText(execution);
   if (message) return { description: `模型服务返回 ${message}` };
-  const detail =
-    failure && typeof failure === 'object' && !Array.isArray(failure) ? failure.detail : null;
+  const detail = modelFailureDetail(execution);
   if (typeof detail === 'string' && Object.hasOwn(failures, detail))
     return failures[detail as keyof typeof failures];
   const code = result && typeof result === 'object' && !Array.isArray(result) ? result.code : null;
@@ -138,6 +146,9 @@ export function nativeModelConnections(
   const originals = new Map(messages.map((message) => [message.id, message]));
   for (const [root, { execution, retry }] of chains) {
     const run = runs.get(execution.runId!)!;
+    const emptyResponse = [byId.get(root), byId.get(retry.previousExecutionId), execution].some(
+      (attempt) => modelFailureDetail(attempt) === 'empty_response',
+    );
     const result = execution.result;
     const imageOutcomeUnknown =
       imageRequestOutcomeUnknown(run.reason) ||
@@ -154,7 +165,7 @@ export function nativeModelConnections(
         message.sessionId === sessionId &&
         message.runId === run.id &&
         message.sourceIds?.includes(execution.id) &&
-        (message.firstOutput || message.content),
+        (emptyResponse ? message.content.trim() : message.firstOutput || message.content),
     );
     const connected =
       execution.status === 'succeeded' ||
@@ -186,18 +197,30 @@ export function nativeModelConnections(
       turnId,
       role: 'system',
       systemKind: 'model_connection',
-      title: connected
-        ? '已重新连接模型服务'
-        : exhausted
-          ? '重连失败'
-          : pending
-            ? '正在重新连接模型服务'
-            : stopping
-              ? '正在停止重新连接'
-              : cancelled
-                ? '重新连接已停止'
-                : '重新连接未完成',
-      text: maxRetries === null ? `第 ${attempt} 次重连` : `第 ${attempt}/${maxRetries} 次重连`,
+      title: emptyResponse
+        ? connected
+          ? '模型已返回回复'
+          : exhausted
+            ? '回复重试失败'
+            : pending
+              ? '模型未返回回复，正在重试'
+              : stopping
+                ? '正在停止回复重试'
+                : cancelled
+                  ? '回复重试已停止'
+                  : '回复重试未完成'
+        : connected
+          ? '已重新连接模型服务'
+          : exhausted
+            ? '重连失败'
+            : pending
+              ? '正在重新连接模型服务'
+              : stopping
+                ? '正在停止重新连接'
+                : cancelled
+                  ? '重新连接已停止'
+                  : '重新连接未完成',
+      text: `第 ${maxRetries === null ? attempt : `${attempt}/${maxRetries}`} 次${emptyResponse ? '重试' : '重连'}`,
       ...(exhausted ? { modelConnectionFailure: readableFailure(execution) } : {}),
       settled: !pending && !stopping && !finishing,
       status: connected

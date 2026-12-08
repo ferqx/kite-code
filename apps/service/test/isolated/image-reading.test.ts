@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -463,6 +463,10 @@ test('default assembly binds saved originals and refuses private paths, wrong-se
         .at(-1)!
         .messages.some((m) => m.toolCallId === 'original' && m.images?.length === 1),
     ).toBe(true);
+    const moved = join(f.root, 'moved-image-workspace');
+    const projectImage = join(moved, 'project.png');
+    renameSync(f.workspace, moved);
+    writeFileSync(projectImage, png());
     const actual = await f.run([{ id: 'bound', path }]);
     expect(actual.run.status).toBe('completed');
     expect(
@@ -470,6 +474,10 @@ test('default assembly binds saved originals and refuses private paths, wrong-se
         .at(-1)!
         .messages.some((m) => m.toolCallId === 'bound' && m.images?.length === 1),
     ).toBe(true);
+    const project = await f.run([{ id: 'project', path: projectImage }]);
+    expect(
+      project.requests.at(-1)!.messages.some((m) => m.toolCallId === 'project' && m.images?.length),
+    ).toBe(false);
     await f.run([{ id: 'foreign', path }], 'other');
     await f.run([{ id: 'private', path: join(f.profile.profilePath, 'config.jsonc') }]);
     f.deny();

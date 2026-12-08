@@ -8,6 +8,7 @@ const details = [
   'rate_limited',
   'request_timeout',
   'service_unavailable',
+  'empty_response',
 ] as const;
 export type ModelAttemptDetail = (typeof details)[number];
 export class ModelAttemptError extends Error {

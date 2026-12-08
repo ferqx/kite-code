@@ -22,6 +22,7 @@ export function ModelConnection({
   restoredExpanded?: boolean;
 }) {
   const failure = message.modelConnectionFailure;
+  const failureDetailsLabel = `${message.title ?? '重连失败'}详情`;
   const running = !message.settled && message.status === 'running' && !message.executionUnconfirmed;
   const content = (
     <>
@@ -50,7 +51,10 @@ export function ModelConnection({
         {failure ? (
           <CollapsibleTrigger asChild>
             <TraceLine asChild className="tool-activity-summary" status="error">
-              <Button variant="ghost" aria-label={`${expanded ? '收起' : '展开'}重连失败详情`}>
+              <Button
+                variant="ghost"
+                aria-label={`${expanded ? '收起' : '展开'}${failureDetailsLabel}`}
+              >
                 {content}
               </Button>
             </TraceLine>
@@ -66,7 +70,7 @@ export function ModelConnection({
         )}
         {failure && (
           <AnimatedCollapsibleContent className="tool-activity-content">
-            <section className="turn-failure-details" aria-label="重连失败详情">
+            <section className="turn-failure-details" aria-label={failureDetailsLabel}>
               <p>{failure.description}</p>
               {failure.suggestion && <p>{failure.suggestion}</p>}
             </section>

@@ -101,6 +101,7 @@ export function desktopDirectory(
       id: workspace.id,
       label: workspace.name,
       rootUri: workspace.rootUri,
+      muted: workspace.rootUnavailable,
       sessions: items,
       sessionCount: items.length,
       state: 'loaded',
@@ -219,6 +220,7 @@ export class NativeDirectoryProjection {
           return previous &&
             previous.label === workspace.label &&
             previous.rootUri === workspace.rootUri &&
+            previous.muted === workspace.muted &&
             previous.state === workspace.state &&
             previous.sessionCount === workspace.sessionCount &&
             sessions === previous.sessions

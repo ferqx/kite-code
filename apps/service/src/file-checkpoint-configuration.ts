@@ -1379,6 +1379,13 @@ export function createDefaultFileCheckpointConfiguration(options: {
     ],
     isOrdinaryWorkspaceMutation,
     isPlanFileEdit: planFiles.isPlanFileEdit,
+    async describeSavedAttachment(
+      request: import('@kite-ai/agent/extensions').AuthorizationRequest,
+    ) {
+      return (
+        (await images.describeRequest(request, true)) ?? inputFiles.describeRequest(request, true)
+      );
+    },
     async inspectReviewTarget(
       request: import('@kite-ai/agent/extensions').AuthorizationRequest,
     ): Promise<Json | null> {

@@ -2411,7 +2411,7 @@ body {
   :where(.space-new-session, .space-more, .session-more):disabled:not([data-read-gated="true"]) {
   pointer-events: none;
 }
-.kite-client .space-name-muted {
+.kite-client .space-row.space-row-muted {
   color: var(--muted-foreground);
 }
 .sidebar-menu {

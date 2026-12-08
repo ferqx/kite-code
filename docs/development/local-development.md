@@ -68,7 +68,7 @@ Desktop 的主页面与全局确认框均由该 Vite 服务提供，启动时预
 
 构建完成后，终端继续输出 `Service shell_runtime/configuration/store/runtime/http` 的开始、完成或失败及耗时，最后输出 Electron／Service 握手耗时；阶段日志不包含路径、凭据或原始服务输出。`desktop:dev` 的 Service bootstrap 与连接等待各有30秒上限，外层父控制仍最多等待45秒；编译时间不计入 Service 的等待期限。Windows 首次准备 Git Bash 会复制并校验两套运行时，优化后的并发文件处理仍完整核对资产；后续启动保留副本并重新校验。
 
-Windows 数据目录若被其他程序增加授权（例如 Agent 沙箱读取组），Desktop 会在启动 Service／SQLite 前显示准确路径和处理选项，默认退出；符合有限安全条件时可主动备份并修复该对象，操作见[桌面手册](../handbook/clients/desktop/README.md)。取消后开发命令返回 `native_profile_permissions_cancelled`，不删除 Profile。验证权限错误须使用测试自有的数据根，不在真实用户目录制造故障；正式 Native 默认数据根 `~/.kite-code/unified-agent` 与开发入口保持独立。
+Windows 上，预检遇到原生私有权限拒绝时，`desktop:dev` 使用新构建的原生组件检查实际受影响的对象。仅在确认是额外读取授权时，终端才显示对象路径和权限备份路径。明确输入 `y`／`yes` 后，组件备份原 ACL，移除该对象的额外读取授权，并重新核验。成功后继续原 Store 预检。回车或拒绝会退出，非交互终端需要重新以交互方式运行。所有者不符、存在写入授权或目录正在使用时继续拒绝。正式 Native 窗口的处理方式见[桌面手册](../handbook/clients/desktop/README.md)。
 
 单独构建 Agent workspace 会清空 `packages/agent/dist`，其中的 Electron Node SQLite 引擎由仓库根构建在最后一步生成。已有 workspace 构建时，`desktop:dev` 遇到 SQLite 引擎缺件会优先复用 `.cache/desktop-sqlite` 中的桌面开发缓存。首次没有可用缓存时，只编译仓库固定的 SQLite 源码，缺少源码缓存时下载并核对摘要。终端会提示正在编译，此时无需手动运行全量构建。
 

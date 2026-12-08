@@ -5,9 +5,126 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { defineExtension, type ToolDefinition } from '../../../src/extensions';
 import { openSqliteStore } from '../../../src/sqlite';
+
+test('accepted shutdown fences another run while a parked approval is being checked', async () => {
+  const root = temporaryDirectory('kite-shutdown-dispatch-');
+  const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'owned' });
+  const modelEntered = Promise.withResolvers<void>();
+  const releaseModel = Promise.withResolvers<void>();
+  const checkingWorkspace = Promise.withResolvers<void>();
+  const releaseWorkspace = Promise.withResolvers<void>();
+  const dispatched = Promise.withResolvers<void>();
+  let effects = 0;
+  const runtime = createRuntime({
+    store,
+    model: {
+      async *stream(request) {
+        const late = request.messages.some(
+          ({ role, content }) => role === 'user' && content === 'late',
+        );
+        if (late) {
+          modelEntered.resolve();
+          await releaseModel.promise;
+        }
+        yield {
+          type: 'tool_call',
+          id: 'original',
+          name: late ? 'fixture.effect' : 'fixture.wait',
+          arguments: '{}',
+        };
+        yield { type: 'finish', reason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    },
+    permissions: {
+      async authorize(request) {
+        return request.definitionId === 'fixture.wait'
+          ? { allowed: false, revision: 'fixture', approval: { request: { reason: 'wait' } } }
+          : { allowed: true, revision: 'fixture' };
+      },
+    },
+    extensions: [
+      defineExtension({
+        id: 'fixture',
+        version: '1',
+        apiMajor: 1,
+        tools: ['wait', 'effect'].map((name) => ({
+          id: `fixture.${name}`,
+          version: '1',
+          description: name,
+          inputSchema: { type: 'object' },
+          async execute() {
+            if (name === 'effect') {
+              effects++;
+              dispatched.resolve();
+            }
+            return { outcome: 'succeeded' as const, content: 'done' };
+          },
+        })),
+      }),
+    ],
+  });
+  try {
+    const expectedStoreId = (await store.getMetadata()).storeId;
+    await runtime.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'owned',
+      rootUri: pathToFileURL(root).href,
+    });
+    const start = async (sessionId: string, content: string) => {
+      const scope = { expectedStoreId, sessionId, subjectId: 'owner' };
+      await runtime.createSession({
+        ...scope,
+        commandId: `create-${sessionId}`,
+        workspaceId: 'w',
+        title: content,
+      });
+      await runtime.submitCommand({
+        ...scope,
+        commandId: `run-${sessionId}`,
+        request: { kind: 'run.start', content },
+      });
+    };
+    await start('approval', 'approval');
+    const expiry = Date.now() + 4000;
+    while (
+      !(await store.listInteractions({ expectedStoreId, sessionId: 'approval', state: 'pending' }))
+        .interactions.length
+    ) {
+      if (Date.now() >= expiry) throw Error('approval_fixture_timeout');
+      await Bun.sleep(10);
+    }
+    await start('late', 'late');
+    await modelEntered.promise;
+    const shutdown = runtime.tryBeginShutdown('cancel', {
+      async workspaceUnavailable() {
+        checkingWorkspace.resolve();
+        await releaseWorkspace.promise;
+        return false;
+      },
+    });
+    expect(shutdown.accepted).toBe(true);
+    await checkingWorkspace.promise;
+    releaseModel.resolve();
+    await Promise.race([dispatched.promise, Bun.sleep(800)]);
+    expect(effects).toBe(0);
+    releaseWorkspace.resolve();
+    if (shutdown.accepted) await shutdown.completion;
+    expect(effects).toBe(0);
+  } finally {
+    releaseModel.resolve();
+    releaseWorkspace.resolve();
+    await runtime.close();
+    removeTemporaryDirectory(root);
+  }
+}, 15_000);
 
 test('parallel Tools retain actual reverse completion and original Model call-result order through cold history', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-parallel-tools-'));

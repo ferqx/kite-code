@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -373,7 +381,16 @@ async function fixture(off = false, automatic = false, stockMode?: 'accept_edits
         const models = (await store.listExecutions('s', 200)).filter(
           (row) => row.kind === 'model' && row.runId === receipt.runId,
         );
-        expect(models).toHaveLength(2);
+        expect(
+          models,
+          JSON.stringify({
+            runStatus: run?.status,
+            runReason: run?.reason,
+            toolStatus: execution?.status,
+            toolReason: (execution?.result as { details?: { code?: string } } | null)?.details
+              ?.code,
+          }),
+        ).toHaveLength(2);
         const input = await runtime.readModelInput({
           expectedStoreId,
           sessionId: 's',
@@ -760,6 +777,102 @@ test('default Service needs no proxy configuration, freezes the discovered exit 
     await f.close();
   }
 }, 25000);
+
+test('Web Fetch keeps its approval and dispatch policy when a session directory is missing', async () => {
+  const f = await fixture(false, false, 'accept_edits');
+  try {
+    const moved = join(f.root, 'moved');
+    renameSync(f.workspace, moved);
+    const reading = f.run('/complete');
+    const card = await f.pending();
+    expect(card).toMatchObject({ definitionId: 'web_fetch', kind: 'approval' });
+    expect(f.counts()).toMatchObject({ dns: 0, network: 0, provider: 1 });
+    await f.approve(card, 'once');
+    const read = await reading;
+    expect(read.execution).toMatchObject({
+      status: 'succeeded',
+      authorization: { dispatched: true },
+    });
+    expect(f.webRequests).toEqual([
+      expect.stringContaining('/robots.txt'),
+      expect.stringContaining('/complete'),
+    ]);
+    expect(existsSync(f.workspace)).toBe(false);
+    expect(f.requests).toHaveLength(2);
+
+    renameSync(moved, f.workspace);
+    const recovered = await f.host.resolveRecoveryRunConfiguration!({
+      run: (await f.store.getRun(read.run!.id))!,
+      command: read.command,
+      session: (await f.store.getSession('s'))!,
+      workspace: (await f.store.getWorkspace('w'))!,
+      signal: new AbortController().signal,
+    });
+    try {
+      expect(recovered.toolIds).toEqual(['ask_user', 'web_fetch']);
+      expect(recovered.snapshot).toMatchObject({ workspaceUnavailable: true });
+      expect(f.requests).toHaveLength(2);
+    } finally {
+      await recovered.dispose?.();
+    }
+    const controls = createPermissionManagement({ runtime: f.runtime, profile: f.profile });
+    const scope = { expectedStoreId: f.expectedStoreId, subjectId: 'owner', workspaceId: 'w' };
+    const trust = await controls.readTrust(scope);
+    expect(
+      (
+        await controls.setTrust({
+          ...scope,
+          commandId: 'revoke-before-removing-directory',
+          trusted: false,
+          ifRevision: trust.revision,
+          canonicalIdentity: trust.canonicalIdentity,
+          externalReadScopeDigest: trust.externalReadScopeDigest,
+        })
+      ).state,
+    ).toBe('applied');
+    renameSync(f.workspace, moved);
+    const denied = await f.run('/complete');
+    expect(denied.execution).toMatchObject({
+      status: 'failed',
+      authorization: { dispatched: false },
+      result: { details: { reason: 'workspace_untrusted' } },
+    });
+    expect(f.webRequests).toHaveLength(2);
+    expect(existsSync(f.workspace)).toBe(false);
+  } finally {
+    await f.close();
+  }
+}, 20_000);
+
+test('a pending Web Fetch approval dispatches the original request after its directory moves', async () => {
+  const f = await fixture(false, false, 'accept_edits');
+  try {
+    const reading = f.run('/complete');
+    const card = await f.pending();
+    expect(f.counts()).toMatchObject({ dns: 0, network: 0, provider: 1 });
+    renameSync(f.workspace, join(f.root, 'moved-while-pending'));
+    const receipt = await f.approve(card, 'once');
+    expect(receipt.receipt).toMatchObject({ interactionId: card.id });
+    const read = await reading;
+    expect({
+      id: read.execution?.id,
+      status: read.execution?.status,
+      dispatched: read.execution?.authorization?.dispatched,
+      approval: read.execution?.authorization?.human?.interactionId,
+      result: read.execution?.status === 'failed' ? read.execution.result : undefined,
+    }).toMatchObject({
+      id: card.executionId,
+      status: 'succeeded',
+      dispatched: true,
+      approval: card.id,
+    });
+    expect(f.webRequests.filter((url) => url.endsWith('/complete'))).toHaveLength(1);
+    expect(read.run?.status).toBe('completed');
+    expect(existsSync(f.workspace)).toBe(false);
+  } finally {
+    await f.close();
+  }
+}, 20_000);
 
 test('exact Web Fetch origin scope is used by real dispatch and never expands to a redirect or mixed initial origins', async () => {
   const f = await fixture(false, false, 'accept_edits');

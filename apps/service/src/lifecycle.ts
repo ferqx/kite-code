@@ -1,4 +1,4 @@
-import type { AgentRuntime } from '@kite-ai/agent';
+import type { AgentRuntime, RuntimeShutdownOptions } from '@kite-ai/agent';
 
 /** HTTP resource admission belongs to this transport, not to Store or Runtime work identity. */
 export function createHttpLifecycle(
@@ -60,7 +60,7 @@ export function createHttpLifecycle(
       mode: 'if_idle' | 'cancel',
       onSeal: () => void,
       onClosed: () => Promise<void>,
-      desktopParentLost = false,
+      shutdownOptions: Pick<RuntimeShutdownOptions, 'desktopParentLost' | 'workspaceUnavailable'>,
     ) {
       if (closeTask) return { accepted: true as const, completion: closeTask };
       if (mode === 'if_idle' && state().busy) return { accepted: false as const };
@@ -72,7 +72,7 @@ export function createHttpLifecycle(
             resolveIdle = resolve;
           });
       };
-      const result = runtime?.tryBeginShutdown(mode, { beforeResourceClose, desktopParentLost });
+      const result = runtime?.tryBeginShutdown(mode, { ...shutdownOptions, beforeResourceClose });
       if (result && !result.accepted) return { accepted: false as const };
       draining = true;
       onSeal();

@@ -17,9 +17,9 @@ import {
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { releaseErrorCode } from '../release/release-arguments';
+import { confirmInTerminal } from './development-profile-permissions';
 import { selectDevelopmentServiceArtifact } from './development-service-artifact';
 import { initializeDesktopBuildEnvironment } from './windows-desktop-environment';
 import { ensureWindowsElectronPermissions } from './windows-electron-permissions';
@@ -34,22 +34,21 @@ Development data stays in ~/.kite-code/development.
 Incompatible development data can be backed up and replaced after interactive confirmation (default: No).
 `;
 
-async function confirmDevelopmentProfileBackup(backup: string): Promise<boolean> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY)
-    throw Error('development_profile_confirmation_required');
-  const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise<boolean>((resolve) => {
-    const finish = (accepted: boolean) => {
-      resolve(accepted);
-      terminal.close();
-    };
-    terminal.once('close', () => finish(false));
-    terminal.once('SIGINT', () => finish(false));
-    terminal.question(
-      `[desktop:dev] The development Store is incompatible. Old history and attachments will stay in:\n${backup}\nGlobal model configuration is kept.\nBack up the old directory and start a fresh development profile? [y/N] `,
-      (answer) => finish(['y', 'yes'].includes(answer.trim().toLowerCase())),
-    );
-  });
+function confirmDevelopmentProfileBackup(backup: string): Promise<boolean> {
+  return confirmInTerminal(
+    `[desktop:dev] The development Store is incompatible. Old history and attachments will stay in:\n${backup}\nGlobal model configuration is kept.\nBack up the old directory and start a fresh development profile? [y/N] `,
+    'development_profile_confirmation_required',
+  );
+}
+
+function needsDevelopmentWindowsPermissions(error: unknown): boolean {
+  return (
+    process.platform === 'win32' &&
+    releaseErrorCode(error) === 'store_access_denied' &&
+    error instanceof Error &&
+    error.cause instanceof Error &&
+    error.cause.message === 'windows_path_security_denied'
+  );
 }
 
 function isSqliteCantOpen(error: unknown): boolean {
@@ -194,11 +193,20 @@ export async function runDevelopmentDesktop(
     dataRoot: join(homedir(), '.kite-code'),
     profile: 'development',
   };
-  const backup = await prepareDevelopmentDesktopProfile(profile.dataRoot);
-  if (backup)
-    process.stdout.write(
-      `[desktop:dev] Incompatible development data preserved at ${backup}; starting a fresh development profile.\n`,
-    );
+  const prepareProfile = async () => {
+    const backup = await prepareDevelopmentDesktopProfile(profile.dataRoot);
+    if (backup)
+      process.stdout.write(
+        `[desktop:dev] Incompatible development data preserved at ${backup}; starting a fresh development profile.\n`,
+      );
+  };
+  let repairWindowsPermissions = false;
+  try {
+    await prepareProfile();
+  } catch (error) {
+    if (!needsDevelopmentWindowsPermissions(error)) throw error;
+    repairWindowsPermissions = true;
+  }
   let electron: string, electronPackageDirectory: string;
   try {
     const require = createRequire(join(root, 'apps/desktop/package.json'));
@@ -298,7 +306,7 @@ export async function runDevelopmentDesktop(
       serviceGenerations.delete(id);
     };
     const nativeStartedAt = performance.now();
-    await buildNativeDesktop(
+    const accessAsset = await buildNativeDesktop(
       {
         kind: 'development',
         serviceEntrypoint: join(outdir, 'services', service.id, 'main.js'),
@@ -322,6 +330,23 @@ export async function runDevelopmentDesktop(
     if (watchError) throw watchError;
     if (requested) return requested === 'SIGINT' ? 130 : 143;
     reportTiming('Main and preloads built', nativeStartedAt);
+    if (repairWindowsPermissions) {
+      if (!accessAsset) throw Error('store_access_denied');
+      // Let a dedicated process own the DLL and finish before this launcher cleans the application directory.
+      const repair = Bun.spawn(
+        [
+          process.execPath,
+          join(import.meta.dir, 'development-profile-permissions.ts'),
+          join(outdir, accessAsset.relativePath),
+          accessAsset.sha256,
+        ],
+        { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
+      );
+      const repairExit = await repair.exited;
+      if (requested) return requested === 'SIGINT' ? 130 : 143;
+      if (repairExit !== 0) return repairExit;
+      await prepareProfile();
+    }
     const launchStartedAt = performance.now();
     const env = { ...process.env };
     for (const name of ['NODE_PATH', 'NODE_OPTIONS', 'BUN_OPTIONS', 'ELECTRON_RUN_AS_NODE'])
@@ -416,6 +441,11 @@ if (import.meta.main) {
       process.stderr.write(
         'The development Store is incompatible and could not be prepared automatically. Its data was preserved.\n',
       );
+    if (code === 'store_access_denied') {
+      process.stderr.write(
+        'Check ownership and private permissions for the development data before retrying.\n',
+      );
+    }
     if (code === 'owner_busy')
       process.stderr.write('Close other clients using the development profile, then retry.\n');
     if (code === 'development_profile_confirmation_required')

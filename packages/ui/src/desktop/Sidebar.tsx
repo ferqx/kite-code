@@ -110,7 +110,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
   const heading = useRef<HTMLDivElement>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const openingRename = useRef(false);
-  const canStartConversation = props.onNewSession && props.state !== 'unavailable';
+  const canStartConversation = props.onNewSession && props.state !== 'unavailable' && !props.muted;
   const canRename = props.onRename && props.state !== 'unavailable';
   return (
     <Tooltip
@@ -127,7 +127,8 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
           }}
         >
           <SidebarNavigationButton
-            className="space-row"
+            className={props.muted ? 'space-row space-row-muted' : 'space-row'}
+            aria-description={props.muted ? '工作目录不可用' : undefined}
             aria-current={props.selected ? 'page' : undefined}
             aria-expanded={props.expanded}
             aria-controls={props.listId}
@@ -138,9 +139,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
               icon={props.expanded ? Folder02Icon : Folder01Icon}
             />
             <span className="nav-copy">
-              <strong className={props.muted ? 'space-name-muted' : undefined}>
-                {props.label}
-              </strong>
+              <strong>{props.label}</strong>
             </span>
           </SidebarNavigationButton>
           <span className="sidebar-actions">

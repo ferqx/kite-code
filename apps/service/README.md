@@ -776,6 +776,12 @@ read/wait 只读原执行，沿用分页游标、高水位和 gap；wait 超时�
 
 ## 配置准备清理交接
 
+已有根会话的工作目录或登记的项目目录缺失、路径失效或不可访问时，[默认装配](src/configuration.ts)沿原 Store、主体和 Session 处理普通输入及手动压缩。提问、网页工具和已保存附件的读取按已选能力装配。附件只读取原会话绑定的存储引用，仍校验授权、字节和摘要。权限模式沿原根会话的权限记录及修订更新。项目配置、项目知识、项目文件、Shell 和依赖工作区的 MCP 继续核对目录或来源身份。自动在模型请求内搜索仍需原实时信任核验。
+
+运行中丢失目录时，已登记的网页读取和独立搜索可以接收原审批。派发核对原 Tool 调用、参数、审批、权限模式、信任修订和原执行根记录，后续模型步骤重新选择可用工具。目录不可用且已验证原批次含等待原审批的内置网页调用时，默认装配重新核对原模型及对应网页传输绑定。已完成的模型回复和原审批沿检查点继续，当前恢复轮次仅装配所需网页工具。同批尚未派发的其他调用按原调用身份结束并记录目录不可用。实际项目文件、Shell 和 MCP 调用仍分别走原有权限边界。 [会话及文本附件](test/isolated/configuration.test.ts) · [图片附件](test/isolated/image-reading.test.ts) · [手动压缩](test/isolated/compression-configuration.test.ts) · [原网页审批](test/isolated/default-web-fetch.test.ts) · [独立搜索](test/isolated/web-search-routing.test.ts) · [进程重启回归](test/isolated/web-approval-recovery.test.ts)
+
+配对桌面服务受理关闭时立即停止新派发，再核实目录不可用、原批次含待确认的网页调用且未结调用均未派发，释放原进程资源并保留原检查点。下次启动经同一恢复事务接管。目录可用或检查点无法核实时沿用原关闭行为。
+
 [assembly](src/assembly.ts)和[默认resolver](src/configuration.ts)在已经取得资源后准备失败时，独立尝试自身原disposer；清理再失败使用Agent的 `ConfigurationPreparationCleanupError({originalError,cleanupError,resources})` 交接实际Files／assembly／scope。原错误与清理错误保在非枚举cause，不进入HTTP DTO；普通配置拒绝且清理成功继续按原错误处理。资源保留、五个resolver接收点、恢复lease及shutdown门禁由[Agent生命周期owner](../../packages/agent/src/lifecycle.README.md)负责，Service只作producer装配，不能凭未知关闭交接Profile维护权。
 
 [完整准备回归](test/isolated/preparation-cleanup-ownership.test.ts)从正式Service／Client原Command进入受支持的trusted resolver／standalone assembly，实际打开目录，因必选Skill缺失而准备失败；故障只让该原实例JavaScript close在原native close之前拒绝，目录仍可完整读取，Model／Run／Execution均未开始。关闭失败与维护owner_busy保留，测试自己的child实际退出0及双EOF之后才可公开backup／冷读原完整metadata／View／Command／Message／Execution，零重放。它不依赖已删除的默认重复FD，也不把fixture错误称真实OS API故障；全部资源观测、临时I/O全部失败路径及平台资格仍按进度保留。

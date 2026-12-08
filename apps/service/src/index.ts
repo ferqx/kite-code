@@ -95,7 +95,7 @@ import {
   registryPythonRequestSchema,
   registryPythonResponseSchema,
 } from './registry-python-runtime';
-import { resolveSessionExecutionRoot } from './session-execution-root';
+import { executionRootUnavailable, resolveSessionExecutionRoot } from './session-execution-root';
 import type { SessionLogsSource } from './session-logs';
 import {
   type SkillCatalogueSource,
@@ -111,6 +111,8 @@ import { webSearchTestActionId, webSearchTestExtensionId } from './web-search-te
 export interface ServiceOptions {
   /** Missing only when the explicit host could not open its Store. */
   runtime?: AgentRuntime;
+  /** Trusted paired launch only. */
+  desktopPaired?: boolean;
   /** Trusted host cleanup after HTTP admission seals, before Runtime resources close. */
   beforeResourceClose?: () => Promise<void>;
   /** Trusted host release after confirmed Runtime/resource drain, before the listener closes. */
@@ -1835,7 +1837,11 @@ export async function startService(options: ServiceOptions) {
       ...lifecycle.state(),
     });
   };
-  const beginShutdown = (mode: 'if_idle' | 'cancel', desktopParentLost = false) =>
+  const beginShutdown = (
+    mode: 'if_idle' | 'cancel',
+    desktopParentLost = false,
+    desktopQuit = false,
+  ) =>
     lifecycle.begin(
       mode,
       () => {
@@ -1857,7 +1863,19 @@ export async function startService(options: ServiceOptions) {
         // Business resources have drained; unread transport output must not retain the process.
         await server.stop(true);
       },
-      desktopParentLost,
+      {
+        desktopParentLost,
+        ...((desktopQuit || desktopParentLost) && options.desktopPaired && runtime
+          ? {
+              workspaceUnavailable: async (session) => {
+                const workspace = await runtime.getWorkspace(session.workspaceId);
+                return (
+                  !!workspace && executionRootUnavailable(runtime, session.id, workspace.rootUri)
+                );
+              },
+            }
+          : {}),
+      },
     );
   app.get('/v1/lifecycle', async (context) => context.json(await lifecycleView()));
   app.post('/v1/lifecycle/shutdown', async (context) => {
@@ -1874,7 +1892,7 @@ export async function startService(options: ServiceOptions) {
       )
     )
       throw new HttpFailure('lifecycle_identity_mismatch', 409);
-    const result = beginShutdown(input.mode);
+    const result = beginShutdown(input.mode, false, input.mode === 'cancel');
     if (!result.accepted) throw new HttpFailure('lifecycle_busy', 409);
     return context.json(
       schemas.ShutdownServiceResponse.parse({

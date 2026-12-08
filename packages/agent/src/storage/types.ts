@@ -1301,6 +1301,8 @@ export interface RunResumeState {
   session: SessionRecord;
   /** Latest Model plus all validated zero-dispatch planned executions, in original row order. */
   executions: ExecutionRecord[];
+  /** Unconsumed interactions from the same verified frontier as the executions. */
+  interactions?: InteractionRecord[];
   checkpoint: RunResumeCheckpoint | null;
   requirementsInitialized: boolean;
   /** Parent before child; terminal ancestors supply bindings but never execute again. */

@@ -59,7 +59,7 @@ static std::unique_ptr<ProfilePermissionIssue> profilePermissionIssue(const std:
   std::vector<std::pair<std::wstring, bool>> paths = {
     {root, true}, {root + L"\\.coordination", true}, {coordination, true},
     {selected, true}, {selected + L"\\desktop-private", true},
-    {coordination + L"\\profile-use.lock", false}
+    {coordination + L"\\profile-use.lock", false}, {selected + L"\\profile.json", false}
   };
   for (const auto base : {selected + L"\\core.db", selected + L"\\desktop-private\\data.sqlite"})
     for (const auto suffix : {L"", L"-wal", L"-shm", L"-journal"}) paths.push_back({base + suffix, false});

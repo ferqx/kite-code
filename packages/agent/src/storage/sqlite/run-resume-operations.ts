@@ -20,6 +20,7 @@ import { verifyFirstActivation } from './child-first-activation';
 import { assertConfigurationReads } from './child-operations';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { applyInputWork } from './input-operations';
+import { interactionRecord } from './interaction-operations';
 import { identity as modelIdentity, sessionScope } from './model-input-operations';
 import type { SqliteOperations } from './operations';
 import { closeAbandonedOwnerTitles } from './owner-dispatch';
@@ -185,6 +186,7 @@ function originalScope(
   const cached = !member && validatedScopes.get(db);
   if (cached && cached.key === scopeKey(input) && cached.token === snapshotToken(db)) {
     base.executions = cached.state.executions;
+    base.interactions = cached.state.interactions;
     base.children = cached.state.children;
     base.checkpoint = cached.state.checkpoint;
     return { state: base, run, session, original, executions: cached.executions, request, prior };
@@ -305,6 +307,7 @@ function originalScope(
     interactions as typeof interactions & { safeIntegers(value: boolean): typeof interactions }
   ).safeIntegers(true);
   let firstInteraction = true;
+  base.interactions = [];
   for (const i of interactions.iterate(input.runId)) {
     if (!firstInteraction) digest?.update(',');
     firstInteraction = false;
@@ -323,6 +326,7 @@ function originalScope(
         i.attempt !== e.attempt
       )
         throw new AgentError('run_resume_checkpoint_unavailable');
+      if (i.accepted_decision_revision === null) base.interactions.push(interactionRecord(i));
     }
   }
   digest

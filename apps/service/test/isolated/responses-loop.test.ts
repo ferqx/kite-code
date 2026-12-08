@@ -89,7 +89,7 @@ function endpoint(
         expect(body.messages).toBeUndefined();
         expect(body.previous_response_id).toBeUndefined();
         const names = [
-          ...(body.tools as Item[]).map((tool) => tool.name),
+          ...(Array.isArray(body.tools) ? body.tools.map((tool) => tool.name) : []),
           ...body.input.filter((item) => item.type === 'function_call').map((item) => item.name),
         ];
         expect(
@@ -834,6 +834,134 @@ test('Responses cold SQLite history re-encodes colliding tool names without chan
     provider.close();
   }
 }, 15_000);
+
+test('Responses repairs a missing tail in place and sends the complete history after cold reopen', async () => {
+  const prefix = 'Files are ';
+  const suffix = 'unavailable.';
+  const text = prefix + suffix;
+  const allowCompletion = barrier();
+  const requests: Body[] = [];
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const body = (await req.json()) as Body;
+      requests.push(body);
+      const headers = { 'content-type': 'text/event-stream' };
+      if (requests.length > 1) {
+        return new Response(encodeFrames(responseFrames({ id: 'next', text: ['Continued.'] })), {
+          headers,
+        });
+      }
+      const frames = responseFrames({
+        id: 'repaired',
+        text: [prefix, suffix],
+        encrypted: 'stale-sdk-reasoning',
+      });
+      const firstDelta = frames.findIndex(({ type }) => type === 'response.output_text.delta');
+      const encoder = new TextEncoder();
+      return new Response(
+        new ReadableStream({
+          async start(controller) {
+            controller.enqueue(encoder.encode(encodeFrames(frames.slice(0, firstDelta + 1))));
+            await allowCompletion.promise;
+            controller.enqueue(encoder.encode(encodeFrames(frames.slice(firstDelta + 2))));
+            controller.close();
+          },
+        }),
+        { headers },
+      );
+    },
+  });
+  const baseURL = `http://127.0.0.1:${server.port}/v1`;
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  try {
+    f = await fixture(baseURL);
+    const client = f.client;
+    await start(f);
+    const live = await until(
+      () => client.getView('s'),
+      ({ messages }) =>
+        messages.some(({ role, content }) => role === 'assistant' && content === prefix),
+    );
+    expect(live.runs[0]?.isActive).toBe(true);
+    const [partial] = live.messages.filter(({ role }) => role === 'assistant');
+    expect(live.messages.filter(({ role }) => role === 'assistant')).toHaveLength(1);
+
+    allowCompletion.release();
+    const view = await finished(client);
+    expect(view.commandRun.status).toBe('completed');
+    expect(view.messages.filter(({ role }) => role === 'assistant')).toEqual([
+      expect.objectContaining({ id: partial!.id, content: text }),
+    ]);
+    const models = view.executions.filter(({ kind }) => kind === 'model');
+    expect(models).toEqual([expect.objectContaining({ status: 'succeeded' })]);
+    const modelId = models[0]!.id;
+    const saved = await client.getModelOutput('s', modelId);
+    expect(saved.output).toEqual({ content: text, reasoning: '', complete: true, toolCalls: [] });
+    expect(requests).toHaveLength(1);
+
+    const root = f.root;
+    await f.close(false);
+    f = await fixture(baseURL, { root });
+    expect(await f.client.getModelOutput('s', modelId)).toEqual(saved);
+    await start(f, 'after-repair');
+    expect((await finished(f.client, 'after-repair')).commandRun.status).toBe('completed');
+    expect(requests).toHaveLength(2);
+    const assistants = requests[1]!.input.filter(({ role }) => role === 'assistant');
+    expect(assistants).toMatchObject([{ content: [{ type: 'output_text', text }] }]);
+    expect(requests[1]!.input.some(({ type }) => type === 'reasoning')).toBe(false);
+  } finally {
+    allowCompletion.release();
+    server.stop(true);
+    await f?.close();
+  }
+}, 15_000);
+
+for (const recovers of [true, false]) {
+  test(`Responses reasoning-only stop ${recovers ? 'recovers in the original turn' : 'fails after bounded retries'}`, async () => {
+    const provider = endpoint((body, index) => {
+      validateHistory(body, [], []);
+      expect(body.tools ?? []).toEqual([]);
+      return recovers && index === 1
+        ? { id: 'with-reply', text: ['The workspace files are currently unavailable.'] }
+        : { id: `empty-${index}`, encrypted: 'opaque-reasoning-without-reply' };
+    });
+    const f = await fixture(provider.baseURL);
+    try {
+      await start(f, 'empty-response', 's', 'Check the files in the original project.');
+      const view = await finished(f.client, 'empty-response');
+      expect(provider.errors).toEqual([]);
+      expect(provider.records).toHaveLength(recovers ? 2 : 6);
+      expect(view.commandRun).toMatchObject({
+        status: recovers ? 'completed' : 'failed',
+        reason: recovers ? null : 'model_reconnect_exhausted',
+      });
+      const models = view.executions.filter(({ kind }) => kind === 'model');
+      expect(models[0]).toMatchObject({
+        status: 'failed',
+        result: {
+          incomplete: true,
+          modelFailure: { detail: 'empty_response' },
+          usage: { outputTokens: 4 },
+        },
+      });
+      for (const [index, attempt] of models.slice(1).entries())
+        expect(attempt.modelRetry).toMatchObject({
+          previousExecutionId: models[index]!.id,
+          attempt: index + 2,
+          reason: 'stream_incomplete',
+        });
+      expect(view.messages.filter(({ role }) => role === 'user')).toHaveLength(1);
+      expect(
+        view.messages.filter(({ role }) => role === 'assistant').map(({ content }) => content),
+      ).toEqual(recovers ? ['The workspace files are currently unavailable.'] : []);
+    } finally {
+      await f.close();
+      provider.close();
+    }
+  }, 15_000);
+}
 
 for (const ending of ['eof', 'partial_call', 'partial_completed'] as const)
   test(`Responses ${ending} is retried only after failed model execution; partial tools have zero effects`, async () => {

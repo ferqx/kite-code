@@ -94,7 +94,7 @@ export async function buildNativeDesktop(
   if (!isAbsolute(outdir)) throw Error('native_outdir_must_be_absolute');
   verifyNativeAsset(assets.serviceEntrypoint, assets.serviceSha256);
   verifyNativeAsset(assets.bunExecutable, assets.bunSha256);
-  await buildNativeApp(
+  return buildNativeApp(
     assets,
     outdir,
     options.testDiagnostics === true,
@@ -228,6 +228,7 @@ async function buildNativeApp(
     join(outdir, 'package.json'),
     JSON.stringify({ name: 'kite-native', version: '0.1.0', main: 'main.cjs' }),
   );
+  return windowsAccessAsset;
 }
 export type WindowsNativeBuildResource = { verify?(): void; release(): void };
 export interface WindowsNativeCandidateBuildPort {

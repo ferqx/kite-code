@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -113,7 +113,9 @@ test('native eligibility and parent reconstruction keep official account binding
   expect(JSON.stringify(native)).not.toContain(credentialRef);
 });
 
-test('a default Service Run derives DeepSeek from the user model provider, sends once and exposes original evidence through the Client', async () => {
+async function runSearchWithWorkspace(state: 'available' | 'missing' | 'moved during approval') {
+  const missing = state === 'missing';
+  const pending = state === 'moved during approval';
   const root = temporaryDirectory('kite-search-default-');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
@@ -258,7 +260,7 @@ test('a default Service Run derives DeepSeek from the user model provider, sends
       ...scope,
       sessionId: 's',
       commandId: 'full',
-      mode: 'full',
+      mode: pending ? 'accept_edits' : 'full',
       ifRevision: mode.revision,
       ifDefaultRevision: mode.defaultRevision,
       makeDefault: false,
@@ -273,12 +275,35 @@ test('a default Service Run derives DeepSeek from the user model provider, sends
       canonicalIdentity: trust.canonicalIdentity,
       externalReadScopeDigest: trust.externalReadScopeDigest,
     });
+    if (missing) renameSync(workspace, join(root, 'moved-workspace'));
     await client.startRun('s', {
       expectedStoreId,
       commandId: 'work',
       kind: 'run.start',
       content: 'Search the local integration fixture',
     });
+    if (pending) {
+      const deadline = Date.now() + 5000;
+      const readPending = async () =>
+        (
+          await client.listInteractions('s', { storeId: expectedStoreId, state: 'pending' })
+        ).interactions.find((card) => card.definitionId === 'web.search');
+      let card = await readPending();
+      while (!card && Date.now() < deadline) {
+        await Bun.sleep(25);
+        card = await readPending();
+      }
+      if (!card) throw new Error('search_approval_missing');
+      expect(wire).toHaveLength(0);
+      renameSync(workspace, join(root, 'moved-during-search'));
+      const answer = await client.answerInteraction('s', card.id, {
+        expectedStoreId,
+        commandId: 'approve-original-search',
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+      expect(answer.receipt).toMatchObject({ interactionId: card.id });
+    }
     const command = await runtime.waitForCommand('work', { timeoutMs: 15000 });
     expect(command.status).toBe('applied');
     const tool = (await store.listExecutions('s')).find((e) => e.kind === 'tool');
@@ -314,12 +339,19 @@ test('a default Service Run derives DeepSeek from the user model provider, sends
       ],
     });
     expect(JSON.stringify([chats, evidence, command, tool])).not.toContain(secret);
+    expect(existsSync(workspace)).toBe(!missing && !pending);
   } finally {
     await service.close();
     main.stop(true);
     removeTemporaryDirectory(root);
   }
-}, 25000);
+}
+
+test.each(['available', 'missing', 'moved during approval'] as const)(
+  'default Service routes DeepSeek with the workspace %s',
+  runSearchWithWorkspace,
+  25000,
+);
 
 test('derived routes bind without probing, and a changed credential or disabled account cannot reopen a frozen Run', async () => {
   const vault = createCredentialVault({ backend: createTemporaryCredentialBackend() });

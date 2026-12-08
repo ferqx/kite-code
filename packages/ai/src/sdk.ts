@@ -76,6 +76,82 @@ function wireObject(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+type ResponsesMessage = { id: string; text?: string };
+
+function readResponsesMessage(value: unknown): ResponsesMessage | undefined {
+  const item = wireObject(value);
+  if (item?.type !== 'message' || typeof item.id !== 'string' || !item.id) return;
+  const message: ResponsesMessage = { id: item.id };
+  if (item.role !== 'assistant' || item.status !== 'completed' || !Array.isArray(item.content))
+    return message;
+  let text = '';
+  for (const value of item.content) {
+    const part = wireObject(value);
+    if (part?.type === 'refusal') continue;
+    if (part?.type !== 'output_text' || typeof part.text !== 'string') return message;
+    text += part.text;
+  }
+  return { ...message, text };
+}
+
+/** The SDK streams deltas but does not replay text in done items or the terminal response. */
+class ResponsesText {
+  private readonly messages = new Map<number, ResponsesMessage>();
+  private terminalOutput?: unknown[];
+  private conflict = false;
+  emitted = '';
+
+  observe(frame: Record<string, unknown> | undefined) {
+    if (frame?.type === 'response.completed') {
+      const output = wireObject(frame.response)?.output;
+      if (Array.isArray(output)) this.terminalOutput = output;
+    }
+    if (frame?.type !== 'response.output_item.added' && frame?.type !== 'response.output_item.done')
+      return;
+    const index = frame.output_index;
+    const message = readResponsesMessage(frame.item);
+    if (!message || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) return;
+    const known = this.messages.get(index);
+    if (
+      known &&
+      (known.id !== message.id ||
+        (known.text !== undefined && message.text !== undefined && known.text !== message.text))
+    )
+      this.conflict = true;
+    if (!known || message.text !== undefined) this.messages.set(index, message);
+  }
+
+  suffix(): string {
+    if (this.conflict) throw new ModelAttemptError('stream_incomplete');
+    const terminal = this.terminalOutput?.map(readResponsesMessage);
+    const messages = new Map(this.messages);
+    if (terminal) {
+      for (const [index, message] of messages) {
+        const finished = terminal[index];
+        if (
+          finished?.id !== message.id ||
+          (finished.text !== undefined &&
+            message.text !== undefined &&
+            finished.text !== message.text)
+        )
+          throw new ModelAttemptError('stream_incomplete');
+      }
+      terminal.forEach((message, index) => {
+        if (message && (!messages.has(index) || message.text !== undefined))
+          messages.set(index, message);
+      });
+    }
+    const ordered = [...messages.entries()].sort(([left], [right]) => left - right);
+    // Some compatible servers do not provide completed message bodies.
+    if (!ordered.length || ordered.some(([, message]) => message.text === undefined)) return '';
+    const ids = new Set(ordered.map(([, message]) => message.id));
+    const text = ordered.map(([, message]) => message.text).join('');
+    if (ids.size !== ordered.length || !text.startsWith(this.emitted))
+      throw new ModelAttemptError('stream_incomplete');
+    return text.slice(this.emitted.length);
+  }
+}
+
 function readToolPositions(
   chunk: unknown,
   protocol: Protocol,
@@ -463,6 +539,7 @@ export function createSdkModelAdapter(options: {
       let assistantText = '';
       const rawBinding =
         typeof model === 'object' && model !== null ? responseBindings.get(model) : undefined;
+      const responsesText = rawBinding !== undefined && !search ? new ResponsesText() : undefined;
       const binding =
         rawBinding === undefined
           ? undefined
@@ -597,6 +674,7 @@ export function createSdkModelAdapter(options: {
             case 'raw': {
               const value = part.rawValue;
               const frame = wireObject(value);
+              responsesText?.observe(frame);
               if (
                 provider &&
                 !search &&
@@ -641,6 +719,7 @@ export function createSdkModelAdapter(options: {
             case 'text-delta':
               receivedOutput = true;
               search?.text(part.text);
+              if (responsesText) responsesText.emitted += part.text;
               if (deepSeek) assistantText += part.text;
               yield { type: 'text_delta', text: part.text };
               break;
@@ -710,6 +789,13 @@ export function createSdkModelAdapter(options: {
               )
                 throw new ModelAttemptError('stream_incomplete');
               if (finished) throw new Error('model_finish_unavailable');
+              const suffix = reason === 'length' ? '' : responsesText?.suffix();
+              if (suffix) {
+                // SDK history may still contain the truncated text. Use the saved neutral
+                // message and paired tool calls on the next request.
+                continuation = undefined;
+                yield { type: 'text_delta', text: suffix };
+              }
               finished = true;
               const usage = recordedUsage ?? sdkModelUsage(part.totalUsage);
               if (provider)

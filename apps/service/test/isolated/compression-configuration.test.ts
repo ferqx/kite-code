@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -17,13 +25,14 @@ import {
 } from '@kite-ai/service/configuration';
 import { startService } from '../../src';
 
-for (const { guardedReset, rejectedSummary, knownWindow } of [
+for (const { guardedReset, rejectedSummary, knownWindow, missingWorkspace } of [
   { guardedReset: false, rejectedSummary: false },
   { guardedReset: false, rejectedSummary: false, knownWindow: true },
   { guardedReset: true, rejectedSummary: false },
   { guardedReset: false, rejectedSummary: true },
+  { guardedReset: false, rejectedSummary: false, missingWorkspace: true },
 ])
-  test(`default compatible SDK manual compression is recorded and source-bound; ${rejectedSummary ? 'trusted summary validation rejects publication without changing context' : guardedReset ? 'trusted window preflight permits safe reset' : knownWindow ? 'the configured model budget permits safe reset' : 'unknown window preserves the active summary without a Provider call'}`, async () => {
+  test(`default compatible SDK manual compression is recorded and source-bound; ${missingWorkspace ? 'the original workspace directory is missing' : rejectedSummary ? 'trusted summary validation rejects publication without changing context' : guardedReset ? 'trusted window preflight permits safe reset' : knownWindow ? 'the configured model budget permits safe reset' : 'unknown window preserves the active summary without a Provider call'}`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-compression-'))),
       workspace = join(root, 'workspace');
     mkdirSync(workspace);
@@ -233,6 +242,8 @@ for (const { guardedReset, rejectedSummary, knownWindow } of [
       expect(history).toHaveLength(4);
       expect(requests).toHaveLength(2);
       expect(original.compression).toBeUndefined();
+      const moved = join(root, 'moved-compression-workspace');
+      if (missingWorkspace) renameSync(workspace, moved);
       const intent = {
         expectedStoreId,
         commandId: 'compact',
@@ -443,6 +454,10 @@ for (const { guardedReset, rejectedSummary, knownWindow } of [
       expect(actual.request.messages.indexOf(retainedUsers[0]!)).toBeGreaterThan(
         actual.request.messages.findIndex((message) => message.sourceIds?.includes(compression.id)),
       );
+      if (missingWorkspace) {
+        expect(existsSync(workspace)).toBe(false);
+        return;
+      }
       const reset = {
         expectedStoreId,
         commandId: 'reset',

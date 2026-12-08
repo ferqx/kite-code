@@ -19,6 +19,7 @@ import { acquireProfileAccess } from '@kite-ai/agent/profile-access';
 import { openSqliteStore, preflightSqliteStore } from '@kite-ai/agent/sqlite';
 import { defaultWindowsPathSecurity, privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
+import { repairDevelopmentWindowsPermissions } from '../../../scripts/development/development-profile-permissions';
 import {
   createDevelopmentDesktopDirectory,
   prepareDevelopmentDesktopProfile,
@@ -425,6 +426,47 @@ test.skipIf(process.platform !== 'darwin')(
     }
   },
 );
+
+test('development permission repair requires consent and reinspects the exact native permission issue', async () => {
+  let repaired = false;
+  let inspections = 0;
+  const issue = {
+    path: 'C:\\fixture\\.kite-code',
+    backupPath: 'C:\\fixture\\.kite-code\\permissions-backup-fixture.txt',
+    repairable: true,
+    repair() {
+      repaired = true;
+    },
+  };
+  const inspect = () => {
+    inspections++;
+    return repaired ? undefined : issue;
+  };
+  await expect(repairDevelopmentWindowsPermissions(inspect, async () => false)).rejects.toThrow(
+    'native_profile_permissions_cancelled',
+  );
+  expect(repaired).toBe(false);
+  await expect(
+    repairDevelopmentWindowsPermissions(
+      () => ({ ...issue, repairable: false }),
+      async () => {
+        throw Error('cannot_offer_unverified_repair');
+      },
+    ),
+  ).rejects.toThrow('store_access_denied');
+  await repairDevelopmentWindowsPermissions(inspect, async (observed) => {
+    expect(observed).toBe(issue);
+    return true;
+  });
+  expect(repaired).toBe(true);
+  expect(inspections).toBe(3);
+  await expect(
+    repairDevelopmentWindowsPermissions(
+      () => issue,
+      async () => true,
+    ),
+  ).rejects.toThrow('windows_profile_permission_repair_failed');
+});
 
 test('development recovery preserves the whole old directory and global configuration; fresh and compatible profiles are reused', async () => {
   const dataRoot = temporaryDirectory('kite-development-profile-recovery-');

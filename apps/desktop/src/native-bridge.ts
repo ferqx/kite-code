@@ -45,6 +45,7 @@ import type {
 import type {
   ContextSubmission,
   DesktopPermissionFacts,
+  DesktopPermissionModeFacts,
   InteractionAnswerSubmission,
   PermissionSubmission,
 } from './controller';
@@ -304,6 +305,7 @@ export type NativeSelection = {
   readonly interactions: readonly Interaction[];
   readonly interactionsAfterId: string | null;
   readonly permissions?: DesktopPermissionFacts;
+  readonly permissionModeFacts?: DesktopPermissionModeFacts;
 };
 /** Current settings forms only need the selected session identity. */
 export type NativeSettingsSelection = Pick<NativeSelection, 'storeId' | 'viewSelection'> & {
@@ -590,7 +592,7 @@ export type NativeDirectory = {
   canReadWebSearchSettings?: boolean;
   /** Main's persisted local read receipts, independent of the renderer origin. */
   readTurns?: readonly (readonly [string, string])[];
-  workspaces: Workspace[];
+  workspaces: (Workspace & { rootUnavailable?: boolean })[];
   sessions: (Session & {
     activity?: SessionDirectoryActivity;
     /** Historical create provenance, only for returning to a visible source conversation. */

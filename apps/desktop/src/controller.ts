@@ -25,6 +25,7 @@ import {
 } from '@kite-ai/client';
 import { serializePlanReviewAnswer } from '@kite-ai/ui';
 import { nativeApprovalPriority } from './native-approval-priority';
+import { canAnswerWithoutWorkspace } from './native-input';
 
 /** Permission facts belong to the observed root and Workspace, even in a child view. */
 export function permissionChangeAffectsView(
@@ -69,6 +70,7 @@ export interface DesktopSnapshot {
   readonly context?: SelectedContextPage;
   readonly activeCommand?: Command;
   readonly permissions?: DesktopPermissionFacts;
+  readonly permissionModeFacts?: DesktopPermissionModeFacts;
   /** Persisted history is readable, but this Workspace's current directory identity is absent. */
   readonly workspaceUnavailable?: boolean;
 }
@@ -151,6 +153,7 @@ export interface DesktopPermissionFacts {
   readonly mode: PermissionModeState;
   readonly trust: WorkspaceTrustState;
 }
+export type DesktopPermissionModeFacts = Pick<DesktopPermissionFacts, 'observationId' | 'mode'>;
 export interface PermissionSubmission {
   readonly sessionId: string;
   readonly rootSessionId: string;
@@ -166,8 +169,9 @@ type AppliedPermissionMode = Extract<
   PermissionMutation,
   { kind: 'permission.mode'; state: 'applied' }
 >;
-type ObservedDesktopSnapshot = Omit<DesktopSnapshot, 'permissions'> & {
+type ObservedDesktopSnapshot = Omit<DesktopSnapshot, 'permissions' | 'permissionModeFacts'> & {
   permissions?: DesktopPermissionFacts;
+  permissionModeFacts?: DesktopPermissionModeFacts;
 };
 
 /** Portable main-adapter controller. Session activation reconciles orphaned work without dispatching it. */
@@ -534,7 +538,15 @@ export class DesktopController {
         context,
         activeCommand,
         permissions,
-        ...(permissionFacts && !permissionFacts.trust ? { workspaceUnavailable: true } : {}),
+        ...(permissionFacts && !permissionFacts.trust
+          ? {
+              workspaceUnavailable: true,
+              permissionModeFacts: Object.freeze({
+                observationId: ++this.permissionObservation,
+                mode: Object.freeze(permissionFacts.mode),
+              }),
+            }
+          : {}),
       };
       // Only the current read may contribute display data or a cached snapshot.
       check();
@@ -899,8 +911,6 @@ export class DesktopController {
     if (previous?.promise) return previous.promise;
     if (previous) return Promise.reject(new ClientError('interaction_answer_already_saved'));
     const snapshot = this.current;
-    if (snapshot?.workspaceUnavailable)
-      return Promise.reject(new ClientError('workspace_identity_unavailable'));
     if (
       !snapshot ||
       snapshot.generation !== this.generation ||
@@ -920,6 +930,8 @@ export class DesktopController {
       (value) => value.id === interaction.id && value.revision === interaction.revision,
     )!;
     const frozen = structuredClone(offered);
+    if (snapshot.workspaceUnavailable && !canAnswerWithoutWorkspace(frozen, snapshot.view.runs))
+      return Promise.reject(new ClientError('workspace_identity_unavailable'));
     if (frozen.kind === 'plan_review') {
       if (
         answer.kind !== 'plan_review' ||
@@ -1288,13 +1300,14 @@ export class DesktopController {
   private updatePermissionMode(
     snapshot: ObservedDesktopSnapshot,
     mode: PermissionModeState,
-    trust: WorkspaceTrustState,
+    trust?: WorkspaceTrustState,
   ): void {
-    snapshot.permissions = Object.freeze({
+    const facts = {
       observationId: ++this.permissionObservation,
       mode: Object.freeze(mode),
-      trust,
-    });
+    };
+    if (trust) snapshot.permissions = Object.freeze({ ...facts, trust });
+    else snapshot.permissionModeFacts = Object.freeze(facts);
   }
 
   applySelectedPermissionMode(
@@ -1302,7 +1315,7 @@ export class DesktopController {
     result: AppliedPermissionMode,
   ): boolean {
     const snapshot = this.current;
-    const facts = snapshot?.permissions;
+    const facts = snapshot?.permissions ?? snapshot?.permissionModeFacts;
     const intent = submission.intent;
     const receipt = result.receipt;
     if (
@@ -1313,7 +1326,7 @@ export class DesktopController {
       facts.mode.storeId !== intent.expectedStoreId ||
       facts.mode.sessionId !== submission.sessionId ||
       facts.mode.scopeSessionId !== submission.rootSessionId ||
-      facts.trust.workspaceId !== submission.workspaceId ||
+      snapshot.view.session.workspaceId !== submission.workspaceId ||
       !('mode' in intent) ||
       receipt.mode !== intent.mode ||
       receipt.makeDefault !== intent.makeDefault ||
@@ -1337,14 +1350,15 @@ export class DesktopController {
         defaultMode: receipt.makeDefault ? receipt.mode : facts.mode.defaultMode,
         defaultRevision: receipt.defaultRevision,
       },
-      facts.trust,
+      snapshot.permissions?.trust,
     );
     return true;
   }
 
   async refreshSelectedPermissionMode(): Promise<void> {
     const snapshot = this.current,
-      original = snapshot?.permissions;
+      original = snapshot?.permissions ?? snapshot?.permissionModeFacts;
+    const trust = snapshot?.permissions?.trust;
     if (this.disposed || !snapshot || !original) return;
     this.permissionModeRead?.abort();
     const reading = new AbortController();
@@ -1358,13 +1372,13 @@ export class DesktopController {
             signal: this.readSignal(reading.signal),
           });
           const latest = this.current;
-          const current = latest?.permissions;
+          const current = latest?.permissions ?? latest?.permissionModeFacts;
           if (
             reading.signal.aborted ||
             !latest ||
             !current ||
             snapshot.generation !== this.generation ||
-            current.trust !== original.trust
+            latest.permissions?.trust !== trust
           )
             return;
           if (
@@ -1377,7 +1391,7 @@ export class DesktopController {
             BigInt(mode.revision) >= BigInt(current.mode.revision) &&
             BigInt(mode.defaultRevision) >= BigInt(current.mode.defaultRevision)
           )
-            this.updatePermissionMode(latest, mode, current.trust);
+            this.updatePermissionMode(latest, mode, trust);
           return;
         } catch {
           if (reading.signal.aborted) return;
@@ -1481,11 +1495,14 @@ export class DesktopController {
     observationId: number,
   ): Promise<PermissionMutation> {
     const snapshot = this.current,
-      facts = snapshot?.permissions;
+      facts = snapshot?.permissions ?? snapshot?.permissionModeFacts;
     if (this.disposed || !snapshot || !facts || facts.observationId !== observationId)
       return Promise.reject(new ClientError('permission_observation_changed'));
     if (facts.mode.scopeSessionId !== facts.mode.sessionId)
       return Promise.reject(new ClientError('permission_child_readonly'));
+    const trust = snapshot.permissions?.trust;
+    if (kind === 'workspace.trust' && !trust)
+      return Promise.reject(new ClientError('workspace_identity_unavailable'));
     const key = JSON.stringify([observationId, kind, choice]);
     const previous = this.permissionIntents.get(key);
     if (previous)
@@ -1514,16 +1531,16 @@ export class DesktopController {
             expectedStoreId: facts.mode.storeId,
             commandId: crypto.randomUUID(),
             ...choice,
-            ifRevision: facts.trust.revision,
-            canonicalIdentity: facts.trust.canonicalIdentity,
-            externalReadScopeDigest: facts.trust.externalReadScopeDigest,
+            ifRevision: trust!.revision,
+            canonicalIdentity: trust!.canonicalIdentity,
+            externalReadScopeDigest: trust!.externalReadScopeDigest,
           },
     ) as SetPermissionModeRequest | SetWorkspaceTrustRequest;
     const entry: { state: PermissionSubmission; promise?: Promise<PermissionMutation> } = {
       state: {
         sessionId: facts.mode.sessionId,
         rootSessionId: facts.mode.scopeSessionId,
-        workspaceId: facts.trust.workspaceId,
+        workspaceId: snapshot.view.session.workspaceId,
         observationId,
         intent,
         kind,

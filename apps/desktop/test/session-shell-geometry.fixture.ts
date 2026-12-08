@@ -664,13 +664,13 @@ export async function verifyWorktreeNavigation(browser: Browser, url: string, ar
           (id) =>
             document.querySelector('.breadcrumb strong')?.textContent ===
               `Session ${id.toUpperCase()}` &&
-            !document.querySelector('.composer')?.hasAttribute('data-session-loading'),
+            !!document.querySelector('.composer:not([data-session-loading]) [role="textbox"]'),
           id,
         );
       const phase = async (name: string) => {
         await page.evaluate(() => new Promise(requestAnimationFrame));
         const snapshot = await page.evaluate(() => {
-          const editor = document.querySelector<HTMLElement>('.composer [role="textbox"]');
+          const editor = document.querySelector<HTMLTextAreaElement>('.composer [role="textbox"]');
           const messages = [...document.querySelectorAll<HTMLElement>('article.message')]
             .filter((node) => node.getBoundingClientRect().height > 0)
             .map((node) => ({ id: node.dataset.messageId, text: node.textContent }));
@@ -680,10 +680,13 @@ export async function verifyWorktreeNavigation(browser: Browser, url: string, ar
           const model = document.querySelector<HTMLButtonElement>('[data-model-trigger]');
           return {
             title: document.querySelector('.breadcrumb strong')?.textContent,
-            editor: editor?.innerText,
+            editor: editor?.value,
+            actionLabel: document
+              .querySelector('.composer-actions button')
+              ?.getAttribute('aria-label'),
             editorState: editor
               ? {
-                  editable: editor.isContentEditable,
+                  editable: !editor.readOnly && !editor.disabled,
                   color: getComputedStyle(editor).color,
                   opacity: getComputedStyle(editor).opacity,
                 }
@@ -705,7 +708,16 @@ export async function verifyWorktreeNavigation(browser: Browser, url: string, ar
               : null,
             messages,
             notice: document.querySelector('[aria-label="工作树导航"]')?.textContent ?? null,
+            toast: document.querySelector('.native-toast-card')?.textContent ?? null,
             missing: !!document.querySelector('[aria-label="工作区目录不可用"]'),
+            mutedProjects: Array.from(document.querySelectorAll('.space-row-muted'), (node) => ({
+              name: node.textContent?.trim(),
+              color: getComputedStyle(node).color,
+            })),
+            projectColors: Array.from(
+              document.querySelectorAll('.space-row'),
+              (node) => getComputedStyle(node).color,
+            ),
             exit: exit ? { disabled: exit.disabled, title: exit.title } : null,
             scrollTop:
               [...document.querySelectorAll<HTMLElement>('.conversation-viewport')].find(
@@ -724,6 +736,11 @@ export async function verifyWorktreeNavigation(browser: Browser, url: string, ar
       };
       await row('a').click();
       await ready('a');
+      await page.waitForFunction(
+        () =>
+          document.querySelector<HTMLTextAreaElement>('.composer [role="textbox"]')?.value ===
+          'Draft A',
+      );
       const source = await phase('01-source');
       assert.equal(source.title, 'Session A');
       assert.equal(source.editor, 'Draft A');
@@ -777,6 +794,12 @@ export async function verifyWorktreeNavigation(browser: Browser, url: string, ar
       await page.waitForFunction(() => window.sessionShellFixture.pending('selection') > 0);
       await phase('04-selection-pending');
       await page.evaluate(() => window.sessionShellFixture.release('selection'));
+      await page.waitForFunction(
+        () =>
+          window.sessionShellFixture.pending('models') > 0 ||
+          window.sessionShellFixture.pending('history') > 0,
+      );
+      await page.evaluate(() => window.sessionShellFixture.release('models'));
       await page.waitForFunction(() => window.sessionShellFixture.pending('history') > 0);
       const loading = await phase('05-source-history-pending');
       assert.ok(loading.messages.every((message) => !['u-b', 'm-b'].includes(message.id ?? '')));
@@ -795,13 +818,25 @@ export async function verifyWorktreeNavigation(browser: Browser, url: string, ar
         window.sessionShellFixture.unavailableWorkspace('b', true);
         window.sessionShellFixture.unavailableWorkspace('a', true);
       });
-      await page.getByRole('status', { name: '工作区目录不可用' }).waitFor();
-      await phase('08-missing-worktree');
+      await page.waitForFunction(() => document.querySelectorAll('.space-row-muted').length === 2);
+      const unavailable = await phase('08-missing-worktree');
+      assert.equal(unavailable.missing, false);
+      assert.equal(unavailable.toast, null);
+      assert.equal(unavailable.editorState?.editable, true);
+      assert.equal(unavailable.actionLabel, restored.actionLabel);
+      assert.notDeepEqual(unavailable.projectColors, restored.projectColors);
+      assert.deepEqual(unavailable.editorRect, restored.editorRect);
+      assert.deepEqual(unavailable.messages, restored.messages);
+      assert.equal(unavailable.scrollTop, restored.scrollTop);
       await editor.fill('返回来源会话');
       await page.locator('.composer [aria-label="返回来源会话"]').click();
       await ready('a');
       const missing = await phase('09-returned-missing-source');
-      assert.equal(missing.missing, true);
+      assert.equal(missing.missing, false);
+      assert.deepEqual(
+        missing.mutedProjects.map(({ name }) => name),
+        ['Workspace', 'Worktree project'],
+      );
       assert.equal(missing.editor, 'Draft A');
       assert.match(missing.notice ?? '', /已返回来源会话/);
       await page.evaluate(() => {
@@ -810,6 +845,7 @@ export async function verifyWorktreeNavigation(browser: Browser, url: string, ar
       });
       await row('b').click();
       await ready('b');
+      await page.waitForFunction(() => document.querySelectorAll('.space-row-muted').length === 0);
       await page.evaluate(() => window.sessionShellFixture.navigationSource(false));
       await page.locator('.session-header [aria-label="返回来源会话"]').click();
       await page.waitForFunction(() =>

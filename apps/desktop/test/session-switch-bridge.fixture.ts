@@ -151,9 +151,21 @@ export function sessionSwitchBridge(
           : {}),
       })),
     workspaces: [
-      { id: 'w', name: 'Workspace', rootUri: 'file:///workspace' },
+      {
+        id: 'w',
+        name: 'Workspace',
+        rootUri: 'file:///workspace',
+        rootUnavailable: unavailableWorkspaces.has('a'),
+      },
       ...(options.worktreeNavigation
-        ? [{ id: 'worktree', name: 'Worktree project', rootUri: 'file:///worktree' }]
+        ? [
+            {
+              id: 'worktree',
+              name: 'Worktree project',
+              rootUri: 'file:///worktree',
+              rootUnavailable: unavailableWorkspaces.has('b'),
+            },
+          ]
         : []),
     ],
   });
@@ -397,13 +409,15 @@ export function sessionSwitchBridge(
           return options.holdDraft ? wait('draft', () => draft) : draft;
         }
         case 'draft.write': {
-          if (!options.manageSessions) return null;
+          if (!options.manageSessions && !options.worktreeNavigation) return null;
           const prior = savedDrafts.get(request.sessionId);
           if (request.revision !== (prior?.revision ?? 1)) throw Error('draft_revision_conflict');
           const draft: NativeDraft = {
             id: request.sessionId,
             storeId: 'store',
-            workspaceId: request.workspaceId ?? 'w',
+            workspaceId:
+              request.workspaceId ??
+              (options.worktreeNavigation && request.sessionId === 'b' ? 'worktree' : 'w'),
             rootSessionId: request.sessionId,
             revision: request.revision + 1,
             content: request.content,

@@ -93,9 +93,10 @@ test('independent execution read rejects a retired selection even when its trans
   controller.disposeNetwork();
 });
 
-test('a missing workspace preserves a fresh readable selection without permission facts and recovers only after a new trust read', async () => {
+test('a missing workspace keeps live mode controls and requires a new trust read before restoring file authority', async () => {
   let missing = false;
   let trusted = true;
+  let mode: 'auto' | 'accept_edits' | 'full' = 'full';
   const published: string[] = [];
   const client = {
     serverInfo: { storeId: 'store', capabilities: ['permission_controls'] },
@@ -104,7 +105,40 @@ test('a missing workspace preserves a fresh readable selection without permissio
     },
     getSelectionPermissions,
     async getPermissionMode() {
-      return { storeId: 'store', sessionId: 'root', revision: 'mode' };
+      return {
+        storeId: 'store',
+        sessionId: 'root',
+        scopeSessionId: 'root',
+        mode,
+        revision: mode === 'full' ? '1' : '2',
+        defaultMode: 'auto',
+        defaultRevision: '0',
+      };
+    },
+    async setPermissionMode(
+      sessionId: string,
+      intent: import('@kite-ai/client').SetPermissionModeRequest,
+    ) {
+      expect(sessionId).toBe('root');
+      expect(intent).toMatchObject({
+        expectedStoreId: 'store',
+        ifRevision: '1',
+        ifDefaultRevision: '0',
+      });
+      mode = intent.mode;
+      return {
+        commandId: intent.commandId,
+        kind: 'permission.mode',
+        state: 'applied',
+        receipt: {
+          status: 'applied',
+          sessionId,
+          mode,
+          revision: '2',
+          defaultRevision: '0',
+          makeDefault: false,
+        },
+      };
     },
     async getWorkspaceTrust() {
       if (missing) throw new ClientError('workspace_identity_unavailable');
@@ -127,8 +161,17 @@ test('a missing workspace preserves a fresh readable selection without permissio
   expect(missingSnapshot?.view.session.id).toBe('root');
   expect(missingSnapshot).toMatchObject({ workspaceUnavailable: true });
   expect(missingSnapshot?.permissions).toBeUndefined();
+  expect(missingSnapshot?.permissionModeFacts?.mode).toMatchObject({ sessionId: 'root' });
   await expect(controller.setPermissionMode('full', false, 1)).rejects.toMatchObject({
     code: 'permission_observation_changed',
+  });
+  const observation = missingSnapshot!.permissionModeFacts!.observationId;
+  await expect(controller.setWorkspaceTrust(true, observation)).rejects.toMatchObject({
+    code: 'workspace_identity_unavailable',
+  });
+  expect(await controller.setPermissionMode('accept_edits', false, observation)).toMatchObject({
+    state: 'applied',
+    receipt: { mode: 'accept_edits' },
   });
   missing = false;
   trusted = false;
@@ -156,6 +199,85 @@ test('only an unavailable workspace identity permits readonly selection; other p
     await expect(controller.refreshSession('root')).rejects.toMatchObject({ code });
     expect(controller.snapshot).toBeUndefined();
   }
+});
+
+test('without a workspace, an existing web approval keeps its original Run while a file approval stays closed', async () => {
+  const web: import('@kite-ai/client').Interaction = {
+    id: 'web',
+    originStoreId: 'store',
+    sessionId: 'root',
+    presentationSessionId: 'root',
+    ancestry: ['root'],
+    runId: 'run',
+    executionId: 'web-execution',
+    attempt: 1,
+    kind: 'approval',
+    definitionId: 'web_fetch',
+    definitionVersion: '1',
+    inputDigest: 'digest',
+    policyRevision: 'policy',
+    requiredRefs: [],
+    request: {},
+    answer: null,
+    revision: '1',
+    acceptedDecisionRevision: null,
+    state: 'pending',
+  };
+  const file = { ...web, id: 'file', executionId: 'file-execution', definitionId: 'files.write' };
+  const submitted: string[] = [];
+  const client = {
+    serverInfo: { storeId: 'store', capabilities: ['interactions', 'permission_controls'] },
+    async getView() {
+      return {
+        ...view('root'),
+        runs: [
+          {
+            id: 'run',
+            sessionId: 'root',
+            originStoreId: 'store',
+            isActive: true,
+            configuration: {
+              snapshot: {},
+              tools: [{ id: 'web_fetch', version: '1', extensionId: 'builtin.web' }],
+            },
+          },
+        ],
+      };
+    },
+    getSelectionPermissions,
+    getPermissionMode: async () => ({}),
+    async getWorkspaceTrust() {
+      throw new ClientError('workspace_identity_unavailable');
+    },
+    async listInteractions() {
+      return { interactions: [file, web], nextAfterId: null };
+    },
+    async answerInteraction(sessionId: string, id: string, input: { commandId: string }) {
+      submitted.push(id);
+      return {
+        id: input.commandId,
+        sessionId,
+        originStoreId: 'store',
+        status: 'applied',
+        kind: 'interaction.answer',
+        receipt: {
+          outcome: 'answer_saved',
+          interactionId: id,
+          decisionRevision: '2',
+          cancelled: false,
+        },
+      };
+    },
+  } as unknown as AgentClient;
+  const desktop = createDesktopController({ admittedClient: client, onSnapshot() {} });
+  await desktop.selectSession('root');
+  const answer = { kind: 'approval', decision: 'approve', optionId: 'once' } as const;
+  await expect(desktop.answerInteraction(file, answer)).rejects.toMatchObject({
+    code: 'workspace_identity_unavailable',
+  });
+  await desktop.answerInteraction(web, answer);
+  expect(submitted).toEqual([web.id]);
+  expect(desktop.interactionSubmission(web)?.phase).toBe('accepted');
 });
 
 test('a retired missing-workspace trust read cannot publish into a later selection', async () => {

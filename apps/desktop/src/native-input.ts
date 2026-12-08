@@ -1,4 +1,4 @@
-import { ClientError, type Interaction } from '@kite-ai/client';
+import { ClientError, type Interaction, type Run } from '@kite-ai/client';
 import type { InputRequest } from './input';
 import type { NativeSelection } from './native-bridge';
 import type { NativeModelChoice } from './native-model-picker';
@@ -14,6 +14,36 @@ function pendingRootInteraction(card: Interaction, selection: NativeSelection) {
 
 export function isNativeAskUserQuestion(card: Interaction): boolean {
   return card.kind === 'question' && card.definitionId === 'ask_user';
+}
+
+export function canAnswerWithoutWorkspace(card: Interaction, runs: readonly Run[]): boolean {
+  if (card.definitionVersion !== '1') return false;
+  if (isNativeAskUserQuestion(card)) return true;
+  if (card.kind !== 'approval' || !['web_fetch', 'web.search'].includes(card.definitionId))
+    return false;
+  const run = runs.find(
+    (entry) =>
+      entry.id === card.runId &&
+      entry.isActive &&
+      entry.sessionId === card.sessionId &&
+      entry.originStoreId === card.originStoreId,
+  );
+  const configuration = run?.configuration;
+  if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration))
+    return false;
+  const extensionId = card.definitionId === 'web_fetch' ? 'builtin.web' : 'builtin.web-search';
+  return (
+    Array.isArray(configuration.tools) &&
+    configuration.tools.some(
+      (tool) =>
+        !!tool &&
+        typeof tool === 'object' &&
+        !Array.isArray(tool) &&
+        tool.extensionId === extensionId &&
+        tool.id === card.definitionId &&
+        tool.version === card.definitionVersion,
+    )
+  );
 }
 
 export function nativeAskUserAwaitingAnswer(selection: NativeSelection | undefined): boolean {
