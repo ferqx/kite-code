@@ -1347,7 +1347,7 @@ async function assertStableDialogOpening(
   if (titles) {
     assert.equal(first.title, titles.initial);
     assert.equal(frames.at(-1)?.title, titles.final);
-  } else assert.match(first.text, /Renamed B/);
+  } else assert.doesNotMatch(first.text, /Renamed B/);
   for (const frame of frames) {
     assert.deepEqual(frame.layout, first.layout);
     assert.equal(frame.text, first.text);
@@ -1506,7 +1506,7 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await page.evaluate(() => window.sessionShellFixture.resume());
       await open('Renamed B', '删除');
       const remove = page.getByRole('dialog', { name: '删除会话？' });
-      await remove.getByText(/Renamed B/).waitFor();
+      await expect(remove.getByText(/聊天记录将被删除/)).toBeVisible();
       assert.equal(
         await remove
           .getByRole('button', { name: '取消' })

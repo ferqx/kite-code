@@ -70,7 +70,7 @@ export function NativeDirectorySessionDialog({
           <DialogDescription className={rename ? 'sr-only' : 'break-words'}>
             {rename
               ? '输入新的会话名称。'
-              : `「${dialog.label || '新对话'}」将从列表移除。正在执行的任务会收到停止请求，工作区文件会保留。`}
+              : '此会话及其中的聊天记录将被删除，且无法恢复。附件原文件会保留。'}
           </DialogDescription>
         </DialogHeader>
         <form

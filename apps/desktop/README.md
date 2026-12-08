@@ -2821,7 +2821,7 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 ## Native 会话管理与分支
 
-原生会话管理由 [Main 控制器](electron/session-management.ts) 消费公开 Fork、rename、delete API。[普通窗口的会话行菜单](../../packages/ui/src/desktop/Sidebar.tsx)提供重命名和删除，由 [Native 对话框](src/native-directory-session-dialog.tsx)确认。Main 根据当前可用目录核对 Store、目录代次、Workspace 和根 Session，观察与会话选择分开，写前重新读取目标 view 并核对修订。测试窗口的[管理面板](src/native-sessions.tsx)仍按当前 selection 准入。两处复用原 commandId 和回执校验，目录观察仅可提交一次操作，未知结果只查询原 commandId。窗口意图最多保留 128 项，普通目录的已结束意图可淘汰，未知意图保留到 Main 退出。会话创建与用户草稿仍使用前述私有数据库。
+原生会话管理由 [Main 控制器](electron/session-management.ts) 消费公开 Fork、rename、delete API。[普通窗口的会话行菜单](../../packages/ui/src/desktop/Sidebar.tsx)提供重命名和删除，由 [Native 对话框](src/native-directory-session-dialog.tsx)确认。删除确认提示会话及其中的聊天记录将被删除且无法恢复，附件原文件会保留。Main 根据当前可用目录核对 Store、目录代次、Workspace 和根 Session，观察与会话选择分开，写前重新读取目标 view 并核对修订。测试窗口的[管理面板](src/native-sessions.tsx)仍按当前 selection 准入。两处复用原 commandId 和回执校验，目录观察仅可提交一次操作，未知结果只查询原 commandId。窗口意图最多保留 128 项，普通目录的已结束意图可淘汰，未知意图保留到 Main 退出。会话创建与用户草稿仍使用前述私有数据库。
 
 「从此处创建分支」使用同一条顶层会话路径，分支自身的新 Run 和经服务核实的继承最终回复都可作为切点。Main 从当前已观察历史取得切点，本地轮次核对 Run 终态及历史位置。公开 Fork 的源 ID、选择和消息 ID 始终来自用户当前操作的会话。新会话的根身份是自己的 Session ID，当前分支的运行、草稿和目录管理各自独立。原消息、附件和封存产出的历史读取仍沿已核实的出处。
 
