@@ -2109,20 +2109,17 @@ export class NativeCaller {
                 !this.workspaceAccessPreparations.size
               ) {
                 const snapshot = this.controller.snapshot;
+                const facts = snapshot?.permissions ?? snapshot?.permissionModeFacts;
                 const affectsSelection = permissionChangeAffectsView(
                   change,
                   this.controller.permissionView,
                   originalStore,
                 );
-                if (
-                  snapshot?.permissions &&
-                  !this.observationUnavailable &&
-                  !this.permissionUnavailable
-                ) {
+                if (facts && !this.observationUnavailable && !this.permissionUnavailable) {
                   if (
                     affectsSelection &&
                     !(
-                      change.sessionId === snapshot.permissions.mode.scopeSessionId &&
+                      change.sessionId === facts.mode.scopeSessionId &&
                       this.controller.ownsPermissionModeChange(change)
                     )
                   )

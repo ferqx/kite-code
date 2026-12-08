@@ -416,8 +416,14 @@ test.each([
   }
 });
 
-for (const timing of ['before receipt', 'after receipt', 'without notification'] as const) {
-  test(`Native advances only permission facts for a local mode change ${timing}`, async () => {
+for (const [workspace, timing] of [
+  ['available', 'before receipt'],
+  ['available', 'after receipt'],
+  ['available', 'without notification'],
+  ['unavailable', 'before receipt'],
+  ['unavailable', 'after receipt'],
+] as const) {
+  test(`Native advances only permission facts for a local mode change ${timing} (workspace ${workspace})`, async () => {
     const source = port();
     let notify!: Parameters<AgentClient['observe']>[0]['onChange'];
     source.client.observe = async (options) => {
@@ -442,6 +448,8 @@ for (const timing of ['before receipt', 'after receipt', 'without notification']
     };
     source.client.getWorkspaceTrust = (...args) => {
       trustReads++;
+      if (workspace === 'unavailable')
+        return Promise.reject(new ClientError('workspace_identity_unavailable'));
       return getTrust(...args);
     };
     const entered = Promise.withResolvers<void>();
@@ -480,18 +488,21 @@ for (const timing of ['before receipt', 'after receipt', 'without notification']
         sessionId: 'a',
       })) as NativeState;
       const firstReads = [viewReads, modeReads, trustReads];
+      const modeFacts = (state: NativeState) =>
+        state.selection?.permissions ?? state.selection?.permissionModeFacts;
+      expect(!!initial.selection?.workspaceUnavailable).toBe(workspace === 'unavailable');
       observations.length = 0;
       const modeRequest = {
         method: 'permission.mode' as const,
         generation,
-        observationId: initial.selection!.permissions!.observationId,
+        observationId: modeFacts(initial)!.observationId,
         mode: 'accept_edits' as const,
         makeDefault: false,
       };
       const switching = caller.invoke(modeRequest);
       void switching.catch(() => {});
       await entered.promise;
-      expect(caller.state().selection?.permissions?.mode.mode).toBe('auto');
+      expect(modeFacts(caller.state())?.mode.mode).toBe('auto');
       expect(await code(caller.invoke({ ...modeRequest, mode: 'full' }))).toBe(
         'permission_intent_pending',
       );
@@ -499,12 +510,12 @@ for (const timing of ['before receipt', 'after receipt', 'without notification']
       await switching;
       const firstChange = change!;
       if (timing === 'after receipt') await notify(firstChange);
-      const updated = caller.state().selection?.permissions;
+      const updated = modeFacts(caller.state());
       expect(updated?.mode).toMatchObject({ mode: 'accept_edits', revision: '1' });
       expect(updated!.observationId).toBeGreaterThan(modeRequest.observationId);
       await caller.invoke({ ...modeRequest, observationId: updated!.observationId, mode: 'auto' });
       if (timing !== 'without notification') await notify(firstChange);
-      expect(caller.state().selection!.permissions!.mode).toMatchObject({
+      expect(modeFacts(caller.state())?.mode).toMatchObject({
         mode: 'auto',
         revision: '2',
       });
