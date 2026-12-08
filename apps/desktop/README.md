@@ -2060,7 +2060,7 @@ Main 核实准备项目的规范路径后即可校验提示词引用和保存首
 
 [Main 测试](test/native-conversation.test.ts)核准确原文保存、独立阅读选择、冷原 GET、权限失败／未知及真实 Git 切换守卫；[实际准备页 DOM](test/isolated/native-new-conversation-dom.test.tsx)核欢迎区与选择器、草稿、晚结果、同会话重试与实际消息接管。源码外 [默认候选窗口](test/isolated/native-bundle.test.ts)、[冷草稿窗口](test/isolated/native-drafts-electron.test.ts)和[Provider 窗口](test/isolated/native-provider-bundle.test.ts)覆盖受影响正式入口；准确输入、已执行结果及未验范围归[本片进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原-pc-新对话准备与首次发送)。
 
-原输入 `accepted` 后仍观察同一 Command 的最终应用状态，不能仅凭 HTTP 受理显示为已启动。异步准备拒绝沿原 ID 只读收敛，失败跟随原用户消息；无 Run、没有对应新 Message 的冷 Session 也显示轻量“回复失败”，已有成功历史不会遮掉新失败，不退回欢迎页、不补造原消息。无消息可关联时固定当前完整历史后的展示位置，后续明确新输入成功后旧失败不漂移，Store/Session 切换保持准确归属。已有草稿的恢复受原提交对象和后续编辑修订约束；未知不重放，明确重新发送才创建新输入意图。此分支及首条占位／历史接管由[输入 owner](src/input.README.md)与原准备页 DOM 整文件验证。
+原输入 `accepted` 后仍观察同一 Command 的最终应用状态，不能仅凭 HTTP 受理显示为已启动。异步准备拒绝沿原 ID 只读收敛，失败跟随原用户消息；没有建立 Run 的当前发送拒绝通过 Toast 反馈，已有成功历史不会遮掉新失败。主进程打开私有库或核实新轮次提交已应用后，回收同一主体、Store、Workspace 和 Session 内已被更晚提交取代的启动拒绝。新会话与工作树首发以及仍需恢复附件的记录保留。回收只操作私有提交记录，既有草稿、已保存消息与任务历史保持原样。已有草稿的恢复受原提交对象和后续编辑修订约束；未知不重放，明确重新发送才创建新输入意图。此分支及首条占位／历史接管由[输入 owner](src/input.README.md)与原准备页 DOM 整文件验证。
 
 2026-10-24 在本机 macOS arm64／Bun1.4.2／Electron44.3.0，以当前开发 checkout、普通 Native（测试诊断关闭）、原实际 Profile 和本机连接的 `gpt-6.1-sol` 完成真实发送：新建与同会话后续各一条，均保存完整回复，两个 Run completed、两条用户消息／两条助手消息、零 Tool 调用。首条／后续状态与历史接管持续观察；完全退出重开后能读取两份完整正文，切换返回的210帧保留消息顺序、空输入和无欢迎页回闪。Core 原命令数仍为8，重开及查询零新增命令，原两份启动失败记录没有重放。普通界面同步采用简洁的回复预览／全文文案，原因码仅留测试诊断。此为当前 macOS 开发客户端及真实账户链路，不代替安装包或跨平台资格。本机原始证据已缺失。
 

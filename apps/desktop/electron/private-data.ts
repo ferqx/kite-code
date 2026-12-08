@@ -950,6 +950,51 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     database().exec('PRAGMA user_version=13');
   }
   const attachments = createPendingAttachments(database, transaction, ensureAttachmentSchema);
+  function removeCaller(commandId: string) {
+    attachments.clearCommand(commandId);
+    database().prepare('DELETE FROM caller_intents WHERE command_id=?').run(commandId);
+  }
+  function removeSupersededStarts() {
+    const current = database();
+    if (current.prepare('SELECT 1 FROM caller_intents WHERE NOT json_valid(state) LIMIT 1').get())
+      return;
+    const candidates = current
+      .prepare(`
+      SELECT old.command_id, old.state FROM caller_intents AS old
+      WHERE NOT (${appliedOrdinary})
+        AND json_extract(old.state, '$.phase') = 'rejected'
+        AND json_extract(old.state, '$.intent.request.kind') = 'run.start'
+        AND NOT EXISTS (SELECT 1 FROM creations WHERE command_id = old.command_id)
+        AND EXISTS (
+          SELECT 1 FROM caller_intents AS later
+          WHERE later.rowid > old.rowid
+            AND json_extract(later.state, '$.phase') = 'applied'
+            AND json_extract(later.state, '$.intent.request.kind') = 'run.start'
+            AND json_extract(later.state, '$.intent.scope.storeId') = json_extract(old.state, '$.intent.scope.storeId')
+            AND json_extract(later.state, '$.intent.scope.workspaceId') = json_extract(old.state, '$.intent.scope.workspaceId')
+            AND json_extract(later.state, '$.intent.scope.sessionId') = json_extract(old.state, '$.intent.scope.sessionId')
+            AND json_extract(later.state, '$.intent.subjectId') = json_extract(old.state, '$.intent.subjectId')
+        )
+    `)
+      .all();
+    const worktreeStart =
+      Number(current.prepare('PRAGMA user_version').get()!.user_version) >= 14
+        ? current.prepare('SELECT 1 FROM worktree_starts WHERE command_id=?')
+        : undefined;
+    for (const row of candidates) {
+      const commandId = callerRecord(row).intent.request.commandId;
+      if (!worktreeStart?.get(commandId) && !attachments.recoveryItems(commandId))
+        removeCaller(commandId);
+    }
+  }
+  function reclaimSupersededStarts() {
+    try {
+      transaction(removeSupersededStarts);
+    } catch {
+      // Keep the original records if local maintenance cannot finish.
+    }
+  }
+  if (db) reclaimSupersededStarts();
   const port: PrivateData = {
     attachments,
     worktreeStarts() {
@@ -1634,6 +1679,8 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         return value;
       });
       rememberConsumption(consumed, true);
+      if (result.phase === 'applied' && result.intent.request.kind === 'run.start')
+        reclaimSupersededStarts();
       return result;
     },
     clearCaller(commandId) {
@@ -1641,8 +1688,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         const old = caller(commandId);
         if (!old || !['applied', 'rejected'].includes(old.phase))
           throw Error('caller_clear_unconfirmed');
-        database().prepare('DELETE FROM caller_intents WHERE command_id=?').run(commandId);
-        attachments.clearCommand(commandId);
+        removeCaller(commandId);
       });
     },
     async fileRecoveries() {

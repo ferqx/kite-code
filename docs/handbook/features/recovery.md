@@ -166,7 +166,7 @@ CLI 的 Run/report 恢复落定后继续观察实际返回的原 Run，显示其
 
 本地记录不是执行权或服务端成功证明。查回核实原 kind、scope、subject、实际 request digest 与对应 Run/target；缺本地记录、原 GET 缺失、错误正文或身份、无法验证时保 unknown。查询不重新执行、不清理后来编辑的草稿或单次 Plan 开关；关闭面板、切会话和取消读取只停止本次读取。取消原 Work 优先固定原 Command，Job stop 冻结准确新鲜 Job，不能借父 Run 或同会话另一 Job。
 
-CLI/TUI 的私有 journal 与 Native 的私有数据库各有明确本地容量：最多 128 条，正文按完整 UTF8 保存，上界 16MiB（CLI/TUI 为整文件，Native 为存储行文本聚合）。容量、损坏或私有存储不可用时拒绝新提交，保留原字节与未确认申请，不驱逐 unknown、不裁正文；这些限制不成为服务端 task quota。只可显式清除已核实 applied/rejected 的原记录。备份恢复生成新 Store 后，原保存意图仍保旧身份，不自动重标或重放。
+CLI/TUI 的私有 journal 与 Native 的私有数据库各有明确本地容量：最多 128 条，正文按完整 UTF8 保存，上界 16MiB（CLI/TUI 为整文件，Native 为存储行文本聚合）。容量、损坏或私有存储不可用时拒绝新提交，保留原字节与未确认申请，不驱逐 unknown、不裁正文；这些限制不成为服务端 task quota。已核实 applied/rejected 的原记录可显式清除。Native 也会回收同一主体、数据源、项目和会话中被更晚已应用的新轮次提交取代的启动拒绝。新会话、工作树首发和仍需恢复附件的拒绝保留原记录。备份恢复生成新 Store 后，原保存意图仍保旧身份，不自动重标或重放。
 
 Native 原申请面板提供原 ID 查询和原完整请求分页读取；状态只显示有限 metadata，完整正文按原 read ID、连续游标、EOF、UTF8 字节数与 SHA 核实。main 保有 profile、token 和存储边界，renderer 不获得它们，也不获得私有执行 authority。普通 IPC 页预算保留，完整 caller 提交具有单独的有限预算；超过预算明确失败，不假装已保存全文。`applied` 只表示原申请回执落定，`cancel_requested` 只表示取消请求受理，实际 Run/Job 终态仍须继续观察。
 
