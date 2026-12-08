@@ -105,6 +105,7 @@ test('public Fork history proves original full Model output beyond 17MiB; Native
     });
     await runtime.waitForCommand('original', { timeoutMs: 15000 });
     const source = await client.getView('source');
+    expect(source.forkOrigin).toBeUndefined();
     expect(source.runs[0]!.status).toBe('completed');
     expect(effects).toBe(1);
     expect(model.requests).toHaveLength(2);
@@ -123,6 +124,9 @@ test('public Fork history proves original full Model output beyond 17MiB; Native
     });
     expect(fork.omittedExtensionState).toBe(true);
     const branch = await client.getView('branch');
+    const forkOrigin = { sourceSessionId: 'source', sourceUpperSeq: fork.selection.boundarySeq };
+    expect(branch.forkOrigin).toEqual(forkOrigin);
+    expect((await client.getSessionState('branch')).forkOrigin).toEqual(forkOrigin);
     expect(branch.runs).toHaveLength(0);
     expect(branch.executions).toHaveLength(0);
     const copied = branch.messages.find(
@@ -259,6 +263,7 @@ test('public Fork history proves original full Model output beyond 17MiB; Native
     try {
       await coldClient.connect();
       const water = (await cold.getMetadata()).lastChangeCursor;
+      expect((await coldClient.getSessionState('branch')).forkOrigin).toEqual(forkOrigin);
       expect(
         (await coldClient.getView('branch')).messages.find((message) => message.id === copied.id),
       ).toEqual(copied);

@@ -293,6 +293,7 @@ export type NativeSelection = {
   readonly historyTargetCursor?: string;
   readonly storeId: string;
   readonly session: Session;
+  readonly forkOrigin?: SessionView['forkOrigin'];
   readonly runs: readonly Run[];
   readonly activeCommand?: Command;
   readonly compressionProgress?: SessionView['compressionProgress'];

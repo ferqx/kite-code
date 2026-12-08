@@ -217,7 +217,12 @@ test('Fork actual selected history keeps exact original pairing and sources in a
       commandId: 'nested-fork',
       boundary: { messageId: copiedReply.id, seq: copiedReply.seq },
     });
-    const nestedReply = (await store.getView(successive.session.id)).messages.at(-1)!;
+    const nestedView = await store.getView(successive.session.id);
+    expect(nestedView.forkOrigin).toEqual({
+      sourceSessionId: 'fork',
+      sourceUpperSeq: copiedReply.seq,
+    });
+    const nestedReply = nestedView.messages.at(-1)!;
     expect(
       await store.getMessageOrigin({
         expectedStoreId: storeId,
@@ -308,6 +313,10 @@ test('Fork actual selected history keeps exact original pairing and sources in a
     });
     expect((await store.getSession('source'))!.deletedAt).not.toBeNull();
     expect((await store.getSession('fork'))!.deletedAt).toBeNull();
+    expect((await store.getView('fork')).forkOrigin).toEqual({
+      sourceSessionId: 'source',
+      sourceUpperSeq: fork.selection.boundarySeq,
+    });
     const inherited = leaf.messages.find((message) => message.content === 'original completed')!;
     expect(
       await store.getMessageOrigin({

@@ -28137,6 +28137,23 @@
         ],
         "additionalProperties": false
       },
+      "forkOrigin": {
+        "type": "object",
+        "properties": {
+          "sourceSessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "sourceUpperSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          }
+        },
+        "required": ["sourceSessionId", "sourceUpperSeq"],
+        "additionalProperties": false
+      },
       "runs": {
         "type": "array",
         "items": {

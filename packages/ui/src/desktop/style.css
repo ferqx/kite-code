@@ -4738,6 +4738,17 @@ body {
   + :is(.agent-turn-summary-row, .agent-turn-summary-static) {
   margin-block-start: var(--conversation-block-gap);
 }
+.kite-client .conversation-fork-divider > button[data-slot="button"] {
+  border: 0;
+  background: transparent;
+  color: var(--info-foreground);
+
+  &:disabled,
+  & > svg {
+    color: var(--muted-foreground);
+  }
+}
+
 .kite-client .conversation-turn-chain-link {
   display: inline-flex;
   align-items: center;

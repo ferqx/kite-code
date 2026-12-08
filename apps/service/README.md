@@ -79,6 +79,8 @@ Files 写入检查点从原成功模型请求确定触发消息。带文件的�
 
 Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息的历史切点交给 Core 核验。响应及已保存回执仍报告实际包含上界 `sourceUpperSeq`。 [Store 边界](../../packages/agent/src/storage/sqlite/context/README.md)
 
+完整会话 View 和轻量状态可返回 `forkOrigin`，供客户端展示继承历史的分界和直接来源。[Store 投影](../../packages/agent/src/storage/sqlite/context-lineage.ts)从同一只读快照中的已应用创建请求与回执取得 `sourceSessionId` 和 `sourceUpperSeq`。软删除来源后仍保留已保存的切点，导航继续由当前会话目录准入。[公开 HTTP 冷读回归](../../tests/isolated/unified-agent/client-fork.test.ts)
+
 公开 Run 的可选 `compressionReset` 由 Store 核对已保存的原重置命令后提供。轻量会话状态、完整 View 和单条 Run 保持同一判定，客户端据此避免为维护操作生成聊天计时行。原重置状态和回执仍可读取。 [压缩 owner](../../packages/agent/src/storage/sqlite/context/compression.README.md)
 
 [最终 Files 目录装配](src/file-checkpoint-configuration.ts)统一英文工具与 path 说明：三种模式均支持普通外部读取、写入和编辑，请求批准先人批，有效 Full 直接授权；默认 Auto 直接执行可核实的普通工作区读取、写入和编辑。外部写入及编辑先自动审核，普通外部文本隔离读取后仅对存在正文审核释放，缺失直接反馈。获准且可安全编辑的外部读取才有完整基线。准确附件和当前计划仍保专用范围，参数语义和版本不变；Files 批准不授予其他工具权限，Shell 的独立请求仍经过自身策略和原任务限制。普通文件确定缺失以成功观察及 `exists:false` 进入下一模型，不造正文或基线；私有文件缺失、保护失败与损坏不因此降成正常观察。[三模式目录及结果回归](test/isolated/full-external-files.test.ts)核实际默认装配和下一模型交接；UI 与真实模型资格另由实际观察及原测试记录说明。

@@ -322,6 +322,7 @@ export interface SessionPageProps {
   renderTurnOutputs?: React.ComponentProps<typeof Conversation>['renderTurnOutputs'];
   renderTurnDetails?: React.ComponentProps<typeof Conversation>['renderTurnDetails'];
   historyEntryFacts?: React.ComponentProps<typeof Conversation>['historyEntryFacts'];
+  forkDivider?: React.ComponentProps<typeof Conversation>['forkDivider'];
   plainHistoryFacts?: React.ComponentProps<typeof Conversation>['plainHistoryFacts'];
   focusMessage?: React.ComponentProps<typeof Conversation>['focusMessage'];
   renderMessageAttachments?: (message: Message) => ReactNode;
@@ -1723,6 +1724,7 @@ function SessionPageContent({
       renderTurnOutputs={props.renderTurnOutputs}
       renderTurnDetails={props.renderTurnDetails}
       historyEntryFacts={props.historyEntryFacts}
+      forkDivider={props.forkDivider}
       plainHistoryFacts={props.plainHistoryFacts}
       focusMessage={props.focusMessage}
       renderMessageAttachments={props.renderMessageAttachments}

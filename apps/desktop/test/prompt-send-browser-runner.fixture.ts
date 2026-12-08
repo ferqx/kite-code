@@ -2839,6 +2839,8 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     const input = page.locator('[data-message-id="original-input"]');
     const reply = page.locator('[data-message-id="original-reply"]');
     const later = page.locator('[data-message-id="later-input"]');
+    const divider = page.locator('[data-fork-divider]:visible');
+    const openSource = divider.getByRole('button', { name: '从聊天中继续', exact: true });
     const target = reply;
     const submit = target.getByRole('button', { name: '从此处创建分支' });
     const copyThenFork =
@@ -2849,6 +2851,7 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     const summaryPanel = page.locator('.client-main-panel');
     const visibleSummary = page.locator(`[data-environment-mode="${mode}"]`).locator(summary);
     await later.waitFor();
+    assert.equal(await divider.count(), 0);
     const folder = summary.getByRole('button', { name: 'Workspace，在文件管理器中打开' });
     const originalProcess = page.getByRole('button', { name: /^用时/ });
     await originalProcess.waitFor();
@@ -2959,6 +2962,10 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     assert.equal(await page.locator('[data-message-id="fork-later-input"]').count(), 0);
     await branchReply.waitFor();
     await environment.waitFor();
+    await openSource.waitFor();
+    assert.equal(await divider.count(), 1);
+    const replyBounds = (await branchReply.boundingBox())!;
+    assert.ok((await divider.boundingBox())!.y >= replyBounds.y + replyBounds.height);
     assert.equal(await visibleSummary.isVisible(), true);
     assert.equal(await monitor.evaluate((stop) => stop()), false);
     await monitor.dispose();
@@ -3034,13 +3041,30 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
           request.method === 'input.image.open' && request.messageId === 'fork-original-input',
       ),
     );
-    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    const hideSummary = page.getByRole('button', { name: '隐藏会话摘要', exact: true });
+    if (theme === 'light' && (await hideSummary.isVisible())) await hideSummary.click();
+    await divider.locator('button:enabled').waitFor();
+    assert.equal(
+      await openSource.evaluate((button) => getComputedStyle(button).backgroundColor),
+      'rgba(0, 0, 0, 0)',
+    );
+    assert.equal(
+      await openSource.evaluate((button) => getComputedStyle(button).color),
+      await branchReply
+        .getByText('核验文件', { exact: true })
+        .evaluate((link) => getComputedStyle(link).color),
+    );
+    await page.screenshot({ path: path.join(artifact, `${theme}-fork-divider.png`) });
+    await openSource.press('Enter');
     await later.waitFor();
     assert.equal(await reply.count(), 1);
+    assert.equal(await divider.count(), 0);
     await page.reload();
     await page.getByRole('button', { name: 'First Session', exact: true }).click();
     await branchReply.waitFor();
     await branchCopy.waitFor();
+    await openSource.waitFor();
+    assert.equal(await divider.count(), 1);
     await process.waitFor();
     assert.equal(await process.getAttribute('aria-expanded'), 'false');
     await branchInput.getByText('分支附件.pdf', { exact: true }).waitFor();
@@ -3058,18 +3082,40 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
       .waitFor();
     assert.equal(await page.locator('[data-message-id="fork-fork-later-input"]').count(), 0);
     await process.waitFor();
-
+    await openSource.waitFor();
     const branchPrompt = '二级分支自己的新输入';
+    const dividerNode = await divider.elementHandle();
+    const assertDividerBeforeInput = async () => {
+      assert.equal(await divider.count(), 1);
+      assert.equal(
+        await dividerNode!.evaluate((node, prompt) => {
+          const input = [...node.parentElement!.querySelectorAll('article.message.user')].find(
+            (message) => message.textContent?.includes(prompt),
+          );
+          return (
+            !!input && !!(node.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING)
+          );
+        }, branchPrompt),
+        true,
+      );
+    };
+
     await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).fill(branchPrompt);
     await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
     await page.waitForFunction(() => window.promptSendFixture.phase() === 'sending');
+    await page.locator('article.message.user').filter({ hasText: branchPrompt }).waitFor();
+    await assertDividerBeforeInput();
     await page.evaluate(() => window.promptSendFixture.accept());
+    await assertDividerBeforeInput();
     await page.evaluate(() => window.promptSendFixture.save());
+    await assertDividerBeforeInput();
     await page.evaluate(() => window.promptSendFixture.reply());
     const ownReply = page.locator('article.message.assistant').filter({ hasText: branchPrompt });
     const ownFork = ownReply.getByRole('button', { name: '从此处创建分支', exact: true });
     const ownReplyId = await ownReply.getAttribute('data-message-id');
     assert.ok(ownReplyId);
+    await assertDividerBeforeInput();
+    await dividerNode?.dispose();
     await ownFork.press('Enter');
     await ownFork.locator('[data-slot="spinner"]').waitFor();
     await page.evaluate(() => window.promptSendFixture.settleMessageFork('applied'));
@@ -3081,6 +3127,21 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     assert.ok(lastFork?.method === 'session.message.fork');
     assert.equal(lastFork.sessionId, 'message-fork-nested');
     assert.equal(lastFork.messageId, ownReplyId);
+    await openSource.click();
+    await ownReply.waitFor();
+    await inheritedOwnReply.waitFor({ state: 'hidden' });
+    await openSource.click();
+    await page.waitForFunction(
+      () => window.promptSendFixture.forkSelections().at(-1) === 'message-fork',
+    );
+    await branchReply.waitFor();
+    await ownReply.waitFor({ state: 'hidden' });
+    await page.evaluate(() => window.promptSendFixture.deleteForkSource('a'));
+    const unavailable = divider.getByRole('button', { name: '来源会话不可用', exact: true });
+    await unavailable.waitFor();
+    assert.equal(await unavailable.isDisabled(), true);
+    assert.equal(await branchReply.isVisible(), true);
+    assert.equal(await divider.count(), 1);
     assert.deepEqual(errors, []);
   } catch (error) {
     await page.screenshot({ path: path.join(artifact, `${theme}-message-fork-failure.png`) });

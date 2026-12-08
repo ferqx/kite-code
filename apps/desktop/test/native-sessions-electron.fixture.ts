@@ -169,6 +169,18 @@ try {
   );
   assert.equal(await page.getByRole('button', { name: '查看完整回复', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '收起完整回复', exact: true }).count(), 0);
+  const forkDivider = page.getByRole('button', { name: '从聊天中继续', exact: true });
+  await forkDivider.click();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
+  await forkDivider.waitFor({ state: 'hidden' });
+  await selectNativeFixtureSession(page, 'Renamed fork', forked);
+  await forkDivider.waitFor();
+  await openSessionTools(page);
+  assert.equal(await count(), 1);
+  phase('fork_source_returned');
   phase('delete_begin');
   await panel.getByRole('button', { name: '读取当前会话管理事实' }).click();
   await app.evaluate(

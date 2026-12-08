@@ -2815,6 +2815,8 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 封存消息由 [Native transcript](src/native-transcript.ts)按当前会话和已验证的来源 Store、Session、Run 归到原轮次的处理过程。共享 Conversation 允许展开这些历史过程，耗时与运行状态仍以原准入记录为准。模型正文、附件及相对文件链接继续走各自的已核实读取路径。
 
+「从聊天中继续」分隔线从会话 View 读取直接来源和保存的切点，在继承的最后一组可见历史之后绘制。来源导航复用侧栏的会话切换，只打开当前 Store 目录中的同项目顶层会话。分隔线在继承消息、续聊占位与正式消息之间的位置由[深浅主题浏览器回归](test/prompt-send-browser-runner.fixture.ts)覆盖，同一夹具核对重开、多级返回和来源删除。
+
 服务证明 `originMessage.completedReply` 后，Native 通过同一最终回复投影显示复制和时间。长正文的复制取当前读取范围内核实的全文。切点内的中间正文仍按过程显示。
 
 Windows Chrome 隔离回归在深浅两种窗口核对展开、收起和重开，PDF 卡片、PNG 缩略图、共享目录和相对路径均按原顺序显示，文件链接携带分支消息身份。[轮次 DOM 回归](test/isolated/native-transcript-dom.test.tsx)另核再次分支与截断历史。[配对 Service](../service/test/isolated/file-recovery-native.test.ts)验证两次分支后读取原图片，[SQLite 回归](../../packages/agent/test/isolated/storage/session-execution-root.test.ts)验证分支沿用有效工作目录。

@@ -5361,6 +5361,7 @@ export type SessionView = {
     ownerInstanceId?: string | null;
     ownerGeneration?: string;
   };
+  forkOrigin?: { sourceSessionId: string; sourceUpperSeq: string };
   runs: Array<{
     id: string;
     sessionId: string;

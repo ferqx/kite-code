@@ -1764,6 +1764,7 @@ export const SessionViewSchema = z.object({
     ownerInstanceId: id.nullable().optional(),
     ownerGeneration: sequence.optional(),
   }),
+  forkOrigin: z.object({ sourceSessionId: id, sourceUpperSeq: sequence }).optional(),
   runs: z.array(schemas.Run),
   executions: z.array(schemas.Execution),
   messages: z.array(schemas.Message),

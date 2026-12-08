@@ -122,6 +122,32 @@ function forkCreation(db: SqliteOperations, session: Row, subjectId: string, den
   return { command, request, receipt };
 }
 
+/** Direct source and cut for history presentation, including when the source was deleted. */
+export function readForkOrigin(db: SqliteOperations, session: Row) {
+  if (session.parent_id !== null) return;
+  const row = db.row(
+    `SELECT source.id AS source_id, json_extract(c.receipt_json,'$.sourceUpperSeq') AS upper_seq
+     FROM command c
+     JOIN session source ON source.id=json_extract(c.request_json,'$.fork.sourceSessionId')
+     WHERE c.session_id=? AND c.kind='session.create' AND c.status='applied'
+       AND source.id<>c.session_id AND source.parent_id IS NULL AND source.workspace_id=?
+       AND json_extract(c.receipt_json,'$.sessionId')=c.session_id
+       AND json_extract(c.receipt_json,'$.sourceSessionId')=source.id
+       AND json_extract(c.receipt_json,'$.sourceSelectionId')=json_extract(c.request_json,'$.fork.expectedContextSelectionId')`,
+    session.id!,
+    session.workspace_id!,
+  );
+  const upper = row?.upper_seq;
+  if (
+    typeof row?.source_id === 'string' &&
+    typeof upper === 'string' &&
+    /^(0|[1-9][0-9]{0,18})$/.test(upper) &&
+    BigInt(upper) <= 9223372036854775807n
+  )
+    return { sourceSessionId: row.source_id, sourceUpperSeq: upper };
+  return undefined;
+}
+
 function forkSelection(
   db: SqliteOperations,
   session: Row,

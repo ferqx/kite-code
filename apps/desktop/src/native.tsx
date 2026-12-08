@@ -8012,6 +8012,45 @@ function NativeDesktopContent({
     toolFactsById,
     transcript.turnActivity?.turnId,
   ]);
+  const forkOrigin = selection?.forkOrigin;
+  const forkAfter = useMemo(() => {
+    if (!forkOrigin) return undefined;
+    const upper = BigInt(forkOrigin.sourceUpperSeq);
+    for (let index = agentGroups.messages.length - 1; index >= 0; index--) {
+      const id = agentGroups.messages[index]!.id;
+      if (id === acceptedEditMessageId) continue;
+      const message = messagesById.get(id);
+      if (message && BigInt(message.seq) <= upper) return id;
+    }
+    return undefined;
+  }, [acceptedEditMessageId, agentGroups.messages, messagesById, forkOrigin]);
+  const forkSourceDirectory =
+    forkOrigin && selection && directory?.storeId === selection.storeId && !directory.unavailable
+      ? directory
+      : undefined;
+  const forkSource = forkSourceDirectory?.sessions.find(
+    (session) =>
+      session.id === forkOrigin?.sourceSessionId &&
+      session.workspaceId === selection?.session.workspaceId &&
+      session.parentSessionId === null &&
+      session.deletedAt === null,
+  );
+  const forkDivider: SessionPageProps['forkDivider'] =
+    forkOrigin &&
+    selected.current === selection?.session.id &&
+    !preparing &&
+    (forkAfter !== undefined || historyState.baselineReady)
+      ? {
+          afterMessageId: forkAfter ?? null,
+          sourceUnavailable: !!forkSourceDirectory && !forkSource,
+          onOpenSource:
+            forkSource && !state?.callerUnavailable && !state?.backgroundUnavailable
+              ? () => {
+                  if (selected.current === selection?.session.id) enterConversation(forkSource.id);
+                }
+              : undefined,
+        }
+      : undefined;
   const waitingForAgents = executionUnconfirmed
     ? undefined
     : nativeAgentWaitRemaining(selection, transcript.turnActivity?.turnId);
@@ -10333,6 +10372,7 @@ function NativeDesktopContent({
           ? []
           : agentGroups.messages
       }
+      forkDivider={pendingReading ? undefined : forkDivider}
       hideEmptyWelcome={
         !!visibleFirstPreparation ||
         (!preparing && rejectedInputs.size > 0) ||

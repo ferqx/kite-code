@@ -97,6 +97,7 @@ import {
   resetCompression,
   verifyCompressionModel,
 } from './compression-operations';
+import { readForkOrigin } from './context-lineage';
 import {
   applyMessageEdit,
   callContextSelection,
@@ -3327,6 +3328,7 @@ export class SqliteOperations {
           );
           const value = {
             session: this.session(session),
+            forkOrigin: readForkOrigin(this, session),
             ...(compressionContextUsage ? { compressionContextUsage } : {}),
             // Keep the original protocol anchor as well as current work after a long
             // conversation. Union identities once in the same reading transaction.

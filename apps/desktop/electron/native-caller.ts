@@ -2429,6 +2429,7 @@ export class NativeCaller {
                 : undefined,
             storeId: snapshot.view.storeId,
             session: snapshot.view.session,
+            forkOrigin: snapshot.view.forkOrigin,
             runs: snapshot.view.runs,
             // Same-selection refresh keeps readonly display facts, while all
             // actions still wait for fresh permissions. Real observation or

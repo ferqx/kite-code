@@ -669,6 +669,7 @@ export interface SessionReconciliation {
 }
 export interface SessionView {
   session: SessionRecord;
+  forkOrigin?: { sourceSessionId: string; sourceUpperSeq: string };
   compressionContextUsage?: {
     modelId: string;
     contextSelectionId: string;

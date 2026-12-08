@@ -10,6 +10,7 @@ import type {
   NativeConversationResult,
   NativeDraft,
   NativeRequest,
+  NativeSelection,
   NativeSessionSubmission,
   NativeState,
 } from '../src/native-bridge';
@@ -34,6 +35,7 @@ const persisted = JSON.parse(sessionStorage.getItem('prompt-fixture-history') ??
   epoch: number;
   sequence: number;
   histories: [string, Message[]][];
+  forkOrigins?: [string, NonNullable<NativeSelection['forkOrigin']>][];
   runs: [string, Run[]][];
   submissions: InputMetadata[];
   drafts: [string, FixtureDraft][];
@@ -184,6 +186,7 @@ const histories = new Map<string, Message[]>(
     ['b', []],
   ],
 );
+const forkOrigins = new Map(persisted?.forkOrigins);
 const runs = new Map<string, Run[]>(
   persisted?.runs ?? [
     ['a', []],
@@ -343,6 +346,7 @@ function persist() {
       epoch,
       sequence,
       histories: [...histories],
+      forkOrigins: [...forkOrigins],
       runs: [...runs],
       submissions,
       drafts: [...drafts],
@@ -394,6 +398,7 @@ const bridge: NativeBridge = {
         const id = current.sessionId === 'a' ? 'message-fork' : `${current.sessionId}-nested`;
         const { seq } = current.intent.boundary!;
         messageFork.newSessionId = id;
+        forkOrigins.set(id, { sourceSessionId: current.sessionId, sourceUpperSeq: seq });
         runs.set(id, []);
         histories.set(
           id,
@@ -845,6 +850,7 @@ const bridge: NativeBridge = {
             }),
           ...(withMessageFork && {
             canReadContext: true,
+            forkOrigin: forkOrigins.get(id),
             workspaceGit: {
               repository: true,
               branch: 'shared-checkout',
@@ -921,6 +927,13 @@ const control = {
     finish(phase);
   },
   messageForkSelectionPending: () => !!finishMessageForkSelection,
+  forkSelections: () =>
+    transport.requests.flatMap((request) =>
+      request.method === 'select' ? [request.sessionId] : [],
+    ),
+  deleteForkSource(sessionId: string) {
+    transport.deleteSessionFromService(sessionId);
+  },
   releaseMessageForkSelection() {
     const finish = finishMessageForkSelection;
     finishMessageForkSelection = undefined;

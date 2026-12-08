@@ -1,6 +1,7 @@
 import {
   ArrowDown01Icon,
   ArrowDown02Icon,
+  GitForkIcon,
   Link01Icon,
   Mail01Icon,
   ReduceParagraphIcon,
@@ -44,7 +45,7 @@ import {
   traceKey,
 } from './ConversationTrace';
 import { ClipboardWriteContext, CodeCopyEligibilityContext } from './clipboard';
-import { NativeButton } from './components/ui/button';
+import { NativeButton, Button as UiButton } from './components/ui/button';
 import { Collapsible, CollapsibleTrigger } from './components/ui/collapsible';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
@@ -995,6 +996,7 @@ export function Conversation({
   traceTurns = false,
   pendingTraceToolTurns,
   renderReasoning,
+  forkDivider,
   historyEntryFacts,
   plainHistoryFacts,
 }: {
@@ -1008,6 +1010,12 @@ export function Conversation({
   preserveReadingAnchor?: boolean;
   messageNavigation?: boolean;
   turnActivity?: TurnActivity;
+  /** A branch boundary follows a complete history entry, or precedes the first entry. */
+  forkDivider?: {
+    afterMessageId: string | null;
+    onOpenSource?: () => void;
+    sourceUnavailable?: boolean;
+  };
 
   selected: boolean;
   connected: boolean;
@@ -2947,6 +2955,17 @@ export function Conversation({
       restoredMarkerSignature,
       activeTurnId,
     ]);
+  const forkAfter = forkDivider?.afterMessageId;
+  const forkIndex = useMemo(() => {
+    if (forkAfter === null) return 0;
+    if (forkAfter === undefined) return -1;
+    const index = projection.visibleEntries.findIndex((segments) =>
+      segments.some(({ groups }) =>
+        groups.some((group) => group.some(({ id }) => id === forkAfter)),
+      ),
+    );
+    return index < 0 ? -1 : index + 1;
+  }, [forkAfter, projection.visibleEntries]);
   useLayoutEffect(() => {
     committedOpenTurns.current = openTurns;
     committedTraceProcesses.current = traceProcesses;
@@ -3110,7 +3129,7 @@ export function Conversation({
               data-measure-rows={measureOffscreenRows || undefined}
             >
               {!loading &&
-                (empty && !entryContent.length && emptyState !== null ? (
+                (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
                   <div className="welcome">
                     <h1>{emptyState?.title ?? (selected ? '从一个想法开始' : '继续你的工作')}</h1>
                     <p>
@@ -3124,7 +3143,29 @@ export function Conversation({
                   </div>
                 ) : (
                   <LatestReplyContext.Provider value={latestReply}>
-                    {entryContent}
+                    {forkDivider && forkIndex >= 0
+                      ? [
+                          ...entryContent.slice(0, forkIndex),
+                          <div
+                            key="fork-divider"
+                            className="conversation-fork-divider my-5 flex items-center gap-4"
+                            data-fork-divider=""
+                          >
+                            <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                            <UiButton
+                              variant="link"
+                              size="sm"
+                              disabled={!forkDivider.onOpenSource}
+                              onClick={forkDivider.onOpenSource}
+                            >
+                              <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
+                              {forkDivider.sourceUnavailable ? '来源会话不可用' : '从聊天中继续'}
+                            </UiButton>
+                            <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                          </div>,
+                          ...entryContent.slice(forkIndex),
+                        ]
+                      : entryContent}
                   </LatestReplyContext.Provider>
                 ))}
             </div>
