@@ -1,5 +1,10 @@
 import { type AgentClient, ClientError, type Command, type Session } from '@kite-ai/client';
-import type { NativeSessionFacts, NativeSessionSubmission } from '../src/native-bridge';
+import type { ForkReplySource } from '../src/message-fork';
+import {
+  isPendingSessionMutation,
+  type NativeSessionFacts,
+  type NativeSessionSubmission,
+} from '../src/native-bridge';
 
 function validNamespaceReport(value: unknown, omitted: unknown) {
   if (typeof omitted !== 'boolean' || !Array.isArray(value)) return false;
@@ -59,7 +64,8 @@ type Scope = {
   sessionId: string;
   workspaceId?: string;
 };
-type Source = 'selection' | 'directory';
+type Source = 'selection' | 'directory' | 'message';
+type Boundary = NonNullable<NativeSessionSubmission['intent']['boundary']>;
 type Observation = { scope: Scope; facts: NativeSessionFacts };
 type Entry = { observationId: number; state: NativeSessionSubmission; promise?: Promise<Command> };
 export class NativeSessionManagement {
@@ -104,7 +110,10 @@ export class NativeSessionManagement {
       throw new ClientError('capability_unavailable');
     const observationId = ++this.sequence;
     this.reading[source] = observationId;
-    const view = await this.client.getView(sessionId);
+    const view =
+      source === 'message'
+        ? await this.client.getSessionState(sessionId, { signal: AbortSignal.timeout(10000) })
+        : await this.client.getView(sessionId);
     if (this.reading[source] !== observationId || !this.same(scope, source))
       throw new ClientError('session_observation_changed');
     if (
@@ -132,10 +141,15 @@ export class NativeSessionManagement {
     return observed;
   }
   private async verify(observed: Observation, source: Source) {
-    const view = await this.client.getView(observed.scope.sessionId);
+    const view =
+      source === 'message'
+        ? await this.client.getSessionState(observed.scope.sessionId, {
+            signal: AbortSignal.timeout(10000),
+          })
+        : await this.client.getView(observed.scope.sessionId);
     if (
       !this.same(observed.scope, source) ||
-      (source === 'directory' && this.observed.directory !== observed)
+      (source !== 'selection' && this.observed[source] !== observed)
     )
       throw new ClientError('session_observation_changed');
     const original = observed.facts.session;
@@ -158,6 +172,7 @@ export class NativeSessionManagement {
     kind: NativeSessionSubmission['kind'],
     title?: string,
     source: Source = 'selection',
+    boundary?: Boundary,
   ) {
     const observed = this.observation(observationId, source),
       original = observed.facts.session;
@@ -168,7 +183,12 @@ export class NativeSessionManagement {
       throw new ClientError('invalid_session_title');
     if (kind === 'fork' && !this.client.serverInfo?.capabilities.includes('context'))
       throw new ClientError('capability_unavailable');
-    const key = JSON.stringify([observationId, kind, title ?? null]),
+    const key = JSON.stringify([
+        observationId,
+        kind,
+        title ?? null,
+        ...(boundary ? [boundary] : []),
+      ]),
       previous = this.entries.get(key);
     if (previous?.promise) return previous.promise;
     if (
@@ -178,25 +198,28 @@ export class NativeSessionManagement {
     )
       throw new ClientError('session_intent_consumed');
     if (
-      [...this.entries.values()].some((entry) =>
-        ['saved', 'submitting', 'unknown'].includes(entry.state.phase),
+      [...this.entries.values()].some(
+        ({ state }) =>
+          state.sessionId === original.id &&
+          state.intent.expectedStoreId === observed.scope.storeId &&
+          isPendingSessionMutation(state.phase),
       )
     )
       throw new ClientError('session_mutation_pending');
     if (this.entries.size >= 128) {
       const settled = [...this.entries].find(
         ([, entry]) =>
-          entry.state.source === 'directory' &&
+          entry.state.source !== undefined &&
           !entry.promise &&
           (entry.state.phase === 'applied' || entry.state.phase === 'failed') &&
-          entry.observationId !== this.observed.directory?.facts.observationId,
+          entry.observationId !== this.observed[entry.state.source]?.facts.observationId,
       );
       if (!settled) throw new ClientError('session_intent_limit');
       this.entries.delete(settled[0]);
     }
     const state: NativeSessionSubmission = {
       kind,
-      ...(source === 'directory' ? { source, label: original.title || '新对话' } : {}),
+      ...(source === 'selection' ? {} : { source, label: original.title || '新对话' }),
       phase: 'saved',
       sessionId: original.id,
       workspaceId: original.workspaceId,
@@ -206,6 +229,7 @@ export class NativeSessionManagement {
         ifRevision: original.controlRevision,
         expectedContextSelectionId: original.contextSelectionId,
         ...(kind === 'fork' ? { newSessionId: crypto.randomUUID() } : {}),
+        ...(boundary ? { boundary } : {}),
         ...(title === undefined ? {} : { title }),
       },
     };
@@ -222,13 +246,18 @@ export class NativeSessionManagement {
         const input = state.intent;
         const result =
           kind === 'fork'
-            ? await this.client.forkSession(state.sessionId, {
-                expectedStoreId: input.expectedStoreId,
-                commandId: input.commandId,
-                expectedContextSelectionId: input.expectedContextSelectionId,
-                newSessionId: input.newSessionId!,
-                title: input.title!,
-              })
+            ? await this.client.forkSession(
+                state.sessionId,
+                {
+                  expectedStoreId: input.expectedStoreId,
+                  commandId: input.commandId,
+                  expectedContextSelectionId: input.expectedContextSelectionId,
+                  newSessionId: input.newSessionId!,
+                  title: input.title!,
+                  ...(input.boundary ? { boundary: input.boundary } : {}),
+                },
+                source === 'message' ? { signal: AbortSignal.timeout(15000) } : undefined,
+              )
             : kind === 'rename'
               ? await this.client.renameSession(state.sessionId, {
                   expectedStoreId: input.expectedStoreId,
@@ -267,6 +296,73 @@ export class NativeSessionManagement {
     await submitted.catch(() => {});
     return structuredClone(entry.state);
   }
+  async forkFromMessage(
+    session: Session,
+    boundary: Boundary,
+    reply: ForkReplySource,
+  ): Promise<NativeSessionSubmission> {
+    const { observationId } = await this.observe(session.id, 'message');
+    const {
+      facts: { session: observed },
+      scope,
+    } = this.observation(observationId, 'message');
+    if (
+      observed.workspaceId !== session.workspaceId ||
+      observed.contextSelectionId !== session.contextSelectionId
+    )
+      throw new ClientError('session_observation_changed');
+    if (reply.kind === 'local') await this.verifyLocalReply(scope, observed, boundary, reply.runId);
+    const name = Array.from(observed.title.trim() || '新对话')
+      .slice(0, 120)
+      .join('');
+    const title = `${name}（分支）`;
+    const submitted = this.submit(observationId, 'fork', title, 'message', boundary);
+    const entry = this.entries.get(JSON.stringify([observationId, 'fork', title, boundary]))!;
+    await submitted.catch(() => {});
+    return structuredClone(entry.state);
+  }
+  private async verifyLocalReply(
+    scope: Scope,
+    session: Session,
+    boundary: Boundary,
+    runId: string,
+  ) {
+    const signal = AbortSignal.timeout(10000);
+    const [run, history] = await Promise.all([
+      this.client.getRun(runId, { signal }),
+      this.client.listSessionHistoryEntries(
+        session.id,
+        {
+          storeId: scope.storeId,
+          afterSeq: String(BigInt(boundary.seq) - 1n),
+          upperSeq: session.nextSeq,
+        },
+        { signal },
+      ),
+    ]);
+    const [replyEntry, ...later] = history.entries;
+    if (
+      run.id !== runId ||
+      run.sessionId !== session.id ||
+      run.status !== 'completed' ||
+      run.isActive ||
+      history.storeId !== scope.storeId ||
+      history.sessionId !== session.id ||
+      history.upperSeq !== session.nextSeq ||
+      replyEntry?.id !== boundary.messageId ||
+      replyEntry.runId !== runId ||
+      replyEntry.firstSeq !== boundary.seq ||
+      replyEntry.lastSeq !== boundary.seq ||
+      later.some((entry) => entry.runId === runId)
+    )
+      throw new ClientError('context_boundary_invalid');
+  }
+  messageSubmission(commandId: string) {
+    const entry = [...this.entries.values()].find(
+      ({ state }) => state.source === 'message' && state.intent.commandId === commandId,
+    );
+    return entry ? structuredClone(entry.state) : undefined;
+  }
   directorySubmission(commandId: string) {
     const entry = [...this.entries.values()].find(
       ({ state }) => state.source === 'directory' && state.intent.commandId === commandId,
@@ -299,6 +395,7 @@ export class NativeSessionManagement {
         receipt.sourceSessionId !== state.sessionId ||
         receipt.sourceSelectionId !== input.expectedContextSelectionId ||
         receipt.sessionId !== input.newSessionId ||
+        (input.boundary && receipt.sourceUpperSeq !== input.boundary.seq) ||
         !validNamespaceReport(receipt.namespaceReport, receipt.omittedExtensionState) ||
         typeof receipt.selectionId !== 'string'
       )
@@ -337,13 +434,16 @@ export class NativeSessionManagement {
     );
     if (!entry) throw new ClientError('session_intent_missing');
     if (
-      entry.state.source === 'directory' &&
+      entry.state.source !== undefined &&
       entry.state.intent.expectedStoreId !== this.client.serverInfo?.storeId
     )
       throw new ClientError('session_scope_mismatch');
     if (entry.promise) return entry.promise;
     entry.promise = this.client
-      .getCommand(commandId)
+      .getCommand(
+        commandId,
+        entry.state.source === 'message' ? { signal: AbortSignal.timeout(10000) } : undefined,
+      )
       .then((command) => {
         this.apply(entry.state, command);
         return command;

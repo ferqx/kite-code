@@ -3,28 +3,38 @@ import { frozenTokenModel, modelInputCapacity } from '../../context-estimate';
 import { canonicalJson } from '../../json';
 import type { PlanExecutionInput, Store } from '../port';
 import { AgentError, type CompressionRecord, type Json } from '../types';
-import { filter, selected } from './context-selection-operations';
+import { filter, selected } from './context-ranges';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { assertInputBoundary } from './input-operations';
 import { identity, sessionScope } from './model-input-operations';
 import type { SqliteOperations } from './operations';
 export const historyOnlyCompression = (alias = 'message') =>
   `NOT EXISTS(SELECT 1 FROM execution compression_execution JOIN json_each(json_extract(${alias}.source_json,'$.sourceIds')) compression_origin ON compression_origin.value=compression_execution.id WHERE ${alias}.role='assistant' AND compression_execution.kind='model' AND json_extract(compression_execution.decision_source_json,'$.compressionId') IS NOT NULL)`;
-export function activeCompression(
+/** An explicit reset ends inheritance. Undefined means the selection has no event at the cut. */
+export function compressionAt(
   db: SqliteOperations,
   sessionId: string,
   selectionId: string,
   upper: string,
-): CompressionRecord | undefined {
+): CompressionRecord | null | undefined {
   const row = db.row(
     "SELECT request_json,kind FROM context_snapshot WHERE session_id=? AND selection_id=? AND kind IN('compression','compression_reset') AND seq<=? ORDER BY seq DESC LIMIT 1",
     sessionId,
     selectionId,
     BigInt(upper),
   );
-  return row?.kind === 'compression'
+  if (!row) return undefined;
+  return row.kind === 'compression'
     ? (JSON.parse(String(row.request_json)) as CompressionRecord)
-    : undefined;
+    : null;
+}
+export function activeCompression(
+  db: SqliteOperations,
+  sessionId: string,
+  selectionId: string,
+  upper: string,
+): CompressionRecord | undefined {
+  return compressionAt(db, sessionId, selectionId, upper) ?? undefined;
 }
 function contextAddedAfter(
   db: SqliteOperations,

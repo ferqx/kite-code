@@ -77,6 +77,10 @@ Files 写入检查点从原成功模型请求确定触发消息。带文件的�
 
 带文件工作副本的会话通过现有 Service Fork 接口保留所选消息和原附件引用，并重建 Files 检查点。准备工作副本的内部记录在回执中标记省略。源会话删除后，分支仍可按自身权限读取保留的所选附件。继承的检查点经所选消息、封存模型调用及原附件绑定核对，并按当前分支独立审批恢复。覆盖入口见[真实配对分叉回归](test/isolated/file-checkpoint-fork.test.ts)。
 
+Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息的历史切点交给 Core 核验。响应及已保存回执仍报告实际包含上界 `sourceUpperSeq`。 [Store 边界](../../packages/agent/src/storage/sqlite/context/README.md)
+
+公开 Run 的可选 `compressionReset` 由 Store 核对已保存的原重置命令后提供。轻量会话状态、完整 View 和单条 Run 保持同一判定，客户端据此避免为维护操作生成聊天计时行。原重置状态和回执仍可读取。 [压缩 owner](../../packages/agent/src/storage/sqlite/context/compression.README.md)
+
 [最终 Files 目录装配](src/file-checkpoint-configuration.ts)统一英文工具与 path 说明：三种模式均支持普通外部读取、写入和编辑，请求批准先人批，有效 Full 直接授权；默认 Auto 直接执行可核实的普通工作区读取、写入和编辑。外部写入及编辑先自动审核，普通外部文本隔离读取后仅对存在正文审核释放，缺失直接反馈。获准且可安全编辑的外部读取才有完整基线。准确附件和当前计划仍保专用范围，参数语义和版本不变；Files 批准不授予其他工具权限，Shell 的独立请求仍经过自身策略和原任务限制。普通文件确定缺失以成功观察及 `exists:false` 进入下一模型，不造正文或基线；私有文件缺失、保护失败与损坏不因此降成正常观察。[三模式目录及结果回归](test/isolated/full-external-files.test.ts)核实际默认装配和下一模型交接；UI 与真实模型资格另由实际观察及原测试记录说明。
 
 2026-11-16，macOS ARM64／Bun1.4.4：默认装配的[私有读取冷恢复](test/isolated/private-read-recovery.test.ts)4项87断言与[真实工作树冷恢复](test/isolated/worktree-read-recovery.test.ts)1项32断言同次通过。前者核审核落库后 SIGKILL 的零正文发布／零新增读取执行与审查，后者核原 epoch 1 Model／Files 调用恢复、exit 后回原根，均经真实 HTTP。未逐 syscall 计数，也不代替 Shell 执行、其他平台或真实客户端验收；准确边界见 [Files owner](../../packages/agent/src/tools/files/README.md#auto-文本读取的私有快照)。
@@ -269,6 +273,8 @@ Session 管理提供 `POST /v1/sessions/{id}/fork`、`/rename`、`/delete`，输
 
 Fork 的 view、history 和 Context 通过 readonly `getMessageOrigin` 核 sealed SQL 出处，公开有限 `originMessage` 原 Store/Session/Message/Run。原 Model output BodyRef/Execution scope 不变，正文从原 Session 的具名 GET 完整读取；未来 Part 保预览并标 `unsupported`，不能猜测解释或自动调用模型。每次 GET 的 `snapshotCursor` 是该次一致读水位，正文/hash/原请求身份保持不可变。[真实 HTTP/SDK 管理](../../tests/isolated/unified-agent/client-session-management.test.ts)和[17MiB Fork](../../tests/isolated/unified-agent/client-fork.test.ts)记录相应资格。
 
+分支消息确实复制了源轮次的最终回复时，服务发布可选 `originMessage.completedReply`。Core 从已验证的原消息、完成 Run 和最后一次成功的普通 Model 调用证明该标记。客户端可用它核对再次 Fork 的切点。 [Core 分支回归](../../packages/agent/test/isolated/context/fork.test.ts)
+
 恢复后，[Core sealed SQL](../../packages/agent/src/storage/sqlite/fork-operations.ts)的 `getMessageOrigin` 另返回原 Message 所绑定 Command 或 Run 的固定 `originStoreId`；Service 用它投影普通用户／Model／Tool 的原 `originMessage.storeId`，不以当前准入 Store 替换。原大 Model 的私有 output head 仍可提供原 Store，head 不进入公共 DTO；缺少原 Store 证明的普通记录保预览且不补出处。该只读 SQL 不取来源 Run 后来的状态，不取得控制或重放资格。公开完整 snapshot 仍使用当前 Store，Core 独立核原 Model／Run／Command 及每段 Artifact 出处。[投影回归](test/message-response.test.ts)核当前读取身份与原出处各自保持；[安装版问答恢复](../desktop/test/isolated/native-restored-questionnaire-bundle.test.ts)核源会话和 Fork 的完整已回答记录，准确范围归[Native owner](../desktop/README.md#原轮次阅读聚合与问答回执)。此前[完整正文窗口](../desktop/test/isolated/native-restored-output-bundle.test.ts)及其输入范围归[正文 owner](../desktop/README.md#恢复后封存-model-正文)，本轮原 17MiB HTTP／SDK Fork 复验通过。仅 Core 私有 Store 返回值增加可选出处；HTTP schema 和持久格式保持，其他恢复组合仍按原计划核对。
 
 Session 原始记录导出使用可选 `session_exports` 与四个有限 GET：`/v1/sessions/{id}/export/manifest`、`/records`、`/text`、`/verify`。每次请求核原 Store、宿主主体、root/真实 child 关系和冻结 manifest，Cookie gateway 仅提供这四个明确映射。11 个 section 是目的明确的原始导出投影，排除 owner/锁/宿主配置/凭据；未知 Part、extension JSON 与 Fork provenance 保留原文本，超过 64KiB 的实际文本列通过原行/字段分块，不从 payload hash 生成授权。每页最多 200 行并有局部字节预算，无累计截断；最终短只读事务重新核完整读集。回复保持 no-store/nosniff，读取不发模型、恢复或业务写入。[实际 HTTP/Cookie 导出](../../tests/isolated/unified-agent/session-export.test.ts)2/50 验证 210 条、9MiB 未来原文、17MiB 原 scope 媒体、物理截断、外部提交和冷只读。完成标记仅证明原始记录/文本，媒体仍须具名原 scope reader；它不构成数据库或跨介质备份。
@@ -324,6 +330,8 @@ Cookie 建立、续期、删除及 gateway close 只改变本浏览器的访问�
 SSE 从单一扫描游标读取持久变更。未来、过期或格式错误的游标在 ready 前拒绝；ready 和 heartbeat 无 ID。过滤后的 checkpoint 只有在其一致页面中此前所有可见变更都已发送后才推进。`Change.objectId` 是有限不透明通知标识，可以是普通对象 ID、带点号的扩展 namespace 与带斜线或 Unicode 的 record key；上界385字符来自 Store 的128字符 namespace、一个分隔符及256字符 key，不作为路径或执行权使用。Store、Session、Command 等普通 ID 保持原约束。唯一 [schema](src/http/schema/index.ts) 与生成 Client 校验器/OpenAPI 同步；[真实扩展事件回归](test/isolated/extension-changes.test.ts)核原 SQLite 事件逐条通过 HTTP/Client、无 reset、完整原 ACK 和零额外执行。订阅缓存有界，超限只关闭该订阅，不改变执行。关闭先结束 stream，再 drain Runtime 和 Store，最后停止 HTTP。
 
 当前接口支持 Workspace/Session 创建与读取、`run.start`、准确 `command.cancel`、通用 `extension.invoke` Action、扩展目录与 Query、Command/Run/Execution 读取、History 和变更 stream。Model Tool 和 Action child operation 使用与直接宿主相同的 Runtime 路径。Action 是 root Job Execution，不创建 Model Run。Query 返回通用 PublicView，使用 Session 范围只读投影，不创建 Execution；可选 JSON `input` 缺省为 `{}`，编码后最多 8192 字符。生产默认装配、完整管理能力和发行资格继续由 V1.3 计划记录。
+
+`run.start.edit` 可在当前根 Session 编辑已保存的普通用户消息。目标 ID、序号、期望 selection 与历史水位进入原请求摘要。一次 SQLite 事务选择目标之前的上下文并受理改写输入，核验附件与已保存消息相同。投递失败或切点不符时可按原 Command 核对结果。
 
 ### 多主子会话流与读取压力
 
@@ -1199,7 +1207,7 @@ SQLite 增量恢复证明由 Agent Store 的正常事务维护，公开 HTTP 保
 
 ## 上下文统计观察
 
-`GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...` 以原 Model 输入的主体、Store、Session 权限读取所选历史和已封存来源布局，返回预测和本会话累计实际用量。显式传入 `includeBreakdown=true` 时，响应附带按原封存来源归类的本地估算与有界名称列表。原查询继续返回原字段。模型设置读取另公开配置可用模型的显示窗口和可核实的输入预算。未声明窗口时，显示窗口使用与压缩维护相同的 256K 估值。查询为只读，多次观察可复用 Core 的有界分词计数。同一快照游标用于客户端匹配已核实的显示结果。默认自动压缩使用当次实际工具和可复用的实测输入基线加新增估算，按本次模型的有效维护水位判断。摘要记录保留触发投影和同口径的替换估算。 [Core 用量规则](../../packages/agent/src/context-estimate.README.md) · [冷读取回归](test/isolated/context-token-estimate.test.ts)
+`GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...` 以原 Model 输入的主体、Store、Session 权限读取所选历史和已封存来源布局，返回预测和本会话累计实际用量。显式传入 `includeBreakdown=true` 时，响应附带按原封存来源归类的本地估算与有界名称列表。原查询继续返回原字段。模型设置与上下文估算都可通过 `includeModelBinding=true` 读取可用于相等校验的模型绑定摘要。估算字段来自该次 Model 执行结算时封存的绑定，模型设置字段来自当前生效配置。旧查询格式保持。模型设置读取另公开配置可用模型的显示窗口和可核实的输入预算。未声明窗口时，显示窗口使用与压缩维护相同的 256K 估值。查询为只读，多次观察可复用 Core 的有界分词计数。同一快照游标用于客户端匹配已核实的显示结果。默认自动压缩使用当次实际工具和可复用的实测输入基线加新增估算，按本次模型的有效维护水位判断。摘要记录保留触发投影和同口径的替换估算。 [Core 用量规则](../../packages/agent/src/context-estimate.README.md) · [冷读取回归](test/isolated/context-token-estimate.test.ts)
 
 
 ## 普通输入与旧处理记录

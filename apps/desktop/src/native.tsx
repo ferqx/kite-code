@@ -18,6 +18,8 @@ import {
   Button as DesktopButton,
   type Message as DesktopMessage,
   joinPromptReferences,
+  MessageEditButton,
+  MessageForkButton,
   NativeButton,
   type OutputLibraryItem,
   outputLibraryFileKey,
@@ -65,6 +67,8 @@ import type {
   NativeFileChangeDetail,
 } from './file-changes-bridge';
 import { inputImageCount } from './input-images-bridge';
+import { editableUserMessage } from './message-edit';
+import { forkReplySource } from './message-fork';
 import {
   nativeAgentActivityForTool,
   nativeAgentWaitRemaining,
@@ -95,6 +99,7 @@ import type {
   NativeSessionSubmission,
   NativeState,
 } from './native-bridge';
+import { isPendingSessionMutation } from './native-bridge';
 import type { NativeBrowserBridge } from './native-browser-bridge';
 import { NativeBrowserLeaseControls } from './native-browser-lease-controls';
 import { NativeBrowserPane } from './native-browser-pane';
@@ -122,7 +127,7 @@ import {
 import { NativeDisplayCache } from './native-display-cache';
 import { useNativeEnvironment } from './native-environment';
 import { useNativeErrorFeedback } from './native-error-feedback';
-import { nativeExecutionObservation } from './native-execution-observation';
+import { nativeExecutionObservation, nativeHasUnsettledWork } from './native-execution-observation';
 import { NativeExtensions } from './native-extensions';
 import { NativeOperationDiff } from './native-file-changes';
 import { NativeFilePreviewStatus } from './native-file-preview-status';
@@ -151,6 +156,7 @@ import { submitLocalOfficeRequest } from './native-local-request-submit';
 import { nativeMcpLoginQuestionCopy } from './native-mcp-auth-status';
 import { nativeMcpRegistrationQuestionCopy } from './native-mcp-registration-question';
 import { humanReadableOperationError, NativeToast } from './native-message';
+import { useNativeMessageEditor } from './native-message-editor';
 import { NativeMessageText } from './native-message-text';
 import { createNativeModelInputPort } from './native-model-input';
 import { readNativeModelOutput, readNativeReasoning } from './native-model-output';
@@ -220,7 +226,11 @@ import {
   nativeReplyKey,
   useNativeRuns,
 } from './native-transcript';
-import { NativeTranscriptDisplay, visibleCompressionMessages } from './native-transcript-display';
+import {
+  NativeTranscriptDisplay,
+  visibleCompressionMessages,
+  visibleEditPrefix,
+} from './native-transcript-display';
 import { useNativeTurnNotifications } from './native-turn-notifications';
 import { NativePendingAttachments, NativeUserImages } from './native-user-images';
 import {
@@ -744,6 +754,8 @@ function NativeDesktopContent({
   const sessionDialogTrigger = useRef<HTMLButtonElement | null>(null);
   const sessionMutationFlight = useRef(false);
   const [sessionMutationPending, setSessionMutationPending] = useState(false);
+  const messageForkFlights = useRef(new Map<string, string>());
+  const [, updateMessageForks] = useState(0);
   const [worktreeExitPending, setWorktreeExitPending] = useState(false);
   const worktreeExitRead = useRef<object | undefined>(undefined);
   const [worktreeExitNotice, setWorktreeExitNotice] = useState<{
@@ -1090,14 +1102,28 @@ function NativeDesktopContent({
   const sessionMutationResults = useMemo(
     () =>
       state?.sessionSubmissions?.flatMap(({ source, kind, phase, intent, label }) =>
-        source === 'directory' &&
+        (source === 'directory' || source === 'message') &&
         phase === 'unknown' &&
         intent.expectedStoreId === directory?.storeId
-          ? [{ id: intent.commandId, label: `${kind === 'rename' ? '重命名' : '删除'} · ${label}` }]
+          ? [
+              {
+                id: intent.commandId,
+                label: `${kind === 'fork' ? '创建分支' : kind === 'rename' ? '重命名' : '删除'} · ${label}`,
+              },
+            ]
           : [],
       ),
     [state?.sessionSubmissions, directory?.storeId],
   );
+  const sessionStoreId = state?.selection?.storeId ?? directory?.storeId;
+  const pendingSessionMutationIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const { phase, sessionId, intent } of state?.sessionSubmissions ?? []) {
+      if (intent.expectedStoreId === sessionStoreId && isPendingSessionMutation(phase))
+        ids.add(sessionId);
+    }
+    return ids;
+  }, [state?.sessionSubmissions, sessionStoreId]);
   const [failedReads, setFailedReads] = useState<{
     state?: string;
     directory?: string;
@@ -2539,6 +2565,19 @@ function NativeDesktopContent({
     !preparationPage && !utilityView && selection?.session.id === selected.current
       ? selection
       : undefined;
+  // An acknowledged fork can open before the target appears in the directory.
+  const environmentPreview =
+    pendingReading ??
+    cachedComposer ??
+    (selectionHandoff &&
+    !preparationPage &&
+    !utilityView &&
+    directory &&
+    !directory.unavailable &&
+    frame.pendingSessionId &&
+    frame.pendingSessionId === selected.current
+      ? { storeId: directory.storeId, sessionId: frame.pendingSessionId }
+      : undefined);
   const pageHistory = useNativePageHistory(
     nativeWindow && startup === 'ready' ? searchStore : undefined,
     primaryUtility ?? (preparationPage ? 'new' : 'conversation'),
@@ -3220,7 +3259,7 @@ function NativeDesktopContent({
     generation: state?.generation ?? generation.current,
     historyEpoch: state?.historyEpoch ?? 0,
     selection: displayedSelection ? state?.selection : undefined,
-    preview: pendingReading ?? cachedComposer,
+    preview: environmentPreview,
     revision: state?.selectedEnvironmentRevision ?? state?.environmentRevision ?? 0,
     unavailable:
       state?.environmentReadUnavailable ??
@@ -3786,7 +3825,7 @@ function NativeDesktopContent({
   const currentModel = resolvedChoice?.identity === choiceIdentity ? resolvedChoice : undefined;
   const selectedModelId =
     modelChoices.current.get(choiceKey)?.modelId ?? currentModel?.choice?.modelId;
-  const compressionModel =
+  const confirmedNextModel =
     nextModelReady && currentModel?.choice?.modelId === selectedModelId
       ? currentModel?.choice
       : undefined;
@@ -3811,6 +3850,7 @@ function NativeDesktopContent({
     suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
     modelRevision: settingsRevision,
     modelId: selectedModelId,
+    modelBindingDigest: contextModel?.modelBindingDigest,
     modelContextWindow: contextModel?.contextWindowTokens,
   });
   const usageLoadingAvailable =
@@ -4941,6 +4981,7 @@ function NativeDesktopContent({
     if (
       sessionDialogTarget.current ||
       sessionMutationFlight.current ||
+      pendingSessionMutationIds.has(sessionId) ||
       !directory ||
       directory.unavailable
     )
@@ -5033,6 +5074,12 @@ function NativeDesktopContent({
       if (!isCurrentRead(current, epoch)) return;
       if (result && 'submission' in result && result.kind === 'session.directory.result') {
         showSessionMutationResult(result.submission);
+      } else if (
+        result &&
+        'submission' in result &&
+        result.kind === 'session.message.fork.result'
+      ) {
+        showMessageForkResult(result.submission);
       }
     } catch {
       if (isCurrentRead(current, epoch))
@@ -6149,9 +6196,9 @@ function NativeDesktopContent({
         entry.phase === 'unknown',
     );
     const commandId = existing?.intent.commandId ?? crypto.randomUUID();
-    if (!existing && selectedModelId && !compressionModel)
+    if (!existing && selectedModelId && !confirmedNextModel)
       return showCompressionRejection('model_unavailable');
-    const model = existing ? existing.intent : compressionModel;
+    const model = existing ? existing.intent : confirmedNextModel;
     const reportCompressionFailure = (
       cause?: unknown,
       rejected = false,
@@ -6223,7 +6270,13 @@ function NativeDesktopContent({
     }
   }
   function sendInput() {
-    if (!bridge || !selection || worktreeExitRead.current) return;
+    if (
+      !bridge ||
+      !selection ||
+      selected.current !== selection.session.id ||
+      worktreeExitRead.current
+    )
+      return;
     const images = imageDrafts.get(imageScope(selection.storeId, selection.session.id));
     const files = imageDrafts.files(imageScope(selection.storeId, selection.session.id));
     const draftKey = imageScope(selection.storeId, selection.session.id);
@@ -6290,6 +6343,7 @@ function NativeDesktopContent({
       return;
     }
     void writeInput(async () => {
+      messageEditor.discardUnsent();
       const current = state?.generation ?? 0,
         nonce = viewIntent.current,
         sessionId = selection.session.id,
@@ -7522,6 +7576,31 @@ function NativeDesktopContent({
     displayedFirstWorktreeStatus !== 'failed'
       ? firstSubmission.commandId
       : undefined;
+  const editorScope =
+    state && selection && selected.current === selection.session.id && !preparing
+      ? {
+          generation: state.generation,
+          storeId: selection.storeId,
+          sessionId: selection.session.id,
+          viewSelection: selection.viewSelection ?? selection.viewGeneration,
+          historyEpoch: state.historyEpoch ?? 0,
+        }
+      : undefined;
+  const messageEditor = useNativeMessageEditor(bridge, editorScope);
+  const { acceptedTarget: accepted, acknowledge: acknowledgeMessageEdit } = messageEditor;
+  const acceptedTarget =
+    accepted &&
+    accepted.storeId === selection?.storeId &&
+    accepted.sessionId === selection.session.id &&
+    !displayMessages.some((message) =>
+      savedNativeInput(message, accepted.inputCommandId, accepted, selection),
+    )
+      ? accepted
+      : undefined;
+  const acceptedEditMessageId = acceptedTarget?.message.id;
+  useEffect(() => {
+    if (accepted && !acceptedTarget) acknowledgeMessageEdit(accepted.inputCommandId);
+  }, [accepted, acceptedTarget, acknowledgeMessageEdit]);
   const messageModels = useMemo(() => {
     const creationUpper = executionObservation?.session.nextSeq ?? selection?.session.nextSeq;
     const knownExecutions = new Set(executionRecords?.map(({ id }) => id));
@@ -7694,29 +7773,38 @@ function NativeDesktopContent({
         hasAttachments: firstHasAttachments,
       });
     }
+    const visible = insertWorktreePreparation(
+      visibleCompressionMessages(models),
+      preparationWorktrees,
+      (commandId) => {
+        if (firstVisible && !firstSaved && firstSubmission.commandId === commandId)
+          return commandId;
+        return (
+          selection &&
+          displayMessages.find((message) =>
+            savedNativeInput(
+              message,
+              commandId,
+              {
+                storeId: selection.storeId,
+                sessionId: selection.session.id,
+              },
+              selection,
+            ),
+          )?.id
+        );
+      },
+    );
+    if (!acceptedTarget) return groupNativeToolMessages(visible);
+    const { message, text, inputCommandId } = acceptedTarget;
+    const prefix = visibleEditPrefix(visible, message.id, text);
+    const staged = desktopMessages([{ ...message, content: text, deferredText: undefined }])[0]!;
     return groupNativeToolMessages(
-      insertWorktreePreparation(
-        visibleCompressionMessages(models),
-        preparationWorktrees,
-        (commandId) => {
-          if (firstVisible && !firstSaved && firstSubmission.commandId === commandId)
-            return commandId;
-          return (
-            selection &&
-            displayMessages.find((message) =>
-              savedNativeInput(
-                message,
-                commandId,
-                {
-                  storeId: selection.storeId,
-                  sessionId: selection.session.id,
-                },
-                selection,
-              ),
-            )?.id
-          );
-        },
-      ),
+      prefix.some((row) => row.id === message.id)
+        ? prefix.map((row) =>
+            row.id === message.id ? { ...row, presentationKey: inputCommandId } : row,
+          )
+        : [...prefix, { ...staged, presentationKey: inputCommandId }],
     );
   }, [
     preparing,
@@ -7748,6 +7836,7 @@ function NativeDesktopContent({
     historyState.phase,
     preparationWorktrees,
     selection,
+    acceptedTarget,
   ]);
   const pendingTraceToolTurns = toolMessages.loading ? new Set<string>() : undefined;
   let waitingForVisibleSavedTools = false;
@@ -7765,10 +7854,11 @@ function NativeDesktopContent({
       if (openTerminalTurns.has(turnId)) waitingForVisibleSavedTools = true;
     }
   }
-  const messagesById = useMemo(
-    () => new Map(displayMessages.map((message) => [message.id, message])),
-    [displayMessages],
-  );
+  const messagesById = useMemo(() => {
+    const values = new Map(displayMessages.map((message) => [message.id, message]));
+    if (acceptedTarget) values.set(acceptedTarget.message.id, acceptedTarget.message);
+    return values;
+  }, [displayMessages, acceptedTarget]);
   const toolFactsById = useMemo(
     () => new Map(toolMessages.entries.map((fact) => [fact.messageId, fact])),
     [toolMessages.entries],
@@ -7837,7 +7927,12 @@ function NativeDesktopContent({
   let latestFinalReply: (typeof messageModels)[number] | undefined;
   for (let index = messageModels.length - 1; index >= 0; index--) {
     const message = messageModels[index]!;
-    if (message.role === 'assistant' && message.finalReply && message.settled && message.text) {
+    if (
+      message.role === 'assistant' &&
+      message.finalReply &&
+      message.settled &&
+      (message.text || message.copyText)
+    ) {
       latestFinalReply = message;
       break;
     }
@@ -8606,8 +8701,8 @@ function NativeDesktopContent({
             selection={selection}
             submissions={state.contextSubmissions}
             compressionSubmissions={state.compressionSubmissions}
-            compressionModel={compressionModel}
-            compressionModelUnavailable={!!selectedModelId && !compressionModel}
+            compressionModel={confirmedNextModel}
+            compressionModelUnavailable={!!selectedModelId && !confirmedNextModel}
             onInspectModel={(executionId) =>
               setModelInputTarget({ executionId, revision: Date.now() })
             }
@@ -8861,6 +8956,7 @@ function NativeDesktopContent({
       }
     },
   });
+  const isEditingMessage = (id: string) => messageEditor.draft?.messageId === id;
   const renderNativeAttachments: NonNullable<SessionPageProps['renderMessageAttachments']> = (
     model,
   ) => {
@@ -8914,6 +9010,105 @@ function NativeDesktopContent({
     !selection.viewLoading &&
     historyState.phase === 'complete' &&
     !directory?.unavailable;
+  const messageActionsBlocked =
+    !messageReadAvailable || !!activeExecutionRun || executionUnconfirmed;
+  const editActionsBlocked =
+    messageActionsBlocked || nativeHasUnsettledWork(executionRuns, executionRecords);
+  const messageForks = state?.sessionSubmissions ?? [];
+  const forkScope =
+    editorScope &&
+    JSON.stringify([editorScope.generation, editorScope.storeId, editorScope.sessionId]);
+  const messageForkPending = forkScope && messageForkFlights.current.get(forkScope);
+  const sessionMutationUnsettled =
+    !!editorScope && pendingSessionMutationIds.has(editorScope.sessionId);
+  // Forks are top-level sessions. Only sub-agent navigation has a parent session.
+  const canForkMessage = !!selection?.canReadContext && selection.session.parentSessionId === null;
+  const canForkReply = (row: DesktopMessage, message: Message | undefined) =>
+    row.finalReply && !!forkReplySource(message);
+  const forkToQuery = (messageId: string) =>
+    editorScope &&
+    messageForks.find(
+      ({ source, sessionId, phase, intent }) =>
+        source === 'message' &&
+        phase === 'unknown' &&
+        sessionId === editorScope.sessionId &&
+        intent.expectedStoreId === editorScope.storeId &&
+        intent.boundary?.messageId === messageId,
+    );
+  function showMessageForkResult(submission: NativeSessionSubmission) {
+    if (submission.phase === 'unknown')
+      showOperationMessage('分支创建结果待确认，可从原消息或项目栏查询。');
+    else if (submission.phase === 'failed') {
+      showOperationMessage(
+        submission.error === 'context_execution_unsettled'
+          ? '会话还有未结算的任务，完成后可以创建分支。'
+          : submission.error === 'context_boundary_invalid' ||
+              submission.error === 'context_boundary_unpaired'
+            ? '这条消息当前不能作为分支切点。'
+            : directorySessionError(submission.error),
+      );
+    }
+  }
+  async function forkFromMessage(message: Message) {
+    const scope = editorScope;
+    if (!scope || !forkScope || !canForkMessage || messageForkFlights.current.has(forkScope))
+      return;
+    const previous = forkToQuery(message.id);
+    if (!previous && (messageActionsBlocked || sessionMutationUnsettled || messageEditor.draft))
+      return;
+    const epoch = readLifecycle.current.epoch,
+      nonce = viewIntent.current;
+    const current = () =>
+      isCurrentRead(scope.generation, epoch, nonce) && selected.current === scope.sessionId;
+    if (!current()) return;
+    showOperationMessage();
+    messageForkFlights.current.set(forkScope, message.id);
+    updateMessageForks((revision) => revision + 1);
+    try {
+      const result = await bridge.request(
+        previous
+          ? {
+              method: 'lookupSessionMutation',
+              generation: scope.generation,
+              commandId: previous.intent.commandId,
+            }
+          : {
+              method: 'session.message.fork',
+              generation: scope.generation,
+              viewSelection: scope.viewSelection,
+              historyEpoch: scope.historyEpoch,
+              sessionId: scope.sessionId,
+              messageId: message.id,
+            },
+      );
+      if (!current()) return;
+      if (
+        !result ||
+        !('kind' in result) ||
+        result.kind !== 'session.message.fork.result' ||
+        !('submission' in result) ||
+        result.submission.sessionId !== scope.sessionId ||
+        result.submission.intent.expectedStoreId !== scope.storeId ||
+        result.submission.intent.boundary?.messageId !== message.id ||
+        result.submission.intent.boundary.seq !== message.seq
+      )
+        throw Error('session_result_unavailable');
+      const { submission } = result;
+      if (submission.phase === 'applied' && submission.newSessionId)
+        await report(() => select(submission.newSessionId!), true, '打开新分支');
+      else showMessageForkResult(submission);
+    } catch (error) {
+      if (current())
+        showOperationMessage(
+          previous
+            ? '分支创建结果仍未确认，可以稍后查询。'
+            : directorySessionError((error as { code?: string })?.code),
+        );
+    } finally {
+      messageForkFlights.current.delete(forkScope);
+      updateMessageForks((revision) => revision + 1);
+    }
+  }
   const fileTargetsById = new Map(fileTargets.entries.map((target) => [target.messageId, target]));
   const displayedFileTargetsById = new Map(
     fileTargets.displayEntries.map((target) => [target.messageId, target]),
@@ -9079,12 +9274,24 @@ function NativeDesktopContent({
     model: Parameters<NonNullable<SessionPageProps['renderMessageContent']>>[0],
     detailsOpen = true,
   ): ReactNode => {
+    if (editorScope && isEditingMessage(model.id)) {
+      const intent = viewIntent.current;
+      return messageEditor.render(
+        editorScope,
+        confirmedNextModel,
+        editActionsBlocked,
+        () =>
+          generation.current === editorScope.generation &&
+          selected.current === editorScope.sessionId &&
+          viewIntent.current === intent,
+      );
+    }
     const message = messagesById.get(model.id);
     const firstPending = firstVisible && !firstSaved && model.id === firstSubmission.commandId;
     const openable = messageReadAvailable;
     if (message?.deferredText && (model.shell || model.toolName === 'shell_execute')) return null;
     const deferredText =
-      message?.deferredText && selection && state ? (
+      message?.deferredText && model.id !== acceptedEditMessageId && selection && state ? (
         <NativeMessageText
           key={JSON.stringify([replyDisplayScope, message.id, message.deferredText.sha256])}
           bridge={bridge}
@@ -9574,6 +9781,9 @@ function NativeDesktopContent({
   const plainHistoryFacts =
     plainPrefix &&
     outputFiles.plainTurnFacts &&
+    !messageEditor.draft &&
+    !messageForkPending &&
+    !sessionMutationUnsettled &&
     !messageModels.some(
       (row) =>
         row.role === 'tool' ||
@@ -9586,7 +9796,14 @@ function NativeDesktopContent({
           row.systemKind !== 'turn_timing' &&
           row.systemKind !== 'turn_terminal'),
     )
-      ? [...sharedHistoryFacts, plainPrefix, ...outputFiles.plainTurnFacts]
+      ? [
+          ...sharedHistoryFacts,
+          editActionsBlocked,
+          messageActionsBlocked,
+          canForkMessage,
+          plainPrefix,
+          ...outputFiles.plainTurnFacts,
+        ]
       : undefined;
   const historyEntryFacts: NonNullable<SessionPageProps['historyEntryFacts']> = (rows, turnId) => {
     return [
@@ -9594,6 +9811,25 @@ function NativeDesktopContent({
       ...rows.flatMap((row) => {
         const original = messagesById.get(row.reasoningSource ?? row.id);
         const facts: unknown[] = [original];
+        if (canForkReply(row, original))
+          facts.push(
+            canForkMessage,
+            sessionMutationUnsettled,
+            messageForkPending,
+            forkToQuery(row.id)?.intent.commandId,
+            messageActionsBlocked,
+            !!messageEditor.draft,
+          );
+        if (row.role === 'user' && editableUserMessage(original)) {
+          facts.push(editActionsBlocked, editorScope?.sessionId, !!messageEditor.draft);
+          if (isEditingMessage(row.id))
+            facts.push(
+              messageEditor.draft,
+              messageEditor.busy,
+              confirmedNextModel?.modelId,
+              confirmedNextModel?.reasoningEffort,
+            );
+        }
         if (original && row.role === 'assistant') facts.push(terminalObserved(original));
         if (original && row.reasoningSource)
           facts.push(history.current?.inlineReasoningRevision(original));
@@ -9958,6 +10194,47 @@ function NativeDesktopContent({
       renderMessageContent={renderNativeMessage}
       onOpenMessageLink={openNativeWebLink}
       renderMessageAttachments={renderNativeAttachments}
+      renderMessageActions={(model) => {
+        if (
+          (model.role !== 'user' && model.role !== 'assistant') ||
+          model.pendingSave ||
+          model.delivery ||
+          isEditingMessage(model.id) ||
+          !editorScope
+        )
+          return null;
+        const message = messagesById.get(model.id);
+        if (
+          model.id === acceptedEditMessageId ||
+          !message ||
+          message.sessionId !== editorScope.sessionId
+        )
+          return null;
+        const querying = !!forkToQuery(message.id);
+        const pending = messageForkPending === message.id;
+        return (
+          <>
+            {editableUserMessage(message) && (
+              <MessageEditButton
+                disabled={!!messageEditor.draft || editActionsBlocked}
+                onClick={(event) => messageEditor.open(message, editorScope, event.currentTarget)}
+              />
+            )}
+            {canForkMessage && canForkReply(model, message) && (
+              <MessageForkButton
+                pending={pending}
+                querying={querying}
+                disabled={
+                  !!messageForkPending ||
+                  (!querying &&
+                    (messageActionsBlocked || sessionMutationUnsettled || !!messageEditor.draft))
+                }
+                onClick={() => void forkFromMessage(message)}
+              />
+            )}
+          </>
+        );
+      }}
       renderToolActivity={renderNativeTools}
       onOpenAgentResultChild={childReadAvailable ? openResultChild : undefined}
       historyEntryFacts={historyEntryFacts}
@@ -10008,33 +10285,35 @@ function NativeDesktopContent({
         });
       }}
       turnActivity={
-        pendingFirstReply
-          ? {
-              turnId: transcript.turnActivity?.turnId ?? pendingFirstReply,
-              presentationKey: pendingFirstReply,
-              status:
-                firstSendProgress?.commandId === pendingFirstReply &&
-                !firstSendProgress.created &&
-                !firstInputConfirmed &&
-                (!confirmedFirstCreation ||
-                  confirmedFirstCreation.input.firstInputCommandId !== undefined)
-                  ? 'creating_session'
-                  : 'preparing',
-            }
-          : !preparing && transcript.turnActivity
+        acceptedEditMessageId
+          ? undefined
+          : pendingFirstReply
             ? {
-                ...transcript.turnActivity,
-                executionUnconfirmed,
-                hideRunningStatus: compressionActive,
-                waitingForAgents: standaloneAgentWait ?? waitingForAgents,
-                agentWaitInGroup: !!waitingForAgents && !standaloneAgentWait,
-                // Read admission is revoked during scans; the last observed Run still owns its label.
-                unavailable: executionObservation
-                  ? executionObservation.phase === 'unavailable'
-                  : historyState.phase === 'unavailable' ||
-                    !!(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
+                turnId: transcript.turnActivity?.turnId ?? pendingFirstReply,
+                presentationKey: pendingFirstReply,
+                status:
+                  firstSendProgress?.commandId === pendingFirstReply &&
+                  !firstSendProgress.created &&
+                  !firstInputConfirmed &&
+                  (!confirmedFirstCreation ||
+                    confirmedFirstCreation.input.firstInputCommandId !== undefined)
+                    ? 'creating_session'
+                    : 'preparing',
               }
-            : undefined
+            : !preparing && transcript.turnActivity
+              ? {
+                  ...transcript.turnActivity,
+                  executionUnconfirmed,
+                  hideRunningStatus: compressionActive,
+                  waitingForAgents: standaloneAgentWait ?? waitingForAgents,
+                  agentWaitInGroup: !!waitingForAgents && !standaloneAgentWait,
+                  // Read admission is revoked during scans; the last observed Run still owns its label.
+                  unavailable: executionObservation
+                    ? executionObservation.phase === 'unavailable'
+                    : historyState.phase === 'unavailable' ||
+                      !!(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
+                }
+              : undefined
       }
       notices={
         <>
@@ -10432,7 +10711,8 @@ function NativeDesktopContent({
                 closeButton,
               )
           : environment.hasCard
-            ? (_openChanges, closeButton) => environment.card(undefined, closeButton)
+            ? (_openChanges, closeButton) =>
+                environment.card(<SessionSummaryOverview contextPending />, closeButton)
             : undefined
       }
       onEnvironmentVisibilityChange={onEnvironmentVisibilityChange}
@@ -10473,12 +10753,8 @@ function NativeDesktopContent({
           : (id) => void report(() => removeWorkspace(id), true, '移除项目'),
         workspaceRemovalResults,
         manageSession: directory?.canManageSessions ? openSessionDialog : undefined,
-        sessionMutationBusy:
-          !!directory?.unavailable ||
-          sessionMutationPending ||
-          !!state?.sessionSubmissions?.some(({ phase }) =>
-            ['saved', 'submitting', 'unknown'].includes(phase),
-          ),
+        sessionMutationBusy: !!directory?.unavailable || sessionMutationPending,
+        pendingSessionMutationIds,
         sessionMutationResults,
         sessionLookupBusy: sessionMutationPending,
         lookupSessionMutation: (commandId) => void lookupDirectorySessionMutation(commandId),

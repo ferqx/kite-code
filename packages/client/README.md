@@ -89,7 +89,13 @@ MCP 原工具 metadata 的 [公共 decoder/reader](src/mcp-tools.ts)使用既有
 
 `run.start/input.follow_up` 可携带通用 `extensionInputs:[{extensionId,definitionVersion,input}]`，即使显式空数组也必须已有 `run_extension_inputs` capability。SDK 在发送前克隆原意图并使用生成 closed schema；顺序、重复项、payload 和省略/空数组原样参与 Command 摘要，SDK 不解析 Skill 或修改版本。`input.steer` 不接受它，BrowserClient 保持只读。物理丢回复仍只查原 command ID，不重新 POST；[实际断线测试](test/isolated/extension-inputs.test.ts)同时核完整空JSON的 `invalid_response` 与任何回应前socket断开的 `network_outcome_unknown`，每个原申请实际一次POST，入参后来修改不影响完整快照。空响应后socket关闭只属收尾，不代替真正丢回应的证明。
 
-`forkSession(sourceSessionId,{expectedStoreId,commandId,expectedContextSelectionId,boundary?,newSessionId,title})` 要求 `context` 与 `sessions` 能力。省略边界使用当前选择的稳定完整上界，显式 `null` 选择空历史；消息 ID/seq 必须形成完整 Model/Tool 配对。回执核原 source Session/selection、新 root Session、原命令及有限 `namespaceReport`，未登记规则默认 omit；`omittedExtensionState` 如实表示是否有省略。规则只来自可信宿主注册的 copy/rebuild，不从请求取得。复制不创建原 Run/Execution、授权或外部效果。`Message.originMessage` 来自 sealed Store 出处；Fork 的输出仍从原 Session/Execution 读取和验证，不改绑原 Run/hash。[SDK 反例](test/isolated/fork.test.ts)、[真实 namespace Fork](../../tests/isolated/unified-agent/client-fork-namespaces.test.ts)与[实际 HTTP/Native/Cookie](../../tests/isolated/unified-agent/client-fork.test.ts)覆盖回执报告不一致、原 provenance、>17MiB 原正文、冷只读零 Provider、新工作零旧效果重放。
+使用 `startRun(sessionId, request)` 原会话重发时，`request.edit` 携带 `messageId`、`seq`、`expectedContextSelectionId` 和 `expectedHighWaterSeq`。水位来自会话读数 `session.nextSeq`。原附件集合和改写正文与该目标一起进入原申请摘要，结果未知时按同一 Command ID 查回。独立分支仍使用 `forkSession`。
+
+`forkSession(sourceSessionId,{expectedStoreId,commandId,expectedContextSelectionId,boundary?,newSessionId,title})` 要求 `context` 与 `sessions` 能力。省略边界使用当前选择的稳定完整上界，显式 `null` 选择空历史；消息 ID/seq 必须形成完整 Model/Tool 配对。为消息边界传入 `before: true` 时，SDK 核对回执上界等于该消息序号减一。回执核原 source Session/selection、新 root Session、原命令及有限 `namespaceReport`，未登记规则默认 omit；`omittedExtensionState` 如实表示是否有省略。规则只来自可信宿主注册的 copy/rebuild，不从请求取得。复制不创建原 Run/Execution、授权或外部效果。`Message.originMessage` 来自 sealed Store 出处；Fork 的输出仍从原 Session/Execution 读取和验证，不改绑原 Run/hash。[SDK 反例](test/isolated/fork.test.ts)、[真实 namespace Fork](../../tests/isolated/unified-agent/client-fork-namespaces.test.ts)与[实际 HTTP/Native/Cookie](../../tests/isolated/unified-agent/client-fork.test.ts)覆盖回执报告不一致、原 provenance、>17MiB 原正文、冷只读零 Provider、新工作零旧效果重放。
+
+继承消息上的可选 `originMessage.completedReply` 由服务提供。它表示该消息本身是已核实的原最终回复，可用于历史切点和呈现。
+
+Run 的可选 `compressionReset` 表示该轮来自上下文压缩点重置命令，供客户端区分维护回执与普通轮次。 [Service 投影](../../apps/service/README.md)
 
 `renameSession(sessionId,{expectedStoreId,commandId,ifRevision,title})` 和 `deleteSession(sessionId,{expectedStoreId,commandId,ifRevision})` 是原 root Session 的 Decimal64 控制 CAS。同 ID 重试返回原提交快照，后来标题变化不覆盖旧回执。发送前克隆原意图并核 Store，响应核原 Command、Session、修订和回执快照。删除保存执行组 tombstone，`delete_requested/stopConfirmed:false` 仅为受理，旧历史仍可准确读取。断线或不可信提交回执只查询原 command ID，不自动再 POST。[实际丢回复/篡改/CAS 测试](../../tests/isolated/unified-agent/client-session-management.test.ts)另核冷只读事实。
 
@@ -314,7 +320,7 @@ Provider Settings 的 `getProviderSettings({storeId})` 与 `updateProviderSettin
 
 Cookie Browser 也提供 `listBackgroundExecutions` / `listAllBackgroundExecutions`，沿原 `sessions` capability 读取具名 `/browser/v1/background-executions`。浏览器只发送 Workspace/root Session/Execution 与分页条件，当前 Store 由 Gateway 注入；Store/subject authority 注入在请求前或 Gateway closed query 拒绝。完整 reader 复用有限重扫的 snapshot collector，核原执行、来源、child-start 绑定、Decimal64 上界与跨页重复；恢复来源不重标。它没有任何执行控制方法，原输出继续使用准确 Session/Execution 的 `listExecutionOutput`。对应 [Browser 反例](test/browser-background.test.ts)与[真实 Cookie 消费者](../../apps/service/test/isolated/development-web.test.ts)分别验证完整性和实际只读边界。
 
-`getContextEstimate` 只读新上下文估算接口，闭合查询与生成 schema 核 Store／Session／原请求身份、合法计数和测量加估算的关系。调用者可显式传入 `includeBreakdown: "true"` 读取本地分项估算及有界名称。Client 核对该回包与查询选项、名称列表与计数的一致性。它不修改实际用量或发起模型请求；错误不转成零或旧请求实测值。完整字段由[Service schema](../../apps/service/src/http/schema/index.ts)生成，口径见 [Core owner](../agent/src/context-estimate.README.md)。
+`getContextEstimate` 只读新上下文估算接口，闭合查询与生成 schema 核 Store／Session／原请求身份、合法计数和测量加估算的关系。调用者可显式传入 `includeBreakdown: "true"` 读取本地分项估算及有界名称。模型设置和上下文估算可通过 `includeModelBinding: "true"` 读取当前与归档模型配置的摘要。SDK 核对估算是否请求了该字段，且只在有实测基线时接受归档摘要。Client 核对该回包与查询选项、名称列表与计数的一致性。它不修改实际用量或发起模型请求；错误不转成零或旧请求实测值。完整字段由[Service schema](../../apps/service/src/http/schema/index.ts)生成，口径见 [Core owner](../agent/src/context-estimate.README.md)。
 
 公共 `Message.compression` 只读传递原压缩身份与 running/completed/failed/cancelled/unpublished 状态；`SessionView.compressionProgress` 可携准确摘要 Execution ID。字段由同源 Service schema 生成并校验，不消费结果或触发摘要；模型成功不等于摘要发布，缺字段不由正文或 UUID 前缀猜测。[真实 Native HTTP 回归](../../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核中途摘要、后续工具、实际 Run 最终提交与冷历史。
 

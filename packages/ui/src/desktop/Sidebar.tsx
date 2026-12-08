@@ -384,6 +384,7 @@ const Workspace = memo(function Workspace({
   onRemove?: (workspaceId: string) => void;
   onManage?: PageActions['manageSession'];
   sessionMutationBusy?: boolean;
+  pendingSessionMutationIds?: PageActions['pendingSessionMutationIds'];
 }) {
   const [expanded, setExpanded] = useState(props.defaultExpanded ?? workspace.state === 'loaded');
   const [visibleCount, setVisibleCount] = useState(5);
@@ -471,7 +472,9 @@ const Workspace = memo(function Workspace({
               selected={props.selected === session.sessionId}
               onOpen={props.onOpen}
               onManage={props.onManage}
-              mutationBusy={props.sessionMutationBusy}
+              mutationBusy={
+                props.sessionMutationBusy || props.pendingSessionMutationIds?.has(session.sessionId)
+              }
             />
           ))}
           {workspace.sessions.length > visibleCount && (
@@ -504,6 +507,7 @@ export interface PageActions {
   lookupWorkspaceRemoval?: (id: string) => void;
   manageSession?: (id: string, kind: 'rename' | 'delete', trigger: HTMLButtonElement) => void;
   sessionMutationBusy?: boolean;
+  pendingSessionMutationIds?: ReadonlySet<string>;
   sessionMutationResults?: readonly { id: string; label: string }[];
   sessionLookupBusy?: boolean;
   lookupSessionMutation?: (id: string) => void;
@@ -740,6 +744,7 @@ export function Sidebar({
                 onOpen={props.onOpen}
                 onManage={workspace.state === 'loaded' ? actions.manageSession : undefined}
                 sessionMutationBusy={props.mutationBusy || actions.sessionMutationBusy}
+                pendingSessionMutationIds={actions.pendingSessionMutationIds}
                 onExpand={props.onExpand}
                 onNewSession={actions.newWorkspaceSession}
                 onRename={actions.renameWorkspace}

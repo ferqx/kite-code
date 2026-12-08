@@ -1544,7 +1544,7 @@ export interface Store {
       subjectId: string;
       sourceSessionId: string;
       expectedContextSelectionId: string;
-      boundary?: { messageId: string; seq: string } | null;
+      boundary?: { messageId: string; seq: string; before?: true } | null;
       newSessionId: string;
       title: string;
     },
@@ -1604,6 +1604,8 @@ export interface Store {
     subjectId: string;
     /** Immutable original Command/Run provenance, never the current admission Store. */
     originStoreId?: string;
+    /** The copied message itself is the final Model reply of a completed source Run. */
+    completedReply?: true;
     boundInputFiles?: readonly (import('../input-working-files').BoundInputFile | null)[];
   }>;
   consumeJobResult(

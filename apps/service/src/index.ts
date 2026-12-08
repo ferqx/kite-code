@@ -1695,7 +1695,7 @@ export async function startService(options: ServiceOptions) {
   });
   app.get('/v1/config/:scope/models', async (context) => {
     const raw = context.req.queries();
-    const query = schemas.ConfigurationReadQuery.safeParse(
+    const query = schemas.ModelSettingsReadQuery.safeParse(
       Object.fromEntries(
         Object.entries(raw).map(([key, values]) => [key, values.length === 1 ? values[0] : values]),
       ),
@@ -1706,6 +1706,7 @@ export async function startService(options: ServiceOptions) {
         await management().readModels({
           ...location(context.req.param('scope'), query.data.workspaceId),
           expectedStoreId: query.data.storeId,
+          includeModelBinding: query.data.includeModelBinding === 'true',
         }),
       ),
     );
@@ -2763,7 +2764,12 @@ export async function startService(options: ServiceOptions) {
       subjectId,
       signal: context.req.raw.signal,
     });
-    return context.json(apiSchemas.ContextEstimate.parse(estimate));
+    const { modelBindingDigest, ...usage } = estimate;
+    return context.json(
+      apiSchemas.ContextEstimate.parse(
+        query.data.includeModelBinding === 'true' ? { ...usage, modelBindingDigest } : usage,
+      ),
+    );
   });
   app.post('/v1/sessions/:id/context/select', async (context) => {
     if (closing) throw new HttpFailure('service_draining', 503);
@@ -3135,6 +3141,7 @@ export async function startService(options: ServiceOptions) {
           request: {
             kind: request.kind,
             content: request.content,
+            ...(request.edit === undefined ? {} : { edit: request.edit }),
             ...(request.images === undefined ? {} : { images: request.images }),
             ...(request.files === undefined ? {} : { files: request.files }),
             ...(request.modelId ? { modelId: request.modelId } : {}),

@@ -157,6 +157,7 @@ export function validateRequest(
     | 'HostStatusQuery'
     | 'ShutdownServiceRequest'
     | 'ModelSettingsRequest'
+    | 'ModelSettingsReadQuery'
     | 'ProviderSettingsRequest'
     | 'ProviderDiscoveryRequest'
     | 'ConfigurationReadQuery'

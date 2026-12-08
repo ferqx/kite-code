@@ -41,6 +41,8 @@ export interface Message {
   readonly createdAtMs?: number;
   /** Host-confirmed Runtime Turn or public Run ownership for presentation actions. */
   readonly turnId?: string;
+  /** Verified historical grouping, without current execution or terminal state. */
+  readonly sealedTurn?: true;
   /** Persisted user Turn that owns this original input or automatic summary. Null denotes conflicting facts. */
   readonly conversationTurnId?: string | null;
   /** Verified predecessor for a continuation presented within the same chain. */

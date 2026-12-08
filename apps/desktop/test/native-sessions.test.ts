@@ -105,6 +105,196 @@ test('Native Session unknown Fork shares one frozen POST; lookup after switching
     newSessionId: original.sessionId,
   });
 });
+test('a branch can Fork its own completed reply while another Session awaits its Fork receipt', async () => {
+  const branch = {
+    ...session,
+    id: 'branch',
+    rootSessionId: 'branch',
+    contextSelectionId: 'branch-selection',
+  };
+  let scope = { generation: 1, selection: 1, storeId: 'store', sessionId: session.id };
+  const commands = new Map<string, Command>();
+  const client = {
+    serverInfo: { storeId: 'store', capabilities: ['sessions', 'context'] },
+    async getSessionState(id: string) {
+      return { storeId: 'store', session: id === branch.id ? branch : session };
+    },
+    async getRun(id: string) {
+      return { id, sessionId: branch.id, status: 'completed', isActive: false };
+    },
+    async listSessionHistoryEntries(id: string, input: { upperSeq: string }) {
+      return {
+        storeId: 'store',
+        sessionId: id,
+        upperSeq: input.upperSeq,
+        entries: [{ id: 'branch-reply', runId: 'branch-run', firstSeq: '7', lastSeq: '7' }],
+      };
+    },
+    async forkSession(id: string, input: Parameters<AgentClient['forkSession']>[1]) {
+      const command: Command = {
+        id: input.commandId,
+        originStoreId: 'store',
+        sessionId: input.newSessionId,
+        kind: 'session.create',
+        status: 'applied',
+        cancelRequestedAt: null,
+        receipt: {
+          sessionId: input.newSessionId,
+          selectionId: 'new-selection',
+          sourceSessionId: id,
+          sourceSelectionId: input.expectedContextSelectionId,
+          sourceUpperSeq: input.boundary!.seq,
+          omittedExtensionState: false,
+          namespaceReport: [],
+        },
+      };
+      commands.set(command.id, command);
+      if (id === session.id) throw new ClientError('network_outcome_unknown');
+      expect(input.boundary).toEqual({ messageId: 'branch-reply', seq: '7' });
+      return { command };
+    },
+    async getCommand(id: string) {
+      return commands.get(id);
+    },
+  } as unknown as AgentClient;
+  const host = new NativeSessionManagement(
+    client,
+    () => scope,
+    () => {},
+  );
+  const boundary = { messageId: 'earlier-sealed-reply', seq: '5' };
+  const unknown = await host.forkFromMessage(session, boundary, { kind: 'sealed' });
+  expect(unknown.phase).toBe('unknown');
+  expect(await code(host.forkFromMessage(session, boundary, { kind: 'sealed' }))).toBe(
+    'session_mutation_pending',
+  );
+
+  scope = { ...scope, selection: 2, sessionId: branch.id };
+  const nested = await host.forkFromMessage(
+    branch,
+    { messageId: 'branch-reply', seq: '7' },
+    { kind: 'local', runId: 'branch-run' },
+  );
+  expect(nested).toMatchObject({
+    phase: 'applied',
+    sessionId: branch.id,
+    intent: { expectedContextSelectionId: 'branch-selection' },
+  });
+  expect(host.messageSubmission(unknown.intent.commandId)?.phase).toBe('unknown');
+  await host.lookup(unknown.intent.commandId);
+  expect(host.messageSubmission(unknown.intent.commandId)?.phase).toBe('applied');
+  expect(commands.size).toBe(2);
+});
+
+test('message Fork sends the inclusive cut once and validates that cut when querying the receipt', async () => {
+  const scope = { generation: 1, selection: 1, storeId: 'store', sessionId: 's' };
+  const boundary = { messageId: 'reply', seq: '5' };
+  const localReply = { kind: 'local', runId: 'run' } as const;
+  let command!: Command;
+  let posts = 0;
+  let correct = false;
+  let completed = true;
+  let lastSeq = '5';
+  const client = {
+    serverInfo: { storeId: 'store', capabilities: ['sessions', 'context'] },
+    getSessionState: async () => ({ storeId: 'store', session }),
+    getRun: async () => ({
+      id: 'run',
+      sessionId: 's',
+      status: completed ? 'completed' : 'running',
+      isActive: !completed,
+    }),
+    async listSessionHistoryEntries(id: string, input: { afterSeq: string; upperSeq: string }) {
+      expect(input).toMatchObject({ afterSeq: '4', upperSeq: '8' });
+      return {
+        storeId: 'store',
+        sessionId: id,
+        upperSeq: input.upperSeq,
+        entries: [
+          { id: 'reply', runId: 'run', firstSeq: '5', lastSeq, count: lastSeq === '5' ? 1 : 2 },
+        ],
+      };
+    },
+    async forkSession(id: string, input: Parameters<AgentClient['forkSession']>[1]) {
+      posts++;
+      expect(id).toBe('s');
+      expect(input).toMatchObject({
+        title: 'Original（分支）',
+        boundary,
+        expectedContextSelectionId: 'selected',
+      });
+      command = {
+        id: input.commandId,
+        originStoreId: 'store',
+        kind: 'session.create',
+        status: 'applied',
+        sessionId: input.newSessionId,
+        cancelRequestedAt: null,
+        receipt: {
+          sessionId: input.newSessionId,
+          selectionId: 'new-selection',
+          sourceSessionId: 's',
+          sourceSelectionId: 'selected',
+          sourceUpperSeq: '4',
+          omittedExtensionState: false,
+          namespaceReport: [],
+        },
+      };
+      return { command };
+    },
+    async getCommand(id: string) {
+      expect(id).toBe(command.id);
+      return correct
+        ? { ...command, receipt: { ...(command.receipt as object), sourceUpperSeq: '5' } }
+        : command;
+    },
+  } as unknown as AgentClient;
+  const host = new NativeSessionManagement(
+    client,
+    () => scope,
+    () => {},
+  );
+  const unknown = await host.forkFromMessage(session, boundary, localReply);
+  expect(unknown).toMatchObject({ phase: 'unknown', source: 'message', intent: { boundary } });
+  expect(await code(host.lookup(command.id))).toBe('network_outcome_unknown');
+  correct = true;
+  await host.lookup(command.id);
+  expect(host.messageSubmission(command.id)).toMatchObject({
+    phase: 'applied',
+    newSessionId: command.sessionId,
+  });
+  expect(posts).toBe(1);
+  expect(
+    await code(
+      host.forkFromMessage(
+        { ...session, contextSelectionId: 'old-selection' },
+        boundary,
+        localReply,
+      ),
+    ),
+  ).toBe('session_observation_changed');
+  lastSeq = '6';
+  expect(await code(host.forkFromMessage(session, boundary, localReply))).toBe(
+    'context_boundary_invalid',
+  );
+  lastSeq = '5';
+  completed = false;
+  expect(await code(host.forkFromMessage(session, boundary, localReply))).toBe(
+    'context_boundary_invalid',
+  );
+  expect(posts).toBe(1);
+  const request = {
+    method: 'session.message.fork' as const,
+    generation: 1,
+    sessionId: 's',
+    messageId: 'reply',
+    viewSelection: 1,
+    historyEpoch: 0,
+  };
+  expect(decodeNativeRequest(request)).toEqual(request);
+  expect(() => decodeNativeRequest({ ...request, seq: '5' })).toThrow('invalid_native_request');
+});
+
 test('Native Session fresh view revision drift and child scope reject before POST; applied delete never claims stop confirmation', async () => {
   const scope = { generation: 1, selection: 1, storeId: 'store', sessionId: 's' };
   let revision = '4',

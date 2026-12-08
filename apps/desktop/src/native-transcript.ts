@@ -593,7 +593,14 @@ export function desktopTranscript({
   traceTurns?: boolean;
 }): { messages: DesktopMessage[]; turnActivity?: TurnActivity } {
   const observed = new Map(
-    runs.filter((run) => presentableRun(run, storeId, sessionId)).map((run) => [run.id, run]),
+    runs
+      .filter(
+        (run) =>
+          !run.compressionReset &&
+          !run.transcriptExcluded &&
+          presentableRun(run, storeId, sessionId),
+      )
+      .map((run) => [run.id, run]),
   );
   const runsByCommand = new Map<string, string | null>();
   for (const run of observed.values()) {
@@ -819,6 +826,25 @@ export function desktopTranscript({
   const shellPages = new Map<string, ShellPage>();
   const modeled = desktopMessages(displayMessages).map((model, index) => {
     const message = displayMessages[index]!;
+    const origin = message.originMessage;
+    const sealedTurnId =
+      traceTurns &&
+      message.sessionId === sessionId &&
+      message.runId === null &&
+      origin?.runId &&
+      origin.sessionId !== sessionId &&
+      message.compression?.trigger !== 'manual' &&
+      !model.agentResult &&
+      !model.agentMessage
+        ? JSON.stringify([
+            'sealed-run',
+            storeId,
+            sessionId,
+            origin.storeId,
+            origin.sessionId,
+            origin.runId,
+          ])
+        : undefined;
     const runId = !message.originMessage && message.sessionId === sessionId ? message.runId : null;
     const run = runId ? observed.get(runId) : undefined;
     const localRunId = run && run.originStoreId !== storeId ? null : runId;
@@ -1036,6 +1062,7 @@ export function desktopTranscript({
       ...(presentationRunId && !model.agentResult && !manualCompression
         ? { turnId: identity(presentationRunId) }
         : {}),
+      ...(sealedTurnId ? { turnId: sealedTurnId, sealedTurn: true as const } : {}),
       ...(originalUserTurn ? { conversationTurnId: originalUserTurn } : {}),
       ...(model.agentResult && message.runId && resultContinuations.has(message.id)
         ? {
@@ -1076,7 +1103,9 @@ export function desktopTranscript({
         : compressionRowRunId && message.compression && message.sourceIds?.length === 1
           ? { presentationKey: compressionIdentity(compressionRowRunId, message.sourceIds[0]!) }
           : {}),
-      ...(localRunId && presentationRunId && message.role === 'user' && scopedInputKind
+      ...((sealedTurnId || (localRunId && presentationRunId)) &&
+      message.role === 'user' &&
+      scopedInputKind
         ? { inputKind: scopedInputKind }
         : {}),
       ...(!model.agentResult && !model.agentMessage && replies.has(message.id)
@@ -1151,6 +1180,7 @@ export function desktopTranscript({
             id: `${message.id}:reasoning`,
             presentationKey: reasoningKey(model.turnId, reasoning),
             turnId: model.turnId,
+            sealedTurn: model.sealedTurn,
             role: 'thinking',
             text: '',
             reasoningSource: message.id,

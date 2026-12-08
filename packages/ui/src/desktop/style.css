@@ -1007,6 +1007,7 @@ body {
     min-width: 0;
   }
   .message.user {
+    --message-meta-offset: 6px;
     position: relative;
     margin-left: auto;
     margin-bottom: var(--conversation-message-gap);
@@ -1022,7 +1023,7 @@ body {
     min-width: 0;
     max-width: 100%;
     padding: var(--user-message-padding-block) 16px;
-    border-radius: var(--radius);
+    border-radius: calc(var(--radius) + 4px);
     background: var(--user-message-background);
   }
   .user-message-body:empty {
@@ -1084,8 +1085,42 @@ body {
     color: var(--muted-foreground);
     transition: background-color 120ms;
   }
-  .message.assistant > .message-meta > .message-copy {
+  .message.user:has(.message-edit-form) {
+    width: 100%;
+    max-width: 100%;
+    margin-block-end: var(--conversation-message-gap);
+  }
+  .message.user:has(.message-edit-form) > .message-meta {
+    display: none;
+  }
+  .message.user:has(.message-edit-form) .user-message-body {
+    width: 100%;
+  }
+  .message-edit-form {
+    display: grid;
+    width: 100%;
+    gap: 8px;
+  }
+  .message-edit-actions {
+    --button-radius: 10px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .message-edit-error {
+    color: var(--destructive);
+  }
+  .message.assistant > .message-meta > .message-copy:first-child {
     margin-inline-start: calc(-1 * var(--message-copy-inline-inset));
+  }
+  /* Balance the visible gaps between the icons and timestamp in each reading direction. */
+  .message.assistant > .message-meta > .message-copy + [data-message-fork] {
+    margin-inline: calc(0.5px - var(--control-gap)) calc(var(--control-gap) - 0.5px);
+  }
+  .message.user > .message-meta > .message-copy + [data-copy-state] {
+    margin-inline: calc(var(--control-gap) + 1px) calc(-1 * var(--control-gap));
   }
   .message:has(> .message-meta),
   .agent-turn-final .message.assistant:has(> .message-meta),
@@ -1103,7 +1138,8 @@ body {
     transition: none;
   }
   .message:hover .message-meta,
-  .message:focus-within .message-meta {
+  .message:focus-within .message-meta,
+  .message-meta:has(> button[aria-busy="true"]) {
     opacity: 1;
   }
   .message-meta::before {
@@ -1112,10 +1148,10 @@ body {
     right: 0;
     bottom: 100%;
     left: 0;
-    height: 2px;
+    height: var(--message-meta-offset);
   }
   .message.user .message-meta {
-    right: 0;
+    right: 4px;
     left: auto;
     flex-direction: row-reverse;
   }
@@ -3450,6 +3486,48 @@ body {
 }
 .kite-client .plan-review-original > summary {
   cursor: pointer;
+}
+.kite-client .message-edit-form > [data-slot="textarea"] {
+  display: block;
+  min-width: 0;
+  min-block-size: 2lh;
+  max-block-size: min(12lh, 42dvh);
+  resize: none;
+  padding: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  font: inherit;
+  line-height: var(--conversation-line-height);
+}
+@media (forced-colors: active) {
+  .kite-client .message-edit-form > [data-slot="textarea"]:focus-visible {
+    outline: 1px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+.kite-client .message-edit-actions > [data-variant="outline"] {
+  border: 1px solid var(--input);
+  background: transparent;
+  box-shadow: none;
+}
+.kite-client .message-edit-actions > [data-variant="outline"]:hover:enabled {
+  background: var(--control-hover);
+}
+.kite-client .message-edit-actions > button:disabled {
+  opacity: 0.55;
+}
+.kite-client .message-edit-actions > button[aria-busy="true"] {
+  position: relative;
+}
+.kite-client .message-edit-actions > button[aria-busy="true"] .button-label {
+  visibility: hidden;
+}
+.kite-client .message-edit-actions > button > [data-slot="spinner"] {
+  position: absolute;
+  inset: 0;
+  margin: auto;
 }
 .kite-client .prompt-markdown {
   --prompt-collapsed-height: max(

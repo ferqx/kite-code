@@ -28,7 +28,9 @@
 
 `Runtime.resetCompressionContext` 封原 selection 与 `expectedCompressionId`（无活动点为 null）。存在活动点时，可信 slot 必须对完整展开历史、Context 贡献及当前模型可见工具执行 `validateExpanded` 窗口预检；没有实现、拒绝、取消或并发输入均保原点。清点与管理 Run 完成在同事务核准确高水位/CAS，保全部历史与 selection，零 Provider；无活动点是明确 noop。新工作在随后正常安全边界读取恢复的所选历史，不读取压缩 Model 的历史消息。
 
-Fork 可复制当前活动压缩点的 SQL 来源引用，保持原 `originSessionId/originCompressionId`、Model/Run/Artifact scope，不复制 blob 授权或原执行资格。`getCompressionOrigin` 根据真实创建命令/主体及 SQL 原记录验证链接；Model 输入从原 Model 的完整结果读取正文，调用者知道 hash 或伪造 JSON 不授予读取权。Rewind 的新 selection 不暗继承原活动点。readonly 查询不会压缩、reset、获取 owner、重新 capture 来源或调用 Provider。
+Store 使用原命令 ID、Session 和 origin Store 核对管理 Run，向会话 View 和单条 Run 提供 `compressionReset`。该只读事实也适用于冷读取中已保存的重置结果。桌面沿原操作回执显示维护结果，普通聊天时间轴不为该 Run 合成回复计时。
+
+Fork 按实际分叉上界读取该时刻有效的压缩点和重置记录。原会话内编辑重发同样以目标消息序号减一为上界，只沿用目标之前已生效的摘要或重置。多次编辑按已核实的前序 selection 与切点查找记录，后续发布的摘要留在审计记录中。再次 Fork 时，若当前切点尚未出现本分支的压缩或重置记录，Store 沿核实的分叉谱系查找各祖先在该切点当时生效的状态。每一步受原分叉上界约束，遇到已生效的摘要、重置标记或新的 Rewind selection 时即可停止。压缩状态查找校验实际经过的创建回执并检测循环；纯文本历史分叉可继续越过读取其他封存材料时的谱系深度上限。公开历史 Context 查询与 Fork 使用同一个压缩状态选择规则。已封存分支的历史切点可返回按该次查询作用域投影的摘要，重置命令始终复核当前已发布记录。上界内没有活动摘要时，新分支读取所选原消息和来源。继承的 SQL 引用保持原 `originSessionId/originCompressionId`、Model/Run/Artifact scope，不复制 blob 授权或原执行资格。`getCompressionOrigin` 根据真实创建命令/主体及 SQL 原记录验证链接；Model 输入从原 Model 的完整结果读取正文，调用者知道 hash 或伪造 JSON 不授予读取权。单独 Rewind 清除活动压缩点。编辑重发按目标切点恢复压缩状态。readonly 查询不会压缩、reset、获取 owner、重新 capture 来源或调用 Provider。
 
 `getModelContext` 在同 selection／冻结高水位下，额外保留已覆盖的真实人类 `run.start/input.steer/input.follow_up` 及父到子 `child.start/input.steer/input.follow_up` 原 Message。[输入来源判定](../compression-inputs.ts)核原 Command 摘要、应用回执、主体、Run、附件与 sealed Fork 原链；下行委派另核真实父子／root、sender Tool、carrier Job、原配置和输入，首次激活复用 sealed proof。不能只凭 user role、正文、`inputKind` 或相同 UUID 取得资格。Agent 任务保原 sourceIds 且不取得 `humanInput` 身份；损坏 Agent marker 不能降级成人类输入。普通邮件、显式结果选入和 Tool／结果资料不成为保留任务。私有返回字段 `retainedInputMessageIds` 只标记本页实际核实的输入，不表示用户授权；公开 SelectedContext、SQL 格式及原历史不变。跳过无资格旧候选仍推进原 seq 游标，Part／byte 和 Fork 读取限制保持。
 

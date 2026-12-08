@@ -3,8 +3,8 @@ import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type ExtensionRecord, type ForkRecordSources, type Json } from '../types';
 import { historyOnlyCompression } from './compression-operations';
-import { filter, selected } from './context-selection-operations';
-import { messageOriginRow } from './fork-operations';
+import { messageOriginRow } from './context-lineage';
+import { filter, selected } from './context-ranges';
 import type { SqliteOperations } from './operations';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -229,12 +229,19 @@ export function forkRecordSources(db: SqliteOperations, input: Input): ForkRecor
     )
       return fail();
     if (fork.boundary === null && p.sourceUpperSeq !== '0') return fail();
-    if (
-      fork.boundary &&
-      typeof fork.boundary === 'object' &&
-      object(fork.boundary).seq !== p.sourceUpperSeq
-    )
-      return fail();
+    if (fork.boundary !== null && fork.boundary !== 'current') {
+      const { messageId, seq, before } = closed(fork.boundary, ['messageId', 'seq', 'before']);
+      if (
+        typeof messageId !== 'string' ||
+        typeof seq !== 'string' ||
+        !/^(0|[1-9][0-9]{0,18})$/.test(seq) ||
+        (before !== undefined && before !== true) ||
+        (before === true
+          ? BigInt(seq) !== BigInt(String(p.sourceUpperSeq)) + 1n
+          : seq !== p.sourceUpperSeq)
+      )
+        return fail();
+    }
     const snapshot = db.row(
       "SELECT request_json FROM context_snapshot WHERE id=? AND session_id=? AND kind='selection'",
       p.sourceSelectionId,

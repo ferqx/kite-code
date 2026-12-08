@@ -4,7 +4,8 @@ import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type ForkNamespacePlan, type Json } from '../types';
 import { historyOnlyCompression } from './compression-operations';
-import { filter, pairBoundary, selected } from './context-selection-operations';
+import { filter, selected } from './context-ranges';
+import { resolveHistoryCut } from './context-selection-operations';
 import { readExecutionGroupSafety } from './execution-group-safety';
 import { assertReadonlyProof } from './fork-readonly-sources';
 import type { SqliteOperations } from './operations';
@@ -36,27 +37,7 @@ export function namespaceSource(db: SqliteOperations, input: Input) {
     throw new AgentError('context_execution_unsettled');
   const selection = selected(db, source),
     f = filter(selection, 'seq');
-  let upper = String(source.next_seq);
-  if (input.boundary === null) upper = '0';
-  else if (input.boundary !== undefined) {
-    if (
-      !/^(0|[1-9][0-9]*)$/.test(input.boundary.seq) ||
-      BigInt(input.boundary.seq) > 9223372036854775807n
-    )
-      throw new AgentError('invalid_context_cursor');
-    if (
-      !db.row(
-        `SELECT id FROM message WHERE id=? AND session_id=? AND seq=? AND status='complete' AND ${f.sql} AND ${historyOnlyCompression()}`,
-        input.boundary.messageId,
-        source.id!,
-        input.boundary.seq,
-        ...f.args,
-      )
-    )
-      throw new AgentError('context_boundary_invalid');
-    upper = input.boundary.seq;
-  }
-  pairBoundary(db, String(source.id), selection, upper);
+  const upper = String(resolveHistoryCut(db, source, selection, input.boundary));
   const messages = db
     .rows(
       `SELECT id,seq,source_json FROM message WHERE session_id=? AND seq<=? AND ${f.sql} AND ${historyOnlyCompression()} ORDER BY seq`,

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import { AgentError, type Json, type MessageRecord } from '../types';
-import { messageOriginRow } from './fork-operations';
+import { messageOriginRow } from './context-lineage';
 import type { SqliteOperations } from './operations';
 
 type Row = Record<string, string | number | bigint | null>;

@@ -64,6 +64,33 @@ test('changed model, source, tools, removed or reordered history cannot reuse a 
     );
   expect(projectModelContext(original).source).toBe('local_estimate');
 });
+test('identical archived image content reuses baseline despite object member order', () => {
+  const image = { mediaType: 'image/png' as const, data: 'YQ==' };
+  const request = {
+    ...original,
+    messages: [{ role: 'user' as const, content: 'image', images: [image] }],
+  };
+  const measured = {
+    ...baseline,
+    request: {
+      ...request,
+      messages: [
+        { ...request.messages[0]!, images: [{ data: image.data, mediaType: image.mediaType }] },
+      ],
+    },
+  };
+  expect(projectModelContext(request, measured).source).toBe('reported_baseline');
+  for (const changed of [
+    { ...image, data: 'Yg==' },
+    { ...image, mediaType: 'image/jpeg' as const },
+  ])
+    expect(
+      projectModelContext(
+        { ...request, messages: [{ ...request.messages[0]!, images: [changed] }] },
+        measured,
+      ).source,
+    ).toBe('local_estimate');
+});
 test('cumulative actual usage keeps partial coverage and zero without adding cache twice', () => {
   expect(
     recordedTokenUsage([

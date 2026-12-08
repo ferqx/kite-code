@@ -164,6 +164,27 @@ test('Fork SDK seals the explicit source/new Session and selection, rejects loca
     expect(posts).toBe(4);
     expect((await client.getCommand(original.commandId)).receipt).toEqual(receipt);
     expect(posts).toBe(4);
+    badReport = false;
+    const before = {
+      ...original,
+      title: 'original title',
+      boundary: { messageId: 'm', seq: '9007199254740994', before: true as const },
+    };
+    expect((await client.forkSession('source', before)).selection.boundarySeq).toBe(
+      '9007199254740993',
+    );
+    await failure(
+      client.forkSession('source', {
+        ...before,
+        boundary: { ...before.boundary, seq: '9007199254740993' },
+      }),
+      'network_outcome_unknown',
+    );
+    await failure(
+      client.forkSession('source', { ...before, boundary: { ...before.boundary, seq: '0' } }),
+      'invalid_context_cursor',
+    );
+    expect(posts).toBe(6);
   } finally {
     client.disposeNetwork();
     server.stop(true);

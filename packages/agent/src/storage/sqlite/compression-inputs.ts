@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import { AgentError, type Json } from '../types';
 import { verifyFirstActivation } from './child-first-activation';
-import { messageOriginRow } from './fork-operations';
+import { messageOriginRow } from './context-lineage';
 import { humanInputDisplay } from './human-input-display';
 import type { SqliteOperations } from './operations';
 

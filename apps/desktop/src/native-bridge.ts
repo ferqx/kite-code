@@ -395,6 +395,7 @@ export type NativeModelSettingsFacts = {
     provider?: string;
     protocol?: 'chat-completions' | 'responses';
     model?: string;
+    modelBindingDigest?: string;
     contextWindowTokens?: number;
     enabled: boolean;
     configured: boolean;
@@ -515,7 +516,7 @@ export type NativeCompressionSubmission = {
 export type NativeSessionFacts = { observationId: number; session: Session };
 export type NativeSessionSubmission = {
   kind: 'fork' | 'rename' | 'delete';
-  source?: 'directory';
+  source?: 'directory' | 'message';
   label?: string;
   phase: 'saved' | 'submitting' | 'unknown' | 'applied' | 'failed';
   sessionId: string;
@@ -527,6 +528,7 @@ export type NativeSessionSubmission = {
     expectedContextSelectionId: string;
     title?: string;
     newSessionId?: string;
+    boundary?: { messageId: string; seq: string };
   };
   error?: string;
   newSessionId?: string;
@@ -534,6 +536,11 @@ export type NativeSessionSubmission = {
   stopConfirmed?: false;
   session?: Session;
 };
+
+export function isPendingSessionMutation(phase: NativeSessionSubmission['phase']): boolean {
+  return phase === 'saved' || phase === 'submitting' || phase === 'unknown';
+}
+
 export type NativeGrantSubmission = {
   sessionId: string;
   workspaceId: string;
@@ -841,6 +848,9 @@ export type NativeAttachmentChunk = {
 export type NativeModelInputOpen = NativeModelBodyOpen<'modelInput'>;
 export type NativeModelInputChunk = NativeModelBodyChunk<'modelInput'>;
 export type NativeRequest =
+  | import('./message-edit').MessageEditRequest
+  | import('./message-edit').MessageEditLookupRequest
+  | import('./message-edit').MessageEditCancelRequest
   | NativePromptReferencesRequest
   | NativeDraftReferencesRequest
   | NativeSearchRequest
@@ -1040,6 +1050,14 @@ export type NativeRequest =
   | { method: 'fileRecovery.close'; generation: number; readId: string }
   | { method: 'session.observe'; generation: number; sessionId: string }
   | { method: 'session.directory.observe'; generation: number; sessionId: string }
+  | {
+      method: 'session.message.fork';
+      generation: number;
+      sessionId: string;
+      messageId: string;
+      viewSelection: number;
+      historyEpoch: number;
+    }
   | {
       method: 'session.directory.submit';
       generation: number;
@@ -1327,6 +1345,7 @@ export type NativeRequest =
       answer: import('@kite-ai/client').AnswerInteractionRequest['answer'];
     };
 export type NativeResult =
+  | import('./message-edit').MessageEditResult
   | NativePromptReferencesResult
   | NativeDraftReferencesResult
   | NativeSearchResult
@@ -1388,6 +1407,7 @@ export type NativeResult =
   | NativeModelSettingsSubmission
   | NativeSessionFacts
   | { kind: 'session.directory.result'; submission: NativeSessionSubmission }
+  | { kind: 'session.message.fork.result'; submission: NativeSessionSubmission }
   | NativeContextFacts
   | NativeContextResultFacts
   | NativeGrantFacts

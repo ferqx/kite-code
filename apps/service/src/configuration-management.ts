@@ -20,7 +20,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from '@kite-ai/ai';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from './compression-configuration';
-import { parseModelPreset } from './model-options';
+import { modelBindingDigest, parseModelPreset } from './model-options';
 import {
   discoverProviderModels,
   isSupportedModelProvider,
@@ -99,6 +99,7 @@ export interface ModelSettingsView extends ConfigurationLocation {
     protocol?: ModelProtocol;
     model?: string;
     connectionId?: string;
+    modelBindingDigest?: string;
     contextWindowTokens?: number;
     usableInputTokens?: number;
     reasoningEffort?: ReasoningEffort | null;
@@ -173,7 +174,7 @@ class ProviderMutationFailure extends AgentError {
 export interface ConfigurationManagementPort {
   read(input: ConfigurationLocation & { expectedStoreId?: string }): Promise<ConfigurationRead>;
   readModels(
-    input: ConfigurationLocation & { expectedStoreId: string },
+    input: ConfigurationLocation & { expectedStoreId: string; includeModelBinding?: boolean },
   ): Promise<ModelSettingsView>;
   updateModels(
     input: ConfigurationLocation &
@@ -738,6 +739,9 @@ export function createConfigurationManagement(options: {
                 : {}),
               ...(preset
                 ? {
+                    ...(input.includeModelBinding
+                      ? { modelBindingDigest: modelBindingDigest(model) }
+                      : {}),
                     contextWindowTokens:
                       capacity.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
                     ...(capacity.usableInputTokens === undefined

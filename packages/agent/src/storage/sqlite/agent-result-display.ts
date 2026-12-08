@@ -4,6 +4,7 @@ import {
   manualCompressionFailureMessage,
   manualCompressionFailurePositionsSql,
 } from './compression-display';
+import { conversationHistoryWhere } from './context-selection-operations';
 import type { SqliteOperations } from './operations';
 import {
   agentCompletionWakeSql,
@@ -208,6 +209,7 @@ function groupedReceiptReady(): string {
 
 /** Join stored messages with read-only history positions that have no Message row. */
 function publicMessagePositions(
+  db: SqliteOperations,
   sessionId: string,
   afterSeq: string,
   upperSeq: string,
@@ -218,6 +220,7 @@ function publicMessagePositions(
   const sourceRequest = safeJson('s.request_json');
   const reportReceipt = safeJson('report.receipt_json');
   const byId = ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : '';
+  const visible = conversationHistoryWhere(db, sessionId, 'seq');
   return [
     `WITH accepted AS (
       SELECT DISTINCT s.id,s.seq,target.started_at AS result_created_at,
@@ -244,7 +247,7 @@ function publicMessagePositions(
       WHERE s.session_id=? AND s.kind='result_ref' AND s.inclusion='automatic'
         AND ${acceptedReportSource()}
         AND ${groupedReceiptReady()}
-    ) SELECT id,seq,run_id,'message' AS display_kind,NULL AS result_created_at,
+    ), transcript AS (SELECT id,seq,run_id,'message' AS display_kind,NULL AS result_created_at,
       NULL AS parent_run_id,NULL AS conversation_turn_id,session_id,NULL AS run_status,
       NULL AS reason,NULL AS origin_command_id FROM message
       WHERE session_id=? AND seq>? AND seq<=? AND status<>'startup_withdrawn'${byId}
@@ -252,7 +255,8 @@ function publicMessagePositions(
       NULL,NULL,NULL,NULL FROM accepted WHERE seq>? AND seq<=?${byId}
     UNION ALL SELECT id,seq,run_id,'manual_compression',NULL,NULL,NULL,
       session_id,run_status,reason,origin_command_id
-      FROM (${manualCompressionFailurePositionsSql}) WHERE 1=1${byId}
+      FROM (${manualCompressionFailurePositionsSql}) WHERE 1=1${byId})
+    SELECT * FROM transcript WHERE ${visible.sql}
     ORDER BY seq ${newestFirst ? 'DESC' : 'ASC'} LIMIT ?`,
     sessionId,
     sessionId,
@@ -266,6 +270,7 @@ function publicMessagePositions(
     afterSeq,
     upperSeq,
     ...(ids ?? []),
+    ...visible.args,
     limit,
   ] as const;
 }
@@ -277,7 +282,7 @@ export function readPublicMessageEntries(
   afterSeq: string,
   upperSeq: string,
 ) {
-  const [sql, ...args] = publicMessagePositions(sessionId, afterSeq, upperSeq, -1);
+  const [sql, ...args] = publicMessagePositions(db, sessionId, afterSeq, upperSeq, -1);
   const positions = db.db.prepare<ReturnType<SqliteOperations['rows']>[number], typeof args>(sql);
   (positions as typeof positions & { safeIntegers(value: boolean): typeof positions }).safeIntegers(
     true,
@@ -409,7 +414,7 @@ export function readPublicMessages(
   newestFirst = false,
 ): MessageRecord[] {
   const rows = db.rows(
-    ...publicMessagePositions(sessionId, afterSeq, upperSeq, limit, ids, newestFirst),
+    ...publicMessagePositions(db, sessionId, afterSeq, upperSeq, limit, ids, newestFirst),
   );
   const messages = new Map(
     db

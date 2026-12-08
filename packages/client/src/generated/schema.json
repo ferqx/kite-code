@@ -13663,6 +13663,10 @@
       "includeBreakdown": {
         "type": "string",
         "const": "true"
+      },
+      "includeModelBinding": {
+        "type": "string",
+        "const": "true"
       }
     },
     "required": ["storeId", "executionId"],
@@ -13803,6 +13807,10 @@
               "seq": {
                 "type": "string",
                 "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "before": {
+                "type": "boolean",
+                "const": true
               }
             },
             "required": ["messageId", "seq"],
@@ -15807,6 +15815,10 @@
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             },
+            "modelBindingDigest": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
             "contextWindowTokens": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16452,6 +16464,30 @@
         "pattern": "^[A-Za-z0-9_-]+$"
       }
     },
+    "additionalProperties": false
+  },
+  "ModelSettingsReadQuery": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "storeId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "workspaceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "includeModelBinding": {
+        "type": "string",
+        "const": "true"
+      }
+    },
+    "required": ["storeId"],
     "additionalProperties": false
   },
   "HostMutationQuery": {
@@ -18139,6 +18175,14 @@
         "maxLength": 128,
         "pattern": "^[A-Za-z0-9_-]+$"
       },
+      "compressionReset": {
+        "type": "boolean",
+        "const": true
+      },
+      "transcriptExcluded": {
+        "type": "boolean",
+        "const": true
+      },
       "carrierExecutionId": {
         "type": "string",
         "minLength": 1,
@@ -19233,6 +19277,10 @@
                 "type": "null"
               }
             ]
+          },
+          "completedReply": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -20106,6 +20154,33 @@
           "required": ["extensionId", "definitionVersion", "input"],
           "additionalProperties": false
         }
+      },
+      "edit": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "seq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "expectedContextSelectionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expectedHighWaterSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          }
+        },
+        "required": ["messageId", "seq", "expectedContextSelectionId", "expectedHighWaterSeq"],
+        "additionalProperties": false
       }
     },
     "required": ["expectedStoreId", "commandId", "kind", "content"],
@@ -23003,6 +23078,14 @@
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_-]+$"
             },
+            "compressionReset": {
+              "type": "boolean",
+              "const": true
+            },
+            "transcriptExcluded": {
+              "type": "boolean",
+              "const": true
+            },
             "carrierExecutionId": {
               "type": "string",
               "minLength": 1,
@@ -23542,6 +23625,14 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "compressionReset": {
+            "type": "boolean",
+            "const": true
+          },
+          "transcriptExcluded": {
+            "type": "boolean",
+            "const": true
           },
           "carrierExecutionId": {
             "type": "string",
@@ -24190,6 +24281,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "completedReply": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -24825,6 +24920,10 @@
         "minLength": 1,
         "maxLength": 128,
         "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "modelBindingDigest": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
       },
       "contextWindowTokens": {
         "type": "integer",
@@ -26903,6 +27002,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "completedReply": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -27783,6 +27886,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "completedReply": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -28054,6 +28161,14 @@
               "minLength": 1,
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "compressionReset": {
+              "type": "boolean",
+              "const": true
+            },
+            "transcriptExcluded": {
+              "type": "boolean",
+              "const": true
             },
             "carrierExecutionId": {
               "type": "string",
@@ -28993,6 +29108,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "completedReply": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -29965,6 +30084,33 @@
               "required": ["extensionId", "definitionVersion", "input"],
               "additionalProperties": false
             }
+          },
+          "edit": {
+            "type": "object",
+            "properties": {
+              "messageId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "seq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "expectedContextSelectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "expectedHighWaterSeq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            },
+            "required": ["messageId", "seq", "expectedContextSelectionId", "expectedHighWaterSeq"],
+            "additionalProperties": false
           }
         },
         "required": ["expectedStoreId", "commandId", "kind", "content"],

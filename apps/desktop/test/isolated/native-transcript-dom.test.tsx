@@ -30,7 +30,7 @@ import {
   nativePendingInputMessage,
   useNativeRuns,
 } from '../../src/native-transcript';
-import { NativeTranscriptDisplay } from '../../src/native-transcript-display';
+import { NativeTranscriptDisplay, visibleEditPrefix } from '../../src/native-transcript-display';
 import type {
   NativeRunFact,
   NativeToolExecution,
@@ -1025,6 +1025,71 @@ test('ordinary model request limits explain the rejection without claiming an im
   expect(failed[0]!.text).not.toContain('model_request_body_too_large');
 });
 
+test('failed and successful compression resets never create chat timers on cold read or during a new reply', () => {
+  const resets: NativeRunFact[] = [
+    {
+      ...run('failed-reset'),
+      compressionReset: true,
+      status: 'failed',
+      reason: 'compression_reset_unsafe',
+      finishedAt: 1300,
+    },
+    { ...run('successful-reset'), compressionReset: true, finishedAt: 1300 },
+  ];
+  const models = [message('input', 'user', '1', '用户问题')];
+  for (const active of [false, true]) {
+    const realRun = {
+      ...run(),
+      isActive: active,
+      status: active ? 'running' : 'completed',
+    } as const;
+    const transcript = desktopTranscript({
+      messages: models,
+      runs: [realRun, ...resets],
+      tools: [],
+      storeId: 'store',
+      sessionId: 's',
+      traceTurns: true,
+    });
+    expect(transcript.messages.filter((row) => row.systemKind === 'turn_timing')).toHaveLength(1);
+    expect(transcript.messages.filter((row) => row.systemKind === 'turn_failure')).toHaveLength(0);
+    expect(transcript.turnActivity?.status).toBe(active ? 'running' : undefined);
+  }
+});
+
+test('a submitted message edit removes later transcript rows and keeps earlier turn timing', () => {
+  const rows = (
+    [
+      { id: 'old-user', role: 'user', text: '更早的问题', turnId: 'earlier' },
+      { id: 'old-reply', role: 'assistant', text: '更早的回复', turnId: 'earlier' },
+      { id: 'edit', role: 'user', text: '正在重发', turnId: 'edited', hasAttachments: true },
+      { id: 'reply', role: 'assistant', text: '旧回复', turnId: 'edited' },
+      { id: 'tool', role: 'tool', text: '旧工具', turnId: 'edited' },
+      { id: 'summary', role: 'system', text: '', systemKind: 'compaction' },
+      { id: 'next', role: 'user', text: '后续问题', turnId: 'later' },
+      { id: 'next-timer', role: 'system', text: '', turnId: 'later', systemKind: 'turn_timing' },
+      { id: 'own-timer', role: 'system', text: '', turnId: 'edited', systemKind: 'turn_timing' },
+      {
+        id: 'earlier-timer',
+        role: 'system',
+        text: '',
+        turnId: 'earlier',
+        systemKind: 'turn_timing',
+      },
+    ] satisfies Omit<DesktopMessage, 'settled'>[]
+  ).map((row) => ({ ...row, settled: true }));
+  expect(visibleEditPrefix(rows, 'edit').map((row) => row.id)).toEqual([
+    'old-user',
+    'old-reply',
+    'edit',
+    'earlier-timer',
+  ]);
+  expect(visibleEditPrefix(rows, 'edit').find((row) => row.id === 'edit')?.hasAttachments).toBe(
+    true,
+  );
+  expect(visibleEditPrefix(rows, 'foreign')).toBe(rows);
+});
+
 test('image delivery advisories disappear on reload without a generic failure row', async () => {
   const f = fixture();
   const cases = [
@@ -1855,6 +1920,99 @@ test('only a local original user steer receives guidance classification; initial
       traceTurns: true,
     }).messages.find((entry) => entry.id === 'imported-input')?.conversationTurnId,
   ).toBeUndefined();
+});
+
+test('sealed Fork history restores process disclosure across generations and keeps a partial cut historical', async () => {
+  const f = fixture();
+  const source = [
+    message('input', 'user', '1', '原请求'),
+    {
+      ...message('request', 'assistant', '2', '中间说明'),
+      firstOutput: 'reasoning' as const,
+      sourceIds: ['model'],
+      toolCalls: [{ id: 'call', name: 'files.read', arguments: '{"path":"src/report.md"}' }],
+    },
+    {
+      ...message('read', 'tool', '3', '原工具结果'),
+      toolCallId: 'call',
+      sourceIds: ['e-read'],
+    },
+    message('reply', 'assistant', '4', '已保存的回复'),
+  ];
+  const fork = (sessionId: string, history: readonly Message[]): Message[] =>
+    history.map((row) => ({
+      ...row,
+      id: `${sessionId}-${row.id}`,
+      sessionId,
+      runId: null,
+      originMessage: row.originMessage ?? {
+        storeId: 'source-store',
+        sessionId: row.sessionId,
+        runId: row.runId,
+        messageId: row.id,
+      },
+    }));
+  const project = (sessionId: string, messages: Message[]) =>
+    desktopTranscript({
+      messages,
+      runs: [run()],
+      tools: [],
+      storeId: 'restored-store',
+      sessionId,
+      traceTurns: true,
+    });
+  const parent = fork('parent', source);
+  const nested = fork('nested', parent);
+  const transcript = project('nested', nested);
+  expect(transcript.messages.every((row) => row.sealedTurn && !!row.turnId)).toBe(true);
+  expect(new Set(transcript.messages.map((row) => row.turnId)).size).toBe(1);
+  expect(transcript.messages[0]?.turnId).not.toBe(project('parent', parent).messages[0]?.turnId);
+  expect(transcript.messages.some((row) => row.finalReply || row.turnTerminalStatus)).toBe(false);
+
+  const render = async (key: string, model: typeof transcript) => {
+    expect(model.turnActivity).toBeUndefined();
+    await act(async () => {
+      f.root.render(
+        <Conversation
+          key={key}
+          {...model}
+          selected
+          connected
+          traceTurns
+          loading={false}
+          saveReading={() => {}}
+        />,
+      );
+    });
+    const toggles = f.host.querySelectorAll<HTMLButtonElement>('button.agent-turn-summary');
+    expect(toggles).toHaveLength(1);
+    const toggle = toggles[0]!;
+    expect(toggle.textContent).toBe('处理过程');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    return toggle;
+  };
+  try {
+    const toggle = await render('nested', transcript);
+    expect(f.host.textContent).toContain('已保存的回复');
+    expect(f.host.textContent).not.toContain('原工具结果');
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector('.agent-turn-content')).not.toBeNull();
+    expect(f.host.textContent?.match(/已保存的回复/g)).toHaveLength(1);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    const cut = fork('cut', source.slice(0, 3));
+    const partial = fork('cut', [
+      { ...source[3]!, status: 'incomplete', content: '封存的回复片段' },
+    ]);
+    await render('cut', project('cut', [...cut, ...partial]));
+    expect(f.host.textContent).toContain('封存的回复片段');
+    expect(f.host.textContent).not.toContain('已保存的回复');
+    expect(f.host.textContent).not.toContain('进行中');
+  } finally {
+    await f.close();
+  }
 });
 
 test('optimistic and persisted guidance remain in one original Run process while failed or unknown delivery stays visible outside it', async () => {
@@ -3381,13 +3539,28 @@ test('a host-confirmed standalone message preserves process boundaries and one f
   }
 });
 
-test('the final reply shows copy while its body loads and uses only the current original text', async () => {
+test.each([
+  'original',
+  'fork',
+] as const)('the %s final reply copies only the verified original text', async (kind) => {
   const f = fixture(),
     copied: string[] = [],
     content = '完整最终正文 雪🙂\r\nEND',
     contentBytes = String(new TextEncoder().encode(content).length);
+  const sessionId = kind === 'fork' ? 'fork' : 's';
   const final: Message = {
     ...message('final', 'assistant', '2', 'PREVIEW'),
+    sessionId,
+    ...(kind === 'fork' && {
+      runId: null,
+      originMessage: {
+        storeId: 'restored-origin',
+        sessionId: 's',
+        runId: 'r',
+        messageId: 'original-final',
+        completedReply: true as const,
+      },
+    }),
     outputBody: {
       kind: 'model_output',
       executionId: 'model',
@@ -3421,23 +3594,25 @@ test('the final reply shows copy while its body loads and uses only the current 
   function Harness({ paused = false }: { paused?: boolean }) {
     const [full, setFull] = useState<string>();
     const transcript = desktopTranscript({
-      messages: [message('u', 'user', '1', 'user'), final],
-      runs: [run()],
+      messages: [{ ...message('u', 'user', '1', 'user'), sessionId }, final],
+      runs: kind === 'fork' ? [] : [run()],
       tools: [],
       storeId: 'store',
-      sessionId: 's',
+      sessionId,
+      traceTurns: true,
       fullReply: () => full,
     });
     return (
       <SessionPage
         workspaces={[]}
         sessionLabel="body"
-        readingKey="s"
+        readingKey={sessionId}
         loading={false}
         connected
         connectionLabel="local"
         actions={{}}
         messages={transcript.messages}
+        traceTurns
         writeClipboardText={async (text) => {
           copied.push(text);
         }}
@@ -3446,6 +3621,7 @@ test('the final reply shows copy while its body loads and uses only the current 
             <NativeModelOutputMessage
               message={final}
               storeId="store"
+              canReadRestoredOrigin
               suspended={paused}
               onContent={setFull}
               onRead={() => {

@@ -103,7 +103,11 @@ export function projectModelContext(
   const same = (a: ModelMessage, b: ModelMessage) =>
     a.role === b.role &&
     a.content === b.content &&
-    JSON.stringify(a.images ?? []) === JSON.stringify(b.images ?? []) &&
+    (a.images?.length ?? 0) === (b.images?.length ?? 0) &&
+    (a.images ?? []).every((image, index) => {
+      const other = b.images?.[index];
+      return other?.mediaType === image.mediaType && other.data === image.data;
+    }) &&
     a.toolCallId === b.toolCallId &&
     (a.toolCalls?.length ?? 0) === (b.toolCalls?.length ?? 0) &&
     (a.toolCalls ?? []).every((call, index) => {
@@ -165,6 +169,7 @@ export function estimateContextBreakdown(
   publicToolOrder = false,
   countChunk?: CountTokenChunk,
   skillResultIds?: ReadonlySet<string>,
+  runtimeState?: ModelMessage,
 ) {
   type Group = 'mcpTools' | 'systemTools' | 'systemPrompt' | 'skills' | 'messages' | 'projectFiles';
   const groups: Record<Group, { messages: ModelMessage[]; tools: ModelTool[] }> = {
@@ -194,6 +199,7 @@ export function estimateContextBreakdown(
       groups.skills.messages.push(message);
     } else if (
       message.role === 'system' ||
+      message === runtimeState ||
       (ids.length > 0 && ids.every((source) => sourceIds.has(source)))
     ) {
       groups.systemPrompt.messages.push(message);
@@ -289,6 +295,17 @@ export function frozenTokenModel(configuration: unknown, modelId?: string) {
   if (typeof id !== 'string' || !Array.isArray(models)) return;
   const matches = models.filter((model) => model?.id === id);
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function frozenTokenModelBinding(configuration: unknown, modelId: string) {
+  const manifest = configuration as {
+    modelId?: string;
+    snapshot?: { contextTokenModelBindingDigest?: unknown; modelBindingDigest?: unknown };
+  } | null;
+  if (manifest?.modelId !== modelId) return;
+  const digest =
+    manifest.snapshot?.contextTokenModelBindingDigest ?? manifest.snapshot?.modelBindingDigest;
+  return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest) ? digest : undefined;
 }
 
 export function frozenModelInputLimit(configuration: unknown, modelId?: string) {

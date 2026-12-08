@@ -1,5 +1,6 @@
 import { compressionAccountingSchema } from '@kite-ai/trajectory';
 import type { CompressionRecord, Json, MessageRecord } from '../types';
+import { conversationHistoryWhere } from './context-selection-operations';
 import type { SqliteOperations } from './operations';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -150,6 +151,7 @@ export function readCompressionStateMessages(
   upperSeq: string,
 ): MessageRecord[] {
   const limit = 32;
+  const visible = conversationHistoryWhere(db, sessionId, 'm.seq');
   const messages = db
     .rows(
       `SELECT m.id,m.session_id,m.run_id,m.seq,m.role,m.status,e.id AS execution_id
@@ -158,11 +160,14 @@ export function readCompressionStateMessages(
         AND CASE WHEN json_valid(e.decision_source_json)
           THEN json_extract(e.decision_source_json,'$.compressionId') END IS NOT NULL
         AND m.session_id=e.session_id AND m.role='assistant' AND m.status<>'startup_withdrawn'
+        AND m.seq<=? AND ${visible.sql}
         AND CASE WHEN json_valid(m.source_json) THEN CASE
           WHEN json_array_length(m.source_json,'$.sourceIds')=1
           THEN json_extract(m.source_json,'$.sourceIds[0]') END END=e.id
       ORDER BY m.seq DESC LIMIT ?`,
       sessionId,
+      upperSeq,
+      ...visible.args,
       limit,
     )
     .flatMap((row): MessageRecord[] => {
@@ -186,10 +191,12 @@ export function readCompressionStateMessages(
     });
   const failures = db
     .rows(
-      `${manualCompressionFailurePositionsSql} ORDER BY c.seq DESC LIMIT ?`,
+      `SELECT * FROM (${manualCompressionFailurePositionsSql}) m WHERE ${visible.sql}
+        ORDER BY m.seq DESC LIMIT ?`,
       sessionId,
       '0',
       upperSeq,
+      ...visible.args,
       limit,
     )
     .map(manualCompressionFailureMessage);

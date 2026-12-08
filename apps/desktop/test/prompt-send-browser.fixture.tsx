@@ -1,5 +1,5 @@
 // Isolated Native renderer artifact. Transport barriers and controls are test-only.
-import type { Message, Run } from '@kite-ai/client';
+import type { Execution, Message, Run } from '@kite-ai/client';
 import { createRoot } from 'react-dom/client';
 import type { InputMetadata } from '../src/input';
 import type { NativePendingAttachments } from '../src/input-images-bridge';
@@ -10,6 +10,7 @@ import type {
   NativeConversationResult,
   NativeDraft,
   NativeRequest,
+  NativeSessionSubmission,
   NativeState,
 } from '../src/native-bridge';
 import type { NativePromptReference } from '../src/prompt-references-bridge';
@@ -20,7 +21,12 @@ import '../src/native-tailwind.css';
 import '../src/native-startup.css';
 import '@kite-ai/ui/desktop/style.css';
 
-const transport = sessionSwitchBridge({ active: false, sameModel: true, cacheMetrics: false });
+const transport = sessionSwitchBridge({
+  active: false,
+  sameModel: true,
+  cacheMetrics: false,
+  manageSessions: new URLSearchParams(location.search).has('message-fork'),
+});
 const sample =
   '# 标题\n\n**说明：**后续中文与 *斜体*、`code`。\n\n| 名称 | 值 |\n| :--- | ---: |\n| 表格 | 12 |\n\n> [!NOTE]\n> 共享公式 $E=mc^2$\n\n- 第一项\n- 第二项\n\n```typescript\nconst text = "雪🙂";\n```\n\n```mermaid\ngraph LR\nA --> B\n```\n\n[本地文件](src/a.ts)';
 type FixtureDraft = Pick<NativeDraft, 'content' | 'revision' | 'consumedFrom'>;
@@ -44,6 +50,63 @@ let fileReadRevoked = false;
 const withAttachments = new URLSearchParams(location.search).has('attachments');
 const withReferences = new URLSearchParams(location.search).has('references');
 const withCompression = new URLSearchParams(location.search).has('compression');
+const withMessageEdit = new URLSearchParams(location.search).has('message-edit');
+let editRunningJob: Execution | undefined;
+const withMessageFork = new URLSearchParams(location.search).has('message-fork');
+const forkFileRequests: NativeRequest[] = [];
+const copiedForkReplies: string[] = [];
+const forkImageBase64 =
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAF0lEQVR4nGPQKj9MEmIY1TAaSoexhgEAQ3oLEMy6DwYAAAAASUVORK5CYII=';
+const forkImage = {
+  name: '分支图片.png',
+  reference: {
+    id: 'fork-image',
+    storeId: 'store',
+    sessionId: 'a',
+    subjectId: 'owner',
+    scope: { kind: 'session' as const, id: 'a' },
+    size: '80',
+    mediaType: 'image/png' as const,
+    hash: '761ee40e1a60ee6976d861e2dcbf8b26371c11950e2cf776e2fabcf064797320',
+  },
+};
+if (withMessageFork) {
+  // Standalone Chrome has no Electron display port. Decode the exact fixture bytes.
+  window.kiteNativeImageDisplay = {
+    async render(request) {
+      if (
+        request.region ||
+        request.mediaType !== forkImage.reference.mediaType ||
+        request.bytes.length !== Number(forkImage.reference.size) ||
+        btoa(String.fromCharCode(...request.bytes)) !== forkImageBase64
+      )
+        return { ok: false, code: 'native_image_display_invalid' };
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(request.bytes)]));
+      const { width, height } = bitmap;
+      bitmap.close();
+      return {
+        ok: true,
+        value: {
+          bytes: request.bytes,
+          mimeType: 'image/png',
+          width,
+          height,
+          sourceWidth: width,
+          sourceHeight: height,
+          animated: false,
+          frame: 'static',
+        },
+      };
+    },
+    cancel() {},
+  };
+}
+let messageFork: NativeSessionSubmission | undefined;
+let finishMessageFork: ((phase: 'applied' | 'unknown' | 'failed') => void) | undefined;
+let finishMessageForkSelection: (() => void) | undefined;
+let messageForkSelectionAdmitted = !!persisted?.histories.some(([id]) => id === 'message-fork');
+let finishMessageEdit: ((outcome: 'failed' | 'unknown' | 'applied') => void) | undefined;
+let finishMessageEditSelection: (() => void) | undefined;
 type FixtureCompressionResult = boolean | { code: string } | { error: string };
 let finishCompression: ((result: FixtureCompressionResult) => void) | undefined;
 let compressionProgress: NonNullable<NativeState['selection']>['compressionProgress'];
@@ -126,7 +189,7 @@ const runs = new Map<string, Run[]>(
     ['b', []],
   ],
 );
-if (withCompression && !persisted) {
+if ((withCompression || withMessageEdit || withMessageFork) && !persisted) {
   const original = {
     ...backgroundItem().run!,
     id: 'original-turn',
@@ -157,6 +220,9 @@ if (withCompression && !persisted) {
       seq: '1',
       content: '原始问题',
       createdAt: original.createdAt,
+      ...(withMessageEdit && {
+        files: [{ name: '原消息附件.pdf', uri: 'file:///fixture/original.pdf' }],
+      }),
     },
     {
       id: 'original-reply',
@@ -169,6 +235,89 @@ if (withCompression && !persisted) {
       createdAt: original.finishedAt,
     },
   ]);
+  if (withMessageEdit)
+    histories.get('a')!.splice(1, 0, {
+      id: 'original-guidance',
+      sessionId: 'a',
+      runId: original.id,
+      role: 'user',
+      status: 'complete',
+      seq: '2',
+      inputKind: 'input.steer',
+      content: '运行中引导',
+      createdAt: original.createdAt,
+    });
+  if (withMessageEdit) histories.get('a')![2]!.seq = '3';
+  if (withMessageFork) {
+    const later = { ...original, id: 'later-turn' };
+    runs.get('a')!.push(later);
+    const rows = histories.get('a')!;
+    rows[0]!.files = [{ name: '分支附件.pdf', uri: 'file:///workspace/docs/branch.pdf' }];
+    rows[0]!.images = [forkImage];
+    rows[1]!.seq = '4';
+    rows[1]!.content += '\n\n[核验文件](src/report.md)';
+    rows.splice(
+      1,
+      0,
+      {
+        id: 'original-intermediate',
+        sessionId: 'a',
+        runId: original.id,
+        role: 'assistant',
+        status: 'complete',
+        seq: '2',
+        content: '中间回复',
+        toolCalls: [{ id: 'fork-call', name: 'files.read', arguments: '{"path":"src/report.md"}' }],
+      },
+      {
+        id: 'original-tool',
+        sessionId: 'a',
+        runId: original.id,
+        role: 'tool',
+        status: 'complete',
+        seq: '3',
+        content: '原工具结果',
+        toolCallId: 'fork-call',
+        sourceIds: ['fork-read-execution'],
+      },
+    );
+    histories.get('a')!.push({
+      id: 'later-input',
+      sessionId: 'a',
+      runId: later.id,
+      role: 'user',
+      status: 'complete',
+      seq: '5',
+      content: '后续问题',
+    });
+    const other = {
+      ...original,
+      id: 'other-turn',
+      sessionId: 'b',
+      originCommandId: 'other-command',
+    };
+    runs.set('b', [other]);
+    histories.set('b', [
+      {
+        id: 'other-input',
+        sessionId: 'b',
+        runId: other.id,
+        role: 'user',
+        status: 'complete',
+        seq: '1',
+        content: '另一个会话的问题',
+      },
+      {
+        id: 'other-reply',
+        sessionId: 'b',
+        runId: other.id,
+        role: 'assistant',
+        status: 'complete',
+        seq: '2',
+        content: '另一个会话的回复',
+      },
+    ]);
+  }
 }
 const historyIsolation = new URLSearchParams(location.search).has('history-isolation')
   ? historyIsolationFixture(histories, runs)
@@ -202,7 +351,171 @@ function persist() {
 }
 const bridge: NativeBridge = {
   ...transport.bridge,
+  ...(withMessageFork && {
+    async writeClipboardText(text: string) {
+      copiedForkReplies.push(text);
+    },
+  }),
   async request(request) {
+    if (
+      withMessageFork &&
+      (request.method === 'session.message.fork' ||
+        (request.method === 'lookupSessionMutation' &&
+          request.commandId === messageFork?.intent.commandId))
+    ) {
+      posts.push(request);
+      if (request.method === 'session.message.fork') {
+        const source = histories.get(request.sessionId)!;
+        const target = source.find(({ id }) => id === request.messageId)!;
+        messageFork = {
+          source: 'message',
+          kind: 'fork',
+          phase: 'submitting',
+          sessionId: request.sessionId,
+          workspaceId: 'w',
+          label: 'Session A',
+          intent: {
+            expectedStoreId: 'store',
+            expectedContextSelectionId: 'cs',
+            commandId: `fixture-fork-command-${request.sessionId}`,
+            ifRevision: '1',
+            boundary: { messageId: target.id, seq: target.seq },
+          },
+        };
+        transport.publish();
+      }
+      const phase = await new Promise<'applied' | 'unknown' | 'failed'>((resolve) => {
+        finishMessageFork = resolve;
+      });
+      const current = messageFork!;
+      messageFork = { ...current, phase };
+      if (phase === 'applied') {
+        const id = current.sessionId === 'a' ? 'message-fork' : `${current.sessionId}-nested`;
+        const { seq } = current.intent.boundary!;
+        messageFork.newSessionId = id;
+        runs.set(id, []);
+        histories.set(
+          id,
+          histories
+            .get(current.sessionId)!
+            .filter((row) => BigInt(row.seq) <= BigInt(seq))
+            .map((row) => ({
+              ...row,
+              id: `fork-${row.id}`,
+              sessionId: id,
+              runId: null,
+              originMessage: row.originMessage ?? {
+                storeId: 'store',
+                sessionId: row.sessionId,
+                messageId: row.id,
+                runId: row.runId,
+                ...(row.id === current.intent.boundary?.messageId
+                  ? { completedReply: true as const }
+                  : {}),
+              },
+            })),
+        );
+        if (id !== 'message-fork') transport.registerSession(id);
+        persist();
+      }
+      transport.publish();
+      return { kind: 'session.message.fork.result', submission: messageFork };
+    }
+    if (withMessageFork && request.method === 'select' && request.sessionId === 'message-fork') {
+      if (!messageForkSelectionAdmitted)
+        await new Promise<void>((resolve) => {
+          finishMessageForkSelection = resolve;
+        });
+      messageForkSelectionAdmitted = true;
+      transport.registerSession(request.sessionId);
+    }
+    if (withMessageFork) {
+      if (request.method === 'workspace.openFolder' || request.method === 'messageFile.open') {
+        forkFileRequests.push(request);
+        return null;
+      }
+      if (request.method === 'input.image.open') {
+        forkFileRequests.push(request);
+        const hasImage = [...histories.values()].some((history) =>
+          history.some(
+            (message) =>
+              message.id === request.messageId &&
+              message.images?.[request.index]?.reference.id === forkImage.reference.id,
+          ),
+        );
+        if (!hasImage) throw Error('unexpected_fork_image');
+        return {
+          kind: 'input.image.open',
+          readId: request.readId,
+          hash: forkImage.reference.hash,
+          size: Number(forkImage.reference.size),
+          mediaType: forkImage.reference.mediaType,
+        };
+      }
+      if (request.method === 'input.image.read')
+        return {
+          kind: 'input.image.chunk',
+          readId: request.readId,
+          offset: 0,
+          nextOffset: Number(forkImage.reference.size),
+          data: forkImageBase64,
+          done: true,
+        };
+    }
+    if (withMessageEdit && request.method === 'messageEdit.cancel') {
+      posts.push(request);
+      return null;
+    }
+    if (
+      withMessageEdit &&
+      (request.method === 'messageEdit.send' || request.method === 'messageEdit.lookup')
+    ) {
+      posts.push(request);
+      const outcome = await new Promise<'failed' | 'unknown' | 'applied'>((resolve) => {
+        finishMessageEdit = resolve;
+      });
+      if (outcome !== 'applied')
+        return { kind: 'messageEdit.result', phase: outcome, error: 'artifact_not_found' };
+      const id = request.sessionId;
+      const edited = posts.filter((post) => post.method === 'messageEdit.send').at(-1);
+      if (edited?.method !== 'messageEdit.send') throw Error('missing_edit');
+      const next: Message[] = [
+        {
+          id: 'edited-input',
+          sessionId: id,
+          runId: 'edit-run',
+          role: 'user',
+          status: 'complete',
+          seq: '5',
+          content: edited.content,
+          originCommandId: edited.commandId,
+          files: histories.get('a')?.[0]?.files,
+        },
+        {
+          id: 'edited-reply',
+          sessionId: id,
+          runId: 'edit-run',
+          role: 'assistant',
+          status: 'complete',
+          seq: '6',
+          content: '新回复',
+        },
+      ];
+      const original = runs.get(id)![0]!;
+      finishMessageEditSelection = () => {
+        runs.set(id, [{ ...original, id: 'edit-run', originCommandId: edited.commandId }]);
+        histories.set(id, next);
+        epoch++;
+        transport.publish();
+        persist();
+      };
+      return {
+        kind: 'messageEdit.result',
+        phase: 'applied',
+        sessionId: id,
+        inputCommandId: edited.commandId,
+      };
+    }
     if (withCompression && request.method === 'input.queue.read') {
       const current = await transport.bridge.request({
         method: 'state',
@@ -428,6 +741,34 @@ const bridge: NativeBridge = {
       };
     if (request.method === 'background.open') return null;
     let result = await transport.bridge.request(request);
+    if (
+      withMessageFork &&
+      request.method === 'toolMessages.list' &&
+      result &&
+      'kind' in result &&
+      result.kind === 'toolMessages.page'
+    )
+      return {
+        ...result,
+        entries: request.messageIds
+          .filter((messageId) =>
+            [...histories.values()].some((history) =>
+              history.some(
+                (message) =>
+                  message.id === messageId && message.sourceIds?.includes('fork-read-execution'),
+              ),
+            ),
+          )
+          .map((messageId) => ({
+            messageId,
+            executionId: 'fork-read-execution',
+            definitionId: 'files.read',
+            definitionVersion: '4',
+            status: 'succeeded' as const,
+            resultRevision: '1',
+            target: 'src/report.md',
+          })),
+      };
     if (request.method === 'state' && result && 'generation' in result && firstPreparation) {
       const directory = await transport.bridge.request({
         method: 'directory',
@@ -463,7 +804,9 @@ const bridge: NativeBridge = {
       const active = withPlanning ? runs.get(id)?.find((run) => run.isActive) : undefined;
       return {
         ...result,
+        ...(withMessageFork && { localFileReferences: true }),
         historyEpoch: historyIsolation ? 0 : epoch,
+        ...(messageFork && { sessionSubmissions: [messageFork] }),
         ...(observedCompression && {
           executionObservation: {
             generation: result.generation,
@@ -488,6 +831,21 @@ const bridge: NativeBridge = {
         creationSubmissions: firstPreparation ? [firstPreparation] : result.creationSubmissions,
         selection: {
           ...result.selection,
+          ...(editRunningJob &&
+            id === 'a' && {
+              executions: [...result.selection.executions, editRunningJob],
+            }),
+          ...(withMessageFork && {
+            canReadContext: true,
+            workspaceGit: {
+              repository: true,
+              branch: 'shared-checkout',
+              executionRootUri: 'file:///workspace',
+              executionRootRevision: 'shared-checkout',
+              count: 0,
+              truncated: false,
+            },
+          }),
           ...(withCompression && {
             canReadContext: true,
             canReadInputQueue: true,
@@ -546,6 +904,65 @@ const mount = () => root.render(<NativeDesktop nativeWindow />);
 const control = {
   sample,
   posts,
+  forkFileRequests,
+  copiedForkReplies,
+  settleMessageFork(phase: 'applied' | 'unknown' | 'failed') {
+    const finish = finishMessageFork;
+    finishMessageFork = undefined;
+    if (!finish) throw Error('missing_message_fork');
+    finish(phase);
+  },
+  messageForkSelectionPending: () => !!finishMessageForkSelection,
+  releaseMessageForkSelection() {
+    const finish = finishMessageForkSelection;
+    finishMessageForkSelection = undefined;
+    if (!finish) throw Error('missing_message_fork_selection');
+    finish();
+  },
+  settleMessageEdit(outcome: 'failed' | 'unknown' | 'applied') {
+    const finish = finishMessageEdit;
+    finishMessageEdit = undefined;
+    if (!finish) throw Error('missing_message_edit');
+    finish(outcome);
+  },
+  setMessageEditWork(kind: 'run' | 'job' | 'idle') {
+    if (!withMessageEdit) throw Error('missing_message_edit_fixture');
+    const id = 'edit-other-work';
+    const previous = runs.get('a')!.filter((run) => run.id !== id);
+    runs.set(
+      'a',
+      kind === 'run'
+        ? [
+            ...previous,
+            {
+              ...previous[0]!,
+              id,
+              originCommandId: id,
+              status: 'running',
+              isActive: true,
+              finishedAt: null,
+            },
+          ]
+        : previous,
+    );
+    editRunningJob =
+      kind === 'job' ? { ...backgroundItem().execution, sessionId: 'a', result: null } : undefined;
+    transport.publish();
+  },
+  messageEditSelectionPending: () => !!finishMessageEditSelection,
+  publishMessageEditPrefix() {
+    if (!finishMessageEditSelection) throw Error('missing_message_edit_selection');
+    histories.set('a', []);
+    runs.set('a', []);
+    epoch++;
+    transport.publish();
+  },
+  releaseMessageEditSelection() {
+    const finish = finishMessageEditSelection;
+    finishMessageEditSelection = undefined;
+    if (!finish) throw Error('missing_message_edit_selection');
+    finish();
+  },
   deferredCompressionInputs,
   settleCompression(result: FixtureCompressionResult) {
     const finish = finishCompression;
@@ -789,7 +1206,7 @@ const control = {
         },
       },
     };
-    runs.get(id)!.push(run);
+    runs.set(id, [...runs.get(id)!, run]);
     const message: Message = {
       id: `saved-${sequence}`,
       sessionId: id,
@@ -815,8 +1232,14 @@ const control = {
   },
   reply() {
     const id = pendingSessionId();
-    const run = runs.get(id)!.at(-1)!;
-    Object.assign(run, { status: 'completed', isActive: false, finishedAt: Date.now() });
+    const existing = runs.get(id)!;
+    const run: Run = {
+      ...existing.at(-1)!,
+      status: 'completed',
+      isActive: false,
+      finishedAt: Date.now(),
+    };
+    runs.set(id, [...existing.slice(0, -1), run]);
     histories.get(id)!.push({
       id: `reply-${sequence}`,
       sessionId: id,
@@ -906,7 +1329,7 @@ for (const [label, action] of [
   button.addEventListener('click', action);
   controls.append(button);
 }
-document.body.append(controls);
+if (!withMessageFork) document.body.append(controls);
 
 declare global {
   interface Window {

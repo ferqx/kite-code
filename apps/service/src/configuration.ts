@@ -109,7 +109,7 @@ import {
   mcpSourceRegistrationToolId,
   mcpSourcesExtensionId,
 } from './mcp-source-configuration';
-import { parseModelPreset } from './model-options';
+import { modelBindingDigest, parseModelPreset } from './model-options';
 import {
   isSupportedModelProvider,
   modelProtocol,
@@ -215,6 +215,7 @@ function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot,
     recovery: {
       digest: snapshot.digest,
+      contextTokenModelBindingDigest: snapshot.contextTokenModelBindingDigest,
       authorizationCheckPreset: snapshot.authorizationCheckPreset,
       planningSnapshot: snapshot.planning ?? null,
       mcpSourceSnapshot:
@@ -322,12 +323,6 @@ function recoverProjectSkillCapabilityFacts(
 }
 
 const assemblyKeys = ['modelId', 'models', 'tools', 'skills', 'mcp'];
-function modelBindingDigest(model: ModelConfiguration): string {
-  return planningSnapshotDigest({
-    projection: createConfigurationSnapshot({ modelId: model.id, models: [model] }).digest,
-    providerName: model.providerName ?? null,
-  });
-}
 function readOnlyTaskGuidanceSource(root: string, description?: string): ContextSource {
   const content = [
     'This is a read-only task assignment: do not create, modify, or delete business files, make unauthorized network connections, or disclose task data outside its authorized scope.',
@@ -1360,6 +1355,7 @@ export function createDefaultProcessConfiguration(options: {
         throw new ConfigurationError('model_provider_unsupported');
       if (!selected.baseURL || !selected.model)
         throw new ConfigurationError('invalid_model_configuration');
+      const contextTokenModelBindingDigest = modelBindingDigest(selected);
       if (!selection || (recovery && !selection.modelOnly))
         await assertSessionModelProtocol(
           policyRuntime,
@@ -2335,6 +2331,11 @@ export function createDefaultProcessConfiguration(options: {
             ...snapshot,
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
+            ...(!recovery || recovery.newChildTurn
+              ? { contextTokenModelBindingDigest }
+              : recovery.contextTokenModelBindingDigest === undefined
+                ? {}
+                : { contextTokenModelBindingDigest: recovery.contextTokenModelBindingDigest }),
             ...(modelSelection ? { modelSelection } : {}),
             ...(!recovery || recovery.searchPresent ? { webSearch: searchBinding.route } : {}),
             authorizationCheckPreset,

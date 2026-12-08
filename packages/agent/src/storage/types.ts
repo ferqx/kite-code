@@ -135,6 +135,12 @@ export type CommandRequest =
       reasoningEffort?: ReasoningEffort;
       selectedSkills?: readonly string[];
       extensionInputs?: readonly ExtensionInput[];
+      edit?: {
+        messageId: string;
+        seq: string;
+        expectedContextSelectionId: string;
+        expectedHighWaterSeq: string;
+      };
     }
   | {
       kind: 'input.steer';
@@ -325,6 +331,10 @@ export interface RequirementRecordRead {
   originStoreId: string | null;
 }
 export interface RunRecord {
+  /** The original protocol anchor can outlive its visible conversation turn. */
+  transcriptExcluded?: true;
+  /** A context maintenance command that does not create a conversation turn. */
+  compressionReset?: true;
   /** Exact original child carrier, including verified report continuation ancestry. */
   carrierExecutionId?: string;
   /** Original dispatch Run for a verified Agent completion continuation. */

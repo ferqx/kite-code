@@ -2,6 +2,27 @@ import type { Message, Run } from '@kite-ai/client';
 
 type ReplyRun = Pick<Run, 'id' | 'sessionId' | 'originStoreId' | 'status' | 'isActive'>;
 
+function finalAssistant(message: Message | undefined): message is Message {
+  return !!(
+    message?.role === 'assistant' &&
+    message.status === 'complete' &&
+    !message.compression &&
+    !message.agentMessage &&
+    !message.agentResult &&
+    message.contentFormat !== 'unsupported' &&
+    !message.toolCalls?.length &&
+    (!message.outputBody || (message.outputBody.complete && message.outputBody.toolCallCount === 0))
+  );
+}
+
+function replyBody(message: Message, fullContent?: (message: Message) => string | undefined) {
+  if (message.status !== 'complete' || message.contentFormat === 'unsupported') return;
+  const body = message.outputBody;
+  if (!body) return message.content;
+  if (!body.complete || body.readAvailability === 'unsupported') return;
+  return body.contentBytes === '0' ? '' : fullContent?.(message);
+}
+
 /** Hosts prove Run metadata and loaded bodies; this projection performs no reads. */
 export function completeRunReplies({
   messages,
@@ -14,7 +35,7 @@ export function completeRunReplies({
   runs: readonly ReplyRun[];
   sessionId: string;
   fullContent?: (message: Message) => string | undefined;
-  /** Web copies the whole Run; Native's product contract copies only its final reply. */
+  /** Final-only copy also accepts a sealed final reply verified by the service. */
   copyScope?: 'run' | 'final';
 }): ReadonlyMap<string, { runId: string; text?: string }> {
   const replies = new Map<string, { runId: string; text?: string }>();
@@ -30,8 +51,21 @@ export function completeRunReplies({
     messagesByRun.set(run.id, []);
   }
   for (const message of messages) {
-    if (message.sessionId === sessionId && !message.originMessage && message.runId !== null)
+    if (message.sessionId !== sessionId) continue;
+    const origin = message.originMessage;
+    if (
+      copyScope === 'final' &&
+      origin?.completedReply &&
+      origin.runId &&
+      origin.sessionId !== sessionId &&
+      message.runId === null &&
+      finalAssistant(message)
+    ) {
+      const text = replyBody(message, fullContent);
+      replies.set(message.id, { runId: origin.runId, ...(text ? { text } : {}) });
+    } else if (!origin && message.runId !== null) {
       messagesByRun.get(message.runId)?.push(message);
+    }
   }
   for (const [runId, own] of messagesByRun) {
     own.sort((a, b) =>
@@ -40,29 +74,14 @@ export function completeRunReplies({
     const assistant = own.filter((message) => message.role === 'assistant' && !message.compression);
     const last = assistant.at(-1);
     if (
-      last?.status !== 'complete' ||
-      last.contentFormat === 'unsupported' ||
-      last.toolCalls?.length ||
-      (last.outputBody && (!last.outputBody.complete || last.outputBody.toolCallCount !== 0)) ||
+      !finalAssistant(last) ||
       own.some((message) => message.role === 'tool' && BigInt(message.seq) > BigInt(last.seq))
     )
       continue;
     const parts: string[] = [];
     let complete = true;
     for (const message of copyScope === 'final' ? [last] : assistant) {
-      if (
-        message.status !== 'complete' ||
-        message.contentFormat === 'unsupported' ||
-        (message.outputBody && !message.outputBody.complete)
-      ) {
-        complete = false;
-        break;
-      }
-      const text = message.outputBody
-        ? message.outputBody.contentBytes === '0'
-          ? ''
-          : fullContent?.(message)
-        : message.content;
+      const text = replyBody(message, fullContent);
       if (text === undefined) {
         complete = false;
         break;

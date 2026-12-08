@@ -142,11 +142,11 @@ async function readFull(page: import('playwright').Page, storeId: string, sealed
     assert.equal(model.originStoreId, originalStoreId);
     assert.equal(model.sessionId, 's');
     assert.equal(model.runId, output.runId);
-    assert.equal(await page.locator('.agent-turn-final').count(), 0);
-    assert.equal(
-      await page.getByRole('button', { name: '复制本轮Agent回复', exact: true }).count(),
-      0,
-    );
+    const copy = page
+      .locator('.agent-turn-final')
+      .getByRole('button', { name: '复制本轮Agent回复', exact: true });
+    await copy.waitFor();
+    assert.equal(await copy.isEnabled(), true);
   }
   assert.equal(await count(), 1);
 }

@@ -1,6 +1,18 @@
-import { ConfigurationError } from '@kite-ai/agent/config';
+import {
+  ConfigurationError,
+  createConfigurationSnapshot,
+  type ModelConfiguration,
+} from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import { type ReasoningEffort, reasoningEfforts, type SdkModelPreset } from '@kite-ai/ai/sdk';
+import { planningSnapshotDigest } from './planning-configuration';
+
+export function modelBindingDigest(model: ModelConfiguration): string {
+  return planningSnapshotDigest({
+    projection: createConfigurationSnapshot({ modelId: model.id, models: [model] }).digest,
+    providerName: model.providerName ?? null,
+  });
+}
 
 /** Pure validation shared by Run binding and finite model-settings candidate checks. */
 export function parseModelPreset(value: Json | undefined): SdkModelPreset {

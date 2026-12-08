@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { Message } from '@kite-ai/client';
+import type { Message, Run } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -67,6 +67,7 @@ function Harness({
   modelId,
   modelContextWindow,
   modelRevision,
+  modelBindingDigest,
   cached = 99,
   observeLoading = false,
   showSummary = false,
@@ -81,6 +82,7 @@ function Harness({
   modelId?: string;
   modelContextWindow?: number;
   modelRevision?: number;
+  modelBindingDigest?: string;
   cached?: number;
   observeLoading?: boolean;
   showSummary?: boolean;
@@ -96,6 +98,7 @@ function Harness({
     modelId,
     modelContextWindow,
     modelRevision,
+    modelBindingDigest,
   });
   return (
     <div className="kite-client">
@@ -426,6 +429,7 @@ test('a verified recent reply populates context before a long history finishes w
 
 test('context reads and retained ratios remain bound to their Session, model, epoch and exact original message', async () => {
   const f = fixture();
+  const binding = 'a'.repeat(64);
   let hold = false,
     release: (() => void) | undefined;
   const bridge = {
@@ -436,14 +440,32 @@ test('context reads and retained ratios remain bound to their Session, model, ep
         await new Promise<void>((resolve) => {
           release = resolve;
         });
-      return id === 's' ? page(request, id) : page(request, id, 50, 250);
+      if (id === 's') return page(request, id);
+      const reply = page(request, id, 50, 250);
+      return {
+        ...reply,
+        context: {
+          ...reply.context!,
+          reportedBaseline: true,
+          modelBindingDigest: binding,
+          breakdown: {
+            mcpTools: 0,
+            systemTools: 0,
+            systemPrompt: 10,
+            skills: 0,
+            messages: 21,
+            projectFiles: 0,
+            other: 0,
+          },
+        },
+      };
     },
   } as NativeBridge;
   const render = (
     id = 's',
     view = 2,
     complete = true,
-    modelId?: string,
+    modelId = 'route',
     epoch = 0,
     messages = [message(id)],
     modelContextWindow?: number,
@@ -456,6 +478,7 @@ test('context reads and retained ratios remain bound to their Session, model, ep
           messages={messages}
           complete={complete}
           modelId={modelId}
+          modelBindingDigest={binding}
           modelContextWindow={modelContextWindow}
           historyEpoch={epoch}
         />,
@@ -485,7 +508,11 @@ test('context reads and retained ratios remain bound to their Session, model, ep
     await render('b', 5, false, 'different-route', 0, [message('b')], 500);
     expect(
       f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
-    ).toContain('上下文估算 50 / 500');
+    ).toContain('上下文估算 31 / 500');
+    await render('b', 5, false, 'route', 0, [message('b')], 250);
+    expect(
+      f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
+    ).toContain('上下文估算 50 / 250');
     await render('b', 5, false, 'different-route');
     const ring = f.host.querySelector('.composer-context-usage')!;
     expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
@@ -812,6 +839,155 @@ test('leaving a failed context scope cancels its scheduled retry without replaci
     expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
       '上下文占用约 20%',
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test('a same-ID model rebind uses local context until a reply on the current binding', async () => {
+  const f = fixture();
+  const oldBinding = 'a'.repeat(64);
+  const newBinding = 'b'.repeat(64);
+  const nextReply = { ...message(), id: 'next-reply', seq: '2', sourceIds: ['next-model'] };
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      const newReply = request.messageIds[0] === nextReply.id;
+      const reply = page(request, 's', newReply ? 410 : 340, newReply ? 1000 : 500);
+      return {
+        ...reply,
+        context: {
+          ...reply.context!,
+          reportedBaseline: true,
+          modelBindingDigest: newReply ? newBinding : oldBinding,
+          breakdown: {
+            mcpTools: 0,
+            systemTools: 0,
+            systemPrompt: 10,
+            projectFiles: 0,
+            skills: 0,
+            messages: 21,
+            other: 0,
+          },
+        },
+      };
+    },
+  } as NativeBridge;
+  const render = (
+    modelBindingDigest: string,
+    modelRevision: number,
+    modelContextWindow: number,
+    messages = [message()],
+  ) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          modelId="route"
+          modelBindingDigest={modelBindingDigest}
+          modelRevision={modelRevision}
+          modelContextWindow={modelContextWindow}
+          messages={messages}
+        />,
+      ),
+    );
+  const estimate = () =>
+    f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description');
+  try {
+    await render(oldBinding, 0, 500);
+    expect(estimate()).toContain('340 / 500');
+    await render(newBinding, 1, 1000);
+    expect(estimate()).toContain('31 / 1000');
+    await render(newBinding, 1, 1000, [message(), nextReply]);
+    expect(estimate()).toContain('410 / 1000');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a completed compression reset clears and rereads the same message after an evidence wait', async () => {
+  const f = fixture();
+  let reads = 0;
+  let finishRead: (() => void) | undefined;
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      const reply = page(request, 's', 340, 500);
+      if (++reads === 1)
+        return {
+          ...reply,
+          context: { modelId: 'route', contextWindowTokens: 500, contextSelectionId: 'context-s' },
+        };
+      await new Promise<void>((resolve) => {
+        finishRead = resolve;
+      });
+      return reply;
+    },
+  } as NativeBridge;
+  const render = (observedCursor: string, checkpoint?: number, reset = false) =>
+    act(async () => {
+      const run: Run | undefined = reset
+        ? {
+            id: 'completed-reset',
+            sessionId: 's',
+            originStoreId: 'store',
+            originCommandId: 'reset',
+            status: 'completed',
+            compressionReset: true,
+            isActive: false,
+            createdAt: 11,
+            finishedAt: 12,
+            reason: null,
+          }
+        : undefined;
+      const selection = {
+        ...selected(),
+        historyCursor: observedCursor,
+        session: { ...selected().session, nextSeq: observedCursor },
+      };
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          modelId="route"
+          selection={selection}
+          executionObservation={{
+            phase: 'fresh',
+            generation: 1,
+            storeId: 'store',
+            sessionId: 's',
+            workspaceId: 'w',
+            viewSelection: 2,
+            historyEpoch: 0,
+            observedCursor,
+            session: selection.session,
+            runs: run ? [run] : [],
+            executions: [],
+            ...(checkpoint
+              ? {
+                  compressionContextUsage: {
+                    modelId: 'route',
+                    contextSelectionId: 'context-s',
+                    totalInputTokens: checkpoint,
+                    contextWindowTokens: 500,
+                  },
+                }
+              : {}),
+          }}
+        />,
+      );
+    });
+  const estimate = () =>
+    f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description');
+  try {
+    await render('10');
+    expect(estimate()).toContain('未知 / 500');
+    await render('11', 111);
+    expect(estimate()).toContain('111 / 500');
+    await render('12', undefined, true);
+    expect(reads).toBe(2);
+    expect(estimate()).toContain('未知 / 500');
+    await act(async () => finishRead?.());
+    expect(estimate()).toContain('340 / 500');
   } finally {
     await f.close();
   }

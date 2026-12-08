@@ -143,6 +143,7 @@ export declare function request_ResumeJobReportRequest(value: unknown): boolean;
 export declare function request_ResumeJobReportTarget(value: unknown): boolean;
 export declare function request_ShutdownServiceRequest(value: unknown): boolean;
 export declare function request_ModelSettingsRequest(value: unknown): boolean;
+export declare function request_ModelSettingsReadQuery(value: unknown): boolean;
 export declare function request_ProviderSettingsRequest(value: unknown): boolean;
 export declare function request_ProviderDiscoveryRequest(value: unknown): boolean;
 export declare function request_ConfigurationReadQuery(value: unknown): boolean;
@@ -364,6 +365,7 @@ export declare const requestValidators: {
   ResumeJobReportTarget: (value: unknown) => boolean;
   ShutdownServiceRequest: (value: unknown) => boolean;
   ModelSettingsRequest: (value: unknown) => boolean;
+  ModelSettingsReadQuery: (value: unknown) => boolean;
   ProviderSettingsRequest: (value: unknown) => boolean;
   ProviderDiscoveryRequest: (value: unknown) => boolean;
   ConfigurationReadQuery: (value: unknown) => boolean;

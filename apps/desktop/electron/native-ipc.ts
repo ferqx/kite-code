@@ -317,7 +317,18 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'session.observe': ['sessionId'],
   'session.directory.observe': ['sessionId'],
   'session.directory.submit': ['observationId', 'mutation'],
+  'session.message.fork': ['sessionId', 'messageId', 'viewSelection', 'historyEpoch'],
   'session.fork': ['observationId', 'title'],
+  'messageEdit.send': [
+    'sessionId',
+    'messageId',
+    'commandId',
+    'content',
+    'modelId',
+    'reasoningEffort',
+  ],
+  'messageEdit.lookup': ['sessionId', 'messageId', 'commandId'],
+  'messageEdit.cancel': ['sessionId', 'messageId', 'commandId'],
   'session.rename': ['observationId', 'title'],
   'session.delete': ['observationId'],
   lookupSessionMutation: ['commandId'],
@@ -463,6 +474,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     bytes >
     (candidate.method === 'caller.prepare' ||
     candidate.method === 'submit' ||
+    candidate.method === 'messageEdit.send' ||
     candidate.method === 'extensions.invoke'
       ? 16777216
       : candidate.method === 'trace.manage'
@@ -1446,6 +1458,35 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'session.directory.observe' && !resourceId(input.sessionId))
     throw Error('invalid_native_request');
+  if (
+    method === 'session.message.fork' &&
+    (!resourceId(input.sessionId) ||
+      !resourceId(input.messageId) ||
+      !Number.isSafeInteger(input.viewSelection) ||
+      Number(input.viewSelection) < 0 ||
+      !Number.isSafeInteger(input.historyEpoch) ||
+      Number(input.historyEpoch) < 0)
+  )
+    throw Error('invalid_native_request');
+  if (
+    method === 'messageEdit.send' ||
+    method === 'messageEdit.lookup' ||
+    method === 'messageEdit.cancel'
+  ) {
+    if (
+      !resourceId(input.sessionId) ||
+      !resourceId(input.messageId) ||
+      !resourceId(input.commandId)
+    )
+      throw Error('invalid_native_request');
+  }
+  if (
+    method === 'messageEdit.send' &&
+    (typeof input.content !== 'string' ||
+      Buffer.byteLength(input.content) > 1048576 ||
+      input.modelId === undefined)
+  )
+    throw Error('invalid_native_request');
   if (method === 'session.directory.submit') {
     const mutation = record(input.mutation);
     if (mutation.kind === 'rename') {
@@ -1537,7 +1578,9 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   )
     throw Error('invalid_native_request');
   if (
-    (method === 'context.compress' || method === 'context.compressCurrent') &&
+    (method === 'context.compress' ||
+      method === 'context.compressCurrent' ||
+      method === 'messageEdit.send') &&
     ((input.modelId !== undefined &&
       (typeof input.modelId !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(input.modelId))) ||
       (input.reasoningEffort !== undefined &&

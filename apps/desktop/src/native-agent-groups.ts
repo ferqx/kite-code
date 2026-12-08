@@ -172,6 +172,7 @@ export function projectNativeAgentGroups(
     representatives.set(first, {
       id,
       turnId,
+      sealedTurn: members[0]!.sealedTurn,
       role: 'tool',
       toolName: 'spawn_agent',
       presentation: 'standalone',
@@ -241,6 +242,7 @@ export function projectNativeAgentGroups(
       representatives.set(first.index, {
         id,
         turnId: first.row.turnId,
+        sealedTurn: first.row.sealedTurn,
         role: 'tool',
         presentation: 'standalone',
         presentationGroupId: id,

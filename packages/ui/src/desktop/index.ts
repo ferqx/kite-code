@@ -132,7 +132,7 @@ export {
 } from './ImageGallery';
 export { MessageAttachments } from './MessageAttachments';
 export { MessageContent, WebLinkContext } from './MessageContent';
-export { MessageCopyButton } from './MessageCopyButton';
+export { MessageCopyButton, MessageEditButton, MessageForkButton } from './MessageCopyButton';
 export {
   ModelEffortSelector,
   type ModelEffortSelectorProps,

@@ -760,11 +760,16 @@ export class AgentClient {
   }
   async getModelSettings(
     scope: 'user' | 'workspace',
-    options: { storeId: string; workspaceId?: string; signal?: AbortSignal },
+    options: {
+      storeId: string;
+      workspaceId?: string;
+      includeModelBinding?: 'true';
+      signal?: AbortSignal;
+    },
   ) {
     const { signal, ...parameters } = options;
     const query = structuredClone(parameters);
-    validateRequest('ConfigurationReadQuery', query);
+    validateRequest('ModelSettingsReadQuery', query);
     this.configurationScope(scope, query.workspaceId);
     this.managementStore(query.storeId);
     const generation = this.connectionGeneration;
@@ -2874,7 +2879,12 @@ export class AgentClient {
   }
   async getContextEstimate(
     sessionId: string,
-    input: { storeId: string; executionId: string; includeBreakdown?: 'true' },
+    input: {
+      storeId: string;
+      executionId: string;
+      includeBreakdown?: 'true';
+      includeModelBinding?: 'true';
+    },
     options: { signal?: AbortSignal } = {},
   ) {
     this.requireCapability('context');
@@ -2889,6 +2899,7 @@ export class AgentClient {
       result.storeId !== query.storeId ||
       result.sessionId !== sessionId ||
       result.modelInputExecutionId !== query.executionId ||
+      (result.modelBindingDigest !== undefined && query.includeModelBinding !== 'true') ||
       result.totalInputTokens !== result.measuredInputTokens + result.estimatedInputTokens ||
       (result.breakdown !== undefined &&
         (query.includeBreakdown !== 'true' ||
@@ -2904,7 +2915,9 @@ export class AgentClient {
           result.utilization !== result.totalInputTokens / result.usableInputTokens)) ||
       (result.source === 'reported_baseline'
         ? result.baselineExecutionId !== query.executionId
-        : result.baselineExecutionId !== undefined || result.measuredInputTokens !== 0)
+        : result.baselineExecutionId !== undefined ||
+          result.modelBindingDigest !== undefined ||
+          result.measuredInputTokens !== 0)
     )
       throw new ClientError('invalid_response');
     return result;
@@ -2997,7 +3010,12 @@ export class AgentClient {
     this.requireCapability('sessions');
     const intent = structuredClone(input);
     validateRequest('ForkSessionRequest', intent);
-    if (intent.boundary) parseCursorSequence(intent.boundary.seq);
+    let expectedUpperSeq = intent.boundary === null ? '0' : undefined;
+    if (intent.boundary) {
+      const seq = parseCursorSequence(intent.boundary.seq);
+      if (intent.boundary.before && seq === 0n) throw new ClientError('invalid_context_cursor');
+      expectedUpperSeq = String(intent.boundary.before ? seq - 1n : seq);
+    }
     if (intent.expectedStoreId !== this.serverInfo!.storeId)
       throw new ClientError('store_identity_mismatch');
     const generation = this.connectionGeneration;
@@ -3039,7 +3057,7 @@ export class AgentClient {
       receipt.sourceSessionId !== sourceSessionId ||
       receipt.sourceSelectionId !== intent.expectedContextSelectionId ||
       receipt.sourceUpperSeq !== result.selection.boundarySeq ||
-      (intent.boundary !== undefined && receipt.sourceUpperSeq !== (intent.boundary?.seq ?? '0')) ||
+      (expectedUpperSeq !== undefined && receipt.sourceUpperSeq !== expectedUpperSeq) ||
       receipt.omittedExtensionState !== result.omittedExtensionState ||
       canonicalModelBody(receipt.namespaceReport ?? null) !==
         canonicalModelBody(result.namespaceReport ?? null)

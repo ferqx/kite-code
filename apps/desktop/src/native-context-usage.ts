@@ -22,6 +22,7 @@ type RequestTarget = MessageTarget | LatestTarget;
 
 type Snapshot = {
   modelRevision?: number;
+  resetId?: string;
   context: NativeContextUsage;
   target: RequestTarget;
   basis: string;
@@ -78,14 +79,39 @@ function forSelectedModel(
   context: NativeContextUsage | undefined,
   modelId: string | undefined,
   contextWindowTokens: number | undefined,
+  modelBindingDigest: string | undefined,
 ): NativeContextUsage | undefined {
-  if (!context || !modelId) return context;
-  if (contextWindowTokens === undefined) return context.modelId === modelId ? context : undefined;
-  if (context.modelId === modelId && context.contextWindowTokens === contextWindowTokens)
-    return context;
-  // The input and breakdown are local estimates of recorded content. Only the
-  // denominator is model-specific; provider-reported input is never used here.
-  return { ...context, modelId, contextWindowTokens };
+  if (!context) return;
+  const id = modelId ?? context.modelId;
+  const sameModel = context.modelId === id;
+  const window = contextWindowTokens ?? (sameModel ? context.contextWindowTokens : undefined);
+  if (!sameModel && window === undefined) return;
+  if (
+    context.reportedBaseline &&
+    (!sameModel || !modelBindingDigest || context.modelBindingDigest !== modelBindingDigest)
+  ) {
+    const { breakdown } = context;
+    const totalInputTokens = breakdown
+      ? breakdown.mcpTools +
+        breakdown.systemTools +
+        breakdown.systemPrompt +
+        breakdown.skills +
+        breakdown.messages +
+        breakdown.projectFiles +
+        breakdown.other
+      : undefined;
+    return {
+      ...context,
+      modelId: id,
+      contextWindowTokens: window,
+      totalInputTokens,
+      reportedBaseline: undefined,
+      modelBindingDigest: undefined,
+    };
+  }
+  return sameModel && context.contextWindowTokens === window
+    ? context
+    : { ...context, modelId: id, contextWindowTokens: window };
 }
 
 /** Current-context forecast only; cache-hit and cumulative token counts never enter this ratio. */
@@ -99,6 +125,7 @@ export function useNativeContextUsage({
   historyComplete,
   modelId,
   modelContextWindow,
+  modelBindingDigest,
   modelRevision,
   suspended = false,
 }: {
@@ -111,6 +138,7 @@ export function useNativeContextUsage({
   historyComplete: boolean;
   modelId?: string;
   modelContextWindow?: number;
+  modelBindingDigest?: string;
   modelRevision?: number;
   suspended?: boolean;
 }) {
@@ -181,7 +209,6 @@ export function useNativeContextUsage({
     BigInt(revision.upperSeq) > 200n
       ? revision
       : messageTarget;
-  const basis = JSON.stringify([boundary, storeId, displayKey, viewSelection, modelRevision]);
   const readable =
     !suspended &&
     !!selection &&
@@ -194,6 +221,25 @@ export function useNativeContextUsage({
     (!snapshotCursor || BigInt(executionObservation.observedCursor) >= BigInt(snapshotCursor))
       ? executionObservation
       : undefined;
+  let latestReset: NativeSelection['runs'][number] | undefined;
+  for (const runs of [selection?.runs, latestObservation?.runs]) {
+    for (const run of runs ?? []) {
+      if (
+        run.status === 'completed' &&
+        run.compressionReset &&
+        run.sessionId === sessionId &&
+        run.originStoreId === storeId &&
+        run.finishedAt !== null &&
+        (!latestReset ||
+          run.finishedAt > latestReset.finishedAt! ||
+          (run.finishedAt === latestReset.finishedAt && run.id > latestReset.id))
+      )
+        latestReset = run;
+    }
+  }
+  const resetId = latestReset?.id;
+  const scope = JSON.stringify([boundary, storeId, displayKey, viewSelection, modelRevision]);
+  const basis = JSON.stringify([scope, resetId]);
   const published = latestObservation
     ? latestObservation.phase === 'unavailable'
       ? undefined
@@ -202,9 +248,9 @@ export function useNativeContextUsage({
   const checkpoint = useMemo(
     () =>
       readable && published?.contextSelectionId === contextSelectionId
-        ? forSelectedModel(published, modelId, modelContextWindow)
+        ? forSelectedModel(published, modelId, modelContextWindow, modelBindingDigest)
         : undefined,
-    [readable, published, contextSelectionId, modelId, modelContextWindow],
+    [readable, published, contextSelectionId, modelId, modelContextWindow, modelBindingDigest],
   );
   const canStart =
     readable &&
@@ -223,6 +269,7 @@ export function useNativeContextUsage({
   );
   const retainedCheckpoint = useRef<{
     basis: string;
+    scope: string;
     value: NativeContextUsage;
     observation: typeof observation;
   }>(undefined);
@@ -294,8 +341,9 @@ export function useNativeContextUsage({
       )
         return;
       const local = latestVerified.current;
-      const previous =
+      const snapshot =
         local?.cache === cache && local.value.basis === basis ? local.value : cache.get(displayKey);
+      const previous = snapshot?.resetId === resetId ? snapshot : undefined;
       if (
         previous &&
         previous.modelRevision === modelRevision &&
@@ -386,6 +434,7 @@ export function useNativeContextUsage({
           basis,
           target: requested,
           modelRevision,
+          resetId,
           revision:
             page.revision?.upperSeq === requestRevision?.upperSeq &&
             page.revision?.snapshotCursor === requestRevision?.snapshotCursor
@@ -440,6 +489,7 @@ export function useNativeContextUsage({
     viewSelection,
     historyEpoch,
     modelRevision,
+    resetId,
   ]);
 
   const local = latestVerified.current;
@@ -448,10 +498,13 @@ export function useNativeContextUsage({
       ? local.value
       : cache.get(displayKey)
     : undefined;
-  const compatible = snapshot?.modelRevision === modelRevision ? snapshot : undefined;
+  const compatible =
+    snapshot?.modelRevision === modelRevision && snapshot?.resetId === resetId
+      ? snapshot
+      : undefined;
   const context = useMemo(
-    () => forSelectedModel(compatible?.context, modelId, modelContextWindow),
-    [compatible, modelId, modelContextWindow],
+    () => forSelectedModel(compatible?.context, modelId, modelContextWindow, modelBindingDigest),
+    [compatible, modelId, modelContextWindow, modelBindingDigest],
   );
   const hasExactEstimate =
     sameTarget(compatible?.target, target) ||
@@ -475,19 +528,33 @@ export function useNativeContextUsage({
     target &&
     previousCheckpoint?.basis === basis &&
     !(checked && observation !== previousCheckpoint.observation)
-      ? forSelectedModel(previousCheckpoint.value, modelId, modelContextWindow)
+      ? forSelectedModel(previousCheckpoint.value, modelId, modelContextWindow, modelBindingDigest)
+      : undefined;
+  const previousContext =
+    previousCheckpoint?.scope === scope ? previousCheckpoint.value : snapshot?.context;
+  const resetModelId = modelId ?? previousContext?.modelId;
+  const resetWindow =
+    resetId && readable && !context
+      ? (modelContextWindow ??
+        (resetModelId === previousContext?.modelId
+          ? previousContext?.contextWindowTokens
+          : undefined))
       : undefined;
   useLayoutEffect(() => {
     if (checkpoint && published)
-      retainedCheckpoint.current = { basis, value: published, observation };
-    else if (!retained) retainedCheckpoint.current = undefined;
-  }, [basis, checkpoint, observation, published, retained]);
+      retainedCheckpoint.current = { basis, scope, value: published, observation };
+    else if (!retained && (resetWindow === undefined || previousCheckpoint?.scope !== scope))
+      retainedCheckpoint.current = undefined;
+  }, [basis, scope, checkpoint, observation, previousCheckpoint, published, resetWindow, retained]);
   const metrics = useMemo(
     () =>
       checkpoint ??
       retained ??
       (showEstimate || !context
-        ? context
+        ? (context ??
+          (resetWindow === undefined || !contextSelectionId || !resetModelId
+            ? undefined
+            : { modelId: resetModelId, contextSelectionId, contextWindowTokens: resetWindow }))
         : context.contextWindowTokens === undefined
           ? undefined
           : {
@@ -495,7 +562,7 @@ export function useNativeContextUsage({
               contextSelectionId: context.contextSelectionId,
               contextWindowTokens: context.contextWindowTokens,
             }),
-    [checkpoint, context, retained, showEstimate],
+    [checkpoint, context, contextSelectionId, resetModelId, resetWindow, retained, showEstimate],
   );
   return {
     metrics,

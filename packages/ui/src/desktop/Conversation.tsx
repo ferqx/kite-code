@@ -592,6 +592,7 @@ const MessageItem = memo(function MessageItem({
   childDetail,
   renderContent,
   renderAttachments,
+  renderActions,
   showMetadata = true,
   latestReplyCandidate = false,
   turnOutputs,
@@ -612,6 +613,7 @@ const MessageItem = memo(function MessageItem({
   childDetail?: { readonly label: string; readonly onOpen: () => void };
   renderContent?: (message: Message) => ReactNode;
   renderAttachments?: (message: Message) => ReactNode;
+  renderActions?: (message: Message) => ReactNode;
   showMetadata?: boolean;
   latestReplyCandidate?: boolean;
   turnOutputs?: ReactNode;
@@ -831,6 +833,7 @@ const MessageItem = memo(function MessageItem({
       </article>
     );
   const hasMetadata = showMetadata && (message.role !== 'assistant' || message.settled);
+  const actions = hasMetadata ? renderActions?.(message) : null;
   const timestamp = hasMetadata ? formatMessageTime(message.createdAtMs, metadataNow) : undefined;
   return (
     <article
@@ -900,6 +903,7 @@ const MessageItem = memo(function MessageItem({
       </InitialTurnOutputPresentationContext>
       {hasMetadata && (
         <MessageMetadata replyId={latestReplyCandidate ? message.id : undefined}>
+          {message.role !== 'assistant' && actions}
           {copyText !== undefined && (
             <MessageCopyButton
               text={copyText}
@@ -907,6 +911,7 @@ const MessageItem = memo(function MessageItem({
               writeClipboardText={writeClipboardText}
             />
           )}
+          {message.role === 'assistant' && actions}
           {timestamp ? (
             <time className="message-time" dateTime={timestamp.dateTime} title={timestamp.full}>
               <span aria-hidden="true">{timestamp.label}</span>
@@ -982,6 +987,7 @@ export function Conversation({
   renderMessage,
   renderMessageContent,
   renderMessageAttachments,
+  renderMessageActions,
   renderTurnOutputs,
   renderTurnDetails,
   focusMessage,
@@ -1020,6 +1026,7 @@ export function Conversation({
   renderMessageContent?: (message: Message, open?: boolean) => ReactNode;
   /** Attachment presentation outside the user text bubble, sharing the same message identity. */
   renderMessageAttachments?: (message: Message) => ReactNode;
+  renderMessageActions?: (message: Message) => ReactNode;
   renderTurnOutputs?: (target: {
     turnId: string;
     finalMessageId?: string;
@@ -1594,7 +1601,7 @@ export function Conversation({
         message.turnId &&
         message.settled &&
         message.finalReply &&
-        message.text
+        (message.text || message.copyText)
       ) {
         finalReplyByTurn.set(message.turnId, message);
         latestFinalReply = message;
@@ -2030,6 +2037,7 @@ export function Conversation({
             writeClipboardText={writeClipboardText}
             renderContent={renderMessageContent}
             renderAttachments={renderMessageAttachments}
+            renderActions={renderMessageActions}
             showMetadata={
               message.role === 'user' ||
               (placement !== 'process' && (message.role !== 'assistant' || showReplyMetadata))
@@ -2072,11 +2080,15 @@ export function Conversation({
         (group) =>
           group !== finalGroup && group[0]?.systemKind !== 'agent_result' && !structural(group[0]!),
       );
+      const sealed =
+        finalGroup?.[0]?.sealedTurn ||
+        processGroups.some((group) => group.some((message) => message.sealedTurn));
       const activity = turnActivity?.turnId === entry.turnId ? turnActivity : undefined;
       const timing = timingByTurn.get(entry.turnId);
       const terminal = terminalByTurn.get(entry.turnId);
       const terminalStatus = terminal?.turnTerminalStatus;
       const active =
+        !sealed &&
         !terminalStatus &&
         (activity && !activity.unavailable
           ? isLiveTurn(activity)
@@ -2165,7 +2177,7 @@ export function Conversation({
       if (traceTurns) {
         const messages = processGroups.flat();
         const lastMessage = messages.at(-1);
-        const showElapsed = lastTurnEntry && ended;
+        const showElapsed = lastTurnEntry && ended && !sealed;
         const shared = sharedTurnSummaries.get(entry.key);
         const sharedHeader = shared?.showHeader ? shared.summary : undefined;
         const showOwnElapsed = !shared && showElapsed && !entry.continuation;
@@ -2243,7 +2255,7 @@ export function Conversation({
         const hasProcess =
           !agentSummaryContinuation &&
           lastTurnEntry &&
-          (showElapsed || ongoing) &&
+          (sealed || showElapsed || ongoing) &&
           segments.some((segment) => segment.collapsible);
         const canToggleProcess = hasProcess && !unsuccessful;
         const pendingChildren = blocks.some((block) => block[0]?.agentWorkPending);
@@ -2288,6 +2300,7 @@ export function Conversation({
           </span>
         );
         const turnActive =
+          !sealed &&
           !ended &&
           !activity?.executionUnconfirmed &&
           (!activity || activity.status === 'running' || activity.status === 'waiting');
@@ -2756,6 +2769,7 @@ export function Conversation({
     renderMessage,
     renderMessageContent,
     renderMessageAttachments,
+    renderMessageActions,
     renderTurnOutputs,
     renderTurnDetails,
     renderToolActivity,

@@ -876,6 +876,29 @@ test('Settings model mutations enforce effective default and exact full read-set
     expect(view.models.find((m) => m.id === 'a')?.reasoningEffort).toBeNull();
     expect(view.models.find((m) => m.id === 'a')?.reasoningEffortSupport).toBe('compatible_wire');
     expect(view.models.find((m) => m.id === 'invalid')?.reasoningEffortChoices).toEqual([]);
+    expect(view.models.find((m) => m.id === 'a')).not.toHaveProperty('modelBindingDigest');
+    const settingsWithBindings = () =>
+      client.getModelSettings('user', { storeId: f.storeId, includeModelBinding: 'true' });
+    const beforeRebind = await settingsWithBindings();
+    const originalRoute = beforeRebind.models.find((m) => m.id === 'a')!;
+    expect(originalRoute.modelBindingDigest).toMatch(/^[a-f0-9]{64}$/);
+    const originalConfiguration = readFileSync(path, 'utf8');
+    try {
+      writeFileSync(
+        path,
+        originalConfiguration.replace('http://127.0.0.1/v1', 'http://127.0.0.1:43210/v1'),
+      );
+      const rebound = await settingsWithBindings();
+      expect(rebound.models.find((m) => m.id === 'a')?.modelBindingDigest).not.toBe(
+        originalRoute.modelBindingDigest,
+      );
+      expect(rebound.models.find((m) => m.id === 'b')?.modelBindingDigest).toBe(
+        beforeRebind.models.find((m) => m.id === 'b')?.modelBindingDigest,
+      );
+    } finally {
+      writeFileSync(path, originalConfiguration);
+    }
+    view = await client.getModelSettings('user', { storeId: f.storeId });
     const effortBase = { expectedStoreId: f.storeId, expectedReadSet: view.readSet! };
     await failure(
       client.updateModelSettings('user', {

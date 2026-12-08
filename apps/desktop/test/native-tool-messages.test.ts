@@ -3171,7 +3171,10 @@ test('current context uses the original request forecast and full window, indepe
   const runReads: string[] = [];
   const stateReads: string[] = [];
   Object.assign(f.client, {
-    getContextEstimate: async (sessionId: string, query: { includeBreakdown?: 'true' }) => {
+    getContextEstimate: async (
+      sessionId: string,
+      query: { includeBreakdown?: 'true'; includeModelBinding?: 'true' },
+    ) => {
       reads.push([sessionId, query]);
       if (failure) throw failure;
       if (legacy && query.includeBreakdown) throw new ClientError('invalid_request');
@@ -3183,6 +3186,9 @@ test('current context uses the original request forecast and full window, indepe
         modelInputExecutionId: 'model',
         contextSelectionId: 'selected',
         source,
+        ...(query.includeModelBinding && source === 'reported_baseline'
+          ? { modelBindingDigest: 'a'.repeat(64) }
+          : {}),
         totalInputTokens: 340,
         contextWindowTokens: 500,
         usableInputTokens: 100,
@@ -3216,13 +3222,23 @@ test('current context uses the original request forecast and full window, indepe
   };
   const result = await f.manager.contextUsage({ ...request, messageIds: [...request.messageIds] });
   expect(reads).toEqual([
-    ['s', { storeId: 'store', executionId: 'model', includeBreakdown: 'true' }],
+    [
+      's',
+      {
+        storeId: 'store',
+        executionId: 'model',
+        includeBreakdown: 'true',
+        includeModelBinding: 'true',
+      },
+    ],
   ]);
   expect(stateReads).toEqual(['s']);
   expect(result.context).toEqual({
     modelId: 'route',
     contextSelectionId: 'selected',
-    totalInputTokens: 25,
+    totalInputTokens: 340,
+    reportedBaseline: true,
+    modelBindingDigest: 'a'.repeat(64),
     contextWindowTokens: 500,
     breakdown,
   });
@@ -3247,6 +3263,8 @@ test('current context uses the original request forecast and full window, indepe
   expect((await read()).context).toEqual({
     modelId: 'route',
     contextSelectionId: 'selected',
+    totalInputTokens: 340,
+    reportedBaseline: true,
     contextWindowTokens: 500,
   });
   source = 'local_estimate';

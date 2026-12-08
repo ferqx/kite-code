@@ -97,7 +97,12 @@ import {
   resetCompression,
   verifyCompressionModel,
 } from './compression-operations';
-import { callContextSelection } from './context-selection-operations';
+import {
+  applyMessageEdit,
+  callContextSelection,
+  conversationHistoryWhere,
+  validateMessageEdit,
+} from './context-selection-operations';
 import {
   bindDesktopShell,
   readDesktopShellPreference,
@@ -297,6 +302,11 @@ type Row = Record<string, string | number | bigint | null>;
 
 type AgentSpawnBatch = { callId: string; executionId?: string }[];
 const agentSpawnViewBytes = 256 * 1024;
+const compressionResetRunSql = `EXISTS(
+  SELECT 1 FROM command
+  WHERE command.id=run.origin_command_id AND command.session_id=run.session_id
+    AND command.origin_store_id=run.origin_store_id AND command.kind='context.compression.reset'
+)`;
 
 const agentSpawnCalls = `
   CASE WHEN kind='model' AND state='succeeded' AND dispatched=1
@@ -1039,6 +1049,8 @@ export class SqliteOperations {
       sessionId: String(row.session_id),
       originCommandId: String(row.origin_command_id),
       originStoreId: String(row.origin_store_id),
+      ...(row.compression_reset ? { compressionReset: true as const } : {}),
+      ...(row.transcript_excluded ? { transcriptExcluded: true as const } : {}),
       rootWorkCommandId: String(row.root_work_command_id),
       rootWorkSeq: String(row.root_work_seq),
       status: this.runStatus(
@@ -2022,6 +2034,19 @@ export class SqliteOperations {
             )
           )
             throw new AgentError('input_order_conflict');
+          const request = parse(command.request_json) as Record<string, Json>;
+          const edit =
+            command.kind === 'run.start'
+              ? (request.edit as Parameters<typeof applyMessageEdit>[2] | undefined)
+              : undefined;
+          if (edit && command.input_context_selection_id === edit.expectedContextSelectionId) {
+            const selectionId = applyMessageEdit(this, this.command(command), edit);
+            this.run(
+              'UPDATE command SET input_context_selection_id=? WHERE id=?',
+              selectionId,
+              input.commandId,
+            );
+          }
           const id = randomUUID();
           this.run(
             'INSERT INTO run(id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,status,is_active,config_json,requirements_json,started_at,context_selection_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -2044,7 +2069,6 @@ export class SqliteOperations {
             canonicalJson({ runId: id }),
             input.commandId,
           );
-          const request = parse(command.request_json) as Record<string, Json>;
           if (!['context.compress', 'context.compression.reset'].includes(String(command.kind))) {
             const sessionId = String(command.session_id);
             const userMessage = {
@@ -2175,7 +2199,10 @@ export class SqliteOperations {
         return this.runRecord({ ...run, config_json: earlier?.configuration ?? run.config_json! });
       }
       case 'getRun': {
-        const row = this.row('SELECT * FROM run WHERE id=?', String(args[0]));
+        const row = this.row(
+          `SELECT run.*, ${compressionResetRunSql} AS compression_reset FROM run WHERE id=?`,
+          String(args[0]),
+        );
         return row ? this.runRecord(row) : null;
       }
       case 'readOriginalAgentReport':
@@ -3284,6 +3311,8 @@ export class SqliteOperations {
           if (!session) throw new AgentError('session_not_found');
           const meta = this.metadata();
           const lightweight = method === 'getSessionState';
+          const visibleRuns = conversationHistoryWhere(this, id, 'origin.seq');
+          const visibleInputs = conversationHistoryWhere(this, id, 'm.seq');
           const active = "state IN ('planned','dispatching','running','outcome_unknown')";
           let remainingAgentSpawnBytes = agentSpawnViewBytes;
           const compressionContextUsage = publishedCompressionUsage(
@@ -3299,7 +3328,8 @@ export class SqliteOperations {
             // Keep the original protocol anchor as well as current work after a long
             // conversation. Union identities once in the same reading transaction.
             runs: this.rows(
-              `SELECT ${
+              `SELECT * FROM (
+              SELECT run.rowid AS allocation_order, ${
                 lightweight
                   ? `
                 id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,
@@ -3311,7 +3341,22 @@ export class SqliteOperations {
               `
                   : 'run.*'
               }, CASE WHEN substr(run.origin_command_id,1,7)='report-'
-                THEN ${acceptedAgentReportPositionSql('run')} END AS agent_report_position
+                THEN ${acceptedAgentReportPositionSql('run')} END AS agent_report_position,
+                ${compressionResetRunSql} AS compression_reset,
+                NOT EXISTS (
+                SELECT 1 FROM command origin WHERE origin.id=run.origin_command_id
+                  AND ${
+                    visibleInputs.args.length
+                      ? `(
+                    (origin.kind NOT IN ('run.start','input.follow_up') AND ${visibleRuns.sql})
+                    OR (origin.kind IN ('run.start','input.follow_up') AND EXISTS (
+                      SELECT 1 FROM message m WHERE m.run_id=run.id AND m.session_id=run.session_id
+                        AND m.role='user' AND ${visibleInputs.sql}
+                    ))
+                  )`
+                      : visibleRuns.sql
+                  }
+              ) AS transcript_excluded
               FROM run WHERE rowid IN (
                 SELECT rowid FROM run WHERE session_id=? AND is_active=1
                 UNION SELECT rowid FROM (
@@ -3320,8 +3365,14 @@ export class SqliteOperations {
                 UNION SELECT rowid FROM (
                   SELECT rowid FROM run WHERE session_id=? ORDER BY rowid DESC LIMIT 200
                 )
-              ) ORDER BY rowid`,
+              )
+              ) WHERE NOT transcript_excluded OR allocation_order=(
+                SELECT min(rowid) FROM run WHERE session_id=?
+              ) ORDER BY allocation_order`,
               ...(lightweight ? [id, id] : []),
+              ...visibleRuns.args,
+              ...visibleInputs.args,
+              id,
               id,
               id,
               id,
@@ -3766,6 +3817,7 @@ export class SqliteOperations {
       this.event(input.sessionId, targetId, 'input.withdrawn');
     }
     closeReconciledHistory(this, input);
+    validateMessageEdit(this, input, session);
     this.insertCommand(input, input.request as unknown as Json, digest, 'accepted', {
       commandId: input.commandId,
     });

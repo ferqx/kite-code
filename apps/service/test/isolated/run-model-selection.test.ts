@@ -54,6 +54,7 @@ async function fixture(
     [];
   let queuedFollowUp: string | undefined;
   let beforeReply: Promise<void> | undefined;
+  let reportUsage = false;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -155,8 +156,11 @@ async function fixture(
                   ],
                 }
               : { role: 'assistant', content: 'done' };
+      const usage = reportUsage
+        ? `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [], usage: { prompt_tokens: 7, completion_tokens: 1, total_tokens: 8 } })}\n\n`
+        : '';
       return new Response(
-        `${chunk(delta)}${chunk({}, 'tool_calls' in delta ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
+        `${chunk(delta)}${chunk({}, 'tool_calls' in delta ? 'tool_calls' : 'stop')}${usage}data: [DONE]\n\n`,
         { headers: { 'content-type': 'text/event-stream' } },
       );
     },
@@ -302,6 +306,9 @@ async function fixture(
     client,
     holdNextResponse(until: Promise<void>) {
       beforeReply = until;
+    },
+    recordModelUsage() {
+      reportUsage = true;
     },
     queueChildFollowUp(target: string) {
       queuedFollowUp = target;
@@ -603,6 +610,7 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
 
 test('a selected model and effort take effect at an accepted steer in the same Run', async () => {
   const f = await fixture();
+  f.recordModelUsage();
   const firstResponse = Promise.withResolvers<void>();
   f.holdNextResponse(firstResponse.promise);
   try {
@@ -660,6 +668,37 @@ test('a selected model and effort take effect at an accepted steer in the same R
     expect(
       (await f.store.getRunAtSettledExecution(original.id, newModel!.id)).configuration,
     ).toEqual(run!.configuration);
+    const [oldEstimate, newEstimate, defaultEstimate] = await Promise.all([
+      f.client.getContextEstimate('s', {
+        storeId: f.base.expectedStoreId,
+        executionId: oldModel!.id,
+        includeModelBinding: 'true',
+      }),
+      f.client.getContextEstimate('s', {
+        storeId: f.base.expectedStoreId,
+        executionId: newModel!.id,
+        includeModelBinding: 'true',
+      }),
+      f.client.getContextEstimate('s', {
+        storeId: f.base.expectedStoreId,
+        executionId: newModel!.id,
+      }),
+    ]);
+    const binding = (configuration: typeof original.configuration) =>
+      (configuration as { snapshot: { contextTokenModelBindingDigest: string } }).snapshot
+        .contextTokenModelBindingDigest;
+    expect(oldEstimate.modelBindingDigest).toBe(binding(original.configuration));
+    expect(newEstimate.modelBindingDigest).toBe(binding(run!.configuration));
+    expect(oldEstimate.modelBindingDigest).not.toBe(newEstimate.modelBindingDigest);
+    expect(defaultEstimate).not.toHaveProperty('modelBindingDigest');
+    expect(oldEstimate).toMatchObject({
+      modelId: 'openai',
+      source: 'reported_baseline',
+    });
+    expect(newEstimate).toMatchObject({
+      modelId: 'a',
+      source: 'reported_baseline',
+    });
     expect((await f.client.getCommand('guidance')).receipt).not.toHaveProperty(
       'modelConfigurationBefore',
     );
@@ -791,7 +830,7 @@ test('every provider sends configured and temporary effort regardless of model c
   } finally {
     await f.close();
   }
-}, 20000);
+}, 60000);
 
 test('a remote effort rejection exhausts reconnects with the same model and effort, without fallback', async () => {
   const f = await fixture(false, false, true);

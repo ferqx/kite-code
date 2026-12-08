@@ -243,6 +243,8 @@ export type NativeContextUsage = {
   contextSelectionId: string;
   /** Absent when the sealed request cannot account for the current selected history. */
   totalInputTokens?: number;
+  reportedBaseline?: true;
+  modelBindingDigest?: string;
   contextWindowTokens?: number;
   breakdown?: ContextEstimate['breakdown'];
 };
@@ -305,7 +307,16 @@ export type NativeRunFact = Pick<
   | 'finishedAt'
   | 'reason'
 > &
-  Partial<Pick<Run, 'originCommandId' | 'agentContinuationOf' | 'conversationTurnId'>>;
+  Partial<
+    Pick<
+      Run,
+      | 'originCommandId'
+      | 'agentContinuationOf'
+      | 'conversationTurnId'
+      | 'compressionReset'
+      | 'transcriptExcluded'
+    >
+  >;
 
 /** Display facts only; no result body, request payload, or control capability. */
 export type NativeToolExecution = Pick<
@@ -396,6 +407,8 @@ export function nativeRunFact(run: NativeRunFact): NativeRunFact {
     originCommandId,
     agentContinuationOf,
     conversationTurnId,
+    compressionReset,
+    transcriptExcluded,
     sessionId,
     status,
     isActive,
@@ -409,6 +422,8 @@ export function nativeRunFact(run: NativeRunFact): NativeRunFact {
     originCommandId,
     ...(agentContinuationOf ? { agentContinuationOf } : {}),
     ...(conversationTurnId ? { conversationTurnId } : {}),
+    ...(compressionReset ? { compressionReset } : {}),
+    ...(transcriptExcluded ? { transcriptExcluded } : {}),
     sessionId,
     status,
     isActive,

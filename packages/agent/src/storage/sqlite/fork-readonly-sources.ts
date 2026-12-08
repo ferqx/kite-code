@@ -16,9 +16,9 @@ import {
 } from '../types';
 import { readOriginalAgentReport } from './agent-result-display';
 import { historyOnlyCompression } from './compression-operations';
-import { filter } from './context-selection-operations';
+import { forkMessageAliases, messageOriginRow, readForkLineage } from './context-lineage';
+import { filter } from './context-ranges';
 import { readExecutionGroupSafety } from './execution-group-safety';
-import { forkMessageAliases, messageOriginRow, readForkLineage } from './fork-operations';
 import { readBoundInputFileInTransaction } from './input-file-imports';
 import type { SqliteOperations } from './operations';
 import { outputArtifactForExecution } from './output-collection';

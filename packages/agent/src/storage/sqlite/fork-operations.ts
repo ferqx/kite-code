@@ -3,8 +3,18 @@ import { inputFileReferences } from '../../input-files';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type ContextSelection, type Json } from '../types';
-import { activeCompression, historyOnlyCompression } from './compression-operations';
-import { filter, pairBoundary, selected } from './context-selection-operations';
+import { historyOnlyCompression } from './compression-operations';
+import {
+  compressionAtHistoryCut,
+  forkMessageAliases,
+  forkMessageId,
+  messageOriginRow,
+  projectCompressionAtSelection,
+  readForkLineage,
+  sessionForForkSubject,
+} from './context-lineage';
+import { filter, selected } from './context-ranges';
+import { resolveHistoryCut } from './context-selection-operations';
 import { bindDesktopShell } from './desktop-shell';
 import { applyNamespacePlan, validateNamespacePlan } from './fork-namespaces';
 import { readBoundInputFileInTransaction } from './input-file-imports';
@@ -14,266 +24,7 @@ import { startupWorktreeMessageId } from './startup-worktree';
 
 type Row = Record<string, string | number | bigint | null>;
 const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
-const forkMessageId = (sessionId: string, messageId: string) =>
-  `fork-message-${hash([sessionId, messageId])}`;
 const parse = <T>(value: Row[string] | undefined): T => JSON.parse(String(value)) as T;
-function creator(db: SqliteOperations, sessionId: string, subjectId: string): Row {
-  const row = db.row('SELECT * FROM session WHERE id=?', sessionId);
-  if (!row) throw new AgentError('session_not_found');
-  const command = db.row(
-    "SELECT * FROM command WHERE session_id=? AND kind='session.create'",
-    row.root_id!,
-  );
-  if (!command || command.subject_id !== subjectId) throw new AgentError('permission_denied');
-  return row;
-}
-export function messageOriginRow(db: SqliteOperations, row: Row, subjectId: string): Row {
-  let current = row;
-  const visited = new Set<string>();
-  while (current.fork_source_message_id !== null && current.fork_source_message_id !== undefined) {
-    if (visited.has(String(current.id)) || visited.size >= 64)
-      throw new AgentError('fork_origin_unverifiable');
-    visited.add(String(current.id));
-    const session = creator(db, String(current.session_id), subjectId);
-    const command = db.row(
-      "SELECT request_json FROM command WHERE session_id=? AND kind='session.create'",
-      session.id!,
-    );
-    if (!command || !parse<Record<string, Json>>(command.request_json).fork)
-      throw new AgentError('fork_origin_unverifiable');
-    const next = db.row('SELECT * FROM message WHERE id=?', current.fork_source_message_id!);
-    if (
-      !next ||
-      current.role !== next.role ||
-      current.status !== next.status ||
-      current.source_json !== next.source_json
-    )
-      throw new AgentError('fork_origin_unverifiable');
-    creator(db, String(next.session_id), subjectId);
-    if (
-      canonicalJson(
-        db
-          .rows(
-            'SELECT ordinal,kind,content_version,revision,json FROM message_part WHERE message_id=? ORDER BY ordinal',
-            current.id!,
-          )
-          .map((p) => [
-            String(p.ordinal),
-            String(p.kind),
-            String(p.content_version),
-            String(p.revision),
-            String(p.json),
-          ]),
-      ) !==
-      canonicalJson(
-        db
-          .rows(
-            'SELECT ordinal,kind,content_version,revision,json FROM message_part WHERE message_id=? ORDER BY ordinal',
-            next.id!,
-          )
-          .map((p) => [
-            String(p.ordinal),
-            String(p.kind),
-            String(p.content_version),
-            String(p.revision),
-            String(p.json),
-          ]),
-      )
-    )
-      throw new AgentError('fork_origin_unverifiable');
-    current = next;
-  }
-  creator(db, String(current.session_id), subjectId);
-  return current;
-}
-
-function forkFact<T extends object>(raw: Row[string] | undefined, deny: () => never): T {
-  let value: unknown;
-  try {
-    value = JSON.parse(String(raw));
-  } catch {
-    return deny();
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return deny();
-  return value as T;
-}
-
-function forkCreation(db: SqliteOperations, session: Row, subjectId: string, deny: () => never) {
-  const command = db.row(
-    "SELECT * FROM command WHERE session_id=? AND kind='session.create'",
-    session.id!,
-  );
-  if (!command || command.status !== 'applied' || command.subject_id !== subjectId) return deny();
-  const request = forkFact<{
-    kind: string;
-    workspaceId?: string;
-    fork?: { sourceSessionId: string; expectedContextSelectionId: string };
-  }>(command.request_json, deny);
-  const receipt = forkFact<{
-    sessionId: string;
-    sourceSessionId?: string;
-    sourceSelectionId?: string;
-    sourceUpperSeq?: string;
-    selectionId?: string;
-  }>(command.receipt_json, deny);
-  if (
-    request.kind !== 'session.create' ||
-    hash(request as Json) !== command.request_digest ||
-    receipt.sessionId !== session.id
-  )
-    return deny();
-  return { command, request, receipt };
-}
-
-function forkSelection(
-  db: SqliteOperations,
-  session: Row,
-  creation: ReturnType<typeof forkCreation>,
-  selectionId: string,
-  deny: () => never,
-) {
-  const snapshot = db.row('SELECT * FROM context_snapshot WHERE id=?', selectionId);
-  if (snapshot) {
-    const selection = forkFact<ContextSelection>(snapshot.request_json, deny);
-    if (
-      snapshot.session_id !== session.id ||
-      snapshot.selection_id !== selectionId ||
-      snapshot.kind !== 'selection' ||
-      selection.id !== selectionId ||
-      selection.sessionId !== session.id ||
-      !Array.isArray(selection.ranges)
-    )
-      return deny();
-    return { selection, raw: snapshot.request_json };
-  }
-  // An ordinary Session starts with an implicit selection. A Fork always saves
-  // its initial selection, as does each later explicit selection change.
-  if (
-    creation.request.fork !== undefined ||
-    creation.receipt.selectionId !== undefined ||
-    creation.request.workspaceId !== session.workspace_id
-  )
-    return deny();
-  const first = db.row(
-    "SELECT * FROM command WHERE session_id=? AND kind='context.select' AND status='applied' ORDER BY seq LIMIT 1",
-    session.id!,
-  );
-  const request =
-    first && forkFact<{ expectedContextSelectionId: string }>(first.request_json, deny);
-  if (
-    request
-      ? request.expectedContextSelectionId !== selectionId ||
-        first.subject_id !== creation.command.subject_id ||
-        hash(request as Json) !== first.request_digest
-      : session.context_selection_id !== selectionId
-  )
-    return deny();
-  const selection: ContextSelection = {
-    id: selectionId,
-    sessionId: String(session.id),
-    previousSelectionId: null,
-    boundaryMessageId: null,
-    boundarySeq: '0',
-    tailFromSeq: '0',
-    ranges: [],
-  };
-  return { selection, raw: null };
-}
-
-type ForkLink = {
-  sessionId: string;
-  upper: bigint;
-  selection: ContextSelection;
-  proof: [Row[string], Row[string], Row[string]];
-};
-
-/** Shared by selected attachment reads and sealed readonly projections in their read transaction. */
-export function readForkLineage(
-  db: SqliteOperations,
-  current: Row,
-  subjectId: string,
-  deny: () => never,
-  throughSessionId?: string,
-) {
-  if (current.delete_requested || current.parent_id !== null) return deny();
-  let node = current;
-  let creation = forkCreation(db, node, subjectId, deny);
-  const { selection } = forkSelection(db, node, creation, String(node.context_selection_id), deny);
-  const links: ForkLink[] = [];
-  const seen = new Set([node.id]);
-  while (node.id !== throughSessionId && creation.request.fork !== undefined) {
-    const { command, request, receipt } = creation;
-    const fork = request.fork;
-    if (
-      typeof fork?.sourceSessionId !== 'string' ||
-      typeof fork.expectedContextSelectionId !== 'string' ||
-      receipt.sourceSessionId !== fork.sourceSessionId ||
-      receipt.sourceSelectionId !== fork.expectedContextSelectionId ||
-      typeof receipt.sourceUpperSeq !== 'string' ||
-      !/^(0|[1-9][0-9]{0,18})$/.test(receipt.sourceUpperSeq) ||
-      BigInt(receipt.sourceUpperSeq) > 9223372036854775807n ||
-      links.length >= 64 ||
-      seen.has(fork.sourceSessionId)
-    )
-      return deny();
-    const source = db.row('SELECT * FROM session WHERE id=?', fork.sourceSessionId);
-    if (
-      !source ||
-      source.parent_id !== null ||
-      source.workspace_id !== current.workspace_id ||
-      db.session(source).historyPurgedAt !== undefined
-    )
-      return deny();
-    creation = forkCreation(db, source, subjectId, deny);
-    const saved = forkSelection(db, source, creation, fork.expectedContextSelectionId, deny);
-    links.push({
-      sessionId: fork.sourceSessionId,
-      upper: BigInt(receipt.sourceUpperSeq),
-      selection: saved.selection,
-      proof: [command.request_json!, command.receipt_json!, saved.raw ?? null],
-    });
-    seen.add(source.id);
-    node = source;
-  }
-  if (throughSessionId !== undefined && node.id !== throughSessionId) return deny();
-  return { selection, links };
-}
-
-export function forkMessageAliases(
-  db: SqliteOperations,
-  links: readonly ForkLink[],
-  copy: Row,
-  original: Row,
-  subjectId: string,
-  deny: () => never,
-) {
-  const rows = [copy];
-  let alias = copy;
-  for (const link of links) {
-    if (alias.id === original.id) break;
-    if (BigInt(alias.seq!) > link.upper) return deny();
-    const range = filter(link.selection, 'seq');
-    const next = db.row(
-      `SELECT * FROM message WHERE session_id=? AND seq=? AND role=? AND status='complete' AND ${range.sql}`,
-      link.sessionId,
-      alias.seq!,
-      alias.role!,
-      ...range.args,
-    );
-    if (
-      !next ||
-      next.source_json !== alias.source_json ||
-      forkMessageId(String(alias.session_id), String(next.id)) !== alias.id ||
-      messageOriginRow(db, next, subjectId).id !== original.id
-    )
-      return deny();
-    rows.push(next);
-    alias = next;
-  }
-  if (alias.id !== original.id) return deny();
-  return rows;
-}
-
 /** Verify the selected copy before observing original attachment metadata. */
 function assertSelectedForkInput(
   db: SqliteOperations,
@@ -307,6 +58,41 @@ function assertSelectedForkInput(
   forkMessageAliases(db, links, copy, original, subjectId, deny);
 }
 
+/** A fork can end mid-turn. Only the original completed Run's final Model proves a reply. */
+function sealedCompletedReply(
+  db: SqliteOperations,
+  copy: Row,
+  original: Awaited<ReturnType<Store['getMessageOrigin']>>['message'],
+  originStoreId: unknown,
+) {
+  if (
+    !copy.fork_source_message_id ||
+    String(copy.seq) !== original.seq ||
+    original.role !== 'assistant' ||
+    original.status !== 'complete' ||
+    !original.runId ||
+    original.compression ||
+    original.toolCalls?.length ||
+    original.sourceIds?.length !== 1 ||
+    (original.modelOutput &&
+      (!original.modelOutput.complete || original.modelOutput.toolCallCount !== 0)) ||
+    typeof originStoreId !== 'string'
+  )
+    return false;
+  const model = db.row(
+    `SELECT e.id,e.state FROM execution e JOIN run r ON r.id=e.run_id
+     WHERE e.run_id=? AND e.kind='model' AND e.parent_execution_id IS NULL
+       AND e.session_id=? AND e.origin_store_id=? AND r.session_id=e.session_id
+       AND r.origin_store_id=e.origin_store_id AND r.status='completed' AND r.is_active=0
+       AND json_extract(e.decision_source_json,'$.compressionId') IS NULL
+     ORDER BY e.rowid DESC LIMIT 1`,
+    original.runId,
+    original.sessionId,
+    originStoreId,
+  );
+  return model?.id === original.sourceIds[0] && model?.state === 'succeeded';
+}
+
 export function getMessageOrigin(
   db: SqliteOperations,
   input: Parameters<Store['getMessageOrigin']>[0],
@@ -314,7 +100,7 @@ export function getMessageOrigin(
   db.db.run('BEGIN');
   try {
     db.identity(input.expectedStoreId);
-    const current = creator(db, input.sessionId, input.subjectId);
+    const current = sessionForForkSubject(db, input.sessionId, input.subjectId);
     const message = db.row(
       'SELECT * FROM message WHERE id=? AND session_id=?',
       input.messageId,
@@ -398,6 +184,9 @@ export function getMessageOrigin(
       message: original,
       subjectId: input.subjectId,
       ...(provenance ? { originStoreId: String(provenance.origin_store_id) } : {}),
+      ...(sealedCompletedReply(db, message, original, provenance?.origin_store_id)
+        ? { completedReply: true as const }
+        : {}),
       ...(boundInputFiles ? { boundInputFiles } : {}),
     };
     db.db.run('COMMIT');
@@ -456,7 +245,7 @@ export function forkSession(
           .namespaceReport as unknown as import('../types').ForkNamespaceReport[] | undefined,
       };
     }
-    const source = creator(db, input.sourceSessionId, input.subjectId);
+    const source = sessionForForkSubject(db, input.sourceSessionId, input.subjectId);
     if (source.parent_id !== null) throw new AgentError('group_root_required');
     if (source.delete_requested) throw new AgentError('session_not_found');
     if (source.context_selection_id !== input.expectedContextSelectionId)
@@ -475,29 +264,7 @@ export function forkSession(
     if (db.row('SELECT id FROM session WHERE id=?', input.newSessionId))
       throw new AgentError('identity_conflict');
     const selection = selected(db, source);
-    let upper = BigInt(source.next_seq!);
-    if (input.boundary === null) upper = 0n;
-    else if (input.boundary !== undefined) {
-      if (
-        !/^(0|[1-9][0-9]*)$/.test(input.boundary.seq) ||
-        BigInt(input.boundary.seq) > 9223372036854775807n
-      )
-        throw new AgentError('invalid_context_cursor');
-      const boundary = db.row(
-        `SELECT * FROM message WHERE id=? AND session_id=? AND seq=? AND status='complete' AND ${historyOnlyCompression()}`,
-        input.boundary.messageId,
-        source.id!,
-        BigInt(input.boundary.seq),
-      );
-      const f = filter(selection, 'seq');
-      if (
-        !boundary ||
-        !db.row(`SELECT id FROM message WHERE id=? AND ${f.sql}`, boundary.id!, ...f.args)
-      )
-        throw new AgentError('context_boundary_invalid');
-      upper = BigInt(input.boundary.seq);
-    }
-    pairBoundary(db, String(source.id), selection, String(upper));
+    const upper = resolveHistoryCut(db, source, selection, input.boundary);
     const selectionId = randomUUID();
     db.run(
       'INSERT INTO session(id,workspace_id,root_id,title,context_selection_id) VALUES(?,?,?,?,?)',
@@ -586,14 +353,9 @@ export function forkSession(
         input.subjectId,
       );
     }
-    const compression = activeCompression(db, String(source.id), selection.id, String(upper));
+    const compression = compressionAtHistoryCut(db, source, selection, input.subjectId, upper);
     if (compression) {
-      const copy = {
-        ...compression,
-        id: `fork-compression-${hash([input.newSessionId, compression.id])}`,
-        sessionId: input.newSessionId,
-        contextSelectionId: selectionId,
-      };
+      const copy = projectCompressionAtSelection(compression, input.newSessionId, selectionId);
       db.run(
         "INSERT INTO context_snapshot(id,session_id,selection_id,sources_json,request_json,kind,seq) VALUES(?,?,?,'[]',?,'compression',?)",
         copy.id,

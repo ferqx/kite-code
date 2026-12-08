@@ -145,3 +145,37 @@ test('compression summaries in every phase never become final or copied assistan
     ]);
   }
 });
+
+test('a verified Fork final reply copies only its original complete body', () => {
+  const original = '归档回复 **原文**\r\n雪🙂';
+  const final = message('sealed', '2', 'PREVIEW', {
+    runId: null,
+    outputBody: body(original),
+    originMessage: {
+      storeId: 'old',
+      sessionId: 'source',
+      runId: 'original-run',
+      messageId: 'reply',
+      completedReply: true,
+    },
+  });
+  const read = (messages: Message[], fullContent?: (message: Message) => string | undefined) =>
+    completeRunReplies({
+      messages,
+      runs: [],
+      sessionId: 'session',
+      copyScope: 'final',
+      fullContent,
+    });
+  expect([...read([final])]).toEqual([['sealed', { runId: 'original-run' }]]);
+  expect([...read([final], () => original)]).toEqual([
+    ['sealed', { runId: 'original-run', text: original }],
+  ]);
+  expect(
+    read([{ ...final, originMessage: { ...final.originMessage!, completedReply: undefined } }])
+      .size,
+  ).toBe(0);
+  expect(read([{ ...final, role: 'tool' }]).size).toBe(0);
+  expect(read([{ ...final, status: 'incomplete' }]).size).toBe(0);
+  expect(replies([final], [], () => original).size).toBe(0);
+});

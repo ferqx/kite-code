@@ -4,7 +4,7 @@ import type { ExecutionRecord, MessageRecord, SessionStateExecution } from '@kit
 /** The output head is private. Public history exposes only the original Execution and preview facts. */
 export function messageResponse(
   message: MessageRecord,
-  origin?: { storeId: string; message: MessageRecord },
+  origin?: { storeId: string; message: MessageRecord; completedReply?: true },
   unsupported = false,
 ) {
   const projected =
@@ -20,6 +20,7 @@ export function messageResponse(
             sessionId: origin.message.sessionId,
             messageId: origin.message.id,
             runId: origin.message.runId,
+            ...(origin.completedReply ? { completedReply: true as const } : {}),
           },
         }
       : message;
@@ -71,7 +72,7 @@ export async function messageResponses(
         const originalStoreId = origin.originStoreId ?? origin.message.modelOutput?.head.storeId;
         return messageResponse(
           message,
-          originalStoreId ? { storeId: originalStoreId, message: origin.message } : undefined,
+          originalStoreId ? { ...origin, storeId: originalStoreId } : undefined,
         );
       } catch (error) {
         if (!(error instanceof AgentError) || error.code !== 'fork_content_unsupported')

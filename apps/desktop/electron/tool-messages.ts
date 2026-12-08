@@ -283,21 +283,25 @@ export class NativeToolMessages {
         object(execution.result)?.content !== content
       )
         return page;
-      const estimate = await this.client
-        .getContextEstimate(
+      const query = { storeId: scope.storeId, executionId: execution.id };
+      const getEstimate = (projection: {
+        includeBreakdown?: 'true';
+        includeModelBinding?: 'true';
+      }) => {
+        this.check(lease);
+        return this.client.getContextEstimate(
           scope.sessionId,
-          { storeId: scope.storeId, executionId: execution.id, includeBreakdown: 'true' },
-          { signal: lease.abort.signal },
-        )
-        .catch((error: unknown) => {
-          if (!(error instanceof ClientError) || error.code !== 'invalid_request') throw error;
-          this.check(lease);
-          return this.client.getContextEstimate(
-            scope.sessionId,
-            { storeId: scope.storeId, executionId: execution.id },
-            { signal: lease.abort.signal },
-          );
-        })
+          { ...query, ...projection },
+          options,
+        );
+      };
+      const fallback = (projection: Parameters<typeof getEstimate>[0]) => (error: unknown) => {
+        if (!(error instanceof ClientError) || error.code !== 'invalid_request') throw error;
+        return getEstimate(projection);
+      };
+      const estimate = await getEstimate({ includeBreakdown: 'true', includeModelBinding: 'true' })
+        .catch(fallback({ includeBreakdown: 'true' }))
+        .catch(fallback({}))
         .catch((error: unknown) => {
           // An older sealed request may not contain newly completed image evidence.
           // Its frozen model window still belongs to the exact observed request.
@@ -358,19 +362,7 @@ export class NativeToolMessages {
       )
         throw new ClientError('context_selection_changed');
       const breakdown = estimate?.breakdown;
-      // The local breakdown partitions the complete request, including framing.
-      // Its sum uses the same estimator as the published compression comparison.
-      const totalInputTokens = breakdown
-        ? breakdown.mcpTools +
-          breakdown.systemTools +
-          breakdown.systemPrompt +
-          breakdown.skills +
-          breakdown.messages +
-          breakdown.projectFiles +
-          breakdown.other
-        : estimate?.source === 'local_estimate'
-          ? estimate.totalInputTokens
-          : undefined;
+      const totalInputTokens = estimate?.totalInputTokens;
       if (
         !execution.definitionId ||
         (totalInputTokens !== undefined &&
@@ -383,6 +375,10 @@ export class NativeToolMessages {
         modelId: execution.definitionId,
         contextSelectionId: view.session.contextSelectionId,
         ...(totalInputTokens === undefined ? {} : { totalInputTokens }),
+        ...(estimate?.source === 'reported_baseline' ? { reportedBaseline: true } : {}),
+        ...(estimate?.modelBindingDigest
+          ? { modelBindingDigest: estimate.modelBindingDigest }
+          : {}),
         ...(breakdown ? { breakdown } : {}),
         ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
       };

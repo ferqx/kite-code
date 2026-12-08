@@ -12,7 +12,7 @@ import {
   type Json,
   type RequirementRef,
 } from '../types';
-import { filter, selected } from './context-selection-operations';
+import { filter, selected } from './context-ranges';
 import { executionBehaviorManifest } from './execution-behavior-manifest';
 import { verifyHostControlReads } from './host-control-dispatch';
 import type { SqliteOperations } from './operations';

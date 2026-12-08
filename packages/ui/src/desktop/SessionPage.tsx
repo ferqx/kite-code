@@ -186,7 +186,12 @@ function useNavigationCallbacks(
   const lookupWorkspaceRemoval = !!props.actions.lookupWorkspaceRemoval;
   const manageSession = !!props.actions.manageSession;
   const lookupSessionMutation = !!props.actions.lookupSessionMutation;
-  const { sessionMutationBusy, sessionLookupBusy, sessionMutationResults } = props.actions;
+  const {
+    sessionMutationBusy,
+    pendingSessionMutationIds,
+    sessionLookupBusy,
+    sessionMutationResults,
+  } = props.actions;
   const workbench = !!props.actions.workbench;
   const scheduledTasks = !!props.actions.scheduledTasks;
   const plugins = !!props.actions.plugins;
@@ -207,6 +212,7 @@ function useNavigationCallbacks(
       manageSession: manageSession ? callbacks.manageSession : undefined,
       lookupSessionMutation: lookupSessionMutation ? callbacks.lookupSessionMutation : undefined,
       sessionMutationBusy,
+      pendingSessionMutationIds,
       sessionLookupBusy,
       sessionMutationResults,
       workbench: workbench ? callbacks.workbench : undefined,
@@ -230,6 +236,7 @@ function useNavigationCallbacks(
       manageSession,
       lookupSessionMutation,
       sessionMutationBusy,
+      pendingSessionMutationIds,
       sessionLookupBusy,
       sessionMutationResults,
       workbench,
@@ -314,6 +321,7 @@ export interface SessionPageProps {
   plainHistoryFacts?: React.ComponentProps<typeof Conversation>['plainHistoryFacts'];
   focusMessage?: React.ComponentProps<typeof Conversation>['focusMessage'];
   renderMessageAttachments?: (message: Message) => ReactNode;
+  renderMessageActions?: (message: Message) => ReactNode;
   renderToolActivity?: (messages: readonly Message[], state: ToolActivityState) => ReactNode;
   traceTurns?: boolean;
   pendingTraceToolTurns?: React.ComponentProps<typeof Conversation>['pendingTraceToolTurns'];
@@ -552,7 +560,12 @@ function SessionPageContent({
       const path = event.composedPath();
       const summary = panel.querySelector(':scope > .environment-information');
       const toggle = environmentToggle.current;
-      if ((summary && path.includes(summary)) || (toggle && path.includes(toggle))) return;
+      if (
+        (summary && path.includes(summary)) ||
+        (toggle && path.includes(toggle)) ||
+        path.some((node) => node instanceof HTMLElement && node.hasAttribute('data-message-fork'))
+      )
+        return;
       setEnvironmentPreference('default');
     };
     const document = panel.ownerDocument;
@@ -1685,6 +1698,7 @@ function SessionPageContent({
       plainHistoryFacts={props.plainHistoryFacts}
       focusMessage={props.focusMessage}
       renderMessageAttachments={props.renderMessageAttachments}
+      renderMessageActions={props.renderMessageActions}
       renderToolActivity={props.renderToolActivity}
       traceTurns={props.traceTurns}
       pendingTraceToolTurns={props.pendingTraceToolTurns}

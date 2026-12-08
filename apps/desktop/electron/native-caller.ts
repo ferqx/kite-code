@@ -32,6 +32,8 @@ import {
   type InputSubmission,
   inputMetadata,
 } from '../src/input';
+import { editableUserMessage } from '../src/message-edit';
+import { forkReplySource } from '../src/message-fork';
 import type {
   NativeCallerRecord,
   NativeCreation,
@@ -44,6 +46,7 @@ import type {
   NativeState,
 } from '../src/native-bridge';
 import type { NativeBrowserRestoreScope } from '../src/native-browser-bridge';
+import { nativeHasUnsettledWork } from '../src/native-execution-observation';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
 import { nativeReadDeadline } from '../src/native-read-deadline';
 import { isWorkspaceDisplayName } from '../src/native-workspace-name-policy';
@@ -88,6 +91,7 @@ import { NativeInteractionHistoryReads } from './interaction-history-reads';
 import { NativeJobOutputReads } from './job-output-reads';
 import { NativeMcpSettings } from './mcp-settings';
 import { verifyNativeMcpSourceAnswer } from './mcp-source-answer';
+import { NativeMessageEdit } from './message-edit';
 import { type HistoryBaselineRead, NativeMessageHistoryResume } from './message-history-resume';
 import { NativeModelOutputReads } from './model-output-reads';
 import type { nativeDisplayPreferences } from './model-preference';
@@ -273,6 +277,7 @@ export class NativeCaller {
   private readonly outputLibraryThumbnails = new OutputLibraryThumbnails();
   private readonly outputDisplayVersions = new NativeOutputDisplayVersions();
   private observedMessages = new Map<string, Message>();
+  private readonly messageEdit: NativeMessageEdit;
   private readonly historyResume = new NativeMessageHistoryResume();
   private historyEpoch = 0;
   private historyHead?: {
@@ -381,8 +386,15 @@ export class NativeCaller {
       readActiveCommandOnSelect: true,
       lightweightSessionState: true,
       onSnapshot: (snapshot) => {
-        if (snapshot.sessionId === this.selected)
+        if (snapshot.sessionId === this.selected) {
+          if (
+            this.lastView?.selection === this.selection &&
+            this.lastView.snapshot.view.session.contextSelectionId !==
+              snapshot.view.session.contextSelectionId
+          )
+            this.resetEditedHistory();
           this.lastView = { selection: this.selection, historyEpoch: this.historyEpoch, snapshot };
+        }
         this.changed();
       },
       onExecutionObservation: (view) => this.observeExecution(view),
@@ -704,6 +716,7 @@ export class NativeCaller {
       },
     );
     this.imageReads = new NativeInputImageReads(client, messageScope, () => this.observedMessages);
+    this.messageEdit = new NativeMessageEdit(client, () => this.requireCaller());
     this.interactionHistory = new NativeInteractionHistoryReads(client, messageScope);
     this.extensions = new NativeExtensions(
       client,
@@ -1035,6 +1048,17 @@ export class NativeCaller {
   }
   private changed() {
     if (!this.closed) this.emit({ generation: this.generation, kind: 'changed' });
+  }
+  private resetEditedHistory() {
+    this.historyEpoch++;
+    this.historyResume.clear();
+    this.historyHead = undefined;
+    this.messageRead?.abort.abort();
+  }
+  private refreshAcceptedEdit(sessionId: string) {
+    if (this.selected !== sessionId) return;
+    this.admissionView = undefined;
+    if (this.observer) this.scheduleSelectionRefresh(this.observer.signal);
   }
   private refreshSelectedPermissionMode() {
     const reading = this.controller.refreshSelectedPermissionMode();
@@ -2980,10 +3004,14 @@ export class NativeCaller {
         'messages',
         'select',
         'detach',
+        'messageEdit.cancel',
+        'messageEdit.send',
+        'messageEdit.lookup',
         'workspace.rename',
         'workspace.removal.lookup',
         'session.directory.observe',
         'session.directory.submit',
+        'session.message.fork',
         'lookupSessionMutation',
         'messages.close',
         'modelInputs.close',
@@ -4044,9 +4072,73 @@ export class NativeCaller {
       case 'session.observe':
         result = await this.sessions.observe(request.sessionId);
         break;
+      case 'messageEdit.cancel':
+        this.messageEdit.cancel(request);
+        result = null;
+        break;
+      case 'messageEdit.lookup': {
+        result = await this.messageEdit.lookup(request);
+        if (result.phase === 'applied') this.refreshAcceptedEdit(request.sessionId);
+        break;
+      }
+      case 'messageEdit.send': {
+        const { view } = this.availableWorkspaceScope(request.sessionId);
+        const selection = this.selection;
+        const message = this.observedMessages.get(request.messageId);
+        if (
+          !editableUserMessage(message) ||
+          message.sessionId !== view.session.id ||
+          view.session.parentSessionId !== null
+        )
+          throw new ClientError('message_edit_source_changed');
+        const verify = () => {
+          this.assertGeneration(generation);
+          const current = this.messageReadSnapshot()?.view;
+          const observed = this.observedMessages.get(message.id);
+          if (
+            selection !== this.selection ||
+            this.selected !== request.sessionId ||
+            this.wasSelectionDeleted(request.sessionId) ||
+            this.client.serverInfo?.storeId !== view.storeId ||
+            (current && current.session.contextSelectionId !== view.session.contextSelectionId) ||
+            (observed && observed.seq !== message.seq)
+          )
+            throw new ClientError('message_edit_source_changed');
+          const observedView = current ?? view;
+          if (nativeHasUnsettledWork(observedView.runs, observedView.executions))
+            throw new ClientError('context_execution_unsettled');
+        };
+        result = await this.messageEdit.send(request, message, view, verify);
+        if (result.phase === 'applied') this.refreshAcceptedEdit(request.sessionId);
+        break;
+      }
       case 'session.directory.observe':
         result = await this.sessions.observe(request.sessionId, 'directory');
         break;
+      case 'session.message.fork': {
+        const snapshot = this.messageReadSnapshot();
+        const message = this.observedMessages.get(request.messageId);
+        const source = forkReplySource(message);
+        if (
+          this.observationUnavailable ||
+          this.permissionUnavailable ||
+          request.viewSelection !== this.selection ||
+          request.historyEpoch !== this.historyEpoch ||
+          request.sessionId !== this.selected ||
+          snapshot?.sessionId !== request.sessionId ||
+          snapshot.view.session.parentSessionId !== null ||
+          !source ||
+          message?.sessionId !== request.sessionId
+        )
+          throw new ClientError('session_observation_changed');
+        const submission = await this.sessions.forkFromMessage(
+          snapshot.view.session,
+          { messageId: message.id, seq: message.seq },
+          source,
+        );
+        result = { kind: 'session.message.fork.result', submission };
+        break;
+      }
       case 'session.directory.submit': {
         const mutation = request.mutation;
         const submission = await this.sessions.submitDirectory(
@@ -4081,6 +4173,9 @@ export class NativeCaller {
         if (submission) {
           this.acceptDirectorySessionMutation(submission);
           result = { kind: 'session.directory.result', submission };
+        } else {
+          const fork = this.sessions.messageSubmission(request.commandId);
+          if (fork) result = { kind: 'session.message.fork.result', submission: fork };
         }
         break;
       }
@@ -6360,13 +6455,7 @@ export class NativeCaller {
       const view = this.client.serverInfo?.capabilities.includes('session_state')
         ? await this.client.getSessionState(session.id, { signal })
         : await this.client.getView(session.id, { signal });
-      if (
-        view.runs.some((run) => run.isActive) ||
-        view.executions.some((execution) =>
-          ['planned', 'dispatching', 'running', 'outcome_unknown'].includes(execution.status),
-        )
-      )
-        return true;
+      if (nativeHasUnsettledWork(view.runs, view.executions)) return true;
     }
     return false;
   }

@@ -126,6 +126,20 @@ test('Fork actual selected history keeps exact original pairing and sources in a
       .forkSession({ ...input, boundary: { messageId: assistant.id, seq: assistant.seq } })
       .catch((error) => error);
     expect(unpaired.code).toBe('context_boundary_unpaired');
+    const toolResult = before.messages.find((message) => message.role === 'tool')!;
+    for (const [boundary, code] of [
+      [
+        { messageId: toolResult.id, seq: toolResult.seq, before: true },
+        'context_boundary_unpaired',
+      ],
+      [{ messageId: assistant.id, seq: toolResult.seq, before: true }, 'context_boundary_invalid'],
+      [{ messageId: assistant.id, seq: '0', before: true }, 'context_boundary_invalid'],
+    ] as const) {
+      const rejected = await runtime.forkSession({ ...input, boundary }).catch((error) => error);
+      expect(rejected.code).toBe(code);
+      expect(await store.getSession(input.newSessionId)).toBeNull();
+      expect(await store.getCommand(input.commandId)).toBeNull();
+    }
     {
       const physical = new Database(join(profile.dataRoot, profile.profile, 'core.db'));
       const water = (await store.getMetadata()).lastChangeCursor;
@@ -185,6 +199,34 @@ test('Fork actual selected history keeps exact original pairing and sources in a
     });
     expect(original.message.id).toBe(assistant.id);
     expect(original.message.sessionId).toBe('source');
+    expect(original.completedReply).toBeUndefined();
+    const copiedReply = view.messages.find((message) => message.content === 'original completed')!;
+    expect(
+      await store.getMessageOrigin({
+        expectedStoreId: storeId,
+        sessionId: 'fork',
+        subjectId: 'owner',
+        messageId: copiedReply.id,
+      }),
+    ).toMatchObject({ completedReply: true });
+    const successive = await runtime.forkSession({
+      ...input,
+      sourceSessionId: 'fork',
+      expectedContextSelectionId: fork.selection.id,
+      newSessionId: 'nested',
+      commandId: 'nested-fork',
+      boundary: { messageId: copiedReply.id, seq: copiedReply.seq },
+    });
+    const nestedReply = (await store.getView(successive.session.id)).messages.at(-1)!;
+    expect(
+      await store.getMessageOrigin({
+        expectedStoreId: storeId,
+        sessionId: 'nested',
+        subjectId: 'owner',
+        messageId: nestedReply.id,
+      }),
+    ).toMatchObject({ completedReply: true });
+    expect(requests).toHaveLength(2);
     expect(
       (
         await store
@@ -217,7 +259,77 @@ test('Fork actual selected history keeps exact original pairing and sources in a
       request.messages.filter((m) => m.role === 'tool' && m.toolCallId === 'original-call'),
     ).toHaveLength(1);
     expect((await store.getView('source')).runs).toHaveLength(1);
-    expect((await store.getView('fork')).runs).toHaveLength(1);
+    const branch = await store.getView('fork');
+    expect(branch.runs).toHaveLength(1);
+    const branchReply = branch.messages.find(
+      (message) => message.runId && message.role === 'assistant',
+    )!;
+    const fromNewReply = await runtime.forkSession({
+      ...input,
+      sourceSessionId: branch.session.id,
+      expectedContextSelectionId: branch.session.contextSelectionId,
+      newSessionId: 'nested-local',
+      commandId: 'nested-from-local-reply',
+      boundary: { messageId: branchReply.id, seq: branchReply.seq },
+    });
+    expect(fromNewReply.session).toMatchObject({
+      id: 'nested-local',
+      rootSessionId: 'nested-local',
+      parentSessionId: null,
+    });
+    expect(fromNewReply.command.receipt).toMatchObject({
+      sourceSessionId: 'fork',
+      sourceSelectionId: branch.session.contextSelectionId,
+      sourceUpperSeq: branchReply.seq,
+    });
+    const leaf = await store.getView('nested-local');
+    expect(leaf.runs).toHaveLength(0);
+    expect(leaf.executions).toHaveLength(0);
+    expect(leaf.messages.at(-1)).toMatchObject({
+      sessionId: leaf.session.id,
+      runId: null,
+      content: 'new explicit branch completed',
+    });
+    expect(
+      await store.getMessageOrigin({
+        expectedStoreId: storeId,
+        sessionId: leaf.session.id,
+        subjectId: 'owner',
+        messageId: leaf.messages.at(-1)!.id,
+      }),
+    ).toMatchObject({ completedReply: true, message: { id: branchReply.id, sessionId: 'fork' } });
+
+    await runtime.deleteSession({
+      expectedStoreId: storeId,
+      sessionId: 'source',
+      subjectId: 'owner',
+      commandId: 'delete-source',
+      ifRevision: before.session.controlRevision,
+    });
+    expect((await store.getSession('source'))!.deletedAt).not.toBeNull();
+    expect((await store.getSession('fork'))!.deletedAt).toBeNull();
+    const inherited = leaf.messages.find((message) => message.content === 'original completed')!;
+    expect(
+      await store.getMessageOrigin({
+        expectedStoreId: storeId,
+        sessionId: leaf.session.id,
+        subjectId: 'owner',
+        messageId: inherited.id,
+      }),
+    ).toMatchObject({ completedReply: true, message: { sessionId: 'source' } });
+    const afterSourceDeletion = await runtime.forkSession({
+      ...input,
+      sourceSessionId: leaf.session.id,
+      expectedContextSelectionId: leaf.session.contextSelectionId,
+      newSessionId: 'after-source-deletion',
+      commandId: 'fork-after-source-deletion',
+      boundary: { messageId: inherited.id, seq: inherited.seq },
+    });
+    expect(afterSourceDeletion.session.rootSessionId).toBe(afterSourceDeletion.session.id);
+    expect((await store.getView(afterSourceDeletion.session.id)).messages.at(-1)?.content).toBe(
+      'original completed',
+    );
+    expect(requests).toHaveLength(3);
     await runtime.close();
     await store.close();
     const readonly = await openSqliteStore({ ...profile, mode: 'readonly' });
@@ -529,17 +641,37 @@ test('Fork retains only currently selected consumed result provenance; empty and
     });
     expect(prefix.messages).toHaveLength(1);
     expect(prefix.resultSources).toHaveLength(0);
-    const excluded = await runtime
-      .forkSession({
-        ...base,
+    const last = before.messages.at(-1)!;
+    for (const options of [
+      {
         expectedContextSelectionId: rewind.selection.id,
-        commandId: 'excluded',
-        newSessionId: 'excluded',
-        boundary: { messageId: before.messages.at(-1)!.id, seq: before.messages.at(-1)!.seq },
-      })
-      .catch((error) => error);
-    expect(excluded.code).toBe('context_boundary_invalid');
+        before: undefined,
+        code: 'context_boundary_invalid',
+      },
+      {
+        expectedContextSelectionId: rewind.selection.id,
+        before: true,
+        code: 'context_boundary_invalid',
+      },
+      {
+        expectedContextSelectionId: base.expectedContextSelectionId,
+        before: true,
+        code: 'context_selection_changed',
+      },
+    ] as const) {
+      const excluded = await runtime
+        .forkSession({
+          ...base,
+          expectedContextSelectionId: options.expectedContextSelectionId,
+          commandId: 'excluded',
+          newSessionId: 'excluded',
+          boundary: { messageId: last.id, seq: last.seq, before: options.before },
+        })
+        .catch((error) => error);
+      expect(excluded.code).toBe(options.code);
+    }
     expect(await store.getSession('excluded')).toBeNull();
+    expect(await store.getCommand('excluded')).toBeNull();
     expect(requests).toHaveLength(3);
     expect(starts).toBe(1);
   } finally {
@@ -698,3 +830,64 @@ test('Fork refuses live and actual unknown group effects without creating a Sess
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('pure text can fork past the sealed attachment lineage depth limit', async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-context-deep-fork-')));
+  const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
+  const store = await openSqliteStore(profile);
+  const expectedStoreId = (await store.getMetadata()).storeId;
+  const scope = { expectedStoreId, subjectId: 'owner' };
+  const runtime = createRuntime({
+    store,
+    artifacts: createArtifactStore({ profile, store }),
+    permissions: { authorize: async () => ({ allowed: true, revision: 'test' }) },
+    model: {
+      async *stream() {
+        yield { type: 'text_delta', text: 'original reply' };
+        yield finish;
+      },
+    },
+  });
+  try {
+    await runtime.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'Workspace',
+      rootUri: pathToFileURL(directory).href,
+    });
+    await runtime.createSession({
+      ...scope,
+      workspaceId: 'w',
+      sessionId: 'root',
+      title: 'root',
+      commandId: 'create',
+    });
+    await runtime.submitCommand({
+      ...scope,
+      sessionId: 'root',
+      commandId: 'original',
+      request: { kind: 'run.start', content: 'original text' },
+    });
+    await runtime.waitForCommand('original');
+    let sourceSessionId = 'root';
+    for (let depth = 1; depth <= 67; depth++) {
+      const source = (await store.getSession(sourceSessionId))!;
+      const branch = await runtime.forkSession({
+        ...scope,
+        sourceSessionId,
+        expectedContextSelectionId: source.contextSelectionId,
+        newSessionId: `branch-${depth}`,
+        commandId: `branch-command-${depth}`,
+        title: `Branch ${depth}`,
+      });
+      sourceSessionId = branch.session.id;
+    }
+    expect((await runtime.listMessages(sourceSessionId)).map((message) => message.content)).toEqual(
+      ['original text', 'original reply'],
+    );
+  } finally {
+    await runtime.close();
+    await store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 30000);

@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
 import { canonicalJson } from '../../json';
-import type { Store } from '../port';
+import type { AcceptCommandInput, Store } from '../port';
 import {
   AgentError,
+  type CommandRecord,
   type ContextSelection,
   type Json,
   type PendingRunIntake,
@@ -11,20 +11,46 @@ import {
 } from '../types';
 import { originalCompressionInput } from './compression-inputs';
 import { activeCompression, historyOnlyCompression } from './compression-operations';
+import {
+  compressionAtHistoryCut,
+  messageOriginRow,
+  projectCompressionAtSelection,
+} from './context-lineage';
+import { decimal, filter, has, selected } from './context-ranges';
 import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
 import { readPendingInputQueue } from './pending-input-queue';
-import { drizzle } from './queries';
-import { contextSnapshots } from './schema';
 import { retireReconciliationForRewind } from './session-reconciliation';
 
 type Row = Record<string, string | number | bigint | null>;
 const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const parse = <T>(value: Row[string] | undefined): T => JSON.parse(String(value)) as T;
-function decimal(value: string): bigint {
-  if (!/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
-    throw new AgentError('invalid_context_cursor');
-  return BigInt(value);
+export function resolveHistoryCut(
+  db: SqliteOperations,
+  source: Row,
+  selection: ContextSelection,
+  boundary: Parameters<Store['forkSession']>[0]['boundary'],
+) {
+  let upper = BigInt(source.next_seq!);
+  if (boundary === null) upper = 0n;
+  else if (boundary !== undefined) {
+    const seq = decimal(boundary.seq);
+    const selected = filter(selection, 'seq');
+    if (
+      (boundary.before === true && seq === 0n) ||
+      !db.row(
+        `SELECT id FROM message WHERE id=? AND session_id=? AND seq=? AND status='complete' AND ${selected.sql} AND ${historyOnlyCompression()}`,
+        boundary.messageId,
+        source.id!,
+        seq,
+        ...selected.args,
+      )
+    )
+      throw new AgentError('context_boundary_invalid');
+    upper = boundary.before === true ? seq - 1n : seq;
+  }
+  pairBoundary(db, String(source.id), selection, String(upper));
+  return upper;
 }
 function session(db: SqliteOperations, id: string, root = false): Row {
   const row = db.row('SELECT * FROM session WHERE id=?', id);
@@ -47,50 +73,118 @@ function subject(db: SqliteOperations, id: string): string {
   if (!creator) throw new AgentError('context_scope_denied');
   return String(creator.subject_id);
 }
-export function selected(db: SqliteOperations, row: Row): ContextSelection {
-  const snapshot = drizzle(db.db)
-    .select({ request_json: contextSnapshots.requestJson })
-    .from(contextSnapshots)
-    .where(
-      and(
-        eq(contextSnapshots.id, String(row.context_selection_id)),
-        eq(contextSnapshots.sessionId, String(row.id)),
-        eq(contextSnapshots.kind, 'selection'),
-      ),
-    )
-    .get();
-  return snapshot
-    ? parse(snapshot.request_json)
-    : {
-        id: String(row.context_selection_id),
-        sessionId: String(row.id),
-        previousSelectionId: null,
-        boundaryMessageId: null,
-        boundarySeq: '0',
-        tailFromSeq: '0',
-        ranges: [],
-      };
-}
-function has(selection: ContextSelection, seq: string): boolean {
-  const value = decimal(seq);
-  return (
-    value > decimal(selection.tailFromSeq) ||
-    selection.ranges.some(
-      (range) => value > decimal(range.afterSeq) && value <= decimal(range.throughSeq),
-    )
+/** Ordinary chat reads retain edits across restarts. Model and audit reads use their own scope. */
+export function conversationHistoryWhere(db: SqliteOperations, sessionId: string, column: string) {
+  const edit = db.row(
+    `SELECT s.request_json FROM command c JOIN context_snapshot s
+      ON s.id=json_extract(c.receipt_json,'$.selectionId') AND s.session_id=c.session_id
+      WHERE c.session_id=? AND c.kind='context.select' AND c.status='applied'
+        AND json_extract(c.request_json,'$.boundary.before')=1
+      ORDER BY c.seq DESC LIMIT 1`,
+    sessionId,
   );
+  return edit
+    ? filter(parse<ContextSelection>(edit.request_json), column)
+    : { sql: '1=1', args: [] };
 }
-export function filter(
-  selection: ContextSelection,
-  column: string,
-): { sql: string; args: string[] } {
-  return {
-    sql: `(${column}>?${selection.ranges.map(() => ` OR (${column}>? AND ${column}<=?)`).join('')})`,
-    args: [
-      selection.tailFromSeq,
-      ...selection.ranges.flatMap((range) => [range.afterSeq, range.throughSeq]),
+
+type MessageEdit = NonNullable<
+  Extract<AcceptCommandInput['request'], { kind: 'run.start' }>['edit']
+>;
+const editSelectionCommandId = (storeId: string, commandId: string) =>
+  `edit-context-${hash([storeId, commandId])}`;
+
+function assertContextIdle(db: SqliteOperations, sessionId: string, edit?: { commandId?: string }) {
+  if (
+    db.row(
+      'SELECT id FROM run WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND is_active=1 LIMIT 1',
+      sessionId,
+    ) ||
+    db.row(
+      "SELECT id FROM execution WHERE root_session_id=? AND state IN ('planned','dispatching','running','outcome_unknown') LIMIT 1",
+      sessionId,
+    ) ||
+    (edit &&
+      db.row(
+        "SELECT id FROM command WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND status='accepted' AND id IS NOT ? LIMIT 1",
+        sessionId,
+        edit.commandId ?? null,
+      ))
+  )
+    throw new AgentError('context_execution_unsettled');
+}
+
+export function validateMessageEdit(db: SqliteOperations, input: AcceptCommandInput, current: Row) {
+  const request = input.request;
+  if (request.kind !== 'run.start' || !request.edit) return;
+  const edit = request.edit;
+  if (
+    edit.expectedContextSelectionId !== current.context_selection_id ||
+    edit.expectedHighWaterSeq !== String(current.next_seq)
+  )
+    throw new AgentError('context_selection_changed');
+  const row = db.row(
+    "SELECT * FROM message WHERE id=? AND session_id=? AND seq=? AND role='user' AND status='complete'",
+    edit.messageId,
+    input.sessionId,
+    decimal(edit.seq),
+  );
+  const proof = row && originalCompressionInput(db, row, input.subjectId);
+  if (!row || !proof || proof.duplicateOfMessageId)
+    throw new AgentError('context_boundary_invalid');
+  const original = db.message(messageOriginRow(db, row, input.subjectId));
+  const command =
+    original.sourceIds?.[0] && db.row('SELECT kind FROM command WHERE id=?', original.sourceIds[0]);
+  if (!command || !['run.start', 'input.follow_up'].includes(String(command.kind)))
+    throw new AgentError('context_boundary_invalid');
+  const attachment = ({
+    name,
+    reference,
+    uri,
+  }: {
+    name: string;
+    reference?: { hash: string; size: string; mediaType: string };
+    uri?: string;
+  }) => (reference ? [name, reference.hash, reference.size, reference.mediaType] : [name, uri]);
+  if (
+    hash((original.images ?? []).map(attachment) as Json) !==
+      hash((request.images ?? []).map(attachment) as Json) ||
+    hash((original.files ?? []).map(attachment) as Json) !==
+      hash((request.files ?? []).map(attachment) as Json) ||
+    (!request.content.trim() && !original.images?.length && !original.files?.length)
+  )
+    throw new AgentError('invalid_input_request');
+  const selection = selected(db, current);
+  if (!has(selection, edit.seq)) throw new AgentError('context_boundary_invalid');
+  assertContextIdle(db, input.sessionId, {});
+}
+
+/** Commit the cut only in the same transaction as the replacement Message. */
+export function applyMessageEdit(db: SqliteOperations, command: CommandRecord, edit: MessageEdit) {
+  const current = session(db, command.sessionId, true);
+  if (
+    edit.expectedContextSelectionId !== current.context_selection_id ||
+    decimal(edit.expectedHighWaterSeq) + 1n !== decimal(command.seq) ||
+    String(current.next_seq) !== command.seq
+  )
+    throw new AgentError('context_selection_changed');
+  const result = callContextSelection(
+    db,
+    'selectContext',
+    [
+      {
+        expectedStoreId: command.originStoreId,
+        subjectId: command.subjectId,
+        sessionId: command.sessionId,
+        commandId: editSelectionCommandId(command.originStoreId, command.id),
+        editCommandId: command.id,
+        expectedContextSelectionId: edit.expectedContextSelectionId,
+        boundary: { messageId: edit.messageId, seq: edit.seq, before: true },
+      },
     ],
-  };
+    true,
+  ) as { selection: ContextSelection };
+  return result.selection.id;
 }
 function source(db: SqliteOperations, row: Row): ResultContextSource {
   const execution = db.row(
@@ -260,9 +354,24 @@ export function pairBoundary(
     throw new AgentError('context_boundary_unpaired');
   // Large original output stores calls in immutable Artifact segments. Its sealed
   // count must agree with exact persisted Tool result identities in this prefix.
+  // Visit the selected messages and their source IDs before looking up executions.
   if (
     db.row(
-      `SELECT assistant.id FROM message assistant WHERE assistant.session_id=? AND assistant.seq<=? AND ${a.sql} AND ${historyOnlyCompression('assistant')} AND assistant.role='assistant' AND COALESCE(json_extract(assistant.source_json,'$.modelOutput.toolCallCount'),0)>0 AND json_extract(assistant.source_json,'$.modelOutput.toolCallCount')<>(SELECT COUNT(DISTINCT execution.call_id) FROM execution JOIN message tool ON tool.session_id=assistant.session_id AND tool.role='tool' AND EXISTS(SELECT 1 FROM json_each(json_extract(tool.source_json,'$.sourceIds')) ids WHERE ids.value=execution.id) WHERE execution.kind='tool' AND json_extract(execution.decision_source_json,'$.modelExecutionId')=json_extract(assistant.source_json,'$.sourceIds[0]') AND tool.seq>assistant.seq AND tool.seq<=? AND ${t.sql}) LIMIT 1`,
+      `SELECT assistant.id FROM message assistant
+       WHERE assistant.session_id=? AND assistant.seq<=? AND ${a.sql}
+         AND ${historyOnlyCompression('assistant')} AND assistant.role='assistant'
+         AND COALESCE(json_extract(assistant.source_json,'$.modelOutput.toolCallCount'),0)>0
+         AND json_extract(assistant.source_json,'$.modelOutput.toolCallCount')<>(
+           SELECT COUNT(DISTINCT execution.call_id)
+           FROM message tool
+           CROSS JOIN json_each(json_extract(tool.source_json,'$.sourceIds')) source
+           CROSS JOIN execution
+           WHERE tool.session_id=assistant.session_id AND tool.role='tool'
+             AND tool.seq>assistant.seq AND tool.seq<=? AND ${t.sql}
+             AND execution.id=source.value AND execution.kind='tool'
+             AND json_extract(execution.decision_source_json,'$.modelExecutionId')
+               =json_extract(assistant.source_json,'$.sourceIds[0]')
+         ) LIMIT 1`,
       id,
       boundary,
       ...a.args,
@@ -393,12 +502,28 @@ function originalRunSelection(
     const producer = producing[0]!;
     const request = parse<Record<string, Json>>(producer.request_json);
     const receipt = parse<Record<string, Json>>(producer.receipt_json);
+    const edit =
+      depth === 0 && origin?.kind === 'run.start'
+        ? parse<{ edit?: MessageEdit }>(origin.request_json).edit
+        : undefined;
+    // An edit's selection is committed when its already-admitted input is applied.
+    const producedByThisEdit =
+      edit &&
+      origin &&
+      producer.kind === 'context.select' &&
+      producer.id === editSelectionCommandId(String(origin.origin_store_id), String(origin.id)) &&
+      BigInt(producer.seq!) === BigInt(origin.seq!) + 1n &&
+      origin.input_context_selection_id === id &&
+      BigInt(origin.seq!) === decimal(edit.expectedHighWaterSeq) + 1n &&
+      request.expectedContextSelectionId === edit.expectedContextSelectionId &&
+      canonicalJson(request.boundary ?? null) ===
+        canonicalJson({ messageId: edit.messageId, seq: edit.seq, before: true });
     if (
       producer.subject_id !== input.subjectId ||
       producer.request_digest !== hash(request) ||
       request.kind !== producer.kind ||
       decimal(String(producer.seq)) > decimal(upper) ||
-      BigInt(producer.seq!) >= BigInt(origin!.seq!)
+      (BigInt(producer.seq!) >= BigInt(origin!.seq!) && !producedByThisEdit)
     )
       return deny();
     if (producer.kind === 'context.select') {
@@ -411,14 +536,16 @@ function originalRunSelection(
       )
         return deny();
       const parent = load(value.previousSelectionId!, depth + 1);
-      const boundary = request.boundary as { messageId: string; seq: string } | null;
+      const boundary = request.boundary as { messageId: string; seq: string; before?: true } | null;
       if (
         boundary === null
           ? value.boundaryMessageId !== null || value.boundarySeq !== '0'
           : !boundary ||
-            Object.keys(boundary).sort().join(',') !== 'messageId,seq' ||
+            Object.keys(boundary).sort().join(',') !==
+              (boundary.before === true ? 'before,messageId,seq' : 'messageId,seq') ||
             boundary.messageId !== value.boundaryMessageId ||
-            boundary.seq !== value.boundarySeq
+            String(decimal(boundary.seq) - (boundary.before === true ? 1n : 0n)) !==
+              value.boundarySeq
       )
         return deny();
       if (
@@ -754,10 +881,25 @@ export function callContextSelection(
         (input.afterSourceId?.length ?? 0) > 128
       )
         throw new AgentError('invalid_context_cursor');
-      const compression =
+      let compression =
         method === 'getExpandedContext'
           ? undefined
           : activeCompression(db, input.sessionId, selection.id, upper);
+      if (
+        method === 'getSelectedContext' &&
+        !compression &&
+        BigInt(upper) < BigInt(selection.boundarySeq)
+      ) {
+        const point = compressionAtHistoryCut(
+          db,
+          current,
+          selection,
+          subject(db, input.sessionId),
+          BigInt(upper),
+        );
+        if (point)
+          compression = projectCompressionAtSelection(point, input.sessionId, selection.id);
+      }
       const mf = filter(selection, 'seq'),
         sf = filter(selection, 'seq');
       if (method === 'getExpandedContext') {
@@ -903,8 +1045,10 @@ export function callContextSelection(
     }
   }
   const mutate = () => {
-    const input = args[0] as Parameters<Store['selectContext']>[0] &
-      Parameters<Store['consumeJobResult']>[0] &
+    const input = args[0] as Parameters<Store['selectContext']>[0] & {
+      boundary: Parameters<Store['forkSession']>[0]['boundary'];
+      editCommandId?: string;
+    } & Parameters<Store['consumeJobResult']>[0] &
       Parameters<Store['includeResult']>[0];
     db.identity(input.expectedStoreId);
     const current = session(db, input.sessionId, method !== 'consumeJobResult');
@@ -957,34 +1101,14 @@ export function callContextSelection(
       );
     const selection = selected(db, current);
     if (method === 'selectContext') {
-      if (
-        db.row(
-          'SELECT id FROM run WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND is_active=1 LIMIT 1',
-          input.sessionId,
-        ) ||
-        db.row(
-          "SELECT id FROM execution WHERE root_session_id=? AND state IN ('planned','dispatching','running','outcome_unknown') LIMIT 1",
-          input.sessionId,
-        )
-      )
-        throw new AgentError('context_execution_unsettled');
-      let boundary = '0';
-      if (input.boundary !== null) {
-        decimal(input.boundary.seq);
-        const message = db.row(
-          `SELECT id,seq FROM message WHERE id=? AND session_id=? AND status='complete' AND ${historyOnlyCompression()}`,
-          input.boundary.messageId,
-          input.sessionId,
-        );
-        if (
-          !message ||
-          String(message.seq) !== input.boundary.seq ||
-          !has(selection, input.boundary.seq)
-        )
-          throw new AgentError('context_boundary_invalid');
-        boundary = input.boundary.seq;
-      }
-      pairBoundary(db, input.sessionId, selection, boundary);
+      const editing = input.boundary?.before === true;
+      assertContextIdle(
+        db,
+        input.sessionId,
+        editing ? { commandId: input.editCommandId } : undefined,
+      );
+      const upper = resolveHistoryCut(db, current, selection, input.boundary);
+      const boundary = String(upper);
       const ranges = selection.ranges
         .map((range) => ({
           afterSeq: range.afterSeq,
@@ -1015,15 +1139,30 @@ export function callContextSelection(
         next.id,
         canonicalJson(next as unknown as Json),
       );
+      if (editing) {
+        const point = compressionAtHistoryCut(db, current, selection, user, upper);
+        if (point) {
+          const copy = projectCompressionAtSelection(point, input.sessionId, next.id);
+          db.run(
+            "INSERT INTO context_snapshot(id,session_id,selection_id,sources_json,request_json,kind,seq) VALUES(?,?,?,'[]',?,'compression',?)",
+            copy.id,
+            input.sessionId,
+            next.id,
+            canonicalJson(copy as unknown as Json),
+            BigInt(copy.publishedSeq),
+          );
+        }
+      }
       db.run('UPDATE session SET context_selection_id=? WHERE id=?', next.id, input.sessionId);
       db.run(
         "UPDATE execution SET delivery='suppressed',delivery_reason='context_rewound' WHERE delivery_target_session_id=? AND delivery='pending'",
         input.sessionId,
       );
       db.run(
-        "UPDATE command SET status='rejected',cancelled=1,receipt_json=CASE WHEN kind='job.report' THEN json_object('outcome','suppressed','reason','context_rewound') ELSE ? END WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND status='accepted'",
+        "UPDATE command SET status='rejected',cancelled=1,receipt_json=CASE WHEN kind='job.report' THEN json_object('outcome','suppressed','reason','context_rewound') ELSE ? END WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND status='accepted' AND id IS NOT ?",
         canonicalJson({ outcome: 'context_rewound' }),
         input.sessionId,
+        input.editCommandId ?? null,
       );
       const saved = command(db, input, request, user, {
         selectionId: next.id,

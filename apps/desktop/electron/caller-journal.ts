@@ -314,10 +314,13 @@ export class NativeCallerJournal {
     beforePersist?: () => Promise<void> | void,
     beforeDispatch?: () => void,
     originalDraft?: NativeDraft,
+    editSignal?: AbortSignal,
   ) {
     const canonical = canonicalNativeCallerRequest(raw),
       request = JSON.parse(JSON.stringify(raw)) as NativeCallerCommandRequest;
-    const view = await this.client.getView(sessionId),
+    const view = editSignal
+        ? await this.client.getSessionState(sessionId, { signal: editSignal })
+        : await this.client.getView(sessionId),
       scope = {
         storeId: request.expectedStoreId,
         sessionId,
@@ -422,7 +425,24 @@ export class NativeCallerJournal {
     if (!row) throw Error('caller_intent_missing');
     return row;
   }
-  private async checked(row: NativeCallerRecord, command: Command) {
+  prepareMessageEdit(
+    sessionId: string,
+    request: Extract<NativeCallerCommandRequest, { kind: 'run.start' }>,
+    verify: () => void,
+    signal: AbortSignal,
+  ) {
+    return this.prepareIntent(
+      sessionId,
+      request,
+      undefined,
+      undefined,
+      verify,
+      verify,
+      undefined,
+      signal,
+    );
+  }
+  private async checked(row: NativeCallerRecord, command: Command, signal?: AbortSignal) {
     const i = row.intent,
       r = i.request;
     if (
@@ -434,7 +454,10 @@ export class NativeCallerJournal {
       command.requestDigest !== i.requestDigest
     )
       throw Error('caller_receipt_unavailable');
-    const view = await this.client.getView(i.scope.sessionId);
+    const view =
+      signal && (command.status !== 'rejected' || (r.kind === 'run.start' && r.edit))
+        ? await this.client.getSessionState(i.scope.sessionId, { signal })
+        : await this.client.getView(i.scope.sessionId, { signal });
     if (
       view.storeId !== i.scope.storeId ||
       view.session.id !== i.scope.sessionId ||
@@ -490,6 +513,7 @@ export class NativeCallerJournal {
       if (r.kind === 'run.start' || r.kind === 'input.follow_up' || r.kind === 'input.steer') {
         const applied = await readOrdinaryCommandApplication(this.client, command, {
           ...(r.kind === 'input.steer' ? { targetRunId: r.targetRunId } : {}),
+          ...(signal ? { signal } : {}),
         });
         if (!applied) throw Error('caller_receipt_unavailable');
         if (
@@ -507,7 +531,12 @@ export class NativeCallerJournal {
     const saved = this.data.finishCaller(r.commandId, command.status, withdrawn);
     if (queueRejection && saved.phase === 'rejected')
       this.inputWithdrawals.set(r.commandId, withdrawn);
-    if (saved.phase === 'rejected' && command.status === 'rejected' && !withdrawn)
+    if (
+      saved.phase === 'rejected' &&
+      command.status === 'rejected' &&
+      !withdrawn &&
+      'messages' in view
+    )
       await recoverRejectedAttachments(this.client, this.data, saved, command, view);
     return command;
   }
@@ -546,7 +575,7 @@ export class NativeCallerJournal {
       throw new ClientError('caller_receipt_unavailable');
     return true;
   }
-  async lookup(commandId: string) {
+  async lookup(commandId: string, signal?: AbortSignal) {
     const pending = this.inflight.get(commandId);
     if (pending) return pending;
     if (this.first.has(commandId)) throw new ClientError('caller_submission_pending');
@@ -559,9 +588,9 @@ export class NativeCallerJournal {
       throw Error('caller_scope_unavailable');
     let readingOriginal = true;
     try {
-      const command = await this.client.getCommand(commandId);
+      const command = await this.client.getCommand(commandId, { signal });
       readingOriginal = false;
-      return await this.checked(row, command);
+      return await this.checked(row, command, signal);
     } catch (error) {
       // A durable pre-dispatch rejection can have no public command. A lost
       // lookup of the linked withdrawal leaves the original outcome unresolved.
@@ -581,7 +610,7 @@ export class NativeCallerJournal {
       throw error;
     }
   }
-  submit(commandId: string, verify?: () => void): Promise<Command> {
+  submit(commandId: string, verify?: () => void, signal?: AbortSignal): Promise<Command> {
     const pending = this.inflight.get(commandId);
     if (pending) return pending;
     const row = this.original(commandId);
@@ -589,7 +618,7 @@ export class NativeCallerJournal {
     if (first?.verify && first.verify !== verify)
       throw new ClientError('caller_submission_pending');
     this.first.delete(commandId);
-    if (!first) return this.lookup(commandId);
+    if (!first) return this.lookup(commandId, signal);
     if (callerCanonical(first.intent) !== callerCanonical(row.intent))
       throw Error('caller_intent_conflict');
     const r = row.intent.request;
@@ -617,7 +646,7 @@ export class NativeCallerJournal {
           r.kind === 'extension.invoke'
             ? await this.client.invokeExtension(row.intent.scope.sessionId, r)
             : r.kind === 'run.start'
-              ? await this.client.startRun(row.intent.scope.sessionId, r)
+              ? await this.client.startRun(row.intent.scope.sessionId, r, { signal })
               : r.kind === 'input.steer'
                 ? await this.client.steer(row.intent.scope.sessionId, r)
                 : r.kind === 'input.follow_up'
@@ -626,7 +655,7 @@ export class NativeCallerJournal {
                     ? await this.client.cancelCommand(row.intent.scope.sessionId, r)
                     : await this.client.cancelExecution(row.intent.scope.sessionId, r);
         responseReceived = true;
-        return await this.checked(row, command);
+        return await this.checked(row, command, signal);
       } catch (error) {
         const stoppedTarget =
           !responseReceived &&
@@ -644,9 +673,23 @@ export class NativeCallerJournal {
           error.status !== undefined &&
           error.status >= 400 &&
           error.status < 500;
+        const rejectedEdit =
+          !responseReceived &&
+          r.kind === 'run.start' &&
+          r.edit !== undefined &&
+          error instanceof ClientError &&
+          (error.status === 400 || error.status === 409) &&
+          [
+            'context_boundary_invalid',
+            'context_boundary_unpaired',
+            'context_execution_unsettled',
+            'context_selection_changed',
+            'context_selection_too_complex',
+            'invalid_input_request',
+          ].includes(error.code);
         const saved = this.data.finishCaller(
           commandId,
-          rejectedBeforeDispatch || stoppedTarget ? 'rejected' : 'unknown',
+          rejectedBeforeDispatch || stoppedTarget || rejectedEdit ? 'rejected' : 'unknown',
         );
         if (stoppedTarget && saved.phase === 'rejected' && !this.inputWithdrawals.has(commandId))
           this.inputWithdrawals.set(commandId, false);

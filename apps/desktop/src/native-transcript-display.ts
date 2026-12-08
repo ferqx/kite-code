@@ -3,6 +3,39 @@ import { NativeDisplayCache } from './native-display-cache';
 import type { desktopTranscript } from './native-transcript';
 
 type Transcript = ReturnType<typeof desktopTranscript>;
+
+export function visibleEditPrefix(
+  messages: Transcript['messages'],
+  targetId: string,
+  replacement?: string,
+) {
+  const target = messages.findIndex(
+    (message) => message.id === targetId && message.role === 'user',
+  );
+  if (target < 0) return messages;
+  const editedTurn = messages[target]?.turnId;
+  const lifecycle = (message: Transcript['messages'][number]) =>
+    message.systemKind === 'turn_timing' || message.systemKind === 'turn_terminal';
+  const precedingTurns = new Set(
+    messages
+      .slice(0, target)
+      .filter((message) => !lifecycle(message))
+      .map((message) => message.turnId)
+      .filter(Boolean),
+  );
+  return messages
+    .filter((message, index) =>
+      lifecycle(message)
+        ? message.turnId !== editedTurn && precedingTurns.has(message.turnId)
+        : index <= target,
+    )
+    .map((message) =>
+      message.id === targetId && replacement !== undefined
+        ? { ...message, text: replacement }
+        : message,
+    );
+}
+
 /** Compression is a session status between inputs; the raw transcript keeps every attempt. */
 export function visibleCompressionMessages(messages: Transcript['messages']) {
   let latest: Transcript['messages'][number] | undefined;

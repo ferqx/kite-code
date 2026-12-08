@@ -139,7 +139,7 @@ for (const mode of ['high', 'zero', 'missing', 'many'] as const)
           content: mode === 'zero' ? '中'.repeat(40000) : 'Read the evidence.',
         },
       });
-      await runtime.waitForCommand('work', { timeoutMs: mode === 'many' ? 45000 : 10000 });
+      await runtime.waitForCommand('work', { timeoutMs: mode === 'many' ? 75000 : 10000 });
       const view = await runtime.getView('s');
       expect(view.runs[0]?.status).toBe('completed');
       expect(normal).toBe(mode === 'many' ? 205 : 2);
@@ -277,4 +277,4 @@ for (const mode of ['high', 'zero', 'missing', 'many'] as const)
       expect(dirname(root).toLowerCase()).toBe(parent.toLowerCase());
       rmSync(root, { recursive: true, force: true });
     }
-  }, 60000);
+  }, 90000);

@@ -1256,6 +1256,21 @@ test('invalid summary tool call remains only original history and cannot poison 
       rejected = error;
     }
     expect((rejected as { code?: string })?.code).toBe('context_boundary_invalid');
+    const invalidFork = await f.runtime
+      .forkSession({
+        expectedStoreId: f.base.expectedStoreId,
+        subjectId: f.base.subjectId,
+        sourceSessionId: 's',
+        commandId: 'fork-invalid',
+        newSessionId: 'invalid-copy',
+        title: 'invalid cut',
+        expectedContextSelectionId: selection,
+        boundary: { messageId: summaryMessage.id, seq: summaryMessage.seq, before: true },
+      })
+      .catch((error: unknown) => error);
+    expect(invalidFork).toMatchObject({ code: 'context_boundary_invalid' });
+    expect(await f.store.getSession('invalid-copy')).toBeNull();
+    expect(await f.store.getCommand('fork-invalid')).toBeNull();
     await f.runtime.forkSession({
       expectedStoreId: f.base.expectedStoreId,
       subjectId: f.base.subjectId,

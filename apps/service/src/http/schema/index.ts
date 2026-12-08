@@ -853,6 +853,7 @@ export const schemas = {
     storeId: id,
     executionId: id,
     includeBreakdown: z.literal('true').optional(),
+    includeModelBinding: z.literal('true').optional(),
   }),
   ContextQuery: z.strictObject({
     storeId: id,
@@ -879,7 +880,10 @@ export const schemas = {
     expectedStoreId: id,
     commandId: id,
     expectedContextSelectionId: id,
-    boundary: z.strictObject({ messageId: id, seq: sequence }).nullable().optional(),
+    boundary: z
+      .strictObject({ messageId: id, seq: sequence, before: z.literal(true).optional() })
+      .nullable()
+      .optional(),
     newSessionId: id,
     title: z.string().min(1).max(512),
   }),
@@ -1015,6 +1019,7 @@ export const schemas = {
         protocol: z.enum(['chat-completions', 'responses']).optional(),
         model: z.string().optional(),
         connectionId: etag.optional(),
+        modelBindingDigest: etag.optional(),
         contextWindowTokens: z.number().int().positive().optional(),
         usableInputTokens: z.number().int().nonnegative().optional(),
         reasoningEffort: z
@@ -1090,6 +1095,11 @@ export const schemas = {
     secret: z.string().min(1).max(65536).optional(),
   }),
   ConfigurationReadQuery: z.strictObject({ storeId: id.optional(), workspaceId: id.optional() }),
+  ModelSettingsReadQuery: z.strictObject({
+    storeId: id,
+    workspaceId: id.optional(),
+    includeModelBinding: z.literal('true').optional(),
+  }),
   HostMutationQuery: z.strictObject({ storeId: id }),
   ConfigurationView: z.object({
     storeId: id.optional(),
@@ -1208,6 +1218,8 @@ export const schemas = {
     sessionId: id,
     originCommandId: id,
     originStoreId: id,
+    compressionReset: z.literal(true).optional(),
+    transcriptExcluded: z.literal(true).optional(),
     carrierExecutionId: id.optional(),
     agentContinuationOf: id.optional(),
     conversationTurnId: id.optional(),
@@ -1363,6 +1375,7 @@ export const schemas = {
         sessionId: id,
         messageId: id,
         runId: id.nullable(),
+        completedReply: z.literal(true).optional(),
       })
       .optional(),
     contentFormat: z.literal('unsupported').optional(),
@@ -1480,6 +1493,14 @@ export const schemas = {
       .optional(),
     selectedSkills: selectedSkills.optional(),
     extensionInputs: extensionInputs.optional(),
+    edit: z
+      .strictObject({
+        messageId: id,
+        seq: sequence,
+        expectedContextSelectionId: id,
+        expectedHighWaterSeq: sequence,
+      })
+      .optional(),
   }),
   CancelCommandRequest: z.strictObject({
     expectedStoreId: id,
@@ -2175,6 +2196,7 @@ export const apiSchemas = {
       })
       .optional(),
     baselineExecutionId: id.optional(),
+    modelBindingDigest: etag.optional(),
     contextWindowTokens: z.number().int().positive().optional(),
     usableInputTokens: z.number().int().nonnegative().optional(),
     utilization: z.number().nonnegative().optional(),
@@ -2387,7 +2409,7 @@ export const apiRoutes = [
   {
     method: 'get',
     path: '/v1/config/{scope}/models',
-    query: 'ConfigurationReadQuery',
+    query: 'ModelSettingsReadQuery',
     response: 'ModelSettingsView',
   },
   {

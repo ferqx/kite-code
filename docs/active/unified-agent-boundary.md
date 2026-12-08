@@ -63,6 +63,10 @@ Service 的最终 listener 关闭位于 Runtime、已接纳 HTTP 资源、正文
 
 消息的可选 `createdAt` 沿 [Store](../../packages/agent/src/storage/README.md#消息首次记录时间) → [Service 同源 schema](../../apps/service/src/http/schema/index.ts) → 生成 Client → [Native](../../apps/desktop/src/native-presentation.ts) → 共享 UI 传递，只表达原消息首次记录时间。流式与 Fork 保留来源，旧历史缺少可靠原时间时保持未知；该元数据不进入模型内容，不授权读取、写入或恢复，也不改变原 Command／Run 身份与消息次序。
 
+Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史修订与目标消息，并沿持久 `run.start` 提交。Store 核验用户原消息、原附件及目标之前的切点，受理只保存命令，创建 Run 时在一个写事务中更新原会话选择并保存替代消息。新输入沿用切点当时有效的摘要或重置，并使用本次确认的模型及思考档位。桌面用量只在归档请求与当前模型配置标识匹配时采用实测基线。旧轮次与效果可用于审计。显式 Fork 继续创建独立会话。 [桌面接入](../../apps/desktop/README.md#真实输入消息的唯一展示) · [压缩状态](../../packages/agent/src/storage/sqlite/context/compression.README.md)
+
+压缩点重置通过原命令身份给公开 Run 提供只读标记，Native 沿保留的重置回执核对结果。聊天计时与活动摘要只接收普通对话轮次。 [压缩显示](../../packages/agent/src/storage/sqlite/context/compression.README.md)
+
 [桌面轮次恢复展示](../../apps/desktop/README.md#普通客户端与测试诊断)以原 Run 终态及范围已核实的 Model 重试执行为依据。重新加载时撤下前一次阅读的临时说明卡，原终态和重连行沿原身份读取。近期 View 窗口之外的重连沿现有轨迹和原执行读取补入。该读取只恢复呈现，保持原模型请求、取消及恢复的授权边界。
 
 新普通输入沿原 Command 直接进入当前主 Agent，不创建分类 Run、判定回复或派生输入；`input.steer/input.follow_up` 保持准确目标与队列规则。旧历史消息的 `humanInput` 只读证明沿 [SQL 输入 owner](../../packages/agent/src/storage/sqlite/inputs/README.md) → Service 同源 schema／生成 Client → [Native](../../apps/desktop/README.md#真实输入消息的唯一展示)交接。原 public/raw/processing/decision/business 与准确已应用 Message／Run 共同证明同一次输入，不以相同正文或 ID 前缀猜测；消息分页保原行和原序号。Native 仅在当前读取存在准确替代消息时合并处理副本，首次占位沿原公开提交 ID 交接，独立同文和未决输入保留。呈现证明不参与权限、业务准入或恢复授权。
@@ -386,7 +390,7 @@ Context 只读准入核当前 Store，`resultSources.originStoreId` 则保留真
 
 活动结果 include 固定原 Store/selection/targetRunId/Execution/resultRevision，accepted/result_queued 只表示等待原 checkpoint。checkpoint 与 steer 同序原子保存完整 source/message/receipt，新 publication seq 使原冻结 upper 不获得后来隐藏来源；旧已派发 Model 不改写，未派发旧计划/审批失效，取消保持零纳入。任务 wait-any可因新输入早醒，普通 operation wait仍等终态；只读目录与来源不触发执行。
 
-Fork的新`session.create`保存原selection/upper，历史不继承Run/Execution/owner/grant。SQL出处链核creator/subject/role/status/source/parts；公开originMessage和正文原scope保持。可信omit/copy/rebuild在构造时封存，最终同事务核namespace键集/revision/raw/origin/selection并发布Session/消息/回执。`readForkRecordSources`仍是要求live source stamps的records观察，不开放一般祖先Execution/Artifact。
+每次 Fork 都建立独立根会话。新的 `session.create` 保存直接来源的 selection 和切点。来源可以是原会话或既有分支，历史不继承 Run、Execution、owner 或 grant。SQL 出处链核 creator、subject、role、status、source 和 parts，公开 `originMessage` 与正文使用原范围。可信 omit/copy/rebuild 在构造时封存，最终同事务核 namespace 键集、revision、raw、origin、selection，并发布 Session、消息和回执。`readForkRecordSources` 仍是要求 live source stamps 的 records 观察。Native 的会话写入等待状态按 Store 和来源 Session 归属，其他会话可独立写入，未知结果只查原命令。[桌面入口](../../apps/desktop/README.md#native-会话管理与分支)
 
 显式`sourceReads:'declared'`可由纯rebuild规则声明有限actual execution/ref或已封存subset，Host自动核Tool实际Model闭包、全文/媒体EOF，Fork finalSQL核原完整group静止及metadata/ref proof。当前anchor的`openForkSourceProjection`只在callback生命周期内读精确原Execution/Run/Model/媒体与完整selected aliases，不依赖后来mutable source head，也不扩普通reader或授权。Action bindings由最终SQL自动复核，Ask后drift零adapter；业务完整snapshot与point资格归各leaf。预算和实际资格见[Fork owner](../../packages/agent/src/extensions/fork/README.md)及[实施取舍](../../.agents/notes/implemented/architecture/2026-10-03-sealed-readonly-fork-sources.md)。派生provenance普通CAS不能清除，不能取得原计划/义务/operation执行权；原Command GET不重跑规则。
 

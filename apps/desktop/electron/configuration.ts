@@ -107,10 +107,16 @@ export class NativeConfiguration {
     const reading = new AbortController();
     this.reading = reading;
     try {
-      const configuration = await this.client.getModelSettings('user', {
-        storeId: scope.storeId,
-        signal: reading.signal,
-      });
+      const query = { storeId: scope.storeId, signal: reading.signal };
+      const configuration = await this.client
+        .getModelSettings('user', {
+          ...query,
+          includeModelBinding: 'true',
+        })
+        .catch((error: unknown) => {
+          if (!(error instanceof ClientError) || error.code !== 'invalid_request') throw error;
+          return this.client.getModelSettings('user', query);
+        });
       reading.signal.throwIfAborted();
       if (!this.same(scope) || this.reading !== reading)
         throw new ClientError('native_selection_changed');
@@ -147,6 +153,9 @@ export class NativeConfiguration {
           ...(model.provider === undefined ? {} : { provider: model.provider }),
           ...(model.protocol === undefined ? {} : { protocol: model.protocol }),
           ...(model.model === undefined ? {} : { model: model.model }),
+          ...(model.modelBindingDigest === undefined
+            ? {}
+            : { modelBindingDigest: model.modelBindingDigest }),
           ...(model.contextWindowTokens === undefined
             ? {}
             : { contextWindowTokens: model.contextWindowTokens }),

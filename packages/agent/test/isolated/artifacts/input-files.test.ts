@@ -60,7 +60,7 @@ async function rejects(work: Promise<unknown>, code: string) {
   expect(actual).toMatchObject({ code });
 }
 
-test('streamed import survives source deletion and binds atomically in its own session', async () => {
+test('streamed import stays bound and readable across two Forks and deletion of its source Session', async () => {
   const f = await fixture();
   const { runtime } = f;
   try {
@@ -116,6 +116,48 @@ test('streamed import survives source deletion and binds atomically in its own s
         }),
       ),
     ).toBe(text);
+
+    for (const [sourceSessionId, newSessionId] of [
+      ['s', 'first-fork'],
+      ['first-fork', 'second-fork'],
+    ] as const) {
+      await runtime.forkSession({
+        expectedStoreId: f.scope.expectedStoreId,
+        subjectId: f.scope.subjectId,
+        sourceSessionId,
+        expectedContextSelectionId: (await f.store.getSession(sourceSessionId))!.contextSelectionId,
+        newSessionId,
+        commandId: `create-${newSessionId}`,
+        title: newSessionId,
+      });
+    }
+    await runtime.deleteSession({
+      ...f.scope,
+      commandId: 'delete-s',
+      ifRevision: (await f.store.getSession('s'))!.controlRevision,
+    });
+    expect((await f.store.getSession('s'))?.deletedAt).toBeNumber();
+    const forkScope = { ...f.scope, sessionId: 'second-fork' };
+    const inherited = await runtime.resolveInputFile({ ...forkScope, uri: file.uri });
+    expect(inherited).toMatchObject({ sessionId: 's', name: file.name, reference: file.reference });
+    expect(
+      new TextDecoder().decode(
+        await f.artifacts.readReference({
+          expectedStoreId: f.scope.expectedStoreId,
+          reference: inherited!.reference,
+        }),
+      ),
+    ).toBe(text);
+    await runtime.submitCommand({
+      ...forkScope,
+      commandId: 'continue-after-delete',
+      request: { kind: 'run.start', content: 'Continue on the surviving Fork' },
+    });
+    await runtime.waitForCommand('continue-after-delete', { timeoutMs: 5000 });
+    expect(f.model.requests).toHaveLength(2);
+    expect(
+      f.model.requests[1]?.messages.find((message) => message.role === 'user')?.content,
+    ).toContain(file.uri);
   } finally {
     await runtime.close();
     rmSync(f.root, { recursive: true, force: true });

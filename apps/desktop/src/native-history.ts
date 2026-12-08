@@ -19,6 +19,7 @@ type HistoryScope = {
   sessionId: string;
   selection: number;
   epoch: number;
+  contextSelectionId?: string;
   previews?: boolean;
 };
 
@@ -47,7 +48,7 @@ export class NativeHistory {
   private readonly inlineReasoningVersions = new WeakMap<Message, string>();
   private readonly checkpoints = new WeakMap<
     Message[],
-    { scope: HistoryScope; cursor: string; upperSeq: string }
+    { scope: HistoryScope; cursor?: string; upperSeq: string }
   >();
   private cached = new NativeHistoryCache();
   private disposed = false;
@@ -59,7 +60,7 @@ export class NativeHistory {
     this.changed = changed;
   }
   private publish(phase: HistoryState['phase'], highWaterSeq?: string, error?: string) {
-    if (phase === 'complete' && this.baselineReady && this.scope && this.cursor && highWaterSeq)
+    if (phase === 'complete' && this.baselineReady && this.scope && highWaterSeq)
       this.checkpoints.set(this.messages, {
         scope: this.scope,
         cursor: this.cursor,
@@ -128,8 +129,14 @@ export class NativeHistory {
     this.pendingNotice = pending;
     if (previous) {
       this.cached.save(previous.storeId, previous.sessionId, this.state.messages);
-      this.install(this.cached.take(previous.storeId, sessionId) ?? []);
-      this.scope = { ...previous, sessionId, selection: -1 };
+      const preview = this.cached.take(previous.storeId, sessionId) ?? [];
+      this.install(preview);
+      this.scope = {
+        ...previous,
+        sessionId,
+        selection: -1,
+        contextSelectionId: this.checkpoints.get(preview)?.scope.contextSelectionId,
+      };
     } else this.install([]);
     this.publish('loading');
   }
@@ -141,6 +148,7 @@ export class NativeHistory {
       sessionId: selection.session.id,
       selection: selection.viewSelection ?? selection.viewGeneration,
       epoch,
+      contextSelectionId: selection.session.contextSelectionId,
       ...(selection.canReadHistoryPreviews === true ? { previews: true } : {}),
     };
     const sameScope = JSON.stringify(scope) === JSON.stringify(this.scope);
@@ -179,14 +187,23 @@ export class NativeHistory {
         previous?.generation === generation &&
         previous.storeId === scope.storeId &&
         previous.sessionId === scope.sessionId &&
+        (previous.contextSelectionId === scope.contextSelectionId || previous.selection !== -1) &&
         // A preview may have just taken an inactive snapshot from the old epoch.
         (sameObservation || previous.selection !== -1);
       // Reset invalidates cached observations, while the active reading remains read-only.
       // The new loading state still requires a full scan before actions resume.
       if (!sameObservation) this.cached.clear();
-      else if (!sameReading)
+      else if (!sameReading && previous.sessionId !== scope.sessionId)
         this.cached.save(previous.storeId, previous.sessionId, this.state.messages);
-      if (!sameReading) this.install(this.cached.take(scope.storeId, scope.sessionId) ?? []);
+      if (!sameReading) {
+        const stored = this.cached.take(scope.storeId, scope.sessionId);
+        this.install(
+          stored &&
+            this.checkpoints.get(stored)?.scope.contextSelectionId === scope.contextSelectionId
+            ? stored
+            : [],
+        );
+      }
       this.scope = scope;
       this.publish('loading');
     }
@@ -262,8 +279,10 @@ export class NativeHistory {
         saved.scope.generation === scope.generation &&
         saved.scope.storeId === scope.storeId &&
         saved.scope.sessionId === scope.sessionId &&
+        saved.scope.contextSelectionId === scope.contextSelectionId &&
         saved.scope.epoch === scope.epoch &&
         saved.scope.previews === scope.previews &&
+        saved.cursor &&
         target.baselineCursor &&
         BigInt(saved.cursor) <= BigInt(target.baselineCursor) &&
         BigInt(saved.upperSeq) <= BigInt(upperSeq)

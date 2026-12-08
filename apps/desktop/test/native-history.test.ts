@@ -965,6 +965,36 @@ test('Native context selection changes recalibrate the complete session timeline
   reader.dispose();
 });
 
+test('an edited context always reads a fresh baseline before showing the new tail', async () => {
+  const old = { id: 'old', sessionId: 's', seq: '1', content: 'Old reply' } as Message;
+  const revised = { id: 'new', sessionId: 's', seq: '2', content: 'New reply' } as Message;
+  const requests: Array<Extract<Parameters<NativeBridge['request']>[0], { method: 'messages' }>> =
+    [];
+  const bridge = {
+    async request(request) {
+      if (request.method === 'messages.close') return null;
+      if (request.method !== 'messages') throw Error('unexpected');
+      requests.push(request);
+      return {
+        messages: [request.upperSeq === '1' ? old : revised],
+        highWaterSeq: request.upperSeq,
+        nextAfterSeq: null,
+      };
+    },
+  } as NativeBridge;
+  const reader = new NativeHistory(bridge, () => {});
+  const first = incrementalSelection(1, '1');
+  reader.select(1, { ...first, session: { ...first.session, contextSelectionId: 'before' } });
+  await until(() => reader.state.phase === 'complete');
+  const after = incrementalSelection(2, '2');
+  reader.select(1, { ...after, session: { ...after.session, contextSelectionId: 'after' } });
+  await until(() => reader.state.phase === 'complete');
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).not.toHaveProperty('resume');
+  expect(reader.state.messages).toEqual([revised]);
+  reader.dispose();
+});
+
 test('Native fixed-high-water EOF publishes saved messages while queued same-scope revisions remain unqualified', async () => {
   const requests: Extract<Parameters<NativeBridge['request']>[0], { method: 'messages' }>[] = [];
   const releases: (() => void)[] = [];

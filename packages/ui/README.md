@@ -42,6 +42,12 @@ Windows x64 的 Electron 隔离窗口核对了文件操作菜单和设置 Select
 
 桌面会话复用已提交的历史条目。共享 Conversation 按条目核对消息、终态与展开状态，接入的宿主补齐该条目的读取事实。最新回复变化只交接自动显示的复制与时间栏，旧条目的正文、工具与附件可复用原树。[Desktop 接入](../../apps/desktop/README.md#执行观察与操作准入)
 
+`renderMessageActions` 让桌面宿主在消息的复制和时间栏加入操作。宿主提供消息资格，并将会改变正文或操作栏的编辑状态纳入历史条目的缓存事实。编辑器在对话列内横向展开，以公共 `Textarea` 和 `Button` 承载正文与下方操作，原时间及复制操作收起。消息操作按钮复用公共尺寸和悬停、键盘焦点行为。 [编辑重发接入](../../apps/desktop/README.md#真实输入消息的唯一展示)
+
+`MessageForkButton` 使用相同的消息操作尺寸和焦点样式。请求期间在原位置显示公共加载图标，宿主选择「从此处创建分支」或「查询分支创建结果」。`SessionPage` 在这两个操作期间保留已打开的摘要浮层。 [桌面手册](../../docs/handbook/clients/desktop/README.md#提示词与附件)
+
+共享 `Conversation` 用宿主提供的封存轮次标记显示静态的「处理过程」折叠。思考与工具沿用原过程组件，聊天正文沿用原消息组件。已核实的封存最终回复与本地最终回复共用复制和时间栏，复制读取当前已验证的原文。
+
 普通文字历史可由宿主提供整段共用的读取与展示依据。依据、消息身份和展开状态一致时，只有正在生成的轮次重新计算条目；读取权限、输出来源或展开状态改变时重新核对。跟随末尾的视口在流式文字提交时同步贴底，手动上滚保留阅读位置。
 
 从 32 条消息起，行的实际高度由 ResizeObserver 记录。浏览器只对已有有效高度的行启用屏外布局跳过。缓存会话重新接入时沿用这些高度恢复阅读位置，当前读取获准后再恢复逐行观察。超过 100 条消息时，首次正文构建仍可被新的导航打断。
@@ -64,6 +70,8 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 [Sidebar](src/desktop/Sidebar.tsx) 通过可选的 `renameWorkspace` 动作在更多菜单中提供「编辑名称」，并将项目 ID 和焦点触发器传给宿主。项目行的「新对话」是「更多」右侧的独立图标按钮。名称编辑、保存与展示值由 [Desktop owner](../../apps/desktop/README.md#native-项目会话目录) 负责。
 
 [SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让宿主已核实的本次新会话行在正文仍准备时接管唯一导航高亮。它不改变正文的 `selected`、输入节点或操作资格；工作台／定时任务仍优先，未提供该字段时保原准备页的空间选中规则。[共享页面](test/isolated/desktop-session-page-render.test.tsx)与[侧栏](test/isolated/desktop-sidebar-render.test.tsx)两个完整文件25项／313断言通过；首次目录／回执的 DOM 和实际 Native 过程证据归上述 Desktop owner。
+
+宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。
 
 [Conversation](src/desktop/Conversation.tsx) 允许宿主在首轮尚无 Run 时显示本地准备状态，使用同一原提交的展示键过渡到核实后的 Run。状态行位于所属轮次，接收宿主的模型派发事实，正文和已有过程按原顺序显示。自动打开的实时过程直接使用完整高度，用户手动展开已结束的过程时仍播放过渡。若完成的 Run 仍对应尚未更新的流式正文，已显示的过程和正文保留至最终消息接管，轮次完成状态即时生效。业务事实和实窗验证见 [Desktop owner](../../apps/desktop/README.md#markdown-与附件输入)。
 

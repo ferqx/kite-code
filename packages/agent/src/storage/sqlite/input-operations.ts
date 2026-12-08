@@ -7,7 +7,7 @@ import { AgentError, type InputApplication, type Json, type PendingInputPage } f
 import { validateAgentSource } from './agent-input-operations';
 import { hasPendingAgentMail, sealParentAgentMailAdoption } from './agent-mail-operations';
 import { assertInputImages } from './artifact-operations';
-import { filter, selected } from './context-selection-operations';
+import { filter, selected } from './context-ranges';
 import { publishedSessionCreation } from './directory';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
 import {
@@ -200,9 +200,21 @@ export function validateInputRequest(
           'reasoningEffort',
           'selectedSkills',
           'extensionInputs',
+          'edit',
         ].includes(key),
     ) ||
       typeof value.content !== 'string' ||
+      (value.edit !== undefined &&
+        (!value.edit ||
+          Object.keys(value.edit).sort().join(',') !==
+            'expectedContextSelectionId,expectedHighWaterSeq,messageId,seq' ||
+          Object.values(value.edit).some((entry) => typeof entry !== 'string') ||
+          !/^[1-9][0-9]{0,18}$/.test(value.edit.seq) ||
+          !/^(0|[1-9][0-9]{0,18})$/.test(value.edit.expectedHighWaterSeq) ||
+          !value.edit.messageId ||
+          !value.edit.expectedContextSelectionId ||
+          value.extensionInputs !== undefined ||
+          value.selectedSkills !== undefined)) ||
       (value.modelId !== undefined &&
         (typeof value.modelId !== 'string' || !value.modelId.length || value.modelId.length > 256)))
   )

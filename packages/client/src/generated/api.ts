@@ -2842,6 +2842,7 @@ export type ContextEstimateQuery = {
   storeId: string;
   executionId: string;
   includeBreakdown?: 'true';
+  includeModelBinding?: 'true';
 };
 export type ContextQuery = {
   storeId: string;
@@ -2863,7 +2864,7 @@ export type ForkSessionRequest = {
   expectedStoreId: string;
   commandId: string;
   expectedContextSelectionId: string;
-  boundary?: { messageId: string; seq: string } | null;
+  boundary?: { messageId: string; seq: string; before?: true } | null;
   newSessionId: string;
   title: string;
 };
@@ -3205,6 +3206,7 @@ export type ModelSettingsView = {
     protocol?: 'chat-completions' | 'responses';
     model?: string;
     connectionId?: string;
+    modelBindingDigest?: string;
     contextWindowTokens?: number;
     usableInputTokens?: number;
     reasoningEffort?:
@@ -3327,6 +3329,11 @@ export type ProviderSettingsRequest = {
   secret?: string;
 };
 export type ConfigurationReadQuery = { storeId?: string; workspaceId?: string };
+export type ModelSettingsReadQuery = {
+  storeId: string;
+  workspaceId?: string;
+  includeModelBinding?: 'true';
+};
 export type HostMutationQuery = { storeId: string };
 type ConfigurationView___schema0 =
   | string
@@ -3608,6 +3615,8 @@ export type Run = {
   sessionId: string;
   originCommandId: string;
   originStoreId: string;
+  compressionReset?: true;
+  transcriptExcluded?: true;
   carrierExecutionId?: string;
   agentContinuationOf?: string;
   conversationTurnId?: string;
@@ -3802,7 +3811,13 @@ export type Message = {
       outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
     }>;
   };
-  originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
+  originMessage?: {
+    storeId: string;
+    sessionId: string;
+    messageId: string;
+    runId: string | null;
+    completedReply?: true;
+  };
   contentFormat?: 'unsupported';
   deferredText?: { bytes: string; sha256: string };
   outputBody?: {
@@ -3954,6 +3969,12 @@ export type StartCommandRequest = {
     definitionVersion: string;
     input: StartCommandRequest___schema0;
   }>;
+  edit?: {
+    messageId: string;
+    seq: string;
+    expectedContextSelectionId: string;
+    expectedHighWaterSeq: string;
+  };
 };
 export type CancelCommandRequest = {
   expectedStoreId: string;
@@ -4469,6 +4490,8 @@ export type BrowserView = {
     sessionId: string;
     originCommandId: string;
     originStoreId: string;
+    compressionReset?: true;
+    transcriptExcluded?: true;
     carrierExecutionId?: string;
     agentContinuationOf?: string;
     conversationTurnId?: string;
@@ -4574,6 +4597,8 @@ export type BrowserRunFacts = {
     sessionId: string;
     originCommandId: string;
     originStoreId: string;
+    compressionReset?: true;
+    transcriptExcluded?: true;
     carrierExecutionId?: string;
     agentContinuationOf?: string;
     conversationTurnId?: string;
@@ -4691,7 +4716,13 @@ export type SelectedContextPage = {
         outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
       }>;
     };
-    originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
+    originMessage?: {
+      storeId: string;
+      sessionId: string;
+      messageId: string;
+      runId: string | null;
+      completedReply?: true;
+    };
     contentFormat?: 'unsupported';
     deferredText?: { bytes: string; sha256: string };
     outputBody?: {
@@ -4789,6 +4820,7 @@ export type ContextEstimate = {
     projectFileNames: Array<string>;
   };
   baselineExecutionId?: string;
+  modelBindingDigest?: string;
   contextWindowTokens?: number;
   usableInputTokens?: number;
   utilization?: number;
@@ -5126,7 +5158,13 @@ export type MessageList = Array<{
       outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
     }>;
   };
-  originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
+  originMessage?: {
+    storeId: string;
+    sessionId: string;
+    messageId: string;
+    runId: string | null;
+    completedReply?: true;
+  };
   contentFormat?: 'unsupported';
   deferredText?: { bytes: string; sha256: string };
   outputBody?: {
@@ -5273,7 +5311,13 @@ export type MessageChangesPage = {
         outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
       }>;
     };
-    originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
+    originMessage?: {
+      storeId: string;
+      sessionId: string;
+      messageId: string;
+      runId: string | null;
+      completedReply?: true;
+    };
     contentFormat?: 'unsupported';
     deferredText?: { bytes: string; sha256: string };
     outputBody?: {
@@ -5321,6 +5365,8 @@ export type SessionView = {
     sessionId: string;
     originCommandId: string;
     originStoreId: string;
+    compressionReset?: true;
+    transcriptExcluded?: true;
     carrierExecutionId?: string;
     agentContinuationOf?: string;
     conversationTurnId?: string;
@@ -5497,7 +5543,13 @@ export type SessionView = {
         outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
       }>;
     };
-    originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
+    originMessage?: {
+      storeId: string;
+      sessionId: string;
+      messageId: string;
+      runId: string | null;
+      completedReply?: true;
+    };
     contentFormat?: 'unsupported';
     deferredText?: { bytes: string; sha256: string };
     outputBody?: {
@@ -5660,6 +5712,12 @@ export type CommandRequest =
         definitionVersion: string;
         input: CommandRequest___schema0;
       }>;
+      edit?: {
+        messageId: string;
+        seq: string;
+        expectedContextSelectionId: string;
+        expectedHighWaterSeq: string;
+      };
     }
   | { expectedStoreId: string; commandId: string; kind: 'command.cancel'; targetCommandId: string }
   | { expectedStoreId: string; commandId: string; kind: 'run.cancel'; runId: string }

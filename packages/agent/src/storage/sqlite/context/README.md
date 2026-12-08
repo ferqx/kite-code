@@ -2,6 +2,10 @@
 
 `selectContext` is a public root-Session command with original subject, Store identity, exact current selection and committed complete message boundary CAS. It rejects an active Run, planned/dispatched/running execution or unconfirmed unknown side effect anywhere in the execution group. A boundary must already belong to the current selected history and preserve assistant/tool call pairs. The immutable new selection retains the intersection of the old selected prefix and requested boundary, plus future messages after the transaction's sequence high water. A later rewind cannot silently restore an excluded branch. Raw message history remains readable.
 
+原会话编辑重发由 `run.start.edit` 受理。Store 在同一事务内核验已应用的普通用户消息、原附件集合、当前 selection 与序号水位，再选择目标之前的上下文并绑定本次输入。已有活动或待应用工作时拒绝操作。聊天读取、分页和轻量 View 按已生效的切点剔除旧尾部。最早的 Run 继续提供模型协议依据，退出聊天时附带 `transcriptExcluded`。底层审计记录、已完成效果和明确 Fork 的入口保留。
+
+切点的封存工具配对检查从同一会话、切点以内的已选工具消息出发，按消息保存的来源 ID 查对应执行。只计入原 Model 的不同 call ID，并与原 Model 的已封存调用数比对。资料库中其他会话的执行数量不会扩大这次检查的读取范围。
+
 The same transaction changes the Session pointer, suppresses old pending Job delivery as context_rewound, rejects all previously accepted work in the group and persists the context Command receipt/event. Generic work admission records its selection; final startRun also verifies that binding. New explicit commands admitted after selection may start normally. There is no automatic restart, model call, Job retry or hidden continuation in this module.
 
 `consumeJobResult` is an owner checkpoint transaction for an exact pending Job, result revision, original Store, target Session and current selection. A child Loop may consume its own delivery under the root group owner; its original subject is derived through child.start, the actual carrier/parent/root chain, and the carrier must remain active. Ancestor cancellation, deletion and stop boundaries are rechecked; public select/include remain root-only. During an active Run the caller must identify that exact Run; idle consumption cannot pretend to attach to a Run. Cancellation/root stop and changed selection forbid automatic consumption. A consumed reference, delivery status and internal command receipt commit together. Retry returns the original source without new events or model work.
@@ -30,6 +34,12 @@ An exact registered operation-result completion ref may consume known terminal s
 
 
 `forkSession` 是原主体对 root Session 的具名 `session.create` 因果命令。它在同一短事务核对 Store、原选择、稳定边界和整个执行组的停止资格；活动或未知效果拒绝。省略 boundary 采用当前 selected 高水位，null 为空历史，准确 messageId/seq 采用已选且保持完整 Tool 配对的前缀。大 Model 输出通过持久 toolCallCount 与真实 Tool execution/message 来源核实配对，不从正文预览猜调用。新 root Session 没有原 Run/Execution、owner、审批、grant 或 pending delivery。没有内部 namespacePlan 的直接 Store 调用保持默认省略，回执 omittedExtensionState:true；Runtime 则按可信宿主登记的 copy/rebuild/omit 规则准备完整 namespaceReport，未登记的实际记录默认 omit。标记如实反映报告中是否有省略，没有来源记录时报告为空、omittedExtensionState:false。通用生命周期及原子派生见 [Fork owner](../../../extensions/fork/README.md)，不据此声明所有业务 namespace 已有规则。
+
+多次 Fork 使用直接来源会话的已选历史和本地切点。每一代的 `rootSessionId` 等于自己的 ID，`parentSessionId` 为空。创建回执记录直接来源，历史消息和附件保留经核实的原始出处。各会话的后续写入、选择变化和删除按各自根身份生效。
+
+边界带 `before: true` 时，Store 核验同一条已选消息，采用其序号减一作为上界。消息、已纳入结果、压缩记录及扩展状态准备共用这个上界和配对校验，原普通包含式边界继续适用于完整消息切点。
+
+编辑重发在原会话受理 `run.start` 后，只有创建 Run 和保存替代用户消息的写事务才发布切换。该事务复核待应用输入的原选择和高水位，使用 [历史谱系](../context-lineage.ts) 恢复切点时已生效的摘要或重置。准备失败和替代消息写入失败都不会发布切换。新 Run 的选择证明绑定原受理命令和同事务的切点命令。 [提交边界取舍](../../../../../../.agents/notes/implemented/architecture/2026-12-08-conversation-edit-commit-boundary.md)
 
 复制的历史消息保存 SQL 私有原 message 链，Store 从原创建命令和相同主体核实每个链接、Part 和来源；调用者 JSON 或已知 hash 不能授予跨 Session 读取。Core 在新的明确 Run 中以此证明读取原 Artifact 完整正文，原 scope/Store/subject/Execution 保持不变，不重新绑定 blob 引用或执行原操作。已选且已消费/explicit 的结果仅复制不可变来源引用；未接纳的结果不会自动出现。重复 Fork 返回原回执，selection/边界或 title 改变拒绝。未来 Part 格式按原样保留可读历史，但新的 Model 输入拒绝 fork_content_unsupported，不能把未知格式转换成可执行资格。
 

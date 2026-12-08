@@ -52,6 +52,7 @@ import {
   estimateModelContext,
   frozenModelInputLimit,
   frozenTokenModel,
+  frozenTokenModelBinding,
   modelInputCapacity,
   projectModelContext,
   projectModelContextAsync,
@@ -4889,7 +4890,12 @@ export class AgentRuntime {
     const saved = await this.readModelInput(modelInput);
     if (!saved.metadata.context) throw new AgentError('context_estimate_unavailable');
     const execution = await this.options.store.getExecution(input.executionId);
-    const run = execution?.runId && (await this.options.store.getRun(execution.runId));
+    const settledRun =
+      execution?.runId && ['succeeded', 'failed', 'cancelled'].includes(execution.status)
+        ? await this.tokenRunAtExecution(execution.runId, execution.id)
+        : undefined;
+    const run =
+      settledRun ?? (execution?.runId && (await this.options.store.getRun(execution.runId)));
     if (
       !execution ||
       !run ||
@@ -5017,12 +5023,24 @@ export class AgentRuntime {
       !!message.sourceIds?.length && message.sourceIds.every((id) => sourceIds.has(id));
     const firstHistory = saved.request.messages.findIndex((message) => !isSource(message));
     const split = firstHistory < 0 ? saved.request.messages.length : firstHistory;
+    const lastMessage = saved.request.messages.at(-1);
+    // The sealed business request appends this source-less kernel message after all history and sources.
+    const childCapacity =
+      sourceIds.has(childAgentNamingSourceId) &&
+      lastMessage?.role === 'user' &&
+      Object.keys(lastMessage).length === 2 &&
+      /^<runtime-state source="runtime\.kernel">\n(?:Child Agent concurrency limit: [1-9]\d*\. Available slots: \d+\. Starting a new child Run requires a slot\.|Child Agent creation is unavailable because (?:maxSubagents must be a positive integer|the global configuration could not be read)\.)\n<\/runtime-state>$/u.test(
+        lastMessage.content,
+      )
+        ? lastMessage
+        : undefined;
     const request = {
       ...saved.request,
       messages: [
         ...saved.request.messages.slice(0, split).filter(isSource),
         ...modelToolMessages(history),
         ...saved.request.messages.slice(split).filter(isSource),
+        ...(childCapacity ? [childCapacity] : []),
       ],
     };
     const config = frozenTokenModel(run.configuration, saved.request.modelId);
@@ -5040,6 +5058,10 @@ export class AgentRuntime {
       this.inputTokenBaseline(execution, saved.request),
       this.countContextObservationChunk,
     );
+    const modelBindingDigest =
+      projection.source === 'reported_baseline' && settledRun
+        ? frozenTokenModelBinding(settledRun.configuration, request.modelId)
+        : undefined;
     const session = includeBreakdown
       ? await this.options.store.getSession(input.sessionId)
       : undefined;
@@ -5053,6 +5075,7 @@ export class AgentRuntime {
       highWaterSeq: before.highWaterSeq,
       snapshotCursor: before.snapshotCursor,
       ...projection,
+      ...(modelBindingDigest ? { modelBindingDigest } : {}),
       ...(session && saved.metadata.assembly
         ? {
             breakdown: estimateContextBreakdown(
@@ -5063,6 +5086,7 @@ export class AgentRuntime {
               saved.metadata.context.transformationVersion === '2',
               this.countContextObservationChunk,
               skillResultIds,
+              childCapacity,
             ),
           }
         : {}),
@@ -5094,6 +5118,15 @@ export class AgentRuntime {
       ? { executionId: execution.id, request, inputTokens: tokens }
       : undefined;
   }
+  private async tokenRunAtExecution(runId: string, executionId: string) {
+    try {
+      return await this.options.store.getRunAtSettledExecution(runId, executionId);
+    } catch (error) {
+      if (error instanceof AgentError && error.code === 'run_configuration_unverifiable')
+        return null;
+      throw error;
+    }
+  }
   private async readTokenBaseline(
     run: RunRecord,
     modelId: string,
@@ -5118,11 +5151,17 @@ export class AgentRuntime {
     const tokens = (execution.result as { usage?: { inputTokens?: unknown } } | null)?.usage
       ?.inputTokens;
     if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens < 0) return undefined;
-    const previousRun = execution.runId && (await this.options.store.getRun(execution.runId));
+    const previousRun =
+      execution.runId && (await this.tokenRunAtExecution(execution.runId, execution.id));
     if (!previousRun || previousRun.originStoreId !== run.originStoreId) return undefined;
-    if (previousRun.id !== run.id) {
-      const current = frozenTokenModel(run.configuration, modelId),
-        previous = frozenTokenModel(previousRun.configuration, modelId);
+    if (
+      frozenTokenModelBinding(run.configuration, modelId) !==
+      frozenTokenModelBinding(previousRun.configuration, modelId)
+    )
+      return undefined;
+    const current = frozenTokenModel(run.configuration, modelId),
+      previous = frozenTokenModel(previousRun.configuration, modelId);
+    if (previousRun.id !== run.id || current || previous) {
       if (!current || !previous || canonicalJson(current) !== canonicalJson(previous))
         return undefined;
     }

@@ -3,8 +3,8 @@ import { canonicalJson } from '../../json';
 import type { Json } from '../types';
 import { originalCompressionInput } from './compression-inputs';
 import { historyOnlyCompression } from './compression-operations';
-import { selected as contextSelection, filter } from './context-selection-operations';
-import { messageOriginRow } from './fork-operations';
+import { messageOriginRow } from './context-lineage';
+import { selected as contextSelection, filter } from './context-ranges';
 import { verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
 
