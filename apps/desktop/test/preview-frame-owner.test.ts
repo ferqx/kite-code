@@ -8,13 +8,18 @@ import { projectNativeBrowserLayout } from '../src/native-content-geometry';
 /** Execute the production owner's lifecycle closure, not an alternative implementation. */
 function fixture(fail = false) {
   const source = readFileSync(new URL('../electron/output-preview.ts', import.meta.url), 'utf8');
-  const body = source.slice(
-    source.indexOf('      let drawable = false;'),
-    source.indexOf(
-      '      await view.webContents.loadURL',
-      source.indexOf('      let drawable = false;'),
-    ),
-  );
+  const pauseStart = source.indexOf('      const pauseMedia =');
+  const pauseEnd = source.indexOf('      view.setVisible(false);', pauseStart);
+  const layoutStart = source.indexOf('      let drawable = false;', pauseEnd);
+  const layoutEnd = source.indexOf('      await view.webContents.loadURL', layoutStart);
+  if (
+    pauseStart < 0 ||
+    pauseEnd <= pauseStart ||
+    layoutStart <= pauseEnd ||
+    layoutEnd <= layoutStart
+  )
+    throw Error('preview fixture could not locate its production closures');
+  const body = source.slice(pauseStart, pauseEnd) + source.slice(layoutStart, layoutEnd);
   const compiled = new Bun.Transpiler({ loader: 'ts' }).transformSync(body);
   let frame:
     | ((image: { isEmpty(): boolean; getSize(): { width: number; height: number } }) => void)
@@ -81,7 +86,7 @@ function fixture(fail = false) {
   };
   const adapter = new Function(
     'deps',
-    `const exports = this; const {active,input,view,nativeContentBounds,watchNativeContentWindow,getNativeRootView,projectNativeBrowserLayout,addNativeWindowView,waitForNativeFrame,nativePreviewPresentationChannel}=deps;${compiled}; return {ready(){contentReady=true;sync();},sync,dispose:active.layout.dispose};`,
+    `const exports = this; const videoUrl = undefined, animationUrl = undefined; const {active,input,view,nativeContentBounds,watchNativeContentWindow,getNativeRootView,projectNativeBrowserLayout,addNativeWindowView,waitForNativeFrame,nativePreviewPresentationChannel}=deps;${compiled}; return {ready(){contentReady=true;sync();},sync,dispose:active.layout.dispose};`,
   ).call(
     { active },
     {
