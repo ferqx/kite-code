@@ -2971,14 +2971,19 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     assert.equal(await submit.isDisabled(), true);
     assert.equal(await reply.count(), 1);
     assert.equal(await later.count(), 1);
-    await page
-      .getByRole('button', { name: 'Session A 更多操作', exact: true })
-      .and(page.locator('[disabled]'))
-      .waitFor({ state: 'attached' });
+    const sourceRow = page.getByRole('button', { name: 'Session A', exact: true });
+    const otherRow = page.getByRole('button', { name: 'Session B', exact: true });
+    await sourceRow.and(page.locator(':not([aria-keyshortcuts])')).waitFor({ state: 'attached' });
+    await sourceRow.press('Shift+F10');
     assert.equal(
-      await page.getByRole('button', { name: 'Session B 更多操作', exact: true }).isEnabled(),
-      true,
+      await page.getByRole('menu', { name: 'Session A 更多操作', exact: true }).count(),
+      0,
     );
+    await otherRow.press('Shift+F10');
+    const otherMenu = page.getByRole('menu', { name: 'Session B 更多操作', exact: true });
+    await otherMenu.waitFor();
+    await page.keyboard.press('Escape');
+    await otherMenu.waitFor({ state: 'hidden' });
     assert.equal(await visibleSummary.isVisible(), true);
     assert.equal(await environment.isVisible(), true);
     await page.screenshot({ path: path.join(artifact, `${theme}-message-fork-pending.png`) });

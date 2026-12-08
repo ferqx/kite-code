@@ -1,14 +1,7 @@
 import type { WorkspaceSummary } from '@kite-ai/ui/desktop';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeDirectory, NativeSelection } from './native-bridge';
-
-function terminalTurn(run: { id: string; status: string; isActive: boolean } | null | undefined) {
-  return run &&
-    !run.isActive &&
-    ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status)
-    ? JSON.stringify([run.id, run.status])
-    : undefined;
-}
+import { sessionSidebarTerminalTurn as terminalTurn } from './native-session-sidebar-bridge';
 
 /** Main owns durable receipts; rendering only acknowledges a committed local write. */
 export function useNativeTurnNotifications(
@@ -19,6 +12,11 @@ export function useNativeTurnNotifications(
   reading?: NativeSelection,
 ): readonly WorkspaceSummary[] {
   const currentStore = directory?.storeId;
+  const layout = directory?.sessionSidebar;
+  const sidebar = useMemo(
+    () => new Map(layout?.entries.map((entry) => [entry.sessionId, entry])),
+    [layout],
+  );
   const receipts = useRef<{ storeId?: string; turns?: ReadonlyMap<string, string> }>({});
   if (receipts.current.storeId !== currentStore) receipts.current = { storeId: currentStore };
   if (directory?.readTurns) receipts.current.turns = new Map(directory.readTurns);
@@ -84,6 +82,7 @@ export function useNativeTurnNotifications(
       reading.permissionUnavailable ||
       !reading.runs.some((run) => terminalTurn(run) === turn) ||
       seen.get(source.id) === turn ||
+      sidebar.get(source.id)?.readTurn === turn ||
       local?.get(source.id) === turn
     )
       return;
@@ -126,15 +125,19 @@ export function useNativeTurnNotifications(
     turn,
     key,
     watchingKey,
+    sidebar,
   ]);
   const unreadKey = JSON.stringify(
     directory?.sessions.flatMap((session) => {
       const turn = terminalTurn(session.activity?.run);
-      return seen &&
-        turn &&
-        seen.get(session.id) !== turn &&
-        local?.get(session.id) !== turn &&
-        !(savingViewedTurn && session.id === source?.id)
+      const entry = sidebar.get(session.id);
+      return entry?.unread ||
+        (seen &&
+          turn &&
+          seen.get(session.id) !== turn &&
+          entry?.readTurn !== turn &&
+          local?.get(session.id) !== turn &&
+          !(savingViewedTurn && session.id === source?.id))
         ? [session.id]
         : [];
     }) ?? [],
@@ -144,11 +147,17 @@ export function useNativeTurnNotifications(
     return workspaces.map((workspace) => {
       let changed = false;
       const sessions = workspace.sessions.map((session) => {
-        if (!unread.has(session.sessionId)) return session;
+        const entry = sidebar.get(session.sessionId);
+        if (!entry?.pinned && !entry?.sectionId && !unread.has(session.sessionId)) return session;
         changed = true;
-        return { ...session, hasUnreadTurn: true };
+        return {
+          ...session,
+          ...(entry?.pinned ? { pinned: true } : {}),
+          ...(entry?.sectionId ? { sectionId: entry.sectionId } : {}),
+          ...(unread.has(session.sessionId) ? { hasUnreadTurn: true } : {}),
+        };
       });
       return changed ? { ...workspace, sessions } : workspace;
     });
-  }, [workspaces, unreadKey]);
+  }, [workspaces, unreadKey, sidebar]);
 }

@@ -294,8 +294,7 @@ body {
     box-sizing: border-box;
   }
   .sidebar[hidden],
-  .session-view[hidden],
-  .sidebar-sessions[hidden] {
+  .session-view[hidden] {
     display: none;
   }
   .button,
@@ -2215,6 +2214,62 @@ body {
   padding-left: 5px;
   padding-right: var(--sidebar-inline-padding);
 }
+.kite-client .sidebar-organization-group + .sidebar-organization-group {
+  margin-block-start: 8px;
+}
+.kite-client .sidebar-fold > .collapsible-motion-reveal-inner {
+  overflow: visible clip;
+}
+.kite-client .sidebar-organization-group > .sidebar-fold > .sidebar-sessions .session-row {
+  padding-inline-start: calc(16px + var(--ui-icon-size));
+}
+.kite-client .sidebar-navigation-heading > .session-section-toggle {
+  --control-hover: transparent;
+  --control-pressed: transparent;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 24px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  gap: 6px;
+  justify-content: flex-start;
+}
+.kite-client .sidebar-navigation-heading > .session-section-toggle:focus-visible {
+  outline: 2px solid var(--ring, var(--foreground));
+  outline-offset: 2px;
+}
+.kite-client .session-section-toggle > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .session-section-toggle > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.kite-client .session-section-toggle[aria-expanded="false"] > svg {
+  transform: rotate(-90deg);
+}
+.kite-client .sidebar-navigation-heading > .session-section-menu-trigger {
+  margin-inline-start: auto;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+@media (hover: hover) {
+  .kite-client
+    .sidebar-navigation-heading:not(:hover):not(:focus-within)
+    > .session-section-menu-trigger:not([data-state="open"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .kite-client.composer-context-tooltip {
   box-sizing: border-box;
   display: flex;
@@ -2328,16 +2383,14 @@ body {
   padding-inline-end: 4px;
   background: transparent;
 }
-.kite-client :where(.space-heading, .session-heading) .sidebar-actions {
+.kite-client .session-heading:hover .session-unread-dot {
+  display: none;
+}
+.kite-client .space-heading .sidebar-actions {
   padding-inline-end: 4px;
 }
-.kite-client
-  .session-heading:has(> .session-row > :is([data-slot="spinner"], .session-unread-dot))
-  > .sidebar-actions {
-  position: absolute;
-  inset-inline-end: 0;
-}
 .kite-client .space-heading :is(.space-new-session, .space-more) > svg,
+.kite-client .session-pin-action > svg,
 .kite-client .session-row > .session-worktree-icon,
 .kite-client .session-row > [data-slot="spinner"] {
   width: var(--ui-icon-size);
@@ -2347,9 +2400,20 @@ body {
   flex: none;
   color: var(--muted-foreground);
 }
-.kite-client .session-heading:has(> .sidebar-actions) > .session-row > [data-slot="spinner"] {
-  order: 1;
-  margin-inline: calc((var(--icon-button-size-xs) - var(--ui-icon-size)) / 2);
+.kite-client .session-pin-action {
+  flex: none;
+  margin-inline-end: 4px;
+  color: var(--muted-foreground);
+  transition-property: box-shadow;
+}
+.kite-client .session-pin-action:hover:not(:disabled) {
+  color: var(--foreground);
+}
+.kite-client .session-heading:not(:hover) > .session-pin-action:not(:focus-visible) {
+  position: absolute;
+  inset-inline-end: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 .kite-client .sidebar-actions > .button {
   color: var(--muted-foreground);
@@ -2365,29 +2429,12 @@ body {
   opacity: 0;
   pointer-events: none;
 }
-.kite-client
-  :is(
-    .space-heading:is([data-menu-active], :hover, :focus-within),
-    .session-heading:is(
-      [data-menu-active],
-      :hover,
-      :has(
-        > .sidebar-actions
-          > .session-more:focus-visible:where(:root:not([data-input-modality="pointer"]) *)
-      )
-    )
-  ) {
-  > .sidebar-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  &:has(> .sidebar-actions) > .session-row > :is([data-slot="spinner"], .session-unread-dot) {
-    visibility: hidden;
-  }
+.kite-client .space-heading:is([data-menu-active], :hover, :focus-within) > .sidebar-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 @media (hover: none) {
-  .kite-client :where(:not(.session-heading)) > .sidebar-actions {
+  .kite-client .sidebar-actions {
     opacity: 1;
     pointer-events: auto;
   }
@@ -2395,10 +2442,7 @@ body {
 .kite-client
   .session-heading:has(> .session-row:focus-visible):where(
     :root:not([data-input-modality="pointer"]) *
-  ),
-.kite-client
-  .session-heading
-  .session-more:focus-visible:where(:root:not([data-input-modality="pointer"]) *) {
+  ) {
   outline: 2px solid var(--foreground, CanvasText);
   outline-offset: -2px;
   box-shadow: none;
@@ -2407,8 +2451,7 @@ body {
   outline: none;
   box-shadow: none;
 }
-.kite-client
-  :where(.space-new-session, .space-more, .session-more):disabled:not([data-read-gated="true"]) {
+.kite-client :where(.space-new-session, .space-more):disabled:not([data-read-gated="true"]) {
   pointer-events: none;
 }
 .kite-client .space-row.space-row-muted {
@@ -2421,6 +2464,12 @@ body {
 }
 .session-menu .session-menu-delete {
   color: var(--destructive);
+}
+.session-menu .session-section-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sidebar-menu .space-removal-result-label {
   min-width: 0;
@@ -5149,6 +5198,12 @@ body {
   min-height: 0;
   overflow: hidden;
 }
+.kite-client .sidebar-fold {
+  transition-property: grid-template-rows, visibility;
+}
+.kite-client .sidebar-fold[data-state="closed"] {
+  visibility: hidden;
+}
 .kite-client
   :is(.tool-activity-content, .conversation-reasoning-body)
   > .collapsible-motion-reveal
@@ -5170,6 +5225,7 @@ body {
   background: var(--border);
   pointer-events: none;
 }
+.kite-client .sidebar-fold[data-state="open"],
 .kite-client .collapsible-motion-content[data-state="open"] > .collapsible-motion-reveal {
   grid-template-rows: 1fr;
   transition-duration: var(--collapsible-expand-duration);

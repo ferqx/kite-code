@@ -1113,7 +1113,7 @@ macOS 复用上述玻璃透明层、左栏灰色叠层、设置遮盖、导航�
 
 ## 交互状态与透明材质
 
-会话标题的键盘焦点框绘制在整行内缘，与悬停和选中背景共用边界。Tab 聚焦行尾更多按钮时显示按钮自身的焦点框，按 Esc 关闭菜单后焦点回到该按钮。2026-11-28 在 150% 显示缩放的 Windows 实窗以深浅主题核对方向键移动、Tab 与 Shift+Tab、Enter 打开菜单或会话、Esc 关闭菜单及鼠标点击。 [共享样式](../../packages/ui/src/desktop/style.css)
+会话标题的键盘焦点框绘制在整行内缘，与悬停和选中背景共用边界。聚焦会话行后按 Shift+F10 打开菜单，按 Esc 关闭后焦点回到该行。2026-11-28 的 Windows 实窗检查以深浅主题和 150% 显示缩放核对了此前的键盘与鼠标行为，当时行尾仍有更多按钮。 [共享样式](../../packages/ui/src/desktop/style.css)
 
 Native消费[UI共享语义色](../../packages/ui/README.md#原桌面展示层)的深浅两套红、暖橙、绿、蓝和紫：应用确认及提供商删除按钮使用独立实色填充阶，提供商错误／成功／信息提示使用对应文字、边框与底色；浏览器标注及错误页图标沿信息蓝色。实际网页中的[可信浏览器装饰](electron/browser-decoration.ts)使用同族中蓝固定值，2px内框及白描边光标在网页深浅底色上保持可见，不读取网页主题或引入新的执行权限。权限确认、操作准入、取消与原数据身份保持；组件配色验证与适用范围归上述UI owner。
 
@@ -2821,7 +2821,17 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 ## Native 会话管理与分支
 
-原生会话管理由 [Main 控制器](electron/session-management.ts) 消费公开 Fork、rename、delete API。[普通窗口的会话行菜单](../../packages/ui/src/desktop/Sidebar.tsx)提供重命名和删除，由 [Native 对话框](src/native-directory-session-dialog.tsx)确认。删除确认提示会话及其中的聊天记录将被删除且无法恢复，附件原文件会保留。Main 根据当前可用目录核对 Store、目录代次、Workspace 和根 Session，观察与会话选择分开，写前重新读取目标 view 并核对修订。测试窗口的[管理面板](src/native-sessions.tsx)仍按当前 selection 准入。两处复用原 commandId 和回执校验，目录观察仅可提交一次操作，未知结果只查询原 commandId。窗口意图最多保留 128 项，普通目录的已结束意图可淘汰，未知意图保留到 Main 退出。会话创建与用户草稿仍使用前述私有数据库。
+普通窗口从会话行右键或 Shift+F10 进入同一[会话菜单](../../packages/ui/src/desktop/Sidebar.tsx)，直接选择分区、创建分支或复制为 Markdown。[Main 控制器](electron/session-management.ts)消费公开 Fork、rename、delete API，按当前可用目录核对 Store、目录代次、Workspace 和根 Session。读取观察独立于当前会话，写前重新核对目标 view 和控制修订。[管理对话框](src/native-directory-session-dialog.tsx)在永久删除确认时提示会话及其中的聊天记录将被删除且无法恢复，附件原文件会保留。目录 Fork 按服务已选上下文创建新根会话，未指定消息切点。它保留原继承关系和现有工作目录。测试用[管理面板](src/native-sessions.tsx)按当前 selection 准入。
+
+[会话侧栏布局](electron/session-sidebar.ts)由 Main 在应用用户数据下按 Store 隔离。窄操作提交后原子写回最新布局，新建分区和会话归属同一写入。挂起或失败时 Renderer 留置已确认的目录。布局跟随本机应用数据和同一 Store，Profile 离线备份与跨 Store 恢复不携带此布局。真实根会话及其项目归属由公开目录负责。会话行尾的图钉与菜单共用布局写入及错误反馈。确认置顶后会话进入「置顶」，确认取消置顶后回到原分区或项目。[本机布局取舍](../../.agents/notes/implemented/architecture/2026-12-08-desktop-session-sidebar-preferences.md) · [双窗协作验证](test/isolated/native-electron.test.ts)。
+
+分区标题的菜单走独立的 Native 布局操作。Main 按当前 Store 中保存的分区 ID 创建空分区、改名或移除，移除在同一次写入中清除关联会话的分区归属。批量已读从同一分区的已核实目录会话取最新已知终态，清除相应人工未读并提交一份布局。后来完成的轮次仍按新终态判定未读。[分区存储与 IPC 回归](test/session-sidebar.test.ts)覆盖归属、置顶、未读和输入拒绝。[生产浏览器回归](test/isolated/sidebar-actions-browser.test.ts)在深浅主题核对菜单、重名纠正、折叠状态与移除后的焦点。[macOS Electron 回归](test/isolated/native-electron.test.ts)沿普通窗口菜单核对批量已读、会话回到项目以及原草稿保留。
+
+[原生窗口工厂](electron/main.ts)为同一配套 Service 创建独立 Root、Client、导航和局部读取代次。会话右键菜单已移除打开新窗口的入口，隔离的双窗回归通过现有 Native IPC 启动测试窗口。作用域和附着目标通过可信主进程校验。新增窗口关闭后注销所属观察和 UI 资源，原工作树准备及 Service 生命期由原 owner 持有。Main 对 Root、附属控件及陌生发送者使用各自的闭合 IPC 边界。Main 为当前 Store 统一分配会话操作观察号，各窗口只消费本窗观察。会话提交记录和原回执在同一 Main 内共享。待确认项按原命令查询，同一来源会话的后续变更在待确认期间受阻。会话管理热记录保留到 Main 退出。
+
+[Markdown 读取](electron/session-markdown.ts)按目标根会话的已验证范围分页读取公开对话。延迟正文、外置模型正文及继承回复核准确来源、长度、摘要和完整 EOF。剪贴板只在目标身份和读取水位核实后写入一次。目录 Fork、冷热长历史文本和出错时的剪贴板隔离由 [Native 会话操作](test/native-sessions.test.ts)与 [Markdown 回归](test/native-session-markdown.test.ts)覆盖。
+
+2026-12-08，macOS arm64／Bun 1.4.4。生产 Chrome 158 深浅主题回归覆盖同级标题、创建分区取消和失败重试、已确认草稿重挂、置顶往返、未读切换，以及当时的键盘子菜单操作。原会话操作流程的两种主题回归也通过。实际 Electron 窗口核对两个物理窗口、会话独立选择、跨窗置顶、打开后清除未读、关闭副窗保留原草稿、原 sender 拒绝和所属 Service 自然退出。[真实 HTTP／SQLite 回归](test/isolated/native-history-incremental-http.test.ts)核对非当前会话的分支、继承回复及 5,001 条历史和长正文的一次性 Markdown 写入，分支和复制没有增加模型调用。本轮使用隔离 Profile 和本机开发制品，Windows、Linux 和正式安装版未做实窗验收。
 
 「从此处创建分支」使用同一条顶层会话路径，分支自身的新 Run 和经服务核实的继承最终回复都可作为切点。Main 从当前已观察历史取得切点，本地轮次核对 Run 终态及历史位置。公开 Fork 的源 ID、选择和消息 ID 始终来自用户当前操作的会话。新会话的根身份是自己的 Session ID，当前分支的运行、草稿和目录管理各自独立。原消息、附件和封存产出的历史读取仍沿已核实的出处。
 

@@ -36,6 +36,7 @@ export function sessionSwitchBridge(
     holdDraft?: boolean;
     worktreeNavigation?: boolean;
     manageSessions?: boolean;
+    sessionSidebar?: boolean;
     shellDetails?: boolean;
   } = {},
 ) {
@@ -82,6 +83,11 @@ export function sessionSwitchBridge(
   let releaseDirectory: (() => void) | undefined;
   let sessionObservation = { id: 0, sessionId: '' };
   let unknownSessionMutation = false;
+  let sidebarWriteFailed = false;
+  let sidebar: NonNullable<NativeDirectory['sessionSidebar']> = {
+    sections: [],
+    entries: [],
+  };
   let removedSelection: NativeState['removedSelection'];
   const sessionSubmissions: NativeSessionSubmission[] = [];
   const savedDrafts = new Map<string, NativeDraft>();
@@ -124,6 +130,7 @@ export function sessionSwitchBridge(
   const directory = (): NativeDirectory => ({
     storeId: 'store',
     ...(options.manageSessions ? { canManageSessions: true, unavailable: withdrawn } : {}),
+    ...(options.sessionSidebar ? { sessionSidebar: sidebar } : {}),
     ...(options.turnNotifications ? { readTurns: [...readTurns] } : {}),
     sessions: sessions
       .filter((session) => !session.deletedAt)
@@ -320,14 +327,127 @@ export function sessionSwitchBridge(
           send();
           return wait('session-mutation', () => {
             if (mutation.kind === 'rename') row.title = mutation.title;
-            else row.deletedAt = 1;
-            row.controlRevision = String(BigInt(row.controlRevision) + 1n);
+            if (mutation.kind === 'delete') row.deletedAt = 1;
+            if (mutation.kind === 'fork') {
+              const id = `fork-${request.observationId}`;
+              entry.newSessionId = id;
+              sessions.push({
+                ...row,
+                id,
+                rootSessionId: id,
+                workspaceId: display.workspaceId,
+                title: `${row.title}（分支）`,
+              });
+            } else row.controlRevision = String(BigInt(row.controlRevision) + 1n);
             entry.phase = unknownSessionMutation ? 'unknown' : 'applied';
             unknownSessionMutation = false;
             if (mutation.kind === 'delete' && entry.phase === 'applied')
               retireSelection(row.id, entry.workspaceId);
             send();
             return { kind: 'session.directory.result', submission: { ...entry } };
+          });
+        }
+        case 'session.sidebar.change': {
+          const { sessionId, change } = request;
+          if (
+            !options.sessionSidebar ||
+            withdrawn ||
+            request.generation !== 1 ||
+            request.expectedStoreId !== 'store' ||
+            !directory().sessions.some(({ id }) => id === sessionId)
+          )
+            throw Error('session_scope_mismatch');
+          return wait('sidebar-change', () => {
+            if (sidebarWriteFailed) {
+              sidebarWriteFailed = false;
+              throw Error('fixture_sidebar_write_failed');
+            }
+            const previous = sidebar.entries.find((entry) => entry.sessionId === sessionId);
+            const next = { ...previous, sessionId };
+            let sections = sidebar.sections;
+            switch (change.kind) {
+              case 'pin':
+                next.pinned = change.pinned ? true : undefined;
+                break;
+              case 'unread':
+                next.unread = change.unread ? true : undefined;
+                if (!change.unread) {
+                  const turn = turns.get(sessionId);
+                  if (turn && !turn.isActive)
+                    next.readTurn = JSON.stringify([turn.id, turn.status]);
+                }
+                break;
+              case 'move':
+                next.sectionId = change.sectionId ?? undefined;
+                break;
+              case 'create': {
+                const section = { id: `section-${sections.length + 1}`, name: change.name };
+                sections = [...sections, section];
+                next.sectionId = section.id;
+                break;
+              }
+            }
+            sidebar = {
+              sections,
+              entries: [...sidebar.entries.filter((entry) => entry.sessionId !== sessionId), next],
+            };
+            send();
+            return directory();
+          });
+        }
+        case 'session.window.open':
+        case 'session.directory.copyMarkdown':
+          if (!options.sessionSidebar || withdrawn) throw Error('session_scope_mismatch');
+          return wait(request.method, () => null);
+        case 'session.sidebar.section.change': {
+          if (
+            !options.sessionSidebar ||
+            withdrawn ||
+            request.generation !== 1 ||
+            request.expectedStoreId !== 'store'
+          )
+            throw Error('session_scope_mismatch');
+          return wait('sidebar-change', () => {
+            if (sidebarWriteFailed) {
+              sidebarWriteFailed = false;
+              throw Error('fixture_sidebar_write_failed');
+            }
+            const { change } = request;
+            let { sections, entries } = sidebar;
+            if (change.kind === 'create' || change.kind === 'rename') {
+              if (
+                sections.some(
+                  (section) =>
+                    section.name === change.name &&
+                    (change.kind === 'create' || section.id !== change.sectionId),
+                )
+              )
+                throw Error('session_section_name_exists');
+            }
+            if (change.kind === 'create') {
+              const id = `section-${sections.length + 1}`;
+              sections = [...sections, { id, name: change.name }];
+            } else {
+              if (!sections.some(({ id }) => id === change.sectionId))
+                throw Error('session_section_unavailable');
+              if (change.kind === 'rename') {
+                sections = sections.map((section) =>
+                  section.id === change.sectionId ? { ...section, name: change.name } : section,
+                );
+              } else if (change.kind === 'remove') {
+                sections = sections.filter(({ id }) => id !== change.sectionId);
+                entries = entries.map((entry) =>
+                  entry.sectionId === change.sectionId ? { ...entry, sectionId: undefined } : entry,
+                );
+              } else {
+                entries = entries.map((entry) =>
+                  entry.sectionId === change.sectionId ? { ...entry, unread: undefined } : entry,
+                );
+              }
+            }
+            sidebar = { sections, entries };
+            send();
+            return directory();
           });
         }
         case 'lookupSessionMutation': {
@@ -728,6 +848,9 @@ export function sessionSwitchBridge(
     },
     loseNextSessionReceipt() {
       unknownSessionMutation = true;
+    },
+    rejectNextSidebarWrite() {
+      sidebarWriteFailed = true;
     },
     deleteSessionFromService(sessionId: string) {
       const row = sessions.find(({ id }) => id === sessionId);

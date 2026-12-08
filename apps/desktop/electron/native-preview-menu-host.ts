@@ -1,4 +1,4 @@
-import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
+import type { IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
 import {
   type PreviewApplicationIcons,
   type PreviewMenu,
@@ -58,7 +58,7 @@ function isPreviewMenu(value: unknown): value is PreviewMenu {
 /** Geometry, choices and Main-owned decoration for the isolated surface. */
 export function createNativePreviewMenuHost(options: {
   window: NativeRootWindow;
-  ipcMain: IpcMain;
+  ipcMain: import('./native-modal-ipc').NativeModalIpc;
   rootUrl: string;
   url: string;
   createView(): WebContentsView;

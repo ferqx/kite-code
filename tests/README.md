@@ -44,6 +44,8 @@
 
 本机可使用已安装的 Google Chrome；安装了当前锁定 Playwright 配套 Chromium 时自动优先使用它。Required unit 使用 `bun apps/desktop/node_modules/playwright/cli.js install --with-deps chromium` 准备配套浏览器，通过固定的 `PLAYWRIGHT_BROWSERS_PATH` 供安装与隔离 HOME 下的测试共同读取。定向命令为 `bun test apps/desktop/test/isolated/sidebar-actions-browser.test.ts`；纯 DOM 测试继续核原事件、菜单和节点合同，不替代此处的真实 CSS 绘制断言。该夹具使用隔离 bridge，不调用模型、原生目录选择器或用户数据，也不代表完整安装窗口资格。
 
+会话组织用例沿同一夹具核对一级标题的位置、右键及键盘打开子菜单、窗口较窄时的操作、创建分区取消和保存失败后重试、单一行归属、置顶及取消、未读切换、重挂和原草稿。分支、复制和新窗口在浏览器夹具核对精确目标；[Native Electron 回归](../apps/desktop/test/isolated/native-electron.test.ts)另核两个物理窗口、原窗口草稿、跨窗置顶同步以及关闭副窗后原窗口继续使用。真实历史和剪贴板写入的范围见 [Desktop owner](../apps/desktop/README.md#native-会话管理与分支)。
+
 [会话交互 E2E](e2e/README.md#桌面会话交互)也由默认计划和 Required unit 收集，覆盖提示词发送的首帧清空、思维链工具回执接管时的图标和折叠行稳定性，以及新轮次更新时的历史消息与附件渲染隔离。
 
 ## 质量作业冷安装与边界缓存

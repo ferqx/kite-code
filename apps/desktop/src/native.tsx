@@ -198,6 +198,11 @@ import { NativeExecutionResult, NativeExecutionResultRead } from './native-resul
 import { useNativeScheduledTasks } from './native-scheduled-tasks';
 import { NativeSessionRecovery } from './native-session-recovery';
 import { NativeSessionSearch, UnavailableNativeSessionSearch } from './native-session-search';
+import { NativeSessionSectionDialog } from './native-session-section-dialog';
+import type {
+  NativeSessionSectionChange,
+  NativeSessionSidebarChange,
+} from './native-session-sidebar-bridge';
 import { NativeSessionPanel } from './native-sessions';
 import {
   matchesNativeSettingsPluginSession,
@@ -416,13 +421,22 @@ type CachedComposer = NativeModelDisplay & {
   };
 };
 
-type DirectorySessionTarget = {
+type SidebarDirectoryTarget = {
   generation: number;
   epoch: number;
   storeId: string;
+};
+
+type DirectorySessionTarget = SidebarDirectoryTarget & {
   sessionId: string;
   workspaceId: string;
 };
+
+type SessionSectionEditor = { trigger: HTMLButtonElement } & (
+  | (DirectorySessionTarget & { kind: 'create-and-move' })
+  | (SidebarDirectoryTarget &
+      ({ kind: 'create' } | { kind: 'rename'; sectionId: string; name: string }))
+);
 
 function directorySessionError(code?: string) {
   switch (code) {
@@ -754,6 +768,11 @@ function NativeDesktopContent({
   const [sessionDialog, setSessionDialog] = useState<DirectorySessionDialog>();
   const sessionDialogTarget = useRef<DirectorySessionTarget | undefined>(undefined);
   const sessionDialogTrigger = useRef<HTMLButtonElement | null>(null);
+  const [sessionSection, setSessionSection] = useState<SessionSectionEditor>();
+  const sectionFlight = useRef(false);
+  const [sectionPending, setSectionPending] = useState(false);
+  const sidebarFlights = useRef(new Set<string>());
+  const [sidebarPending, setSidebarPending] = useState<ReadonlySet<string>>(() => new Set());
   const sessionMutationFlight = useRef(false);
   const [sessionMutationPending, setSessionMutationPending] = useState(false);
   const messageForkFlights = useRef(new Map<string, string>());
@@ -1412,7 +1431,22 @@ function NativeDesktopContent({
     () => new Set(),
   );
   function acceptDirectory(value: NativeDirectory) {
-    setDirectoryObservation({ generation: generation.current, value });
+    const currentGeneration = generation.current;
+    setDirectoryObservation((previous) => {
+      const oldLayout = previous?.value.sessionSidebar;
+      const layout = value.sessionSidebar;
+      return {
+        generation: currentGeneration,
+        value:
+          previous?.generation === currentGeneration &&
+          previous.value.storeId === value.storeId &&
+          oldLayout?.revision !== undefined &&
+          layout?.revision !== undefined &&
+          oldLayout.revision > layout.revision
+            ? { ...value, sessionSidebar: oldLayout }
+            : value,
+      };
+    });
     if (startupPhase.current === 'loading' && value.unavailable) {
       startupDirectoryUnavailable.current = true;
       startupPhase.current = 'failed';
@@ -4793,7 +4827,16 @@ function NativeDesktopContent({
       selected.current === sessionId &&
       (!!selectionRead.current ||
         (selection?.storeId === directory?.storeId && selection?.session.id === sessionId));
-    if (sameTarget && readingParent && !utilityView) return;
+    if (sameTarget && readingParent && !utilityView) {
+      if (
+        !selectionRead.current &&
+        selection &&
+        !selection.viewLoading &&
+        !selection.permissionUnavailable
+      )
+        clearOpenedSidebarUnread(sessionId);
+      return;
+    }
     const currentWorktree =
       firstRef.current?.worktree &&
       firstRef.current.creation.sessionId === sessionId &&
@@ -4826,7 +4869,14 @@ function NativeDesktopContent({
       return;
     }
     showConversationPage();
-    if (!sameTarget || frame.preparation || utilityView) void report(() => select(sessionId));
+    if (!sameTarget || frame.preparation || utilityView)
+      void report(async () => {
+        const request = select(sessionId);
+        const nonce = viewIntent.current;
+        await request;
+        if (nonce === viewIntent.current && selected.current === sessionId)
+          clearOpenedSidebarUnread(sessionId);
+      });
   }
   function pageHistoryAction(direction: -1 | 1) {
     if (
@@ -4940,6 +4990,236 @@ function NativeDesktopContent({
   }
   const isCurrentSessionDialog = (target: DirectorySessionTarget) =>
     sessionDialogTarget.current === target && isCurrentRead(target.generation, target.epoch);
+
+  function sidebarDirectoryTarget(): SidebarDirectoryTarget | undefined {
+    if (
+      !directory ||
+      directory.unavailable ||
+      directoryObservation?.generation !== generation.current
+    )
+      return;
+    return {
+      generation: generation.current,
+      epoch: readLifecycle.current.epoch,
+      storeId: directory.storeId,
+    };
+  }
+
+  function sidebarSessionTarget(sessionId: string): DirectorySessionTarget | undefined {
+    const target = sidebarDirectoryTarget();
+    if (!target || !directory) return;
+    const session = directory.sessions.find(
+      (row) => row.id === sessionId && row.deletedAt === null && row.parentSessionId === null,
+    );
+    if (!session) return;
+    return {
+      ...target,
+      sessionId,
+      workspaceId: session.workspaceId,
+    };
+  }
+
+  async function runSidebarOperation(target: DirectorySessionTarget, task: () => Promise<void>) {
+    if (!isCurrentRead(target.generation, target.epoch)) throw Error('session_scope_unavailable');
+    const { sessionId } = target;
+    if (sidebarFlights.current.has(sessionId)) throw Error('session_mutation_pending');
+    sidebarFlights.current.add(sessionId);
+    setSidebarPending(new Set(sidebarFlights.current));
+    try {
+      await task();
+    } finally {
+      sidebarFlights.current.delete(sessionId);
+      setSidebarPending(new Set(sidebarFlights.current));
+    }
+  }
+
+  async function saveSidebarLayout(
+    target: SidebarDirectoryTarget,
+    request: Extract<
+      NativeRequest,
+      { method: 'session.sidebar.change' | 'session.sidebar.section.change' }
+    >,
+  ) {
+    const value = await bridge.request(request).catch(async (cause) => {
+      await readDirectory().catch(() => {});
+      throw cause;
+    });
+    if (!isCurrentRead(target.generation, target.epoch)) return;
+    if (
+      !value ||
+      !('workspaces' in value) ||
+      value.storeId !== target.storeId ||
+      !value.sessionSidebar
+    )
+      throw Error('session_sidebar_unavailable');
+    acceptDirectory(value);
+  }
+
+  function changeSidebarSession(
+    target: DirectorySessionTarget,
+    change: NativeSessionSidebarChange,
+  ) {
+    return runSidebarOperation(target, () =>
+      saveSidebarLayout(target, {
+        method: 'session.sidebar.change',
+        generation: target.generation,
+        expectedStoreId: target.storeId,
+        sessionId: target.sessionId,
+        change,
+      }),
+    );
+  }
+
+  async function changeSidebarSection(
+    target: SidebarDirectoryTarget,
+    change: NativeSessionSectionChange,
+  ) {
+    if (!isCurrentRead(target.generation, target.epoch)) throw Error('session_scope_unavailable');
+    if (sectionFlight.current) throw Error('session_mutation_pending');
+    sectionFlight.current = true;
+    setSectionPending(true);
+    try {
+      await saveSidebarLayout(target, {
+        method: 'session.sidebar.section.change',
+        generation: target.generation,
+        expectedStoreId: target.storeId,
+        change,
+      });
+    } finally {
+      sectionFlight.current = false;
+      setSectionPending(false);
+    }
+  }
+
+  function manageSidebarSection(
+    sectionId: string,
+    action: 'rename' | 'read' | 'create' | 'remove',
+    trigger: HTMLButtonElement,
+  ) {
+    const target = sidebarDirectoryTarget();
+    const section = directory?.sessionSidebar?.sections.find(({ id }) => id === sectionId);
+    if (!target || !section || sectionFlight.current) return;
+    if (action === 'rename') {
+      setSessionSection({ ...target, kind: 'rename', sectionId, name: section.name, trigger });
+    } else if (action === 'create') {
+      setSessionSection({ ...target, kind: 'create', trigger });
+    } else {
+      void report(
+        () => changeSidebarSection(target, { kind: action, sectionId }),
+        true,
+        action === 'read' ? '将分区会话标为已读' : '移除分区',
+      );
+    }
+  }
+
+  function clearOpenedSidebarUnread(sessionId: string) {
+    if (
+      !directory?.sessionSidebar?.entries.some(
+        (entry) => entry.sessionId === sessionId && entry.unread,
+      )
+    )
+      return;
+    const target = sidebarSessionTarget(sessionId);
+    if (target && !sidebarFlights.current.has(sessionId))
+      void report(
+        () => changeSidebarSession(target, { kind: 'unread', unread: false }),
+        true,
+        '更新未读状态',
+      );
+  }
+
+  function updateSessionSidebar(sessionId: string, change: NativeSessionSidebarChange) {
+    const target = sidebarSessionTarget(sessionId);
+    if (target && !sidebarFlights.current.has(sessionId))
+      void report(() => changeSidebarSession(target, change), true, '更新会话列表');
+  }
+
+  function copySidebarSessionMarkdown(sessionId: string) {
+    const target = sidebarSessionTarget(sessionId);
+    if (!target || sidebarFlights.current.has(sessionId)) return;
+    showOperationMessage();
+    void runSidebarOperation(target, async () => {
+      await bridge.request({
+        method: 'session.directory.copyMarkdown',
+        generation: target.generation,
+        sessionId,
+      });
+    }).catch((cause) => {
+      if (!isCurrentRead(target.generation, target.epoch)) return;
+      const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
+      showOperationMessage(
+        code === 'session_markdown_history_changed'
+          ? '会话内容刚刚变更，剪贴板未更新。请重试。'
+          : '暂时无法复制会话，剪贴板未更新。请重试。',
+      );
+    });
+  }
+
+  async function forkSidebarSession(sessionId: string) {
+    const target = sidebarSessionTarget(sessionId);
+    if (!target || sessionMutationFlight.current || pendingSessionMutationIds.has(sessionId))
+      return;
+    const page = pageIntent.current;
+    const nonce = viewIntent.current;
+    sessionMutationFlight.current = true;
+    setSessionMutationPending(true);
+    showOperationMessage();
+    try {
+      const facts = await bridge.request({
+        method: 'session.directory.observe',
+        generation: target.generation,
+        sessionId,
+      });
+      if (!isCurrentRead(target.generation, target.epoch)) return;
+      if (
+        !facts ||
+        !('observationId' in facts) ||
+        !('session' in facts) ||
+        facts.session.id !== sessionId ||
+        facts.session.workspaceId !== target.workspaceId ||
+        facts.session.parentSessionId !== null ||
+        facts.session.deletedAt !== null
+      )
+        throw Error('session_scope_mismatch');
+      const result = await bridge.request({
+        method: 'session.directory.submit',
+        generation: target.generation,
+        observationId: facts.observationId,
+        mutation: { kind: 'fork' },
+      });
+      if (!isCurrentRead(target.generation, target.epoch)) return;
+      if (
+        !result ||
+        !('submission' in result) ||
+        result.kind !== 'session.directory.result' ||
+        result.submission.kind !== 'fork' ||
+        result.submission.sessionId !== sessionId ||
+        result.submission.workspaceId !== target.workspaceId ||
+        result.submission.intent.expectedStoreId !== target.storeId
+      )
+        throw Error('session_result_unavailable');
+      const { submission } = result;
+      if (submission.phase === 'applied' && submission.newSessionId) {
+        await readDirectory().catch(() => {});
+        if (page === pageIntent.current && isCurrentRead(target.generation, target.epoch, nonce))
+          await report(() => select(submission.newSessionId!), true, '打开新分支');
+      } else if (
+        submission.phase === 'failed' &&
+        submission.error === 'context_execution_unsettled'
+      ) {
+        showOperationMessage('会话还有未结算的任务，完成后可以创建分支。');
+      } else {
+        showSessionMutationResult(submission);
+      }
+    } catch (cause) {
+      if (isCurrentRead(target.generation, target.epoch))
+        showOperationMessage(directorySessionError((cause as { code?: string })?.code));
+    } finally {
+      await refresh().catch(() => {});
+      sessionMutationFlight.current = false;
+      setSessionMutationPending(false);
+    }
+  }
 
   function closeSessionDialog() {
     sessionDialogTarget.current = undefined;
@@ -11019,7 +11299,36 @@ function NativeDesktopContent({
         workspaceRemovalResults,
         manageSession: directory?.canManageSessions ? openSessionDialog : undefined,
         sessionMutationBusy: !!directory?.unavailable || sessionMutationPending,
-        pendingSessionMutationIds,
+        pendingSessionMutationIds: sidebarPending.size
+          ? new Set([...pendingSessionMutationIds, ...sidebarPending])
+          : pendingSessionMutationIds,
+        sessionSections: directory?.sessionSidebar?.sections,
+        manageSessionSection: directory?.sessionSidebar ? manageSidebarSection : undefined,
+        sessionSectionBusy: !!directory?.unavailable || sectionPending,
+        sessionMenu:
+          directory?.sessionSidebar || nativeWindow
+            ? {
+                ...(directory?.sessionSidebar
+                  ? {
+                      setPinned: (id, pinned) => updateSessionSidebar(id, { kind: 'pin', pinned }),
+                      setUnread: (id, unread) =>
+                        updateSessionSidebar(id, { kind: 'unread', unread }),
+                      moveToSection: (id, sectionId) =>
+                        updateSessionSidebar(id, { kind: 'move', sectionId }),
+                      createSection: (id, trigger) => {
+                        const target = sidebarSessionTarget(id);
+                        if (target && !sidebarFlights.current.has(id))
+                          setSessionSection({ ...target, kind: 'create-and-move', trigger });
+                      },
+                    }
+                  : {}),
+                fork: directory?.canManageSessions
+                  ? (id) => void forkSidebarSession(id)
+                  : undefined,
+                copyMarkdown: copySidebarSessionMarkdown,
+                permanentDelete: true,
+              }
+            : undefined,
         sessionMutationResults,
         sessionLookupBusy: sessionMutationPending,
         lookupSessionMutation: (commandId) => void lookupDirectorySessionMutation(commandId),
@@ -12026,6 +12335,53 @@ function NativeDesktopContent({
           }}
         />
       )}
+      {sessionSection &&
+        sessionSection.storeId === directory?.storeId &&
+        sessionSection.generation === directoryObservation?.generation && (
+          <NativeSessionSectionDialog
+            initialName={sessionSection.kind === 'rename' ? sessionSection.name : undefined}
+            moveSession={sessionSection.kind === 'create-and-move'}
+            available={
+              !!directory.sessionSidebar &&
+              !directory.unavailable &&
+              (sessionSection.kind === 'create-and-move'
+                ? !!sidebarSessionTarget(sessionSection.sessionId)
+                : sessionSection.kind === 'create' ||
+                  directory.sessionSidebar.sections.some(
+                    ({ id }) => id === sessionSection.sectionId,
+                  ))
+            }
+            onClose={() => setSessionSection(undefined)}
+            onSave={(name) =>
+              sessionSection.kind === 'create-and-move'
+                ? changeSidebarSession(sessionSection, { kind: 'create', name })
+                : changeSidebarSection(
+                    sessionSection,
+                    sessionSection.kind === 'rename'
+                      ? { kind: 'rename', sectionId: sessionSection.sectionId, name }
+                      : { kind: 'create', name },
+                  )
+            }
+            returnFocus={() => {
+              const { trigger } = sessionSection;
+              requestAnimationFrame(() => {
+                const replacement =
+                  sessionSection.kind === 'create-and-move'
+                    ? document.querySelector<HTMLButtonElement>(
+                        `.session-heading[data-session-id="${CSS.escape(sessionSection.sessionId)}"] .session-row`,
+                      )
+                    : undefined;
+                const button = trigger.isConnected ? trigger : replacement;
+                if (button && !button.disabled && !button.closest('[hidden],[inert]'))
+                  button.focus({ preventScroll: true });
+                else
+                  document
+                    .querySelector<HTMLButtonElement>('.primary-navigation .new-session')
+                    ?.focus();
+              });
+            }}
+          />
+        )}
       {sessionDialog && (
         <NativeDirectorySessionDialog
           dialog={sessionDialog}

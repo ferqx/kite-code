@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { join } from 'node:path';
+import type { ElectronApplication, Page } from 'playwright';
 import { _electron } from 'playwright';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
@@ -29,6 +30,125 @@ async function openConnectionModels(page: import('playwright').Page, label: stri
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+}
+
+async function verifyNativeSessionWindow(
+  application: ElectronApplication,
+  primary: Page,
+  generation: number,
+) {
+  const originalPages = new Set(application.windows());
+  const originalOwners = await application.evaluate(({ BaseWindow }) =>
+    BaseWindow.getAllWindows().map((owner) => owner.id),
+  );
+  assert.equal(originalOwners.length, 1);
+  const draft = primary.getByRole('textbox', { name: '当前会话私有草稿' });
+  assert.equal(await draft.inputValue(), 'PRIVATE NATIVE DRAFT');
+  const manage = async (page: Page, title: string, action: string) => {
+    await page.getByRole('button', { name: title, exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: action, exact: true }).click();
+  };
+  const unread = primary.locator('.session-row[aria-label="Native B"] .session-unread-dot');
+  await manage(primary, 'Native B', '标记为未读');
+  await unread.waitFor({ state: 'attached' });
+  await primary.getByRole('button', { name: 'Native B', exact: true }).click({ button: 'right' });
+  await primary.getByRole('menuitem', { name: '重命名', exact: true }).waitFor();
+  assert.equal(await primary.getByRole('menuitem', { name: '在新窗口中打开' }).count(), 0);
+  await primary.keyboard.press('Escape');
+  await primary.evaluate(
+    async ({ generation, expectedStoreId }) =>
+      window.kiteNative!.request({
+        method: 'session.window.open',
+        generation,
+        expectedStoreId,
+        sessionId: 'other',
+      }),
+    { generation, expectedStoreId: storeId },
+  );
+  const deadline = Date.now() + 10000;
+  let secondary: Page | undefined;
+  while (!secondary && Date.now() < deadline) {
+    secondary = application
+      .windows()
+      .find((candidate) => !originalPages.has(candidate) && candidate.url() === primary.url());
+    if (!secondary) await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(secondary, 'A second root renderer opens');
+  await secondary
+    .locator('.session-header .breadcrumb')
+    .getByText('Native B', { exact: true })
+    .waitFor();
+  await unread.waitFor({ state: 'detached' });
+  await primary
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
+  const ownerIds = await application.evaluate(({ BaseWindow }) =>
+    BaseWindow.getAllWindows().map((owner) => owner.id),
+  );
+  assert.equal(ownerIds.length, 2);
+  const secondaryOwner = ownerIds.find((id) => !originalOwners.includes(id));
+  assert.ok(secondaryOwner);
+  assert.equal(await draft.inputValue(), 'PRIVATE NATIVE DRAFT');
+
+  await manage(secondary, 'Native A', '置顶');
+  const pinned = primary.getByRole('region', { name: '置顶', exact: true });
+  await pinned.getByRole('button', { name: 'Native A', exact: true }).waitFor();
+  await secondary
+    .getByRole('region', { name: '置顶', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true })
+    .waitFor();
+  const closed = secondary.waitForEvent('close');
+  await application.evaluate(
+    ({ BaseWindow }, id) => BaseWindow.fromId(id)?.close(),
+    secondaryOwner,
+  );
+  await closed;
+  assert.deepEqual(
+    await application.evaluate(({ BaseWindow }) =>
+      BaseWindow.getAllWindows().map((owner) => owner.id),
+    ),
+    originalOwners,
+  );
+  assert.equal(await draft.inputValue(), 'PRIVATE NATIVE DRAFT');
+  await pinned.getByRole('button', { name: '取消置顶 Native A', exact: true }).press('Enter');
+  await pinned.waitFor({ state: 'hidden' });
+  await primary
+    .getByRole('region', { name: '项目', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true })
+    .and(primary.locator(':focus'))
+    .waitFor();
+  console.log(
+    'Native session window: two physical windows, independent navigation, shared pin, owned close',
+  );
+
+  await primary.getByRole('button', { name: 'Native B', exact: true }).click({ button: 'right' });
+  await primary.getByRole('menuitem', { name: '新建分区…', exact: true }).click();
+  const createSection = primary.getByRole('dialog', { name: '新建分区', exact: true });
+  await createSection.getByRole('textbox', { name: '分区名称' }).fill('实窗分区');
+  await createSection.getByRole('button', { name: '创建分区', exact: true }).click();
+  const section = primary.getByRole('region', { name: '实窗分区', exact: true });
+  await section
+    .getByRole('button', { name: 'Native B', exact: true })
+    .and(primary.locator(':focus'))
+    .waitFor();
+  const openSectionMenu = async () => {
+    await section.getByRole('button', { name: '实窗分区', exact: true }).click({ button: 'right' });
+  };
+  await manage(primary, 'Native B', '标记为未读');
+  await unread.waitFor({ state: 'attached' });
+  await openSectionMenu();
+  await primary.getByRole('menuitem', { name: '全部标为已读', exact: true }).click();
+  await unread.waitFor({ state: 'detached' });
+  await openSectionMenu();
+  await primary.getByRole('menuitem', { name: '移除分区', exact: true }).click();
+  await section.waitFor({ state: 'detached' });
+  await primary
+    .getByRole('region', { name: '项目', exact: true })
+    .getByRole('button', { name: 'Native B', exact: true })
+    .waitFor();
+  assert.equal(await draft.inputValue(), 'PRIVATE NATIVE DRAFT');
+  console.log('Native section: bulk read and remove preserve the original conversation');
 }
 
 const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, serviceEntry] =
@@ -171,6 +291,9 @@ try {
   await title.waitFor();
   await openSessionTools(page);
   const selected = await waitForNativeFixtureSelection(page, { storeId, sessionId: 's' });
+  phase('session-window-begin');
+  await verifyNativeSessionWindow(application, page, selected.generation);
+  phase('session-window-confirmed');
   const generation = selected.generation;
   assert.notEqual(generation, beforeReload.generation);
   observedGeneration = generation;

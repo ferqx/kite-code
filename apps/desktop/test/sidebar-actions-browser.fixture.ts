@@ -1366,14 +1366,8 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       const editor = page.locator('.composer textarea');
       const row = (name: string) => page.getByRole('button', { name, exact: true });
       const rowElement = (name: string) => page.locator(`.session-row[aria-label="${name}"]`);
-      const menu = (name: string) => row(`${name} 更多操作`);
-      const menuOpacity = (name: string) =>
-        page
-          .locator(`.session-more[aria-label="${name} 更多操作"]`)
-          .evaluate((node) => Number(getComputedStyle(node.parentElement!).opacity));
       const open = async (name: string, action: string) => {
-        await row(name).hover();
-        await menu(name).click();
+        await row(name).click({ button: 'right' });
         await page.getByRole('menuitem', { name: action, exact: true }).click();
       };
       const pending = (phase: string) =>
@@ -1399,22 +1393,14 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       assert.deepEqual(await titleAppearance(), idleTitle);
       await page.mouse.move(700, 300);
       assert.deepEqual(await titleAppearance(), idleTitle);
-      assert.equal(await menuOpacity('Session A'), 0);
-      assert.equal(await menuOpacity('Session B'), 0);
-      await row('Session B').hover();
-      assert.equal(await menuOpacity('Session A'), 0);
-      assert.equal(await menuOpacity('Session B'), 1);
-      await menu('Session B').click();
+      await row('Session B').click({ button: 'right' });
       const panel = page.locator('.session-menu[role="menu"]');
       await panel.waitFor();
       await page.mouse.move(700, 300);
-      assert.equal(await menuOpacity('Session B'), 1);
+      await expect(panel).toBeVisible();
       await page.keyboard.press('Escape');
       await panel.waitFor({ state: 'hidden' });
-      await page.waitForFunction(
-        () => document.activeElement?.getAttribute('aria-label') === 'Session B 更多操作',
-      );
-      assert.equal(await menuOpacity('Session B'), 1);
+      await expect(row('Session B')).toBeFocused();
       await row('Session A').focus();
       await page.keyboard.press('ArrowDown');
       assert.equal(
@@ -1425,20 +1411,18 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await expect(focusedHeading).toHaveCSS('outline-width', '2px');
       await expect(focusedHeading).toHaveCSS('outline-offset', '-2px');
       await expect(row('Session B')).toHaveCSS('outline-style', 'none');
-      assert.equal(await menuOpacity('Session B'), 0);
       assert.equal(await rowElement('Session A').getAttribute('aria-current'), 'page');
       await focusedHeading.screenshot({
         path: path.join(artifact, `session-row-focus-${colorScheme}.png`),
       });
       await page.keyboard.press('Tab');
       assert.equal(
-        await menu('Session B').evaluate((node) => node === document.activeElement),
-        true,
+        await focusedHeading.evaluate((node) => node.contains(document.activeElement)),
+        false,
       );
-      assert.equal(await menuOpacity('Session B'), 1);
-      await expect(focusedHeading).toHaveCSS('outline-style', 'none');
-      await expect(menu('Session B')).toHaveCSS('outline-offset', '-2px');
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('Shift+Tab');
+      await expect(row('Session B')).toBeFocused();
+      await page.keyboard.press('Shift+F10');
       await panel.waitFor();
       assert.deepEqual(await panel.getByRole('menuitem').allTextContents(), ['重命名', '删除']);
       assert.equal(await rowElement('Session A').getAttribute('aria-current'), 'page');
@@ -1735,6 +1719,454 @@ async function verifyObservedSessionDeletion(
   }
 }
 
+async function verifySessionSidebarOrganization(
+  browser: Browser,
+  url: string,
+  artifact: string,
+  colorScheme: 'light' | 'dark',
+) {
+  const page = await browser.newPage({
+    viewport: { width: colorScheme === 'dark' ? 820 : 1100, height: 760 },
+    colorScheme,
+  });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(`${url}?manage-sessions=1&session-sidebar=1`);
+    const editor = page.locator('.composer textarea');
+    const projectList = page.getByRole('region', { name: '项目', exact: true });
+    const row = (name: string) => page.getByRole('button', { name, exact: true });
+    const sessionRow = (name: string) => page.locator(`.session-row[aria-label="${name}"]`);
+    const menuItem = (name: string) => page.getByRole('menuitem', { name, exact: true });
+    const contextMenu = page.locator('.session-menu[role="menu"]');
+    const section = page.getByRole('region', { name: '验收记录', exact: true });
+    const pinned = page.getByRole('region', { name: '置顶', exact: true });
+    const projectToggle = projectList.getByRole('button', { name: '项目列表', exact: true });
+    const pinToggle = pinned.getByRole('button', { name: '置顶', exact: true });
+    const pin = page.getByRole('button', { name: '置顶 Session B', exact: true });
+    const unpin = pinned.getByRole('button', { name: '取消置顶 Session B', exact: true });
+    const sectionToggle = section.getByRole('button', { name: '验收记录', exact: true });
+    const primaryActions = [
+      '重命名',
+      '置顶',
+      '标记为未读',
+      '新建分区…',
+      '从当前会话创建分支',
+      '复制为 Markdown',
+      '永久删除',
+    ];
+    const open = async (name: string) => {
+      await row(name).click({ button: 'right' });
+      await menuItem('重命名').waitFor();
+    };
+    const sectionDialog = page.getByRole('dialog', { name: '新建分区', exact: true });
+    const sectionName = sectionDialog.getByRole('textbox', { name: '分区名称' });
+    const saveSection = sectionDialog.getByRole('button', { name: '创建分区', exact: true });
+    const keepOriginalView = async () => {
+      await expect(page.getByText('Reply a', { exact: true })).toBeVisible();
+      await expect(sessionRow('Session A')).toHaveAttribute('aria-current', 'page');
+      await expect(editor).toHaveValue('Keep the original draft');
+    };
+    const foldContent = async (toggle: Locator) => {
+      const id = await toggle.getAttribute('aria-controls');
+      assert.ok(id);
+      return page.locator(`[id="${id}"]`);
+    };
+    const verifyFoldMotion = async (
+      toggle: Locator,
+      expanded: boolean,
+      key?: 'Enter' | 'Space',
+    ) => {
+      const content = await foldContent(toggle);
+      await content.evaluate((element) => {
+        const heights: number[] = [];
+        let frame = 0;
+        const sample = () => {
+          heights.push(element.getBoundingClientRect().height);
+          frame = requestAnimationFrame(sample);
+        };
+        sample();
+        Reflect.set(element, 'finishFoldSample', () => {
+          cancelAnimationFrame(frame);
+          return [...heights, element.getBoundingClientRect().height];
+        });
+      });
+      if (key) await toggle.press(key);
+      else await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+      assert.equal(await content.evaluate((element: HTMLElement) => element.inert), !expanded);
+      await expect
+        .poll(() => content.evaluate((element) => element.getAnimations().length))
+        .toBe(0);
+      const heights = await content.evaluate(
+        (element) => Reflect.get(element, 'finishFoldSample')() as number[],
+      );
+      const [before] = heights;
+      const after = heights.at(-1);
+      const fullHeight = expanded ? after : before;
+      assert.equal(expanded ? before : after, 0);
+      assert.ok(fullHeight && heights.some((height) => height > 0 && height < fullHeight));
+    };
+    await expect(editor).toBeEditable();
+    await editor.fill('Keep the original draft');
+    await expect(projectList.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+    await page.mouse.move(700, 300);
+    await expect(pin).toHaveCSS('opacity', '0');
+    await expect(pin).toHaveCSS('pointer-events', 'none');
+    const rowWidths = () =>
+      sessionRow('Session B').evaluate((node) => ({
+        session: node.clientWidth,
+        heading: node.parentElement!.clientWidth,
+      }));
+    const idleWidths = await rowWidths();
+    assert.equal(idleWidths.session, idleWidths.heading);
+    await row('Session B').hover();
+    await expect(pin).toHaveCSS('opacity', '1');
+    const pinIcon = await pin.locator('svg').innerHTML();
+    assert.ok((await rowWidths()).session < idleWidths.session);
+    await page.mouse.move(700, 300);
+    await expect(pin).toHaveCSS('opacity', '0');
+    assert.deepEqual(await rowWidths(), idleWidths);
+    await row('Session B').focus();
+    await page.keyboard.press('Tab');
+    await expect(pin).toBeFocused();
+    await expect(pin).toHaveCSS('opacity', '1');
+    await expect(
+      page.locator('.session-heading').getByRole('button', { name: /更多操作/u }),
+    ).toHaveCount(0);
+    await open('Session A');
+    await expect(menuItem('从当前会话创建分支')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(contextMenu).toBeHidden();
+    await open('Session B');
+    assert.deepEqual(await contextMenu.getByRole('menuitem').allTextContents(), primaryActions);
+    await expect(contextMenu.locator('[aria-haspopup="menu"]')).toHaveCount(0);
+    await page.screenshot({ path: path.join(artifact, `session-context-menu-${colorScheme}.png`) });
+    await menuItem('新建分区…').click();
+    await sectionName.fill('验收记录');
+    await sectionDialog.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(sectionDialog).toHaveCount(0);
+    await expect(section).toHaveCount(0);
+    await keepOriginalView();
+
+    await open('Session B');
+    await menuItem('新建分区…').click();
+    await sectionName.fill('验收记录');
+    await page.evaluate(() => {
+      window.sessionShellFixture.hold();
+      window.sessionShellFixture.rejectNextSidebarWrite();
+    });
+    await saveSection.click();
+    await page.waitForFunction(() => window.sessionShellFixture.pending('sidebar-change') === 1);
+    await expect(saveSection).toBeDisabled();
+    await expect(section).toHaveCount(0);
+    await expect(sessionRow('Session B')).toBeVisible();
+    await page.evaluate(() => window.sessionShellFixture.resume());
+    await expect(saveSection).toBeEnabled();
+    await expect(sectionName).toHaveValue('验收记录');
+    await expect(page.locator('.native-toast-card')).toBeVisible();
+    await saveSection.click();
+    await expect(sectionDialog).toHaveCount(0);
+    await expect(section.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+    await expect(sessionRow('Session B')).toHaveCount(1);
+    await expect(projectList.getByRole('button', { name: 'Session B', exact: true })).toHaveCount(
+      0,
+    );
+
+    await page.evaluate(() => window.sessionShellFixture.hold());
+    await row('Session B').hover();
+    await pin.click();
+    await page.waitForFunction(() => window.sessionShellFixture.pending('sidebar-change') === 1);
+    await expect(pin).toBeDisabled();
+    await expect(section.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+    await keepOriginalView();
+    await page.evaluate(() => window.sessionShellFixture.resume());
+    await page.mouse.move(700, 300);
+    await expect(unpin).toHaveCSS('opacity', '0');
+    const pinnedIdleWidths = await rowWidths();
+    assert.equal(pinnedIdleWidths.session, pinnedIdleWidths.heading);
+    await row('Session B').hover();
+    await expect(unpin).toHaveCSS('opacity', '1');
+    assert.notEqual(await unpin.locator('svg').innerHTML(), pinIcon);
+    await expect(pinned.getByRole('button', { name: 'Session B', exact: true })).toBeFocused();
+    await expect(sessionRow('Session B')).toHaveCount(1);
+    const groupPlacement = await page.evaluate(() => {
+      const groups = ['置顶', '验收记录', '项目'].map((name) =>
+        document.querySelector(`section[aria-label="${name}"]`),
+      );
+      return {
+        sameParent: groups.every((group) => group?.parentElement === groups[0]?.parentElement),
+        inlinePositions: groups.map(
+          (group) =>
+            group
+              ?.querySelector(':scope > .sidebar-navigation-heading .session-section-toggle > span')
+              ?.getBoundingClientRect().left,
+        ),
+        topPositions: groups.map((group) => group?.getBoundingClientRect().top),
+        bottomPositions: groups.map((group) => group?.getBoundingClientRect().bottom),
+      };
+    });
+    assert.ok(groupPlacement.sameParent);
+    assert.ok(groupPlacement.inlinePositions.every((left) => left !== undefined));
+    assert.equal(new Set(groupPlacement.inlinePositions).size, 1);
+    const [pinTop, sectionTop, projectTop] = groupPlacement.topPositions;
+    const [pinBottom, sectionBottom] = groupPlacement.bottomPositions;
+    assert.ok(pinTop != null && sectionTop != null && projectTop != null);
+    assert.ok(pinTop < sectionTop && sectionTop < projectTop);
+    assert.ok(pinBottom != null && sectionBottom != null);
+    assert.equal(sectionTop - pinBottom, 8);
+    assert.equal(projectTop - sectionBottom, 8);
+    const expectTransparentHeading = async (toggle: Locator) => {
+      await expect(toggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(toggle).toHaveCSS('background-image', 'none');
+      await expect(toggle).toHaveCSS('box-shadow', 'none');
+    };
+    for (const toggle of [pinToggle, sectionToggle, projectToggle]) {
+      await toggle.hover();
+      await expectTransparentHeading(toggle);
+      await page.mouse.down();
+      try {
+        assert.ok(await toggle.evaluate((element) => element.matches(':active')));
+        await expectTransparentHeading(toggle);
+      } finally {
+        await page.mouse.move(700, 300);
+        await page.mouse.up();
+      }
+      await toggle.focus();
+      await expectTransparentHeading(toggle);
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      await expect(toggle).toBeFocused();
+      assert.ok(await toggle.evaluate((element) => element.matches(':focus-visible')));
+      await expectTransparentHeading(toggle);
+      await expect(toggle).toHaveCSS('outline-style', 'solid');
+      const arrowGap = await toggle.evaluate((element) => {
+        const label = element.querySelector('span')!.getBoundingClientRect();
+        const arrow = element.querySelector('svg')!.getBoundingClientRect();
+        return arrow.left - label.right;
+      });
+      assert.ok(arrowGap >= 0 && arrowGap <= 8);
+    }
+    await editor.focus();
+    await page.screenshot({
+      path: path.join(artifact, `session-sidebar-organized-${colorScheme}.png`),
+    });
+    await verifyFoldMotion(pinToggle, false);
+    await expect(row('Session B')).toBeHidden();
+    const workspaceToggle = projectList.getByRole('button', { name: 'Workspace', exact: true });
+    await expect(workspaceToggle).toBeVisible();
+    await verifyFoldMotion(pinToggle, true, 'Enter');
+    await expect(row('Session B')).toBeVisible();
+    await verifyFoldMotion(workspaceToggle, false);
+    await expect(row('Session A')).toBeHidden();
+    await verifyFoldMotion(projectToggle, false);
+    await expectTransparentHeading(projectToggle);
+    await expect(workspaceToggle).toBeHidden();
+    await expect(projectList.getByRole('button', { name: '添加项目', exact: true })).toBeVisible();
+    await expect(row('Session B')).toBeVisible();
+    await keepOriginalView();
+    await verifyFoldMotion(projectToggle, true, 'Space');
+    await expect(workspaceToggle).toHaveAttribute('aria-expanded', 'false');
+    await verifyFoldMotion(workspaceToggle, true, 'Enter');
+    await expect(row('Session A')).toBeVisible();
+    if (colorScheme === 'dark') {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const content = await foldContent(workspaceToggle);
+      await expect(content).toHaveCSS('transition-property', 'none');
+      await workspaceToggle.click();
+      assert.equal(await content.evaluate((element) => element.getBoundingClientRect().height), 0);
+      await workspaceToggle.press('Enter');
+      await expect(row('Session A')).toBeVisible();
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+    }
+
+    await open('Session B');
+    await expect(menuItem('取消置顶')).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(menuItem('取消置顶')).toBeHidden();
+    await page.evaluate(() => {
+      window.sessionShellFixture.hold();
+      window.sessionShellFixture.rejectNextSidebarWrite();
+    });
+    await row('Session B').hover();
+    await unpin.click();
+    await page.waitForFunction(() => window.sessionShellFixture.pending('sidebar-change') === 1);
+    await expect(unpin).toBeDisabled();
+    await expect(pinned.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+    await keepOriginalView();
+    await page.evaluate(() => window.sessionShellFixture.resume());
+    await expect(unpin).toBeEnabled();
+    await unpin.click();
+    await expect(pinned).toHaveCount(0);
+    await expect(section.getByRole('button', { name: 'Session B', exact: true })).toBeFocused();
+    await keepOriginalView();
+    await verifyFoldMotion(sectionToggle, false);
+    await expect(row('Session B')).toBeHidden();
+    await verifyFoldMotion(sectionToggle, true, 'Space');
+    await expect(row('Session B')).toBeVisible();
+
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const draft = await window.sessionShellFixture.bridge.request({
+            method: 'draft.read',
+            generation: 1,
+            sessionId: 'a',
+          });
+          return draft && 'content' in draft ? draft.content : undefined;
+        }),
+      )
+      .toBe('Keep the original draft');
+    await page.evaluate(() => window.remountSessionShellFixture());
+    await expect(section.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+    await keepOriginalView();
+    await open('Session B');
+    await expect(
+      contextMenu.getByRole('menuitemradio', { name: '验收记录', exact: true }),
+    ).toHaveAttribute('aria-checked', 'true');
+    await menuItem('移出分区').click();
+    await expect(projectList.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+
+    await open('Session B');
+    await menuItem('标记为未读').click();
+    const unreadDot = sessionRow('Session B').locator('.session-unread-dot');
+    await page.mouse.move(700, 300);
+    await expect(unreadDot).toBeVisible();
+    await expect(unreadDot).toHaveCSS('width', '8px');
+    await row('Session B').hover();
+    await expect(unreadDot).toHaveCSS('display', 'none');
+    await expect(pin).toHaveCSS('opacity', '1');
+    await expect(sessionRow('Session B')).toHaveAttribute('aria-description', /未读/u);
+    await page.mouse.move(700, 300);
+    await expect(unreadDot).toBeVisible();
+    await open('Session B');
+    await menuItem('标记为已读').click();
+    await expect(unreadDot).toHaveCount(0);
+    await expect(contextMenu).toBeHidden();
+    await row('Session B').focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(menuItem('重命名')).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(menuItem('永久删除')).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(menuItem('复制为 Markdown')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(contextMenu).toBeHidden();
+    await keepOriginalView();
+    const targetOperations = await page.evaluate(() =>
+      window.sessionShellFixture.requests.filter(
+        (request) =>
+          request.method === 'session.window.open' ||
+          request.method === 'session.directory.copyMarkdown',
+      ),
+    );
+    assert.deepEqual(targetOperations, [
+      { method: 'session.directory.copyMarkdown', generation: 1, sessionId: 'b' },
+    ]);
+
+    const openSectionMenu = async (name: string, viaMore = false) => {
+      const group = page.getByRole('region', { name, exact: true });
+      const heading = group.getByRole('button', { name, exact: true });
+      if (viaMore) {
+        await heading.hover();
+        await group.getByRole('button', { name: `${name} 更多操作`, exact: true }).click();
+      } else {
+        await heading.click({ button: 'right' });
+      }
+      const menu = page.getByRole('menu', { name: `${name} 更多操作`, exact: true });
+      await menu.waitFor();
+      return menu;
+    };
+    const initialMenu = await openSectionMenu('验收记录', true);
+    assert.deepEqual(await initialMenu.getByRole('menuitem').allTextContents(), [
+      '重命名',
+      '全部标为已读',
+      '新建分区',
+      '移除分区',
+    ]);
+    await expect(menuItem('全部标为已读')).toBeDisabled();
+    await page.screenshot({
+      path: path.join(artifact, `session-section-menu-${colorScheme}.png`),
+    });
+    await menuItem('新建分区').click();
+    await sectionName.fill('空分区');
+    await saveSection.click();
+    const emptySection = page.getByRole('region', { name: '空分区', exact: true });
+    await expect(emptySection).toBeVisible();
+    await expect(emptySection.locator('.session-row')).toHaveCount(0);
+
+    await sectionToggle.click();
+    await expect(sectionToggle).toHaveAttribute('aria-expanded', 'false');
+    await openSectionMenu('验收记录');
+    await expect(
+      page.locator('section[aria-label="验收记录"] .session-section-toggle'),
+    ).toHaveAttribute('aria-expanded', 'false');
+    await menuItem('重命名').click();
+    const renameSection = page.getByRole('dialog', { name: '重命名分区' });
+    const renameName = renameSection.getByRole('textbox', { name: '分区名称' });
+    const renameSave = renameSection.getByRole('button', { name: '保存', exact: true });
+    await expect(renameName).toHaveValue('验收记录');
+    await expect(renameName).toBeFocused();
+    await renameName.fill('空分区');
+    await renameSave.click();
+    await expect(renameSection.getByRole('alert')).toContainText('已有同名分区');
+    await expect(renameName).toHaveValue('空分区');
+    await renameName.fill('交付检查');
+    await renameSave.click();
+    const renamedSection = page.getByRole('region', { name: '交付检查', exact: true });
+    const renamedToggle = renamedSection.getByRole('button', { name: '交付检查', exact: true });
+    await expect(renamedToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(section).toHaveCount(0);
+    await renamedToggle.press('Enter');
+    for (const name of ['Session A', 'Session B']) {
+      await open(name);
+      await contextMenu.getByRole('menuitemradio', { name: '交付检查', exact: true }).click();
+      await expect(renamedSection.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+    await open('Session B');
+    await menuItem('置顶').click();
+    await expect(pinned.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+    for (const name of ['Session A', 'Session B']) {
+      await open(name);
+      await menuItem('标记为未读').click();
+      await expect(sessionRow(name).locator('.session-unread-dot')).toHaveCount(1);
+    }
+    await page.mouse.move(700, 300);
+    await expect(unreadDot).toBeVisible();
+    await expect(unpin).toHaveCSS('opacity', '0');
+    await pinned.screenshot({ path: path.join(artifact, `pinned-unread-${colorScheme}.png`) });
+    await row('Session B').hover();
+    await expect(unreadDot).toHaveCSS('display', 'none');
+    await expect(unpin).toHaveCSS('opacity', '1');
+    await pinned.screenshot({ path: path.join(artifact, `pinned-hover-${colorScheme}.png`) });
+    await page.mouse.move(700, 300);
+    await expect(unreadDot).toBeVisible();
+    await expect(unpin).toHaveCSS('opacity', '0');
+    await openSectionMenu('交付检查');
+    await menuItem('全部标为已读').click();
+    await expect(page.locator('.session-unread-dot')).toHaveCount(0);
+    await openSectionMenu('交付检查');
+    await expect(menuItem('全部标为已读')).toBeDisabled();
+    await menuItem('移除分区').click();
+    await expect(renamedSection).toHaveCount(0);
+    await expect(projectList.getByRole('button', { name: 'Session A', exact: true })).toBeVisible();
+    await expect(pinned.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+    await expect(projectToggle).toBeFocused();
+    await expect(emptySection).toBeVisible();
+    await keepOriginalView();
+
+    await open('Session B');
+    await menuItem('从当前会话创建分支').click();
+    await expect(row('Session B（分支）')).toBeVisible();
+    await expect(sessionRow('Session B（分支）')).toHaveAttribute('aria-current', 'page');
+    await expect(row('Session B')).toBeVisible();
+    assert.deepEqual(errors, []);
+    return { colorScheme, groupPlacement, targetOperations };
+  } finally {
+    await page.close();
+  }
+}
+
 async function rowActionColors(action: Locator) {
   return action.evaluate((button) => {
     const sample = document.createElement('span');
@@ -1753,64 +2185,44 @@ async function rowActionColors(action: Locator) {
 async function verifySessionRowLoading(page: Page) {
   const row = page.locator('.session-row[aria-label="Session B"]');
   const spinner = row.locator('[data-slot="spinner"][aria-label="会话运行中"]');
-  const more = page.locator('.session-more[aria-label="Session B 更多操作"]');
-  const moreIcon = more.locator('svg');
   const title = row.locator('.nav-copy');
   await spinner.waitFor();
   assert.ok(
     await row.evaluate((node) => node.clientWidth === node.parentElement!.clientWidth),
-    'hidden More does not take a separate layout slot',
+    'the session button fills the whole row',
   );
-  const loadingBox = await spinner.boundingBox();
+  const loadingPosition = () =>
+    spinner.evaluate((node: HTMLSpanElement) => [node.offsetLeft, node.offsetTop]);
   await expect(spinner).toHaveCSS('width', '14px');
   await expect(spinner).toHaveCSS('animation-name', 'loading-ring-rotate');
-  const moreBox = await more.boundingBox();
-  assert.ok(loadingBox && moreBox);
-  assert.ok(
-    Math.hypot(
-      loadingBox.x + loadingBox.width / 2 - (moreBox.x + moreBox.width / 2),
-      loadingBox.y + loadingBox.height / 2 - (moreBox.y + moreBox.height / 2),
-    ) < 0.5,
-    'the loading icon and More share one position',
-  );
   const bounds = await title.boundingBox();
-  const sample = async (phase: string, loading: boolean, actions: boolean) => {
-    const state = {
-      loading: await spinner.isVisible(),
-      actions: await more.evaluate((node) => Number(getComputedStyle(node.parentElement!).opacity)),
-    };
-    assert.deepEqual(state, { loading, actions: Number(actions) }, phase);
+  const position = await loadingPosition();
+  const sample = async (phase: string) => {
+    const loading = await spinner.isVisible();
+    assert.equal(loading, true, phase);
+    assert.deepEqual(await loadingPosition(), position, phase);
     assert.deepEqual(await title.boundingBox(), bounds, phase);
     assert.equal(await row.getAttribute('aria-description'), '正在工作', phase);
-    return { phase, ...state };
+    return { phase, loading };
   };
-  const phases = [await sample('idle', true, false)];
-  const colors = await rowActionColors(more);
+  const phases = [await sample('idle')];
   await row.hover();
-  phases.push(await sample('hovered', false, true));
-  await expect(moreIcon).toHaveCSS('color', colors.muted);
-  await more.hover();
-  await expect(moreIcon).toHaveCSS('color', colors.highlighted);
+  phases.push(await sample('hovered'));
   assert.equal(
     await page.locator('.session-row[aria-label="Session A"] [data-slot="spinner"]').isVisible(),
     true,
   );
   await page.mouse.move(1100, 650);
-  phases.push(await sample('pointer left', true, false));
-  await row.hover();
-  await more.click();
+  phases.push(await sample('pointer left'));
+  await row.click({ button: 'right' });
   const menu = page.locator('.session-menu[role="menu"]');
   await menu.waitFor();
   await page.mouse.move(1100, 650);
-  phases.push(await sample('menu open', false, true));
-  await expect(moreIcon).toHaveCSS('color', colors.muted);
+  phases.push(await sample('menu open'));
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
-  await expect(more).toBeFocused();
-  phases.push(await sample('menu closed and trigger focused', false, true));
-  await page.keyboard.press('Shift+Tab');
   await expect(row).toBeFocused();
-  phases.push(await sample('session focused', true, false));
+  phases.push(await sample('menu closed and session focused'));
   return phases;
 }
 
@@ -2031,9 +2443,10 @@ async function verifyWorkspaceName(page: Page, url: string, artifact: string, th
   await expect(actions).toHaveCount(2);
   await expect(actions.nth(0)).toHaveAccessibleName('Workspace 更多操作');
   await expect(actions.nth(1)).toHaveAccessibleName('在 Workspace 中新建对话');
-  await more.click();
+  await row.click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Workspace 更多操作', exact: true });
   await expect(menu.getByRole('menuitem')).toHaveText(['编辑名称', '移除项目']);
+  await expect(row).toHaveAttribute('aria-expanded', expanded!);
   await menu.screenshot({ path: path.join(artifact, `sidebar-${theme}-rename-menu.png`) });
   await edit.click();
   await expect(input).toBeFocused();
@@ -2182,6 +2595,7 @@ async function verifyRightDividerFeedback(page: Page) {
 export async function verifySidebarActions(browser: Browser, url: string, artifact: string) {
   const cases = [];
   for (const theme of ['light', 'dark'] as const) {
+    const organization = await verifySessionSidebarOrganization(browser, url, artifact, theme);
     const page = await browser.newPage({
       viewport: { width: 1280, height: 850 },
       colorScheme: theme,
@@ -2735,6 +3149,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
         picking,
         frames,
         scheduledNavigation,
+        organization,
         windowsBackdrops,
         errors,
       });

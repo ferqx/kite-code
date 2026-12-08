@@ -287,6 +287,12 @@ test.skipIf(process.platform !== 'darwin')(
       expect(exit).toBe(0);
       const output = await stdoutPromise;
       expect(output).toContain('Native Settings read Node assertions: 6');
+      expect(output).toContain(
+        'Native session window: two physical windows, independent navigation, shared pin, owned close',
+      );
+      expect(output).toContain(
+        'Native section: bulk read and remove preserve the original conversation',
+      );
       console.info(
         output
           .split('\n')

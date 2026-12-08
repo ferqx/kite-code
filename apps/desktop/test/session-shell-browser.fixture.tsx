@@ -67,6 +67,7 @@ export const control = sessionSwitchBridge({
   workspaceGit: new URL(location.href).searchParams.has('workspace-git'),
   shellDetails: new URL(location.href).searchParams.has('shell-details'),
   manageSessions: new URL(location.href).searchParams.has('manage-sessions'),
+  sessionSidebar: new URL(location.href).searchParams.has('session-sidebar'),
   turnNotifications:
     new URL(location.href).searchParams.has('turn-notifications') ||
     new URL(location.href).searchParams.has('worktree-indicator'),

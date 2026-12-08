@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
+import type { IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
 import { type NativeReply, nativeEventChannel } from '../src/native-bridge';
 import { isNativeMarketRepositoryUrl } from '../src/native-market-repository-url';
 import {
@@ -34,7 +34,7 @@ const notDispatched = { ok: false, code: 'native_settings_not_dispatched' } as c
 /** This view owns hit testing only. Authority stays on the existing Root request route. */
 export function createNativeSettingsHost(options: {
   window: NativeRootWindow;
-  ipcMain: IpcMain;
+  ipcMain: import('./native-modal-ipc').NativeModalIpc;
   rootUrl: string;
   url: string;
   createView: () => WebContentsView;

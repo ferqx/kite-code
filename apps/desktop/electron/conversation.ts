@@ -41,6 +41,7 @@ const failureCode = (error: unknown) => {
 /** Reuses original creation, permission and input callers without changing the reading selection. */
 export class NativeConversation {
   readonly worktrees?: NativeConversationWorktrees;
+  private readonly ownsWorktrees: boolean;
   private readonly publishWorktreeAttachments?: PublishWorktreeAttachments;
   private readonly entries = new Map<string, Entry>();
   private readonly controller: DesktopController;
@@ -94,6 +95,8 @@ export class NativeConversation {
     ) => Promise<import('@kite-ai/client').InputFileReference[]>,
     startupWorktree?: StartupWorktreePort,
     publishWorktreeAttachments?: PublishWorktreeAttachments,
+    sharedWorktrees?: NativeConversationWorktrees,
+    worktreesChanged?: () => void,
   ) {
     this.publishWorktreeAttachments = publishWorktreeAttachments;
     this.publishFiles =
@@ -126,14 +129,16 @@ export class NativeConversation {
       onSnapshot: () => {},
       onPermissionSubmission: notify,
     });
-    if (startupWorktree) {
+    this.ownsWorktrees = !!startupWorktree && !sharedWorktrees;
+    if (sharedWorktrees) this.worktrees = sharedWorktrees;
+    else if (startupWorktree) {
       this.worktrees = new NativeConversationWorktrees(
         client,
         startupWorktree,
         data,
         journal,
         (entry) => this.prepareWorktreeInput(entry),
-        notify,
+        worktreesChanged ?? notify,
       );
     }
   }
@@ -727,7 +732,7 @@ export class NativeConversation {
   async close() {
     this.closed = true;
     try {
-      await this.worktrees?.close();
+      if (this.ownsWorktrees) await this.worktrees?.close();
       await this.sending;
       this.controller.disposeNetwork();
     } finally {

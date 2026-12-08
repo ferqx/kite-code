@@ -164,6 +164,20 @@ function useNavigationCallbacks(
         committed.current.props.actions.lookupWorkspaceRemoval?.(id),
       manageSession: (...args: Parameters<NonNullable<PageActions['manageSession']>>) =>
         committed.current.props.actions.manageSession?.(...args),
+      manageSessionSection: (
+        ...args: Parameters<NonNullable<PageActions['manageSessionSection']>>
+      ) => committed.current.props.actions.manageSessionSection?.(...args),
+      setSessionPinned: (id: string, pinned: boolean) =>
+        committed.current.props.actions.sessionMenu?.setPinned?.(id, pinned),
+      setSessionUnread: (id: string, unread: boolean) =>
+        committed.current.props.actions.sessionMenu?.setUnread?.(id, unread),
+      moveSessionToSection: (id: string, sectionId: string | null) =>
+        committed.current.props.actions.sessionMenu?.moveToSection?.(id, sectionId),
+      createSessionSection: (id: string, trigger: HTMLButtonElement) =>
+        committed.current.props.actions.sessionMenu?.createSection?.(id, trigger),
+      forkSession: (id: string) => committed.current.props.actions.sessionMenu?.fork?.(id),
+      copySessionMarkdown: (id: string) =>
+        committed.current.props.actions.sessionMenu?.copyMarkdown?.(id),
       lookupSessionMutation: (id: string) =>
         committed.current.props.actions.lookupSessionMutation?.(id),
       workbench: () => committed.current.props.actions.workbench?.(),
@@ -185,13 +199,49 @@ function useNavigationCallbacks(
   const workspaceRemovalResults = props.actions.workspaceRemovalResults;
   const lookupWorkspaceRemoval = !!props.actions.lookupWorkspaceRemoval;
   const manageSession = !!props.actions.manageSession;
+  const manageSessionSection = !!props.actions.manageSessionSection;
   const lookupSessionMutation = !!props.actions.lookupSessionMutation;
   const {
+    sessionSections,
+    sessionSectionBusy,
     sessionMutationBusy,
     pendingSessionMutationIds,
     sessionLookupBusy,
     sessionMutationResults,
   } = props.actions;
+  const supportsSessionMenu = !!props.actions.sessionMenu;
+  const canPin = !!props.actions.sessionMenu?.setPinned;
+  const canMarkUnread = !!props.actions.sessionMenu?.setUnread;
+  const canMoveToSection = !!props.actions.sessionMenu?.moveToSection;
+  const canCreateSection = !!props.actions.sessionMenu?.createSection;
+  const canFork = !!props.actions.sessionMenu?.fork;
+  const canCopyMarkdown = !!props.actions.sessionMenu?.copyMarkdown;
+  const permanentDelete = props.actions.sessionMenu?.permanentDelete;
+  const sessionMenu = useMemo<PageActions['sessionMenu']>(
+    () =>
+      supportsSessionMenu
+        ? {
+            setPinned: canPin ? callbacks.setSessionPinned : undefined,
+            setUnread: canMarkUnread ? callbacks.setSessionUnread : undefined,
+            moveToSection: canMoveToSection ? callbacks.moveSessionToSection : undefined,
+            createSection: canCreateSection ? callbacks.createSessionSection : undefined,
+            fork: canFork ? callbacks.forkSession : undefined,
+            copyMarkdown: canCopyMarkdown ? callbacks.copySessionMarkdown : undefined,
+            permanentDelete,
+          }
+        : undefined,
+    [
+      callbacks,
+      supportsSessionMenu,
+      canPin,
+      canMarkUnread,
+      canMoveToSection,
+      canCreateSection,
+      canFork,
+      canCopyMarkdown,
+      permanentDelete,
+    ],
+  );
   const workbench = !!props.actions.workbench;
   const scheduledTasks = !!props.actions.scheduledTasks;
   const plugins = !!props.actions.plugins;
@@ -210,6 +260,10 @@ function useNavigationCallbacks(
       workspaceRemovalResults,
       lookupWorkspaceRemoval: lookupWorkspaceRemoval ? callbacks.lookupWorkspaceRemoval : undefined,
       manageSession: manageSession ? callbacks.manageSession : undefined,
+      sessionMenu,
+      sessionSections,
+      manageSessionSection: manageSessionSection ? callbacks.manageSessionSection : undefined,
+      sessionSectionBusy,
       lookupSessionMutation: lookupSessionMutation ? callbacks.lookupSessionMutation : undefined,
       sessionMutationBusy,
       pendingSessionMutationIds,
@@ -234,6 +288,10 @@ function useNavigationCallbacks(
       workspaceRemovalResults,
       lookupWorkspaceRemoval,
       manageSession,
+      sessionMenu,
+      sessionSections,
+      manageSessionSection,
+      sessionSectionBusy,
       lookupSessionMutation,
       sessionMutationBusy,
       pendingSessionMutationIds,

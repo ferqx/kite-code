@@ -124,8 +124,8 @@ test('PC directory groups original IDs, keeps navigation available during creati
     const a = group('a').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
     await act(async () => a.click());
     expect(a.getAttribute('aria-expanded')).toBe('false');
-    expect(group('a').querySelector<HTMLDivElement>('.sidebar-sessions')!.hidden).toBe(true);
-    expect(group('b').querySelector<HTMLDivElement>('.sidebar-sessions')!.hidden).toBe(false);
+    expect(group('a').querySelector('.sidebar-fold')?.hasAttribute('inert')).toBe(true);
+    expect(group('b').querySelector('.sidebar-fold')?.hasAttribute('inert')).toBe(false);
     expect(selected).toEqual([]);
     expect(created).toEqual([]);
     await act(async () => a.click());

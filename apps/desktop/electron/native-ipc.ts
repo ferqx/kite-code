@@ -49,6 +49,11 @@ import {
   parseNativePreviewLayout,
 } from '../src/native-preview-layout-bridge';
 import {
+  isNativeSessionSectionChange,
+  isNativeSessionSidebarChange,
+  isNativeSessionSidebarId,
+} from '../src/native-session-sidebar-bridge';
+import {
   isOfficeEditContext,
   isOutputFileTarget,
   readOutputDraftFiles,
@@ -129,6 +134,9 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'webSearch.evidence': ['expectedStoreId', 'sessionId', 'executionId', 'viewSelection'],
   'trace.manage': ['operation'],
   'session.markRead': ['expectedStoreId', 'sessionId', 'runId', 'status'],
+  'session.sidebar.change': ['expectedStoreId', 'sessionId', 'change'],
+  'session.sidebar.section.change': ['expectedStoreId', 'change'],
+  'session.window.open': ['expectedStoreId', 'sessionId'],
   'input.queue.read': ['readId', 'viewSelection', 'historyEpoch'],
   'input.queue.close': ['readId'],
   'input.queue.steer': ['observationId', 'targetCommandId', 'defer', 'modelSelection'],
@@ -316,6 +324,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'recovery.close': ['readId'],
   'session.observe': ['sessionId'],
   'session.directory.observe': ['sessionId'],
+  'session.directory.copyMarkdown': ['sessionId'],
   'session.directory.submit': ['observationId', 'mutation'],
   'session.message.fork': ['sessionId', 'messageId', 'viewSelection', 'historyEpoch'],
   'session.fork': ['observationId', 'title'],
@@ -491,6 +500,19 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     (typeof input.runId !== 'string' ||
       !/^[A-Za-z0-9_-]{1,128}$/.test(input.runId) ||
       !['completed', 'failed', 'cancelled', 'interrupted'].includes(String(input.status)))
+  )
+    throw Error('invalid_native_request');
+  if (
+    (method === 'session.sidebar.change' || method === 'session.window.open') &&
+    (!isNativeSessionSidebarId(input.expectedStoreId) ||
+      !isNativeSessionSidebarId(input.sessionId) ||
+      (method === 'session.sidebar.change' && !isNativeSessionSidebarChange(input.change)))
+  )
+    throw Error('invalid_native_request');
+  if (
+    method === 'session.sidebar.section.change' &&
+    (!isNativeSessionSidebarId(input.expectedStoreId) ||
+      !isNativeSessionSectionChange(input.change))
   )
     throw Error('invalid_native_request');
   if (
@@ -1457,7 +1479,10 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       !input.title.trim())
   )
     throw Error('invalid_native_request');
-  if (method === 'session.directory.observe' && !resourceId(input.sessionId))
+  if (
+    (method === 'session.directory.observe' || method === 'session.directory.copyMarkdown') &&
+    !resourceId(input.sessionId)
+  )
     throw Error('invalid_native_request');
   if (
     method === 'session.message.fork' &&
@@ -1498,7 +1523,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
         Buffer.byteLength(mutation.title) > 4096
       )
         throw Error('invalid_native_request');
-    } else if (mutation.kind === 'delete') exact(mutation, ['kind']);
+    } else if (mutation.kind === 'delete' || mutation.kind === 'fork') exact(mutation, ['kind']);
     else throw Error('invalid_native_request');
     if (!Number.isSafeInteger(input.observationId) || Number(input.observationId) < 1)
       throw Error('invalid_native_request');
@@ -2175,6 +2200,12 @@ export function registerNativeIpc(options: {
   window: () => BrowserWindow | undefined;
   rendererUrl: string;
   caller: () => Promise<NativeCaller>;
+  openSessionWindow?: (
+    selection: { storeId: string; sessionId: string },
+    checkSource: () => void,
+  ) => Promise<void>;
+  attached?: (result: NativeResult) => void;
+  writeSessionMarkdown?: (text: string) => void;
   assertRequestAllowed?: (request: NativeRequest) => void;
   confirmWorkspaceRemoval?: (label: string) => Promise<boolean>;
   confirmProviderRemoval?: (summary: { label: string; modelCount: number }) => Promise<boolean>;
@@ -2326,6 +2357,19 @@ export function registerNativeIpc(options: {
         assertNativeSender(event, options.window(), options.rendererUrl);
         options.assertRequestAllowed?.(request);
       };
+      if (request.method === 'session.window.open') {
+        if (!options.openSessionWindow) throw Error('session_window_unavailable');
+        const checkSource = () => {
+          checkSender();
+          caller.requireSidebarSession(request);
+        };
+        checkSource();
+        await options.openSessionWindow(
+          { storeId: request.expectedStoreId, sessionId: request.sessionId },
+          checkSource,
+        );
+        return { ok: true, value: null };
+      }
       const pickSavePath = async (name: string) => {
         const window = options.window();
         if (!window) throw Error('native_window_unavailable');
@@ -2334,7 +2378,11 @@ export function registerNativeIpc(options: {
         });
         return result.canceled ? undefined : result.filePath;
       };
-      if (request.method === 'localPreview.check') {
+      if (request.method === 'session.directory.copyMarkdown') {
+        if (!options.writeSessionMarkdown) throw Error('native_host_operation_unavailable');
+        await caller.copySessionMarkdown(request, checkSender, options.writeSessionMarkdown);
+        value = null;
+      } else if (request.method === 'localPreview.check') {
         caller.checkOutputGeneration(request.generation);
         const file = localFiles.get(request.handleId);
         if (!file) throw Error('local_preview_released');
@@ -2836,6 +2884,10 @@ export function registerNativeIpc(options: {
       } else value = await caller.invoke(request);
       if (Buffer.byteLength(JSON.stringify(value)) > responseBytes)
         throw Error('native_response_too_large');
+      if (request.method === 'attach' && options.attached) {
+        checkSender();
+        options.attached(value);
+      }
       return { ok: true, value };
     } catch (error) {
       const code =

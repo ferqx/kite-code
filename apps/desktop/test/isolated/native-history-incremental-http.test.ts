@@ -310,6 +310,43 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
     expect(
       requests.filter((request) => request.method === 'POST' && request.path.endsWith('/commands')),
     ).toHaveLength(1);
+
+    await switchTo('other');
+    await caller!.invoke({ method: 'directory', generation: 1 });
+    const observed = await caller!.invoke({
+      method: 'session.directory.observe',
+      generation: 1,
+      sessionId: 's',
+    });
+    if (!observed || !('observationId' in observed)) throw Error('Expected directory observation');
+    const fork = await caller!.invoke({
+      method: 'session.directory.submit',
+      generation: 1,
+      observationId: observed.observationId,
+      mutation: { kind: 'fork' },
+    });
+    if (!fork || !('submission' in fork) || fork.kind !== 'session.directory.result')
+      throw Error('Expected directory Fork');
+    expect(fork.submission).toMatchObject({ kind: 'fork', phase: 'applied', sessionId: 's' });
+    const command = await store.getCommand(fork.submission.intent.commandId);
+    expect(command?.receipt).toMatchObject({ sourceSessionId: 's', omittedExtensionState: true });
+    expect(command?.receipt).not.toHaveProperty('namespaceReport');
+    await caller!.invoke({ method: 'directory', generation: 1 });
+    const copied: string[] = [];
+    await caller!.copySessionMarkdown(
+      {
+        method: 'session.directory.copyMarkdown',
+        generation: 1,
+        sessionId: fork.submission.newSessionId!,
+      },
+      () => {},
+      (text) => copied.push(text),
+    );
+    expect(copied).toEqual([
+      '# stream（分支）\n\n## 用户\n\noriginal input\n\n## 助手\n\nfirst saved chunk while away then second saved chunk\n',
+    ]);
+    expect(caller!.state().selection?.session.id).toBe('other');
+    expect(modelCalls).toBe(1);
   } finally {
     away.release();
     second.release();
@@ -441,6 +478,15 @@ test('real SQLite and Native HTTP reads a continuous long history and opens a le
     } while (offset !== large.deferredText!.bytes);
     expect(Buffer.concat(chunks).toString()).toBe(legacy);
     expect((await client.getSessionState('long')).messages).toEqual([]);
+    await caller.invoke({ method: 'directory', generation: 1 });
+    const copied: string[] = [];
+    await caller.copySessionMarkdown(
+      { method: 'session.directory.copyMarkdown', generation: 1, sessionId: 'long' },
+      () => {},
+      (text) => copied.push(text),
+    );
+    expect(copied).toHaveLength(1);
+    expect(copied[0]).toContain(`## 用户\n\n${legacy}\n\n## 用户\n\nmessage 5002\n`);
     const retained = reader.state.messages[0];
     // Rebuild under a new epoch while keeping the full previous reading.
     reader.close();

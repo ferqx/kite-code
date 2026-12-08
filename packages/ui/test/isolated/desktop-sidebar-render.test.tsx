@@ -133,9 +133,158 @@ async function fixture() {
   };
 }
 
+test('confirmed organization displays each session once in top-level pin, section or project order', async () => {
+  const f = await fixture();
+  const sections = [
+    { id: 'review', name: '待复查' },
+    { id: 'shipped', name: '已交付' },
+  ];
+  f.changeSession('a0', { sectionId: 'review', pinned: true, hasUnreadTurn: true });
+  f.changeSession('a1', { sectionId: 'review' });
+  f.changeSession('b0', { sectionId: 'review' });
+  f.changeSession('b1', { sectionId: 'review', pinned: true, pendingFirstSend: true });
+  f.changeSession('b2', { sectionId: 'unknown' });
+  const groups = () =>
+    Array.from(f.host.querySelectorAll('.workspace-directory-content > section')).map((group) =>
+      group.getAttribute('aria-label'),
+    );
+  const groupOf = (id: string) =>
+    f.row(id).closest('section.sidebar-organization-group')?.getAttribute('aria-label');
+  try {
+    await f.render();
+    const source = f.row('a0');
+    const unaffected = f.row('b2');
+    expect(source.parentElement?.querySelector('.session-pin-action')).toBeNull();
+
+    await f.render({
+      actions: { sessionSections: sections, sessionMenu: { permanentDelete: true } },
+    });
+    expect(groups()).toEqual(['置顶', '待复查', '已交付', '项目']);
+    expect(groupOf('a0')).toBe('置顶');
+    expect(groupOf('a1')).toBe('待复查');
+    expect(groupOf('b0')).toBe('待复查');
+    expect(groupOf('b1')).toBe('项目');
+    expect(groupOf('b2')).toBe('项目');
+    expect(f.row('b2')).toBe(unaffected);
+    expect(f.row('b1').disabled).toBe(true);
+    expect(f.row('a0').getAttribute('aria-current')).toBe('page');
+    expect(f.row('a0').getAttribute('aria-description')).toContain('未读');
+    expect(
+      f.row('a0').parentElement?.querySelector('button[aria-label="取消置顶 Session a0"]'),
+    ).not.toBeNull();
+    expect(f.host.querySelectorAll('.session-row[aria-current="page"]')).toHaveLength(1);
+    expect(f.host.querySelectorAll('.session-heading[data-session-id="a0"]')).toHaveLength(1);
+
+    for (const [group, session] of [
+      ['置顶', 'a0'],
+      ['待复查', 'a1'],
+      ['项目', 'b2'],
+    ] as const) {
+      const toggle = f.host.querySelector<HTMLButtonElement>(
+        `section[aria-label="${group}"] .session-section-toggle`,
+      )!;
+      const sessionRow = f.row(session);
+      const content = document.getElementById(toggle.getAttribute('aria-controls')!);
+      expect(content?.contains(sessionRow)).toBe(true);
+      await act(() => toggle.click());
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(sessionRow.closest('[inert]')).toBe(content);
+      await act(() => toggle.click());
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(sessionRow.closest('[inert]')).toBeNull();
+      expect(f.row(session)).toBe(sessionRow);
+    }
+    await act(() => {
+      f.row('a1').focus();
+      f.row('a1').dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(f.row('b0'));
+
+    f.changeSession('a0', { pinned: false });
+    await f.render();
+    expect(groups()).toEqual(['待复查', '已交付', '项目']);
+    expect(groupOf('a0')).toBe('待复查');
+    expect(f.row('a0').getAttribute('aria-current')).toBe('page');
+    expect(f.host.querySelectorAll('.session-heading[data-session-id="a0"]')).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('right-click and keyboard context requests act on their own row and await the host layout', async () => {
+  const f = await fixture();
+  const actions: PageActions = {
+    manageSession: (id, kind) => f.calls.push(`${kind}:${id}`),
+    sessionMenu: {
+      setPinned: (id, pinned) => f.calls.push(`pin:${id}:${pinned}`),
+      setUnread: (id, unread) => f.calls.push(`unread:${id}:${unread}`),
+      permanentDelete: true,
+    },
+    sessionSections: [],
+  };
+  const menu = () => document.querySelector('[role="menu"]');
+  const contextClick = (row: HTMLButtonElement) =>
+    row.dispatchEvent(
+      new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }),
+    );
+  const openWithKeyboard = (row: HTMLButtonElement) => {
+    row.focus();
+    row.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { bubbles: true, shiftKey: true, key: 'F10' }),
+    );
+  };
+  const select = (text: string) =>
+    Array.from(menu()!.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((item) => item.textContent?.trim() === text)!
+      .click();
+  try {
+    await f.render({ actions, selected: 'a0' });
+    const target = f.row('a3');
+    await act(() => {
+      expect(contextClick(target)).toBe(false);
+    });
+    expect(menu()?.getAttribute('aria-label')).toBe('Session a3 更多操作');
+    expect(
+      Array.from(menu()!.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent),
+    ).toEqual(['重命名', '置顶', '标记为未读', '永久删除']);
+    await act(() => select('置顶'));
+    expect(f.calls).toEqual(['pin:a3:true']);
+    expect(f.row('a3')).toBe(target);
+    expect(f.host.querySelector('[aria-label="置顶"]')).toBeNull();
+    expect(f.row('a0').getAttribute('aria-current')).toBe('page');
+
+    f.changeSession('a3', { pinned: true, hasUnreadTurn: true });
+    await f.render();
+    expect(f.row('a3').closest('[aria-label="置顶"]')).not.toBeNull();
+    expect(document.activeElement).toBe(f.row('a3'));
+    await act(() => openWithKeyboard(f.row('a3')));
+    await act(() => select('标记为已读'));
+    expect(f.calls).toEqual(['pin:a3:true', 'unread:a3:false']);
+    expect(f.row('a3').querySelector('[aria-label="未读"]')).not.toBeNull();
+
+    await f.render({ actions: { ...actions, pendingSessionMutationIds: new Set(['a3']) } });
+    await act(() => {
+      contextClick(f.row('a3'));
+      openWithKeyboard(f.row('a3'));
+    });
+    expect(menu()).toBeNull();
+    expect(f.row('a3').disabled).toBe(false);
+    expect(f.row('a3').getAttribute('aria-keyshortcuts')).toBeNull();
+    const unpin = f
+      .row('a3')
+      .parentElement?.querySelector<HTMLButtonElement>('.session-pin-action');
+    expect(unpin?.disabled).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
 test('session selection renders only the previous and next rows without rebuilding Workspace headers', async () => {
   const f = await fixture();
   try {
+    f.reset();
     await f.render();
     expect(headerRenders).toBe(3);
     const originalA = f.row('a0');
@@ -257,28 +406,26 @@ test('confirmed worktree history appears once and persists beside running, input
   }
 });
 
-test('unread status updates preserve session navigation and the More trigger', async () => {
+test('unread status updates preserve the session row and its keyboard shortcut', async () => {
   const f = await fixture();
   try {
     await f.render({ actions: { manageSession: () => {} } });
     const row = f.row('a0');
-    const more = () => row.parentElement!.querySelector<HTMLButtonElement>('.session-more');
-    const trigger = more();
-    expect(trigger).not.toBeNull();
+    expect(row.getAttribute('aria-keyshortcuts')).toBe('Shift+F10');
+    expect(row.parentElement!.querySelectorAll('button')).toHaveLength(1);
 
     f.changeSession('a0', { hasUnreadTurn: true });
     await f.render();
     expect(f.row('a0')).toBe(row);
     expect(row.querySelector('.session-unread-dot')).not.toBeNull();
-    expect(more()).toBe(trigger);
-    expect(trigger!.hidden || trigger!.parentElement!.hidden).toBe(false);
+    expect(row.getAttribute('aria-keyshortcuts')).toBe('Shift+F10');
     await act(async () => row.click());
     expect(f.calls).toEqual(['open:a0']);
 
     f.changeSession('a0', { hasUnreadTurn: false });
     await f.render();
     expect(row.querySelector('.session-unread-dot')).toBeNull();
-    expect(more()).toBe(trigger);
+    expect(f.row('a0')).toBe(row);
   } finally {
     await f.close();
   }

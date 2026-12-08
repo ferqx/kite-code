@@ -50,6 +50,7 @@ import type { NativeBrowserRestoreScope } from '../src/native-browser-bridge';
 import { nativeHasUnsettledWork } from '../src/native-execution-observation';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
 import { nativeReadDeadline } from '../src/native-read-deadline';
+import { sessionSidebarTerminalTurn } from '../src/native-session-sidebar-bridge';
 import { isWorkspaceDisplayName } from '../src/native-workspace-name-policy';
 import type { OutputDraftFile } from '../src/output-files-bridge';
 import {
@@ -113,6 +114,8 @@ import { NativeProviderSettings } from './provider-settings';
 import { NativeRecovery } from './recovery';
 import type { ScheduledTaskRunner } from './scheduled-task-runner';
 import { NativeSessionManagement } from './session-management';
+import { readSessionMarkdown } from './session-markdown';
+import type { createNativeSessionSidebar } from './session-sidebar';
 import { NativeSkillCatalogueReads } from './skill-catalogue-reads';
 import type { createSkillMarketplace } from './skill-marketplace';
 import { nativePlanWriteFile } from './tool-message-fact';
@@ -239,6 +242,7 @@ export class NativeCaller {
   private directory?: NativeDirectory;
   private workspaceDisplayNames = new Map<string, string>();
   private readonly workspaceNamePreferences?: ReturnType<typeof nativeDisplayPreferences<string>>;
+  private readonly sessionSidebar?: ReturnType<typeof createNativeSessionSidebar>;
   private directoryUnavailable = false;
   private directoryEnabled = false;
   private directoryRefreshing?: Promise<void>;
@@ -337,10 +341,10 @@ export class NativeCaller {
     { commandId: string; body: string; hash: string; nextOffset: number }
   >();
   private scheduledTasks: ScheduledTaskRunner | undefined;
-  private settingsMutationTail: Promise<unknown> = Promise.resolve();
+  private readonly settingsMutations: { tail: Promise<unknown> };
   private serializeSettingsMutation<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.settingsMutationTail.then(work);
-    this.settingsMutationTail = result.catch(() => {});
+    const result = this.settingsMutations.tail.then(work);
+    this.settingsMutations.tail = result.catch(() => {});
     return result;
   }
   setScheduledTasks(runner: ScheduledTaskRunner) {
@@ -377,10 +381,15 @@ export class NativeCaller {
     setUserSkillEnabled?: NativeCaller['setUserSkillEnabled'],
     startupWorktree?: import('./conversation-worktree').StartupWorktreePort,
     closePlanMode?: (storeId: string, sessionId: string) => void,
+    sessionSidebar?: ReturnType<typeof createNativeSessionSidebar>,
+    sharedWorktreesFrom?: NativeCaller,
+    worktreesChanged?: () => void,
   ) {
     this.setUserSkillEnabled = setUserSkillEnabled;
+    this.settingsMutations = sharedWorktreesFrom?.settingsMutations ?? { tail: Promise.resolve() };
     this.closePlanMode = closePlanMode;
     this.workspaceNamePreferences = workspaceNamePreferences;
+    this.sessionSidebar = sessionSidebar;
     this.localFileReferences = localFileReferences;
     this.referenceProtectedRoots = protectedRoots;
     this.nextGeneration = nextGeneration;
@@ -398,7 +407,9 @@ export class NativeCaller {
     try {
       for (const value of privateData?.creations() ?? []) {
         const original =
-          value.phase === 'pending' ? privateData!.finish(value.input.commandId, 'unknown') : value;
+          value.phase === 'pending' && !sharedWorktreesFrom
+            ? privateData!.finish(value.input.commandId, 'unknown')
+            : value;
         this.creations.set(original.input.commandId, original);
       }
     } catch {
@@ -659,6 +670,8 @@ export class NativeCaller {
           await Promise.all([images.close(), files.close()]);
         }
       },
+      sharedWorktreesFrom?.conversation.worktrees,
+      worktreesChanged,
     );
     const current = () =>
       !this.closed && this.selected
@@ -995,33 +1008,8 @@ export class NativeCaller {
       client,
       current,
       () => this.changed(),
-      (sessionId) => {
-        const storeId = client.serverInfo?.storeId;
-        if (
-          this.closed ||
-          !this.directoryEnabled ||
-          this.observationUnavailable ||
-          this.directoryUnavailable ||
-          !storeId ||
-          this.directory?.storeId !== storeId
-        )
-          return undefined;
-        const row = this.directory.sessions.find(
-          (session) =>
-            session.id === sessionId &&
-            session.parentSessionId === null &&
-            session.deletedAt === null,
-        );
-        return row
-          ? {
-              generation: this.generation,
-              selection: this.directoryEpoch,
-              storeId,
-              sessionId,
-              workspaceId: row.workspaceId,
-            }
-          : undefined;
-      },
+      (sessionId) => this.sessionDirectoryScope(sessionId),
+      sharedWorktreesFrom?.sessions.mutationOwner,
     );
     this.inputReads = new NativeModelOutputReads(client, current, 'modelInput');
     this.grants = new NativePermissionGrants(
@@ -1093,6 +1081,97 @@ export class NativeCaller {
   assertGeneration(generation: number) {
     if (this.closed || generation !== this.generation)
       throw new ClientError('native_generation_changed');
+  }
+  private sessionDirectoryScope(sessionId: string) {
+    const storeId = this.client.serverInfo?.storeId;
+    if (
+      this.closed ||
+      !this.directoryEnabled ||
+      this.observationUnavailable ||
+      this.directoryUnavailable ||
+      !storeId ||
+      this.directory?.storeId !== storeId
+    )
+      return undefined;
+    const row = this.directory.sessions.find(
+      (session) =>
+        session.id === sessionId && session.parentSessionId === null && session.deletedAt === null,
+    );
+    return row
+      ? {
+          generation: this.generation,
+          selection: this.directoryEpoch,
+          storeId,
+          sessionId,
+          workspaceId: row.workspaceId,
+        }
+      : undefined;
+  }
+  private copyingSessionMarkdown = false;
+  async copySessionMarkdown(
+    request: Extract<NativeRequest, { method: 'session.directory.copyMarkdown' }>,
+    checkSender: () => void,
+    write: (text: string) => void,
+  ) {
+    this.assertGeneration(request.generation);
+    const scope = this.sessionDirectoryScope(request.sessionId);
+    if (!scope) throw new ClientError('session_markdown_unavailable');
+    if (this.copyingSessionMarkdown) throw new ClientError('session_markdown_busy');
+    const check = () => {
+      checkSender();
+      this.assertGeneration(request.generation);
+      const current = this.sessionDirectoryScope(request.sessionId);
+      if (
+        !current ||
+        current.storeId !== scope.storeId ||
+        current.workspaceId !== scope.workspaceId ||
+        current.selection !== scope.selection
+      )
+        throw new ClientError('session_markdown_unavailable');
+    };
+    this.copyingSessionMarkdown = true;
+    try {
+      const text = await readSessionMarkdown(this.client, scope, check);
+      check();
+      write(text);
+    } finally {
+      this.copyingSessionMarkdown = false;
+    }
+  }
+  private requireSidebarDirectory(scope: {
+    generation: number;
+    expectedStoreId: string;
+  }): NativeDirectory {
+    this.assertGeneration(scope.generation);
+    const directory = this.directory;
+    if (
+      !directory ||
+      directory.storeId !== scope.expectedStoreId ||
+      this.directoryUnavailable ||
+      this.observationUnavailable
+    )
+      throw new ClientError('session_scope_unavailable');
+    return directory;
+  }
+  requireSidebarSession(scope: {
+    generation: number;
+    expectedStoreId: string;
+    sessionId: string;
+  }): NativeDirectory['sessions'][number] {
+    const directory = this.requireSidebarDirectory(scope);
+    const session = directory.sessions[this.directorySessionIndexes.get(scope.sessionId) ?? -1];
+    if (
+      !session ||
+      session.id !== scope.sessionId ||
+      session.deletedAt !== null ||
+      session.parentSessionId !== null ||
+      !directory.workspaces.some((workspace) => workspace.id === session.workspaceId)
+    )
+      throw new ClientError('session_scope_unavailable');
+    return session;
+  }
+  sidebarChanged(storeId: string) {
+    if (this.directory?.storeId === storeId) this.changed();
   }
   workspaceFolderPath(request: Extract<NativeRequest, { method: 'workspace.openFolder' }>): string {
     this.assertGeneration(request.generation);
@@ -1325,11 +1404,17 @@ export class NativeCaller {
   }
   private directoryState(): NativeDirectory | undefined {
     let readTurns: NativeDirectory['readTurns'];
+    let sessionSidebar: NativeDirectory['sessionSidebar'];
     if (this.directory) {
       try {
         readTurns = this.privateData?.readTurns(this.directory.storeId);
       } catch {
         /* Keep directory reading available without inventing unread facts. */
+      }
+      try {
+        sessionSidebar = this.sessionSidebar?.read(this.directory.storeId);
+      } catch {
+        /* The directory remains readable when the personal layout cannot be verified. */
       }
     }
     return this.directory
@@ -1345,6 +1430,7 @@ export class NativeCaller {
               }
             : {}),
           ...(readTurns !== undefined ? { readTurns } : {}),
+          ...(sessionSidebar !== undefined ? { sessionSidebar } : {}),
           unavailable: this.directoryUnavailable || this.observationUnavailable,
         }
       : undefined;
@@ -3080,6 +3166,8 @@ export class NativeCaller {
         'workspace.removal.lookup',
         'session.directory.observe',
         'session.directory.submit',
+        'session.sidebar.change',
+        'session.sidebar.section.change',
         'session.message.fork',
         'lookupSessionMutation',
         'messages.close',
@@ -3219,9 +3307,48 @@ export class NativeCaller {
           throw new ClientError('turn_read_observation_changed');
         this.requirePrivateData().markTurnRead(request);
         result = this.state();
-        this.changed();
+        if (this.sessionSidebar) this.sessionSidebar.notify(request.expectedStoreId);
+        else this.changed();
         break;
       }
+      case 'session.sidebar.change': {
+        const session = this.requireSidebarSession(request);
+        if (!this.sessionSidebar) throw new ClientError('session_sidebar_unavailable');
+        this.sessionSidebar.change(
+          request.expectedStoreId,
+          session.id,
+          request.change,
+          sessionSidebarTerminalTurn(session.activity?.run),
+        );
+        result = this.directoryState()!;
+        break;
+      }
+      case 'session.sidebar.section.change': {
+        const directory = this.requireSidebarDirectory(request);
+        const sidebar = this.sessionSidebar;
+        if (!sidebar) throw new ClientError('session_sidebar_unavailable');
+        const { change } = request;
+        const readTurns = new Map<string, string | undefined>();
+        if (change.kind === 'read') {
+          const members = sidebar.read(directory.storeId).entries;
+          for (const entry of members) {
+            if (entry.sectionId !== change.sectionId) continue;
+            const session =
+              directory.sessions[this.directorySessionIndexes.get(entry.sessionId) ?? -1];
+            if (
+              session?.id === entry.sessionId &&
+              session.deletedAt === null &&
+              session.parentSessionId === null
+            )
+              readTurns.set(session.id, sessionSidebarTerminalTurn(session.activity?.run));
+          }
+        }
+        sidebar.changeSection(directory.storeId, change, readTurns);
+        result = this.directoryState()!;
+        break;
+      }
+      case 'session.window.open':
+        throw new ClientError('session_window_unavailable');
       case 'input.queue.read':
         result = await this.inputQueue.read(request);
         break;
@@ -4181,6 +4308,8 @@ export class NativeCaller {
       case 'session.directory.observe':
         result = await this.sessions.observe(request.sessionId, 'directory');
         break;
+      case 'session.directory.copyMarkdown':
+        throw new ClientError('native_host_operation_unavailable');
       case 'session.message.fork': {
         const snapshot = this.messageReadSnapshot();
         const message = this.observedMessages.get(request.messageId);
@@ -6267,6 +6396,7 @@ export class NativeCaller {
   }
   async close() {
     this.closed = true;
+    this.sessions.close();
     const skillMutation = this.skillMutation;
     skillMutation?.abort.abort();
     this.detach();
@@ -6284,7 +6414,7 @@ export class NativeCaller {
       await this.trajectory.close();
       await this.disposeNetwork();
       await this.inputQueue.close();
-      await this.settingsMutationTail;
+      await this.settingsMutations.tail;
       if (skillMutation) await Promise.allSettled([skillMutation.promise]);
       await Promise.allSettled(this.creating.values());
       await this.conversation.close();
@@ -6398,11 +6528,15 @@ export class NativeCaller {
   private acceptDirectorySessionMutation(result: NativeSessionSubmission) {
     if (
       result.phase !== 'applied' ||
-      !result.session ||
       result.intent.expectedStoreId !== this.client.serverInfo?.storeId
     )
       return;
+    if (result.kind === 'fork') {
+      this.scheduleDirectoryRefresh();
+      return;
+    }
     const receipt = result.session;
+    if (!receipt) return;
     if (result.kind === 'delete') {
       this.acceptSessionDeletion(result.intent.expectedStoreId, receipt.id, receipt.workspaceId);
       return;

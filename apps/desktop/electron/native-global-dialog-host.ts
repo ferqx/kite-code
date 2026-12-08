@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { IpcMain, IpcMainEvent, WebContentsView } from 'electron';
+import type { IpcMainEvent, WebContentsView } from 'electron';
 import {
   type NativeGlobalDialogContent,
   type NativeGlobalDialogState,
@@ -7,13 +7,14 @@ import {
   nativeGlobalDialogEventChannel,
   nativeGlobalDialogStateChannel,
 } from '../src/native-global-dialog-bridge';
+import type { NativeModalIpc } from './native-modal-ipc';
 import { createNativeModalSurface, nativeModalRecord } from './native-modal-surface';
 import type { NativeRootWindow } from './native-root-window';
 
 /** Fixed confirmation authority, presented by the shared transparent native modal surface. */
 export function createNativeGlobalDialogHost(options: {
   window: NativeRootWindow;
-  ipcMain: IpcMain;
+  ipcMain: NativeModalIpc;
   url: string;
   createView: () => WebContentsView;
   theme: () => 'light' | 'dark';

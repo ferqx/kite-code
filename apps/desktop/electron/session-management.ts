@@ -1,4 +1,10 @@
-import { type AgentClient, ClientError, type Command, type Session } from '@kite-ai/client';
+import {
+  type AgentClient,
+  ClientError,
+  type Command,
+  parseCursorSequence,
+  type Session,
+} from '@kite-ai/client';
 import type { ForkReplySource } from '../src/message-fork';
 import {
   isPendingSessionMutation,
@@ -7,6 +13,8 @@ import {
 } from '../src/native-bridge';
 
 function validNamespaceReport(value: unknown, omitted: unknown) {
+  // The Store omits the report when no namespace copy or rebuild was configured.
+  if (value === undefined) return omitted === true;
   if (typeof omitted !== 'boolean' || !Array.isArray(value)) return false;
   const seen = new Set<string>();
   let anyOmitted = false;
@@ -68,39 +76,103 @@ type Source = 'selection' | 'directory' | 'message';
 type Boundary = NonNullable<NativeSessionSubmission['intent']['boundary']>;
 type Observation = { scope: Scope; facts: NativeSessionFacts };
 type Entry = { observationId: number; state: NativeSessionSubmission; promise?: Promise<Command> };
+
+function forkTitle(title: string) {
+  const name = Array.from(title.trim() || '新对话')
+    .slice(0, 120)
+    .join('');
+  return `${name}（分支）`;
+}
+
+/** Main owns submissions; each window retains its own read observations. */
+export class NativeSessionMutationOwner {
+  readonly entries = new Map<string, Entry>();
+  readonly activeObservations = new Set<number>();
+  private readonly listeners = new Set<(storeId: string) => void>();
+  private sequence = 0;
+
+  nextObservationId() {
+    return ++this.sequence;
+  }
+
+  subscribe(listener: (storeId: string) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  changed(storeId: string) {
+    for (const listener of this.listeners) listener(storeId);
+  }
+}
+
 export class NativeSessionManagement {
   private readonly observed: Partial<Record<Source, Observation>> = {};
   private readonly reading: Partial<Record<Source, number>> = {};
-  private sequence = 0;
-  private readonly entries = new Map<string, Entry>();
+  private readonly unsubscribe: () => void;
+  private closed = false;
+  readonly mutationOwner: NativeSessionMutationOwner;
   private readonly client: AgentClient;
   private readonly current: () => Scope | undefined;
-  private readonly notify: () => void;
   private readonly directoryScope?: (sessionId: string) => Scope | undefined;
   constructor(
     client: AgentClient,
     current: () => Scope | undefined,
     notify: () => void,
     directoryScope?: (sessionId: string) => Scope | undefined,
+    mutationOwner = new NativeSessionMutationOwner(),
   ) {
     this.client = client;
     this.current = current;
-    this.notify = notify;
     this.directoryScope = directoryScope;
+    this.mutationOwner = mutationOwner;
+    this.unsubscribe = mutationOwner.subscribe((storeId) => {
+      if (!this.client.serverInfo?.storeId || this.client.serverInfo.storeId === storeId) notify();
+    });
+  }
+  private get entries() {
+    return this.mutationOwner.entries;
+  }
+  private sameStore(state: NativeSessionSubmission) {
+    const storeId = this.client.serverInfo?.storeId;
+    return storeId === undefined
+      ? state.source === undefined
+      : state.intent.expectedStoreId === storeId;
   }
   get submissions() {
-    return [...this.entries.values()].map((entry) => structuredClone(entry.state));
+    return [...this.entries.values()]
+      .filter((entry) => this.sameStore(entry.state))
+      .map((entry) => structuredClone(entry.state));
   }
   release(source: Source = 'selection') {
+    const observation = this.observed[source];
+    if (observation) this.mutationOwner.activeObservations.delete(observation.facts.observationId);
     delete this.observed[source];
     delete this.reading[source];
   }
+  close() {
+    this.closed = true;
+    this.unsubscribe();
+    this.release('selection');
+    this.release('directory');
+    this.release('message');
+  }
   private scope(sessionId: string, source: Source) {
+    if (this.closed) return undefined;
     return source === 'directory' ? this.directoryScope?.(sessionId) : this.current();
   }
   private same(scope: Scope, source: Source) {
     const now = this.scope(scope.sessionId, source);
     return !!now && (Object.keys(scope) as (keyof Scope)[]).every((key) => now[key] === scope[key]);
+  }
+  private readView(sessionId: string, source: Source) {
+    if (
+      source === 'message' ||
+      (source === 'directory' && this.client.serverInfo?.capabilities.includes('session_state'))
+    )
+      return this.client.getSessionState(sessionId, { signal: AbortSignal.timeout(10000) });
+    return this.client.getView(sessionId);
   }
   async observe(sessionId: string, source: Source = 'selection'): Promise<NativeSessionFacts> {
     this.release(source);
@@ -108,12 +180,9 @@ export class NativeSessionManagement {
     if (!scope || scope.sessionId !== sessionId) throw new ClientError('native_selection_changed');
     if (!this.client.serverInfo?.capabilities.includes('sessions'))
       throw new ClientError('capability_unavailable');
-    const observationId = ++this.sequence;
+    const observationId = this.mutationOwner.nextObservationId();
     this.reading[source] = observationId;
-    const view =
-      source === 'message'
-        ? await this.client.getSessionState(sessionId, { signal: AbortSignal.timeout(10000) })
-        : await this.client.getView(sessionId);
+    const view = await this.readView(sessionId, source);
     if (this.reading[source] !== observationId || !this.same(scope, source))
       throw new ClientError('session_observation_changed');
     if (
@@ -129,6 +198,7 @@ export class NativeSessionManagement {
       throw new ClientError('session_scope_mismatch');
     const facts = { observationId, session: structuredClone(view.session) };
     this.observed[source] = { scope: { ...scope }, facts: structuredClone(facts) };
+    this.mutationOwner.activeObservations.add(observationId);
     return facts;
   }
   private observation(id: number, source: Source) {
@@ -141,12 +211,7 @@ export class NativeSessionManagement {
     return observed;
   }
   private async verify(observed: Observation, source: Source) {
-    const view =
-      source === 'message'
-        ? await this.client.getSessionState(observed.scope.sessionId, {
-            signal: AbortSignal.timeout(10000),
-          })
-        : await this.client.getView(observed.scope.sessionId);
+    const view = await this.readView(observed.scope.sessionId, source);
     if (
       !this.same(observed.scope, source) ||
       (source !== 'selection' && this.observed[source] !== observed)
@@ -212,7 +277,7 @@ export class NativeSessionManagement {
           entry.state.source !== undefined &&
           !entry.promise &&
           (entry.state.phase === 'applied' || entry.state.phase === 'failed') &&
-          entry.observationId !== this.observed[entry.state.source]?.facts.observationId,
+          !this.mutationOwner.activeObservations.has(entry.observationId),
       );
       if (!settled) throw new ClientError('session_intent_limit');
       this.entries.delete(settled[0]);
@@ -235,14 +300,15 @@ export class NativeSessionManagement {
     };
     const entry: Entry = { state, observationId };
     this.entries.set(key, entry);
-    this.notify();
+    const changed = () => this.mutationOwner.changed(state.intent.expectedStoreId);
+    changed();
     let dispatched = false;
     entry.promise = (async () => {
       try {
         await this.verify(observed, source);
         state.phase = 'submitting';
         dispatched = true;
-        this.notify();
+        changed();
         const input = state.intent;
         const result =
           kind === 'fork'
@@ -256,7 +322,7 @@ export class NativeSessionManagement {
                   title: input.title!,
                   ...(input.boundary ? { boundary: input.boundary } : {}),
                 },
-                source === 'message' ? { signal: AbortSignal.timeout(15000) } : undefined,
+                source === 'selection' ? undefined : { signal: AbortSignal.timeout(15000) },
               )
             : kind === 'rename'
               ? await this.client.renameSession(state.sessionId, {
@@ -285,12 +351,18 @@ export class NativeSessionManagement {
         throw error;
       } finally {
         entry.promise = undefined;
-        this.notify();
+        changed();
       }
     })();
     return entry.promise;
   }
-  async submitDirectory(observationId: number, kind: 'rename' | 'delete', title?: string) {
+  async submitDirectory(
+    observationId: number,
+    kind: NativeSessionSubmission['kind'],
+    title?: string,
+  ) {
+    if (kind === 'fork')
+      title = forkTitle(this.observation(observationId, 'directory').facts.session.title);
     const submitted = this.submit(observationId, kind, title, 'directory');
     const entry = this.entries.get(JSON.stringify([observationId, kind, title ?? null]))!;
     await submitted.catch(() => {});
@@ -312,10 +384,7 @@ export class NativeSessionManagement {
     )
       throw new ClientError('session_observation_changed');
     if (reply.kind === 'local') await this.verifyLocalReply(scope, observed, boundary, reply.runId);
-    const name = Array.from(observed.title.trim() || '新对话')
-      .slice(0, 120)
-      .join('');
-    const title = `${name}（分支）`;
+    const title = forkTitle(observed.title);
     const submitted = this.submit(observationId, 'fork', title, 'message', boundary);
     const entry = this.entries.get(JSON.stringify([observationId, 'fork', title, boundary]))!;
     await submitted.catch(() => {});
@@ -359,13 +428,17 @@ export class NativeSessionManagement {
   }
   messageSubmission(commandId: string) {
     const entry = [...this.entries.values()].find(
-      ({ state }) => state.source === 'message' && state.intent.commandId === commandId,
+      ({ state }) =>
+        state.source === 'message' && state.intent.commandId === commandId && this.sameStore(state),
     );
     return entry ? structuredClone(entry.state) : undefined;
   }
   directorySubmission(commandId: string) {
     const entry = [...this.entries.values()].find(
-      ({ state }) => state.source === 'directory' && state.intent.commandId === commandId,
+      ({ state }) =>
+        state.source === 'directory' &&
+        state.intent.commandId === commandId &&
+        this.sameStore(state),
     );
     return entry ? structuredClone(entry.state) : undefined;
   }
@@ -400,6 +473,14 @@ export class NativeSessionManagement {
         typeof receipt.selectionId !== 'string'
       )
         throw new ClientError('network_outcome_unknown');
+      if (state.source === 'directory') {
+        try {
+          if (typeof receipt.sourceUpperSeq !== 'string') throw new ClientError('invalid_cursor');
+          parseCursorSequence(receipt.sourceUpperSeq);
+        } catch {
+          throw new ClientError('network_outcome_unknown');
+        }
+      }
       state.newSessionId = input.newSessionId;
       state.omittedExtensionState = receipt.omittedExtensionState as boolean;
     } else {
@@ -429,20 +510,17 @@ export class NativeSessionManagement {
     state.error = undefined;
   }
   lookup(commandId: string) {
+    if (this.closed) throw new ClientError('session_intent_missing');
     const entry = [...this.entries.values()].find(
       (entry) => entry.state.intent.commandId === commandId,
     );
     if (!entry) throw new ClientError('session_intent_missing');
-    if (
-      entry.state.source !== undefined &&
-      entry.state.intent.expectedStoreId !== this.client.serverInfo?.storeId
-    )
-      throw new ClientError('session_scope_mismatch');
+    if (!this.sameStore(entry.state)) throw new ClientError('session_scope_mismatch');
     if (entry.promise) return entry.promise;
     entry.promise = this.client
       .getCommand(
         commandId,
-        entry.state.source === 'message' ? { signal: AbortSignal.timeout(10000) } : undefined,
+        entry.state.source === undefined ? undefined : { signal: AbortSignal.timeout(10000) },
       )
       .then((command) => {
         this.apply(entry.state, command);
@@ -450,7 +528,7 @@ export class NativeSessionManagement {
       })
       .finally(() => {
         entry.promise = undefined;
-        this.notify();
+        this.mutationOwner.changed(entry.state.intent.expectedStoreId);
       });
     return entry.promise;
   }

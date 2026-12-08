@@ -1,4 +1,4 @@
-import type { IpcMain, IpcMainEvent, WebContentsView } from 'electron';
+import type { IpcMainEvent, WebContentsView } from 'electron';
 import { nativeImageDisplayRegionFits } from '../src/native-image-display-bridge';
 import {
   isNativeImageGalleryAction,
@@ -13,13 +13,14 @@ import {
   nativeImageGallerySessionId,
   nativeImageGalleryStateChannel,
 } from '../src/native-image-gallery-bridge';
+import type { NativeModalIpc } from './native-modal-ipc';
 import { createNativeModalSurface, nativeModalRecord } from './native-modal-surface';
 import type { NativeRootWindow } from './native-root-window';
 
 /** Relays only the currently admitted image. This renderer cannot read any source. */
 export function createNativeImageGalleryHost(options: {
   window: NativeRootWindow;
-  ipcMain: IpcMain;
+  ipcMain: NativeModalIpc;
   rootUrl: string;
   url: string;
   createView(): WebContentsView;

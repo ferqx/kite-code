@@ -592,6 +592,7 @@ export type NativeDirectory = {
   canReadWebSearchSettings?: boolean;
   /** Main's persisted local read receipts, independent of the renderer origin. */
   readTurns?: readonly (readonly [string, string])[];
+  sessionSidebar?: import('./native-session-sidebar-bridge').NativeSessionSidebarLayout;
   workspaces: (Workspace & { rootUnavailable?: boolean })[];
   sessions: (Session & {
     activity?: SessionDirectoryActivity;
@@ -882,6 +883,25 @@ export type NativeRequest =
     }
   | { method: 'trajectory.cancel'; generation: number }
   | {
+      method: 'session.sidebar.change';
+      generation: number;
+      expectedStoreId: string;
+      sessionId: string;
+      change: import('./native-session-sidebar-bridge').NativeSessionSidebarChange;
+    }
+  | {
+      method: 'session.sidebar.section.change';
+      generation: number;
+      expectedStoreId: string;
+      change: import('./native-session-sidebar-bridge').NativeSessionSectionChange;
+    }
+  | {
+      method: 'session.window.open';
+      generation: number;
+      expectedStoreId: string;
+      sessionId: string;
+    }
+  | {
       method: 'session.markRead';
       generation: number;
       expectedStoreId: string;
@@ -1053,6 +1073,7 @@ export type NativeRequest =
   | { method: 'fileRecovery.close'; generation: number; readId: string }
   | { method: 'session.observe'; generation: number; sessionId: string }
   | { method: 'session.directory.observe'; generation: number; sessionId: string }
+  | { method: 'session.directory.copyMarkdown'; generation: number; sessionId: string }
   | {
       method: 'session.message.fork';
       generation: number;
@@ -1065,7 +1086,7 @@ export type NativeRequest =
       method: 'session.directory.submit';
       generation: number;
       observationId: number;
-      mutation: { kind: 'rename'; title: string } | { kind: 'delete' };
+      mutation: { kind: 'rename'; title: string } | { kind: 'delete' } | { kind: 'fork' };
     }
   | {
       method: 'session.fork' | 'session.rename';

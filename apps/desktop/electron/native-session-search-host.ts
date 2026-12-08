@@ -1,4 +1,4 @@
-import type { IpcMain, IpcMainEvent, WebContentsView } from 'electron';
+import type { IpcMainEvent, WebContentsView } from 'electron';
 import {
   isNativeSessionSearchAction,
   isNativeSessionSearchPresentation,
@@ -13,13 +13,14 @@ import {
   nativeSessionSearchRequestId,
   nativeSessionSearchStateChannel,
 } from '../src/native-session-search-bridge';
+import type { NativeModalIpc } from './native-modal-ipc';
 import { createNativeModalSurface, nativeModalRecord } from './native-modal-surface';
 import type { NativeRootWindow } from './native-root-window';
 
 /** Only Root can publish its directory; only the isolated current overlay can return a row. */
 export function createNativeSessionSearchHost(options: {
   window: NativeRootWindow;
-  ipcMain: IpcMain;
+  ipcMain: NativeModalIpc;
   rootUrl: string;
   url: string;
   createView: () => WebContentsView;

@@ -105,7 +105,9 @@ async function mainFixture(
   let windowOpenHandler!: Parameters<WebContents['setWindowOpenHandler']>[0];
   const windowMessages: string[] = [];
   const flushRequests: unknown[] = [];
-  const ipc = new EventEmitter();
+  const ipc = Object.assign(new EventEmitter(), {
+    handle() {},
+  });
   const rendererIpc = new EventEmitter();
   let requestGate: ((request: NativeRequest) => void) | undefined;
   let workInspection: Promise<boolean> | undefined;
@@ -201,6 +203,7 @@ async function mainFixture(
       windows.push(this);
     }
     webContents = Object.assign(new EventEmitter(), {
+      ipc,
       mainFrame: { url: 'http://127.0.0.1:43219/' },
       isDestroyed: () => windowDestroyed,
       send: (channel: string, event?: { kind: string; phase: string }) => {
@@ -360,6 +363,7 @@ async function mainFixture(
       open = options.caller;
       confirmWorkspaceRemoval = options.confirmWorkspaceRemoval;
       registered.resolve();
+      return () => {};
     },
     register: () => {},
     createNativeGlobalDialogHost() {

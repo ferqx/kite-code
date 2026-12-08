@@ -351,6 +351,8 @@ export interface SessionSummary {
   readonly worktreePreparation?: 'creating' | 'cancelling';
   /** Host-confirmed successful worktree creation history; not a live path check. */
   readonly hasCreatedWorktree?: boolean;
+  readonly pinned?: boolean;
+  readonly sectionId?: string;
   /** Host-confirmed latest terminal turn has not been read in this client. */
   readonly hasUnreadTurn?: boolean;
   readonly sessionId: string;
