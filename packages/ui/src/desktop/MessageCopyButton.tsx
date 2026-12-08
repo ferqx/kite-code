@@ -14,10 +14,10 @@ import { Button } from './ui';
 export type MessageCopyRole = 'user' | 'assistant' | 'agent_result';
 
 export function MessageEditButton({
-  disabled,
+  blocked,
   onClick,
 }: {
-  disabled?: boolean;
+  blocked?: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
@@ -28,7 +28,8 @@ export function MessageEditButton({
       className="message-copy"
       title="编辑并重发"
       aria-label="编辑并重发"
-      disabled={disabled}
+      data-message-edit=""
+      aria-disabled={blocked || undefined}
       onClick={onClick}
     >
       <HugeiconsIcon icon={PencilEdit01Icon} />

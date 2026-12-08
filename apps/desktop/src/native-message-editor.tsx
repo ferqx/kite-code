@@ -25,7 +25,6 @@ type Draft = {
   hasAttachments: boolean;
   loading?: boolean;
   sending?: boolean;
-  error?: string;
   unknown?: boolean;
 };
 
@@ -90,7 +89,12 @@ function editError(code?: string) {
   if (code === 'message_edit_attachment_unavailable') return '原附件已不可用，未重发消息。';
   if (code?.includes('artifact') || code?.includes('attachment'))
     return '原附件暂不可读取，编辑内容已保留，请重试。';
-  if (code === 'context_execution_unsettled') return '原会话还有未结算的工作，完成后可以重试。';
+  if (code === 'context_execution_unsettled' || code === 'session_busy')
+    return '原会话还有任务或消息尚未处理完。请等它们结束后再重发。';
+  if (code === 'workspace_identity_unavailable') return '当前工作区不可用。请核对工作区后再重发。';
+  if (code === 'model_unavailable') return '所选模型暂不可用。请选择可用模型后再重发。';
+  if (code === 'context_boundary_unpaired')
+    return '这条消息之前的工具记录不完整。请选择其他消息重发。';
   if (code === 'native_selection_changed' || code === 'context_selection_changed')
     return '会话状态已变化，编辑内容已保留。请重试。';
   if (code === 'message_edit_cancelled') return '已停止本次发送，编辑内容已保留。';
@@ -103,7 +107,13 @@ type AcceptedEdit = Pick<Draft, 'storeId' | 'sessionId' | 'message' | 'text'> & 
   inputCommandId: string;
 };
 
-export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | undefined) {
+const editOutcomeUnknown = '重发结果待确认。请点击「查询重发结果」。';
+
+export function useNativeMessageEditor(
+  bridge: NativeBridge,
+  scope: Scope | undefined,
+  report: (message?: string) => void,
+) {
   const key = scope && JSON.stringify([scope.storeId, scope.sessionId]);
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const [accepted, setAccepted] = useState(new Map<string, AcceptedEdit>());
@@ -161,12 +171,10 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
           setDraft((value) =>
             value?.commandId === commandId ? { ...value, text, loading: false } : value,
           ),
-        () =>
-          setDraft((value) =>
-            value?.commandId === commandId
-              ? { ...value, error: '无法读取原消息全文。请取消后重试。' }
-              : value,
-          ),
+        () => {
+          if (opening.current.get(key) === commandId)
+            report('无法读取原消息全文。请取消后重新打开编辑。');
+        },
       );
   }
   function closeDraft(restoreFocus: boolean) {
@@ -190,7 +198,8 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
   }
   function cancelWaiting(scope: Scope) {
     if (!key || !draft || !sending.current.delete(key)) return;
-    setDraft({ ...draft, sending: false, unknown: true, error: '已取消等待，可查询原重发结果。' });
+    setDraft({ ...draft, sending: false, unknown: true });
+    report(editOutcomeUnknown);
     void bridge
       .request({
         method: 'messageEdit.cancel',
@@ -216,7 +225,8 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
     if (!draft.text.trim() && !draft.hasAttachments) return;
     const attempt = Symbol();
     sending.current.set(key, attempt);
-    setDraft({ ...draft, sending: true, error: undefined });
+    report();
+    setDraft({ ...draft, sending: true });
     const check = () => {
       if (!current()) throw Error('message_edit_source_changed');
     };
@@ -271,25 +281,12 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
           commandId: result.phase === 'failed' ? crypto.randomUUID() : draft.commandId,
           sending: false,
           unknown: result.phase === 'unknown',
-          error:
-            result.phase === 'unknown'
-              ? '重发结果待确认，请查询原操作。'
-              : result.phase === 'failed'
-                ? editError(result.error)
-                : undefined,
         });
+        if (result.phase === 'unknown') report(editOutcomeUnknown);
+        if (result.phase === 'failed') report(editError(result.error));
       }
     } catch (error) {
       if (sending.current.get(key) !== attempt) return;
-      if (error instanceof Error && error.message === 'native_read_timeout') {
-        setDraft({
-          ...draft,
-          sending: false,
-          unknown: true,
-          error: '重发结果待确认，请查询原操作。',
-        });
-        return;
-      }
       const code = (error as { code?: string })?.code;
       const uncertain = requested && (!code || code === 'native_request_failed');
       setDraft((value) =>
@@ -299,10 +296,10 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
               commandId: uncertain || draft.unknown ? value.commandId : crypto.randomUUID(),
               sending: false,
               unknown: uncertain || draft.unknown,
-              error: uncertain ? '重发结果待确认，请查询原操作。' : editError(code),
             }
           : value,
       );
+      report(uncertain || draft.unknown ? editOutcomeUnknown : editError(code));
     } finally {
       if (sending.current.get(key) === attempt) sending.current.delete(key);
     }
@@ -310,12 +307,12 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
   function render(
     scope: Scope,
     model: NativeModelChoice | undefined,
-    editBlocked: boolean,
+    editBlockReason: string | undefined,
     current: () => boolean,
   ) {
     if (!draft) return null;
     const busy = !!draft.sending;
-    const sendBlocked = editBlocked && !draft.unknown;
+    const sendBlockReason = draft.unknown ? undefined : editBlockReason;
     const actionLabel = draft.unknown ? '查询重发结果' : '发送';
     return (
       <form
@@ -323,7 +320,9 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
         aria-label="编辑并重发"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!sendBlocked) void send(scope, model, current);
+          if (busy) return;
+          if (sendBlockReason) report(sendBlockReason);
+          else void send(scope, model, current);
         }}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
@@ -365,23 +364,19 @@ export function useNativeMessageEditor(bridge: NativeBridge, scope: Scope | unde
             size="sm"
             disabled={
               busy ||
-              sendBlocked ||
               draft.loading ||
-              (!draft.unknown && !model?.modelId) ||
-              (!draft.text.trim() && !draft.hasAttachments)
+              (!sendBlockReason &&
+                ((!draft.unknown && !model?.modelId) ||
+                  (!draft.text.trim() && !draft.hasAttachments)))
             }
             aria-busy={busy}
+            aria-disabled={!!sendBlockReason || undefined}
             aria-label={actionLabel}
           >
             {busy && <Spinner size={14} aria-hidden="true" />}
             {actionLabel}
           </Button>
         </div>
-        {draft.error && (
-          <p role="alert" className="message-edit-error">
-            {draft.error}
-          </p>
-        )}
       </form>
     );
   }

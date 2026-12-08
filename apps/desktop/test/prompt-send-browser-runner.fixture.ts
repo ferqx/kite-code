@@ -2523,13 +2523,21 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     await original.waitFor();
     await original.hover();
     const edit = original.getByRole('button', { name: '编辑并重发' });
+    const toast = page.locator('.native-toast-card');
     await page.waitForFunction(() => {
       const metadata = document.querySelector('[data-message-id="original-input"] .message-meta');
       return metadata && Number(getComputedStyle(metadata).opacity) > 0.95;
     });
     await screenshot('reading');
     await page.evaluate(() => window.promptSendFixture.setMessageEditWork('run'));
-    await edit.and(page.locator(':disabled')).waitFor({ state: 'attached' });
+    await edit.and(page.locator('[aria-disabled="true"]')).waitFor({ state: 'attached' });
+    assert.equal(await toast.count(), 0);
+    await edit.press('Enter');
+    await toast.getByText('当前会话正在执行。请等这一轮结束后再重发。').waitFor();
+    assert.equal(await original.getByRole('textbox', { name: '编辑用户消息' }).count(), 0);
+    assert.equal(await edit.evaluate((element) => element === document.activeElement), true);
+    assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
+    await toast.getByRole('button', { name: '关闭提示' }).click();
     await page.evaluate(() => window.promptSendFixture.setMessageEditWork('idle'));
     await edit.click();
     const editor = original.getByRole('textbox', { name: '编辑用户消息' });
@@ -2575,10 +2583,26 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     await edit.click();
     await editor.fill('已修改的问题');
     await original.getByText('原消息附件.pdf').waitFor();
-    for (const kind of ['run', 'job'] as const) {
+    for (const [kind, reason] of [
+      ['run', '当前会话正在执行'],
+      ['child', '子 Agent 尚未结束'],
+      ['job', '后台 Shell 尚未结束'],
+      ['unknown', '当前会话有任务的结果待确认'],
+    ] as const) {
       await page.evaluate((work) => window.promptSendFixture.setMessageEditWork(work), kind);
-      await send.and(page.locator(':disabled')).waitFor({ state: 'attached' });
-      await editor.evaluate((element) => (element as HTMLTextAreaElement).form!.requestSubmit());
+      const blocked = send.and(page.locator('[aria-disabled="true"]'));
+      await blocked.waitFor({ state: 'attached' });
+      const editorBefore = await editor.boundingBox();
+      const sendBefore = await send.boundingBox();
+      assert.equal(await toast.count(), 0);
+      if (kind === 'run')
+        await editor.evaluate((element) => (element as HTMLTextAreaElement).form!.requestSubmit());
+      else if (theme === 'dark') await blocked.press('Enter');
+      else await blocked.click({ force: true });
+      await toast.getByText(reason, { exact: false }).waitFor();
+      assert.equal(await original.getByRole('alert').count(), 0);
+      assert.deepEqual(await editor.boundingBox(), editorBefore);
+      assert.deepEqual(await send.boundingBox(), sendBefore);
       assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
       assert.equal(await editor.inputValue(), '已修改的问题');
       assert.equal(await originalReply.isVisible(), true);
@@ -2586,8 +2610,10 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
         await original.getByRole('button', { name: '取消', exact: true }).isEnabled(),
         true,
       );
+      if (kind === 'job') await screenshot('background-shell-blocked');
+      await toast.getByRole('button', { name: '关闭提示' }).click();
       await page.evaluate(() => window.promptSendFixture.setMessageEditWork('idle'));
-      await send.and(page.locator(':enabled')).waitFor({ state: 'attached' });
+      await send.and(page.locator(':enabled:not([aria-disabled="true"])')).waitFor();
     }
     await send.click();
     assert.equal(await send.isDisabled(), true);
@@ -2604,20 +2630,34 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     assert.equal(await send.locator('[data-slot="spinner"]').isVisible(), true);
     assert.equal((await send.boundingBox())?.width, sendWidth);
     await screenshot('pending');
-    await page.evaluate(() => window.promptSendFixture.settleMessageEdit('failed'));
-    await original.getByRole('alert').waitFor();
+    const failure = theme === 'dark' ? 'unsettled' : 'failed';
+    if (failure === 'unsettled')
+      await page.evaluate(() => window.promptSendFixture.settleMessageEdit('unsettled'));
+    else await page.evaluate(() => window.promptSendFixture.settleMessageEdit('failed'));
+    await toast
+      .getByText(failure === 'unsettled' ? '原会话还有任务或消息尚未处理完' : '原附件已不可用', {
+        exact: false,
+      })
+      .waitFor();
+    assert.equal(await original.getByRole('alert').count(), 0);
     await originalReply.waitFor();
     assert.equal(await editor.inputValue(), '已修改的问题');
     await screenshot('failed');
+    const cancelWaiting = theme === 'light';
+    if (!cancelWaiting) await page.clock.install();
     await send.click();
     await page.waitForFunction(() => window.promptSendFixture.posts.length === 2);
-    assert.equal(await original.getByRole('alert').count(), 0);
-    await page.getByRole('button', { name: 'Session B', exact: true }).click();
-    await original.waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await toast.waitFor({ state: 'detached' });
+    if (cancelWaiting) {
+      await page.getByRole('button', { name: 'Session B', exact: true }).click();
+      await original.waitFor({ state: 'detached' });
+      await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    }
     await send.locator('[data-slot="spinner"]').waitFor();
     assert.equal(await editor.inputValue(), '已修改的问题');
-    await original.getByRole('button', { name: '取消等待' }).click();
+    if (cancelWaiting) await original.getByRole('button', { name: '取消等待' }).click();
+    else await page.clock.fastForward(25_000);
+    await toast.getByText('重发结果待确认。请点击「查询重发结果」。').waitFor();
     assert.equal(await send.count(), 0);
     assert.equal(await original.locator('[data-slot="spinner"]').count(), 0);
     assert.equal(await editor.inputValue(), '已修改的问题');
@@ -2625,6 +2665,7 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     await page.getByRole('button', { name: 'Session B', exact: true }).click();
     await original.waitFor({ state: 'detached' });
     await page.evaluate(() => window.promptSendFixture.settleMessageEdit('unknown'));
+    assert.equal(await toast.count(), 0);
     assert.equal(await original.count(), 0);
     assert.equal(
       await page.evaluate(() => window.promptSendFixture.messageEditSelectionPending()),
@@ -2633,16 +2674,26 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     await page.getByRole('button', { name: 'Session A', exact: true }).click();
     await originalReply.waitFor();
     await original.getByRole('button', { name: '查询重发结果' }).click();
-    await page.waitForFunction(() => window.promptSendFixture.posts.length === 4);
+    const methods = [
+      'messageEdit.send',
+      'messageEdit.send',
+      ...(cancelWaiting ? ['messageEdit.cancel'] : []),
+      'messageEdit.lookup',
+    ];
+    await page.waitForFunction(
+      (count) => window.promptSendFixture.posts.length === count,
+      methods.length,
+    );
     const posts = await page.evaluate(() => window.promptSendFixture.posts);
     assert.deepEqual(
       posts.map((post) => post.method),
-      ['messageEdit.send', 'messageEdit.send', 'messageEdit.cancel', 'messageEdit.lookup'],
+      methods,
     );
+    const lookup = posts.at(-1);
     assert.ok(
       posts[0]?.method === 'messageEdit.send' &&
         posts[1]?.method === 'messageEdit.send' &&
-        posts[3]?.method === 'messageEdit.lookup',
+        lookup?.method === 'messageEdit.lookup',
     );
     assert.deepEqual(Object.keys(posts[0]).sort(), [
       'commandId',
@@ -2657,7 +2708,7 @@ async function verifyMessageEdit(theme: 'light' | 'dark', width: number) {
     assert.equal(posts[0].modelId, 'model-a');
     assert.equal(posts[0].reasoningEffort, 'medium');
     assert.notEqual(posts[0].commandId, posts[1].commandId);
-    assert.equal(posts[1].commandId, posts[3].commandId);
+    assert.equal(posts[1].commandId, lookup.commandId);
     await page.evaluate(() => window.promptSendFixture.settleMessageEdit('applied'));
     await page.waitForFunction(() => window.promptSendFixture.messageEditSelectionPending());
     await originalReply.waitFor({ state: 'detached' });
