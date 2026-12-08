@@ -566,7 +566,11 @@ test('HTTP command.cancel targets the original command and rejects a stale Store
 }, 15_000);
 
 test('an SSE subscription over its own buffer limit closes locally without affecting commands', async () => {
-  const data = await fixture({ sseMaxBufferedBytes: 8 });
+  const data = await fixture({
+    // A successful ordinary turn needs a visible model response.
+    responses: [[{ type: 'text_delta', text: 'Hello from the fixed model.' }, finish]],
+    sseMaxBufferedBytes: 8,
+  });
   try {
     await data.create();
     const response = await data.request(`/v1/events?storeId=${data.startup.storeId}&after=0`);
@@ -580,7 +584,9 @@ test('an SSE subscription over its own buffer limit closes locally without affec
     });
     expect(accepted.status).toBe(202);
     await data.runtime.waitForCommand('work');
-    expect((await data.runtime.getView('session')).runs[0]!.status).toBe('completed');
+    expect(await assertDirectInput(data.runtime, 'work', 'Hello')).toMatchObject({
+      status: 'completed',
+    });
   } finally {
     await data.close();
   }
