@@ -1,16 +1,15 @@
 import type { Execution, Run } from '@kite-ai/client';
 import type { NativeExecutionObservation, NativeState } from './native-bridge';
 
+export function nativeExecutionUnsettled({ status }: Pick<Execution, 'status'>): boolean {
+  return ['planned', 'dispatching', 'running', 'outcome_unknown'].includes(status);
+}
+
 export function nativeHasUnsettledWork(
   runs: readonly Pick<Run, 'isActive'>[] | undefined,
   executions: readonly Pick<Execution, 'status'>[] | undefined,
 ): boolean {
-  return !!(
-    runs?.some((run) => run.isActive) ||
-    executions?.some(({ status }) =>
-      ['planned', 'dispatching', 'running', 'outcome_unknown'].includes(status),
-    )
-  );
+  return !!(runs?.some((run) => run.isActive) || executions?.some(nativeExecutionUnsettled));
 }
 
 /** Match readonly facts to the exact reading; never manufacture a NativeSelection. */

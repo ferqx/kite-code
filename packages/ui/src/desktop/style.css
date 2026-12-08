@@ -1108,9 +1108,6 @@ body {
     flex-wrap: wrap;
     gap: 6px;
   }
-  .message-edit-error {
-    color: var(--destructive);
-  }
   .message.assistant > .message-meta > .message-copy:first-child {
     margin-inline-start: calc(-1 * var(--message-copy-inline-inset));
   }
@@ -3516,7 +3513,9 @@ body {
 .kite-client .message-edit-actions > [data-variant="outline"]:hover:enabled {
   background: var(--control-hover);
 }
-.kite-client .message-edit-actions > button:disabled {
+.kite-client .message-edit-actions > button:disabled,
+.kite-client .message-edit-actions > button[aria-disabled="true"],
+.kite-client [data-message-edit][aria-disabled="true"] {
   opacity: 0.55;
 }
 .kite-client .message-edit-actions > button[aria-busy="true"] {

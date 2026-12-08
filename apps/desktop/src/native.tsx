@@ -67,7 +67,7 @@ import type {
   NativeFileChangeDetail,
 } from './file-changes-bridge';
 import { inputImageCount } from './input-images-bridge';
-import { editableUserMessage } from './message-edit';
+import { editableUserMessage, messageEditWorkBlock } from './message-edit';
 import { forkReplySource } from './message-fork';
 import {
   nativeAgentActivityForTool,
@@ -127,7 +127,7 @@ import {
 import { NativeDisplayCache } from './native-display-cache';
 import { useNativeEnvironment } from './native-environment';
 import { useNativeErrorFeedback } from './native-error-feedback';
-import { nativeExecutionObservation, nativeHasUnsettledWork } from './native-execution-observation';
+import { nativeExecutionObservation } from './native-execution-observation';
 import { NativeExtensions } from './native-extensions';
 import { NativeOperationDiff } from './native-file-changes';
 import { NativeFilePreviewStatus } from './native-file-preview-status';
@@ -7695,7 +7695,7 @@ function NativeDesktopContent({
           historyEpoch: state.historyEpoch ?? 0,
         }
       : undefined;
-  const messageEditor = useNativeMessageEditor(bridge, editorScope);
+  const messageEditor = useNativeMessageEditor(bridge, editorScope, showOperationMessage);
   const { acceptedTarget: accepted, acknowledge: acknowledgeMessageEdit } = messageEditor;
   const acceptedTarget =
     accepted &&
@@ -9165,8 +9165,17 @@ function NativeDesktopContent({
     !directory?.unavailable;
   const messageActionsBlocked =
     !messageReadAvailable || !!activeExecutionRun || executionUnconfirmed;
-  const editActionsBlocked =
-    messageActionsBlocked || nativeHasUnsettledWork(executionRuns, executionRecords);
+  const editBlockReason = useMemo(() => {
+    if (!messageReadAvailable) return '会话记录暂不可用。请等记录恢复后再重发。';
+    if (executionUnconfirmed) return '当前会话的执行状态待核实。请稍后再试。';
+    return messageEditWorkBlock(selection?.session.id, executionRuns, executionRecords);
+  }, [
+    messageReadAvailable,
+    executionUnconfirmed,
+    selection?.session.id,
+    executionRuns,
+    executionRecords,
+  ]);
   const messageForks = state?.sessionSubmissions ?? [];
   const forkScope =
     editorScope &&
@@ -9432,7 +9441,7 @@ function NativeDesktopContent({
       return messageEditor.render(
         editorScope,
         confirmedNextModel,
-        editActionsBlocked,
+        editBlockReason,
         () =>
           generation.current === editorScope.generation &&
           selected.current === editorScope.sessionId &&
@@ -9951,7 +9960,7 @@ function NativeDesktopContent({
     )
       ? [
           ...sharedHistoryFacts,
-          editActionsBlocked,
+          editBlockReason,
           messageActionsBlocked,
           canForkMessage,
           plainPrefix,
@@ -9974,7 +9983,7 @@ function NativeDesktopContent({
             !!messageEditor.draft,
           );
         if (row.role === 'user' && editableUserMessage(original)) {
-          facts.push(editActionsBlocked, editorScope?.sessionId, !!messageEditor.draft);
+          facts.push(editBlockReason, editorScope?.sessionId, !!messageEditor.draft);
           if (isEditingMessage(row.id))
             facts.push(
               messageEditor.draft,
@@ -10385,8 +10394,13 @@ function NativeDesktopContent({
           <>
             {editableUserMessage(message) && (
               <MessageEditButton
-                disabled={!!messageEditor.draft || editActionsBlocked}
-                onClick={(event) => messageEditor.open(message, editorScope, event.currentTarget)}
+                blocked={!!messageEditor.draft || !!editBlockReason}
+                onClick={(event) => {
+                  if (messageEditor.draft)
+                    showOperationMessage('请先发送或取消当前正在编辑的消息。');
+                  else if (editBlockReason) showOperationMessage(editBlockReason);
+                  else messageEditor.open(message, editorScope, event.currentTarget);
+                }}
               />
             )}
             {canForkMessage && canForkReply(model, message) && (

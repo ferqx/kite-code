@@ -105,7 +105,8 @@ let messageFork: NativeSessionSubmission | undefined;
 let finishMessageFork: ((phase: 'applied' | 'unknown' | 'failed') => void) | undefined;
 let finishMessageForkSelection: (() => void) | undefined;
 let messageForkSelectionAdmitted = !!persisted?.histories.some(([id]) => id === 'message-fork');
-let finishMessageEdit: ((outcome: 'failed' | 'unknown' | 'applied') => void) | undefined;
+type MessageEditOutcome = 'failed' | 'unsettled' | 'unknown' | 'applied';
+let finishMessageEdit: ((outcome: MessageEditOutcome) => void) | undefined;
 let finishMessageEditSelection: (() => void) | undefined;
 type FixtureCompressionResult = boolean | { code: string } | { error: string };
 let finishCompression: ((result: FixtureCompressionResult) => void) | undefined;
@@ -471,11 +472,18 @@ const bridge: NativeBridge = {
       (request.method === 'messageEdit.send' || request.method === 'messageEdit.lookup')
     ) {
       posts.push(request);
-      const outcome = await new Promise<'failed' | 'unknown' | 'applied'>((resolve) => {
+      const outcome = await new Promise<MessageEditOutcome>((resolve) => {
         finishMessageEdit = resolve;
       });
       if (outcome !== 'applied')
-        return { kind: 'messageEdit.result', phase: outcome, error: 'artifact_not_found' };
+        return {
+          kind: 'messageEdit.result',
+          phase: outcome === 'unsettled' ? 'failed' : outcome,
+          error:
+            outcome === 'unsettled'
+              ? 'context_execution_unsettled'
+              : 'message_edit_attachment_unavailable',
+        };
       const id = request.sessionId;
       const edited = posts.filter((post) => post.method === 'messageEdit.send').at(-1);
       if (edited?.method !== 'messageEdit.send') throw Error('missing_edit');
@@ -919,13 +927,13 @@ const control = {
     if (!finish) throw Error('missing_message_fork_selection');
     finish();
   },
-  settleMessageEdit(outcome: 'failed' | 'unknown' | 'applied') {
+  settleMessageEdit(outcome: MessageEditOutcome) {
     const finish = finishMessageEdit;
     finishMessageEdit = undefined;
     if (!finish) throw Error('missing_message_edit');
     finish(outcome);
   },
-  setMessageEditWork(kind: 'run' | 'job' | 'idle') {
+  setMessageEditWork(kind: 'run' | 'job' | 'child' | 'unknown' | 'idle') {
     if (!withMessageEdit) throw Error('missing_message_edit_fixture');
     const id = 'edit-other-work';
     const previous = runs.get('a')!.filter((run) => run.id !== id);
@@ -946,7 +954,14 @@ const control = {
         : previous,
     );
     editRunningJob =
-      kind === 'job' ? { ...backgroundItem().execution, sessionId: 'a', result: null } : undefined;
+      kind === 'idle' || kind === 'run'
+        ? undefined
+        : {
+            ...backgroundItem(1, kind === 'child').execution,
+            sessionId: 'a',
+            status: kind === 'unknown' ? 'outcome_unknown' : 'running',
+            result: null,
+          };
     transport.publish();
   },
   messageEditSelectionPending: () => !!finishMessageEditSelection,
