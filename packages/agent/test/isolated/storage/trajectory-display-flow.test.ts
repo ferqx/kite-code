@@ -14,6 +14,7 @@ import { projectTrajectory, type TrajectoryEvent } from '@kite-ai/trajectory';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { JobDefinition, JobEvent } from '../../../src/extensions';
 import { createTaskExtension } from '../../../src/extensions/task';
+import { readModelIdentifier } from '../../../src/model-identifier';
 import { createRuntime, type RuntimeOptions } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage/types';
@@ -288,7 +289,7 @@ test('real writer exposes bounded public user/reply snippets while exact full bo
   }
 }, 20000);
 
-test('real Runtime writer seals one Shell Job target for launch/read/wait and keeps timeout distinct from terminal outcome', async () => {
+test('real Runtime writer seals one compatibility Shell Job target for launch/read/wait and keeps timeout distinct from terminal outcome', async () => {
   let release!: () => void;
   const done = new Promise<void>((resolve) => {
     release = resolve;
@@ -333,13 +334,13 @@ test('real Runtime writer seals one Shell Job target for launch/read/wait and ke
     async *stream(_request: ModelRequest) {
       if (stage > 0) {
         const starter = (await f.store.listExecutions('s')).find(
-          (row) => row.definitionId === 'shell.execute',
+          (row) => row.definitionId === 'shell.launch',
         )!;
         handle = String(object(object(starter.result).details).shell_id);
       }
       switch (stage++) {
         case 0:
-          yield* call('shell_execute', { command: 'echo PRIVATE_TOKEN', background: true });
+          yield* call('shell_launch', { key: 'trajectory-fixture', command: 'echo PRIVATE_TOKEN' });
           break;
         case 1:
           yield* call('shell_wait', { shell_id: handle, wait_ms: 0 });
@@ -359,18 +360,32 @@ test('real Runtime writer seals one Shell Job target for launch/read/wait and ke
       }
     },
   };
+  const shell = createShellExtension({ job });
   f = await fixture({
     model,
     modelId: 'alias',
     permissions,
-    extensions: [createShellExtension({ job })],
+    extensions: [
+      {
+        ...shell,
+        // Drive retained compatibility operations in this isolated Runtime. The
+        // production model presents exec_command / poll_command instead.
+        tools: shell.tools?.map((tool) => {
+          if (tool.id === 'shell.launch' || tool.id === 'shell.wait')
+            return { ...tool, model: { ...tool.model!, hidden: false } };
+          if (tool.id === 'shell.read')
+            return { ...tool, model: { name: 'shell_read', snakeCase: true } };
+          return tool;
+        }),
+      },
+    ],
   });
   try {
     await f.start();
     const events = await f.events(),
       executions = await f.store.listExecutions('s');
     const target = executions.find((row) => row.kind === 'job')!,
-      starter = executions.find((row) => row.definitionId === 'shell.execute')!;
+      starter = executions.find((row) => row.definitionId === 'shell.launch')!;
     expect(starts).toBe(1);
     expect(target.parentExecutionId).toBe(starter.id);
     const shellFacts = events.filter(
@@ -447,110 +462,159 @@ test('real Runtime writer seals one Shell Job target for launch/read/wait and ke
   }
 }, 20000);
 
-test('real child admission and observation preserve exact carrier/child identities without treating accepted as completed', async () => {
-  let stage = 0,
-    agentId = '',
-    workRef = '';
-  let f!: Awaited<ReturnType<typeof fixture>>;
-  const model: ModelAdapter = {
-    async *stream() {
-      if (stage > 0) {
-        const spawn = (await f.store.listExecutions('s')).find(
-          (row) => row.definitionId === 'task.spawn',
-        )!;
-        const receipt = object(object(spawn.result).details);
-        agentId = String(receipt.agent_id);
-        workRef = String(receipt.work_ref);
-      }
-      switch (stage++) {
-        case 0:
-          yield* call('spawn_agent', { prompt: 'PRIVATE delegated prompt', task_name: '回归检查' });
-          break;
-        case 1:
-          yield* call('wait_agent_events', { work_refs: [workRef], wait_ms: 0 });
-          break;
-        case 2:
-          yield* call('send_agent_message', { agent_id: agentId, content: 'PRIVATE message' });
-          break;
-        default:
-          yield finish;
-      }
-    },
-  };
-  f = await fixture({
-    model,
-    modelId: 'parent',
-    modelConcurrency: 2,
-    permissions,
-    extensions: [
-      createTaskExtension({
-        roles: [{ id: 'worker', configurationId: 'worker', description: 'Worker' }],
-      }),
-    ],
-    childConfigurations: [
-      {
-        id: 'worker',
-        version: '1',
-        model: createFixedModel([[finish]]),
-        modelId: 'child',
-        toolIds: [],
-        snapshot: {},
-      },
-    ],
-  });
-  try {
-    await f.start();
-    const events = await f.events(),
-      executions = await f.store.listExecutions('s');
-    const carrier = executions.find((row) => row.kind === 'job' && row.childSessionId === agentId)!;
-    expect(carrier).toBeDefined();
-    expect(executions.find((row) => row.definitionId === 'task.message')?.result).toMatchObject({
-      outcome: 'succeeded',
+for (const selection of ['single', 'multiple', 'unknown'] as const)
+  test(`real child admission and ${selection} observation preserve exact ownership without inventing a singular carrier`, async () => {
+    let releaseChildren!: () => void;
+    const childReady = new Promise<void>((resolve) => {
+      releaseChildren = resolve;
     });
-    const spawn = [...events]
-      .reverse()
-      .find((event) => event.kind === 'tool' && event.attributes.display?.operation === 'spawn');
-    expect(spawn).toMatchObject({
-      attributes: {
-        display: {
-          kind: 'task',
-          summary: '回归检查',
-          accepted: true,
+    let stage = 0,
+      agentId = '',
+      target = '',
+      dispatchIds: string[] = [];
+    let f!: Awaited<ReturnType<typeof fixture>>;
+    const model: ModelAdapter = {
+      async *stream() {
+        if (stage > 0) {
+          const spawns = (await f.store.listExecutions('s')).filter(
+            (row) => row.definitionId === 'task.spawn' && row.status === 'succeeded',
+          );
+          const receipts = spawns.map((spawn) => object(object(spawn.result).details));
+          agentId = String(receipts[0]!.agent_id);
+          target = String(receipts[0]!.target);
+          dispatchIds = receipts.map((receipt) =>
+            readModelIdentifier(String(receipt.work_ref).slice(3)),
+          );
+        }
+        switch (stage++) {
+          case 0:
+            for (const name of selection === 'multiple' ? ['回归检查', '补充检查'] : ['回归检查'])
+              yield {
+                type: 'tool_call',
+                id: crypto.randomUUID(),
+                name: 'spawn_agent',
+                arguments: JSON.stringify({ message: 'PRIVATE delegated prompt', task_name: name }),
+              };
+            yield { ...finish, reason: 'tool_calls' };
+            break;
+          case 1:
+            yield* call('send_agent_message', { target, message: 'PRIVATE message' });
+            break;
+          case 2:
+            releaseChildren();
+            yield* call('wait_agent', {
+              dispatch_ids: selection === 'unknown' ? [crypto.randomUUID()] : dispatchIds,
+            });
+            break;
+          default:
+            yield finish;
+        }
+      },
+    };
+    const task = createTaskExtension({
+      roles: [{ id: 'worker', configurationId: 'worker', description: 'Worker' }],
+    });
+    f = await fixture({
+      model,
+      modelId: 'parent',
+      modelConcurrency: 3,
+      permissions,
+      extensions: [task],
+      childConfigurations: [
+        {
+          id: 'worker',
+          version: '1',
+          model: {
+            async *stream() {
+              await childReady;
+              yield finish;
+            },
+          },
+          modelId: 'child',
+          toolIds: [],
+          snapshot: {},
+        },
+      ],
+    });
+    try {
+      await f.start();
+      const events = await f.events(),
+        executions = await f.store.listExecutions('s');
+      const carrier = executions.find(
+        (row) => row.kind === 'job' && row.childSessionId === agentId,
+      )!;
+      expect(carrier).toBeDefined();
+      expect(executions.find((row) => row.definitionId === 'task.message')?.result).toMatchObject({
+        outcome: 'succeeded',
+      });
+      const spawn = [...events]
+        .reverse()
+        .find(
+          (event) =>
+            event.kind === 'tool' &&
+            event.attributes.display?.operation === 'spawn' &&
+            event.attributes.display.targetExecutionId === carrier.id,
+        );
+      expect(spawn).toMatchObject({
+        attributes: {
+          display: {
+            kind: 'task',
+            summary: '回归检查',
+            accepted: true,
+            targetExecutionId: carrier.id,
+            targetExecutionOriginStoreId: f.storeId,
+            targetSessionId: agentId,
+          },
+        },
+      });
+      expect(spawn && 'display' in spawn.attributes && spawn.attributes.display).not.toHaveProperty(
+        'observedStatus',
+      );
+      const wait = executions.find((execution) => execution.definitionId === 'task.events')!;
+      expect(wait.status).toBe(selection === 'unknown' ? 'failed' : 'succeeded');
+      const observation = events.find(
+        (event) =>
+          event.kind === 'tool' &&
+          event.executionId === wait.id &&
+          event.phase === (selection === 'unknown' ? 'failed' : 'completed'),
+      );
+      expect(observation).toBeDefined();
+      const display =
+        observation && 'display' in observation.attributes && observation.attributes.display;
+      if (selection === 'single')
+        expect(display).toMatchObject({
+          operation: 'events',
           targetExecutionId: carrier.id,
           targetExecutionOriginStoreId: f.storeId,
           targetSessionId: agentId,
-        },
-      },
-    });
-    expect(spawn && 'display' in spawn.attributes && spawn.attributes.display).not.toHaveProperty(
-      'observedStatus',
-    );
-    expect(
-      events.some(
-        (event) =>
-          event.kind === 'tool' &&
-          event.attributes.display?.operation === 'events' &&
-          event.attributes.display.targetExecutionId === carrier.id,
-      ),
-    ).toBe(true);
-    const message = [...events]
-      .reverse()
-      .find((event) => event.kind === 'tool' && event.attributes.display?.operation === 'message');
-    expect(message).toMatchObject({
-      attributes: { display: { kind: 'task', targetSessionId: agentId } },
-    });
-    expect(
-      message && 'display' in message.attributes && message.attributes.display,
-    ).not.toHaveProperty('targetExecutionId');
-    expect(
-      JSON.stringify(
-        events.map((event) => 'display' in event.attributes && event.attributes.display),
-      ),
-    ).not.toContain('PRIVATE');
-  } finally {
-    await f.close();
-  }
-}, 20000);
+        });
+      else {
+        expect(display).toMatchObject({ operation: 'events' });
+        expect(display).not.toHaveProperty('targetExecutionId');
+        expect(display).not.toHaveProperty('targetSessionId');
+      }
+      expect(JSON.stringify(display)).not.toContain('agentEventObservation');
+      const message = [...events]
+        .reverse()
+        .find(
+          (event) => event.kind === 'tool' && event.attributes.display?.operation === 'message',
+        );
+      expect(message).toMatchObject({
+        attributes: { display: { kind: 'task', targetSessionId: agentId } },
+      });
+      expect(
+        message && 'display' in message.attributes && message.attributes.display,
+      ).not.toHaveProperty('targetExecutionId');
+      expect(
+        JSON.stringify(
+          events.map((event) => 'display' in event.attributes && event.attributes.display),
+        ),
+      ).not.toContain('PRIVATE');
+    } finally {
+      releaseChildren();
+      await f.close();
+    }
+  }, 20000);
 
 test('original Model and assistant Message facts seal exact output presence before material reads for inline and Artifact outputs', async () => {
   for (const mode of ['tool_only', 'text_and_tool', 'large_text', 'large_call'] as const) {

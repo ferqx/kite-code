@@ -4,7 +4,7 @@ import {
   trajectoryDisplaySchema,
 } from '@kite-ai/trajectory';
 import { canonicalJson } from '../../json';
-import { readModelIdentifier } from '../../model-identifier';
+import { modelIdentifier, readModelIdentifier } from '../../model-identifier';
 import { matchesModelRequestIdentity } from '../../model-request-identity';
 import { toolTrajectoryDisplay } from '../../trajectory/display';
 import type { Json } from '../types';
@@ -128,6 +128,108 @@ function childRunId(db: SqliteOperations, target: Row): string | undefined {
   return run ? String(run.id) : undefined;
 }
 
+function observedAgentEventTarget(
+  db: SqliteOperations,
+  row: Row,
+  args: Record<string, Json>,
+  details: Record<string, Json>,
+): Row | undefined {
+  const observation = object(details.agentEventObservation);
+  if (!observation) return;
+  let id: string;
+  try {
+    if (Array.isArray(args.dispatchIds)) {
+      if (
+        args.dispatchIds.length !== 1 ||
+        typeof args.dispatchIds[0] !== 'string' ||
+        args.workRefs !== undefined ||
+        args.workRef !== undefined
+      )
+        return;
+      const executionId = args.dispatchIds[0];
+      const dispatches = details.dispatches;
+      if (
+        !Array.isArray(dispatches) ||
+        dispatches.length !== 1 ||
+        object(dispatches[0])?.work_ref !== `aw_${modelIdentifier(executionId)}`
+      )
+        return;
+      id = executionId;
+    } else {
+      if (
+        args.dispatchIds !== undefined ||
+        (args.workRefs !== undefined && args.workRef !== undefined)
+      )
+        return;
+      const work =
+        Array.isArray(args.workRefs) && args.workRefs.length === 1
+          ? args.workRefs[0]
+          : args.workRefs === undefined
+            ? args.workRef
+            : undefined;
+      if (typeof work !== 'string' || !work.startsWith('aw_')) return;
+      id = readModelIdentifier(work.slice(3));
+    }
+    if (
+      typeof observation.nextSeq !== 'string' ||
+      !/^(0|[1-9][0-9]{0,18})$/.test(observation.nextSeq) ||
+      observation.scope !== canonicalJson([id])
+    )
+      return;
+  } catch {
+    // Unknown or malformed identity remains a plain observation.
+    return;
+  }
+  return ownedAgentTarget(db, row, id);
+}
+
+function ownedTaskMessageRecipient(
+  db: SqliteOperations,
+  row: Row,
+  args: Record<string, Json>,
+  details: Record<string, Json>,
+): string | undefined {
+  const recipient = object(details.agentMessageRecipient);
+  const target = args.agentId;
+  if (
+    typeof target !== 'string' ||
+    !/^a[1-9][0-9]{0,18}$/.test(target) ||
+    typeof recipient?.seq !== 'string' ||
+    target !== `a${recipient.seq}` ||
+    details.accepted !== true ||
+    details.delivery !== 'queued'
+  )
+    return;
+  const matches = db.rows(
+    `SELECT c.mail_target_session_id, c.request_json
+     FROM command c JOIN command origin ON origin.id=?
+     WHERE c.kind='agent.message' AND c.status='applied' AND c.mail_confirmed=1
+       AND c.extension_id='builtin.task' AND c.agent_source_execution_id=?
+       AND c.session_id=? AND c.origin_store_id=? AND c.subject_id=origin.subject_id
+       AND c.root_work_command_id=? AND c.root_work_seq=? LIMIT 2`,
+    row.origin_command_id!,
+    row.id!,
+    row.session_id!,
+    row.origin_store_id!,
+    row.root_work_command_id!,
+    row.root_work_seq!,
+  );
+  if (matches.length !== 1) return;
+  const mail = matches[0]!;
+  const request = object(parsed(mail.request_json));
+  if (
+    !request ||
+    request.stableTarget !== mail.mail_target_session_id ||
+    request.sourceExecutionId !== row.id ||
+    typeof request.carrierExecutionId !== 'string' ||
+    typeof mail.mail_target_session_id !== 'string' ||
+    request.targetSessionId !== mail.mail_target_session_id ||
+    !ownedAgentTarget(db, row, request.carrierExecutionId, mail.mail_target_session_id)
+  )
+    return;
+  return mail.mail_target_session_id;
+}
+
 /** Public target observations are sealed only after the original owner identity is verified. */
 export function trajectoryToolDisplay(
   db: SqliteOperations,
@@ -165,23 +267,49 @@ export function trajectoryToolDisplay(
   if (
     display.kind === 'task' &&
     details &&
-    typeof body?.content === 'string' &&
-    body.content === canonicalJson(details)
+    body?.outcome === 'succeeded' &&
+    typeof body.content === 'string'
   ) {
-    let id: string | undefined;
-    const work =
-      typeof details.work_ref === 'string'
-        ? details.work_ref
-        : Array.isArray(args.workRefs) && args.workRefs.length === 1
-          ? args.workRefs[0]
-          : args.workRef;
-    try {
-      if (typeof work === 'string' && work.startsWith('aw_'))
-        id = readModelIdentifier(work.slice(3));
-    } catch {
-      /* Unverified references remain plain observations. */
+    // Compare the original body without only the known, operation-specific host receipts.
+    const publicDetails = { ...details };
+    if (display.operation === 'events') delete publicDetails.agentEventObservation;
+    if (display.operation === 'message') delete publicDetails.agentMessageRecipient;
+    if (body.content !== canonicalJson(publicDetails))
+      return trajectoryDisplaySchema.parse(display);
+    if (
+      display.operation === 'message' &&
+      typeof args.agentId === 'string' &&
+      /^a[1-9][0-9]{0,18}$/.test(args.agentId)
+    ) {
+      const recipient = ownedTaskMessageRecipient(db, row, args, details);
+      if (recipient) display.targetSessionId = recipient;
+      return trajectoryDisplaySchema.parse(display);
     }
-    const target = id ? ownedAgentTarget(db, row, id, details.agent_id ?? args.agentId) : undefined;
+    let target: Row | undefined;
+    if (
+      display.operation === 'events' &&
+      (details.agentEventObservation !== undefined || args.dispatchIds !== undefined)
+    ) {
+      target = observedAgentEventTarget(db, row, args, details);
+    } else {
+      const work =
+        typeof details.work_ref === 'string'
+          ? details.work_ref
+          : Array.isArray(args.workRefs) && args.workRefs.length === 1
+            ? args.workRefs[0]
+            : args.workRef;
+      try {
+        if (typeof work === 'string' && work.startsWith('aw_'))
+          target = ownedAgentTarget(
+            db,
+            row,
+            readModelIdentifier(work.slice(3)),
+            details.agent_id ?? args.agentId,
+          );
+      } catch {
+        // Unverified references remain plain observations.
+      }
+    }
     if (target) {
       display.targetExecutionId = String(target.id);
       display.targetExecutionOriginStoreId = String(target.origin_store_id);
