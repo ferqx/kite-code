@@ -1,5 +1,5 @@
 import { ClientError, type Interaction, type Message } from '@kite-ai/client';
-import type { TrajectoryProjection } from '@kite-ai/trajectory';
+import { fallbackSessionTitle, type TrajectoryProjection } from '@kite-ai/trajectory';
 import {
   InteractionCard,
   isMcpSourceReview,
@@ -260,7 +260,7 @@ import {
 } from './native-worktree-preparation';
 import { isCommittedPlainDraftClear, reconciledNoteRevision } from './note-draft-revision';
 import { outputDraftLabel, outputDraftUri } from './output-files-bridge';
-import { firstInputDisplayTitle, promptTextForSend } from './prompt-text';
+import { promptTextForSend } from './prompt-text';
 import { cleanupNativeTrajectoryCaches } from './trajectory-bridge';
 import { useNativePermissionChange } from './use-native-permission-change';
 import type { NativeWorkspaceGitStatus } from './workspace-changes-bridge';
@@ -6963,7 +6963,7 @@ function NativeDesktopContent({
       : localFirstProgress?.text
     : undefined;
   const initialFirstTitle = useMemo(
-    () => (firstTitleText === undefined ? undefined : firstInputDisplayTitle(firstTitleText)),
+    () => (firstTitleText === undefined ? undefined : fallbackSessionTitle(firstTitleText)),
     [firstTitleText],
   );
   const visibleFirstPreparation =

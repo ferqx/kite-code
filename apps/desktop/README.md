@@ -217,7 +217,7 @@ Native 使用现有 SDK 的单次 `observe({reconnect:false})`，由 Main 原观
 
 同 generation／Store／Session／selection／historyEpoch 的 ready 与显式选择共用一次原激活结果；ready 水位更高时只补新鲜读取，失败或低于目标不能开放准入。Renderer 的 attach 若已带恢复选择，沿该准确结果建立模型、草稿和历史 reader，不再提交第二次 select。首次输入的后续原回执查询也沿用已经选中的 activation；读取失败由同 nonce 的既有只读重试恢复，不为准备页另起激活。实际重载原会话的协调 POST 从2次降为1次、View GET从9次降为6次，业务 POST 为0；这是该次请求计数，未取得 Native 启动耗时分布。
 
-[Native renderer](src/native.tsx)用本次首发的 Session ID 在所属项目顶部先显示临时行，并仅在原发起页选中它、显示会话顶栏。两处复用首条输入的临时标题，等真实目录中同 ID 的已保存标题接管，导航与菜单仍以正式目录为准。Store 在首条输入应用后发布正式目录行。局部准备失败或首发结果待核实时退回既有草稿或回执核对。首发和已有会话启动新轮均沿原命令身份显示“正在准备回复…”，实际 Run 和保存的对话接管原位置。正常的草稿保存与权限准入继续控制业务派发。[首发及续发 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)覆盖待保存、标题与单行接管、迟到响应及执行接管。
+[Native renderer](src/native.tsx)用本次首发的 Session ID 在所属项目顶部先显示临时行，并仅在原发起页选中它、显示会话顶栏。两处显示首条输入的临时标题，与 Store 共用[标题兜底格式化](../../packages/trajectory/src/session-title.ts)，等真实目录中同 ID 的已保存标题接管，导航与菜单仍以正式目录为准。Store 在首条输入应用后发布正式目录行。局部准备失败或首发结果待核实时退回既有草稿或回执核对。首发和已有会话启动新轮均沿原命令身份显示“正在准备回复…”，实际 Run 和保存的对话接管原位置。正常的草稿保存与权限准入继续控制业务派发。[首发及续发 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)覆盖待保存、标题与单行接管、迟到响应及执行接管。
 
 新对话准备页和普通首发等待选择接管时，[Native renderer](src/native.tsx)通过共享 SessionPage 隐藏摘要与右侧详情，浏览面板的标签恢复也停用。正式会话接管后可手动打开右栏，新会话的摘要采用独立的初始收起状态，防止宽窗自动展开或继承先前的摘要选择。已有会话的浏览标签按原会话范围恢复。[首发右栏回归](test/isolated/native-new-conversation-dom.test.tsx)从打开右栏的已有会话切入新对话并扣住选择回执，核对右栏隐藏、标题与回复占位同步、输入焦点和正式会话接管。
 

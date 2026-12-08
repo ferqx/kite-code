@@ -98,7 +98,7 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 
 2026-11-10 审查补验：内部 Model 接管时保留准确原 owner，迟到 disposer 不从已经退休的 live Job 反查 authority。上述 Runtime 整文件44项／495断言通过；新增组合先复现 Provider 忽略取消、Job 转 unknown 后迟到清理失败仍可被另一 Store 接管，修复后同实例后续业务可完成，失败 drain 保持 Store 可读及原物理 owner，另一 Store 无法取得新 owner，disposer 不重放。
 
-首条普通输入的标题兜底由启动前 Action 的原子 claim 保存，配置失败、首轮失败和空白仍保原文兜底，手动名称优先。新输入不调用旧分类流程或捕获分类修订；保留的 sessionInputMetadata 接点及 raw／decision／clarification 收据只服务准确历史来源解析。已发布／关闭的尝试不重开，历史读取不补发命名。
+首条普通输入的标题兜底由启动前 Action 的原子 claim 保存，配置失败、首轮失败和空白仍保原文兜底，手动名称优先。Store 与 Desktop 首发占位共用 [`fallbackSessionTitle`](../trajectory/src/session-title.ts)。新输入不调用旧分类流程或捕获分类修订；保留的 sessionInputMetadata 接点及 raw／decision／clarification 收据只服务准确历史来源解析。已发布／关闭的尝试不重开，历史读取不补发命名。
 
 Desktop 给会话绑定 `firstInputCommandId` 时，Store 按原输入、当前 owner 和稳定 Action Command ID 核验内部启动前 Action。首条输入应用前，会话在目录中保持隐藏，普通命令受理拒绝提交同 ID 的内部动作。[Service 标题回归](../../apps/service/test/isolated/session-title.test.ts)核首发的标题与业务 Run，[目录回归](test/isolated/storage/directory-owner-observation.test.ts)核首次准入和已登记动作的重复调用。
 

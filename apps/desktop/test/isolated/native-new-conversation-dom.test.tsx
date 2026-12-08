@@ -2836,28 +2836,31 @@ test('new conversations and pending first sends omit right-side content until Se
 });
 
 test('the first Session header and selected row share the title before the send receipt and through handoff', async () => {
-  for (const held of ['selection', 'models'] as const) {
+  for (const { held, input, initialTitle } of [
+    { held: 'selection', input: '11111111', initialTitle: '11111111' },
+    { held: 'models', input: '　雪🙂  1234567尾部', initialTitle: '雪🙂 1234567' },
+  ] as const) {
     const f = fixture(true);
     try {
       await act(async () => f.root.render(<NativeDesktop nativeWindow />));
       await f.until(() => !!f.host.querySelector('.native-window-titlebar'));
       await f.click('在 Workspace 中新建对话');
-      await f.edit('11111111');
+      await f.edit(input);
       await f.chooseModel();
       expect(f.host.querySelector('.session-header') === null).toBe(true);
       await f.click('发送首条消息');
       const row = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
       const header = f.host.querySelector('.session-header .breadcrumb strong')!;
-      expect(row.getAttribute('aria-label')).toBe('11111111');
-      expect(header.textContent).toBe('11111111');
+      expect(row.getAttribute('aria-label')).toBe(initialTitle);
+      expect(header.textContent).toBe(initialTitle);
       expect(row.disabled).toBe(true);
       expect(row.getAttribute('aria-current')).toBe('page');
       const editor = f.input()!;
       editor.focus();
       const send = await f.publishFirstCreation(false, false, '');
       expect(f.host.querySelector('.session-row[aria-current="page"]') === row).toBe(true);
-      expect(row.getAttribute('aria-label')).toBe('11111111');
-      expect(header.textContent).toBe('11111111');
+      expect(row.getAttribute('aria-label')).toBe(initialTitle);
+      expect(header.textContent).toBe(initialTitle);
       expect(row.disabled).toBe(false);
       expect(row.getAttribute('aria-current')).toBe('page');
       expect(row.classList.contains('selected')).toBe(true);

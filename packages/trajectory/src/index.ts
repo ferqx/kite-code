@@ -11,5 +11,6 @@ export * from './integrity';
 export * from './presentation';
 export * from './projection';
 export * from './reader';
+export * from './session-title';
 export * from './shell-output-preview';
 export * from './validation';
