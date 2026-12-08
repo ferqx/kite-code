@@ -2,6 +2,8 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   authorizationCheckInput,
   withoutTaskProjectionMarker,
@@ -14,6 +16,9 @@ import {
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import type { Json } from '../../../src/storage/types';
 
+const workspaceRoot = resolve('/owned');
+const shellCwd = resolve('/real/owned');
+
 function fixture() {
   const sql = new Database(':memory:');
   sql.exec(
@@ -23,7 +28,9 @@ function fixture() {
     ),
   );
   sql.run("INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,'store',1)");
-  sql.run("INSERT INTO workspace(id,root_uri,name) VALUES('w','file:///owned','owned')");
+  sql.run("INSERT INTO workspace(id,root_uri,name) VALUES('w',?,'owned')", [
+    pathToFileURL(workspaceRoot).href,
+  ]);
   for (const [id, parent] of [
     ['z-root', null],
     ['a-child', 'z-root'],
@@ -89,12 +96,12 @@ function fixture() {
             roleId: 'explore',
             roleVersion: '1',
             configuration: {
-              shell: { available: true, cwd: '/real/owned', envKeys: ['PATH'] },
+              shell: { available: true, cwd: shellCwd, envKeys: ['PATH'] },
               readOnlyTaskSource: {
                 id: 'builtin.task:read-only-assignment',
                 kind: 'task_role',
                 role: 'system',
-                scope: '/owned',
+                scope: workspaceRoot,
                 content: guidance,
                 digest: createHash('sha256').update(guidance).digest('hex'),
               },
@@ -440,9 +447,9 @@ test('durable task material retains pre-compression accepted corrections and exa
       'Inspect only source.ts; do not edit it.',
     ]);
     expect(material.role).toEqual({ id: 'explore', version: '1', guidance: f.guidance });
-    expect(material.workspaceRoot).toBe('/owned');
+    expect(material.workspaceRoot).toBe(workspaceRoot);
     expect(material.executionBase).toEqual({
-      cwd: '/real/owned',
+      cwd: shellCwd,
       source: 'frozen_shell_configuration',
       environmentKeys: ['PATH'],
     });
@@ -502,7 +509,7 @@ test('recorded reads select only literal task/command files in this Session, lat
       'current_operation',
     );
     expect(reads.find((entry) => entry.executionId === 'script')!.canonicalPath).toBe(
-      '/real/owned/validate.sh',
+      join(shellCwd, 'validate.sh'),
     );
     expect(reads.find((entry) => entry.executionId === 'first-page')!.selection).toEqual({
       fromLine: 1,
@@ -865,8 +872,8 @@ test('host facts come from the real Service snapshot layer for roots, one child-
       expect(material.availability).toBe('available');
       expect(material.executionBase).toMatchObject(
         shape === 'business-only'
-          ? { source: 'workspace_root', cwd: '/owned' }
-          : { source: 'frozen_shell_configuration', cwd: '/real/owned' },
+          ? { source: 'workspace_root', cwd: workspaceRoot }
+          : { source: 'frozen_shell_configuration', cwd: shellCwd },
       );
       expect(material.role).toMatchObject({
         id: child ? 'explore' : null,

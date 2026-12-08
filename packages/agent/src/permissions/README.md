@@ -54,6 +54,8 @@ AND 合成后若领域解释器未被共同选择，沿独立 generic checker �
 
 已配置审核器的空／无效答案或传输失败保存为原 check 失败。InteractionGate 在准确绑定核对后将不可用结果结算为未派发的执行技术失败，Tool、Action 与 Job 均返回可读原因。默认 Shell 仅在有效 `ask_user` 时创建审批卡，缺少审核器时结束本次调用。
 
+审核模型的成功尝试读至 EOF 后，连续的同类正文或推理片段合并后再交给原输出归档。用量事件和正文与推理之间的顺序保留。完整输出仍按原证据边界封存，审核期限和失败尝试的隔离规则继续适用。[完整输出回归](../../test/isolated/execution/authorization-check-complete-output.test.ts)核分段归档、原文回读和原工具授权绑定。
+
 默认 Shell 风险合同在可信策略选择实际审核行为时要求超时停止。父子和独立策略取交集时，任何一方要求停止即保留此要求。超时终止原调用，原检查保存失败，Tool、Job 或 Action 向调用者返回超时和未派发事实。SQLite 拒绝超过封存期限的审核结果及超时派发依据。所有新审批模型检查统一超时停止，技术失败不产生执行依据；已有 `timeout_continue` 记录仍按原证明读回，不重启审核请求。
 
 [交集选项](auto-check.ts)仍按有限范围字段核验历史超时继续能力，不按 JSON 属性顺序区分相同范围；任一策略缺省或范围不同仍不继承。配置和 Runtime 宿主绑定共用[审核期限上限](../execution/authorization-timing.ts)，在启动审核前拒绝单次定时器无法兑现的期限；三倍总预算按原期限分段调度，避免宿主 timer 溢出，实际范围见[配置手册](../../../../docs/handbook/features/models-and-configuration.md#生效与限制)。

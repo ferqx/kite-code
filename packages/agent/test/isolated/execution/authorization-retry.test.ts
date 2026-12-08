@@ -54,6 +54,32 @@ test('two disconnected attempts discard partial allow, third independent respons
   expect(result.events).toEqual([answer(), finish]);
   expect(result.attempts).toHaveLength(7);
 });
+
+test('completed review combines adjacent deltas without crossing usage or reasoning events', async () => {
+  const usage: ModelEvent = { type: 'usage', usage: { inputTokens: 2, outputTokens: 1 } };
+  const result = await execute({
+    async *stream() {
+      yield { type: 'text_delta', text: 'a' };
+      yield { type: 'text_delta', text: 'b' };
+      yield usage;
+      yield { type: 'text_delta', text: 'c' };
+      yield { type: 'reasoning_delta', text: 'd' };
+      yield { type: 'reasoning_delta', text: 'e' };
+      yield { type: 'text_delta', text: 'f' };
+      yield finish;
+    },
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.events).toEqual([
+    { type: 'text_delta', text: 'ab' },
+    usage,
+    { type: 'text_delta', text: 'c' },
+    { type: 'reasoning_delta', text: 'de' },
+    { type: 'text_delta', text: 'f' },
+    finish,
+  ]);
+});
+
 test('transport exhaustion performs exactly three attempts and releases no failed text', async () => {
   let calls = 0;
   const result = await execute({

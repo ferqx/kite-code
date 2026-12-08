@@ -3,8 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { authorizationCheckInput } from '../../../src/authorization-check-input';
-import { canonicalJson } from '../../../src/json';
+import { authorizationCheckText } from '../../../src/authorization-check-input';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage/types';
 import { ensureFixtureAuthorizationCheck } from '../../fixtures/review-behavior';
@@ -43,10 +42,6 @@ test('an unsealed permission check stays in the Model directory and the same cur
         tools: [{ id: 'fixture.effect', version: '1', extensionId: 'fixture' }],
       },
     });
-    const source = {
-      kind: 'model_decision',
-      sources: [{ id: 'fixture:plan', digest: 'v1', content: 'actual plan' }],
-    };
     const plan = {
       expectedStoreId,
       owner,
@@ -54,7 +49,7 @@ test('an unsealed permission check stays in the Model directory and the same cur
       runId: run.id,
       originCommandId: 'work',
       definitionVersion: '1',
-      decisionSource: source,
+      decisionSource: { kind: 'host_intent', commandId: 'work' },
     };
     await store.planExecution({
       ...plan,
@@ -110,7 +105,7 @@ test('an unsealed permission check stays in the Model directory and the same cur
         messages: [
           {
             role: 'user',
-            content: canonicalJson(authorizationCheckInput(check.input as Record<string, Json>)),
+            content: authorizationCheckText(check.input as Record<string, Json>),
             sourceIds: [check.commandId, check.execution.id],
           },
         ],

@@ -270,6 +270,8 @@ for (const { shape, fault } of cases)
         expect(snapshot.content.length).toBeLessThan(answer.length);
         expect(Buffer.byteLength(full.output.reasoning)).toBeGreaterThan(64 * 1024);
       } else expect(snapshot.output).toBeNull();
+      if (shape === 'whitespace')
+        expect(snapshot.output).toMatchObject({ seq: '4', complete: true });
       if (invalid) {
         expect(proof.decision).toBe('unavailable');
         await runtime.waitForCommand('guarded');

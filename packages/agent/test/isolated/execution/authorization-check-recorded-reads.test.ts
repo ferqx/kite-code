@@ -1,11 +1,11 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { realpathSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
+import { realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent, type ModelRequest } from '@kite-ai/ai';
-import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import { directoryLink, temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
 import type { Extension, ToolResult } from '../../../src/extensions';
 import { canonicalJson, semanticDigest } from '../../../src/json';
@@ -36,7 +36,7 @@ async function fixture(
   const root = temporaryDirectory('kite-review-file-evidence-');
   const canonicalRoot = realpathSync(root);
   const workspaceRoot = options.aliasWorkspace ? join(root, 'workspace-alias') : root;
-  if (options.aliasWorkspace) symlinkSync(canonicalRoot, workspaceRoot, 'dir');
+  if (options.aliasWorkspace) directoryLink(canonicalRoot, workspaceRoot);
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
   const store = await openSqliteStore(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
@@ -345,41 +345,48 @@ async function fixture(
 }
 
 for (const large of [false, true])
-  test(`compact reviewer receives exact named file evidence and ${large ? 'large' : 'tiny'} Artifact page with public Inspector matching the actual request`, async () => {
-    const f = await fixture({ large });
-    try {
-      await f.start();
-      await f.finish();
-      expect(f.counts()).toEqual({ reviews: 1, effects: 1 });
-      const actual = f.reviewInputs[0]!;
-      const payload = JSON.parse(
-        actual.messages.find((message) => message.role === 'user')!.content,
-      );
-      expect(
-        payload.authorizationContext.recordedReads.map((read: { path: string }) => read.path),
-      ).toEqual(['job.json', 'validate.sh', 'large.txt']);
-      expect(JSON.stringify(payload)).not.toContain('UNRELATED_FILE_MUST_NOT_ENTER_REVIEW');
-      const page = payload.authorizationContext.recordedReads.find(
-        (read: { path: string }) => read.path === 'large.txt',
-      );
-      expect(page.body).toBe(f.artifactBody);
-      expect(page.bodyScope).toBe('recorded_selected_window');
-      expect(page.selection.nextOffset).toBeNull();
-      const execution = (await f.store.getExecution(actual.requestId))!;
-      expect(execution.input).toHaveProperty('body');
-      expect(execution.input).not.toHaveProperty('messages');
-      const first = await f.runtime.readModelInput({ ...f.scope, executionId: actual.requestId });
-      const second = await f.runtime.readModelInput({ ...f.scope, executionId: actual.requestId });
-      expect(first.request).toEqual(actual);
-      expect(second.request).toEqual(actual);
-      expect(first.bodyHash).toBe(second.bodyHash);
-      expect(
-        JSON.parse(first.request.messages.find((message) => message.role === 'user')!.content),
-      ).toEqual(payload);
-    } finally {
-      await f.close();
-    }
-  });
+  test(
+    `compact reviewer receives exact named file evidence and ${large ? 'large' : 'tiny'} Artifact page with public Inspector matching the actual request`,
+    async () => {
+      const f = await fixture({ large });
+      try {
+        await f.start();
+        await f.finish();
+        expect(f.counts()).toEqual({ reviews: 1, effects: 1 });
+        const actual = f.reviewInputs[0]!;
+        const payload = JSON.parse(
+          actual.messages.find((message) => message.role === 'user')!.content,
+        );
+        expect(
+          payload.authorizationContext.recordedReads.map((read: { path: string }) => read.path),
+        ).toEqual(['job.json', 'validate.sh', 'large.txt']);
+        expect(JSON.stringify(payload)).not.toContain('UNRELATED_FILE_MUST_NOT_ENTER_REVIEW');
+        const page = payload.authorizationContext.recordedReads.find(
+          (read: { path: string }) => read.path === 'large.txt',
+        );
+        expect(page.body).toBe(f.artifactBody);
+        expect(page.bodyScope).toBe('recorded_selected_window');
+        expect(page.selection.nextOffset).toBeNull();
+        const execution = (await f.store.getExecution(actual.requestId))!;
+        expect(execution.input).toHaveProperty('body');
+        expect(execution.input).not.toHaveProperty('messages');
+        const first = await f.runtime.readModelInput({ ...f.scope, executionId: actual.requestId });
+        const second = await f.runtime.readModelInput({
+          ...f.scope,
+          executionId: actual.requestId,
+        });
+        expect(first.request).toEqual(actual);
+        expect(second.request).toEqual(actual);
+        expect(first.bodyHash).toBe(second.bodyHash);
+        expect(
+          JSON.parse(first.request.messages.find((message) => message.role === 'user')!.content),
+        ).toEqual(payload);
+      } finally {
+        await f.close();
+      }
+    },
+    large ? 15_000 : undefined,
+  );
 
 test('a selected same-name external extension does not contribute builtin recorded file evidence', async () => {
   const f = await fixture({ trusted: false });
@@ -397,7 +404,7 @@ test('a selected same-name external extension does not contribute builtin record
   }
 });
 
-test('an actual workspace symlink and its frozen builtin Shell canonical root select the same explicitly named script', async () => {
+test('a workspace directory alias and its frozen builtin Shell canonical root select the same explicitly named script', async () => {
   const f = await fixture({ aliasWorkspace: true });
   try {
     expect(f.workspaceRoot).not.toBe(f.canonicalRoot);

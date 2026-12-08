@@ -102,7 +102,15 @@ export async function* approvalModelAttempts(options: {
               : 'authorization_check_output_invalid',
           );
         if (event.type === 'finish') finished = true;
-        events.push(event);
+        const previous = events.at(-1);
+        if (
+          (event.type === 'text_delta' || event.type === 'reasoning_delta') &&
+          previous?.type === event.type
+        ) {
+          events[events.length - 1] = { type: event.type, text: previous.text + event.text };
+        } else {
+          events.push(event);
+        }
       }
       if (!finished) throw new AgentError('model_response_incomplete');
     } catch (error) {
