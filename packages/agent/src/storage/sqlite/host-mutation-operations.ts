@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { validateMcpSourceEntry } from '../../config/mcp-entry';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
@@ -182,6 +183,64 @@ function controlRevision(
   input: Parameters<Store['readHostControl']>[0],
 ): string {
   return String(latestControl(db, input)?.control_revision ?? '0');
+}
+
+/** Called within the Fork transaction. A mode is a new scope's initial policy, not a grant. */
+export function initializeForkPermissionMode(
+  db: SqliteOperations,
+  input: Pick<
+    Parameters<Store['forkSession']>[0],
+    'expectedStoreId' | 'subjectId' | 'commandId' | 'sourceSessionId' | 'newSessionId'
+  >,
+): {
+  mode: 'accept_edits' | 'auto' | 'full';
+  modeSource: 'session' | 'default' | 'product';
+  modeSourceRevision: string;
+} {
+  const identity = {
+    expectedStoreId: input.expectedStoreId,
+    subjectId: input.subjectId,
+    kind: 'permission.mode',
+  } as const;
+  const source = latestControl(db, { ...identity, scope: `session:${input.sourceSessionId}` });
+  const defaults = latestControl(db, { ...identity, scope: 'user' });
+  const original = source ?? defaults;
+  const saved = original ? (record(original).safeRequest as { mode: string }) : undefined;
+  const mode = (saved?.mode ?? 'auto') as 'accept_edits' | 'auto' | 'full';
+  const modeSource = source ? 'session' : defaults ? 'default' : 'product';
+  const modeSourceRevision = String(original?.control_revision ?? '0');
+  const digest = createHash('sha256').update(`fork-permission:${input.commandId}`).digest('hex');
+  const id = `fork-mode-${digest}`;
+  const request = {
+    scope: 'session',
+    sessionId: input.newSessionId,
+    mode,
+    ifRevision: '0',
+    makeDefault: false,
+    ifDefaultRevision: String(defaults?.control_revision ?? '0'),
+  };
+  const applied = db.row(
+    `INSERT INTO host_mutation(id,origin_store_id,subject_id,kind,scope,request_digest,safe_request_json,state)
+     VALUES(?,?,?,'permission.mode',?,?,?,'applied') RETURNING rowid AS revision`,
+    id,
+    input.expectedStoreId,
+    input.subjectId,
+    `session:${input.newSessionId}`,
+    digest,
+    canonicalJson(request),
+  )!;
+  db.run(
+    'UPDATE host_mutation SET receipt_json=? WHERE id=?',
+    canonicalJson({
+      status: 'applied',
+      mode,
+      revision: String(applied.revision),
+      makeDefault: false,
+      defaultRevision: request.ifDefaultRevision,
+    }),
+    id,
+  );
+  return { mode, modeSource, modeSourceRevision };
 }
 function checkControlRevision(
   db: SqliteOperations,

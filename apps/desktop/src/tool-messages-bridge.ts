@@ -253,6 +253,7 @@ export type NativeContextUsagePage = {
   readId: string;
   scope: NativeToolMessageScope;
   context?: NativeContextUsage;
+  historicalEstimateUnavailable?: true;
   revision?: { upperSeq: string; snapshotCursor: string };
   latest?: { messageKey: string; upperSeq: string; snapshotCursor: string };
 };
@@ -271,14 +272,16 @@ export type NativeModelUsagePage = {
 };
 export function contextUsageCandidate(
   message: Message,
-): message is Message & { runId: string; sourceIds: [string] } {
+  allowFork = false,
+): message is Message & { sourceIds: [string] } {
   return (
     message.role === 'assistant' &&
     message.status === 'complete' &&
-    !message.originMessage &&
+    (message.originMessage
+      ? allowFork && message.originMessage.completedReply === true && !!message.originMessage.runId
+      : !!message.runId) &&
     !message.compression &&
     message.contentFormat !== 'unsupported' &&
-    !!message.runId &&
     message.sourceIds?.length === 1
   );
 }

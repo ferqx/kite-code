@@ -1,5 +1,6 @@
 import type { TrajectoryReplaySource } from '@kite-ai/client';
 import {
+  mergeTrajectoryIntegrity,
   parseDecimal64,
   type TrajectoryEvent,
   type TrajectoryProjection,
@@ -64,17 +65,20 @@ export async function readNativeTrajectoryView(
     integrity: source.snapshot.historyCoverage.integrity,
     completePrefix: minimum === '0',
   });
+  let integrity = source.snapshot.historyCoverage.integrity;
   let after = minimum;
   while (true) {
     signal?.throwIfAborted();
     const query = request(source, after);
     const page = verifyTrajectoryPage(await source.readEvents(query, signal), query);
     signal?.throwIfAborted();
+    integrity = mergeTrajectoryIntegrity(integrity, page.integrity);
     projector.apply(page.events);
     if (page.exhausted || parseDecimal64(page.scannedThrough) >= at) break;
     after = page.scannedThrough;
   }
   const projection = projector.project();
+  projection.integrity = mergeTrajectoryIntegrity(integrity, projection.integrity);
   if (options.treeOnly)
     return {
       events: [],

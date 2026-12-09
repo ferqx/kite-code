@@ -27,6 +27,10 @@ const transport = sessionSwitchBridge({
   sameModel: true,
   cacheMetrics: false,
   manageSessions: new URLSearchParams(location.search).has('message-fork'),
+  ...(new URLSearchParams(location.search).has('message-fork') && {
+    modelEfforts: { a: 'high' },
+    contextUsage: true,
+  }),
 });
 const sample =
   '# 标题\n\n**说明：**后续中文与 *斜体*、`code`。\n\n| 名称 | 值 |\n| :--- | ---: |\n| 表格 | 12 |\n\n> [!NOTE]\n> 共享公式 $E=mc^2$\n\n- 第一项\n- 第二项\n\n```typescript\nconst text = "雪🙂";\n```\n\n```mermaid\ngraph LR\nA --> B\n```\n\n[本地文件](src/a.ts)';
@@ -36,6 +40,7 @@ const persisted = JSON.parse(sessionStorage.getItem('prompt-fixture-history') ??
   sequence: number;
   histories: [string, Message[]][];
   forkOrigins?: [string, NonNullable<NativeSelection['forkOrigin']>][];
+  forkModels?: [string, NonNullable<NativeSelection['forkModel']>][];
   runs: [string, Run[]][];
   submissions: InputMetadata[];
   messageEditSelectionId: string;
@@ -190,6 +195,7 @@ const histories = new Map<string, Message[]>(
   ],
 );
 const forkOrigins = new Map(persisted?.forkOrigins);
+const forkModels = new Map(persisted?.forkModels);
 const runs = new Map<string, Run[]>(
   persisted?.runs ?? [
     ['a', []],
@@ -262,6 +268,7 @@ if ((withCompression || withMessageEdit || withMessageFork) && !persisted) {
     rows[0]!.files = [{ name: '分支附件.pdf', uri: 'file:///workspace/docs/branch.pdf' }];
     rows[0]!.images = [forkImage];
     rows[1]!.seq = '4';
+    rows[1]!.sourceIds = ['fork-model-execution'];
     rows[1]!.content += '\n\n[核验文件](src/report.md)';
     rows.splice(
       1,
@@ -350,6 +357,7 @@ function persist() {
       sequence,
       histories: [...histories],
       forkOrigins: [...forkOrigins],
+      forkModels: [...forkModels],
       runs: [...runs],
       submissions,
       messageEditSelectionId,
@@ -389,6 +397,7 @@ const bridge: NativeBridge = {
             commandId: `fixture-fork-command-${request.sessionId}`,
             ifRevision: '1',
             boundary: { messageId: target.id, seq: target.seq },
+            ...(request.modelSelection && { desktop: { model: request.modelSelection } }),
           },
         };
         transport.publish();
@@ -403,6 +412,7 @@ const bridge: NativeBridge = {
         const { seq } = current.intent.boundary!;
         messageFork.newSessionId = id;
         forkOrigins.set(id, { sourceSessionId: current.sessionId, sourceUpperSeq: seq });
+        if (current.intent.desktop?.model) forkModels.set(id, current.intent.desktop.model);
         runs.set(id, []);
         histories.set(
           id,
@@ -769,6 +779,43 @@ const bridge: NativeBridge = {
     let result = await transport.bridge.request(request);
     if (
       withMessageFork &&
+      request.method === 'toolMessages.contextUsage' &&
+      result &&
+      'kind' in result &&
+      result.kind === 'toolMessages.contextUsage' &&
+      'scope' in result
+    ) {
+      return {
+        ...result,
+        scope: { ...result.scope, historyEpoch: request.historyEpoch },
+        context: {
+          modelId: 'model-a',
+          contextSelectionId: 'context',
+          totalInputTokens: forkOrigins.has(result.scope.sessionId) ? 1242 : 5678,
+          contextWindowTokens: 8000,
+        },
+      };
+    }
+    if (
+      withMessageFork &&
+      request.method === 'input.models.read' &&
+      result &&
+      'kind' in result &&
+      result.kind === 'settings.models' &&
+      'models' in result
+    ) {
+      const selection = [...transport.requests]
+        .reverse()
+        .find((entry) => entry.method === 'select');
+      if (selection && forkOrigins.has(selection.sessionId))
+        return {
+          ...result,
+          selectedModelId: undefined,
+          models: result.models.map((model) => ({ ...model, reasoningEffort: 'medium' as const })),
+        };
+    }
+    if (
+      withMessageFork &&
       request.method === 'toolMessages.list' &&
       result &&
       'kind' in result &&
@@ -864,6 +911,14 @@ const bridge: NativeBridge = {
           ...(withMessageFork && {
             canReadContext: true,
             forkOrigin: forkOrigins.get(id),
+            forkModel: forkModels.get(id),
+            ...(forkOrigins.has(id) &&
+              result.selection.permissions && {
+                permissions: {
+                  ...result.selection.permissions,
+                  mode: { ...result.selection.permissions.mode, mode: 'auto' as const },
+                },
+              }),
             workspaceGit: {
               repository: true,
               branch: 'shared-checkout',

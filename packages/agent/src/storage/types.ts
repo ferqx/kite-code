@@ -670,6 +670,7 @@ export interface SessionReconciliation {
 export interface SessionView {
   session: SessionRecord;
   forkOrigin?: { sourceSessionId: string; sourceUpperSeq: string };
+  forkModel?: { modelId: string; reasoningEffort?: import('@kite-ai/ai').ReasoningEffort };
   compressionContextUsage?: {
     modelId: string;
     contextSelectionId: string;

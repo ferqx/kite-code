@@ -74,6 +74,10 @@ export function verifyTrajectoryPage(
       cursor <= previous ||
       cursor > through ||
       event.sessionId !== query.sessionId ||
+      (event.forkSource !== undefined &&
+        (event.forkSource.sessionId === event.sessionId ||
+          cursor > parseDecimal64(event.forkSource.upperCursor) ||
+          event.runId === undefined)) ||
       (query.runId !== undefined && event.runId !== query.runId) ||
       (query.executionId !== undefined && event.executionId !== query.executionId) ||
       (query.eventKinds !== undefined && !query.eventKinds.some((kind) => kind === event.kind)) ||

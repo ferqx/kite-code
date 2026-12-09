@@ -4,7 +4,7 @@
 
 `openTrajectory/readTrajectoryEvents`核固定 upper、全 Store 扫描单调性与当前连接身份；空筛选页继续推进。`readTrajectoryEvidence`核精确事件／版本、连续分片／总长／view SHA 并在结束或取消后关闭材料 lease。原 Session Logs 继续承担其有限诊断合同。
 
-[纯 Replay Controller](src/trajectory-replay.ts)只消费已加载的 source，播放／seek 不接 Provider、Tool 或执行权。 [离线包](src/trajectory-bundle.ts)按 manifest／sections／材料摘要、路径和预算验证，缓存有界；缺失材料不访问 latest。[回归](test/trajectory-replay.test.ts)覆盖离线、迟到读取、固定 upper、新记录提示及损坏／缺前缀。
+[纯 Replay Controller](src/trajectory-replay.ts)只消费已加载的 source，播放／seek 不接 Provider、Tool 或执行权。[离线包](src/trajectory-bundle.ts)按 manifest／sections／材料摘要、路径和预算验证，缓存有界。包的完整性汇总首页以及每一页的覆盖和材料状态，缺失材料不访问 latest。[回归](test/trajectory-replay.test.ts)覆盖离线、迟到读取、固定 upper、新记录提示及损坏／缺前缀。
 
 轨迹工作台的概述／筛选使用完整前缀轻量索引；参数、结果与公开原文继续通过准确 event/ref/contentVersion 的 Evidence 读取。`tool_input` 为原 Tool 的完整公开执行请求 JSON，typed 工具结果与压缩 metadata 由同源闭合 schema 接纳；SDK 不查询当前 Execution、模型参数、工作区文件或 URL 补历史材料。空对象、null、缺材料与拒绝读取保持独立语义，分块到原 EOF／总长／view SHA 核实后才称完整。
 
@@ -91,7 +91,9 @@ MCP 原工具 metadata 的 [公共 decoder/reader](src/mcp-tools.ts)使用既有
 
 使用 `startRun(sessionId, request)` 原会话重发时，`request.edit` 携带 `messageId`、`seq`、`expectedContextSelectionId` 和 `expectedHighWaterSeq`。水位来自会话读数 `session.nextSeq`。原附件集合和改写正文与该目标一起进入原申请摘要，结果未知时按同一 Command ID 查回。独立分支仍使用 `forkSession`。
 
-`forkSession(sourceSessionId,{expectedStoreId,commandId,expectedContextSelectionId,boundary?,newSessionId,title})` 要求 `context` 与 `sessions` 能力。省略边界使用当前选择的稳定完整上界，显式 `null` 选择空历史；消息 ID/seq 必须形成完整 Model/Tool 配对。为消息边界传入 `before: true` 时，SDK 核对回执上界等于该消息序号减一。回执核原 source Session/selection、新 root Session、原命令及有限 `namespaceReport`，未登记规则默认 omit；`omittedExtensionState` 如实表示是否有省略。规则只来自可信宿主注册的 copy/rebuild，不从请求取得。复制不创建原 Run/Execution、授权或外部效果。`Message.originMessage` 来自 sealed Store 出处；Fork 的输出仍从原 Session/Execution 读取和验证，不改绑原 Run/hash。[SDK 反例](test/isolated/fork.test.ts)、[真实 namespace Fork](../../tests/isolated/unified-agent/client-fork-namespaces.test.ts)与[实际 HTTP/Native/Cookie](../../tests/isolated/unified-agent/client-fork.test.ts)覆盖回执报告不一致、原 provenance、>17MiB 原正文、冷只读零 Provider、新工作零旧效果重放。
+`forkSession(sourceSessionId,{expectedStoreId,commandId,expectedContextSelectionId,boundary?,newSessionId,title,desktop?})` 要求 `context` 与 `sessions` 能力。省略边界使用当前选择的稳定完整上界，显式 `null` 选择空历史；消息 ID/seq 必须形成完整 Model/Tool 配对。为消息边界传入 `before: true` 时，SDK 核对回执上界等于该消息序号减一。回执核原 source Session/selection、新 root Session、原命令、有限 `namespaceReport` 及 `settings`（模型／思考档位、权限模式、模式来源和 revision）；权限模式只是初始 policy，不是 grant。所有入口都封存轨迹；`desktop` 只保存桌面输入区的模型／思考档位，不改变继承或封存范围。规则只来自可信宿主注册的 copy/rebuild，不从请求取得。复制不创建原 Run/Execution、授权或外部效果。`Message.originMessage` 来自 sealed Store 出处；Fork 的输出仍从原 Session/Execution 读取和验证，不改绑原 Run/hash。继承只覆盖完整轮次；部分 tool 边界轮次整体不封存，记录为 v1 自描述格式并兼容旧 `{sources,estimateExecutionId}` 与空数组。[SDK 反例](test/isolated/fork.test.ts)、[真实 namespace Fork](../../tests/isolated/unified-agent/client-fork-namespaces.test.ts)与[实际 HTTP/Native/Cookie](../../tests/isolated/unified-agent/client-fork.test.ts)覆盖回执报告不一致、原 provenance、>17MiB 原正文、冷只读零 Provider、新工作零旧效果重放。
+
+桌面消息入口可提交 `desktop: {model?}` 设置初始模型／思考档位。会话 View 及轻量 State 的 `forkModel` 优先读取回执 `settings`，并兼容旧 `fork.desktop.model`。分支轨迹及导出的轨迹包使用 `forkSource` 保留事件的原 Session 和封存游标。估算 DTO 的 `origin` 标出实际来源 Store／Session／Run／Execution 和切点，`highWaterSeq`、selection 和累计用量仍是分支本地值。旧分支在证据可核实的情况下通过同一接口读取继承轮次。旧授权和活跃工作继续使用原作用域。
 
 继承消息上的可选 `originMessage.completedReply` 由服务提供。它表示该消息本身是已核实的原最终回复，可用于历史切点和呈现。
 

@@ -6,6 +6,7 @@ import {
 } from '@kite-ai/client';
 import {
   canonicalSerialize,
+  mergeTrajectoryIntegrity,
   parseDecimal64,
   type TrajectoryReadRequest,
   type TrajectoryScope,
@@ -266,6 +267,7 @@ export async function loadNativeTrajectory(input: {
               ...tail,
               afterCursor: request.afterCursor,
               events: [...prior.events, ...tail.events],
+              integrity: mergeTrajectoryIntegrity(prior.integrity, tail.integrity),
             },
             request,
           );
@@ -275,7 +277,6 @@ export async function loadNativeTrajectory(input: {
             ...prior,
             upperCursor: request.upperCursor,
             exhausted: prior.scannedThrough === request.upperCursor,
-            integrity: input.snapshot.historyCoverage.integrity,
           },
           request,
         );

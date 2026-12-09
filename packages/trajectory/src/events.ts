@@ -158,6 +158,9 @@ export const trajectoryEnvelopeShape = {
   sequence: decimal64Schema,
   origin: z.strictObject({ storeId: opaqueIdSchema, cursor: decimal64Schema }),
   sessionId: opaqueIdSchema,
+  forkSource: z
+    .strictObject({ sessionId: opaqueIdSchema, upperCursor: decimal64Schema })
+    .optional(),
   workspaceId: opaqueIdSchema,
   runId: opaqueIdSchema.optional(),
   executionId: opaqueIdSchema.optional(),

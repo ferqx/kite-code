@@ -1,6 +1,8 @@
 import { canonicalJson } from '../../json';
-import type { Store, TurnContextEstimate, TurnContextProjection } from '../port';
+import type { ForkContextSource, Store, TurnContextEstimate, TurnContextProjection } from '../port';
 import { AgentError, type Json } from '../types';
+import { forkHistory } from './fork-history';
+import { sealedCompletedReply } from './fork-operations';
 import { identity, sessionScope } from './model-input-operations';
 import type { SqliteOperations } from './operations';
 
@@ -36,6 +38,64 @@ function contextChanged(db: SqliteOperations, sessionId: string, afterCursor: st
     sessionId,
     BigInt(afterCursor),
   );
+}
+
+/** A copied final reply can authorize a numerical projection of the branch's original cut. */
+export function readForkContextSource(
+  db: SqliteOperations,
+  input: Parameters<Store['readForkContextSource']>[0],
+): ForkContextSource | null {
+  db.db.run('BEGIN');
+  try {
+    const session = sessionScope(db, input);
+    const execution = db.row(
+      `SELECT id,run_id,session_id,origin_store_id,kind,parent_execution_id,state,completed_cursor
+       FROM execution WHERE id=?`,
+      input.executionId,
+    );
+    const history =
+      execution?.session_id === session.id
+        ? undefined
+        : forkHistory(db, input.sessionId, input.subjectId);
+    let proof: ForkContextSource | null = null;
+    if (history) {
+      if (
+        session.delete_requested !== 0n ||
+        history.selectionId !== session.context_selection_id ||
+        !history.cutSeq ||
+        !execution
+      )
+        throw new AgentError('context_estimate_unavailable');
+      const inherited = inheritedReply(db, input.sessionId, history, execution, true);
+      const original =
+        inherited &&
+        db.row('SELECT * FROM message WHERE id=?', inherited.copy.fork_source_message_id!);
+      if (
+        !inherited ||
+        !original ||
+        !sealedCompletedReply(
+          db,
+          inherited.copy,
+          db.messageRecords([original])[0]!,
+          inherited.source.storeId,
+          inherited.source.upperCursor,
+        )
+      )
+        throw new AgentError('context_estimate_unavailable');
+      proof = {
+        originStoreId: inherited.source.storeId,
+        originSessionId: inherited.source.sessionId,
+        originRunId: inherited.source.runId,
+        contextSelectionId: history.selectionId,
+        upperSeq: history.cutSeq,
+        cutSeq: history.cutSeq,
+      };
+    }
+    db.db.run('COMMIT');
+    return proof;
+  } catch (error) {
+    return db.rollback(error);
+  }
 }
 
 export function saveTurnContext(
@@ -97,6 +157,50 @@ export function readSavedTurnContext(
   }
 }
 
+/** An inherited estimate belongs to a copied reply of a fully sealed source Run. */
+function inheritedReply(
+  db: SqliteOperations,
+  sessionId: string,
+  history: NonNullable<ReturnType<typeof forkHistory>>,
+  execution: Record<string, string | number | bigint | null>,
+  cutOnly = false,
+) {
+  if (
+    history.invalid ||
+    !history.cutSeq ||
+    execution.completed_cursor == null ||
+    execution.kind !== 'model' ||
+    execution.parent_execution_id !== null ||
+    !['succeeded', 'failed', 'cancelled'].includes(String(execution.state))
+  )
+    return undefined;
+  const source = history.sources.find(
+    (run) =>
+      run.runId === execution.run_id &&
+      run.sessionId === execution.session_id &&
+      run.storeId === execution.origin_store_id &&
+      BigInt(run.upperCursor) >= BigInt(String(execution.completed_cursor)),
+  );
+  if (!source) return undefined;
+  const copy = db.row(
+    `SELECT copy.* FROM message copy
+     JOIN message original ON original.id=copy.fork_source_message_id
+     WHERE copy.session_id=? AND copy.role='assistant' AND copy.status='complete'
+       AND original.role='assistant' AND original.status='complete'
+       AND original.run_id=? AND original.session_id=?
+       AND copy.seq=original.seq AND copy.source_json=original.source_json
+       AND json_array_length(original.source_json,'$.sourceIds')=1
+       AND json_extract(original.source_json,'$.sourceIds[0]')=?
+       AND copy.seq${cutOnly ? '=' : '<='}?`,
+    sessionId,
+    source.runId,
+    source.sessionId,
+    String(execution.id),
+    BigInt(history.cutSeq),
+  );
+  return copy ? { copy, source } : undefined;
+}
+
 function readTurnContextInTransaction(
   db: SqliteOperations,
   input: Parameters<Store['readSavedTurnContext']>[0],
@@ -111,11 +215,45 @@ function readTurnContextInTransaction(
   if (session.delete_requested !== 0n) throw new AgentError('session_not_found');
   const execution = db.row(
     `SELECT id,run_id,session_id,origin_store_id,origin_command_id,root_work_command_id,
-       root_work_seq,root_session_id,attempt,adapter_id,state,kind FROM execution WHERE id=?`,
+       root_work_seq,root_session_id,attempt,adapter_id,state,kind,completed_cursor,parent_execution_id
+     FROM execution WHERE id=?`,
     input.executionId,
   );
   if (!execution || execution.run_id !== stored.run_id)
     throw new AgentError('context_estimate_unavailable');
+  if (execution.session_id !== input.sessionId) {
+    const history = forkHistory(db, input.sessionId, input.subjectId);
+    if (!history) throw new AgentError('model_input_scope_denied');
+    if (history.invalid || !history.cutSeq || history.selectionId !== session.context_selection_id)
+      throw new AgentError('context_estimate_unavailable');
+    const inherited = inheritedReply(db, input.sessionId, history, execution);
+    if (!inherited) throw new AgentError('context_estimate_unavailable');
+    const estimate = JSON.parse(String(stored.estimate_json)) as TurnContextEstimate;
+    if (
+      estimate.storeId !== execution.origin_store_id ||
+      estimate.sessionId !== execution.session_id ||
+      estimate.runId !== stored.run_id ||
+      estimate.modelInputExecutionId !== input.executionId ||
+      estimate.modelId !== execution.adapter_id
+    )
+      throw new AgentError('context_estimate_unavailable');
+    return {
+      ...estimate,
+      storeId: input.expectedStoreId,
+      sessionId: input.sessionId,
+      contextSelectionId: history.selectionId,
+      highWaterSeq: String(session.next_seq),
+      snapshotCursor: db.metadata().lastChangeCursor,
+      cumulativeUsage: db.sessionTokenUsage(input.expectedStoreId, input.sessionId),
+      origin: {
+        storeId: inherited.source.storeId,
+        sessionId: inherited.source.sessionId,
+        runId: stored.run_id,
+        executionId: input.executionId,
+        cutSeq: history.cutSeq,
+      },
+    };
+  }
   const bound = identity(db, input, session, execution);
   const estimate = JSON.parse(String(stored.estimate_json)) as TurnContextEstimate;
   if (

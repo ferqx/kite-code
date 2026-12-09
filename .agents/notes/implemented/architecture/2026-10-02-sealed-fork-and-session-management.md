@@ -34,6 +34,12 @@ Fork 和历史读取不初始化 Provider。普通 Model output snapshot 的 bod
 
 [Namespace Fork](2026-10-02-namespace-fork-provenance.md)已补上可信 copy/rebuild 与派生资格；[原始导出](2026-10-02-session-export-frozen-read-set.md)保留未知原文和来源。两者沿用本记录的 sealed 原正文、主体与原命令边界。原段落中的待验证范围反映该切片首次交付时点，当前完整状态回到[实施证据](../../../../docs/plans/unified-agent-refactor-v1-progress.md)。
 
+## 分支的历史封存与初始设置
+
+Fork 冷读需要恢复来源设置和切点内的运行事实。事务初始化分支自己的模式，保存入口传入的初始模型／思考档位，并在创建回执的 `settings` 记录实际采用的 `modelId?`、`reasoningEffort?`、`mode`、`modeSource` 和 `modeSourceRevision`。`desktop` 携带初始模型／思考档位，所有入口在同一事务写入自描述 v1 历史。只有原 Run 的全部消息进入分支，才封存该完整轮次。祖先轮次沿用父分支已封存的上界。轨迹继续使用原事件和材料。[Core owner](../../../../packages/agent/src/storage/sqlite/context/README.md)记录当前边界。
+
+直接复制 Run、Execution 和批准会让历史对象介入新根的执行索引。每次打开都读来源会话的当前状态会混入切点之后的轮次。封存原运行身份和 `run.finished` 终态游标可保留原事件的证据链，也能用新根独立控制未来执行。分支的 `view.runs` 只列自己的 Run，继承 Run 只在只读轨迹来源中出现。旧审批授权与分支的初始模式各自留在对应的授权范围内。旧 `{sources,estimateExecutionId}` 和 `[]` 由原创建回执、固定选区、复制关系和创建前的终态证据派生，保留原快照和游标，证明不足时保持未知。读取时派生使只读重开和存储格式兼容可以沿用同一条路径。
+
 
 ## 正式 TUI 目录删除确认
 

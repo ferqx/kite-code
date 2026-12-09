@@ -853,6 +853,10 @@ export function desktopTranscript({
       );
     }
   const shellPages = new Map<string, ShellPage>();
+  const sealedTimings = new Map<
+    string,
+    NonNullable<NonNullable<Message['originMessage']>['turnTiming']>
+  >();
   const modeled = desktopMessages(displayMessages).map((model, index) => {
     const message = displayMessages[index]!;
     const origin = message.originMessage;
@@ -875,6 +879,8 @@ export function desktopTranscript({
           ])
         : undefined;
     const runId = !message.originMessage && message.sessionId === sessionId ? message.runId : null;
+    if (sealedTurnId && origin?.completedReply && origin.turnTiming)
+      sealedTimings.set(sealedTurnId, origin.turnTiming);
     const run = runId ? observed.get(runId) : undefined;
     const localRunId = run && run.originStoreId !== storeId ? null : runId;
     const manualCompression = message.compression?.trigger === 'manual';
@@ -1266,6 +1272,17 @@ export function desktopTranscript({
   } else {
     for (const index of [...foldedShellReads].reverse()) modeled.splice(index, 1);
   }
+  for (const [turnId, timing] of sealedTimings)
+    modeled.push({
+      id: `native-run-timing:${turnId}`,
+      turnId,
+      role: 'system',
+      systemKind: 'turn_timing',
+      text: '',
+      settled: true,
+      turnStartedAtMs: timing.startedAtMs,
+      turnFinishedAtMs: timing.finishedAtMs,
+    });
   for (const run of observed.values()) {
     const turnId = identity(run.id);
     if (!conversationRuns.has(run.id)) {

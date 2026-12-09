@@ -4,7 +4,12 @@ import type { ExecutionRecord, MessageRecord, SessionStateExecution } from '@kit
 /** The output head is private. Public history exposes only the original Execution and preview facts. */
 export function messageResponse(
   message: MessageRecord,
-  origin?: { storeId: string; message: MessageRecord; completedReply?: true },
+  origin?: {
+    storeId: string;
+    message: MessageRecord;
+    completedReply?: true;
+    turnTiming?: { startedAtMs: number; finishedAtMs: number };
+  },
   unsupported = false,
 ) {
   const projected =
@@ -21,6 +26,7 @@ export function messageResponse(
             messageId: origin.message.id,
             runId: origin.message.runId,
             ...(origin.completedReply ? { completedReply: true as const } : {}),
+            ...(origin.turnTiming ? { turnTiming: origin.turnTiming } : {}),
           },
         }
       : message;

@@ -1,5 +1,6 @@
 import {
   canonicalSerialize,
+  mergeTrajectoryIntegrity,
   parseDecimal64,
   type TrajectoryBundleManifest,
   type TrajectoryBundleSection,
@@ -131,11 +132,7 @@ export async function* createTrajectoryBundle(input: {
           });
           yield { path: evidencePath, bytes: material };
         }
-    if (page.integrity.facts !== 'complete')
-      integrity = {
-        ...page.integrity,
-        reasons: [...new Set([...integrity.reasons, ...page.integrity.reasons])],
-      };
+    integrity = mergeTrajectoryIntegrity(integrity, page.integrity);
     if (page.exhausted) break;
     after = page.scannedThrough;
   }

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { reasoningEfforts } from '@kite-ai/ai';
 import { inputFileReferences } from '../../input-files';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
@@ -16,7 +17,9 @@ import {
 import { filter, selected } from './context-ranges';
 import { resolveHistoryCut } from './context-selection-operations';
 import { bindDesktopShell } from './desktop-shell';
+import { forkReplyTiming, sealForkHistory } from './fork-history';
 import { applyNamespacePlan, validateNamespacePlan } from './fork-namespaces';
+import { initializeForkPermissionMode } from './host-mutation-operations';
 import { readBoundInputFileInTransaction } from './input-file-imports';
 import type { SqliteOperations } from './operations';
 import { forkSessionExecutionRoot } from './session-execution-root';
@@ -59,11 +62,12 @@ function assertSelectedForkInput(
 }
 
 /** A fork can end mid-turn. Only the original completed Run's final Model proves a reply. */
-function sealedCompletedReply(
+export function sealedCompletedReply(
   db: SqliteOperations,
   copy: Row,
   original: Awaited<ReturnType<Store['getMessageOrigin']>>['message'],
   originStoreId: unknown,
+  upperCursor?: string,
 ) {
   if (
     !copy.fork_source_message_id ||
@@ -85,10 +89,13 @@ function sealedCompletedReply(
        AND e.session_id=? AND e.origin_store_id=? AND r.session_id=e.session_id
        AND r.origin_store_id=e.origin_store_id AND r.status='completed' AND r.is_active=0
        AND json_extract(e.decision_source_json,'$.compressionId') IS NULL
+       AND (? IS NULL OR e.completed_cursor<=?)
      ORDER BY e.rowid DESC LIMIT 1`,
     original.runId,
     original.sessionId,
     originStoreId,
+    upperCursor ?? null,
+    upperCursor ?? null,
   );
   return model?.id === original.sourceIds[0] && model?.state === 'succeeded';
 }
@@ -180,13 +187,21 @@ export function getMessageOrigin(
         );
       }
     }
+    const completedReply = sealedCompletedReply(db, message, original, provenance?.origin_store_id);
+    const turnTiming =
+      completedReply && original.runId && typeof provenance?.origin_store_id === 'string'
+        ? forkReplyTiming(db, input.sessionId, input.subjectId, {
+            runId: original.runId,
+            sessionId: original.sessionId,
+            storeId: provenance.origin_store_id,
+          })
+        : undefined;
     const result = {
       message: original,
       subjectId: input.subjectId,
       ...(provenance ? { originStoreId: String(provenance.origin_store_id) } : {}),
-      ...(sealedCompletedReply(db, message, original, provenance?.origin_store_id)
-        ? { completedReply: true as const }
-        : {}),
+      ...(completedReply ? { completedReply: true as const } : {}),
+      ...(turnTiming ? { turnTiming } : {}),
       ...(boundInputFiles ? { boundInputFiles } : {}),
     };
     db.db.run('COMMIT');
@@ -201,6 +216,24 @@ export function forkSession(
   desktopShell?: Parameters<Store['forkSession']>[1],
 ) {
   validateNamespacePlan(input.namespacePlan);
+  const desktop = input.desktop;
+  const model = desktop?.model;
+  if (
+    (desktop !== undefined &&
+      (!desktop ||
+        typeof desktop !== 'object' ||
+        Array.isArray(desktop) ||
+        Object.keys(desktop).some((key) => key !== 'model'))) ||
+    (model !== undefined &&
+      (!model ||
+        typeof model !== 'object' ||
+        Array.isArray(model) ||
+        Object.keys(model).some((key) => key !== 'modelId' && key !== 'reasoningEffort') ||
+        typeof model.modelId !== 'string' ||
+        !/^[A-Za-z0-9_.:/-]{1,128}$/.test(model.modelId) ||
+        (model.reasoningEffort !== undefined && !reasoningEfforts.includes(model.reasoningEffort))))
+  )
+    throw new AgentError('invalid_fork');
   return db.tx(() => {
     db.identity(input.expectedStoreId);
     if (
@@ -217,6 +250,7 @@ export function forkSession(
         sourceSessionId: input.sourceSessionId,
         expectedContextSelectionId: input.expectedContextSelectionId,
         boundary: input.boundary === undefined ? 'current' : (input.boundary as unknown as Json),
+        ...(desktop ? { desktop: model ? { model } : {} } : {}),
       },
     };
     const digest = hash(request);
@@ -276,6 +310,7 @@ export function forkSession(
     );
     bindDesktopShell(db, input.expectedStoreId, input.newSessionId, desktopShell);
     forkSessionExecutionRoot(db, input.sourceSessionId, input.newSessionId);
+    const permission = initializeForkPermissionMode(db, input);
     applyNamespacePlan(db, input, String(upper));
     db.insertCommand(
       {
@@ -293,6 +328,11 @@ export function forkSession(
         sourceSessionId: input.sourceSessionId,
         sourceSelectionId: input.expectedContextSelectionId,
         sourceUpperSeq: String(upper),
+        settings: {
+          ...(model ? { modelId: model.modelId } : {}),
+          ...(model?.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
+          ...permission,
+        },
         omittedExtensionState:
           !input.namespacePlan || input.namespacePlan.report.some((r) => r.omitted > 0),
         ...(input.namespacePlan
@@ -375,10 +415,11 @@ export function forkSession(
       ranges: upper > 0n ? [{ afterSeq: '0', throughSeq: String(upper) }] : [],
     };
     db.run(
-      "INSERT INTO context_snapshot(id,session_id,selection_id,sources_json,request_json,kind) VALUES(?,?,?,'[]',?,'selection')",
+      "INSERT INTO context_snapshot(id,session_id,selection_id,sources_json,request_json,kind) VALUES(?,?,?,?,?,'selection')",
       selectionId,
       input.newSessionId,
       selectionId,
+      sealForkHistory(db, input, String(upper)),
       canonicalJson(next as unknown as Json),
     );
     db.run('UPDATE session SET next_seq=MAX(next_seq,?) WHERE id=?', upper, input.newSessionId);

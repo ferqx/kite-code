@@ -326,7 +326,13 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'session.directory.observe': ['sessionId'],
   'session.directory.copyMarkdown': ['sessionId'],
   'session.directory.submit': ['observationId', 'mutation'],
-  'session.message.fork': ['sessionId', 'messageId', 'viewSelection', 'historyEpoch'],
+  'session.message.fork': [
+    'sessionId',
+    'messageId',
+    'viewSelection',
+    'historyEpoch',
+    'modelSelection',
+  ],
   'session.fork': ['observationId', 'title'],
   'messageEdit.send': [
     'sessionId',
@@ -1489,6 +1495,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method === 'session.message.fork' &&
     (!resourceId(input.sessionId) ||
       !resourceId(input.messageId) ||
+      (input.modelSelection !== undefined && !isNativeRecommendedModel(input.modelSelection)) ||
       !Number.isSafeInteger(input.viewSelection) ||
       Number(input.viewSelection) < 0 ||
       !Number.isSafeInteger(input.historyEpoch) ||

@@ -17,6 +17,7 @@ import {
   readNativeRecommendedModel,
   rememberNativeRecommendedModel,
 } from './native-model-preference';
+import { previousSessionEffort } from './native-model-preference-bridge';
 import { nativeReadDeadline } from './native-read-deadline';
 
 export type NativeModelChoice = { modelId?: string; reasoningEffort?: NativeReasoningEffort };
@@ -56,7 +57,7 @@ function modelProtocol(model: {
 }
 
 /** The Core view keeps its first actual Run even when recent history is bounded. */
-function sessionProtocol(selection?: NativeSelection): {
+function sessionProtocol(selection?: Pick<NativeSelection, 'session' | 'runs'>): {
   protocol?: ModelProtocol;
   unavailable: boolean;
 } {
@@ -86,35 +87,6 @@ function sessionProtocol(selection?: NativeSelection): {
   return protocol ? { protocol, unavailable: false } : { unavailable: true };
 }
 
-/** Restore only the current Session's latest frozen model choice. */
-function previousSessionEffort(
-  selection: NativeSelection | undefined,
-  modelId: string | undefined,
-): NativeReasoningEffort | undefined {
-  if (!selection || !modelId) return;
-  let latest: NativeSelection['runs'][number] | undefined;
-  for (const run of selection.runs ?? []) {
-    if (
-      run.sessionId === selection.session.id &&
-      run.originStoreId === selection.storeId &&
-      Number.isSafeInteger(run.createdAt) &&
-      (!latest || run.createdAt > latest.createdAt)
-    )
-      latest = run;
-  }
-  const manifest = object(latest?.configuration);
-  if (manifest?.modelId !== modelId) return;
-  const snapshot = object(manifest.snapshot);
-  if (snapshot?.version !== 1 || typeof snapshot.digest !== 'string') return;
-  const models = object(snapshot.configuration)?.models;
-  if (!Array.isArray(models)) return;
-  const matches = models.filter((model) => object(model)?.id === modelId);
-  if (matches.length !== 1) return;
-  const effort = object(object(matches[0])?.options)?.reasoningEffort;
-  return (['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const).find(
-    (value) => value === effort,
-  );
-}
 // Only interrupted reads may recover without a new user decision. Malformed facts,
 // permission errors and Store identity mismatches remain failures of the current read.
 const interruptedPreparationReads = new Set([
@@ -250,7 +222,7 @@ export async function prepareNativeModels(
 
 export function resolveNativeModelChoice(
   facts: NativeModelSettingsFacts | undefined,
-  selection: NativeSelection | undefined,
+  selection: Pick<NativeSelection, 'storeId' | 'session' | 'runs' | 'forkModel'> | undefined,
   preparing: boolean,
   value: NativeModelChoice,
 ) {
@@ -264,7 +236,9 @@ export function resolveNativeModelChoice(
     ) ?? [];
   const recommendation = preparing ? facts?.recommendedModel : undefined;
   const recommended = models.find((model) => model.id === recommendation?.modelId);
-  const requestedId = value.modelId ?? (preparing ? undefined : facts?.selectedModelId);
+  const forkModel = preparing ? undefined : selection?.forkModel;
+  const requestedId =
+    value.modelId ?? (preparing ? undefined : (facts?.selectedModelId ?? forkModel?.modelId));
   const selectedId = requestedId ?? recommended?.id;
   const selected = models.find((model) => model.id === selectedId);
   const supported = selected?.reasoningEffortChoices ?? [];
@@ -273,7 +247,8 @@ export function resolveNativeModelChoice(
     preparing && value.modelId === undefined && recommended?.id === selected?.id
       ? recommendation?.reasoningEffort
       : undefined;
-  const requestEffort = value.reasoningEffort ?? previousEffort ?? recommendedEffort;
+  const forkEffort = forkModel?.modelId === selected?.id ? forkModel?.reasoningEffort : undefined;
+  const requestEffort = value.reasoningEffort ?? previousEffort ?? forkEffort ?? recommendedEffort;
   const modelEffort = selected
     ? resolveThinkingEffort(selected.reasoningEffort, selected.reasoningEffortChoices)
     : undefined;

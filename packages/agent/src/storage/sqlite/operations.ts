@@ -97,7 +97,7 @@ import {
   resetCompression,
   verifyCompressionModel,
 } from './compression-operations';
-import { readForkOrigin } from './context-lineage';
+import { readForkModel, readForkOrigin } from './context-lineage';
 import {
   applyMessageEdit,
   callContextSelection,
@@ -264,7 +264,12 @@ import {
 } from './startup-worktree';
 import { recordTrajectoryFact, type VerificationTrajectoryFact } from './trajectory-facts';
 import { openTrajectory, readTrajectoryBinding, readTrajectoryEvents } from './trajectory-reader';
-import { readSavedTurnContext, saveTurnContext, turnContextModel } from './turn-context-estimates';
+import {
+  readForkContextSource,
+  readSavedTurnContext,
+  saveTurnContext,
+  turnContextModel,
+} from './turn-context-estimates';
 import {
   readWorkspaceRemoval,
   removeWorkspace,
@@ -3059,6 +3064,11 @@ export class SqliteOperations {
         return turnContextModel(this, args[0] as Parameters<Store['getTurnContextModel']>[0]);
       case 'readSavedTurnContext':
         return readSavedTurnContext(this, args[0] as Parameters<Store['readSavedTurnContext']>[0]);
+      case 'readForkContextSource':
+        return readForkContextSource(
+          this,
+          args[0] as Parameters<Store['readForkContextSource']>[0],
+        );
       case 'listExecutions':
         return this.rows(
           'SELECT * FROM execution WHERE session_id=? ORDER BY rowid LIMIT ?',
@@ -3328,6 +3338,7 @@ export class SqliteOperations {
           const value = {
             session: this.session(session),
             forkOrigin: readForkOrigin(this, session),
+            forkModel: readForkModel(this, session),
             ...(compressionContextUsage ? { compressionContextUsage } : {}),
             // Keep the original protocol anchor as well as current work after a long
             // conversation. Union identities once in the same reading transaction.

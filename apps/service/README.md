@@ -77,7 +77,7 @@ Files 写入检查点从原成功模型请求确定触发消息。带文件的�
 
 带文件工作副本的会话通过现有 Service Fork 接口保留所选消息和原附件引用，并重建 Files 检查点。准备工作副本的内部记录在回执中标记省略。源会话删除后，分支仍可按自身权限读取保留的所选附件。继承的检查点经所选消息、封存模型调用及原附件绑定核对，并按当前分支独立审批恢复。覆盖入口见[真实配对分叉回归](test/isolated/file-checkpoint-fork.test.ts)。
 
-Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息的历史切点交给 Core 核验。响应及已保存回执仍报告实际包含上界 `sourceUpperSeq`。 [Store 边界](../../packages/agent/src/storage/sqlite/context/README.md)
+Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息的历史切点交给 Core 核验。响应及已保存回执仍报告实际包含上界 `sourceUpperSeq`。所有 Fork 都在同一事务写入自描述历史并封存完整轮次；可选 `desktop` 只提供初始模型／思考档位，不决定是否封存。分支的上下文和轨迹接口核该封存边界，原主体仍由 Service 注入。 [Store 边界](../../packages/agent/src/storage/sqlite/context/README.md)
 
 完整会话 View 和轻量状态可返回 `forkOrigin`，供客户端展示继承历史的分界和直接来源。[Store 投影](../../packages/agent/src/storage/sqlite/context-lineage.ts)从同一只读快照中的已应用创建请求与回执取得 `sourceSessionId` 和 `sourceUpperSeq`。软删除来源后仍保留已保存的切点，导航继续由当前会话目录准入。[公开 HTTP 冷读回归](../../tests/isolated/unified-agent/client-fork.test.ts)
 

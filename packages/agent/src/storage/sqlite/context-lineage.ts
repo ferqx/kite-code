@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
+import { reasoningEfforts } from '@kite-ai/ai';
 import { canonicalJson } from '../../json';
+import type { SessionView } from '../types';
 import { AgentError, type ContextSelection, type Json } from '../types';
 import { compressionAt } from './compression-operations';
 import { filter } from './context-ranges';
@@ -148,6 +150,26 @@ export function readForkOrigin(db: SqliteOperations, session: Row) {
   return undefined;
 }
 
+export function readForkModel(db: SqliteOperations, session: Row): SessionView['forkModel'] {
+  if (session.parent_id !== null) return undefined;
+  const model = db.row(
+    `SELECT COALESCE(
+        json_extract(receipt_json,'$.settings.modelId'),
+        json_extract(request_json,'$.fork.desktop.model.modelId')
+      ) AS model_id,
+      COALESCE(
+        json_extract(receipt_json,'$.settings.reasoningEffort'),
+        json_extract(request_json,'$.fork.desktop.model.reasoningEffort')
+      ) AS effort
+      FROM command WHERE session_id=? AND kind='session.create' AND status='applied'`,
+    session.id!,
+  );
+  if (typeof model?.model_id !== 'string' || !/^[A-Za-z0-9_.:/-]{1,128}$/.test(model.model_id))
+    return undefined;
+  const effort = reasoningEfforts.find((value) => value === model.effort);
+  return { modelId: model.model_id, ...(effort === undefined ? {} : { reasoningEffort: effort }) };
+}
+
 function forkSelection(
   db: SqliteOperations,
   session: Row,
@@ -277,6 +299,31 @@ export function readForkLineage(
   );
   const links = [...forkLinks(db, current, creation, subjectId, deny, throughSessionId, 64)];
   return { selection, links };
+}
+
+/** Verify the creation boundary and its original, direct source selection. */
+export function readInitialForkLink(
+  db: SqliteOperations,
+  sessionId: string,
+  subjectId: string,
+  selectionId: string,
+  cutSeq: string,
+  deny: () => never,
+): ForkLink {
+  const session = sessionForForkSubject(db, sessionId, subjectId);
+  const creation = forkCreation(db, session, subjectId, deny);
+  const { selection } = forkSelection(db, session, creation, selectionId, deny);
+  if (
+    session.parent_id !== null ||
+    creation.receipt.selectionId !== selectionId ||
+    creation.receipt.sourceUpperSeq !== cutSeq ||
+    selection.previousSelectionId !== null ||
+    selection.boundarySeq !== cutSeq ||
+    selection.tailFromSeq !== cutSeq
+  )
+    return deny();
+  const direct = forkLinks(db, session, creation, subjectId, deny).next();
+  return direct.done ? deny() : direct.value;
 }
 
 export function compressionAtHistoryCut(

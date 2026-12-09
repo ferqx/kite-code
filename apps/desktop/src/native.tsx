@@ -9704,6 +9704,7 @@ function NativeDesktopContent({
     const current = () =>
       isCurrentRead(scope.generation, epoch, nonce) && selected.current === scope.sessionId;
     if (!current()) return;
+    const modelSelection = confirmedNextModel ?? modelChoices.current.get(choiceKey);
     showOperationMessage();
     messageForkFlights.current.set(forkScope, message.id);
     updateMessageForks((revision) => revision + 1);
@@ -9722,6 +9723,9 @@ function NativeDesktopContent({
               historyEpoch: scope.historyEpoch,
               sessionId: scope.sessionId,
               messageId: message.id,
+              ...(modelSelection?.modelId
+                ? { modelSelection: { ...modelSelection, modelId: modelSelection.modelId } }
+                : {}),
             },
       );
       if (!current()) return;

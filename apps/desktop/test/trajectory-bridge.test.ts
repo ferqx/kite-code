@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { TrajectoryReplayController, type TrajectoryReplaySource } from '@kite-ai/client';
 import {
   type TrajectoryEvent,
+  type TrajectoryIntegrity,
   type TrajectorySnapshot,
   trajectoryEventSchema,
 } from '@kite-ai/trajectory';
@@ -68,7 +69,7 @@ function memoryCache() {
   };
   return { cache, files, isClosed: () => closed };
 }
-function fixture(upper = '410') {
+function fixture(upper = '410', pageIntegrity: TrajectoryIntegrity = integrity) {
   const calls: NativeRequest[] = [];
   const bridge: NativeBridge = {
     watch: () => () => {},
@@ -99,7 +100,7 @@ function fixture(upper = '410') {
             scannedThrough: exhausted ? input.request.upperCursor : selected.at(-1)!.sequence,
             exhausted,
             events: selected,
-            integrity,
+            integrity: pageIntegrity,
           },
         };
       }
@@ -272,6 +273,70 @@ function localSource(facts: TrajectoryEvent[], upperCursor = facts.at(-1)!.seque
   };
   return { source, afters };
 }
+
+test('Native takes integrity from the read pages even when the snapshot reported complete coverage', async () => {
+  const { readNativeTrajectoryView } = await import('../src/trajectory-view');
+  const facts = events.filter(({ sequence }) => sequence !== '100');
+  const { source } = localSource(facts);
+  const readEvents = source.readEvents;
+  source.readEvents = async (query, signal) => {
+    const page = await readEvents(query, signal);
+    return query.afterCursor === '0'
+      ? { ...page, integrity: { ...integrity, facts: 'partial', reasons: ['source_unavailable'] } }
+      : page;
+  };
+  const view = await readNativeTrajectoryView(source, source.snapshot.upperCursor);
+  expect(view.projection.sourceEventIds).toEqual(facts.map(({ eventId }) => eventId));
+  expect(view.projection.integrity).toEqual({
+    ...integrity,
+    facts: 'partial',
+    reasons: ['source_unavailable'],
+  });
+});
+
+test('a live trajectory refresh retains known gaps when it copies or extends its local prefix', async () => {
+  const missing = {
+    ...integrity,
+    facts: 'partial' as const,
+    reasons: ['source_unavailable' as const],
+  };
+  const observedTail = { ...integrity, reasons: ['missing_material' as const] };
+  for (const upper of ['199', '200']) {
+    const before = fixture(upper, missing);
+    const old = await loadNativeTrajectory({
+      bridge: before.bridge,
+      generation: 7,
+      snapshot: await openNativeTrajectorySnapshot(before.bridge, 7, {
+        storeId: snapshot.storeId,
+        sessionId: snapshot.sessionId,
+      }),
+      cacheFactory: async () => memoryCache().cache,
+    });
+    try {
+      const next = fixture('410', observedTail);
+      const fresh = await loadNativeTrajectory({
+        bridge: next.bridge,
+        generation: 7,
+        snapshot,
+        previous: old.source,
+        cacheFactory: async () => memoryCache().cache,
+      });
+      try {
+        expect(fresh.source.snapshot.historyCoverage.integrity).toEqual({
+          ...missing,
+          reasons: ['source_unavailable', 'missing_material'],
+        });
+        expect(
+          next.calls.filter((call) => call.method === 'trajectory.events')[0]?.request.afterCursor,
+        ).toBe(upper);
+      } finally {
+        await fresh.close();
+      }
+    } finally {
+      await old.close();
+    }
+  }
+});
 
 test('a later raw page retains the full tree index and a node reads early parent and later descendants', async () => {
   const { readNativeTrajectoryView } = await import('../src/trajectory-view');

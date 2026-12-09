@@ -65,7 +65,7 @@ async function fixture() {
   };
 }
 
-test('fixed upper traverses >200 facts through global filtering holes, empty pages and later state changes', async () => {
+test('fixed upper traverses >200 facts through scope filtering holes and later state changes', async () => {
   const f = await fixture();
   try {
     for (let index = 0; index < 205; index++) await f.append(`work-${index}`);
@@ -90,8 +90,9 @@ test('fixed upper traverses >200 facts through global filtering holes, empty pag
       await f.store.readTrajectoryEvents(firstRequest),
       (({ subjectId: _, ...request }) => request)(firstRequest),
     );
-    expect(first.events).toEqual([]);
-    expect(first.scannedThrough).toBe('1');
+    expect(first.events).toHaveLength(1);
+    expect(first.events[0]?.sourceEventType).toBe('session.created');
+    expect(first.scannedThrough).toBe('2');
     expect(first.exhausted).toBe(false);
     const events: TrajectoryEvent[] = [];
     let after = first.scannedThrough,

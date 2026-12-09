@@ -131,6 +131,8 @@ Model 用量通过 [AI 中立事件](../../packages/ai/src/index.ts)的独立 `u
 
 普通 Run 的上下文估算在结算时绑定原业务 Model、选区与会话，并随终态事务保存。Service 观察按原 Model 输入主体和身份准入。相同窗口可读取数字和有界名称，历史或选择变化后重新走封存来源核验。回合统计不会参与执行准入、授权、重试或恢复派发。 [Core 统计边界](../../packages/agent/src/context-estimate.README.md#回合结算)
 
+Fork 在建立新根时初始化自己的权限模式，消息入口还可保存初始模型选择。切点内完整轮次授予分支只读资格，祖先证据沿用已封存的游标上界。旧快照仅在原回执、选择、消息复制和游标可核实时投影继承历史。旧审批事实可以阅读，审批回答、可复用授权和执行准入继续使用实际根的记录。分支的上下文估算验证原切点，实际累计用量独立查询。轨迹的来源核验覆盖首页与分页，桌面和导出包保留各页发现的证据缺口。[Core Fork 边界](../../packages/agent/src/storage/sqlite/context/README.md) · [Desktop owner](../../apps/desktop/README.md#native-会话管理与分支)
+
 Workspace Files 模型工具在 [Files owner](../../packages/agent/src/tools/files/README.md#模型工具路径)按可信固定根把项目内绝对路径转换为相对路径，转换发生在原 IO／检查点 capture 前；原调用及审批保存完整原参数。底层相对路径和原目录对象约束、独立外部文件授权保持。Native 对退役工具记录只保通用 ID、状态和原结果展示，不为旧目录调用补默认路径或授予文件动作；原持久记录与导出保持。
 
 外部文件授权摘要、派发复查和读取 baseline 共用 [Files 原生身份](../../packages/agent/src/tools/files/README.md#绝对用户文件)；Windows 的 volume／128-bit FileID 不与 Node stat 身份混比。派发在实际已锚定的父目录对象上重核，目标或父对象替换继续拒绝；严格 owner／单链接、受保护路径、准确原参数和外部文件排除 Workspace 检查点的合同保持。
@@ -404,7 +406,7 @@ Context 只读准入核当前 Store，`resultSources.originStoreId` 则保留真
 
 活动结果 include 固定原 Store/selection/targetRunId/Execution/resultRevision，accepted/result_queued 只表示等待原 checkpoint。checkpoint 与 steer 同序原子保存完整 source/message/receipt，新 publication seq 使原冻结 upper 不获得后来隐藏来源；旧已派发 Model 不改写，未派发旧计划/审批失效，取消保持零纳入。任务 wait-any可因新输入早醒，普通 operation wait仍等终态；只读目录与来源不触发执行。
 
-每次 Fork 都建立独立根会话。新的 `session.create` 保存直接来源的 selection 和切点。来源可以是原会话或既有分支，历史不继承 Run、Execution、owner 或 grant。SQL 出处链核 creator、subject、role、status、source 和 parts，公开 `originMessage` 与正文使用原范围。可信 omit/copy/rebuild 在构造时封存，最终同事务核 namespace 键集、revision、raw、origin、selection，并发布 Session、消息和回执。`readForkRecordSources` 仍是要求 live source stamps 的 records 观察。Native 的会话写入等待状态按 Store 和来源 Session 归属，其他会话可独立写入，未知结果只查原命令。[桌面入口](../../apps/desktop/README.md#native-会话管理与分支)
+每次 Fork 都建立独立根会话。新的 `session.create` 保存直接来源的 selection 和切点。来源可以是原会话或既有分支，历史不复制 Run、Execution、owner 或 grant；完整轮次的 Run 只按原身份封存为只读轨迹证据。SQL 出处链核 creator、subject、role、status、source 和 parts，公开 `originMessage` 与正文使用原范围。可信 omit/copy/rebuild 在构造时封存，最终同事务核 namespace 键集、revision、raw、origin、selection，并发布 Session、消息和回执。`readForkRecordSources` 仍是要求 live source stamps 的 records 观察。Native 的会话写入等待状态按 Store 和来源 Session 归属，其他会话可独立写入，未知结果只查原命令。[桌面入口](../../apps/desktop/README.md#native-会话管理与分支)
 
 显式`sourceReads:'declared'`可由纯rebuild规则声明有限actual execution/ref或已封存subset，Host自动核Tool实际Model闭包、全文/媒体EOF，Fork finalSQL核原完整group静止及metadata/ref proof。当前anchor的`openForkSourceProjection`只在callback生命周期内读精确原Execution/Run/Model/媒体与完整selected aliases，不依赖后来mutable source head，也不扩普通reader或授权。Action bindings由最终SQL自动复核，Ask后drift零adapter；业务完整snapshot与point资格归各leaf。预算和实际资格见[Fork owner](../../packages/agent/src/extensions/fork/README.md)及[实施取舍](../../.agents/notes/implemented/architecture/2026-10-03-sealed-readonly-fork-sources.md)。派生provenance普通CAS不能清除，不能取得原计划/义务/operation执行权；原Command GET不重跑规则。
 

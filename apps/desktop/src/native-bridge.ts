@@ -295,6 +295,7 @@ export type NativeSelection = {
   readonly storeId: string;
   readonly session: Session;
   readonly forkOrigin?: SessionView['forkOrigin'];
+  readonly forkModel?: SessionView['forkModel'];
   readonly runs: readonly Run[];
   readonly activeCommand?: Command;
   readonly compressionProgress?: SessionView['compressionProgress'];
@@ -532,6 +533,7 @@ export type NativeSessionSubmission = {
     title?: string;
     newSessionId?: string;
     boundary?: { messageId: string; seq: string };
+    desktop?: { model?: NativeRecommendedModel };
   };
   error?: string;
   newSessionId?: string;
@@ -1082,6 +1084,7 @@ export type NativeRequest =
       messageId: string;
       viewSelection: number;
       historyEpoch: number;
+      modelSelection?: NativeRecommendedModel;
     }
   | {
       method: 'session.directory.submit';

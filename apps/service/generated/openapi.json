@@ -9965,59 +9965,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -10030,7 +10033,7 @@
                         "type": "object",
                         "properties": {
                           "title": {
-                            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
+                            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema25"
                           },
                           "kind": {
                             "type": "string",
@@ -10042,7 +10045,7 @@
                             "maxLength": 160
                           },
                           "outputPresence": {
-                            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema25"
+                            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema26"
                           }
                         },
                         "required": ["kind"],
@@ -10111,59 +10114,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -10229,59 +10235,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -10351,59 +10360,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -10413,22 +10425,22 @@
                     "type": "object",
                     "properties": {
                       "commandId": {
-                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema26"
-                      },
-                      "rootWorkCommandId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema27"
                       },
-                      "rootWorkSeq": {
+                      "rootWorkCommandId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema28"
                       },
-                      "definitionId": {
+                      "rootWorkSeq": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema29"
                       },
-                      "definitionVersion": {
+                      "definitionId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema30"
                       },
-                      "display": {
+                      "definitionVersion": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema31"
+                      },
+                      "display": {
+                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema32"
                       },
                       "compressionId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
@@ -10438,7 +10450,7 @@
                         "enum": ["automatic", "manual"]
                       },
                       "compression": {
-                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema32"
+                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema33"
                       },
                       "resultRevision": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
@@ -10533,59 +10545,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -10595,37 +10610,37 @@
                     "type": "object",
                     "properties": {
                       "commandId": {
-                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema26"
-                      },
-                      "rootWorkCommandId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema27"
                       },
-                      "rootWorkSeq": {
+                      "rootWorkCommandId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema28"
                       },
-                      "definitionId": {
+                      "rootWorkSeq": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema29"
                       },
-                      "definitionVersion": {
+                      "definitionId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema30"
                       },
-                      "display": {
+                      "definitionVersion": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema31"
                       },
-                      "upperOutputSeq": {
-                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema34"
+                      "display": {
+                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema32"
                       },
-                      "stream": {
+                      "upperOutputSeq": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema35"
                       },
-                      "gaps": {
+                      "stream": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema36"
                       },
-                      "droppedBytes": {
+                      "gaps": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema37"
                       },
-                      "truncated": {
+                      "droppedBytes": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema38"
+                      },
+                      "truncated": {
+                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema39"
                       },
                       "callId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
@@ -10678,59 +10693,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -10740,22 +10758,22 @@
                     "type": "object",
                     "properties": {
                       "commandId": {
-                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema26"
-                      },
-                      "rootWorkCommandId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema27"
                       },
-                      "rootWorkSeq": {
+                      "rootWorkCommandId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema28"
                       },
-                      "definitionId": {
+                      "rootWorkSeq": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema29"
                       },
-                      "definitionVersion": {
+                      "definitionId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema30"
                       },
-                      "display": {
+                      "definitionVersion": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema31"
+                      },
+                      "display": {
+                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema32"
                       },
                       "childSessionId": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
@@ -10772,19 +10790,19 @@
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                       },
                       "upperOutputSeq": {
-                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema34"
-                      },
-                      "stream": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema35"
                       },
-                      "gaps": {
+                      "stream": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema36"
                       },
-                      "droppedBytes": {
+                      "gaps": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema37"
                       },
-                      "truncated": {
+                      "droppedBytes": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema38"
+                      },
+                      "truncated": {
+                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema39"
                       }
                     },
                     "additionalProperties": false
@@ -10831,59 +10849,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -10959,59 +10980,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -11079,59 +11103,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -11151,7 +11178,7 @@
                         "enum": ["automatic", "manual"]
                       },
                       "compression": {
-                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema32"
+                        "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema33"
                       },
                       "revision": {
                         "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
@@ -11205,59 +11232,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -11319,59 +11349,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -11433,59 +11466,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -11551,59 +11587,62 @@
                   "sessionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
+                  "forkSource": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
+                  },
                   "workspaceId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
                   },
                   "runId": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema8"
-                  },
-                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema9"
                   },
-                  "parentExecutionId": {
+                  "executionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema10"
                   },
-                  "executionOriginStoreId": {
+                  "parentExecutionId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema11"
                   },
-                  "runOriginStoreId": {
+                  "executionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema12"
                   },
-                  "operationOriginStoreId": {
+                  "runOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema13"
                   },
-                  "parentExecutionOriginStoreId": {
+                  "operationOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema14"
                   },
-                  "messageOriginStoreId": {
+                  "parentExecutionOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema15"
                   },
-                  "operationId": {
+                  "messageOriginStoreId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema16"
                   },
-                  "attempt": {
+                  "operationId": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema17"
                   },
-                  "sourceEventType": {
+                  "attempt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema18"
+                  },
+                  "sourceEventType": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
                   },
                   "sourceRecordRevision": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
                   },
                   "phase": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema19"
-                  },
-                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema20"
                   },
-                  "occurredAt": {
+                  "recordedStatus": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema21"
                   },
-                  "identityConfidence": {
+                  "occurredAt": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema22"
                   },
-                  "evidenceRefs": {
+                  "identityConfidence": {
                     "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema23"
+                  },
+                  "evidenceRefs": {
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
                   },
                   "kind": {
                     "type": "string",
@@ -11673,7 +11712,17 @@
             "additionalProperties": false
           },
           "__schema8": {
-            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
+            "type": "object",
+            "properties": {
+              "sessionId": {
+                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
+              },
+              "upperCursor": {
+                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
+              }
+            },
+            "required": ["sessionId", "upperCursor"],
+            "additionalProperties": false
           },
           "__schema9": {
             "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
@@ -11700,16 +11749,19 @@
             "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
           },
           "__schema17": {
+            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
+          },
+          "__schema18": {
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
           },
-          "__schema18": {
+          "__schema19": {
             "type": "string",
             "minLength": 1,
             "maxLength": 256
           },
-          "__schema19": {
+          "__schema20": {
             "type": "string",
             "enum": [
               "planned",
@@ -11725,7 +11777,7 @@
               "observed"
             ]
           },
-          "__schema20": {
+          "__schema21": {
             "anyOf": [
               {
                 "type": "string",
@@ -11736,7 +11788,7 @@
               }
             ]
           },
-          "__schema21": {
+          "__schema22": {
             "anyOf": [
               {
                 "type": "number"
@@ -11746,11 +11798,11 @@
               }
             ]
           },
-          "__schema22": {
+          "__schema23": {
             "type": "string",
             "enum": ["verified_origin", "legacy_local"]
           },
-          "__schema23": {
+          "__schema24": {
             "type": "array",
             "items": {
               "type": "object",
@@ -11802,12 +11854,12 @@
               "additionalProperties": false
             }
           },
-          "__schema24": {
+          "__schema25": {
             "type": "string",
             "minLength": 1,
             "maxLength": 160
           },
-          "__schema25": {
+          "__schema26": {
             "type": "object",
             "properties": {
               "hasText": {
@@ -11831,23 +11883,23 @@
             "required": ["hasText", "toolCallCount", "complete", "evidenceId", "contentVersion"],
             "additionalProperties": false
           },
-          "__schema26": {
-            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
-          },
           "__schema27": {
             "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
           },
           "__schema28": {
-            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
-          },
-          "__schema29": {
             "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
           },
+          "__schema29": {
+            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
+          },
           "__schema30": {
+            "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema0"
+          },
+          "__schema31": {
             "type": "string",
             "maxLength": 128
           },
-          "__schema31": {
+          "__schema32": {
             "type": "object",
             "properties": {
               "kind": {
@@ -11867,7 +11919,7 @@
                 ]
               },
               "title": {
-                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema24"
+                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema25"
               },
               "summary": {
                 "type": "string",
@@ -11880,7 +11932,7 @@
                 "maxLength": 160
               },
               "outputPresence": {
-                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema25"
+                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema26"
               },
               "operation": {
                 "type": "string",
@@ -11992,7 +12044,7 @@
             "required": ["kind"],
             "additionalProperties": false
           },
-          "__schema32": {
+          "__schema33": {
             "type": "object",
             "properties": {
               "adopted": {
@@ -12006,48 +12058,48 @@
                     "const": "local-context-estimate-v1"
                   },
                   "beforeTokens": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema33"
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema34"
                   },
                   "afterTokens": {
-                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema33"
+                    "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema34"
                   }
                 },
                 "required": ["basis", "beforeTokens", "afterTokens"],
                 "additionalProperties": false
               },
               "triggerTokens": {
-                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema33"
+                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema34"
               },
               "triggerBasis": {
                 "type": "string",
                 "enum": ["reported_baseline", "local_estimate"]
               },
               "measuredInputTokens": {
-                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema33"
+                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema34"
               },
               "estimatedInputTokens": {
-                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema33"
+                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema34"
               },
               "thresholdTokens": {
-                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema33"
+                "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema34"
               }
             },
             "required": ["adopted"],
             "additionalProperties": false
           },
-          "__schema33": {
+          "__schema34": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
           },
-          "__schema34": {
+          "__schema35": {
             "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
           },
-          "__schema35": {
+          "__schema36": {
             "type": "string",
             "enum": ["stdout", "stderr", "progress", "gap"]
           },
-          "__schema36": {
+          "__schema37": {
             "type": "array",
             "items": {
               "type": "object",
@@ -12070,10 +12122,10 @@
               "additionalProperties": false
             }
           },
-          "__schema37": {
+          "__schema38": {
             "$ref": "#/components/schemas/TrajectoryPage/$defs/__schema2"
           },
-          "__schema38": {
+          "__schema39": {
             "type": "boolean"
           }
         }
@@ -19243,6 +19295,29 @@
               }
             ]
           },
+          "desktop": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "type": "object",
+                "properties": {
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.-]+$"
+                  },
+                  "reasoningEffort": {
+                    "type": "string",
+                    "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultar"]
+                  }
+                },
+                "required": ["modelId"],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
           "newSessionId": {
             "type": "string",
             "minLength": 1,
@@ -24717,6 +24792,23 @@
               "completedReply": {
                 "type": "boolean",
                 "const": true
+              },
+              "turnTiming": {
+                "type": "object",
+                "properties": {
+                  "startedAtMs": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "finishedAtMs": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["startedAtMs", "finishedAtMs"],
+                "additionalProperties": false
               }
             },
             "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -29769,6 +29861,23 @@
                     "completedReply": {
                       "type": "boolean",
                       "const": true
+                    },
+                    "turnTiming": {
+                      "type": "object",
+                      "properties": {
+                        "startedAtMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "finishedAtMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": ["startedAtMs", "finishedAtMs"],
+                      "additionalProperties": false
                     }
                   },
                   "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -30422,6 +30531,41 @@
           "utilization": {
             "type": "number",
             "minimum": 0
+          },
+          "origin": {
+            "type": "object",
+            "properties": {
+              "storeId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "executionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "cutSeq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            },
+            "required": ["storeId", "sessionId", "runId", "executionId", "cutSeq"],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -32490,6 +32634,23 @@
                 "completedReply": {
                   "type": "boolean",
                   "const": true
+                },
+                "turnTiming": {
+                  "type": "object",
+                  "properties": {
+                    "startedAtMs": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "finishedAtMs": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": ["startedAtMs", "finishedAtMs"],
+                  "additionalProperties": false
                 }
               },
               "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -33374,6 +33535,23 @@
                     "completedReply": {
                       "type": "boolean",
                       "const": true
+                    },
+                    "turnTiming": {
+                      "type": "object",
+                      "properties": {
+                        "startedAtMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "finishedAtMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": ["startedAtMs", "finishedAtMs"],
+                      "additionalProperties": false
                     }
                   },
                   "required": ["storeId", "sessionId", "messageId", "runId"],
@@ -33632,6 +33810,23 @@
               }
             },
             "required": ["sourceSessionId", "sourceUpperSeq"],
+            "additionalProperties": false
+          },
+          "forkModel": {
+            "type": "object",
+            "properties": {
+              "modelId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.-]+$"
+              },
+              "reasoningEffort": {
+                "type": "string",
+                "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultar"]
+              }
+            },
+            "required": ["modelId"],
             "additionalProperties": false
           },
           "runs": {
@@ -34619,6 +34814,23 @@
                     "completedReply": {
                       "type": "boolean",
                       "const": true
+                    },
+                    "turnTiming": {
+                      "type": "object",
+                      "properties": {
+                        "startedAtMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "finishedAtMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": ["startedAtMs", "finishedAtMs"],
+                      "additionalProperties": false
                     }
                   },
                   "required": ["storeId", "sessionId", "messageId", "runId"],

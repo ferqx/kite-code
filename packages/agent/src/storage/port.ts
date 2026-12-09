@@ -101,6 +101,23 @@ export interface TurnContextProjection extends ContextTokenProjection {
 }
 export interface TurnContextEstimate extends TurnContextProjection {
   cumulativeUsage: import('../token-usage').RecordedTokenUsage;
+  /** Present when a Fork projects a read-only original turn instead of its own saved turn. */
+  origin?: {
+    storeId: string;
+    sessionId: string;
+    runId: string;
+    executionId: string;
+    cutSeq: string;
+  };
+}
+
+export interface ForkContextSource {
+  originStoreId: string;
+  originSessionId: string;
+  originRunId: string;
+  contextSelectionId: string;
+  upperSeq: string;
+  cutSeq: string;
 }
 export interface OwnedWrite extends WriteContext {
   owner: OwnerRef;
@@ -989,6 +1006,9 @@ export interface Store {
     executionId: string;
     atTurnEnd?: boolean;
   }): Promise<TurnContextEstimate | null>;
+  readForkContextSource(
+    input: Omit<Parameters<Store['readSavedTurnContext']>[0], 'atTurnEnd'>,
+  ): Promise<ForkContextSource | null>;
   persistModelPartial(
     input: OwnedWrite & {
       executionId: string;
@@ -1576,6 +1596,9 @@ export interface Store {
       sourceSessionId: string;
       expectedContextSelectionId: string;
       boundary?: { messageId: string; seq: string; before?: true } | null;
+      desktop?: {
+        model?: { modelId: string; reasoningEffort?: import('@kite-ai/ai').ReasoningEffort };
+      };
       newSessionId: string;
       title: string;
     },
@@ -1637,6 +1660,8 @@ export interface Store {
     originStoreId?: string;
     /** The copied message itself is the final Model reply of a completed source Run. */
     completedReply?: true;
+    /** The original completed Run's fixed elapsed interval, for a sealed desktop Fork. */
+    turnTiming?: { startedAtMs: number; finishedAtMs: number };
     boundInputFiles?: readonly (import('../input-working-files').BoundInputFile | null)[];
   }>;
   consumeJobResult(

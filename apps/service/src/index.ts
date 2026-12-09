@@ -691,6 +691,7 @@ export async function startService(options: ServiceOptions) {
                   ].includes(code)
                 ? 400
                 : code === 'context_item_too_large' ||
+                    code === 'fork_history_too_large' ||
                     code === 'export_record_too_large' ||
                     code === 'session_log_page_too_large' ||
                     code === 'trajectory_page_too_large' ||

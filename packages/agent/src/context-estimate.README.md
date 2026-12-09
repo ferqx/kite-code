@@ -18,13 +18,15 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 
 轨迹中的压缩对比另由可信算法在原冻结输入／真实摘要验证时提供并在发布事务封存，详见[压缩 owner](storage/sqlite/context/compression.README.md)。`triggerBasis:'reported_baseline'` 是原基线与新增估算之和；`accounting.basis:'local-context-estimate-v1'` 的前后值使用相同本地算法，after 包括替换后完整固定来源／工具／保留输入及摘要。它们均不与压缩 Model 的 usage 混用，也不调用当前 `readContextEstimate` 回补历史缺值。会话 View／State 在同一读事务内核对当前选区的本地压缩点与发布后新增内容。发布值仍代表当前窗口时，返回有限的模型、容量及压缩后 token 数，供客户端与压缩历史同步显示。
 
-公开查询为 `GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...`。主体来自宿主，闭合 query 不接受文件路径或回调。响应保留原请求、模型、selection、upper 和 cursor，分别提供测量／新增／总预测及累计覆盖情况。`includeBreakdown=true` 读取同一投影按封存工具来源、来源标识和消息角色归类的本地分项。该分项与 Provider 报告基线独立，包含 MCP 工具、系统工具、系统提示词、技能、项目指令文件和会话消息。原 `other` 字段保留用于 API 兼容，新估算返回 `0`。返回数值及有界的已记录名称。显式要求绑定摘要时，也可返回该次执行所核实的模型配置身份。Client 核目标与计数关系。UI 动态预测随观察更新，不同模型的下一次选择不能继承原比例。
+公开查询为 `GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...`。主体来自宿主，闭合 query 不接受文件路径或回调。响应保留原请求、模型、selection、upper 和 cursor，分别提供测量／新增／总预测及累计覆盖情况；继承轮次另带可选 `origin`，消费者不得把该只读值写回分支的 `turn_context_estimate`。`includeBreakdown=true` 读取同一投影按封存工具来源、来源标识和消息角色归类的本地分项。该分项与 Provider 报告基线独立，包含 MCP 工具、系统工具、系统提示词、技能、项目指令文件和会话消息。原 `other` 字段保留用于 API 兼容，新估算返回 `0`。返回数值及有界的已记录名称。显式要求绑定摘要时，也可返回该次执行所核实的模型配置身份。Client 核目标与计数关系。UI 动态预测随观察更新，不同模型的下一次选择不能继承原比例。
 
 ## 回合结算
 
 普通 Run 的完成、失败或取消结算沿最后一个已派发且有可核实终态的业务 Model 生成统计。摘要、图像观察和独立内部 Model 不充当该回合的锚点。预先计算的投影随终态事务封存，事务再次核对原身份、选区及计算期间有无相关历史变更。缺少所需证据或同时发生了相关变更时，原回合照常结算。回合估算是展示数据，实际模型用量仍由原 Execution 保有。 [SQLite 记录与迁移](storage/README.md) [设计取舍](../../../.agents/notes/implemented/bug-fix/2026-12-08-save-turn-context-estimates.md)
 
 默认查询先核当前 Store、会话主体与原 Execution。当前窗口还对应同一选区和历史时，返回保存的分项和总量及最新观察游标。后续有新增 Model 用量时，当前查询另取完整累计值。新消息、压缩、重置、显式纳入和回退会使保存值退出当前预测，实时投影仍可沿原证据重建。旧回合默认使用实时投影。指定 `atTurnEnd=true` 时，仅返回该原 Execution 所属回合保存的游标、选区及结算统计。后续操作不改写这份历史统计，缺少时返回 `context_estimate_unavailable`。
+
+所有入口的 Fork 分支对**完整继承轮次**的已保存结算直接返回只读值。`TurnContextEstimate.origin` 标出实际来源 Store／Session／Run／Execution 和切点。默认查询只有在切点最终回复缺少保存值时，才沿初始选区、原 Model Execution 和封存轮次上界做只读投影。`atTurnEnd=true` 只读保存值。投影采用原请求的来源、容量与实测基线，历史范围取分支切点。分支 rewind、selection 变化或所需来源证据不可用时，继承统计返回 `context_estimate_unavailable`。`highWaterSeq`、selection 和 `cumulativeUsage` 仍是分支本地值。投影结束再次核对分支证据。原模型输入的直接读取仍按原 Session 准入。
 
 后台结果接续可以在界面归入原对话回合，同时拥有独立 Run。接续回复使用自己结算时保存的统计，原回复仍可查询其先前的统计。 [冷恢复接续回归](../test/isolated/business/task/collaboration-cold-report.test.ts)
 

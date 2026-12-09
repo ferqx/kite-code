@@ -2085,7 +2085,7 @@ test('sealed Fork history restores process disclosure across generations and kee
   expect(transcript.messages[0]?.turnId).not.toBe(project('parent', parent).messages[0]?.turnId);
   expect(transcript.messages.some((row) => row.finalReply || row.turnTerminalStatus)).toBe(false);
 
-  const render = async (key: string, model: typeof transcript) => {
+  const render = async (key: string, model: typeof transcript, label = '处理过程') => {
     expect(model.turnActivity).toBeUndefined();
     await act(async () => {
       f.root.render(
@@ -2103,7 +2103,7 @@ test('sealed Fork history restores process disclosure across generations and kee
     const toggles = f.host.querySelectorAll<HTMLButtonElement>('button.agent-turn-summary');
     expect(toggles).toHaveLength(1);
     const toggle = toggles[0]!;
-    expect(toggle.textContent).toBe('处理过程');
+    expect(toggle.textContent).toBe(label);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     return toggle;
   };
@@ -2117,6 +2117,23 @@ test('sealed Fork history restores process disclosure across generations and kee
     expect(f.host.textContent?.match(/已保存的回复/g)).toHaveLength(1);
     await act(async () => toggle.click());
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    const timed = nested.map((row) =>
+      row.id === 'nested-parent-reply'
+        ? {
+            ...row,
+            originMessage: {
+              ...row.originMessage!,
+              completedReply: true as const,
+              turnTiming: { startedAtMs: 1000, finishedAtMs: 16000 },
+            },
+          }
+        : row,
+    );
+    const timedToggle = await render('nested-cold', project('nested', timed), '用时 15 秒');
+    await act(async () => timedToggle.click());
+    expect(timedToggle.textContent).toBe('用时 15 秒');
+    expect(f.host.textContent?.match(/已保存的回复/g)).toHaveLength(1);
 
     const cut = fork('cut', source.slice(0, 3));
     const partial = fork('cut', [

@@ -172,13 +172,13 @@ export function useNativeContextUsage({
       if (message.sessionId !== sessionId || message.status !== 'complete') continue;
       const seq = BigInt(message.seq);
       if (seq > upper) upper = seq;
-      if (seq > latestSeq && contextUsageCandidate(message)) {
+      if (seq > latestSeq && contextUsageCandidate(message, !!selection?.forkOrigin)) {
         latest = message;
         latestSeq = seq;
       }
     }
     return { candidate: latest, highWaterSeq: String(upper) };
-  }, [messages, sessionId]);
+  }, [messages, sessionId, selection?.forkOrigin]);
   const messageTarget = useMemo(
     () =>
       candidate && {
@@ -395,6 +395,15 @@ export function useNativeContextUsage({
         )
           throw Error('context_usage_identity_mismatch');
         const context = page.context;
+        if (!context && page.historicalEstimateUnavailable) {
+          if (!sameTarget(requested, current.current.target)) return;
+          cache.delete(displayKey);
+          const local = latestVerified.current;
+          if (local?.cache === cache && local.value.basis === basis)
+            latestVerified.current = undefined;
+          setObservation({ basis, cache, target: requested, waitingForEvidence: false });
+          return;
+        }
         if (!context) throw Error('context_usage_missing');
         if (
           context.contextSelectionId !== contextSelectionId ||

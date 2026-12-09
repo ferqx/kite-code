@@ -2910,6 +2910,8 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     const openSource = divider.getByRole('button', { name: '从聊天中继续', exact: true });
     const target = reply;
     const submit = target.getByRole('button', { name: '从此处创建分支' });
+    const model = page.getByRole('button', { name: '模型：Model A，思考程度：高', exact: true });
+    const permission = page.getByRole('button', { name: /自动审核/ });
     const copyThenFork =
       'footer.message-meta > button[aria-label="复制本轮Agent回复"] + button[data-message-fork]';
     const summary = page.locator('#session-environment-information');
@@ -2918,6 +2920,7 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     const summaryPanel = page.locator('.client-main-panel');
     const visibleSummary = page.locator(`[data-environment-mode="${mode}"]`).locator(summary);
     await later.waitFor();
+    await model.waitFor();
     assert.equal(await divider.count(), 0);
     const folder = summary.getByRole('button', { name: 'Workspace，在文件管理器中打开' });
     const originalProcess = page.getByRole('button', { name: /^用时/ });
@@ -2959,6 +2962,7 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     if (theme === 'light') await page.getByRole('button', { name: '显示会话摘要' }).click();
     await visibleSummary.waitFor();
     await environment.waitFor();
+    await summary.locator('[title="5678 / 8000 tokens"]').waitFor();
     const originalDirectory = await folder.textContent();
     assert.match(originalDirectory ?? '', /workspace/);
     await submit.focus();
@@ -3033,7 +3037,10 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     await branchInput.waitFor();
     assert.equal(await page.locator('[data-message-id="fork-later-input"]').count(), 0);
     await branchReply.waitFor();
+    await model.waitFor();
+    await permission.waitFor();
     await environment.waitFor();
+    await summary.locator('[title="1242 / 8000 tokens"]').waitFor();
     await openSource.waitFor();
     assert.equal(await divider.count(), 1);
     const replyBounds = (await branchReply.boundingBox())!;
@@ -3048,6 +3055,7 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     );
     assert.ok(posts[0]?.method === 'session.message.fork');
     assert.equal(posts[0].messageId, 'original-reply');
+    assert.deepEqual(posts[0].modelSelection, { modelId: 'model-a', reasoningEffort: 'high' });
     await process.waitFor();
     assert.equal(await process.count(), 1);
     assert.equal(await process.getAttribute('aria-expanded'), 'false');
@@ -3135,6 +3143,8 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     await page.getByRole('button', { name: 'First Session', exact: true }).click();
     await branchReply.waitFor();
     await branchCopy.waitFor();
+    await model.waitFor();
+    await permission.waitFor();
     await openSource.waitFor();
     assert.equal(await divider.count(), 1);
     await process.waitFor();
@@ -3143,15 +3153,28 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
     await branchInput.getByRole('button', { name: '预览图片：分支图片.png' }).waitFor();
     if (theme === 'light') await page.getByRole('button', { name: '显示会话摘要' }).click();
     await folder.waitFor();
+    await summary.locator('[title="1242 / 8000 tokens"]').waitFor();
     assert.equal(await folder.textContent(), originalDirectory);
+    await page.screenshot({ path: path.join(artifact, `${theme}-message-fork-reopened.png`) });
+    // Reselecting the same route leaves the inherited effort active even though the choice has no explicit effort.
+    await model.click();
+    await page.getByRole('button', { name: /^选择模型，当前 / }).click();
+    await page.locator('[aria-label="选择模型 model-a"]').click();
+    await page.locator('[aria-label="模型与思考程度"]').press('Escape');
+    await model.waitFor();
     const nestedFork = branchReply.getByRole('button', { name: '从此处创建分支' });
     await nestedFork.press('Enter');
     await nestedFork.locator('[data-slot="spinner"]').waitFor();
+    const nestedRequest = await page.evaluate(() => window.promptSendFixture.posts.at(-1));
+    assert.ok(nestedRequest?.method === 'session.message.fork');
+    assert.deepEqual(nestedRequest.modelSelection, { modelId: 'model-a', reasoningEffort: 'high' });
     await page.evaluate(() => window.promptSendFixture.settleMessageFork('applied'));
     await page
       .locator('[data-message-id="fork-fork-original-reply"]')
       .getByRole('button', copyLabel)
       .waitFor();
+    await model.waitFor();
+    await page.screenshot({ path: path.join(artifact, `${theme}-message-fork-nested-effort.png`) });
     assert.equal(await page.locator('[data-message-id="fork-fork-later-input"]').count(), 0);
     await process.waitFor();
     await openSource.waitFor();

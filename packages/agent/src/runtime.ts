@@ -230,6 +230,7 @@ import type {
   CancelCommandInput,
   CancelWorkBase,
   CancelWorkInput,
+  ForkContextSource,
   ReadAuthorizationCheckInput,
   Store,
   TurnContextEstimate,
@@ -3990,7 +3991,7 @@ export class AgentRuntime {
         if (
           event.kind !== 'tool' ||
           saved.subjectId !== scope.subjectId ||
-          saved.sessionId !== scope.sessionId ||
+          saved.sessionId !== event.sessionId ||
           saved.executionId !== event.executionId ||
           saved.originStoreId !== event.executionOriginStoreId ||
           saved.definitionId !== event.attributes.definitionId ||
@@ -4122,7 +4123,7 @@ export class AgentRuntime {
         if (
           wrapper &&
           (sealed.subjectId !== scope.subjectId ||
-            sealed.sessionId !== scope.sessionId ||
+            sealed.sessionId !== event.sessionId ||
             sealed.executionId !== event.executionId ||
             sealed.originStoreId !== event.executionOriginStoreId)
         )
@@ -4140,7 +4141,7 @@ export class AgentRuntime {
             : event.executionId
               ? await this.options.store.getExecution(event.executionId)
               : null;
-          if (!execution || execution.sessionId !== scope.sessionId)
+          if (!execution || execution.sessionId !== event.sessionId)
             throw new AgentError('trajectory_scope_denied');
           (view as Record<string, Json>).content = await this.resultModelBody(
             execution,
@@ -4203,7 +4204,7 @@ export class AgentRuntime {
           throw new AgentError('trajectory_evidence_unavailable');
         const artifact = await this.readArtifact({
           expectedStoreId: scope.storeId,
-          sessionId: scope.sessionId,
+          sessionId: event.sessionId,
           subjectId: scope.subjectId,
           refId: saved.id,
           scope: { kind: saved.ownerKind as 'session' | 'execution', id: saved.ownerId },
@@ -4914,13 +4915,54 @@ export class AgentRuntime {
       return includeBreakdown && breakdown ? { ...usage, breakdown } : usage;
     }
     if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
-    const projection = await this.projectContextEstimate({ ...scope, includeBreakdown, signal });
+    const fork = await this.options.store.readForkContextSource(scope);
+    const projection = await this.projectContextEstimate(
+      { ...scope, includeBreakdown, signal },
+      fork,
+    ).catch((error: unknown) => {
+      if (
+        fork &&
+        error instanceof Error &&
+        [
+          'ENOENT',
+          'execution_not_found',
+          'model_input_unavailable',
+          'model_body_invalid',
+          'model_body_receipt_invalid',
+          'artifact_content_unavailable',
+          'artifact_reference_not_found',
+          'artifact_content_mismatch',
+          'fork_origin_unverifiable',
+        ].includes((error as NodeJS.ErrnoException).code ?? '')
+      )
+        throw new AgentError('context_estimate_unavailable');
+      throw error;
+    });
     const cumulativeUsage = await this.options.store.getSessionTokenUsage({
       expectedStoreId: input.expectedStoreId,
       sessionId: input.sessionId,
     });
+    if (fork) {
+      const current = await this.options.store.readForkContextSource(scope);
+      if (canonicalJson(current as unknown as Json) !== canonicalJson(fork as unknown as Json))
+        throw new AgentError('context_estimate_changed');
+    }
     signal?.throwIfAborted();
-    return { ...projection, cumulativeUsage };
+    return {
+      ...projection,
+      cumulativeUsage,
+      ...(fork
+        ? {
+            origin: {
+              storeId: fork.originStoreId,
+              sessionId: fork.originSessionId,
+              runId: fork.originRunId,
+              executionId: input.executionId,
+              cutSeq: fork.cutSeq,
+            },
+          }
+        : {}),
+    };
   }
   private async captureTurnContext(
     run: RunRecord,
@@ -4952,9 +4994,12 @@ export class AgentRuntime {
       includeBreakdown?: boolean;
       signal?: AbortSignal;
     },
+    fork: ForkContextSource | null = null,
   ): Promise<TurnContextProjection> {
     const { includeBreakdown, ...modelInput } = input;
-    const saved = await this.readModelInput(modelInput);
+    const originSessionId = fork?.originSessionId ?? input.sessionId;
+    const originStoreId = fork?.originStoreId ?? input.expectedStoreId;
+    const saved = await this.readModelInput({ ...modelInput, sessionId: originSessionId });
     if (!saved.metadata.context) throw new AgentError('context_estimate_unavailable');
     const execution = await this.options.store.getExecution(input.executionId);
     const settledRun =
@@ -4966,10 +5011,11 @@ export class AgentRuntime {
     if (
       !execution ||
       !run ||
-      execution.originStoreId !== input.expectedStoreId ||
-      execution.sessionId !== input.sessionId ||
-      run.sessionId !== input.sessionId ||
-      run.originStoreId !== input.expectedStoreId
+      execution.originStoreId !== originStoreId ||
+      execution.sessionId !== originSessionId ||
+      run.sessionId !== originSessionId ||
+      run.originStoreId !== originStoreId ||
+      (fork && run.id !== fork.originRunId)
     )
       throw new AgentError('context_estimate_unavailable');
     const query = {
@@ -4977,6 +5023,7 @@ export class AgentRuntime {
       sessionId: input.sessionId,
       messageLimit: 1,
       sourceLimit: 1,
+      ...(fork ? { contextSelectionId: fork.contextSelectionId, upperSeq: fork.upperSeq } : {}),
     };
     const before = await this.options.store.getModelContext(query);
     const contextCommand = await this.options.store.getCommand(run.originCommandId);
@@ -5019,9 +5066,10 @@ export class AgentRuntime {
       input.signal,
       input.subjectId,
       false,
-      before.highWaterSeq,
-      contextCommand &&
-        ['context.compress', 'context.compression.reset'].includes(contextCommand.kind)
+      fork?.upperSeq ?? before.highWaterSeq,
+      fork ||
+        (contextCommand &&
+          ['context.compress', 'context.compression.reset'].includes(contextCommand.kind))
         ? undefined
         : run,
       undefined,
@@ -5139,7 +5187,7 @@ export class AgentRuntime {
       modelId: request.modelId,
       modelInputExecutionId: execution.id,
       contextSelectionId: before.selection.id,
-      highWaterSeq: before.highWaterSeq,
+      highWaterSeq: fork?.upperSeq ?? before.highWaterSeq,
       snapshotCursor: before.snapshotCursor,
       ...projection,
       ...(modelBindingDigest ? { modelBindingDigest } : {}),
@@ -5318,6 +5366,7 @@ export class AgentRuntime {
             'sourceSessionId',
             'expectedContextSelectionId',
             'boundary',
+            'desktop',
             'newSessionId',
             'title',
           ].includes(key),

@@ -39,6 +39,12 @@ An exact registered operation-result completion ref may consume known terminal s
 
 多次 Fork 使用直接来源会话的已选历史和本地切点。每一代的 `rootSessionId` 等于自己的 ID，`parentSessionId` 为空。创建回执记录直接来源，历史消息和附件保留经核实的原始出处。各会话的后续写入、选择变化和删除按各自根身份生效。
 
+所有入口的 Fork 都写[历史封存](../fork-history.ts)。`desktop` 携带初始模型／思考档位。事务从来源根的有效模式初始化分支自己的模式记录，并在创建回执记录 `settings`（模型／思考档位、模式、模式来源和来源 revision）。只有原 Run 的全部消息按序号和原消息 ID 进入分支时，才封存该轮次。来源会话自己的 Run 封存到 `run.finished` 游标，祖先 Run 沿用父分支已经封存的上界。分支累计用量、活动 View、待投递操作、审批和 grant 仍按各自根会话。
+
+新记录使用自描述 v1 `{format:'kite.fork-history',version:1,cutSeq,sources,...}`，最多 256 个来源 Run 和 64 KiB，超限使创建事务回滚。旧 `{sources,estimateExecutionId}` 和 `[]` 每次读取时，从原创建回执、固定选择、逐条复制关系和 Fork 前的终态游标重建完整轮次。选区区间无法核实、证据不符或超限时，该旧分支的继承历史保持未知。回填保留原快照和存储游标。
+
+轨迹按本会话及每个封存来源会话的索引范围读取，每个事件再核对所属 Run 和该轮次的封存上界。首页摘要核对继承事件的原 Store、Session、Run 和游标。对应出处无法核实时，已核实的其他事件保持可读，覆盖状态显示未知。原始会话导出保留快照和 Fork 来源字段，轨迹包同时保留事件和各页报告的完整性。[真实 SQLite 回归](../../../../test/isolated/context/fork-history.test.ts)覆盖错误运行出处、旧选区损坏后恢复以及分页前后一致。
+
 边界带 `before: true` 时，Store 核验同一条已选消息，采用其序号减一作为上界。消息、已纳入结果、压缩记录及扩展状态准备共用这个上界和配对校验，原普通包含式边界继续适用于完整消息切点。
 
 编辑重发在原会话受理 `run.start` 后，只有创建 Run 和保存替代用户消息的写事务才发布切换。该事务复核待应用输入的原选择和高水位，使用 [历史谱系](../context-lineage.ts) 恢复切点时已生效的摘要或重置。准备失败和替代消息写入失败都不会发布切换。新 Run 的选择证明绑定原受理命令和同事务的切点命令。 [提交边界取舍](../../../../../../.agents/notes/implemented/architecture/2026-12-08-conversation-edit-commit-boundary.md)

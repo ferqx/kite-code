@@ -556,6 +556,13 @@ const PdfTextLayerSchema = z.strictObject({
     .max(10000),
 });
 
+const forkModel = z.strictObject({
+  modelId: definitionId,
+  reasoningEffort: z
+    .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'])
+    .optional(),
+});
+
 export const schemas = {
   OutputFileTarget: OutputFileTargetSchema,
   OutputPdfPageRequest: z.strictObject({
@@ -885,6 +892,7 @@ export const schemas = {
       .strictObject({ messageId: id, seq: sequence, before: z.literal(true).optional() })
       .nullable()
       .optional(),
+    desktop: z.strictObject({ model: forkModel.optional() }).optional(),
     newSessionId: id,
     title: z.string().min(1).max(512),
   }),
@@ -1377,6 +1385,12 @@ export const schemas = {
         messageId: id,
         runId: id.nullable(),
         completedReply: z.literal(true).optional(),
+        turnTiming: z
+          .object({
+            startedAtMs: z.number().int().positive(),
+            finishedAtMs: z.number().int().positive(),
+          })
+          .optional(),
       })
       .optional(),
     contentFormat: z.literal('unsupported').optional(),
@@ -1765,6 +1779,7 @@ export const SessionViewSchema = z.object({
     ownerGeneration: sequence.optional(),
   }),
   forkOrigin: z.object({ sourceSessionId: id, sourceUpperSeq: sequence }).optional(),
+  forkModel: forkModel.optional(),
   runs: z.array(schemas.Run),
   executions: z.array(schemas.Execution),
   messages: z.array(schemas.Message),
@@ -2202,6 +2217,15 @@ export const apiSchemas = {
     contextWindowTokens: z.number().int().positive().optional(),
     usableInputTokens: z.number().int().nonnegative().optional(),
     utilization: z.number().nonnegative().optional(),
+    origin: z
+      .strictObject({
+        storeId: id,
+        sessionId: id,
+        runId: id,
+        executionId: id,
+        cutSeq: sequence,
+      })
+      .optional(),
   }),
   SelectContextResponse: SelectContextResponseSchema,
   ForkSessionResponse: ForkSessionResponseSchema,

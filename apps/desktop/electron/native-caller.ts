@@ -48,6 +48,7 @@ import type {
 } from '../src/native-bridge';
 import type { NativeBrowserRestoreScope } from '../src/native-browser-bridge';
 import { nativeHasUnsettledWork } from '../src/native-execution-observation';
+import { previousSessionEffort } from '../src/native-model-preference-bridge';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
 import {
   isProjectlessWorkspace,
@@ -2561,6 +2562,7 @@ export class NativeCaller {
             storeId: snapshot.view.storeId,
             session: snapshot.view.session,
             forkOrigin: snapshot.view.forkOrigin,
+            forkModel: snapshot.view.forkModel,
             runs: snapshot.view.runs,
             // Same-selection refresh keeps readonly display facts, while all
             // actions still wait for fresh permissions. Real observation or
@@ -4349,10 +4351,19 @@ export class NativeCaller {
           message?.sessionId !== request.sessionId
         )
           throw new ClientError('session_observation_changed');
+        let model = request.modelSelection;
+        if (!model) {
+          const modelId = this.privateData?.modelRoute(snapshot.view.storeId, request.sessionId);
+          const reasoningEffort = previousSessionEffort(snapshot.view, modelId);
+          model = modelId
+            ? { modelId, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
+            : snapshot.view.forkModel;
+        }
         const submission = await this.sessions.forkFromMessage(
           snapshot.view.session,
           { messageId: message.id, seq: message.seq },
           source,
+          model,
         );
         result = { kind: 'session.message.fork.result', submission };
         break;

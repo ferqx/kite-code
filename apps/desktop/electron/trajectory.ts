@@ -25,6 +25,7 @@ type ChildScope = {
   workspaceId: string;
   proofCursor: string;
   upperCursor: string;
+  forkUpperCursor?: string;
   events: Map<string, TrajectoryEvent>;
 };
 type TrajectoryClient = Pick<
@@ -149,7 +150,10 @@ export class NativeTrajectory {
         child.parent.storeId !== parent.storeId
       )
         this.children.delete(key);
-      else if (parseDecimal64(upperCursor) > parseDecimal64(child.upperCursor))
+      else if (
+        !child.forkUpperCursor &&
+        parseDecimal64(upperCursor) > parseDecimal64(child.upperCursor)
+      )
         child.upperCursor = upperCursor;
     for (const event of events) {
       if (
@@ -173,15 +177,22 @@ export class NativeTrajectory {
         continue;
       const key = this.childKey({ sessionId: display.targetSessionId, runId: display.targetRunId });
       const old = this.children.get(key);
+      const forkUpperCursor = event.forkSource?.upperCursor;
+      const childUpperCursor =
+        forkUpperCursor && parseDecimal64(forkUpperCursor) < parseDecimal64(upperCursor)
+          ? forkUpperCursor
+          : upperCursor;
       // Conflicting carrier/origin proofs must never widen an already admitted scope.
       if (
         old &&
-        (old.carrierId !== event.executionId || old.originStoreId !== event.executionOriginStoreId)
+        (old.carrierId !== event.executionId ||
+          old.originStoreId !== event.executionOriginStoreId ||
+          old.forkUpperCursor !== forkUpperCursor)
       )
         continue;
       if (old) {
-        if (parseDecimal64(upperCursor) > parseDecimal64(old.upperCursor))
-          old.upperCursor = upperCursor;
+        if (parseDecimal64(childUpperCursor) > parseDecimal64(old.upperCursor))
+          old.upperCursor = childUpperCursor;
         if (parseDecimal64(event.sequence) < parseDecimal64(old.proofCursor))
           old.proofCursor = event.sequence;
       } else
@@ -193,7 +204,8 @@ export class NativeTrajectory {
           carrierId: event.executionId,
           workspaceId: event.workspaceId,
           proofCursor: event.sequence,
-          upperCursor,
+          upperCursor: childUpperCursor,
+          forkUpperCursor,
           events: new Map(),
         });
     }

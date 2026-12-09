@@ -158,6 +158,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'getSessionTokenUsage',
   'getTurnContextModel',
   'readSavedTurnContext',
+  'readForkContextSource',
   'persistModelPartial',
   'listMessages',
   'listMessageChanges',

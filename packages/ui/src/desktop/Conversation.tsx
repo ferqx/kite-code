@@ -2185,7 +2185,7 @@ export function Conversation({
       if (traceTurns) {
         const messages = processGroups.flat();
         const lastMessage = messages.at(-1);
-        const showElapsed = lastTurnEntry && ended && !sealed;
+        const showElapsed = lastTurnEntry && ended && (!sealed || finishedDuration !== undefined);
         const shared = sharedTurnSummaries.get(entry.key);
         const sharedHeader = shared?.showHeader ? shared.summary : undefined;
         const showOwnElapsed = !shared && showElapsed && !entry.continuation;

@@ -271,6 +271,66 @@ test('the context ring uses current input over the full window, independently of
   }
 });
 
+test('a confirmed unavailable inherited estimate clears the previous ratio and the next reply can recover', async () => {
+  const f = fixture();
+  const selection = {
+    ...selected(),
+    forkOrigin: { sourceSessionId: 'original', sourceUpperSeq: '1' },
+  };
+  const inherited: Message = {
+    ...message(),
+    runId: null,
+    originMessage: {
+      storeId: 'store',
+      sessionId: 'original',
+      messageId: 'original-reply',
+      runId: 'original-run',
+      completedReply: true,
+    },
+  };
+  const unavailable = Promise.withResolvers<void>();
+  let requests = 0;
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests++;
+      if (requests === 2) {
+        await unavailable.promise;
+        return { ...page(request, 's'), context: undefined, historicalEstimateUnavailable: true };
+      }
+      return page(request, 's', requests === 1 ? 340 : 290);
+    },
+  } as NativeBridge;
+  const render = (messages: Message[]) =>
+    act(async () =>
+      f.root.render(
+        <Harness bridge={bridge} selection={selection} messages={messages} showSummary />,
+      ),
+    );
+  const description = () =>
+    f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description');
+  const nextInput: Message = { ...message(), id: 'next-input', seq: '2', role: 'user' };
+  try {
+    await render([inherited]);
+    expect(description()).toContain('340 / 500 tokens');
+    await render([inherited, nextInput]);
+    expect(requests).toBe(2);
+    expect(description()).toContain('340 / 500 tokens');
+    await act(async () => unavailable.resolve());
+    expect(description()).not.toContain('340 / 500 tokens');
+    expect(description()).toContain('缓存命中率 99%');
+    expect(f.host.querySelector('.summary-context-total strong')?.textContent).toBe('未知');
+    expect(requests).toBe(2);
+    const nextReply = { ...message(), id: 'next-reply', seq: '3', sourceIds: ['next-model'] };
+    await render([inherited, nextInput, nextReply]);
+    expect(requests).toBe(3);
+    expect(description()).toContain('290 / 500 tokens');
+  } finally {
+    unavailable.resolve();
+    await f.close();
+  }
+});
+
 test('a new session fills the existing summary rows after its first saved reply', async () => {
   const f = fixture();
   const first = message();

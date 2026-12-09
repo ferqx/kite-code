@@ -258,12 +258,14 @@ export class NativeToolMessages {
         }
       }
       const message = tail
-        ? tail.find(contextUsageCandidate)
+        ? tail.find((entry) => contextUsageCandidate(entry, true))
         : this.messages().get(input.messageIds[0]!);
       if (!message && before) return page;
       if (!message || message.sessionId !== scope.sessionId)
         throw new ClientError('tool_message_unavailable');
-      if (!contextUsageCandidate(message)) return page;
+      if (!contextUsageCandidate(message, true)) return page;
+      const original = source(message);
+      if (!original.runId) return page;
       const key = modelUsageMessageKey(message),
         content = message.content;
       const execution = await this.client.getExecution(message.sourceIds[0], {
@@ -272,9 +274,9 @@ export class NativeToolMessages {
       this.check(lease);
       if (
         execution.id !== message.sourceIds[0] ||
-        execution.sessionId !== scope.sessionId ||
-        execution.originStoreId !== scope.storeId ||
-        execution.runId !== message.runId
+        execution.sessionId !== original.sessionId ||
+        execution.originStoreId !== (message.originMessage?.storeId ?? scope.storeId) ||
+        execution.runId !== original.runId
       )
         throw new ClientError('model_usage_identity_mismatch');
       if (
@@ -303,6 +305,12 @@ export class NativeToolMessages {
         .catch(fallback({ includeBreakdown: 'true' }))
         .catch(fallback({}))
         .catch((error: unknown) => {
+          if (
+            message.originMessage &&
+            error instanceof ClientError &&
+            error.code === 'model_input_scope_denied'
+          )
+            return undefined;
           // An older sealed request may not contain newly completed image evidence.
           // Its frozen model window still belongs to the exact observed request.
           if (!(error instanceof ClientError) || error.code !== 'context_estimate_unavailable')
@@ -311,11 +319,11 @@ export class NativeToolMessages {
         });
       this.check(lease);
       let contextWindowTokens = estimate?.contextWindowTokens;
-      if (!estimate) {
-        const run = await this.client.getRun(message.runId, { signal: lease.abort.signal });
+      if (!estimate && !message.originMessage) {
+        const run = await this.client.getRun(original.runId, { signal: lease.abort.signal });
         this.check(lease);
         if (
-          run.id !== message.runId ||
+          run.id !== original.runId ||
           run.sessionId !== scope.sessionId ||
           run.originStoreId !== scope.storeId
         )
@@ -361,6 +369,8 @@ export class NativeToolMessages {
             estimate.contextSelectionId !== view.session.contextSelectionId))
       )
         throw new ClientError('context_selection_changed');
+      if (message.originMessage && !estimate)
+        return { ...page, historicalEstimateUnavailable: true };
       const breakdown = estimate?.breakdown;
       const totalInputTokens = estimate?.totalInputTokens;
       if (

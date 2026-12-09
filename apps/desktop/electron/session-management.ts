@@ -8,6 +8,7 @@ import {
 import type { ForkReplySource } from '../src/message-fork';
 import {
   isPendingSessionMutation,
+  type NativeRecommendedModel,
   type NativeSessionFacts,
   type NativeSessionSubmission,
 } from '../src/native-bridge';
@@ -238,6 +239,7 @@ export class NativeSessionManagement {
     title?: string,
     source: Source = 'selection',
     boundary?: Boundary,
+    desktop?: { model?: NativeRecommendedModel },
   ) {
     const observed = this.observation(observationId, source),
       original = observed.facts.session;
@@ -295,6 +297,7 @@ export class NativeSessionManagement {
         expectedContextSelectionId: original.contextSelectionId,
         ...(kind === 'fork' ? { newSessionId: crypto.randomUUID() } : {}),
         ...(boundary ? { boundary } : {}),
+        ...(desktop ? { desktop } : {}),
         ...(title === undefined ? {} : { title }),
       },
     };
@@ -321,6 +324,7 @@ export class NativeSessionManagement {
                   newSessionId: input.newSessionId!,
                   title: input.title!,
                   ...(input.boundary ? { boundary: input.boundary } : {}),
+                  ...(input.desktop ? { desktop: input.desktop } : {}),
                 },
                 source === 'selection' ? undefined : { signal: AbortSignal.timeout(15000) },
               )
@@ -372,6 +376,7 @@ export class NativeSessionManagement {
     session: Session,
     boundary: Boundary,
     reply: ForkReplySource,
+    model?: NativeRecommendedModel,
   ): Promise<NativeSessionSubmission> {
     const { observationId } = await this.observe(session.id, 'message');
     const {
@@ -385,7 +390,14 @@ export class NativeSessionManagement {
       throw new ClientError('session_observation_changed');
     if (reply.kind === 'local') await this.verifyLocalReply(scope, observed, boundary, reply.runId);
     const title = forkTitle(observed.title);
-    const submitted = this.submit(observationId, 'fork', title, 'message', boundary);
+    const submitted = this.submit(
+      observationId,
+      'fork',
+      title,
+      'message',
+      boundary,
+      model ? { model } : {},
+    );
     const entry = this.entries.get(JSON.stringify([observationId, 'fork', title, boundary]))!;
     await submitted.catch(() => {});
     return structuredClone(entry.state);
