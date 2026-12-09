@@ -52,6 +52,10 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 
 模型会话 ID 映射到唯一原 Job。找不到当前会话记录时返回可纠正的 `shell_reference_not_found`。续读从模型输入中已有的最近同 Job 输出位置继续，按输出上限分页并明确 `has_more` 与 `terminal`。保留区段丢失用原输出间隔提示。记录无法核实或停止效果未知时保留相应状态。
 
+数字会话号续读从封存的模型请求倒序核对已派发的同会话回执。找到当前 Shell 的最新匹配回执即使用其原输出位置。没有匹配时沿原路径从头读取。 [原 Loop／SQLite 回归](../../test/isolated/tools/shell/unified-entry.test.ts)核对已有输出不重复，同时把续读读取的 16 条更早且无关的工具回执降为 0 条。
+
+等待原 Shell 终态期间，输出通知和无关操作的通知只推进观察游标。原 Job、原申请或会话生命周期变化触发持久状态重读，观察期限到达或通知游标失效时也会重读。 [真实 Loop／SQLite 回归](../../test/isolated/tools/shell/reference-runtime.test.ts)在同一活动 Job 持续写入 12 条输出时，把重复核对同一 Shell 引用的读取从 12 次降为 0 次，原终态和全部输出仍一次交付。
+
 每次新执行由原 Tool 身份绑定内部 key，并用会话记录登记整数 ID。停止意图由宿主派生、提交给原 Job，并返回观测到的状态。未达终态时继续轮询同一会话。旧记录在历史中按其原标识查询。
 
 `git_worktree` 由同一个 `builtin.shell` Extension 的 `git.worktree@1` 提供，支持 `list/create/remove/observe/use/exit`；选中它也装配内部 `shell.command@1`，不会连带开放模型 Shell。实际算法、冻结意图、原 ref 恢复和删除保护见 [Worktree owner](git-worktree/README.md)。普通 Shell 的参数、版本、前后台和取消契约保持。

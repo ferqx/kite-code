@@ -177,15 +177,28 @@ export class InteractionGate {
   private async changes(cursor: string, signal: AbortSignal) {
     try {
       signal.throwIfAborted();
+      if (this.waitForChange) {
+        // The shared poll already read this durable page for the original cursor.
+        // An empty wake may mean compaction or timeout, so fall through to a fresh read.
+        const events = await this.waitForChange(cursor, signal, 30_000);
+        signal.throwIfAborted();
+        if (events.length) return { events, cursor: events.at(-1)!.cursor, rescan: false };
+      } else {
+        const page = await this.store.getChanges({ after: cursor, limit: 200 });
+        if (page.events.length)
+          return { events: page.events, cursor: page.events.at(-1)!.cursor, rescan: false };
+        await this.pause(signal);
+      }
       const page = await this.store.getChanges({ after: cursor, limit: 200 });
-      if (page.events.length) return { ...page, rescan: false };
-      if (this.waitForChange) await this.waitForChange(cursor, signal, 30_000);
-      else await this.pause(signal);
-      return { ...(await this.store.getChanges({ after: cursor, limit: 200 })), rescan: false };
+      return { events: page.events, cursor: page.events.at(-1)?.cursor ?? cursor, rescan: false };
     } catch (error) {
       if (!(error instanceof AgentError) || error.code !== 'cursor_expired') throw error;
       // A compacted notification range means re-read authority, never replay work.
-      return { metadata: await this.store.getMetadata(), events: [], rescan: true };
+      return {
+        events: [],
+        cursor: (await this.store.getMetadata()).lastChangeCursor,
+        rescan: true,
+      };
     }
   }
 
@@ -199,7 +212,7 @@ export class InteractionGate {
     for (;;) {
       const page = await this.changes(cursor, scope.signal);
       if (!page.events.length && !page.rescan) continue;
-      cursor = page.events.at(-1)?.cursor ?? page.metadata.lastChangeCursor;
+      cursor = page.cursor;
       if (
         !page.rescan &&
         !page.events.some((event) =>

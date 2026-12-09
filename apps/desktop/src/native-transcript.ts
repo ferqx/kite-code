@@ -249,8 +249,9 @@ export function useNativeRuns({
             run: page.runs.find((run) => run.id === id),
             revision: observationRevision,
           });
-        publish();
       }
+      // Each historical page can regroup the transcript. Publish the verified read together.
+      if (active && pending.length) publish();
     })().catch(() => {
       if (active) publish('无法核对本轮状态，已保留原消息。');
     });
@@ -398,6 +399,11 @@ export function insertNativePlanReviewHistory(
 /** Original Conversation presentation from exact public Run ownership and confirmed tool receipts. */
 function nativeRunFailure(reason: string | null, interrupted: boolean) {
   switch (reason) {
+    case 'child_deadline_exceeded':
+      return {
+        summary: '子 Agent 已超时',
+        text: '子 Agent 达到 30 分钟执行时限，已停止。已保存的进度和工具结果仍可查看。',
+      };
     case 'model_body_storage_full':
       return {
         summary: 'Kite 数据磁盘空间不足',
@@ -1316,6 +1322,7 @@ export function desktopTranscript({
       continue;
     }
     const stoppedByService = run.status === 'cancelled' && run.reason === 'service_shutdown';
+    const timedOut = run.status === 'cancelled' && run.reason === 'child_deadline_exceeded';
     const failedOrInterrupted =
       run.status === 'failed' || run.status === 'interrupted' || stoppedByService;
     const continuation = continuationByRun.get(run.id);
@@ -1346,7 +1353,7 @@ export function desktopTranscript({
         systemKind: 'turn_terminal',
         text: '',
         settled: true,
-        ...(planReviewStops.has(run.id) ? { suppressStopNotice: true } : {}),
+        ...(timedOut || planReviewStops.has(run.id) ? { suppressStopNotice: true } : {}),
         ...(failedOrInterrupted ? { suppressFailureNotice: true } : {}),
         turnTerminalStatus:
           run.status === 'interrupted' || stoppedByService
@@ -1357,6 +1364,7 @@ export function desktopTranscript({
     if (
       !run.isActive &&
       (blankReply ||
+        timedOut ||
         (failedOrInterrupted &&
           run.reason !== 'model_reconnect_exhausted' &&
           (failureNoticesSince === undefined ||
@@ -1370,9 +1378,10 @@ export function desktopTranscript({
         : (nativeImageFailure(run.reason) ??
           nativeRunFailure(run.reason, run.status === 'interrupted'));
       const uncertainTools = new Set(uncertainToolsByRun.get(run.id));
-      const toolNotice = uncertainTools.size
-        ? `本轮执行已中断。${[...uncertainTools].map((title) => `「${title}」`).join('、')}的执行结果待核实。你仍可发送新消息。`
-        : undefined;
+      const toolNotice =
+        !timedOut && uncertainTools.size
+          ? `本轮执行已中断。${[...uncertainTools].map((title) => `「${title}」`).join('、')}的执行结果待核实。你仍可发送新消息。`
+          : undefined;
       let last = -1;
       for (let index = 0; index < modeled.length; index++) {
         const message = modeled[index]!;
@@ -1555,7 +1564,7 @@ export class NativePlainHistory {
   }
 }
 
-/** Reuse the same verified projection while a visible incomplete reply's text changes. */
+/** Reuse the verified projection for identical facts or a plaintext update to its live tail. */
 export class NativeTranscriptProjection {
   private previous?: {
     owner: unknown;
@@ -1582,7 +1591,6 @@ export class NativeTranscriptProjection {
       previous.owner === owner &&
       previous.boundary === boundary &&
       previous.replyRevision === replyRevision &&
-      previous.tailIndex !== -1 &&
       before.traceTurns === input.traceTurns &&
       before.historyLoading === input.historyLoading &&
       before.storeId === input.storeId &&
@@ -1595,31 +1603,36 @@ export class NativeTranscriptProjection {
       sameRows(before.compressionMessages, input.compressionMessages) &&
       sameRows(before.manualCompressionCommands, input.manualCompressionCommands) &&
       before.manualCompressionNotice === input.manualCompressionNotice &&
-      before.compressionProgress === input.compressionProgress &&
-      tail &&
-      before.messages.length === input.messages.length &&
-      before.messages.every((message, index) =>
-        index === before.messages.length - 1
-          ? onlyReplyTextChanged(message, tail)
-          : message === input.messages[index],
-      )
+      before.compressionProgress === input.compressionProgress
     ) {
-      const row = previous.transcript.messages[previous.tailIndex]!;
-      let transcript = previous.transcript;
-      if (row.text !== tail.content) {
-        const messages = transcript.messages.slice();
-        messages[previous.tailIndex] = { ...row, text: tail.content };
-        transcript = { ...transcript, messages };
+      if (sameRows(before.messages, input.messages)) return previous.transcript;
+      if (
+        previous.tailIndex !== -1 &&
+        tail &&
+        before.messages.length === input.messages.length &&
+        before.messages.every((message, index) =>
+          index === before.messages.length - 1
+            ? onlyReplyTextChanged(message, tail)
+            : message === input.messages[index],
+        )
+      ) {
+        const row = previous.transcript.messages[previous.tailIndex]!;
+        let transcript = previous.transcript;
+        if (row.text !== tail.content) {
+          const messages = transcript.messages.slice();
+          messages[previous.tailIndex] = { ...row, text: tail.content };
+          transcript = { ...transcript, messages };
+        }
+        this.previous = {
+          owner,
+          boundary,
+          replyRevision,
+          facts,
+          transcript,
+          tailIndex: previous.tailIndex,
+        };
+        return transcript;
       }
-      this.previous = {
-        owner,
-        boundary,
-        replyRevision,
-        facts,
-        transcript,
-        tailIndex: previous.tailIndex,
-      };
-      return transcript;
     }
     const transcript = desktopTranscript({ ...facts, fullReply });
     const tailIndex =

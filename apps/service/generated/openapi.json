@@ -28097,6 +28097,11 @@
                             },
                             "isActive": {
                               "type": "boolean"
+                            },
+                            "sortAt": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 8640000000000000
                             }
                           },
                           "required": ["id", "status", "isActive"],
@@ -28203,6 +28208,11 @@
                   },
                   "isActive": {
                     "type": "boolean"
+                  },
+                  "sortAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 8640000000000000
                   }
                 },
                 "required": ["id", "status", "isActive"],

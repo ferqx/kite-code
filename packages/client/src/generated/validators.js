@@ -105777,6 +105777,7 @@ var schema474 = {
                         ],
                       },
                       isActive: { type: 'boolean' },
+                      sortAt: { type: 'integer', minimum: 0, maximum: 8640000000000000 },
                     },
                     required: ['id', 'status', 'isActive'],
                     additionalProperties: true,
@@ -107579,11 +107580,111 @@ function validate127(
                                                                 } else {
                                                                   var valid10 = true;
                                                                 }
+                                                                if (valid10) {
+                                                                  if (data23.sortAt !== undefined) {
+                                                                    let data27 = data23.sortAt;
+                                                                    const _errs78 = errors;
+                                                                    if (
+                                                                      !(
+                                                                        typeof data27 == 'number' &&
+                                                                        !(data27 % 1) &&
+                                                                        !isNaN(data27) &&
+                                                                        isFinite(data27)
+                                                                      )
+                                                                    ) {
+                                                                      const err26 = {
+                                                                        instancePath:
+                                                                          instancePath +
+                                                                          '/items/' +
+                                                                          i0 +
+                                                                          '/activity/run/sortAt',
+                                                                        schemaPath:
+                                                                          '#/properties/items/items/properties/activity/properties/run/anyOf/0/properties/sortAt/type',
+                                                                        keyword: 'type',
+                                                                        params: { type: 'integer' },
+                                                                        message: 'must be integer',
+                                                                      };
+                                                                      if (vErrors === null) {
+                                                                        vErrors = [err26];
+                                                                      } else {
+                                                                        vErrors.push(err26);
+                                                                      }
+                                                                      errors++;
+                                                                    }
+                                                                    if (errors === _errs78) {
+                                                                      if (
+                                                                        typeof data27 == 'number' &&
+                                                                        isFinite(data27)
+                                                                      ) {
+                                                                        if (
+                                                                          data27 >
+                                                                            8640000000000000 ||
+                                                                          isNaN(data27)
+                                                                        ) {
+                                                                          const err27 = {
+                                                                            instancePath:
+                                                                              instancePath +
+                                                                              '/items/' +
+                                                                              i0 +
+                                                                              '/activity/run/sortAt',
+                                                                            schemaPath:
+                                                                              '#/properties/items/items/properties/activity/properties/run/anyOf/0/properties/sortAt/maximum',
+                                                                            keyword: 'maximum',
+                                                                            params: {
+                                                                              comparison: '<=',
+                                                                              limit: 8640000000000000,
+                                                                            },
+                                                                            message:
+                                                                              'must be <= 8640000000000000',
+                                                                          };
+                                                                          if (vErrors === null) {
+                                                                            vErrors = [err27];
+                                                                          } else {
+                                                                            vErrors.push(err27);
+                                                                          }
+                                                                          errors++;
+                                                                        } else {
+                                                                          if (
+                                                                            data27 < 0 ||
+                                                                            isNaN(data27)
+                                                                          ) {
+                                                                            const err28 = {
+                                                                              instancePath:
+                                                                                instancePath +
+                                                                                '/items/' +
+                                                                                i0 +
+                                                                                '/activity/run/sortAt',
+                                                                              schemaPath:
+                                                                                '#/properties/items/items/properties/activity/properties/run/anyOf/0/properties/sortAt/minimum',
+                                                                              keyword: 'minimum',
+                                                                              params: {
+                                                                                comparison: '>=',
+                                                                                limit: 0,
+                                                                              },
+                                                                              message:
+                                                                                'must be >= 0',
+                                                                            };
+                                                                            if (vErrors === null) {
+                                                                              vErrors = [err28];
+                                                                            } else {
+                                                                              vErrors.push(err28);
+                                                                            }
+                                                                            errors++;
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                    var valid10 =
+                                                                      _errs78 === errors;
+                                                                  } else {
+                                                                    var valid10 = true;
+                                                                  }
+                                                                }
                                                               }
                                                             }
                                                           }
                                                         } else {
-                                                          const err26 = {
+                                                          const err29 = {
                                                             instancePath:
                                                               instancePath +
                                                               '/items/' +
@@ -107596,18 +107697,18 @@ function validate127(
                                                             message: 'must be object',
                                                           };
                                                           if (vErrors === null) {
-                                                            vErrors = [err26];
+                                                            vErrors = [err29];
                                                           } else {
-                                                            vErrors.push(err26);
+                                                            vErrors.push(err29);
                                                           }
                                                           errors++;
                                                         }
                                                       }
                                                       var _valid4 = _errs69 === errors;
                                                       valid9 = valid9 || _valid4;
-                                                      const _errs78 = errors;
+                                                      const _errs80 = errors;
                                                       if (data23 !== null) {
-                                                        const err27 = {
+                                                        const err30 = {
                                                           instancePath:
                                                             instancePath +
                                                             '/items/' +
@@ -107620,16 +107721,16 @@ function validate127(
                                                           message: 'must be null',
                                                         };
                                                         if (vErrors === null) {
-                                                          vErrors = [err27];
+                                                          vErrors = [err30];
                                                         } else {
-                                                          vErrors.push(err27);
+                                                          vErrors.push(err30);
                                                         }
                                                         errors++;
                                                       }
-                                                      var _valid4 = _errs78 === errors;
+                                                      var _valid4 = _errs80 === errors;
                                                       valid9 = valid9 || _valid4;
                                                       if (!valid9) {
-                                                        const err28 = {
+                                                        const err31 = {
                                                           instancePath:
                                                             instancePath +
                                                             '/items/' +
@@ -107642,9 +107743,9 @@ function validate127(
                                                           message: 'must match a schema in anyOf',
                                                         };
                                                         if (vErrors === null) {
-                                                          vErrors = [err28];
+                                                          vErrors = [err31];
                                                         } else {
-                                                          vErrors.push(err28);
+                                                          vErrors.push(err31);
                                                         }
                                                         errors++;
                                                         validate127.errors = vErrors;
@@ -107665,7 +107766,7 @@ function validate127(
                                                     }
                                                     if (valid7) {
                                                       if (data19.queued !== undefined) {
-                                                        const _errs80 = errors;
+                                                        const _errs82 = errors;
                                                         if (typeof data19.queued !== 'boolean') {
                                                           validate127.errors = [
                                                             {
@@ -107683,7 +107784,7 @@ function validate127(
                                                           ];
                                                           return false;
                                                         }
-                                                        var valid7 = _errs80 === errors;
+                                                        var valid7 = _errs82 === errors;
                                                       } else {
                                                         var valid7 = true;
                                                       }
@@ -107691,14 +107792,14 @@ function validate127(
                                                         if (
                                                           data19.pendingInteractions !== undefined
                                                         ) {
-                                                          let data28 = data19.pendingInteractions;
-                                                          const _errs82 = errors;
+                                                          let data29 = data19.pendingInteractions;
+                                                          const _errs84 = errors;
                                                           if (
                                                             !(
-                                                              typeof data28 == 'number' &&
-                                                              !(data28 % 1) &&
-                                                              !isNaN(data28) &&
-                                                              isFinite(data28)
+                                                              typeof data29 == 'number' &&
+                                                              !(data29 % 1) &&
+                                                              !isNaN(data29) &&
+                                                              isFinite(data29)
                                                             )
                                                           ) {
                                                             validate127.errors = [
@@ -107717,14 +107818,14 @@ function validate127(
                                                             ];
                                                             return false;
                                                           }
-                                                          if (errors === _errs82) {
+                                                          if (errors === _errs84) {
                                                             if (
-                                                              typeof data28 == 'number' &&
-                                                              isFinite(data28)
+                                                              typeof data29 == 'number' &&
+                                                              isFinite(data29)
                                                             ) {
                                                               if (
-                                                                data28 > 9007199254740991 ||
-                                                                isNaN(data28)
+                                                                data29 > 9007199254740991 ||
+                                                                isNaN(data29)
                                                               ) {
                                                                 validate127.errors = [
                                                                   {
@@ -107746,7 +107847,7 @@ function validate127(
                                                                 ];
                                                                 return false;
                                                               } else {
-                                                                if (data28 < 0 || isNaN(data28)) {
+                                                                if (data29 < 0 || isNaN(data29)) {
                                                                   validate127.errors = [
                                                                     {
                                                                       instancePath:
@@ -107769,7 +107870,7 @@ function validate127(
                                                               }
                                                             }
                                                           }
-                                                          var valid7 = _errs82 === errors;
+                                                          var valid7 = _errs84 === errors;
                                                         } else {
                                                           var valid7 = true;
                                                         }
@@ -107800,19 +107901,19 @@ function validate127(
                                       }
                                       if (valid3) {
                                         if (data6.worktreeSource !== undefined) {
-                                          let data29 = data6.worktreeSource;
-                                          const _errs84 = errors;
-                                          if (errors === _errs84) {
+                                          let data30 = data6.worktreeSource;
+                                          const _errs86 = errors;
+                                          if (errors === _errs86) {
                                             if (
-                                              data29 &&
-                                              typeof data29 == 'object' &&
-                                              !Array.isArray(data29)
+                                              data30 &&
+                                              typeof data30 == 'object' &&
+                                              !Array.isArray(data30)
                                             ) {
                                               let missing5;
                                               if (
-                                                (data29.sessionId === undefined &&
+                                                (data30.sessionId === undefined &&
                                                   (missing5 = 'sessionId')) ||
-                                                (data29.workspaceId === undefined &&
+                                                (data30.workspaceId === undefined &&
                                                   (missing5 = 'workspaceId'))
                                               ) {
                                                 validate127.errors = [
@@ -107834,12 +107935,12 @@ function validate127(
                                                 ];
                                                 return false;
                                               } else {
-                                                if (data29.sessionId !== undefined) {
-                                                  let data30 = data29.sessionId;
-                                                  const _errs87 = errors;
-                                                  if (errors === _errs87) {
-                                                    if (typeof data30 === 'string') {
-                                                      if (func1(data30) > 128) {
+                                                if (data30.sessionId !== undefined) {
+                                                  let data31 = data30.sessionId;
+                                                  const _errs89 = errors;
+                                                  if (errors === _errs89) {
+                                                    if (typeof data31 === 'string') {
+                                                      if (func1(data31) > 128) {
                                                         validate127.errors = [
                                                           {
                                                             instancePath:
@@ -107857,7 +107958,7 @@ function validate127(
                                                         ];
                                                         return false;
                                                       } else {
-                                                        if (func1(data30) < 1) {
+                                                        if (func1(data31) < 1) {
                                                           validate127.errors = [
                                                             {
                                                               instancePath:
@@ -107875,7 +107976,7 @@ function validate127(
                                                           ];
                                                           return false;
                                                         } else {
-                                                          if (!pattern33.test(data30)) {
+                                                          if (!pattern33.test(data31)) {
                                                             validate127.errors = [
                                                               {
                                                                 instancePath:
@@ -107917,17 +108018,17 @@ function validate127(
                                                       return false;
                                                     }
                                                   }
-                                                  var valid11 = _errs87 === errors;
+                                                  var valid11 = _errs89 === errors;
                                                 } else {
                                                   var valid11 = true;
                                                 }
                                                 if (valid11) {
-                                                  if (data29.workspaceId !== undefined) {
-                                                    let data31 = data29.workspaceId;
-                                                    const _errs89 = errors;
-                                                    if (errors === _errs89) {
-                                                      if (typeof data31 === 'string') {
-                                                        if (func1(data31) > 128) {
+                                                  if (data30.workspaceId !== undefined) {
+                                                    let data32 = data30.workspaceId;
+                                                    const _errs91 = errors;
+                                                    if (errors === _errs91) {
+                                                      if (typeof data32 === 'string') {
+                                                        if (func1(data32) > 128) {
                                                           validate127.errors = [
                                                             {
                                                               instancePath:
@@ -107945,7 +108046,7 @@ function validate127(
                                                           ];
                                                           return false;
                                                         } else {
-                                                          if (func1(data31) < 1) {
+                                                          if (func1(data32) < 1) {
                                                             validate127.errors = [
                                                               {
                                                                 instancePath:
@@ -107963,7 +108064,7 @@ function validate127(
                                                             ];
                                                             return false;
                                                           } else {
-                                                            if (!pattern33.test(data31)) {
+                                                            if (!pattern33.test(data32)) {
                                                               validate127.errors = [
                                                                 {
                                                                   instancePath:
@@ -108005,7 +108106,7 @@ function validate127(
                                                         return false;
                                                       }
                                                     }
-                                                    var valid11 = _errs89 === errors;
+                                                    var valid11 = _errs91 === errors;
                                                   } else {
                                                     var valid11 = true;
                                                   }
@@ -108029,7 +108130,7 @@ function validate127(
                                               return false;
                                             }
                                           }
-                                          var valid3 = _errs84 === errors;
+                                          var valid3 = _errs86 === errors;
                                         } else {
                                           var valid3 = true;
                                         }

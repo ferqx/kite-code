@@ -2187,6 +2187,24 @@ async function verifySessionRowLoading(page: Page) {
   const spinner = row.locator('[data-slot="spinner"][aria-label="会话运行中"]');
   const title = row.locator('.nav-copy');
   await spinner.waitFor();
+  const spinnerTimes = () =>
+    page.locator('.session-row [data-slot="spinner"]').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const animation = node
+          .getAnimations()
+          .find(
+            (item) => item instanceof CSSAnimation && item.animationName === 'loading-ring-rotate',
+          );
+        return { start: animation?.startTime, time: animation?.currentTime };
+      }),
+    );
+  const verifySharedPhase = async () => {
+    const times = await spinnerTimes();
+    assert.ok(times.length >= 2);
+    assert.ok(times.every(({ start, time }) => start === 0 && typeof time === 'number'));
+    assert.ok(times.every(({ time }) => time === times[0]?.time));
+  };
+  await verifySharedPhase();
   assert.ok(
     await row.evaluate((node) => node.clientWidth === node.parentElement!.clientWidth),
     'the session button fills the whole row',
@@ -2214,6 +2232,7 @@ async function verifySessionRowLoading(page: Page) {
   );
   await page.mouse.move(1100, 650);
   phases.push(await sample('pointer left'));
+  await verifySharedPhase();
   await row.click({ button: 'right' });
   const menu = page.locator('.session-menu[role="menu"]');
   await menu.waitFor();

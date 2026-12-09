@@ -21,6 +21,7 @@ function desktopSessionSummary(
       : undefined;
   if (session.activity) {
     const { run, queued, pendingInteractions, updatedAt } = session.activity;
+    const sidebarTime = run?.isActive ? (run.sortAt ?? updatedAt) : updatedAt;
     const idleStatus = compressionActive ? 'running' : queued ? 'queued' : (run?.status ?? 'idle');
     const unconfirmed =
       session.activity.executionOwner === 'unheld' || session.activity.executionOwner === 'unknown';
@@ -42,7 +43,7 @@ function desktopSessionSummary(
                   ? '正在停止'
                   : run.status
             : idleStatus,
-      ...(updatedAt !== null ? { updatedAt: new Date(updatedAt).toISOString() } : {}),
+      ...(sidebarTime !== null ? { updatedAt: new Date(sidebarTime).toISOString() } : {}),
       ...(!directory.unavailable && !unconfirmed ? { pendingInteractions } : {}),
     };
   }

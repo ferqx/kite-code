@@ -75,6 +75,7 @@ function fixture(mode: string) {
         };
       }
       if (mode === 'order') value.items[0]!.seq = '0';
+      if (mode === 'filtered' && !after) value.items = [];
       return response(value);
     },
     { preconnect() {} },
@@ -112,6 +113,15 @@ test('an opted-in legacy directory without Tool metadata stays readable', async 
   const rows = await f.client.listAllBackgroundExecutions({ includeSourceTool: true });
   expect(rows).toHaveLength(2);
   expect(rows.every((row) => row.sourceTool === undefined)).toBe(true);
+});
+
+test('Browser background scan keeps the snapshot across an empty visible page', async () => {
+  const f = fixture('filtered');
+  await f.client.connect();
+  const rows = await f.client.listAllBackgroundExecutions();
+  expect(rows.map((row) => row.execution.id)).toEqual(['two']);
+  expect(f.queries[1]).toContain('afterSeq=9007199254740993');
+  expect(f.queries[1]).toContain('snapshotCursor=1');
 });
 
 test('whole background scan retries from zero at a changed snapshot and retains original Store provenance', async () => {

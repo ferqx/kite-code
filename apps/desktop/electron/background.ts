@@ -11,6 +11,7 @@ import {
   type NativeBackgroundChildChunk,
   type NativeBackgroundChildOpen,
   type NativeBackgroundPage,
+  type NativeChildTarget,
   nativeBackgroundPageBytes,
   nativeChildSteeringEnvelope,
   nativeChildSteeringSource,
@@ -55,15 +56,15 @@ type Directory = {
   items?: BackgroundExecutionItem[];
   observationId: number;
 };
-type Detail = {
+type DetailRead = {
   readId: string;
   scope: Scope;
   abort: AbortController;
-  item: BackgroundExecutionItem;
   observationId: number;
   bytes?: Uint8Array;
   offset: number;
 };
+type Detail = DetailRead & { item: BackgroundExecutionItem };
 type ChildReceipt = {
   lease: Pick<Detail, 'scope' | 'item' | 'observationId'>;
   childId: string;
@@ -74,6 +75,7 @@ type ChildReceipt = {
   revision?: string;
   kind: 'file' | 'text' | 'image';
 };
+const childHistoryReaders = 8;
 const decimal = (value: string) => {
   if (!/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
     throw new ClientError('background_identity_mismatch');
@@ -170,7 +172,7 @@ export class NativeBackground {
   private observation = 0;
   private readonly outputs = new Map<string, Detail>();
   private readonly shellCommands = new Map<string, AbortController>();
-  private readonly children = new Map<string, Detail>();
+  private readonly children = new Map<string, DetailRead>();
   private readonly childReceipts = new Map<string, ChildReceipt>();
   private readonly childTextReads = new Set<AbortController>();
   private readonly childImageReads = new Map<
@@ -364,16 +366,18 @@ export class NativeBackground {
       offset: 0,
     };
   }
-  private async fresh(lease: Detail, control = false) {
+  private async readExact(lease: DetailRead, executionId: string) {
     this.check(lease);
     await this.client.verifyConnection({ signal: lease.abort.signal });
     this.check(lease);
     const page = await this.client.listBackgroundExecutions(
       {
         storeId: lease.scope.storeId,
-        executionId: lease.item.execution.id,
+        executionId,
         limit: 1,
-        ...(lease.scope.rootSessionId ? { includeSourceTool: true } : {}),
+        ...(lease.scope.rootSessionId
+          ? { rootSessionId: lease.scope.rootSessionId, includeSourceTool: true }
+          : {}),
       },
       { signal: lease.abort.signal },
     );
@@ -382,8 +386,15 @@ export class NativeBackground {
     if (
       page.items.length !== 1 ||
       !item ||
-      backgroundIdentity(item) !== backgroundIdentity(lease.item)
+      item.execution.id !== executionId ||
+      (lease.scope.rootSessionId && item.rootSession.id !== lease.scope.rootSessionId)
     )
+      throw new ClientError('background_identity_mismatch');
+    return item;
+  }
+  private async fresh(lease: Detail, control = false) {
+    const item = await this.readExact(lease, lease.item.execution.id);
+    if (backgroundIdentity(item) !== backgroundIdentity(lease.item))
       throw new ClientError('background_identity_mismatch');
     if (
       control &&
@@ -573,19 +584,42 @@ export class NativeBackground {
     return handle;
   }
   async childOpen(input: {
-    observationId: number;
+    observationId?: number;
+    target?: NativeChildTarget;
     executionId: string;
     readId: string;
     cursor?: { afterSeq: string; contextSelectionId: string };
   }): Promise<NativeBackgroundChildOpen> {
     if (this.children.has(input.readId)) throw new ClientError('background_read_busy');
-    const lease = this.target(input.observationId, input.executionId, true);
-    lease.readId = input.readId;
-    this.children.set(lease.readId, lease);
+    const observed =
+      input.observationId === undefined
+        ? undefined
+        : this.target(input.observationId, input.executionId, true);
+    const scope = observed?.scope ?? this.scope();
+    const target = input.target;
+    if (
+      !observed &&
+      (!target ||
+        scope.rootSessionId !== target.rootSessionId ||
+        scope.viewSelection !== target.viewSelection)
+    )
+      throw new ClientError('background_observation_changed');
+    const open: DetailRead = {
+      readId: input.readId,
+      scope,
+      abort: observed?.abort ?? new AbortController(),
+      observationId: observed?.observationId ?? ++this.observation,
+      offset: 0,
+    };
+    this.children.set(open.readId, open);
     try {
-      const item = await this.fresh(lease),
-        childId = item.execution.childSessionId;
-      if (!childId || !item.childSession) throw new ClientError('background_child_unavailable');
+      const item = observed
+        ? await this.fresh(observed)
+        : await this.readExact(open, input.executionId);
+      const lease: Detail = { ...open, item };
+      const childId = item.execution.childSessionId;
+      if (!childId || !item.childSession || (target && childId !== target.childSessionId))
+        throw new ClientError('background_child_unavailable');
       const signal = lease.abort.signal,
         parents: Awaited<ReturnType<AgentClient['getExecution']>>[] = [],
         seen = new Set<string>([item.execution.id]);
@@ -624,6 +658,67 @@ export class NativeBackground {
         decimal(input.cursor.afterSeq) <= decimal(upperSeq)
           ? input.cursor.afterSeq
           : '0';
+      const readOutput = async (message: Message) => {
+        if (!message.outputBody) throw new ClientError('background_child_history_mismatch');
+        const sourceSession = message.originMessage?.sessionId ?? childId,
+          runId = message.originMessage ? message.originMessage.runId : message.runId;
+        if (message.originMessage) {
+          const source = await this.client.getExecution(message.outputBody.executionId, {
+            signal,
+          });
+          this.check(lease);
+          if (
+            source.id !== message.outputBody.executionId ||
+            source.kind !== 'model' ||
+            source.sessionId !== sourceSession ||
+            source.runId !== runId ||
+            source.originStoreId !== message.originMessage.storeId
+          )
+            throw new ClientError('background_child_binding_changed');
+        }
+        const snapshot = await this.client.getModelOutput(
+          sourceSession,
+          message.outputBody.executionId,
+          { expectedStoreId: lease.scope.storeId, signal },
+        );
+        this.check(lease);
+        // A live prefix can advance between the journal row and authenticated body read.
+        // Keep fixed-log consumers strict; the selected environment may publish that newer
+        // verified prefix under the same original Model identity.
+        if (
+          lease.scope.rootSessionId &&
+          !message.outputBody.complete &&
+          snapshot.storeId === lease.scope.storeId &&
+          snapshot.sessionId === sourceSession &&
+          snapshot.executionId === message.outputBody.executionId &&
+          snapshot.runId === runId &&
+          snapshot.rootSessionId === item.rootSession.id &&
+          decimal(snapshot.contentBytes) >= decimal(message.outputBody.contentBytes) &&
+          decimal(snapshot.reasoningBytes) >= decimal(message.outputBody.reasoningBytes)
+        ) {
+          message.outputBody = {
+            ...message.outputBody,
+            complete: snapshot.output.complete,
+            contentBytes: snapshot.contentBytes,
+            reasoningBytes: snapshot.reasoningBytes,
+            toolCallCount: snapshot.output.toolCalls.length,
+          };
+          message.content = snapshot.output.content.slice(0, 4096);
+        }
+        if (
+          snapshot.storeId !== lease.scope.storeId ||
+          snapshot.sessionId !== sourceSession ||
+          snapshot.executionId !== message.outputBody.executionId ||
+          snapshot.runId !== runId ||
+          snapshot.rootSessionId !== item.rootSession.id ||
+          snapshot.output.complete !== message.outputBody.complete ||
+          snapshot.contentBytes !== message.outputBody.contentBytes ||
+          snapshot.reasoningBytes !== message.outputBody.reasoningBytes ||
+          snapshot.output.toolCalls.length !== message.outputBody.toolCallCount
+        )
+          throw new ClientError('background_child_history_mismatch');
+        return { messageId: message.id, snapshot };
+      };
       let afterSeq = baseSeq;
       for (;;) {
         this.check(lease);
@@ -650,70 +745,18 @@ export class NativeBackground {
           messages.push(message);
           ids.add(message.id);
           afterSeq = message.seq;
-          if (
+        }
+        const readable = page.filter(
+          (message) =>
             message.outputBody &&
             message.outputBody.readAvailability !== 'unsupported' &&
-            message.contentFormat !== 'unsupported'
-          ) {
-            const sourceSession = message.originMessage?.sessionId ?? childId,
-              runId = message.originMessage ? message.originMessage.runId : message.runId;
-            if (message.originMessage) {
-              const source = await this.client.getExecution(message.outputBody.executionId, {
-                signal,
-              });
-              this.check(lease);
-              if (
-                source.id !== message.outputBody.executionId ||
-                source.kind !== 'model' ||
-                source.sessionId !== sourceSession ||
-                source.runId !== runId ||
-                source.originStoreId !== message.originMessage.storeId
-              )
-                throw new ClientError('background_child_binding_changed');
-            }
-            const snapshot = await this.client.getModelOutput(
-              sourceSession,
-              message.outputBody.executionId,
-              { expectedStoreId: lease.scope.storeId, signal },
-            );
-            this.check(lease);
-            // A live prefix can advance between the journal row and authenticated body read.
-            // Keep fixed-log consumers strict; the selected environment may publish that newer
-            // verified prefix under the same original Model identity.
-            if (
-              lease.scope.rootSessionId &&
-              !message.outputBody.complete &&
-              snapshot.storeId === lease.scope.storeId &&
-              snapshot.sessionId === sourceSession &&
-              snapshot.executionId === message.outputBody.executionId &&
-              snapshot.runId === runId &&
-              snapshot.rootSessionId === item.rootSession.id &&
-              decimal(snapshot.contentBytes) >= decimal(message.outputBody.contentBytes) &&
-              decimal(snapshot.reasoningBytes) >= decimal(message.outputBody.reasoningBytes)
-            ) {
-              message.outputBody = {
-                ...message.outputBody,
-                complete: snapshot.output.complete,
-                contentBytes: snapshot.contentBytes,
-                reasoningBytes: snapshot.reasoningBytes,
-                toolCallCount: snapshot.output.toolCalls.length,
-              };
-              message.content = snapshot.output.content.slice(0, 4096);
-            }
-            if (
-              snapshot.storeId !== lease.scope.storeId ||
-              snapshot.sessionId !== sourceSession ||
-              snapshot.executionId !== message.outputBody.executionId ||
-              snapshot.runId !== runId ||
-              snapshot.rootSessionId !== item.rootSession.id ||
-              snapshot.output.complete !== message.outputBody.complete ||
-              snapshot.contentBytes !== message.outputBody.contentBytes ||
-              snapshot.reasoningBytes !== message.outputBody.reasoningBytes ||
-              snapshot.output.toolCalls.length !== message.outputBody.toolCallCount
-            )
-              throw new ClientError('background_child_history_mismatch');
-            modelOutputs.push({ messageId: message.id, snapshot });
-          }
+            message.contentFormat !== 'unsupported',
+        );
+        for (let i = 0; i < readable.length; i += childHistoryReaders) {
+          const batch = await Promise.all(
+            readable.slice(i, i + childHistoryReaders).map(readOutput),
+          );
+          modelOutputs.push(...batch);
         }
         if (page.length < 200) break;
       }
@@ -790,83 +833,100 @@ export class NativeBackground {
               receiptRuns.set(run.id, run);
             }
           }
-          for (const message of messages) {
-            const steerId = nativeChildSteeringSource(message);
-            const run = steerId ? receiptRuns.get(message.runId ?? '') : undefined;
-            const carrier = run?.carrierExecutionId;
-            if (
-              steerId &&
-              carrier &&
-              run?.sessionId === childId &&
-              run.originStoreId === lease.scope.storeId &&
-              run.originCommandId === `child-start-${carrier}`
-            ) {
-              const body = nativeChildSteeringEnvelope(message.content, carrier, item.session.id);
-              const exact = body
-                ? steerId ===
-                  nativeAgentSteeringInputId(
-                    lease.scope.storeId,
-                    item.session.id,
-                    body.sourceExecutionId,
-                  )
-                : message.deferredText &&
-                  message.content.startsWith(
-                    `{"carrierExecutionId":${JSON.stringify(carrier)},"content":"`,
-                  );
-              if (exact) steering.push({ messageId: message.id, dispatchId: carrier });
-            }
-            if (message.role === 'user' && message.status === 'complete' && message.images?.length)
-              imageHandle(message);
-            if (!nativeToolMessageEligible(message)) continue;
-            const execution = await this.client.getExecution(message.sourceIds[0], { signal });
+          for (let i = 0; i < messages.length; i += childHistoryReaders) {
+            const batch = messages.slice(i, i + childHistoryReaders);
+            const executions = await Promise.allSettled(
+              batch.map((message) =>
+                nativeToolMessageEligible(message)
+                  ? this.client.getExecution(message.sourceIds[0], { signal })
+                  : undefined,
+              ),
+            );
             this.check(lease);
-            const fact = nativeToolMessageFact({
-              execution,
-              run: receiptRuns.get(execution.runId ?? ''),
-              message,
-              messages,
-              sessionId: childId,
-            });
-            if (fact) {
-              commandBytes += completeShellCommand(
-                fact,
-                (commandOffset) =>
-                  nativeToolMessageFact({
-                    execution,
-                    run: receiptRuns.get(execution.runId ?? ''),
-                    message,
-                    messages,
-                    sessionId: childId,
-                    commandOffset,
-                  }),
-                nativeToolMessagePageBytes - commandBytes,
-              );
-              tools.push(fact);
-              if (fact.images?.length) imageHandle(message);
+            for (const [index, message] of batch.entries()) {
+              const steerId = nativeChildSteeringSource(message);
+              const run = steerId ? receiptRuns.get(message.runId ?? '') : undefined;
+              const carrier = run?.carrierExecutionId;
               if (
-                fact.status === 'succeeded' &&
-                !message.originMessage &&
-                ['files.read', 'files.edit', 'files.write'].includes(execution.definitionId)
+                steerId &&
+                carrier &&
+                run?.sessionId === childId &&
+                run.originStoreId === lease.scope.storeId &&
+                run.originCommandId === `child-start-${carrier}`
               ) {
-                const hash = createHash('sha256')
-                  .update(JSON.stringify(execution.result))
-                  .digest('hex');
-                const changeId = this.childReceiptHandle({
-                  lease: {
-                    scope: lease.scope,
-                    item: lease.item,
-                    observationId: lease.observationId,
-                  },
-                  childId,
-                  selection: view.session.contextSelectionId,
-                  messageId: message.id,
-                  seq: message.seq,
-                  hash,
-                  revision: execution.resultRevision,
-                  kind: 'file',
-                });
-                const metadata = nativeFileOperationMetadata(message.id, changeId, execution);
-                if (metadata) fileTargets.push(metadata);
+                const body = nativeChildSteeringEnvelope(message.content, carrier, item.session.id);
+                const exact = body
+                  ? steerId ===
+                    nativeAgentSteeringInputId(
+                      lease.scope.storeId,
+                      item.session.id,
+                      body.sourceExecutionId,
+                    )
+                  : message.deferredText &&
+                    message.content.startsWith(
+                      `{"carrierExecutionId":${JSON.stringify(carrier)},"content":"`,
+                    );
+                if (exact) steering.push({ messageId: message.id, dispatchId: carrier });
+              }
+              if (
+                message.role === 'user' &&
+                message.status === 'complete' &&
+                message.images?.length
+              )
+                imageHandle(message);
+              if (!nativeToolMessageEligible(message)) continue;
+              const result = executions[index]!;
+              if (result.status === 'rejected') throw result.reason;
+              const execution = result.value!;
+              this.check(lease);
+              const fact = nativeToolMessageFact({
+                execution,
+                run: receiptRuns.get(execution.runId ?? ''),
+                message,
+                messages,
+                sessionId: childId,
+              });
+              if (fact) {
+                commandBytes += completeShellCommand(
+                  fact,
+                  (commandOffset) =>
+                    nativeToolMessageFact({
+                      execution,
+                      run: receiptRuns.get(execution.runId ?? ''),
+                      message,
+                      messages,
+                      sessionId: childId,
+                      commandOffset,
+                    }),
+                  nativeToolMessagePageBytes - commandBytes,
+                );
+                tools.push(fact);
+                if (fact.images?.length) imageHandle(message);
+                if (
+                  fact.status === 'succeeded' &&
+                  !message.originMessage &&
+                  ['files.read', 'files.edit', 'files.write'].includes(execution.definitionId)
+                ) {
+                  const hash = createHash('sha256')
+                    .update(JSON.stringify(execution.result))
+                    .digest('hex');
+                  const changeId = this.childReceiptHandle({
+                    lease: {
+                      scope: lease.scope,
+                      item: lease.item,
+                      observationId: lease.observationId,
+                    },
+                    childId,
+                    selection: view.session.contextSelectionId,
+                    messageId: message.id,
+                    seq: message.seq,
+                    hash,
+                    revision: execution.resultRevision,
+                    kind: 'file',
+                  });
+                  const metadata = nativeFileOperationMetadata(message.id, changeId, execution);
+                  if (metadata) fileTargets.push(metadata);
+                }
               }
             }
           }
@@ -1056,7 +1116,7 @@ export class NativeBackground {
       };
       const bytes = new TextEncoder().encode(JSON.stringify(body));
       this.check(lease);
-      lease.bytes = bytes;
+      open.bytes = bytes;
       return {
         kind: 'background.child.opened',
         viewGeneration: lease.scope.generation,

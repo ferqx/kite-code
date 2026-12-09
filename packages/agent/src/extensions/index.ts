@@ -465,8 +465,10 @@ export interface Operations {
 export interface ActionContext extends ReadContext {
   readonly executionId: string;
   readonly signal: AbortSignal;
-  /** Same-owner receipts actually present in the sealed request that selected this tool, newest first. */
-  readDecisionToolResults?(): Promise<readonly { execution: PublicExecution; content: string }[]>;
+  /** Same-owner receipts from the sealed request, newest first, up to and including an optional match. */
+  readDecisionToolResults?(
+    stopAfter?: (execution: PublicExecution) => boolean,
+  ): Promise<readonly { execution: PublicExecution; content: string }[]>;
   /** Trusted Skill source actually present in the same sealed request. */
   hasDecisionSkillSource?(sourceId: string, content: string): Promise<boolean>;
   readonly artifacts?: ArtifactWriter;

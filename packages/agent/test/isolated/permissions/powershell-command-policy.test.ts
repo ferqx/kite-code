@@ -43,6 +43,63 @@ const installedPowerShell7 =
     : undefined;
 
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
+  'independent PowerShell policies reuse syntax and freshly check scope and interpreter assets',
+  async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'kite-powershell-syntax-'));
+    try {
+      const script = `
+        import assert from 'node:assert/strict';
+        import { join } from 'node:path';
+        import { mkdirSync } from 'node:fs';
+        import { mock } from 'bun:test';
+        const owned = await import('./packages/agent/src/platform/process/windows-owned-child.ts');
+        const identity = await import('./packages/agent/src/jobs/launch-identity.ts');
+        let launched = 0;
+        let rejectVerification = false;
+        const start = owned.startWindowsOwnedChild;
+        const verify = identity.verifyLaunchIdentitiesAsync;
+        mock.module('./packages/agent/src/platform/process/windows-owned-child.ts', () => ({
+          ...owned, startWindowsOwnedChild(...args) { launched++; return start(...args); },
+        }));
+        mock.module('./packages/agent/src/jobs/launch-identity.ts', () => ({
+          ...identity,
+          async verifyLaunchIdentitiesAsync(...args) {
+            if (rejectVerification) throw new Error('confined_launch_changed');
+            return verify(...args);
+          },
+        }));
+        const { discoverWindowsPowerShell } = await import('./packages/agent/src/jobs/windows-powershell.ts');
+        const { createPowerShellCommandPolicy } = await import('./packages/agent/src/permissions/powershell-command-policy.ts');
+        const shell = await discoverWindowsPowerShell();
+        launched = 0;
+        const [first, second] = ['one', 'two'].map((name) => join(process.argv.at(-1), name));
+        mkdirSync(first); mkdirSync(second);
+        const command = 'Set-Content -LiteralPath "' + join(first, 'sample.txt') + '" -Value ok';
+        const parent = createPowerShellCommandPolicy(shell, first, 'rg.exe');
+        const child = createPowerShellCommandPolicy(structuredClone(shell), second, 'rg.exe');
+        assert.equal((await parent.assess(command)).outsideWrite, false);
+        assert.equal((await child.assess(command)).outsideWrite, true);
+        assert.equal(launched, 1, 'same installed parser and exact source require one inspection process');
+        rejectVerification = true;
+        await assert.rejects(child.assess(command), /confined_launch_changed/);
+        assert.equal(launched, 1, 'the cached syntax still requires fresh parser asset verification');
+      `;
+      const child = Bun.spawn([process.execPath, '--eval', script, workspace], {
+        cwd: resolve(import.meta.dir, '../../../../..'),
+        stdout: 'pipe',
+        stderr: 'pipe',
+        windowsHide: true,
+      });
+      const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      expect(exit, stderr).toBe(0);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  },
+  15000,
+);
+
+test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   'the PowerShell family selects the highest verified local installation',
   async () => {
     const system = await discoverWindowsPowerShell();

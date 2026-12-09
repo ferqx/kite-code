@@ -38,6 +38,7 @@ type Options = {
   renderSearch?: (model: DesktopMessage, executionId: string, live: boolean) => ReactNode;
   readAgentMessageBody?: (fact: NativeToolMessageFact, signal: AbortSignal) => Promise<string>;
   renderOriginal: (message: DesktopMessage, open: boolean) => ReactNode;
+  hasOriginal?: (message: DesktopMessage) => boolean;
   hasDeferredText?: (message: DesktopMessage) => boolean;
   agentProps?: (
     message: DesktopMessage,
@@ -60,6 +61,29 @@ type Options = {
   openPlanFile?: (fact: NativeToolMessageFact) => void;
   planFileBlocked?: boolean;
 };
+
+function messageIndex<T>(messageId: (row: T) => string) {
+  const indexed = new WeakMap<readonly T[], ReadonlyMap<string, T>>();
+  const empty = new Map<string, T>();
+  return (rows?: readonly T[]) => {
+    if (!rows?.length) return empty;
+    const existing = indexed.get(rows);
+    if (existing) return existing;
+    const result = new Map<string, T>();
+    for (const row of rows) {
+      const id = messageId(row);
+      if (!result.has(id)) result.set(id, row);
+    }
+    indexed.set(rows, result);
+    return result;
+  };
+}
+
+// The selected history supplies the same immutable collections to every tool group.
+const indexToolFacts = messageIndex((fact: NativeToolMessageFact) => fact.messageId);
+const indexFileTargets = messageIndex((target: NativeFileChange) => target.messageId);
+const indexLiveTools = messageIndex((row: Options['liveTools'][number]) => row.message.id);
+const indexToolModels = messageIndex((model: DesktopMessage) => model.id);
 
 const unknownAgentDispatch = '系统暂时无法确认这次请求是否已受理。';
 export function AgentMessageDetails({
@@ -149,16 +173,17 @@ export function renderNativeToolGroup(
   ordinarySegment = false,
 ): ReactNode {
   const aggregate = !!controls.aggregate;
+  const tools = indexToolFacts(options.tools);
   const factsByMessage = new Map<string, NativeToolMessageFact | undefined>();
   const factFor = (model: DesktopMessage) => {
     if (!factsByMessage.has(model.id)) {
-      const fact =
-        options.tools.find((entry) => entry.messageId === model.id) ?? options.retainedFact(model);
+      const fact = tools.get(model.id) ?? options.retainedFact(model);
       factsByMessage.set(model.id, fact?.messageId === model.id ? fact : undefined);
     }
     return factsByMessage.get(model.id);
   };
-  const displayTargets = options.targets ?? [];
+  const displayTargets = indexFileTargets(options.targets);
+  const liveTools = indexLiveTools(options.liveTools);
   const controlIdentity = (model: DesktopMessage) => {
     const fact = factFor(model);
     if (!fact || !verifiedNativeAgentControl(fact)) return;
@@ -184,19 +209,25 @@ export function renderNativeToolGroup(
       : undefined;
   };
   const keyOf = (model: DesktopMessage) => model.presentationKey ?? model.id;
+  const showOriginal = (model: DesktopMessage) =>
+    model.toolName !== 'planning.read' && (model.toolName !== 'planning.write' || !!factFor(model));
+  const hasOriginal = (model: DesktopMessage) =>
+    showOriginal(model) ? options.hasOriginal?.(model) : false;
   const renderOriginal = (model: DesktopMessage, open: boolean) =>
-    model.toolName === 'planning.read' || (model.toolName === 'planning.write' && !factFor(model))
-      ? null
-      : options.renderOriginal(model, open);
-  const renderDeferredOriginal = (model: DesktopMessage, open: boolean) => {
+    showOriginal(model) ? options.renderOriginal(model, open) : null;
+  const showDeferredOriginal = (model: DesktopMessage) => {
     const fact = factFor(model);
-    return options.hasDeferredText?.(model) &&
+    return (
+      !!options.hasDeferredText?.(model) &&
       (!fact ||
         (verifiedNativeAgentControl(fact)?.kind !== 'interrupt' &&
           !verifiedNativeAgentUnstartedSpawn(fact)))
-      ? renderOriginal(model, open)
-      : null;
+    );
   };
+  const hasDeferredOriginal = (model: DesktopMessage) =>
+    showDeferredOriginal(model) ? hasOriginal(model) : false;
+  const renderDeferredOriginal = (model: DesktopMessage, open: boolean) =>
+    showDeferredOriginal(model) ? renderOriginal(model, open) : null;
   const interruptOutcome = (
     model: DesktopMessage,
     fact: NativeToolMessageFact,
@@ -315,6 +346,7 @@ export function renderNativeToolGroup(
         restoredExpanded={controls.restoredExpanded}
         receiptDetails={agentReceipt}
         statusInTitle={statusInTitle(model)}
+        hasChildren={() => hasDeferredOriginal(model)}
         renderChildren={(_id, open) => renderDeferredOriginal(model, open)}
       />
     );
@@ -477,8 +509,8 @@ export function renderNativeToolGroup(
       .filter(
         (model) =>
           !factFor(model) &&
-          !displayTargets.some((entry) => entry.messageId === model.id) &&
-          !options.liveTools.some((entry) => entry.message.id === model.id) &&
+          !displayTargets.has(model.id) &&
+          !liveTools.has(model.id) &&
           !options.retainsLiveRow?.(model),
       )
       .map((model) => model.id),
@@ -487,7 +519,7 @@ export function renderNativeToolGroup(
     controls.inTrace && !options.diagnostics
       ? []
       : group.map((model) => {
-          const live = options.liveTools.find((entry) => entry.message.id === model.id);
+          const live = liveTools.get(model.id);
           const status =
             !live || options.executionUnconfirmed
               ? undefined
@@ -526,6 +558,7 @@ export function renderNativeToolGroup(
         !aggregate && group.length === 1 ? controls.activityId : (model.presentationKey ?? model.id)
       }
       restoredExpanded={controls.restoredExpanded}
+      hasChildren={() => hasOriginal(model)}
       renderChildren={(_id, open) => renderOriginal(model, open)}
     />
   );
@@ -547,7 +580,7 @@ export function renderNativeToolGroup(
         toolName: 'view_images',
         toolImageCount: fact.status === 'succeeded' ? (fact.images?.length ?? 0) : 0,
       };
-    const target = displayTargets.find((entry) => entry.messageId === model.id);
+    const target = displayTargets.get(model.id);
     return target?.path && target.operation
       ? {
           ...model,
@@ -561,6 +594,7 @@ export function renderNativeToolGroup(
         }
       : model;
   });
+  const originals = indexToolModels(group);
   return (
     <>
       <ToolActivity
@@ -576,7 +610,7 @@ export function renderNativeToolGroup(
           if (receipt) return receipt;
           const fact = factFor(model);
           if (!options.renderSearch) return;
-          const live = options.liveTools.find((e) => e.message.id === model.id)?.execution,
+          const live = liveTools.get(model.id)?.execution,
             owner = fact ?? live;
           if (owner?.definitionId !== 'web.search' || owner.definitionVersion !== '1') return;
           const id = fact?.executionId ?? live?.id;
@@ -596,15 +630,25 @@ export function renderNativeToolGroup(
             ? (model) =>
                 unverified.has(model.id)
                   ? originalTool(
-                      group.find((original) => original.id === model.id)!,
+                      originals.get(model.id)!,
                       controls.expandedItems[model.presentationKey ?? model.id],
                       (open) => controls.onToggleItem(model.presentationKey ?? model.id, open),
                     )
                   : agentTool(model)
             : undefined
         }
+        hasChildren={(row) => {
+          const model = originals.get(row.id);
+          if (!model) return false;
+          const fact = factFor(model);
+          if (fact?.planWriteFile) return false;
+          if (fact?.shellOutputError) return true;
+          return !model.agentWait && !model.shell && !model.webFetchBatch
+            ? hasDeferredOriginal(model)
+            : false;
+        }}
         renderChildren={(_id, open, messageId) => {
-          const model = group.find((entry) => entry.id === messageId);
+          const model = messageId === undefined ? undefined : originals.get(messageId);
           if (model && factFor(model)?.planWriteFile) return null;
           if (model && factFor(model)?.shellOutputError)
             return (
@@ -620,7 +664,7 @@ export function renderNativeToolGroup(
         renderFileChange={
           options.renderFileChange &&
           ((model, open, openFile) => {
-            const target = displayTargets.find((entry) => entry.messageId === model.id);
+            const target = displayTargets.get(model.id);
             return target && options.renderFileChange?.(target, open, openFile);
           })
         }
@@ -628,13 +672,13 @@ export function renderNativeToolGroup(
           const fact = factFor(model);
           if ((fact?.planReadFile || fact?.planWriteFile) && options.openPlanFile)
             return () => options.openPlanFile?.(fact);
-          const target = displayTargets.find((entry) => entry.messageId === model.id);
+          const target = displayTargets.get(model.id);
           return target && options.openFileForTarget?.(target);
         }}
         fileOpenBlockedForMessage={(model) => {
           const fact = factFor(model);
           if (fact?.planReadFile || fact?.planWriteFile) return !!options.planFileBlocked;
-          const target = displayTargets.find((entry) => entry.messageId === model.id);
+          const target = displayTargets.get(model.id);
           return !!target && !!options.fileOpenBlockedForTarget?.(target);
         }}
       />

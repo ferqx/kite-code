@@ -8,7 +8,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { nativeLiveAgentWaitDispatchIds } from './native-agent-activity';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
-import { NativeDisplayCache } from './native-display-cache';
+import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
 import { nativeMcpToolLoginLive } from './native-mcp-auth-status';
 import { nativeReadDeadline } from './native-read-deadline';
 import { desktopShell } from './native-shell-receipt';
@@ -339,14 +339,20 @@ export function nativeToolPresentationKey(
 }
 
 /** Tool identity and readable boundaries own a block before receipt metadata arrives. */
+const groupedToolRows = new WeakMap<DesktopMessage, DesktopMessage>();
+
 export function groupNativeToolMessages(messages: readonly DesktopMessage[]): DesktopMessage[] {
   let boundary: string | undefined;
   return messages.map((message) => {
-    if (message.role === 'tool' && message.turnId)
-      return {
-        ...message,
-        presentationGroupId: JSON.stringify(['native-tools', message.turnId, boundary]),
-      };
+    if (message.role === 'tool' && message.turnId) {
+      const presentationGroupId = JSON.stringify(['native-tools', message.turnId, boundary]);
+      if (message.presentationGroupId === presentationGroupId) return message;
+      const previous = groupedToolRows.get(message);
+      if (previous?.presentationGroupId === presentationGroupId) return previous;
+      const grouped = { ...message, presentationGroupId };
+      groupedToolRows.set(message, grouped);
+      return grouped;
+    }
     if (
       message.role !== 'thinking' &&
       message.systemKind !== 'turn_timing' &&
@@ -359,18 +365,19 @@ export function groupNativeToolMessages(messages: readonly DesktopMessage[]): De
   });
 }
 export const sameToolReceipt = (left: Message, right: Message) =>
-  left.id === right.id &&
-  left.sessionId === right.sessionId &&
-  left.seq === right.seq &&
-  left.content === right.content &&
-  left.deferredText?.sha256 === right.deferredText?.sha256 &&
-  left.runId === right.runId &&
-  left.status === right.status &&
-  left.contentFormat === right.contentFormat &&
-  left.toolCallId === right.toolCallId &&
-  left.sourceIds?.[0] === right.sourceIds?.[0] &&
-  left.sourceIds?.length === right.sourceIds?.length &&
-  JSON.stringify(left.originMessage) === JSON.stringify(right.originMessage);
+  left === right ||
+  (left.id === right.id &&
+    left.sessionId === right.sessionId &&
+    left.seq === right.seq &&
+    left.content === right.content &&
+    left.deferredText?.sha256 === right.deferredText?.sha256 &&
+    left.runId === right.runId &&
+    left.status === right.status &&
+    left.contentFormat === right.contentFormat &&
+    left.toolCallId === right.toolCallId &&
+    left.sourceIds?.[0] === right.sourceIds?.[0] &&
+    left.sourceIds?.length === right.sourceIds?.length &&
+    sameNativeDisplayValue(left.originMessage, right.originMessage));
 
 function shellInputMissing(fact: NativeToolMessageFact | undefined) {
   const input = fact?.definitionVersion === '1' ? fact.shellInput : undefined;
@@ -526,6 +533,37 @@ function toolInputRevision(
       ],
     ),
   };
+}
+
+/** Preserve the tool input index when the observed assistant tail only changes prose. */
+function sameToolHistory(before: readonly Message[], after: readonly Message[]) {
+  if (before === after) return true;
+  if (before.length !== after.length) return false;
+  const index = before.length - 1;
+  const old = before[index];
+  const next = after[index];
+  if (
+    old !== next &&
+    (!old ||
+      !next ||
+      old.role !== 'assistant' ||
+      next.role !== 'assistant' ||
+      old.id !== next.id ||
+      old.seq !== next.seq ||
+      old.status !== next.status ||
+      old.contentFormat !== next.contentFormat ||
+      modelSourceScope(old) !== modelSourceScope(next) ||
+      !sameNativeDisplayValue(old.sourceIds, next.sourceIds) ||
+      !sameNativeDisplayValue(old.toolCalls, next.toolCalls) ||
+      !!old.outputBody !== !!next.outputBody ||
+      old.outputBody?.executionId !== next.outputBody?.executionId ||
+      old.outputBody?.complete !== next.outputBody?.complete ||
+      old.outputBody?.toolCallCount !== next.outputBody?.toolCallCount ||
+      old.outputBody?.readAvailability !== next.outputBody?.readAvailability)
+  )
+    return false;
+  for (let row = 0; row < index; row++) if (before[row] !== after[row]) return false;
+  return true;
 }
 export function authorizationApproval(
   authorization: Execution['authorization'],
@@ -1089,6 +1127,7 @@ export function nativeLiveToolPresentationReady(
 
 type CompleteToolPresentation = {
   message: DesktopMessage;
+  rendered?: DesktopMessage;
   fact?: NativeToolMessageFact;
   agentWaitDispatchIds?: readonly string[];
 };
@@ -1162,6 +1201,23 @@ export class NativeToolPresentation {
       this.nextStart = 0;
       for (const order of this.started.values()) this.nextStart = Math.max(this.nextStart, order);
     }
+    let snapshotDirty = false;
+    const remember = (
+      key: string,
+      value: CompleteToolPresentation,
+      previous: CompleteToolPresentation | undefined,
+    ) => {
+      if (
+        previous &&
+        previous.fact === value.fact &&
+        sameNativeDisplayValue(previous.message, value.message) &&
+        sameNativeDisplayValue(previous.rendered, value.rendered) &&
+        sameNativeDisplayValue(previous.agentWaitDispatchIds, value.agentWaitDispatchIds)
+      )
+        return;
+      this.complete.set(key, value);
+      snapshotDirty = true;
+    };
     const factsByMessage = new Map<string, NativeToolMessageFact[]>();
     const complete = new Map<string, NativeToolMessageFact>();
     const pendingExecutions = new Set<string>();
@@ -1176,14 +1232,20 @@ export class NativeToolPresentation {
     for (const { message, execution } of live) {
       if (execution.status !== 'running' || execution.authorization?.dispatched === false) continue;
       const key = message.presentationKey ?? message.id;
-      if (!this.started.has(key)) this.started.set(key, ++this.nextStart);
+      if (!this.started.has(key)) {
+        this.started.set(key, ++this.nextStart);
+        snapshotDirty = true;
+      }
     }
     const keep = new Set<string>();
     const result = [...messages, ...live.map((entry) => entry.message)].flatMap((message) => {
       if (message.role !== 'tool') return [message];
       const key = message.presentationKey ?? message.id;
       keep.add(key);
-      if (!this.order.has(key)) this.order.set(key, this.nextOrder++);
+      if (!this.order.has(key)) {
+        this.order.set(key, this.nextOrder++);
+        snapshotDirty = true;
+      }
       const entry = liveById.get(message.id);
       const previous = this.complete.get(key);
       const ready = entry
@@ -1202,15 +1264,37 @@ export class NativeToolPresentation {
             !fact.agentWaitDispatchIds &&
             (previous?.message.id === message.id ||
               previous?.message.id === `native-execution:${fact.executionId}`);
-        this.complete.set(key, {
-          message,
-          fact,
-          agentWaitDispatchIds:
-            (entry && nativeLiveAgentWaitDispatchIds(entry.execution)) ??
-            (retainedWait ? previous?.agentWaitDispatchIds : undefined),
-        });
         const started = this.started.get(key);
-        return [started === undefined ? message : { ...message, toolStartOrder: started }];
+        const rendered = started === undefined ? message : { ...message, toolStartOrder: started };
+        const previousRendered = previous?.rendered ?? previous?.message;
+        const stable =
+          !entry &&
+          message.settled &&
+          fact &&
+          fact.status !== 'outcome_unknown' &&
+          previous?.fact === fact &&
+          previousRendered &&
+          sameNativeDisplayValue(previousRendered, rendered)
+            ? previousRendered
+            : rendered;
+        remember(
+          key,
+          {
+            message:
+              started === undefined
+                ? stable
+                : previous && stable === previousRendered
+                  ? previous.message
+                  : message,
+            ...(started !== undefined ? { rendered: stable } : {}),
+            fact,
+            agentWaitDispatchIds:
+              (entry && nativeLiveAgentWaitDispatchIds(entry.execution)) ??
+              (retainedWait ? previous?.agentWaitDispatchIds : undefined),
+          },
+          previous,
+        );
+        return [stable];
       }
       const prior = previous?.message;
       if (
@@ -1221,7 +1305,7 @@ export class NativeToolPresentation {
       ) {
         // View can retire the scoped input before the original receipt is readable.
         const retained = { ...message, executionUnconfirmed: true, toolStopping: false };
-        this.complete.set(key, { ...previous, message: retained });
+        remember(key, { ...previous, message: retained }, previous);
         return [retained];
       }
       if (
@@ -1254,11 +1338,11 @@ export class NativeToolPresentation {
         factsByMessage.get(message.id)?.some((fact) => fact.inputPending) ||
         (entry && pendingExecutions.has(entry.execution.id));
       if (pending) {
-        this.complete.delete(key);
+        if (this.complete.delete(key)) snapshotDirty = true;
         return [];
       }
       if (entry) {
-        this.complete.delete(key);
+        if (this.complete.delete(key)) snapshotDirty = true;
         return [];
       }
       if (!prior) return [];
@@ -1274,9 +1358,12 @@ export class NativeToolPresentation {
         },
       ];
     });
-    for (const key of this.complete.keys()) if (!keep.has(key)) this.complete.delete(key);
-    for (const key of this.order.keys()) if (!keep.has(key)) this.order.delete(key);
-    for (const key of this.started.keys()) if (!keep.has(key)) this.started.delete(key);
+    for (const key of this.complete.keys())
+      if (!keep.has(key) && this.complete.delete(key)) snapshotDirty = true;
+    for (const key of this.order.keys())
+      if (!keep.has(key) && this.order.delete(key)) snapshotDirty = true;
+    for (const key of this.started.keys())
+      if (!keep.has(key) && this.started.delete(key)) snapshotDirty = true;
     // History receipts can arrive ahead of still-running View entries. Replace
     // tools in their first observed order inside each original readable block,
     // without moving tools across narration, guidance, or Run boundaries.
@@ -1299,11 +1386,14 @@ export class NativeToolPresentation {
         result[index] = tools[offset]!;
       });
     }
-    this.cached.set(scope, {
-      complete: [...this.complete],
-      order: [...this.order.keys()],
-      started: [...this.started],
-    });
+    // Charge only a changed tool snapshot while its view is active. Returning
+    // to a settled view restores that snapshot without remeasuring its neighbour.
+    if (snapshotDirty)
+      this.cached.set(scope, {
+        complete: [...this.complete],
+        order: [...this.order.keys()],
+        started: [...this.started],
+      });
     return result;
   }
 }
@@ -1584,17 +1674,25 @@ export function useNativeToolMessages({
     !savedSelection ||
     savedSelection.viewLoading ||
     savedSelection.permissionUnavailable;
-  const candidates = messages.filter(
-    (message) =>
-      message.role === 'tool' &&
-      message.status === 'complete' &&
-      message.sourceIds?.length === 1 &&
-      message.contentFormat !== 'unsupported',
+  const toolHistory = useRef(messages);
+  if (!sameToolHistory(toolHistory.current, messages)) toolHistory.current = messages;
+  const toolHistoryRows = toolHistory.current;
+  const candidates = useMemo(
+    () =>
+      toolHistoryRows.filter(
+        (message) =>
+          message.role === 'tool' &&
+          message.status === 'complete' &&
+          message.sourceIds?.length === 1 &&
+          message.contentFormat !== 'unsupported',
+      ),
+    [toolHistoryRows],
   );
   const receiptCache = useRef(candidates);
   if (
-    receiptCache.current.length !== candidates.length ||
-    candidates.some((message, index) => !sameToolReceipt(message, receiptCache.current[index]!))
+    receiptCache.current !== candidates &&
+    (receiptCache.current.length !== candidates.length ||
+      candidates.some((message, index) => !sameToolReceipt(message, receiptCache.current[index]!)))
   )
     receiptCache.current = candidates;
   const eligible = receiptCache.current;
@@ -1603,7 +1701,7 @@ export function useNativeToolMessages({
     bridge,
     generation,
     selection,
-    messages,
+    messages: toolHistoryRows,
     historyEpoch,
     retryRevision,
     suspended,
@@ -1633,8 +1731,8 @@ export function useNativeToolMessages({
   }>({ scope, entries: [] });
   const hasReceipts = eligible.length > 0;
   const modelSources = useMemo(
-    () => (hasReceipts ? indexModelSources(messages) : undefined),
-    [hasReceipts, messages],
+    () => (hasReceipts ? indexModelSources(toolHistoryRows) : undefined),
+    [hasReceipts, toolHistoryRows],
   );
   const liveByCall = useMemo(() => {
     const index = new Map<string, NativeToolMessageFact>();
@@ -1644,33 +1742,42 @@ export function useNativeToolMessages({
     }
     return index;
   }, [liveInputs]);
-  const revisions = new Map(
-    eligible.map((message) => {
-      const previous =
-        cache.current.scope === scope ? cache.current.read.get(message.id) : undefined;
-      const live = liveByCall.size
-        ? liveByCall.get(JSON.stringify([message.sourceIds?.[0], message.toolCallId]))
-        : undefined;
-      const fact = previous?.fact;
-      const proof = fact?.inputSource
-        ? fact.shellInput?.command !== undefined
-          ? fact
-          : (live ?? fact)
-        : undefined;
-      const source = message.toolCallId ? modelSources?.get(modelSourceScope(message)) : undefined;
-      const seq = BigInt(message.seq);
-      const matches = (source?.byCall.get(message.toolCallId ?? '') ?? []).filter(
-        (item) => item.seq < seq,
-      );
-      return [
-        message.id,
-        proof && previous && shellCallCompatible(message, matches, proof)
-          ? { call: previous.callRevision, omission: previous.inputRevision }
-          : toolInputRevision(message, matches, previousModel(source?.ordered, seq)),
-      ] as const;
-    }),
+  // Published reads can prove the same original Shell command even as its
+  // Model call materializes. Reconsider the proof on publication, not on prose.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: state publishes changes to the read cache; its fields are not input evidence.
+  const revisions = useMemo(
+    () =>
+      new Map(
+        eligible.map((message) => {
+          const previous =
+            cache.current.scope === scope ? cache.current.read.get(message.id) : undefined;
+          const live = liveByCall.size
+            ? liveByCall.get(JSON.stringify([message.sourceIds?.[0], message.toolCallId]))
+            : undefined;
+          const fact = previous?.fact;
+          const proof = fact?.inputSource
+            ? fact.shellInput?.command !== undefined
+              ? fact
+              : (live ?? fact)
+            : undefined;
+          const source = message.toolCallId
+            ? modelSources?.get(modelSourceScope(message))
+            : undefined;
+          const seq = BigInt(message.seq);
+          const matches = (source?.byCall.get(message.toolCallId ?? '') ?? []).filter(
+            (item) => item.seq < seq,
+          );
+          return [
+            message.id,
+            proof && previous && shellCallCompatible(message, matches, proof)
+              ? { call: previous.callRevision, omission: previous.inputRevision }
+              : toolInputRevision(message, matches, previousModel(source?.ordered, seq)),
+          ] as const;
+        }),
+      ),
+    [eligible, scope, modelSources, liveByCall, state],
   );
-  const revisionIdentity = JSON.stringify([...revisions]);
+  const revisionIdentity = useMemo(() => JSON.stringify([...revisions]), [revisions]);
   const revisionCache = useRef({ identity: revisionIdentity, revisions });
   if (revisionCache.current.identity !== revisionIdentity)
     revisionCache.current = { identity: revisionIdentity, revisions };
@@ -2038,7 +2145,7 @@ export function useNativeToolMessages({
     pendingMessageIds,
     entries: useMemo(() => {
       if (state.scope !== scope) return liveInputs;
-      const messagesById = new Map(messages.map((message) => [message.id, message]));
+      const messagesById = new Map(eligible.map((message) => [message.id, message]));
       return [
         ...liveInputs,
         ...state.entries.flatMap((fact) => {
@@ -2053,7 +2160,7 @@ export function useNativeToolMessages({
           ];
         }),
       ];
-    }, [state, scope, messages, inputRevisions, liveInputs]),
+    }, [state, scope, eligible, inputRevisions, liveInputs]),
     loading: pendingMessageIds.size > 0,
     error: error ?? liveRead.error,
     retry: () => setRetryRevision((value) => value + 1),

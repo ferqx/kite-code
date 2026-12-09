@@ -9,6 +9,13 @@ export interface OutputDirectoryIdentity {
   digest: string | null;
 }
 
+export interface PreparedShellOutputDirectory {
+  env: Readonly<Record<string, string>>;
+  cleanupTransferred: true;
+  /** Call after the original producer's process and durable terminal result are confirmed. */
+  discardAfterFailedProducer?: () => Promise<void>;
+}
+
 export interface OutputFileTarget {
   storeId: string;
   sessionId: string;

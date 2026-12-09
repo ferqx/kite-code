@@ -15,6 +15,7 @@ import {
   authorizationApproval,
   desktopToolMessage,
   desktopToolPresentation,
+  groupNativeToolMessages,
   NativeToolPresentation,
   nativeToolPresentationKey,
 } from '../src/native-tool-messages';
@@ -24,7 +25,7 @@ import {
   nativeToolMessagePageBytes,
 } from '../src/tool-messages-bridge';
 
-function fixture() {
+function fixture(mayReuseTerminalRuns = () => false) {
   let scope: NativeToolMessageScope = {
     generation: 1,
     viewSelection: 2,
@@ -48,6 +49,7 @@ function fixture() {
     () => scope,
     () => messages,
     () => [...executions.values()],
+    mayReuseTerminalRuns,
   );
   const add = (
     id: string,
@@ -1261,6 +1263,71 @@ test('a Task message keeps its original row while its exact receipt is being rea
       },
     ]);
   }
+});
+
+test('a saved settled tool keeps its row through unrelated updates and accepts exact corrections', () => {
+  const presentation = new NativeToolPresentation();
+  const fact = {
+    messageId: 'receipt',
+    executionId: 'read',
+    definitionId: 'files.read',
+    definitionVersion: '5',
+    resultRevision: '1',
+    status: 'succeeded' as const,
+    target: '/workspace/original.md',
+  };
+  const saved = { ...desktopToolMessage(fact, fact.messageId, 'saved'), turnId: 'old-run' };
+  const owner = { bridge: {}, key: 'verified-store' };
+  const project = (message: typeof saved, facts = [fact], boundary = owner) =>
+    groupNativeToolMessages(presentation.project('session', [message], facts, [], boundary))[0]!;
+  const first = project(saved);
+  expect(project({ ...saved })).toBe(first);
+  const corrected = { ...fact, resultRevision: '2', target: '/workspace/corrected.md' };
+  const next = project({ ...saved, target: corrected.target }, [corrected]);
+  expect(next).not.toBe(first);
+  expect(next.target).toBe(corrected.target);
+  expect(project({ ...saved }, [], { ...owner, key: 'different-store' })).toBeUndefined();
+  expect(project({ ...saved }, [fact], { ...owner, key: 'different-store' })).not.toBe(first);
+});
+
+test('settled tool snapshots are charged at the active update, not on prose or navigation', () => {
+  const presentation = new NativeToolPresentation();
+  let estimated = 0;
+  const receipt = (resultRevision: string, target: string) => ({
+    messageId: 'receipt',
+    executionId: 'read',
+    definitionId: 'files.read',
+    definitionVersion: '5',
+    resultRevision,
+    status: 'succeeded' as const,
+    target,
+    get snapshotBudgetWitness() {
+      estimated++;
+      return true;
+    },
+  });
+  const first = receipt('1', '/workspace/original.md');
+  const saved = { ...desktopToolMessage(first, first.messageId, 'saved'), turnId: 'old-run' };
+  const owner = { bridge: {}, key: 'verified-store' };
+  const live = { id: 'reply', role: 'assistant' as const, text: 'live', settled: false };
+  presentation.project('alpha', [saved, live], [first], [], owner);
+  expect(estimated).toBe(1);
+  presentation.project('alpha', [{ ...saved }, { ...live, text: 'continues' }], [first], [], owner);
+  expect(estimated).toBe(1);
+  presentation.project('bravo', [], [], [], owner);
+  expect(estimated).toBe(1);
+  expect(presentation.project('alpha', [saved], [], [], owner)).toMatchObject([
+    { id: saved.id, target: first.target, executionUnconfirmed: true },
+  ]);
+  expect(estimated).toBe(1);
+  const corrected = receipt('2', '/workspace/corrected.md');
+  presentation.project('alpha', [{ ...saved, target: corrected.target }], [corrected], [], owner);
+  expect(estimated).toBe(2);
+  presentation.project('bravo', [], [], [], owner);
+  expect(presentation.project('alpha', [saved], [], [], owner)).toMatchObject([
+    { id: saved.id, target: corrected.target, executionUnconfirmed: true },
+  ]);
+  expect(estimated).toBe(2);
 });
 
 test.each([
@@ -2836,6 +2903,153 @@ test('observed Run history beyond the bounded View preserves restored terminal o
   expect(await pending).toMatchObject({ code: 'native_selection_changed' });
 });
 
+test('historical Run reads deduplicate representatives, enforce the parallel bound and keep original order', async () => {
+  const f = fixture();
+  for (let index = 0; index < 18; index++) f.add(`m-${index}`, 'succeeded', `r-${index}`);
+  f.add('duplicate', 'succeeded', 'r-0');
+  const reads: string[] = [];
+  const releases = new Map<string, () => void>();
+  let entered!: () => void;
+  let ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  f.client.getRun = async (id) => {
+    reads.push(id);
+    await new Promise<void>((resolve) => {
+      releases.set(id, resolve);
+      if (releases.size === 8 || reads.length === 18) entered();
+    });
+    releases.delete(id);
+    return {
+      id,
+      originStoreId: 'store',
+      originCommandId: `work-${id}`,
+      sessionId: 's',
+      status: 'completed',
+      isActive: false,
+      createdAt: 1000,
+      finishedAt: 3000,
+      reason: null,
+    };
+  };
+  const response = f.manager.runs({
+    method: 'toolMessages.runs',
+    generation: 1,
+    viewSelection: 2,
+    historyEpoch: 0,
+    readId: 'bounded-run-lookups',
+    messageIds: ['m-0', 'duplicate', ...Array.from({ length: 17 }, (_, i) => `m-${i + 1}`)],
+  });
+  for (const admittedCount of [8, 16, 18]) {
+    await ready;
+    expect(reads).toHaveLength(admittedCount);
+    ready = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    for (const release of [...releases.values()].reverse()) release();
+  }
+  expect((await response).runs.map(({ id }) => id)).toEqual(
+    Array.from({ length: 18 }, (_, i) => `r-${i}`),
+  );
+  expect(reads.filter((id) => id === 'r-0')).toHaveLength(1);
+
+  f.client.getRun = async (id) => {
+    if (id === 'r-1') f.messages.set('m-0', { ...f.messages.get('m-0')!, runId: 'rebound' });
+    return {
+      id,
+      originStoreId: 'store',
+      originCommandId: `work-${id}`,
+      sessionId: 's',
+      status: 'completed',
+      isActive: false,
+      createdAt: 1000,
+      finishedAt: 3000,
+      reason: null,
+    };
+  };
+  await expect(
+    f.manager.runs({
+      method: 'toolMessages.runs',
+      generation: 1,
+      viewSelection: 2,
+      historyEpoch: 0,
+      readId: 'rebound-run-representative',
+      messageIds: ['m-0', 'm-1'],
+    }),
+  ).rejects.toMatchObject({ code: 'native_selection_changed' });
+});
+
+test('only verified terminal Run facts survive session navigation; current observation and message identity still gate reuse', async () => {
+  let permission = true;
+  const f = fixture(() => permission);
+  f.add('stable', 'succeeded', 'terminal');
+  f.add('active', 'succeeded', 'live');
+  f.messages.set('other', { ...f.messages.get('stable')!, id: 'other', sessionId: 'other' });
+  const reads: string[] = [];
+  let live = true;
+  const info = (dataAvailability: 'available' | 'unavailable' = 'available') =>
+    ({ dataAvailability }) as Awaited<ReturnType<AgentClient['verifyConnection']>>;
+  f.client.verifyConnection = async () => info();
+  f.client.getRun = async (id) => {
+    reads.push(id);
+    const isActive = live && id === 'live';
+    return {
+      id,
+      originStoreId: 'store',
+      originCommandId: `work-${id}`,
+      sessionId: f.scope.sessionId,
+      status: isActive ? 'running' : 'completed',
+      isActive,
+      createdAt: 1000,
+      finishedAt: isActive ? null : 3000,
+      reason: null,
+    };
+  };
+  const read = (messageIds: string[]) =>
+    f.manager.runs({
+      method: 'toolMessages.runs',
+      generation: f.scope.generation,
+      viewSelection: f.scope.viewSelection,
+      historyEpoch: f.scope.historyEpoch,
+      readId: crypto.randomUUID(),
+      messageIds,
+    });
+  expect((await read(['stable', 'active'])).runs.map(({ status }) => status)).toEqual([
+    'completed',
+    'running',
+  ]);
+  f.manager.release(true);
+  f.scope = { ...f.scope, sessionId: 'other', viewSelection: 3 };
+  expect((await read(['other'])).runs[0]?.sessionId).toBe('other');
+  f.manager.release(true);
+  f.scope = { ...f.scope, sessionId: 's', viewSelection: 4 };
+  live = false;
+  expect((await read(['stable', 'active'])).runs.map(({ status }) => status)).toEqual([
+    'completed',
+    'completed',
+  ]);
+  expect(reads).toEqual(['terminal', 'live', 'terminal', 'live']);
+  f.messages.set('revised', { ...f.messages.get('stable')!, id: 'revised' });
+  await read(['revised']);
+  expect(reads).toHaveLength(5);
+  let verification = 0;
+  f.client.verifyConnection = async () => info(++verification === 1 ? 'available' : 'unavailable');
+  await expect(read(['revised'])).rejects.toMatchObject({ code: 'native_selection_changed' });
+  expect(reads).toHaveLength(5);
+  f.client.verifyConnection = async () => info();
+  f.scope = { ...f.scope, historyEpoch: 1 };
+  await read(['revised']);
+  expect(reads).toHaveLength(6);
+  f.client.verifyConnection = async () => {
+    permission = false;
+    return info('unavailable');
+  };
+  f.client.getRun = async () => {
+    throw new ClientError('permission_denied');
+  };
+  await expect(read(['revised'])).rejects.toMatchObject({ code: 'permission_denied' });
+});
+
 test('restored source and sealed Fork ask_user receipts preserve the original questions and human answers as read-only facts', async () => {
   const f = fixture();
   f.add('restored-ask', 'succeeded', 'original-run', 'ask_user');
@@ -3327,6 +3541,7 @@ test('a context forecast can use the latest saved reply without waiting for the 
     },
   };
   let snapshotCursor = state.snapshotCursor;
+  let historyMessage = message;
   Object.assign(f.client, {
     getSessionState: async () => ({ ...state, snapshotCursor }),
     listMessages: async (
@@ -3335,7 +3550,7 @@ test('a context forecast can use the latest saved reply without waiting for the 
     ) => {
       expect(sessionId).toBe('s');
       expect(options).toMatchObject({ upperSeq: '400', newestFirst: true, limit: 24 });
-      return [{ ...message, id: 'latest-user', seq: '400', role: 'user' }, message];
+      return [{ ...message, id: 'latest-user', seq: '400', role: 'user' }, historyMessage];
     },
     getContextEstimate: async () => ({
       storeId: 'store',
@@ -3364,6 +3579,17 @@ test('a context forecast can use the latest saved reply without waiting for the 
     latest: { upperSeq: '400', snapshotCursor: '42' },
     context: { totalInputTokens: 340, contextWindowTokens: 500 },
   });
+  const full = '历史回复。'.repeat(8000);
+  const deferredText = {
+    sha256: createHash('sha256').update(full).digest('hex'),
+    bytes: String(Buffer.byteLength(full)),
+  };
+  historyMessage = { ...message, content: full.slice(0, 2048), deferredText };
+  f.executions.set('model', { ...f.executions.get('model')!, result: { content: full } });
+  expect((await read()).context?.totalInputTokens).toBe(340);
+  historyMessage = { ...historyMessage, deferredText: { ...deferredText, sha256: '0'.repeat(64) } };
+  expect((await read()).context).toBeUndefined();
+  historyMessage = { ...message, content: full };
   snapshotCursor = '43';
   await expect(read()).rejects.toMatchObject({ code: 'context_selection_changed' });
 });

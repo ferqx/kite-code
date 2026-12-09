@@ -181,14 +181,15 @@ function provider(shellCommand: (label: string) => string, slots: number) {
       if (!body.messages.some((message) => message.role === 'tool')) {
         const calls = [
           {
-            name: 'shell_execute',
-            args: { command: shellCommand(label), background: true },
+            name: 'exec_command',
+            args: { cmd: shellCommand(label), background: true, wait_ms: 0 },
           },
           ...(!isChild
             ? Array.from({ length: 3 }, (_, i) => ({
                 name: 'spawn_agent',
                 args: {
-                  prompt: `MIXED_ROOT_${root} MIXED_CHILD_${root}_${i}`,
+                  task_name: `Mixed child ${root}-${i}`,
+                  message: `MIXED_ROOT_${root} MIXED_CHILD_${root}_${i}`,
                 },
               }))
             : []),
@@ -304,7 +305,7 @@ async function completeOutput(client: ReturnType<typeof createClient>, execution
 const reports: unknown[] = [];
 for (const slots of [4, 16])
   nativeTest(
-    `real mixed Shell load with ${slots} Model and process slots`,
+    `real mixed load with ${slots} Model slots and independent Session Shell capacity`,
     async () => {
       const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-mixed-shell-load-')));
       const workspace = join(directory, 'workspace');
@@ -447,7 +448,7 @@ for (const slots of [4, 16])
         );
         expect(jobsByLabel.size).toBe(16);
         await until(
-          () => ledgers().length === (slots === 16 ? 16 : 4) && source.active.size === slots,
+          () => ledgers().length === jobsByLabel.size && source.active.size === slots,
           'real-process-model-concurrency',
           35000,
         );
@@ -484,7 +485,7 @@ for (const slots of [4, 16])
               );
             }
           }
-          expect(running).toBe(slots);
+          expect(running).toBe(jobsByLabel.size);
           const views = await Promise.all(
             [...labelsBySession.keys()].map((sessionId) => client.getView(sessionId)),
           );
@@ -832,11 +833,6 @@ for (const slots of [4, 16])
         for (const [label, id] of jobsByLabel) {
           const job = await client.getExecution(id);
           expect(job.status).toBe(stopped.has(label) ? 'cancelled' : 'succeeded');
-          if (!existsSync(scripts.ledgerPath(label))) {
-            expect(slots).toBe(4);
-            expect(job.status).toBe('cancelled');
-            continue;
-          }
           const ledger = JSON.parse(
             readFileSync(scripts.ledgerPath(label), 'utf8'),
           ) as MixedShellLedger;

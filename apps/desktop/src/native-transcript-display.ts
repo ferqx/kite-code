@@ -1,5 +1,5 @@
 import type { Message } from '@kite-ai/client';
-import { NativeDisplayCache } from './native-display-cache';
+import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
 import type { desktopTranscript } from './native-transcript';
 
 type Transcript = ReturnType<typeof desktopTranscript>;
@@ -55,12 +55,17 @@ export function visibleCompressionMessages(messages: Transcript['messages']) {
 type Reply = { identity: string; text: string } | undefined;
 
 function executionMetadata(previous: Transcript, current: Transcript): Transcript['messages'] {
-  const lifecycle = (message: Transcript['messages'][number]) =>
-    message.tracePending ||
-    message.systemKind === 'agent_result' ||
-    ['turn_timing', 'turn_terminal', 'turn_failure', 'model_connection'].includes(
-      message.systemKind ?? '',
+  const lifecycle = (message: Transcript['messages'][number]) => {
+    const kind = message.systemKind;
+    return (
+      message.tracePending ||
+      kind === 'agent_result' ||
+      kind === 'turn_timing' ||
+      kind === 'turn_terminal' ||
+      kind === 'turn_failure' ||
+      kind === 'model_connection'
     );
+  };
   const turns = new Set(
     current.messages
       .filter((message) => message.systemKind === 'turn_timing')
@@ -109,10 +114,19 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
     if (!next) return [message];
     // Preserve verified tool grouping while the metadata/body readers are held.
     // Keep the observed model phase current independently of tool metadata.
+    const turnId = openedSummaries.has(next.turnId) ? next.turnId : message.turnId;
+    if (
+      turnId === message.turnId &&
+      message.settled === next.settled &&
+      message.streaming === next.streaming &&
+      message.finalReply === next.finalReply &&
+      message.copyText === next.copyText
+    )
+      return [message];
     return [
       {
         ...message,
-        ...(openedSummaries.has(next.turnId) ? { turnId: next.turnId } : {}),
+        turnId,
         settled: next.settled,
         streaming: next.streaming,
         finalReply: next.finalReply,
@@ -120,35 +134,40 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
       },
     ];
   });
-  const ids = new Set(messages.map((message) => message.id));
-  for (const [index, message] of current.messages.entries()) {
-    if ((!lifecycle(message) && !openedSummaries.has(message.turnId)) || ids.has(message.id))
-      continue;
-    // A new execution row keeps its place before the following saved history.
-    const following = current.messages.slice(index + 1).find((item) => ids.has(item.id));
-    const position = following
-      ? messages.findIndex((item) => item.id === following.id)
-      : messages.length;
-    messages.splice(position, 0, message);
-    ids.add(message.id);
+  const retainedIds = new Set(messages.map((message) => message.id));
+  let pending: Transcript['messages'] = [];
+  const added = new Set<string>();
+  const insertions = new Map<string, Transcript['messages']>();
+  for (const message of current.messages) {
+    if (retainedIds.has(message.id)) {
+      if (pending.length) {
+        const previous = insertions.get(message.id);
+        if (previous) {
+          for (const row of pending) previous.push(row);
+        } else insertions.set(message.id, pending);
+        pending = [];
+      }
+    } else if (
+      !added.has(message.id) &&
+      (lifecycle(message) || openedSummaries.has(message.turnId))
+    ) {
+      added.add(message.id);
+      pending.push(message);
+    }
   }
-  return messages;
-}
-
-/** Public snapshots are immutable JSON. Compare every field without copying large bodies. */
-function sameValue(left: unknown, right: unknown): boolean {
-  if (left === right) return true;
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
-  if (Array.isArray(left) !== Array.isArray(right)) return false;
-  const keys = Object.keys(left);
-  return (
-    keys.length === Object.keys(right).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(right, key) &&
-        sameValue((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]),
-    )
-  );
+  if (!insertions.size) return pending.length ? messages.concat(pending) : messages;
+  // Preserve the retained order and attach each new row before the next retained
+  // row in the fresh snapshot, without shifting the retained array per insertion.
+  const merged: Transcript['messages'] = [];
+  for (const message of messages) {
+    const preceding = insertions.get(message.id);
+    if (preceding) {
+      for (const row of preceding) merged.push(row);
+      insertions.delete(message.id);
+    }
+    merged.push(message);
+  }
+  return merged.concat(pending);
 }
 
 /** Retain verified grouping only; current readers and actions keep their independent admission. */
@@ -186,8 +205,8 @@ export class NativeTranscriptDisplay {
     if (
       input.loading &&
       retained &&
-      sameValue(retained.messages, input.messages) &&
-      sameValue(retained.replies, input.replies)
+      sameNativeDisplayValue(retained.messages, input.messages) &&
+      sameNativeDisplayValue(retained.replies, input.replies)
     )
       return {
         ...retained.transcript,
@@ -196,8 +215,8 @@ export class NativeTranscriptDisplay {
       };
     if (!input.loading && input.complete)
       this.cache.set(input.key, {
-        messages: [...input.messages],
-        replies: [...input.replies],
+        messages: input.messages,
+        replies: input.replies,
         transcript: input.transcript.messages.some(
           (message) => message.systemKind === 'turn_failure',
         )

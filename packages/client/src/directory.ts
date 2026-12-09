@@ -13,6 +13,7 @@ export function validateDirectoryPage<T extends Page>(
   page: T,
   storeId: string,
   input: { afterSeq?: string; upperSeq?: string; snapshotCursor?: string; limit?: number },
+  continuation: 'visible' | 'scanned' = 'visible',
 ): T {
   const after = parseCursorSequence(input.afterSeq ?? '0'),
     upper = parseCursorSequence(page.upperSeq),
@@ -32,13 +33,17 @@ export function validateDirectoryPage<T extends Page>(
     if (seq <= previous || seq > upper) throw new ClientError('invalid_directory_cursor');
     previous = seq;
   }
-  if (
-    page.nextAfterSeq !== null &&
-    (page.items.length === 0 ||
-      page.nextAfterSeq !== page.items.at(-1)!.seq ||
-      parseCursorSequence(page.nextAfterSeq) <= after)
-  )
-    throw new ClientError('invalid_directory_cursor');
+  if (page.nextAfterSeq !== null) {
+    const next = parseCursorSequence(page.nextAfterSeq);
+    // Background jobs hidden by the host still advance the authenticated scan.
+    if (
+      next <= after ||
+      (continuation === 'scanned'
+        ? next < previous || next >= upper
+        : page.items.length === 0 || page.nextAfterSeq !== page.items.at(-1)!.seq)
+    )
+      throw new ClientError('invalid_directory_cursor');
+  }
   return page;
 }
 export async function collectDirectory<T>(

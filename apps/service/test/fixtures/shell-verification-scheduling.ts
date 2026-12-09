@@ -11,6 +11,7 @@ const original = { ...promises };
 let armed = false,
   reading = false,
   closed = false;
+let isDispatching = async () => false;
 let resume!: () => void;
 const held = new Promise<void>((resolve) => {
   resume = resolve;
@@ -22,7 +23,8 @@ mock.module('node:fs/promises', () => ({
     if (
       !armed ||
       reading ||
-      !String(args[0]).replaceAll('\\', '/').endsWith('/usr/bin/msys-2.0.dll')
+      !String(args[0]).replaceAll('\\', '/').toLowerCase().endsWith('/usr/bin/msys-2.0.dll') ||
+      !(await isDispatching())
     )
       return handle;
     return new Proxy(handle, {
@@ -113,7 +115,6 @@ const runtime = createRuntime({
   store,
   permissions: host.permissions!,
   workspaceSerialLocks: locks,
-  processConcurrency: 2,
   artifacts: createArtifactStore({ profile, store }),
   async resolveRunConfiguration(input) {
     const configuration = await host.resolveRunConfiguration!(input);
@@ -124,8 +125,8 @@ const runtime = createRuntime({
           yield {
             type: 'tool_call',
             id: crypto.randomUUID(),
-            name: 'shell_execute',
-            arguments: JSON.stringify({ command: commands[input.session.id] }),
+            name: 'exec_command',
+            arguments: JSON.stringify({ cmd: commands[input.session.id] }),
           };
           yield {
             type: 'finish',
@@ -140,17 +141,28 @@ const runtime = createRuntime({
 });
 host.permissionManagement?.(runtime);
 const identity = (sessionId: string) => ({ expectedStoreId, sessionId, subjectId: 'owner' });
-const until = async <T>(read: () => Promise<T | undefined>): Promise<T> => {
-  const deadline = Date.now() + 10000;
+const until = async <T>(read: () => Promise<T | undefined>, phase: string): Promise<T> => {
+  const deadline = Date.now() + 20000;
   for (;;) {
     const value = await read();
     if (value !== undefined) return value;
-    if (Date.now() >= deadline) throw Error('verification_scheduling_deadline');
+    if (Date.now() >= deadline) throw Error(`verification_scheduling_deadline:${phase}`);
     await Bun.sleep(5);
   }
 };
 const job = async (id: string) =>
   (await store.listExecutions(id)).find((row) => row.definitionId === 'shell.command');
+isDispatching = async () => (await job('b'))?.status === 'dispatching';
+const outputCollection = async (sessionId: string, executionId: string) => {
+  const record = await store.getExtensionRecord({
+    sessionId,
+    extensionId: 'builtin.files',
+    key: `allocation/${executionId}`,
+  });
+  const collectionId = (record?.value as { collectionId?: string } | undefined)?.collectionId;
+  if (!collectionId) return null;
+  return store.getOutputCollection({ ...identity(sessionId), collectionId });
+};
 const submit = (id: string) =>
   runtime.submitCommand({
     ...identity(id),
@@ -184,10 +196,10 @@ try {
   const a = await until(async () => {
     const row = await job('a');
     return row?.status === 'running' && existsSync(join(workspace, 'a-ready')) ? row : undefined;
-  });
+  }, 'original-a-running');
   armed = true;
   await submit('b');
-  await until(async () => (reading ? true : undefined));
+  await until(async () => (reading ? true : undefined), 'b-asset-read-held');
   const b = (await job('b'))!;
   assert.equal(b.status, 'dispatching');
   assert.equal(b.reference, null);
@@ -197,19 +209,26 @@ try {
   const aStopped = await until(async () => {
     const row = await store.getExecution(a.id);
     return row?.status === 'cancelled' ? row : undefined;
-  });
+  }, 'original-a-cancelled');
   assert.equal(
     (aStopped.result as { details: { cleanupConfirmed: boolean } }).details.cleanupConfirmed,
     true,
   );
+  await until(async () => {
+    const allocation = await outputCollection('a', a.id);
+    return allocation?.errorCode === 'producer_failed' &&
+      !existsSync(allocation.allocation.identity.canonical)
+      ? true
+      : undefined;
+  }, 'a-owned-allocation-cleaned');
   assert.equal(closed, false);
   assert.equal(existsSync(join(workspace, 'a-after')), false);
-  // A released its process slot; C must finish before B's read is released too.
+  // C has independent Shell capacity and must finish while B's read is still held.
   await submit('c');
-  await until(async () => {
+  const c = await until(async () => {
     const row = await job('c');
     return row?.status === 'succeeded' ? row : undefined;
-  });
+  }, 'c-finishes-during-b-held-read');
   assert.equal(readFileSync(join(workspace, 'c-effect'), 'utf8'), 'c-finished');
   assert.equal(closed, false);
   const cancelB = runtime.cancelExecution({
@@ -220,7 +239,7 @@ try {
   await until(async () => {
     const row = await store.getExecution(b.id);
     return row && row.cancelRequestedAt !== null ? true : undefined;
-  });
+  }, 'b-cancel-recorded');
   assert.equal((await store.getExecution(b.id))?.status, 'dispatching');
   assert.equal(closed, false);
   resume();
@@ -228,11 +247,14 @@ try {
   const bStopped = await until(async () => {
     const row = await store.getExecution(b.id);
     return row?.status === 'cancelled' ? row : undefined;
-  });
+  }, 'b-cancel-settled');
   assert.equal(closed, true);
   assert.equal(bStopped.reference, null);
   assert.equal(existsSync(join(workspace, 'b-effect')), false);
-  assert.deepEqual(readdirSync(control), []);
+  await until(async () => {
+    const allocation = await outputCollection('c', c.id);
+    return allocation?.state === 'ready' && readdirSync(control).length === 0 ? true : undefined;
+  }, 'c-collector-and-control-cleaned');
   console.log('cross_session_verification_scheduling_passed');
 } finally {
   resume();

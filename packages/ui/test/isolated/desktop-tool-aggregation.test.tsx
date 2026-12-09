@@ -446,7 +446,7 @@ test('completed tool actions use past tense and only successful Skill reads show
   for (const [toolName, action, completed, failed] of [
     ['read_file', '读取', '已读取', '已读取'],
     ['write_file', '写入', '已写入', '已写入'],
-    ['edit_file', '修改', '已修改', '已修改'],
+    ['edit_file', '修改', '已编辑', '已修改'],
     ['load_skill', '加载技能', '已加载技能', '加载技能'],
     ['read_skill_resource', '读取技能资料', '已读取技能资料', '读取技能资料'],
   ]) {

@@ -18,20 +18,25 @@ const messages = (count: number): Message[] =>
     settled: true,
   }));
 
-async function fixture(count = 220) {
+async function fixture(count = 220, holdAnimationFrames = false) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
   const original = new Map<string, PropertyDescriptor | undefined>();
   const resizeObservers = new Set<ResizeObserverStub>();
   class ResizeObserverStub {
     readonly callback: ResizeObserverCallback;
+    readonly targets = new Set<Element>();
     constructor(callback: ResizeObserverCallback) {
       this.callback = callback;
     }
-    observe() {
+    observe(target: Element) {
+      this.targets.add(target);
       resizeObservers.add(this);
     }
-    unobserve() {}
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
     disconnect() {
+      this.targets.clear();
       resizeObservers.delete(this);
     }
   }
@@ -42,8 +47,12 @@ async function fixture(count = 220) {
     HTMLElement: dom.window.HTMLElement,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     ResizeObserver: ResizeObserverStub,
-    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
-    cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+    requestAnimationFrame: holdAnimationFrames
+      ? (): number => 1
+      : dom.window.requestAnimationFrame.bind(dom.window),
+    cancelAnimationFrame: holdAnimationFrames
+      ? (): void => {}
+      : dom.window.cancelAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     original.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -53,6 +62,16 @@ async function fixture(count = 220) {
   const rows = () => [...host.querySelectorAll<HTMLElement>('[data-conversation-entry-key]')];
   const rowHeight = () => 30;
   let viewportHeight = 100;
+  let viewportWidth = 800;
+  if (holdAnimationFrames) {
+    dom.window.requestAnimationFrame = () => 1;
+    dom.window.cancelAnimationFrame = () => {};
+  }
+  const directRows = () => Array.from(host.querySelector('.reading-column')?.children ?? []);
+  const occupied = (row: Element) =>
+    (row.getAttribute('aria-hidden') === 'true' &&
+      Number.parseFloat((row as HTMLElement).style.height)) ||
+    rowHeight();
   const isViewport = (node: HTMLElement) => node.classList.contains('conversation-viewport');
   const scrollPositions = new WeakMap<HTMLElement, number>();
   Object.defineProperties(dom.window.HTMLElement.prototype, {
@@ -62,10 +81,11 @@ async function fixture(count = 220) {
         return isViewport(this) ? viewportHeight : 0;
       },
     },
+    clientWidth: { configurable: true, get: () => viewportWidth },
     scrollHeight: {
       configurable: true,
       get() {
-        return isViewport(this) ? rows().length * rowHeight() : 0;
+        return isViewport(this) ? directRows().reduce((size, row) => size + occupied(row), 0) : 0;
       },
     },
     scrollTop: {
@@ -85,11 +105,12 @@ async function fixture(count = 220) {
   });
   dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
     const viewport = host.querySelector<HTMLElement>('.conversation-viewport');
-    const all = rows();
+    const all = directRows();
     const index = all.indexOf(this);
     const top =
       index >= 0
-        ? index * rowHeight() - (viewport?.scrollTop ?? 0)
+        ? all.slice(0, index).reduce((size, row) => size + occupied(row), 0) -
+          (viewport?.scrollTop ?? 0)
         : this.classList.contains('reading-column')
           ? -(viewport?.scrollTop ?? 0)
           : 0;
@@ -136,9 +157,18 @@ async function fixture(count = 220) {
     setViewportHeight(height: number) {
       viewportHeight = height;
     },
+    setViewportWidth(width: number) {
+      viewportWidth = width;
+    },
     resize() {
       for (const observer of resizeObservers)
-        observer.callback([], observer as unknown as ResizeObserver);
+        observer.callback(
+          [...observer.targets].map((target) => ({
+            target,
+            contentRect: new dom.window.DOMRect(0, 0, 800, target.clientHeight),
+          })) as ResizeObserverEntry[],
+          observer as unknown as ResizeObserver,
+        );
     },
     get saved() {
       return saved;
@@ -165,9 +195,9 @@ async function fixture(count = 220) {
     async unmount() {
       await act(async () => root.render(null));
     },
-    async reopen(initialReading = saved) {
+    async reopen(initialReading = saved, changes: Partial<Props> = {}) {
       identity++;
-      await render({ initialReading });
+      await render({ ...changes, initialReading });
     },
     async close() {
       await act(async () => root.unmount());
@@ -301,7 +331,17 @@ test('the complete timeline keeps its visible anchor through an update and a reo
     await f.scroll(1507);
     const anchor = f.row('u-50')!;
     expect(anchor.getBoundingClientRect().top).toBe(-7);
+    const viewport = f.viewport();
+    const viewportBounds = viewport.getBoundingClientRect.bind(viewport);
+    let viewportReads = 0;
+    viewport.getBoundingClientRect = () => {
+      viewportReads++;
+      return viewportBounds();
+    };
+    await f.render({ initialPresentationPending: true });
+    expect(viewportReads).toBe(0);
     await f.render({
+      initialPresentationPending: false,
       messages: [
         { id: 'inserted', role: 'assistant', text: 'Earlier message', settled: true },
         ...messages(141),
@@ -324,6 +364,109 @@ test('the complete timeline keeps its visible anchor through an update and a reo
     await f.close();
   }
 });
+test('a measured long history opens around the saved reader and preserves full text selection', async () => {
+  const count = 280;
+  const f = await fixture(count, true);
+  const reading: ReadingState = {
+    top: 4507,
+    follow: false,
+    expanded: {},
+    anchor: { entryKey: 'u-150', offset: -7 },
+    rowLayout: {
+      width: 800,
+      viewportHeight: 100,
+      columnTop: 0,
+      pixelRatio: f.dom.window.devicePixelRatio,
+      keys: messages(count).map(({ id }) => id),
+      offsets: Array.from({ length: count }, (_, index) => index * 30),
+      heights: Array.from({ length: count }, () => 30),
+      rowEnd: count * 30,
+    },
+  };
+  try {
+    await f.render({ messageNavigation: true });
+    await f.reopen(reading, { messages: messages(count + 1) });
+    expect(f.rows().length).toBeLessThan(30);
+    expect(f.row('u-150')?.getBoundingClientRect().top).toBe(-7);
+    expect(f.row('u-280')?.previousElementSibling?.getAttribute('aria-hidden')).toBe('true');
+    expect(f.host.querySelector('[aria-label^="第 270 条"]')).not.toBeNull();
+    await act(async () =>
+      (f.host.querySelector('[aria-label^="第 270 条"]') as HTMLButtonElement).click(),
+    );
+    expect(f.row('u-269')?.getBoundingClientRect().top).toBe(12);
+    expect(f.rows().length).toBeLessThan(30);
+    const selection = await f.selectAll();
+    expect(selection).toContain('History #0 marker.');
+    expect(selection).toContain('History #279 marker.');
+    expect(selection).toContain('History #280 marker.');
+    expect(f.rows()).toHaveLength(count + 1);
+    await f.unmount();
+    f.setViewportWidth(700);
+    await f.reopen(reading);
+    expect(f.rows()).toHaveLength(count + 1);
+    expect(f.row('u-150')?.getBoundingClientRect().top).toBe(-7);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an in-progress return stages the saved rows and immediately follows its fresh tail', async () => {
+  const f = await fixture(280, true);
+  const history = messages(280);
+  const appended = messages(281).at(-1)!;
+  const turnActivity = { turnId: 'original-active-run', status: 'running' as const };
+  const live = (text: string): Message => ({
+    role: 'assistant',
+    id: 'original-active-reply',
+    turnId: turnActivity.turnId,
+    settled: false,
+    text,
+  });
+  try {
+    await f.render({ messages: [...history, live('Already displayed first chunk')], turnActivity });
+    const keys = Array.from(
+      f.host.querySelectorAll<HTMLElement>('[data-conversation-layout-row]'),
+      ({ dataset }) => dataset.conversationLayoutRow!,
+    );
+    expect(keys.length).toBeGreaterThan(280);
+    const reading: ReadingState = {
+      top: keys.length * 30 - 100,
+      follow: true,
+      expanded: {},
+      rowLayout: {
+        width: 800,
+        viewportHeight: 100,
+        columnTop: 0,
+        pixelRatio: f.dom.window.devicePixelRatio,
+        keys,
+        offsets: keys.map((_, index) => index * 30),
+        heights: keys.map(() => 30),
+        rowEnd: keys.length * 30,
+      },
+    };
+    await f.unmount();
+    await f.reopen(reading, {
+      messages: [...history, live('Latest text saved while away'), appended],
+    });
+    expect(f.rows().length).toBeLessThan(30);
+    expect(f.host.textContent).toContain('Latest text saved while away');
+    expect(f.host.textContent).toContain(appended.text);
+    expect(f.host.textContent).not.toContain('Already displayed first chunk');
+    expect(f.viewport().scrollTop).toBe(f.viewport().scrollHeight - f.viewport().clientHeight);
+    await f.render({
+      messages: [
+        ...history,
+        live('Latest text saved while away and streamed after return'),
+        appended,
+      ],
+    });
+    expect(f.host.textContent).toContain('streamed after return');
+    expect(f.rows().length).toBeLessThan(30);
+  } finally {
+    await f.close();
+  }
+});
+
 test('continuous history defers closed turn tools until expansion', async () => {
   const f = await fixture();
   let toolCalls = 0;

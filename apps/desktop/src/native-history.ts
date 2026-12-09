@@ -60,7 +60,10 @@ export class NativeHistory {
     this.changed = changed;
   }
   private publish(phase: HistoryState['phase'], highWaterSeq?: string, error?: string) {
-    if (phase === 'complete' && this.baselineReady && this.scope && highWaterSeq)
+    // A whole applied cursor is reusable even while newer batches keep the page loading.
+    const checkpointReady =
+      phase === 'complete' || (phase === 'loading' && this.cursor !== undefined && !error);
+    if (checkpointReady && this.baselineReady && this.scope && highWaterSeq)
       this.checkpoints.set(this.messages, {
         scope: this.scope,
         cursor: this.cursor,

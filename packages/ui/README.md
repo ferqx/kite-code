@@ -71,7 +71,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 [SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让首发行在正文准备期间取得唯一导航高亮，同时显示宿主提供的会话标题。宿主提供 `SessionSummary.pendingFirstSend` 时，侧栏展开所属项目并将临时行放在顶部，导航和管理动作在正式目录接管后才可用。两阶段用同一 Session ID 保留原行。正文的 `selected`、输入节点和操作准入继续由原链路控制。首次目录与回执的过程验证见[Desktop owner](../../apps/desktop/README.md#执行观察与操作准入)。
 
-宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。
+宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。可见运行中的会话行通过同一个文档动画时间轴同步转圈，重新显示的转圈接回同一相位。减少动效设置沿原样式。
 
 [Conversation](src/desktop/Conversation.tsx) 允许宿主在首轮尚无 Run 时显示本地准备状态，使用同一原提交的展示键过渡到核实后的 Run。状态行位于所属轮次，接收宿主的模型派发事实，正文和已有过程按原顺序显示。自动打开的实时过程直接使用完整高度，用户手动展开已结束的过程时仍播放过渡。若完成的 Run 仍对应尚未更新的流式正文，已显示的过程和正文保留至最终消息接管，轮次完成状态即时生效。业务事实和实窗验证见 [Desktop owner](../../apps/desktop/README.md#markdown-与附件输入)。
 
@@ -219,9 +219,11 @@ Composer 在原停止按钮内使用 Hugeicons `StopIcon` 的实心方块，填�
 
 [Conversation](src/desktop/Conversation.tsx)首次呈现历史时，对默认展开的活动轮次同样登记 `data-restored-expanded`，直接进入完整高度，避免首次打开重播300ms展开动画而带动正文移动。缓存恢复与冷历史共用原恢复标记，后续手动开合由 `onToggle` 清除标记并继续动画；不改变展开选择、消息顺序或滚动跟随。[轮次回归](test/desktop-reasoning-turns.test.tsx)核冷／恢复两种入口；生产组件浏览器耗时、逐帧高度及连续流式证据归 [Desktop owner](../../apps/desktop/README.md#会话消息渲染验证)。
 
+返回已经完整测量的长会话时，[Conversation](src/desktop/Conversation.tsx)核对行身份顺序、正文区宽度和窗口像素比例，先挂载原阅读位置附近的正文，并沿已测量高度保持整段时间线的滚动范围。原阅读锚点在首帧前同步定位，其余行在首帧后逐步挂载。正在回复但行身份保持一致时沿用同一分批布局，并在当前提交内对齐最新回复或原手动锚点。滚动或点击消息标记可优先挂载目标附近的行，键盘 Tab 和全选先接齐整段 DOM。尺寸或行身份不匹配、存在显式焦点时，沿完整挂载恢复。测量提示按会话读取范围独立限额，只记录行号、尺寸和位置。[阅读与全选回归](test/isolated/desktop-conversation-window-dom.test.tsx) · [几何提示与锚点](src/desktop/conversation-window.ts)
+
 宿主可通过 `initialPresentationPending` 延迟尚未呈现的 Conversation 首次内容提交，让已保存消息和结构事实同时进入原轮次布局；UI不读取或推断轮次／工具事实。第一次可读 layout commit 后该标记不再遮住正文，普通流式更新、缓存恢复和阅读滚动继续原行为；换 readingKey 或DOM淘汰后重新挂载才重新等待。Native的失败、缓存及首条输入豁免由 [Desktop owner](../../apps/desktop/README.md#原轮次阅读聚合与问答回执)负责；[阅读滚动回归](test/isolated/desktop-conversation-scroll.test.tsx)核首次等待、后续更新、重新挂载及原滚动生命周期。
 
-[SessionPage](src/desktop/SessionPage.tsx)的 `synchronizePresentation` 将初次消息和 footer 作为同一可见提交；[Conversation](src/desktop/Conversation.tsx)完成布局后回报准确 scope／readingKey，旧页回调不能提前放开新页。宿主已有同会话只读输入区快照时传 `retainedPresentation`，现存缓存树恢复即可立即一起显示，不等待后台读取；正文 DOM 被淘汰时，新树仍须完成准备，不能只放开输入区。已经显示的同页普通刷新不重新隐藏；未启用屏障时同样记录准确的页面身份，同scope首发历史接管随后启用屏障，不重新隐藏history／footer或临时施加inert。身份变化立即撤销该豁免，新会话仍按原规则等待；记录身份不引发未启用屏障页面的额外render。footer 几何由前置 sibling 的 layout effect 在缓存消息恢复滚动前确定，避免首帧以旧输入区高度夹紧阅读位置；ResizeObserver 继续跟随实际尺寸变化，不使用固定延时。缓存预算及 `readActive`／`interactive` 准入保持，显示快照不授予读取或写入资格。[页面回归](test/isolated/desktop-session-page-render.test.tsx)分别核冷页、完整缓存、仅输入区缓存、首次分组与普通刷新时消息和 footer 的同步可见性；Native过程证据见 [Desktop owner](../../apps/desktop/README.md#native-provider-与下一次模型选择)。
+[SessionPage](src/desktop/SessionPage.tsx)的 `synchronizePresentation` 将初次消息和 footer 作为同一可见提交；[Conversation](src/desktop/Conversation.tsx)完成布局后回报准确 scope／readingKey，旧页回调不能提前放开新页。宿主已有同会话只读输入区快照时传 `retainedPresentation`，现存缓存树恢复即可立即一起显示，不等待后台读取。长会话完整树超出预算时，可在获准的原会话及匹配几何下回显之前可视区的文字和输入区，等待正式正文完成布局后在同一位置接管。该预算内回显可供辅助功能读取，只有被动文字，没有快捷操作、媒体请求或工具读写。已经显示的同页普通刷新不重新隐藏；未启用屏障时同样记录准确的页面身份，同 scope 首发历史接管随后启用屏障，不重新隐藏 history／footer 或临时施加 inert。身份变化立即撤销该豁免，新会话仍按原规则等待。footer 几何由前置 sibling 的 layout effect 在缓存消息恢复滚动前确定，避免首帧以旧输入区高度夹紧阅读位置。ResizeObserver 继续跟随实际尺寸变化。缓存预算及 `readActive`／`interactive` 准入保持，显示快照不授予读取或写入资格。[页面回归](test/isolated/desktop-session-page-render.test.tsx)核对冷页、完整缓存、长会话可视区回显、仅输入区缓存以及正式正文接管；Native 过程证据见 [Desktop owner](../../apps/desktop/README.md#会话消息渲染验证)。
 
 `initialPresentationHoldMs` 仅延后尚未呈现的历史和输入区，已挂载的正文读取器在等待期间仍可工作。宿主撤下等待或达到期限后，同一页面沿原首屏回调显示。侧栏选择仍在加载的目标时，不把前一个准备页计入目标首屏。已显示的页面与可直接恢复的缓存沿原路径处理。
 
@@ -237,11 +239,13 @@ Native 提供 `retainedPresentation` 时，输入区的模型或审核标签可�
 
 `17dcef51f` 加当前工作树在 Windows Chromium 158 运行[会话交互浏览器回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)的工具过渡场景。深浅主题下逐帧检查工具回执交接、全部工具结算但轮次仍运行、轮次结束，以及 14px 图标槽与标题位置。浏览器还核对了半圈停止与小星点接力、结束时恢复原工具图标，以及减少动态效果下的静态星形。等待与执行权待核实由[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖。
 
-[Conversation](src/desktop/Conversation.tsx)在 Native Trace 的摘要位置显示「进行中」。`RunningTurnStatus` 按准确 `turn_timing` 的起点从 1 秒起显示，每秒递增。计时更新限于摘要组件，可见会话恢复后从原起点重新计算。思考活动和工具随实际记录进入可折叠过程，流式正文直接显示。执行权待核实、进入等待或停止及确认终态时切换到相应的状态。终态摘要以可靠起止时间显示耗时。没有可展开过程时使用静态摘要。普通非 Trace 展示在有明确思考记录且无活动工具时保留「正在思考…」提示，其余活动阶段由轮次摘要表达。
+[Conversation](src/desktop/Conversation.tsx)在 Native Trace 的摘要位置显示「进行中」。`RunningTurnStatus` 按准确 `turn_timing` 的起点从 1 秒起显示，每秒递增。计时更新限于摘要组件，可见会话恢复后从原起点重新计算。宿主提供 `TurnActivity.timerUntilMs` 时，运行计时最多显示到该时点，停止后续定时更新；该值仅影响运行中的显示。思考活动和工具随实际记录进入可折叠过程，流式正文直接显示。执行权待核实、进入等待或停止及确认终态时切换到相应的状态。终态摘要以可靠起止时间显示耗时。没有可展开过程时使用静态摘要。普通非 Trace 展示在有明确思考记录且无活动工具时保留「正在思考…」提示，其余活动阶段由轮次摘要表达。
 
 外层 Turn 过程仅在确证轮次结束后允许折叠：进行中强制展开并使用静态状态行，没有折叠按钮或 chevron，工具自己的异常详情不受影响。单条最终正文或工具结算不覆盖仍在进行的宿主 Turn；`unavailable`／执行待核实不等于终态。结束后恢复原默认折叠、手动选择和阅读缓存。
 
 单条可见工具直接使用原工具行，沿用标题、状态及自身的详情开合。多项可见步骤继续使用过程摘要。隐藏记录和独立的子 Agent 状态行不计入普通工具分组的步骤数。
+
+[ToolActivity](src/desktop/ToolActivity.tsx) 沿用原工具行摘要和展开入口。折叠时宿主可用已有元数据确定是否存在子内容。带详情的工具行在指针停留或键盘聚焦后可以预先整理已有的终态文本。离开过早会取消准备。详情挂载、文件读取和原回执读取仍随展开。输出展示按原工具事实复用，流式命令和实际回执更新继续在原位置呈现。定向回归见 [延迟过程](test/isolated/desktop-deferred-process.test.tsx)。
 
 会话中的轮次过程箭头始终可见。其他消息折叠箭头保留占位，收起时随标题行悬停或键盘聚焦显示，展开后持续显示。文件差异、过长的用户消息和搜索来源也遵循这条规则。
 
@@ -414,7 +418,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 Native 的 SessionPage 传入 `preserveReadingAnchor`，让 Conversation 在一个滚动区显示已核实的全部消息。Ctrl/Cmd+A 选择会话中可见的正文。轮次索引、未读占位及滚动到边界时扩充窗口已移除。
 
-消息元素沿稳定身份和相对视口偏移恢复阅读位置，覆盖同会话更新和缓存重开；折叠详情继续使用各自的按需读取。
+消息元素沿稳定身份和相对视口偏移恢复阅读位置，覆盖同会话更新和缓存重开。未保留整页 DOM 的长历史在本窗口已有完整布局测量时，先挂载阅读位置周围的真实消息，随后分批补齐同一个滚动区。测量复用要求原阅读范围、消息顺序、列宽及设备像素比匹配。无法核对时沿用完整布局。跨段定位会先挂载目标内容，键盘遍历与全选会补齐原有正文范围。折叠详情继续按需读取。 [范围计算](src/desktop/conversation-window.ts) · [会话恢复回归](test/isolated/desktop-conversation-window-dom.test.tsx)
 
 [DeferredProcessContent](src/desktop/DeferredProcessContent.tsx)使默认折叠的turn过程和[ToolActivity](src/desktop/ToolActivity.tsx)聚合明细在首次展开时才调用内部投影工厂。冷关闭不创建Content，展开后继续使用原Radix退出动画及卸载；关闭动画期间采用当前事实，不冻结旧身份或factory。原来关闭的Radix内容本就不挂载reader，本次减少的是提前构造明细和空Content的工作；不改变读取、审批、复制与恢复资格。
 
@@ -423,6 +427,8 @@ Native 的 SessionPage 传入 `preserveReadingAnchor`，让 Conversation 在一�
 折叠内容共用尺寸过渡。异步详情没有正文时保持零高度，正文或失败反馈就绪后开始展开。只有一个可展开步骤的思维链由步骤自身完成展开。宿主的工具差异读取同时接收本行和上级过程的展开状态，以便收起时释放读取。
 
 [阅读锚点](test/isolated/desktop-conversation-window.test.ts)、[连续历史 DOM](test/isolated/desktop-conversation-window-dom.test.tsx)、[滚动](test/isolated/desktop-conversation-scroll.test.tsx)与[原展示](test/isolated/desktop-conversation-presentation.test.tsx)核对连续阅读、跟随、全选与恢复。[折叠工厂](test/isolated/desktop-deferred-process.test.tsx)、[工具聚合](test/isolated/desktop-tool-aggregation.test.tsx)和[缓存](test/isolated/desktop-conversation-cache.test.tsx)核各自生命周期与身份。
+
+[阅读锚点](src/desktop/conversation-window.ts)重复恢复时沿用已核实仍挂在当前视口的原节点，节点替换时按保存的展示身份重新定位。弱引用随节点释放。[阅读状态](src/desktop/reading-state.ts)核对实际保存的展开项，直到各项确认或已读历史扫描结束。
 
 [SessionPage](src/desktop/SessionPage.tsx)用共享 [NativeScrollbars](src/desktop/components/ui/scroll-area.tsx) 上下文统一普通会话的原生滚动：消息内详情、左右侧栏、宿主注入内容和 Portal 中的模型选择均继承；工作台和定时任务沿原模式。原生分支保留 viewport 的 ref、事件、双轴方向、具名 region 和渐隐，省去 Radix 内容包装及自绘轨道。会话内原生滚动条使用 `scrollbar-width: thin`，WebKit 回退轨道为8px；会话留白仍由真实占位测量。模型提供商的键盘定位改用共享 viewport 标记，不依赖 Radix 私有属性。原生 viewport 的 wheel 监听为 passive，只撤销待完成的键盘定位，不 `preventDefault` 或写祖先 `scrollTop`，边界交接与惯性交给浏览器；非原生分支保留原 wheel 接管。
 
@@ -579,9 +585,9 @@ SessionPage 的可选 `covered` 保留主panel树、尺寸和阅读实例，以o
 
 ToolActivity／ToolRow 用 TraceLine、Title、Icon、Description 和受控 Collapsible 承载原工具过程；`asChild`保留原按钮／div、独立文件操作、展开身份和恢复动画层。状态只消费已有执行事实，取消或结果未知不转成 Trace error；工具聚合、异常／原始详情、Shell输出、文件差异和原子Agent工具过程共用ScrollArea的原生viewport分支，并只在真实viewport加`scroll-fade-y`；共享适配的`fade`默认关闭，其他原消费者不因这次工具调整改变。`orientation`支持纵向、横向或双轴，代码与差异保原PRE内容，region／ARIA、键盘焦点和Shell的ref／onScroll改由viewport承接；原PRE不再形成第二滚动区。Shell以原CodeBlockHeader／Title／Footer组成灰底圆角卡片，带`$`的命令在Header内保留换行并最多展示两行，完整命令沿原CodeBlockCopyButton／宿主clipboard复制，摘要不提供全文复制；Header不绘制下边框，滚动提示沿真实viewport的scroll-fade-y；只有输出区滚动，右下角13px结果固定在Footer。外层工具行标题限制为512个UTF-16单位加省略号，Header命令节点保完整原文，摘要另明确标注。宿主的`Message.shell`只承载已核实的命令、输出和Job事实；launch受理、read／wait结果与stop请求不冒充Job成功，只有准确成功才显示勾号，成功不追加退出码、非成功结果保留实际退出码；缺少准确结果时不把最小operation称作已受理或已请求停止。失败／未知即使已有输出，仍保原完整异常记录。Shell独立输出保256px上限，聚合内按剩余空间收缩，保24px跟随阈值、截断与退出码，手动上滚停跟随、滚回底部恢复，不挂回到最新输出按钮。读取metadata期间保持同一卡片，原始记录的读取控件也在该卡片内，不切换另一输出壳。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)验证真实 DOM 和输出追加；正式生产样式与浏览器验证归 [Desktop owner](../../apps/desktop/README.md#会话消息渲染验证)。
 
-已完成的工具使用「已读取」「已写入」「已修改」等完成式标题。确认失败的桌面工具行优先显示宿主提供的失败标题，原目标和展开详情沿用原记录。取消、拒绝、未派发和结果未知保留各自状态。[ToolActivity](src/desktop/ToolActivity.tsx) 对 Shell 命令行的确定结果优先显示「命令执行失败」「命令启动失败」或「命令执行超时」，并保留原命令和常规行色。读屏直接读出该前缀，展开后可读原结果、错误、退出码与审批说明。[退出状态样式](src/desktop/style.css)统一使用常规辅助文字颜色。[会话 DOM 回归](test/isolated/desktop-tool-aggregation.test.tsx)核对运行到失败的原位更新、焦点、输出和折叠状态。聚合逐项行高由32px收紧至28px，上下内边距各2px，外层摘要及展开正文的行距保持。
+已完成的工具使用「已读取」「已写入」「已编辑」等完成式标题。逐项文件编辑确认成功后即可显示完成式标题，保存的差异仍决定预览内容。确认失败的桌面工具行优先显示宿主提供的失败标题，原目标和展开详情沿用原记录。取消、拒绝、未派发和结果未知保留各自状态。[ToolActivity](src/desktop/ToolActivity.tsx) 对 Shell 命令行的确定结果优先显示「命令执行失败」「命令启动失败」或「命令执行超时」，并保留原命令和常规行色。读屏直接读出该前缀，展开后可读原结果、错误、退出码与审批说明。[退出状态样式](src/desktop/style.css)统一使用常规辅助文字颜色。[会话 DOM 回归](test/isolated/desktop-tool-aggregation.test.tsx)核对运行到失败的原位更新、焦点、输出和折叠状态。聚合逐项行高由32px收紧至28px，上下内边距各2px，外层摘要及展开正文的行距保持。
 
-共享折叠 reveal 用直接子层的 `grid-template-rows` transition 与 `@starting-style`，快速开合在当前插值高度反向，不重播从零或完整高度开始的 keyframe。关闭内容只用等长的可见性动画让 Radix Presence 等待过渡，再沿原生命周期释放 reader；恢复展开与减少动态效果跳过过渡。冷折叠仍不投影内容、结束关闭后不保留 reader。原 [延迟内容回归](test/isolated/desktop-deferred-process.test.tsx)核生命周期，真实反向逐帧证据归 [Desktop owner](../../apps/desktop/README.md#原工具过程与结果阅读)。
+共享折叠 reveal 用直接子层的 `grid-template-rows` transition 与 `@starting-style`，快速开合在当前插值高度反向，不重播从零或完整高度开始的 keyframe。关闭内容只用等长的可见性动画让 Radix Presence 等待过渡，再沿原生命周期释放 reader；恢复展开与减少动态效果跳过过渡。冷折叠仍不投影内容、结束关闭后不保留 reader。[思考行](src/desktop/ConversationTrace.tsx)关闭时读取正文高度，超过四个对话阅读视口则跳过高度过渡和对应的卸载等待。同一视口尺寸下重开最近关闭的已完成超长思考时也跳过高度过渡，沿用原正文读取和标题按钮。[延迟内容回归](test/isolated/desktop-deferred-process.test.tsx)核生命周期，[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核不同高度、视口变动、原控件焦点及重新展开。真实反向逐帧证据归 [Desktop owner](../../apps/desktop/README.md#原工具过程与结果阅读)。
 
 工具状态 `queued` 显示“等待执行”，`running` 显示“执行中”；读取和修改行不隐藏运行状态文字；聚合标题只显示动作、图标和箭头，不追加数量、状态或异常文本。执行权不可核实时继续停止活动提示，普通界面不追加通用异常标签；准确审批中／待人工／拒绝优先级保持。已批准状态沿共享ToolApproval用14px盾牌勾和Tooltip呈现；自动审批未通过复用同一14px图标布局与交互，改用盾牌警告图标及随主题变化的attention-foreground，不挂常驻文字。图标只表示审批，状态与批准范围说明沿aria-label及13pxTooltip保留；具体拒绝原因不进入 Tooltip，可从展开详情核对。确认未派发的人工拒绝若结果仅为内部拒绝码，正文只显示一处中性「人工审批已拒绝」，不计入工具异常；已派发、未知效果、有独立诊断或自动审核失败沿原规则显示。按钮内不增加嵌套交互或tabstop，键盘聚焦原摘要可读、Escape可关；鼠标点击展开不强制弹说明。其他工具行附属状态共用13px辅助色，真实异常继续使用原异常色；确认未派发的审批拒绝、取消与审批中停止不追加重复的未执行／停止文案，Shell详情不再重复审批等待或挂载空状态。未知效果、超时与已派发后的独立执行结果不被审批标签覆盖。Native 的后端状态映射与对应 DOM 验证归[工具过程 owner](../../apps/desktop/README.md#原工具过程与结果阅读)。
 

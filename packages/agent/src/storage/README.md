@@ -210,6 +210,8 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 [会话状态索引](migrations/0004-session-state-indexes.sql)按会话读取首尾 Run 和最近执行。压缩卡片从准确的模型执行反查助手消息，再核实原始压缩记录。迁移保持 Core major 1；可写打开负责建索引，既有 schema 仍能只读打开和离线备份。索引迁移仅将本 Store、原 schema cookie 仍有效的恢复证明带到新 cookie；原本过期的证明继续过期。[迁移回归](../../test/isolated/storage/trajectory-schema.test.ts)
 
+读取[已封存模型输出](sqlite/model-output.ts)时，按会话和模型执行标识共同使用现有助手消息索引，避免为每个输出遍历同会话的其他助手消息。读取仍要求准确原 Run、唯一完成消息、单一文本来源，以及原执行与消息正文引用、工具调用、Artifact 证据一致。旧库没有此索引时可沿原只读路径核实。[输出回归](../../test/isolated/model-output/output.test.ts)核对实际查询计划和完整内容。
+
 累计实际用量不通过有限 `getView` 求和。`getSessionTokenUsage` 只读准确当前 Store／Session 原 Model 终态的 usage 叶子，每个原 Execution 计一次，包含已经收到统计的失败、取消与摘要；继承和其他会话的消费不纳入。未知字段由统计覆盖数表达，不补零或混入本地估算。聚合与完整 205 次调用的验证见[上下文统计 owner](../context-estimate.README.md)。
 
 [回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份。旧库可继续只读，写模式迁移保留原有历史与有效恢复证明。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md)
@@ -259,6 +261,10 @@ Workspace 沿用原 profile 范围，核对 expectedStoreId；现有 Workspace �
 Session 每项附有限 `activity`：准确 active Run 优先、否则 latest Run 的 ID/status/isActive/是否仍有必需结果，未取消且越过停止边界的 accepted run.start/follow-up、同主体当前 Store 的 pending presentation Interaction 数量。没有 Run 不伪造完成，排队不替换尚活动的 Run。时间来自原 Session 最新 `message.updated` 或 `session.forked` 事件的私人 `kite.session-log@1.occurredAt`；旧／未知／损坏／非整数时间明确 null，不用读取时钟、Run 开始时间或其他会话时间填补。只读取有限字段，不公开原事件 payload、Run config 或输入。没有新增表／列、baseline checksum、Store major 或维护资产，冷读取不写事件。日志封存理由仍归[原决定](../../../../.agents/notes/implemented/architecture/2026-10-03-bounded-session-log-observation.md)，目录取舍见[本决定](../../../../.agents/notes/implemented/architecture/2026-10-08-session-directory-activity-observation.md)。
 
 活动 Run 的目录摘要另含可选 `executionOwner: held/unheld/unknown`，由 [Store adapter](../sqlite.ts) 在 SQL 快照后，对准确 root Session 的既有排他锁做同步 shared probe。探针只读打开现存私有锁文件，不创建文件、不写 owner generation、不结算历史；确定争用才返回 held，缺失／校验或系统错误保 unknown，成功取得并释放才返回 unheld。释放失败保原锁并使读取失败，不能伪造 unheld。锁观察与 SQL 快照分开，held 不证明模型仍在推进，unheld 不证明外部资源清理完成；恢复／派发继续核原合同。无 active Run 的历史和独立未结算 Job 不增加此字段。
+
+目录按当前页根会话走既有会话游标索引，从最新事件向前找首条消息更新或 Fork 记录。Run 先走唯一活动索引，再按会话查最新一条。两处均读取原事务，避免为目录摘要聚合整个会话历史。最新记录时间无效时保持未知。`activity.run.sortAt` 只在活动 Run 中提供，优先使用与原命令和 Run 绑定的第一条根会话输入消息时间，兼容使用该 Run 已保存的开始时间。桌面侧栏在执行期间用它排序，消息活动时间保持独立。 [目录回归](../../../../tests/isolated/unified-agent/directory.test.ts)
+
+2026-12-09 在 Windows x64／Bun 1.4.4 的同一 SQLite 内存库中，对照 `fae4e2761` 和新查询。64 个根会话、每个 10,000 条合成事件，其中 32 个活动 Run 含发起消息。预热后交替运行各 13 次，核对每次目录结果及新增的活动排序时间。目录页读取中位数由 80.31 ms 降到 2.57 ms，约 31 倍。耗时仅覆盖 SQLite 查询与目录投影。
 
 `activity.hasCreatedWorktree` 是同一 SQL 快照中的可选只读历史事实，只从该 Session 的原生 `builtin.shell`／`git-worktree/` 扩展记录中已保存的成功 create 稳定回执投影。失败、未知、其他 namespace 与 Fork 来源记录不提供标记；子会话不归并到父会话。后续 remove 不抹除已发生的创建，不检查实时路径、不迁移 cwd、不写补充记录或改变最近消息时间。字段省略兼容旧 producer；原记录格式和恢复边界归[Worktree owner](../tools/git-worktree/README.md)。
 

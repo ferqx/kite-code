@@ -2,6 +2,8 @@ import type { ResourceCapacity, ResourceRequest } from '../extensions';
 import { AgentError } from '../storage/types';
 import type { WorkspaceSerialLocks } from './resource-port';
 
+const SHELL_SLOTS_PER_SESSION = 4;
+
 export class Semaphore {
   private used = 0;
   private readonly waiters: {
@@ -59,6 +61,7 @@ export class Semaphore {
 export class ExecutionResources {
   readonly capacity: ResourceCapacity;
   private readonly serial = new Map<string, Semaphore>();
+  private readonly shell = new Map<string, Semaphore>();
   private readonly model: Semaphore;
   private readonly titleModel: Semaphore;
   private readonly titleWaitingLimit: number;
@@ -80,6 +83,32 @@ export class ExecutionResources {
     this.titleWaitingLimit = titleSlots * 7;
     this.process = new Semaphore(processSlots);
     this.workspace = workspace;
+  }
+  private async acquireScoped(
+    slots: Map<string, Semaphore>,
+    key: string,
+    capacity: number,
+    signal: AbortSignal,
+  ): Promise<() => void> {
+    let semaphore = slots.get(key);
+    if (!semaphore) {
+      semaphore = new Semaphore(capacity);
+      slots.set(key, semaphore);
+    }
+    const original = semaphore;
+    const discardIdle = () => {
+      if (original.idle && slots.get(key) === original) slots.delete(key);
+    };
+    try {
+      const release = await original.acquire(signal);
+      return () => {
+        release();
+        discardIdle();
+      };
+    } finally {
+      // A pre-aborted acquire has no holder; a handoff retains its reserved permit.
+      discardIdle();
+    }
   }
   /** Host-owned tool-free metadata calls have an independent local permit domain. */
   async acquireTitleModel(signal: AbortSignal): Promise<() => void> {
@@ -107,7 +136,7 @@ export class ExecutionResources {
   }
   async acquire(
     request: ResourceRequest | undefined,
-    scope: { sessionId: string; workspaceId: string },
+    scope: { sessionId: string; workspaceId: string; shellSessionId?: string },
     signal: AbortSignal,
   ): Promise<() => void> {
     const raw = request as Record<string, unknown> | undefined;
@@ -147,28 +176,21 @@ export class ExecutionResources {
           );
         } else {
           const key = `${request.serial.scope}:${request.serial.scope === 'session' ? scope.sessionId : ''}:${request.serial.key}`;
-          let semaphore = this.serial.get(key);
-          if (!semaphore) {
-            semaphore = new Semaphore(1);
-            this.serial.set(key, semaphore);
-          }
-          const original = semaphore;
-          const discardIdle = () => {
-            if (original.idle && this.serial.get(key) === original) this.serial.delete(key);
-          };
-          try {
-            const release = await original.acquire(signal);
-            releases.push(() => {
-              release();
-              discardIdle();
-            });
-          } finally {
-            // A pre-aborted acquire has no holder; a handoff retains its reserved permit.
-            discardIdle();
-          }
+          releases.push(await this.acquireScoped(this.serial, key, 1, signal));
         }
       }
-      if (request?.slot) releases.push(await this[request.slot].acquire(signal));
+      if (request?.slot) {
+        releases.push(
+          request.slot === 'process' && scope.shellSessionId !== undefined
+            ? await this.acquireScoped(
+                this.shell,
+                scope.shellSessionId,
+                SHELL_SLOTS_PER_SESSION,
+                signal,
+              )
+            : await this[request.slot].acquire(signal),
+        );
+      }
       return () => {
         for (const release of releases.reverse()) release();
       };

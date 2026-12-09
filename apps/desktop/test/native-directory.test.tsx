@@ -487,6 +487,57 @@ test('sidebar sorts published sessions by persisted time on refresh and cold ope
   }
 });
 
+test('active sessions keep the opening message time until the Run settles', () => {
+  const { directory } = projectionFixture();
+  const session = directory.sessions[0]!;
+  const other = {
+    ...session,
+    id: 'other',
+    title: 'Other',
+    activity: { updatedAt: 2000, run: null, queued: false, pendingInteractions: 0 },
+  };
+  const running = {
+    ...session,
+    activity: {
+      updatedAt: 1000,
+      run: { id: 'run', status: 'running' as const, isActive: true, sortAt: 1000 },
+      queued: false,
+      pendingInteractions: 0,
+    },
+  };
+  const directoryWith = (active: typeof running) => ({ ...directory, sessions: [active, other] });
+  const projection = new NativeDirectoryProjection();
+  const first = projection.project(directoryWith(running));
+  const updated = { ...running, activity: { ...running.activity, updatedAt: 4000 } };
+  const refreshing = projection.project(directoryWith(updated));
+  const cold = new NativeDirectoryProjection().project(directoryWith(updated));
+  expect(refreshing).toBe(first);
+  const settled = {
+    ...updated,
+    activity: { ...updated.activity, run: { ...updated.activity.run, isActive: false } },
+  };
+  for (const [list, expected] of [
+    [refreshing, ['Other', session.title]],
+    [cold, ['Other', session.title]],
+    [projection.project(directoryWith(settled)), [session.title, 'Other']],
+  ] as const) {
+    const dom = new JSDOM(
+      renderToStaticMarkup(
+        <Sidebar workspaces={list} actions={{}} connectionLabel="" onOpen={() => {}} />,
+      ),
+    );
+    try {
+      expect(
+        [...dom.window.document.querySelectorAll('.session-row')].map((row) =>
+          row.getAttribute('aria-label'),
+        ),
+      ).toEqual([...expected]);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
 test('window directory projection reuses untouched workspaces and ignores non-display selection revisions', () => {
   const { directory, selection } = projectionFixture();
   const projection = new NativeDirectoryProjection();

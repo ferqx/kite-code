@@ -85,6 +85,13 @@ export function sessionTime(value?: string) {
       });
 }
 
+function synchronizeSessionSpinner(node: HTMLSpanElement | null) {
+  for (const animation of node?.getAnimations?.() ?? []) {
+    if ('animationName' in animation && animation.animationName === 'loading-ring-rotate')
+      animation.startTime = 0;
+  }
+}
+
 export interface DirectoryProps {
   searchTriggerHost?: HTMLElement | null;
   sessionSearch?: {
@@ -110,7 +117,10 @@ type SectionMenuAction = Parameters<NonNullable<PageActions['manageSessionSectio
 type TrackSessionMove = (sessionId: string, trigger: HTMLButtonElement) => void;
 
 function sortSessions(sessions: readonly SessionSummary[]) {
-  return [...sessions].sort((a, b) => updatedTime(b.updatedAt) - updatedTime(a.updatedAt));
+  return sessions
+    .map((session) => ({ session, time: updatedTime(session.updatedAt) }))
+    .sort((a, b) => b.time - a.time)
+    .map(({ session }) => session);
 }
 
 function navigateSessionRows(event: KeyboardEvent<HTMLElement>) {
@@ -465,6 +475,7 @@ const SessionRow = memo(function SessionRow({
               <Badge>待用户输入</Badge>
             ) : runBusy || worktreeLabel || session.pendingFirstSend ? (
               <Spinner
+                ref={synchronizeSessionSpinner}
                 aria-label={
                   session.pendingFirstSend
                     ? '正在准备首条消息'

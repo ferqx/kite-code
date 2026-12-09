@@ -62,12 +62,13 @@ export function messageFileTarget(workspace: string, supplied: string): string {
 export type EditorHandoff = {
   openUrl(url: string): Promise<void>;
   vscodeExecutable?: string;
+  launchExternal?: typeof launchDesktopProcess;
 };
 
-export function windowsVsCodeArgs(target: string, line?: number): string[] {
-  return line === undefined
-    ? ['--reuse-window', '--', target]
-    : ['--reuse-window', '--goto', '--', `${target}:${line}:1`];
+function vscodeFileUrl(target: string, line?: number): string {
+  const { host, pathname } = pathToFileURL(target);
+  const path = host ? `//${host}${pathname}` : pathname;
+  return `vscode://file${path}${line === undefined ? '' : `:${line}:1`}`;
 }
 
 export async function launchDesktopProcess(executable: string, args: string[], cwd: string) {
@@ -95,19 +96,32 @@ export async function openEditor(
 ): Promise<void> {
   if (process.platform === 'win32' && editor === 'vscode') {
     const registered = handoff?.vscodeExecutable;
-    if (!registered || !isAbsolute(registered) || basename(registered).toLowerCase() !== 'code.exe')
+    if (
+      !handoff ||
+      !registered ||
+      !isAbsolute(registered) ||
+      basename(registered).toLowerCase() !== 'code.exe'
+    )
       throw Error('文件编辑器不可用。');
     const executable = realpathSync.native(registered);
     if (basename(executable).toLowerCase() !== 'code.exe' || !statSync(executable).isFile())
       throw Error('文件编辑器不可用。');
-    // With no existing window this process can become the editor itself.
-    await launchDesktopProcess(executable, windowsVsCodeArgs(target, line), dirname(executable));
+    const url = vscodeFileUrl(target, line);
+    // Windows external protocol handoffs are limited to 2,081 URL characters.
+    if (url.length <= 2081) {
+      await handoff.openUrl(url);
+    } else {
+      // An encoded file path can exceed the URL limit while its argv still fits.
+      const args =
+        line === undefined
+          ? ['--reuse-window', '--', target]
+          : ['--reuse-window', '--goto', '--', `${target}:${line}:1`];
+      await (handoff.launchExternal ?? launchDesktopProcess)(executable, args, dirname(executable));
+    }
     return;
   }
   if (process.platform === 'darwin' && editor === 'vscode' && line !== undefined && handoff) {
-    const { host, pathname } = pathToFileURL(target);
-    const path = host ? `//${host}${pathname}` : pathname;
-    await handoff.openUrl(`vscode://file${path}:${line}:1`);
+    await handoff.openUrl(vscodeFileUrl(target, line));
     return;
   }
   if (process.platform !== 'darwin') throw new Error('外部编辑器跳转尚未在此平台验证。');

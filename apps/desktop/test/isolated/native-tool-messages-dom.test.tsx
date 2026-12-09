@@ -1245,10 +1245,12 @@ function ShellMetadataHarness({
   bridge,
   messages,
   selected = selection(),
+  observationRevision = 0,
 }: {
   bridge: NativeBridge;
   messages: Message[];
   selected?: NativeSelection;
+  observationRevision?: number;
 }) {
   const facts = useNativeToolMessages({
     bridge,
@@ -1256,7 +1258,7 @@ function ShellMetadataHarness({
     selection: selected,
     historyEpoch: 0,
     messages,
-    observationRevision: 0,
+    observationRevision,
   });
   return (
     <>
@@ -1289,6 +1291,82 @@ function ShellMetadataHarness({
     </>
   );
 }
+
+test('an open saved Shell body remains unchanged during prose and reads its own corrected receipt', async () => {
+  const f = fixture();
+  let receipt = message('settled-shell', 'saved original output');
+  let currentResult = '1';
+  const tail: Message = {
+    ...receipt,
+    id: 'current-reply',
+    role: 'assistant',
+    status: 'incomplete',
+    seq: '12',
+    runId: 'other-run',
+    sourceIds: ['current-model'],
+    content: 'live prose',
+  };
+  const reads: string[][] = [];
+  const bridge = {
+    async request(request: NativeRequest) {
+      if (request.method !== 'toolMessages.list') return null;
+      reads.push(request.messageIds);
+      return {
+        ...pageFor(request, 's'),
+        entries: [
+          {
+            messageId: receipt.id,
+            executionId: receipt.sourceIds![0],
+            definitionId: 'shell.execute',
+            definitionVersion: '1',
+            status: 'succeeded',
+            resultRevision: currentResult,
+            shellDisplay: { output: `stdout:\n${receipt.content}` },
+          },
+        ],
+      };
+    },
+  } as NativeBridge;
+  const render = (content: string, observationRevision: number) =>
+    act(async () =>
+      f.root.render(
+        <ShellMetadataHarness
+          bridge={bridge}
+          messages={[receipt, { ...tail, content }]}
+          observationRevision={observationRevision}
+        />,
+      ),
+    );
+  try {
+    await render(tail.content, 0);
+    const button = f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
+    await act(async () => button.click());
+    const body = f.host.querySelector('.shell-console-output')!;
+    expect(body.textContent).toContain(receipt.content);
+    const changes: MutationRecord[] = [];
+    const MutationObserver = f.host.ownerDocument.defaultView!.MutationObserver;
+    const observer = new MutationObserver((updates) => changes.push(...updates));
+    observer.observe(body, { subtree: true, childList: true, characterData: true });
+    try {
+      await render('live prose gains a new fragment', 0);
+      await render('another unrelated fragment with a new observation', 1);
+      expect(f.host.querySelector('.shell-console-output') === body).toBe(true);
+      expect(changes).toHaveLength(0);
+      expect(reads).toEqual([[receipt.id]]);
+      receipt = { ...receipt, content: 'corrected saved output' };
+      currentResult = '2';
+      await render('another unrelated fragment with a new observation', 1);
+      expect(f.host.querySelector('.shell-console-output')?.textContent).toContain(
+        'corrected saved output',
+      );
+      expect(reads).toEqual([[receipt.id], [receipt.id]]);
+    } finally {
+      observer.disconnect();
+    }
+  } finally {
+    await f.close();
+  }
+});
 
 test('the exact saved Shell request is readable before Model history completes and visible conflicts still revoke its presentation', async () => {
   const f = fixture(),

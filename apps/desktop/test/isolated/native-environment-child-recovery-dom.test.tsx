@@ -364,7 +364,7 @@ test('automatic child retries retain verified messages through repeated child an
     expect(environment.child?.facts?.session.id).toBe('child');
     await wait(400);
     expect(environment.child?.facts?.messages[0]?.content).toBe('Saved child progress');
-    expect(environment.child?.error).toBe('background_child_unavailable');
+    expect(environment.child?.error).toBe('fixture_child_read_failed');
     const reads = directoryReads;
     await wait(1200);
     expect(directoryReads).toBeGreaterThan(reads);
@@ -551,6 +551,102 @@ test('child live Shell commands keep the same expanded row through fresh snapsho
     expect(row.textContent).toContain('original saved Tool receipt');
     expect(row.querySelector('[data-slot="code-block-copy-button"]')).not.toBeNull();
     expect(writes).toEqual([command]);
+  } finally {
+    await act(async () => root.unmount());
+    restoreLayout();
+    dom.window.close();
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('retained child history freezes at its last observation and a reopened timeout keeps its reason', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  const restoreLayout = prepareDesktopDom(dom);
+  const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+  const prior = keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const host = dom.window.document.getElementById('root')!;
+  const root = createRoot(host);
+  const item = backgroundItem(1, true);
+  const original = item.childRun!;
+  const createdAt = Date.now() - 59 * 60000;
+  const deadlineAt = createdAt + 30 * 60000;
+  const observedAt = createdAt + 40000;
+  const active = { ...original, createdAt, deadlineAt };
+  const stopped = {
+    ...active,
+    status: 'cancelled' as const,
+    isActive: false,
+    finishedAt: deadlineAt + 10000,
+    reason: 'child_deadline_exceeded',
+  };
+  const messages: Message[] = [
+    {
+      id: 'child-assignment',
+      sessionId: 'child',
+      runId: original.id,
+      seq: '1',
+      role: 'user',
+      status: 'complete',
+      content: 'Review the proposal',
+    },
+    {
+      id: 'child-progress',
+      sessionId: 'child',
+      runId: original.id,
+      seq: '2',
+      role: 'assistant',
+      status: 'incomplete',
+      content: 'Saved progress',
+    },
+  ];
+  const render = (run: typeof active, loading: boolean) =>
+    act(async () =>
+      root.render(
+        <NativeChildDetail
+          child={{
+            scope: 'fixture',
+            sessionId: 'child',
+            executionId: item.execution.id,
+            loading,
+            observedAt,
+            facts: {
+              item: { ...item, childRun: run },
+              session: item.childSession!,
+              upperSeq: '2',
+              messages,
+              modelOutputs: [],
+              presentation: { runs: [run], tools: [], executions: [] },
+            },
+          }}
+          generation={1}
+          storeId="store"
+          sessionId="child"
+          executionId={item.execution.id}
+          readActive
+          onTitleChange={() => {}}
+        />,
+      ),
+    );
+  try {
+    await render(active, true);
+    const clock = () => host.querySelector('.agent-turn-running')?.textContent;
+    expect(clock()).toBe('进行中 40 秒');
+    expect(host.textContent).toContain('Saved progress');
+    await render(active, false);
+    expect(clock()).toBe('进行中 30 分 0 秒');
+    await render(stopped, false);
+    expect(clock()).toBeUndefined();
+    expect(host.textContent).toContain('子 Agent 达到 30 分钟执行时限，已停止');
+    expect(host.textContent).not.toContain('你已停止');
+    expect(host.textContent).toContain('用时 30 分 10 秒');
   } finally {
     await act(async () => root.unmount());
     restoreLayout();

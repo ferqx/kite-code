@@ -157,6 +157,64 @@ async function fixture(
   };
 }
 
+test('terminal Shell wait ignores output notifications and still returns the original result', async () => {
+  const releaseJob = Promise.withResolvers<void>();
+  const f = await fixture(
+    [calls(['exec_command', { cmd: 'controlled command', wait_ms: 30000 }]), [finish]],
+    false,
+    { job: releaseJob.promise, async beforeModel() {} },
+  );
+  const run = f.run(15000);
+  const getOperation = f.store.getOperation.bind(f.store);
+  let reads = 0;
+  f.store.getOperation = (request) => {
+    if (request.extensionId === 'builtin.shell') reads++;
+    return getOperation(request);
+  };
+  try {
+    const deadline = Date.now() + 5000;
+    let original: Awaited<ReturnType<typeof f.store.listExecutions>>[number] | undefined;
+    while (!original || reads === 0) {
+      original = (await f.store.listExecutions('s')).find(
+        ({ definitionId, status }) => definitionId === 'shell.command' && status === 'running',
+      );
+      if (Date.now() >= deadline) throw Error('shell_wait_not_ready');
+      await Bun.sleep(10);
+    }
+    const session = (await f.store.getSession('s'))!;
+    const owner = {
+      sessionId: session.id,
+      instanceId: session.ownerInstanceId!,
+      generation: session.ownerGeneration,
+    };
+    // Let notifications for setup and dispatch settle before measuring output-only wakes.
+    await Bun.sleep(120);
+    const before = reads;
+    const output = 'retained output from the original Job\n';
+    for (let index = 0; index < 12; index++) {
+      await f.store.appendExecutionOutput({
+        expectedStoreId: original.originStoreId,
+        owner,
+        executionId: original.id,
+        stream: 'stdout',
+        content: output,
+      });
+      await Bun.sleep(35);
+    }
+    expect(reads - before).toBe(0);
+    releaseJob.resolve();
+    const view = await run;
+    expect(
+      view.executions.find(({ definitionId }) => definitionId === 'shell.execute')?.result,
+    ).toMatchObject({ details: { terminal: true, output: output.repeat(12) } });
+    expect(f.counts()).toEqual({ starts: 1, cancels: 0, probes: 0 });
+  } finally {
+    releaseJob.resolve();
+    await run.catch(() => {});
+    await f.close();
+  }
+}, 20000);
+
 for (const [tool, definitionId] of [
   ['poll_command', 'shell.read'],
   ['terminate_session', 'shell.stop'],

@@ -763,6 +763,7 @@ export class NativeCaller {
             runs.has(execution.runId),
         );
       },
+      () => !this.permissionUnavailable && this.controller.snapshot?.sessionId === this.selected,
     );
     this.imageReads = new NativeInputImageReads(client, messageScope, () => this.observedMessages);
     this.messageEdit = new NativeMessageEdit(client, () => this.requireCaller());
@@ -1347,7 +1348,7 @@ export class NativeCaller {
     this.jobOutput.release();
     this.fileChanges.release();
     this.workspaceChanges.releaseSelection(switchingSession);
-    this.toolMessages.release();
+    this.toolMessages.release(switchingSession);
     this.imageReads.release();
     this.interactionHistory.release();
     this.messageRead?.abort.abort();

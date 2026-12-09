@@ -1101,6 +1101,8 @@ export interface SessionDirectoryActivity {
     id: string;
     status: RunRecord['status'];
     isActive: boolean;
+    /** Stable opening time for ordering the active root Run in the desktop sidebar. */
+    sortAt?: number;
   } | null;
   queued: boolean;
   pendingInteractions: number;

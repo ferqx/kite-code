@@ -213,6 +213,8 @@ Shell 归档仅沿宿主持久确认的成功 producer、暂存目录登记和�
 
 根与 child 使用同一个 Loop 与执行器，根执行组拥有一个 OS owner/generation；child 配置只能选择固定宿主绑定及父允许的工具。每 Run 的定义与来源封存，后台 operation 保留该绑定 lease 直到真实监督终止。Skills/MCP 内容不授予权限；默认 MCP 连接须在普通持久派发之后，不能在配置解析时提前启动。
 
+Core 使用内置 Shell Job 持久保存的原 Session ID 选择资源队列。每个主会话和每个子会话各有 4 个 Shell 槽，浏览器和其他通用进程任务使用 Runtime 的通用 `process` 槽。工作区或模型传入值不可指定槽位。已派发的 Job 持原槽至资源收尾，排队取消只撤所属等待。权限等待可以复用 Runtime 从 Store 读取的原变更页，收到控制变化后仍按当前原事实重新核对授权。[执行资源与 Shell](../../packages/agent/src/jobs/README.md)
+
 普通 Agent 新建只允许主会话到直接子会话。Core 子模型目录不公布准确内置创建工具，Host 原 Operation 新建入口再核持久来源 Session；静态配置、自定义工具及 Full 不越过此边界。同一次执行先查原受理回执，直接协作者的消息、观察、停止和续作不借新建限制失效；Tool→Job 的普通内部嵌套不是再创建子 Agent。完整行为与回归归[协作 owner](../../packages/agent/src/extensions/task/README.md)。
 
 普通内置创建和同一子会话的空闲续作不经过子任务槽，直接到原载体的 Run 启动入口，启动回执以该 Run 的持久证据为准。活动续作的消息引导绑定原 Run。若受理前原 Run 刚正常结束，原载体成功结算且仍是最新工作，可由同一子会话的新轮承接。可信宿主的独立预约、模型和工具资源调度、审批及未知效果恢复沿各自入口。Desktop 依真实接纳记录关联父续轮，用户从原子任务行读取原指令和结果。
@@ -229,7 +231,7 @@ Shell 归档仅沿宿主持久确认的成功 producer、暂存目录登记和�
 
 单次 Skill 选择属于原 `run.start/input.follow_up` Command，不属于 daemon 启动状态。HTTP/Client 只传递有限数组并核 `run_skill_selection`；该能力来自 Runtime 的显式 resolver 支持声明。Core 保持请求摘要与幂等，只由 Service 解析当前可信目录。子配置继承真实父 Run 封存的准确配置 ID，名称不重新匹配，缺失父 marker 或目录项拒绝；Runtime 沿同原 Store/Session/rootWork 的有限实际执行链提供最近父 Run，不猜当前活动 Run。Skill 选择不增加工具、可信 root 或权限，冷历史与原回执只读不重新装配。 无祖先 Run 的 Action 在原派发 scope 捕获实际静态宿主绑定；后代仍按这个集合和原权限限制，不能回退到后来每 Run 配置中的更大工具目录。
 
-可信 child fresh resolver 使用 Store 中的实际 Workspace 与父 Step 范围；父子权限为准确调用的交集，Ask 与 Review 同时适用时必须保留两份实际 proof。child 在 actual activation 持久固定 30 分钟期限，Root 无总期限；timer 与 SQL 最后派发核同一依据。attached 取消、已激活独立 child 与 detached Job 的域分别核实，迟到事实不授权新工作。原 operation key 的历史查回不重新装配或恢复执行。
+可信 child fresh resolver 使用 Store 中的实际 Workspace 与父 Step 范围；父子权限为准确调用的交集，Ask 与 Review 同时适用时必须保留两份实际 proof。child 在 actual activation 持久固定 30 分钟期限，Root 无总期限；timer 与 SQL 最后派发核同一依据。期限信号独立于在途取消写入停止 Runtime 的本地工作，最终 Run 结算仍等待准确取消与作用域核验。attached 取消、已激活独立 child 与 detached Job 的域分别核实，迟到事实不授权新工作。原 operation key 的历史查回不重新装配或恢复执行。
 
 [Task](../../packages/agent/src/extensions/task/README.md) 的目录按真实 carrier/Operation Command 查询有界摘要，固定 Decimal64 上界与每页最多 200 项，不拉取正文、不重新 ensure。精确 interrupt 在最终事务核原 Store、主体、直接 child、carrier 和当前 targetRunId，不能因旧 Run 结束就转向后来新 Run。wait-any 使用持久变化唤醒与真实目标事实，已存在审批或准确 child ancestry 下的卡片也可早醒；普通 operation wait 继续等待终态。
 

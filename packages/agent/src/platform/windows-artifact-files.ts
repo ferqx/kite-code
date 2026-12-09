@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { AgentError } from '../storage/types';
 import { CString, dlopen, ptr, toArrayBuffer } from './native-ffi';
@@ -279,28 +279,26 @@ function native() {
     }
     return before;
   };
-  const directories = (profile: string, prefix?: string, create = false) => {
-    const paths = [
-      profile,
-      join(profile, 'blobs'),
-      ...(prefix ? [join(profile, 'blobs', prefix)] : []),
-    ];
+  const retainDirectories = (paths: string[], create: boolean) => {
     const handles: (bigint | number)[] = [];
+    const security = defaultWindowsPathSecurity()!;
     try {
       for (const path of paths) {
-        if (create) privateDirectory(path);
-        defaultWindowsPathSecurity()!.verifyDirectory(path);
+        if (create && !existsSync(path)) privateDirectory(path);
+        // Walk the same no-reparse ancestry. Verify identity and the private
+        // DACL on the retained directory and its independent path probe below.
+        security.verifyPath(path);
         // Deny DELETE sharing while held: retained target ancestry cannot be moved away.
         const handle = open(path, 0x200a0, 3);
         handles.push(handle);
-        defaultWindowsPathSecurity()!.verifyHandle(handle, path, true);
+        security.verifyHandle(handle, path, true);
       }
       return {
         paths,
         handles,
         verify() {
           for (let i = 0; i < paths.length; i++)
-            defaultWindowsPathSecurity()!.verifyHandle(handles[i]!, paths[i]!, true);
+            security.verifyHandle(handles[i]!, paths[i]!, true);
         },
         close() {
           closeAll(handles);
@@ -311,6 +309,11 @@ function native() {
       throw error;
     }
   };
+  const directories = (profile: string, prefix?: string, create = false) =>
+    retainDirectories(
+      [profile, join(profile, 'blobs'), ...(prefix ? [join(profile, 'blobs', prefix)] : [])],
+      create,
+    );
   const read = function* (profile: string, hash: string, size: string): Generator<Uint8Array> {
     const dirs = directories(profile, hash.slice(0, 2));
     let handle: bigint | number | undefined;
@@ -540,7 +543,10 @@ function native() {
         if (count !== BigInt(size)) fail();
         verifyFile(handle, path, false, size);
         dirs.verify();
-        const targetDirs = directories(profile, hash.slice(0, 2), true);
+        const target = join(profile, 'blobs', hash.slice(0, 2), hash);
+        // The writer already retains Profile and blobs. Only the target bucket
+        // needs another handle; verify both sets at the publication boundaries.
+        const bucket = retainDirectories([dirname(target)], true);
         try {
           const ro = descriptor(true);
           try {
@@ -567,7 +573,7 @@ function native() {
           }
           readonlyAcl(handle);
           if (!kernel.symbols.FlushFileBuffers(handle)) fail();
-          targetDirs.verify();
+          bucket.verify();
           dirs.verify();
           verifyFile(handle, path, true, size);
           const name = Buffer.from(hash, 'utf16le'),
@@ -575,7 +581,7 @@ function native() {
           const view = new DataView(rename.buffer);
           // FILE_RENAME_INFORMATION x64. NtSetInformationFile accepts the retained
           // RootDirectory; the Win32 wrapper rejects this relative form with error 87.
-          view.setBigUint64(8, BigInt(targetDirs.handles[2]!), true);
+          view.setBigUint64(8, BigInt(bucket.handles[0]!), true);
           view.setUint32(16, name.length, true);
           rename.set(name, 20);
           const io = new Uint8Array(16);
@@ -596,13 +602,12 @@ function native() {
           }
           // From this point cleanup must never delete the published blob, including SQL failure.
           published = true;
-          const target = join(profile, 'blobs', hash.slice(0, 2), hash);
           verifyFile(handle, target, true, size);
-          targetDirs.verify();
+          bucket.verify();
           dirs.verify();
           if (!kernel.symbols.FlushFileBuffers(handle)) fail();
         } finally {
-          targetDirs.close();
+          bucket.close();
         }
       },
       close() {

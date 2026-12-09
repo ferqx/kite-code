@@ -18,6 +18,8 @@ Status: implemented
 
 持久 `isActive/running` 只证明原 Run 尚未结算，不能证明原执行者仍在。2026-10-21 补充活动 Run 的可选 `executionOwner`：SQL 页返回后只读观察原 root 的既有系统排他锁，held／unheld／unknown 与原状态分开。Native 在 unheld／unknown 时保留历史并提示待核实，停止正常转圈。观察不创建锁文件、不修改数据库；没有恢复或清理权限。原同事务 activity 和时间事实保持，新增锁观察不声称同一事务快照。
 
+2026-12-09 补充 Desktop 运行期间的排序。`activity.run.sortAt` 取同一 Run 与原命令的发起消息时间，旧记录可用已保存的 Run 开始时间。侧栏运行期间沿用该值，结算后沿用 `activity.updatedAt`。普通消息仍推进 `activity.updatedAt`，搜索与其他客户端可继续使用它。两个时间在同一原目录快照只读投影。
+
 正式 Native 复用原 Sidebar 的排序、时间格式与提示，不复制展示组件。Main 的全局目录读取与选中 view 分别持有生命周期，SSE ready/change 合并触发 GET；断线/reset/读取失败保上次事实并撤去当前活动标记，迟到读取按 attach／Store／epoch 拒绝。切换会话不停止原任务，detach 只停止所属读取。
 
 正式 Web 同样复用完整 Browser activity reader及公共UI的原Tooltip。只排序已封存事件时间、null置后、tie保分配顺序；完整已读集合按5／+10展示。目录与选择正文分别读取，显式刷新／可见性恢复重读已展开空间；失败标明原事实、隐藏／已核bfcache暂停释放所属GET，发布另核同步暂停与实际可见性。缺能力或摘要明确失败，不以旧身份reader、所选view或当前clock补齐。该消费者迁移不改变上面的Core／SDK／存储决定。

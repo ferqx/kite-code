@@ -894,6 +894,7 @@ export class UnifiedExecution {
       kind?: AuthorizationRequest['kind'];
       onStoreCancellation?: () => void;
       admit?: (signal: AbortSignal) => Promise<(() => void) | undefined>;
+      shellSessionId?: string;
       hostAuthorization?: AcceptedAuthorization;
       prepare?: () => Promise<Prepared>;
     } = {},
@@ -938,7 +939,11 @@ export class UnifiedExecution {
               controller.signal.throwIfAborted();
               releaseResources = await this.options.resources.acquire(
                 resources,
-                { sessionId: work.sessionId, workspaceId: scope.workspaceId },
+                {
+                  sessionId: work.sessionId,
+                  workspaceId: scope.workspaceId,
+                  shellSessionId: options.shellSessionId,
+                },
                 controller.signal,
               );
               if (controller.signal.aborted) {
@@ -2655,6 +2660,17 @@ export class UnifiedExecution {
     const existing = await this.options.store.getExecution(executionId);
     if (!existing) throw new AgentError('execution_not_found');
     scope = { ...scope, requirements: existing.requirements };
+    const operation = scope.command.request as Record<string, Json> | null;
+    // The durable Shell Job keeps its Agent's Session across turns and recovery.
+    const shellSessionId =
+      existing.kind === 'job' &&
+      scope.command.kind === 'operation.job' &&
+      operation?.extensionId === 'builtin.shell' &&
+      definition.id === 'shell.command' &&
+      definition.version === '1' &&
+      definition.resources?.slot === 'process'
+        ? existing.sessionId
+        : undefined;
     if (input.resumedChild && input.resumedChild !== 'activation') {
       const reference = input.resumedChild.reference as Record<string, Json>;
       const run =
@@ -2813,7 +2829,7 @@ export class UnifiedExecution {
         };
         releaseResources = await this.options.resources.acquire(
           definition.resources,
-          { sessionId: scope.command.sessionId, workspaceId: scope.workspaceId },
+          { sessionId: scope.command.sessionId, workspaceId: scope.workspaceId, shellSessionId },
           scope.signal,
         );
       } else {
@@ -2827,6 +2843,7 @@ export class UnifiedExecution {
           definition.resources,
           {
             kind: 'job',
+            shellSessionId,
             admit: (signal) =>
               this.options.admitJob?.(definition, { ...scope, signal }) ??
               Promise.resolve(undefined),

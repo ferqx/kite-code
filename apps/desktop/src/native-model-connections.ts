@@ -143,7 +143,60 @@ export function nativeModelConnections(
     roots.set(execution.id, root);
     chains.set(root, { execution, retry });
   }
-  const originals = new Map(messages.map((message) => [message.id, message]));
+  if (!chains.size) return;
+
+  const firstExecution = new Map<string, number>(),
+    lastExecution = new Map<string, number>(),
+    firstRetry = new Map<string, number>();
+  for (const [index, execution] of executions.entries()) {
+    if (!firstExecution.has(execution.id)) firstExecution.set(execution.id, index);
+    lastExecution.set(execution.id, index);
+    const root = roots.get(execution.id);
+    if (root && execution.id !== root && !firstRetry.has(root)) firstRetry.set(root, index);
+  }
+  const originalPositions = new Map<string, number>();
+  const receiving = new Set<string>(),
+    receivingNonEmpty = new Set<string>();
+  const retryLeaves = new Map(
+    [...chains.values()].map(({ execution }) => [execution.id, execution.runId]),
+  );
+  for (const message of messages) {
+    let latestSource = -1;
+    for (const id of message.sourceIds ?? []) {
+      latestSource = Math.max(latestSource, lastExecution.get(id) ?? -1);
+      if (
+        !message.originMessage &&
+        message.sessionId === sessionId &&
+        retryLeaves.has(id) &&
+        retryLeaves.get(id) === message.runId
+      ) {
+        if (message.firstOutput || message.content) receiving.add(id);
+        if (message.content.trim()) receivingNonEmpty.add(id);
+      }
+    }
+    originalPositions.set(message.id, latestSource);
+  }
+  const sourcesByTurn = new Map<string, { row: number; execution: number }[]>();
+  const lastRowByTurn = new Map<string, { row: DesktopMessage; position: number }>();
+  for (const [row, message] of modeled.entries()) {
+    if (!message.turnId) continue;
+    if (message.systemKind !== 'turn_timing' && message.systemKind !== 'turn_terminal')
+      lastRowByTurn.set(message.turnId, { row: message, position: row * 2 + 1 });
+    const execution = originalPositions.get(message.id) ?? -1;
+    if (execution < 0) continue;
+    let sources = sourcesByTurn.get(message.turnId);
+    if (!sources) {
+      sources = [];
+      sourcesByTurn.set(message.turnId, sources);
+    }
+    // Record each increase in the greatest execution index seen from the left.
+    // This preserves the first display row even when source order differs.
+    if (execution > (sources.at(-1)?.execution ?? -1)) sources.push({ row, execution });
+  }
+
+  const before = new Map<number, DesktopMessage[]>();
+  const after = new Map<DesktopMessage, DesktopMessage>();
+  const unanchored: DesktopMessage[] = [];
   for (const [root, { execution, retry }] of chains) {
     const run = runs.get(execution.runId!)!;
     const emptyResponse = [byId.get(root), byId.get(retry.previousExecutionId), execution].some(
@@ -159,17 +212,9 @@ export function nativeModelConnections(
     const attempt = retry.attempt - 1;
     const maxRetries = retry.maxAttempts === null ? null : retry.maxAttempts - 1;
     const turnId = identity(run.id);
-    const receiving = messages.some(
-      (message) =>
-        !message.originMessage &&
-        message.sessionId === sessionId &&
-        message.runId === run.id &&
-        message.sourceIds?.includes(execution.id) &&
-        (emptyResponse ? message.content.trim() : message.firstOutput || message.content),
-    );
     const connected =
       execution.status === 'succeeded' ||
-      (receiving &&
+      ((emptyResponse ? receivingNonEmpty : receiving).has(execution.id) &&
         !retryable(execution) &&
         !(imageOutcomeUnknown && execution.status === 'failed'));
     const cancelled = run.status === 'cancelled' || execution.status === 'cancelled';
@@ -235,31 +280,43 @@ export function nativeModelConnections(
     };
     // Keep the row before its retry output or subsequent work, after the original
     // attempt's partial text. The surrounding Turn owns collapse and reading state.
-    const rootIndex = executions.findIndex((candidate) => candidate.id === root);
-    const firstRetryIndex = executions.findIndex(
-      (candidate) => candidate.id !== root && roots.get(candidate.id) === root,
-    );
-    const following = new Set(
-      executions
-        .slice(rootIndex >= 0 ? rootIndex + 1 : firstRetryIndex)
-        .map((candidate) => candidate.id),
-    );
-    let index = modeled.findIndex(
-      (message) =>
-        message.turnId === turnId &&
-        originals.get(message.id)?.sourceIds?.some((id) => following.has(id)),
-    );
-    if (index < 0) {
-      index = modeled.length;
-      for (let position = modeled.length - 1; position >= 0; position--)
-        if (
-          modeled[position]!.turnId === turnId &&
-          !['turn_timing', 'turn_terminal'].includes(modeled[position]!.systemKind ?? '')
-        ) {
-          index = position + 1;
-          break;
-        }
+    const rootIndex = firstExecution.get(root);
+    const firstFollowing = rootIndex === undefined ? firstRetry.get(root)! : rootIndex + 1;
+    const sources = sourcesByTurn.get(turnId);
+    let low = 0,
+      high = sources?.length ?? 0;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (sources![middle]!.execution < firstFollowing) low = middle + 1;
+      else high = middle;
     }
-    modeled.splice(index, 0, row);
+    const following = sources?.[low];
+    const last = lastRowByTurn.get(turnId);
+    if (following) {
+      const position = following.row * 2;
+      const atAnchor = before.get(following.row);
+      if (atAnchor) atAnchor.push(row);
+      else before.set(following.row, [row]);
+      if (!last || position >= last.position) lastRowByTurn.set(turnId, { row, position });
+    } else if (last) {
+      // Subsequent chains without a following source belong after this same
+      // Turn's latest injected row, even when other Turns share its gap.
+      after.set(last.row, row);
+      lastRowByTurn.set(turnId, { row, position: last.position });
+    } else {
+      unanchored.push(row);
+      lastRowByTurn.set(turnId, { row, position: modeled.length * 2 });
+    }
   }
+  const originalRows = modeled.slice();
+  modeled.length = 0;
+  const emit = (first: DesktopMessage) => {
+    modeled.push(first);
+    for (let row = after.get(first); row; row = after.get(row)) modeled.push(row);
+  };
+  for (const [index, row] of originalRows.entries()) {
+    for (const connection of before.get(index) ?? []) emit(connection);
+    emit(row);
+  }
+  for (const row of unanchored) emit(row);
 }

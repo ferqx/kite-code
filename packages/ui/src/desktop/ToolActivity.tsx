@@ -18,7 +18,7 @@ import {
   Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChildAgentIcon, useChildAgentAppearance } from './ApprovalHeader';
 import {
   CodeBlock,
@@ -41,7 +41,7 @@ import {
   TraceLine,
   TraceTitle,
 } from './components/ui/trace';
-import { DeferredProcessContent } from './DeferredProcessContent';
+import { DeferredProcessContent, deferredProcessPreheat } from './DeferredProcessContent';
 import { useDesktopDiagnostics } from './diagnostics';
 import { FileDiff } from './FileChanges';
 import { cn } from './lib/utils';
@@ -133,8 +133,7 @@ function toolTitle(message: Message): string {
     message.decisionRefresh
   )
     return label;
-  if (message.toolName === 'edit_file' && message.status === 'completed' && message.changeConfirmed)
-    return '已编辑';
+  if (message.toolName === 'edit_file' && message.status === 'completed') return '已编辑';
   if (message.toolName === 'planning.write' && message.status === 'completed') return '已保存方案';
   if (message.toolName === 'browser_execute' && message.status === 'completed')
     return '已完成浏览器操作';
@@ -927,19 +926,7 @@ function shellResultLabel(message: Message, diagnostics: boolean): string {
   return original;
 }
 
-function ShellOutput({
-  message,
-  originalContent,
-  metadataPending,
-}: {
-  message: Message;
-  originalContent?: ReactNode;
-  metadataPending?: boolean;
-}) {
-  const diagnostics = useDesktopDiagnostics();
-  const terminal = useRef<HTMLDivElement>(null);
-  const viewport = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+function describeShellOutput(message: Message) {
   const result = message.toolResult;
   const shell = message.shell;
   const command = shellCommand(message);
@@ -977,29 +964,6 @@ function ShellOutput({
       output = message.text;
     else output = shell.outputComplete === false ? '本次记录未包含完整输出。' : '';
   } else output = message.status === 'completed' ? '命令执行成功，无输出。' : message.text;
-  const label = metadataPending
-    ? ''
-    : originalContent && !shell?.jobStatus
-      ? executionLabel(message, diagnostics)
-      : shellResultLabel(message, diagnostics);
-  const exitCode = shell?.exitCode ?? result?.exitCode;
-  const resultSummary = [
-    label,
-    exitCode !== undefined && label !== '成功' ? `退出码 ${exitCode}` : '',
-    shell?.output === undefined && !truncated && shell?.outputComplete === false && streams
-      ? '部分输出'
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const displayStatus =
-    label === '成功'
-      ? 'completed'
-      : ['失败', '已执行 · 非零退出', '执行超时', '结果未知'].includes(label)
-        ? 'failed'
-        : executionUnconfirmed(message)
-          ? undefined
-          : message.status;
   const outputText =
     output ||
     (shell?.output === undefined &&
@@ -1011,6 +975,107 @@ function ShellOutput({
     !executionUnconfirmed(message)
       ? '等待输出…'
       : '');
+  return {
+    command,
+    preview,
+    failure,
+    outputText,
+    partialOutput:
+      shell?.output === undefined && !truncated && shell?.outputComplete === false && !!streams,
+  };
+}
+
+function describeTextOutput(message: Message) {
+  return {
+    text: message.toolResult?.stderr || message.toolResult?.stdout || message.text,
+    failure: needsResultDetails(message) ? toolDetailText(message) : undefined,
+  };
+}
+
+type PreparedToolOutput =
+  | { shell: true; output: ReturnType<typeof describeShellOutput> }
+  | { shell: false; output: ReturnType<typeof describeTextOutput> };
+
+// Avoid retaining history records or an unbounded collection of derived output strings.
+const PREPARED_TOOL_LIMIT = 8;
+let preparedToolOutputs = new WeakMap<Message, PreparedToolOutput>();
+let preparedToolCount = 0;
+
+function canPreheatTool(message: Message) {
+  return (
+    message.role === 'tool' &&
+    message.settled &&
+    !executionUnconfirmed(message) &&
+    !message.decisionRefresh &&
+    ['completed', 'failed', 'rejected', 'cancelled', 'interrupted', 'not_executed'].includes(
+      message.status ?? '',
+    ) &&
+    !['planned', 'dispatching', 'running', 'outcome_unknown'].includes(
+      message.shell?.jobStatus ?? '',
+    )
+  );
+}
+
+function preheatTool(message: Message) {
+  if (preparedToolOutputs.has(message)) return;
+  if (preparedToolCount === PREPARED_TOOL_LIMIT) {
+    preparedToolOutputs = new WeakMap();
+    preparedToolCount = 0;
+  }
+  preparedToolOutputs.set(
+    message,
+    isShellMessage(message)
+      ? { shell: true, output: describeShellOutput(message) }
+      : { shell: false, output: describeTextOutput(message) },
+  );
+  preparedToolCount++;
+}
+
+/** Only already supplied terminal display data is prepared. Readers still mount on open. */
+export function preheatToolDetails(messages: readonly Message[]) {
+  for (const message of messages.slice(0, PREPARED_TOOL_LIMIT)) {
+    if (canPreheatTool(message)) preheatTool(message);
+  }
+}
+
+const ShellOutput = memo(function ShellOutput({
+  message,
+  originalContent,
+  metadataPending,
+}: {
+  message: Message;
+  originalContent?: ReactNode;
+  metadataPending?: boolean;
+}) {
+  const diagnostics = useDesktopDiagnostics();
+  const terminal = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const { command, preview, failure, outputText, partialOutput } = useMemo(() => {
+    const prepared = preparedToolOutputs.get(message);
+    return prepared?.shell ? prepared.output : describeShellOutput(message);
+  }, [message]);
+  const label = metadataPending
+    ? ''
+    : originalContent && !message.shell?.jobStatus
+      ? executionLabel(message, diagnostics)
+      : shellResultLabel(message, diagnostics);
+  const exitCode = message.shell?.exitCode ?? message.toolResult?.exitCode;
+  const resultSummary = [
+    label,
+    exitCode !== undefined && label !== '成功' ? `退出码 ${exitCode}` : '',
+    partialOutput ? '部分输出' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const displayStatus =
+    label === '成功'
+      ? 'completed'
+      : ['失败', '已执行 · 非零退出', '执行超时', '结果未知'].includes(label)
+        ? 'failed'
+        : executionUnconfirmed(message)
+          ? undefined
+          : message.status;
   const visible = useTerminalText(
     terminal,
     useMemo(
@@ -1110,7 +1175,27 @@ function ShellOutput({
       )}
     </CodeBlock>
   );
-}
+});
+
+const ToolTextDetail = memo(function ToolTextDetail({
+  label,
+  text,
+}: {
+  label: string;
+  text: string;
+}) {
+  return (
+    <ScrollArea
+      className="tool-detail-scroll"
+      fade="y"
+      chainScroll
+      viewportClassName="tool-detail-viewport"
+      viewportProps={{ role: 'region', 'aria-label': label, tabIndex: 0 }}
+    >
+      <pre className="tool-detail">{text}</pre>
+    </ScrollArea>
+  );
+});
 
 export function ToolRow({
   message,
@@ -1243,6 +1328,7 @@ export function ToolActivity({
   openFileForMessage,
   fileOpenBlockedForMessage,
   renderChildren,
+  hasChildren,
   receiptDetails,
   renderItem,
   renderImages,
@@ -1286,6 +1372,8 @@ export function ToolActivity({
   /** Confirmed receipt replaces generic raw output; only invoke when the owning tool is expanded. */
   receiptDetails?: (message: Message) => (() => ReactNode) | undefined;
   renderChildren: (toolCallId: string, expanded: boolean, messageId: string) => ReactNode;
+  /** An authoritative capability lets the summary discover a detail without projecting it. */
+  hasChildren?: (message: Message) => boolean | undefined;
   /** Keep a host's original per-item reader inside the aggregate's disclosure. */
   renderItem?: (message: Message) => ReactNode | undefined;
   /** Verified image receipts use the host's existing scoped image reader. */
@@ -1472,7 +1560,12 @@ export function ToolActivity({
       !!receipt ||
       !!message.text ||
       (imageOnly && !!renderImages) ||
-      Boolean(getChildren()));
+      (hasChildren?.(message) ?? Boolean(getChildren())));
+  const preheat = deferredProcessPreheat(
+    canExpand && !open && parentDisclosureOpen && !unverified && !metadataPending
+      ? () => preheatToolDetails(messages)
+      : undefined,
+  );
   const ownSummaryTitle = directTraceDetails ? undefined : traceSummaryTitle;
   const showTarget = ask || shell || !ownSummaryTitle || (!canExpand && message.settled);
   const label =
@@ -1661,7 +1754,9 @@ export function ToolActivity({
           <div className="tool-activity-heading-row">
             <TraceCollapsibleTrigger asChild>
               <TraceLine asChild status={summaryTraceStatus} className="tool-activity-summary">
-                <Button variant="ghost">{heading}</Button>
+                <Button variant="ghost" {...preheat}>
+                  {heading}
+                </Button>
               </TraceLine>
             </TraceCollapsibleTrigger>
             <Button
@@ -1698,6 +1793,7 @@ export function ToolActivity({
                   aria-expanded={open}
                   aria-label={`${open ? '收起' : '展开'}${ownSummaryTitle ?? '已编辑的文件'}${!ownSummaryTitle && target ? `：${target}` : ''}`}
                   title={ownSummaryTitle ? undefined : target}
+                  {...preheat}
                   onClick={() => onToggle(!open)}
                 >
                   <span className="tool-label">{ownSummaryTitle ?? '已编辑的文件'}</span>
@@ -1730,7 +1826,9 @@ export function ToolActivity({
         ) : canExpand ? (
           <TraceCollapsibleTrigger asChild>
             <TraceLine asChild status={summaryTraceStatus} className="tool-activity-summary">
-              <Button variant="ghost">{heading}</Button>
+              <Button variant="ghost" {...preheat}>
+                {heading}
+              </Button>
             </TraceLine>
           </TraceCollapsibleTrigger>
         ) : (
@@ -1747,8 +1845,27 @@ export function ToolActivity({
               if (imageOnly && !issues.length && message.status !== 'cancelled')
                 return imageThumbnails();
               const children = getChildren();
-              const detailText =
-                itemIssue && !shell && !missingFile ? toolDetailText(message) : undefined;
+              const prepared = preparedToolOutputs.get(message);
+              const textOutput = prepared?.shell === false ? prepared.output : undefined;
+              const resultText =
+                !receipt &&
+                !webFetchBatch &&
+                !mcpSearch &&
+                !grouped &&
+                !waitFailure &&
+                (!ask || itemIssue) &&
+                !shell &&
+                (!edit || itemIssue) &&
+                (!read || itemIssue) &&
+                (message.toolName !== 'task' || itemIssue) &&
+                !(message.status === 'cancelled' && message.text === 'Tool execution cancelled.')
+                  ? itemIssue
+                    ? missingFile
+                      ? undefined
+                      : (textOutput?.failure ?? toolDetailText(message))
+                    : (textOutput?.text ??
+                      (message.toolResult?.stderr || message.toolResult?.stdout || message.text))
+                  : undefined;
               return (
                 <>
                   {ownSummaryTitle && !ask && !edit && !shell && !webFetchBatch && (
@@ -1793,6 +1910,7 @@ export function ToolActivity({
                                   childDetail={childDetailForMessage?.(item)}
                                   receiptDetails={receiptDetails}
                                   renderChildren={renderChildren}
+                                  hasChildren={hasChildren}
                                   renderImages={imageOnly ? undefined : renderImages}
                                   renderFileChange={renderFileChange}
                                 />
@@ -1894,40 +2012,7 @@ export function ToolActivity({
                       ) : null}
                     </>
                   )}
-                  {!receipt &&
-                    !webFetchBatch &&
-                    !mcpSearch &&
-                    !grouped &&
-                    !waitFailure &&
-                    (!ask || itemIssue) &&
-                    !shell &&
-                    (!edit || itemIssue) &&
-                    (!read || itemIssue) &&
-                    (message.toolName !== 'task' || itemIssue) &&
-                    !(
-                      message.status === 'cancelled' && message.text === 'Tool execution cancelled.'
-                    ) &&
-                    (itemIssue
-                      ? detailText
-                      : message.toolResult?.stderr ||
-                        message.toolResult?.stdout ||
-                        message.text) && (
-                      <ScrollArea
-                        className="tool-detail-scroll"
-                        fade="y"
-                        chainScroll
-                        viewportClassName="tool-detail-viewport"
-                        viewportProps={{ role: 'region', 'aria-label': detailLabel, tabIndex: 0 }}
-                      >
-                        <pre className="tool-detail">
-                          {itemIssue
-                            ? detailText
-                            : message.toolResult?.stderr ||
-                              message.toolResult?.stdout ||
-                              message.text}
-                        </pre>
-                      </ScrollArea>
-                    )}
+                  {resultText && <ToolTextDetail label={detailLabel} text={resultText} />}
                   {!shell && Boolean(children) && (
                     <div className="tool-activity-children">
                       {unverified || !message.toolName ? (

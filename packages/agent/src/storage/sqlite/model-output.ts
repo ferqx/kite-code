@@ -95,7 +95,11 @@ export function getModelOutputSnapshot(
       throw new AgentError('model_output_invalid');
     if (complete && bound.runId !== null) {
       const messages = db.rows(
-        "SELECT source_json FROM message WHERE session_id=? AND run_id=? AND role='assistant' AND status='complete' AND json_array_length(json_extract(source_json,'$.sourceIds'))=1 AND json_extract(source_json,'$.sourceIds[0]')=?",
+        `SELECT source_json FROM message
+         WHERE session_id=? AND run_id=? AND role='assistant' AND status='complete'
+           AND CAST(CASE WHEN json_valid(source_json) THEN json_extract(source_json,'$.sourceIds[0]') END AS TEXT)=?
+           AND json_type(source_json,'$.sourceIds[0]')='text'
+           AND json_array_length(json_extract(source_json,'$.sourceIds'))=1`,
         input.sessionId,
         execution.run_id!,
         input.executionId,

@@ -165,7 +165,7 @@ test('Native preserves the verified summary Turn while its result notice is stil
   expect(delivered[1]).toMatchObject({ id: 'reply', finalReply: true, copyText: reply.content });
 });
 
-test('Native reuses historical transcript rows only for text changes to the same visible incomplete reply', () => {
+test('Native reuses verified historical transcript rows for unchanged facts and plaintext streaming', () => {
   const input = {
     sessionId: 'session',
     storeId: 'store',
@@ -216,8 +216,14 @@ test('Native reuses historical transcript rows only for text changes to the same
   expect(switched.messages[0]).not.toBe(corrected.messages[0]);
   const verified = project([revised, appended], 'reconnected', 1);
   expect(verified.messages[0]).not.toBe(switched.messages[0]);
-  const complete = project([revised, { ...appended, status: 'complete' }], 'reconnected', 1);
+  const saved = { ...appended, status: 'complete' as const };
+  const complete = project([revised, saved], 'reconnected', 1);
   expect(complete.messages[1]?.settled).toBe(true);
+  expect(project([revised, saved], 'reconnected', 1)).toBe(complete);
+  const newSource = { ...saved, sourceIds: ['new-model-source'] };
+  const replaced = project([revised, newSource], 'reconnected', 1);
+  expect(replaced.messages[0]).not.toBe(complete.messages[0]);
+  expect(project([revised, newSource], 'reconnected', 2)).not.toBe(replaced);
 });
 function fixture(
   protectMissingUserDirectory = false,

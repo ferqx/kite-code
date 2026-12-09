@@ -1,5 +1,5 @@
 import type { PermissionControlRead } from '../storage/port';
-import { AgentError, type OwnerRef } from '../storage/types';
+import { AgentError, type ChangeEvent, type OwnerRef } from '../storage/types';
 
 /** Owner-only invalidation of an unconsumed approval; never a synthetic answer. */
 export interface RefreshApprovalInput {
@@ -39,7 +39,7 @@ export type AuthorizationChangeWait = (
   cursor: string,
   signal: AbortSignal,
   timeoutMs: number,
-) => Promise<unknown>;
+) => Promise<readonly ChangeEvent[]>;
 
 export function modeControlsChanged(
   previous: readonly PermissionControlRead[] | undefined,

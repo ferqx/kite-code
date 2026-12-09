@@ -868,6 +868,19 @@ function agentWaitCompletions(
   return completions.length ? completions : undefined;
 }
 
+export function nativeMessageMatchesStoredText(
+  message: Message,
+  content: unknown,
+): content is string {
+  return (
+    typeof content === 'string' &&
+    (message.deferredText
+      ? Buffer.byteLength(content) === Number(message.deferredText.bytes) &&
+        createHash('sha256').update(content).digest('hex') === message.deferredText.sha256
+      : content === message.content)
+  );
+}
+
 /** Pure presentation facts from the exact saved tool Execution and its receipt. */
 export function nativeToolMessageFact({
   execution,
@@ -903,17 +916,14 @@ export function nativeToolMessageFact({
     !storedResult
   )
     return undefined;
-  const matchesReceipt = (content: unknown): content is string =>
-    typeof content === 'string' &&
-    (message.deferredText
-      ? Buffer.byteLength(content) === Number(message.deferredText.bytes) &&
-        createHash('sha256').update(content).digest('hex') === message.deferredText.sha256
-      : content === message.content);
   let content = storedResult.content;
-  if (storedResult.outcome !== execution.status || !matchesReceipt(content)) {
+  if (
+    storedResult.outcome !== execution.status ||
+    !nativeMessageMatchesStoredText(message, content)
+  ) {
     // Closing recovered history can add a normalized unknown receipt for the original execution.
     content = reconciledToolReceiptContent(execution, message, storedResult);
-    if (!matchesReceipt(content)) return undefined;
+    if (!nativeMessageMatchesStoredText(message, content)) return undefined;
   }
   const result: Record<string, unknown> & { content: string } = {
     ...storedResult,

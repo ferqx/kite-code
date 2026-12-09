@@ -54,7 +54,17 @@ Windows Git Shell 绑定从 PATH 中 Git 安装定位的原装 usr/bin/bash.exe�
 
 `createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获和每次派发复核均异步等待。完整文件校验共用进程内8个读取名额，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存内容证明。SHA 分块之间按8ms／64步预算主动交还事件循环，避免已完成 I/O 的连续微任务继续阻塞其他会话。排队与读取检查点接受原取消信号；失败停止领取新文件、取消兄弟读取，等待已开始 I/O 和原 FD 关闭后才返回。关闭无法确认时保原 FileHandle 及名额，不把它当已释放；进程池和 Shell 状态复用均未引入。[异步校验回归](../../test/isolated/jobs/launch-identity-async.test.ts)核短读、空文件、尾部变更、增长／截断／替换、读取失败、排队／读取中取消、失败批次收尾、关闭未知的全局上限，以及连续完成的读取确实交还事件循环。
 
+每批已捕获资产的复核也通过这 8 个读取名额并发进行。2026-12-09，Windows x64／Bun 1.4.4，基线 `fae4e2761` 与本次修改各对同一 Git for Windows 安装测量 6 次完整闭包复核，中位耗时从 2,235 ms 降至 878 ms。该测量只含安装文件复核。新增回归确认复核实际重叠、取消等待已开始的读取关闭、未开始的文件保持未打开，以及修改过的尾部资产仍会被拒绝。
+
+同一派发批次中的完全相同资产证明只读取一次。PowerShell 的已配置解释器与运行时清单可同时登记同一原路径。比较原路径、规范路径、设备、文件标识、模式及摘要，任何一项不同仍独立核验。每次派发重新读取完整内容。[同批重复、不同别名与下次变更回归](../../test/isolated/jobs/launch-identity-async.test.ts)
+
+同机用真实 PowerShell 解析器和 Windows Runner、完全访问模式及 4 个 process 名额交替对照。每轮由固定模型分别在主和单个子会话发出一批两条 `exec_command`。PowerShell 7.6.9 和 Windows PowerShell 5.1.26100.10068 各对照 3 轮。基线和候选均核实批内两个 Job 同时处于 `running`，共 48 次 Job 均成功。主阶段从提交到两个 Job 就绪的中位耗时分别为 2,066 → 1,912 ms 和 1,534 → 1,474 ms。子阶段从释放主 Job 到两个子 Job 就绪分别为 2,718 → 2,641 ms 和 1,995 → 1,977 ms，含父模型后续决策和派发。用户实际长会话的 Windows PowerShell 队列另受共享 process 名额和长任务占用影响。已保存派发事件可核对历史 Job 时间区间，精确的名额取得和释放时间需要独立采样。
+
+随后用 Windows PowerShell 5.1.26100.10068 的默认 Service 权限装配，交替测量 `fae4e2761` 和此次完整候选各三次。四个真实后台 Job 占满名额时，一个子会话的六个命令由同一模型响应发出，前两个 Shell Job 持久记录为排队。准确取消一个原 Job 后，另三个保持运行，子 Job 开始执行。六个命令的原输出及清理均核实。主会话提交至六个子 Job 结算的中位耗时为 11,949 → 9,145 ms，主会话提交至观察到子 Job 排队为 4,698 → 3,645 ms，单独取消至第一个子 Job 开始为 490 → 540 ms。后台占满后，PowerShell 原生语法检查进程启动次数为 18 → 6。该固定负载保留了真实进程与 SQLite，包含父子派发时间，以本机测量为限。
+
 Windows 在原 Job 停止、runner 回执和原 HANDLE 关闭均确认后，等待 `removeRuntimeTempAsync` 清理。清理最多4条并行，每条顺序等待原 FS 操作；核原根身份、逐层核目录后序删除，不遍历目录联接，Windows 只读文件只在原身份复核后恢复删除所需属性。清理不因用户取消提前返回；目录未清除或失败仍保原 Job 引用、资源／binding 与 unknown，不自动重试或重建 owner。其他平台的同步清理入口保持。[真实清理回归](../../test/isolated/jobs/runtime-temp-async.test.ts)核只读文件、外部 canary／联接、原根替换拒绝、4路上限和失败收尾，并在实际 Native Job 中保持清理未完成，核取消等待及失败 unknown。
+
+Windows 已核实停止的失败或取消 Shell 在原 Job 处置时可清理已登记的文件暂存目录。Files 核对原会话 owner、Job 终态和结果版次、原登记与目录身份，并确认该登记没有文件收集者或已发布输出，再调用同一个受管目录清理器。普通成功 Job 的暂存由原文件收集者在归档后处理，未知停止保留原登记与目录。[Windows 原生调度回归](../../../../apps/service/test/isolated/shell-verification-scheduling.test.ts)持有一个资产读取，核另一会话的原 Job 停止及目录清除，再核第三会话成功与原收集者清除目录。[未知停止回归](../../test/isolated/jobs/windows-shell.test.ts)核停止无法确认时原文件留存。
 
 [适配器](windows-shell.ts)通过 Runner V7 接入普通 Job。受限 PowerShell 工作区写入沿原无账户 write-restricted token 和 ACL，读取沿宿主权限，离线范围使用环境提示。完整文件与联网范围取最终父子授权交集，准确获批的外部写入可实际执行。`cwd` 可以为指定工作目录，工作区 ACL 仍只授权原工作区根。
 
@@ -82,7 +92,7 @@ Runner 按完整转义命令行的 UTF-8 字节数选择 Git Bash 启动方式�
 
 [原生测试](../../test/isolated/jobs/windows-shell.test.ts)与 [Service 集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)覆盖检索、Git／fork／管道、范围与审批、并发、取消／宿主死亡、准确关闭和冷零重放；事实及安装资格范围归 [Windows active](../../../../docs/active/windows-shell-sandbox.md)。
 
-每次 Windows Shell 仍创建独立 runner、Bash、原 Job、临时目录和双流，下一条命令从原 Workspace／宿主环境开始，不继承前一条的 `cd`／`export`。共享的是已准备的摘要运行时及工作区 ACL 账本；ACL mutex 只串行准备，Shell 本身仅申请 process slot，没有工作区执行串行锁。[真实 Service 跨会话回归](../../../../apps/service/test/isolated/shell-concurrency-configuration.test.ts)在实际 Windows／Runtime／SQLite、两个 process slot 下核两个会话并行、第三个排队、准确取消一个时另一原 HANDLE 仍存活、同／不同工作区与受限／Full、输出和 temp 分离及后续命令状态重置。它也确定性证明同一 Workspace 的文件可被另一会话覆盖；执行隔离不提供文件副本或 Git 索引隔离。
+每次 Windows Shell 仍创建独立 runner、Bash、原 Job、临时目录和双流，下一条命令从原 Workspace／宿主环境开始，不继承前一条的 `cd`／`export`。各 Job 共享已准备的摘要运行时及工作区 ACL 账本。ACL mutex 串行准备，实际 Shell 从所属 Agent 的队列取得槽位。[真实 Service 跨会话回归](../../../../apps/service/test/isolated/shell-concurrency-configuration.test.ts)在实际 Windows／Runtime／SQLite 上核对会话间并行、准确取消、原进程存活、同／不同工作区、权限范围、输出和 temp 分离，以及后续命令状态重置。同一 Workspace 的会话仍共享实际文件和 Git 索引。
 
 两个 Windows 方言共用同一份 Shell 模型指引。前台或 `background:true` 命令的解释器退出后，原生 runner 停止同一 Job 中的剩余后代。需要本地辅助进程时，应在解释器仍运行时完成使用、落盘与关闭。Windows 默认命名管道 DACL 允许 World 读取，双向连接还需要写入权限。实机探针在两个方言的 `workspace_write` 下双向连接都收到 Win32 5，显式授予当前登录 SID 的管道和已批准的 `filesystem:full_access` 加 `network:none` 都能连接。可脱离辅助进程的调用优先使用程序支持的单进程模式。 [Shell 模型指引](../tools/shell.ts) [Windows 命名管道权限](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
 
@@ -96,7 +106,11 @@ Runner 按完整转义命令行的 UTF-8 字节数选择 Git Bash 启动方式�
 
 22 条可核验业务输入快照均为 OpenAI／Responses／`gpt-6-luna`／high，并携带实际方言与通用进程指引；另 9 条输入快照读取返回 `model_input_hash_mismatch`，保留为独立核验限制，不计为 Shell 执行失败。本轮未改审批、执行审核或客户端，核对的 1,704 个已跟踪文件内容哈希保持一致。以上仅覆盖本机 Windows x64 开发制品与完全访问，不扩大工作区受限管道或安装发布资格。
 
-每个 Runtime 默认4个 process 任务名额，覆盖派发准备及实际执行，超额任务可取消地等待；同一 Shell 可有多个子进程，名额不是 OS 进程总数。进程内8路完整资产读取与该名额分开，既不按会话各分8路，也不串行全部命令。Run 配置捕获、权限与扩展装配并不全部受 process 名额限制，不能由4槽或8个校验缓冲推导整个 Service 的 CPU／RSS／响应延迟上限。32会话的真实排队、实际32条并发、关闭证明及秒级心跳缺口见 [Service 压测](../../../../apps/service/README.md#默认-shell-装配)。
+`shell.command@1` 及其承载的 `git_worktree` 子步骤由原持久 Job 的 Session ID 选择队列。每个主 Agent 和每个子 Agent 各有 4 个 Shell 槽，槽位覆盖派发准备、执行和清理。排队可取消，关闭未知时保留原槽位。计划或恢复下一轮沿用原 Agent 会话的队列。空队列从 Runtime 移除。通用进程任务按宿主配置的 `processConcurrency` 排队，默认 4。进程内同时有多少受管 Shell 任务取决于活跃 Agent 的数量，命令自身还可以创建受监督的子进程。8 路完整资产读取容量单独管理。[逐会话调度回归](../../test/isolated/tools/shell/process-capacity.test.ts) · [Service 压测](../../../../apps/service/README.md#默认-shell-装配)
+
+2026-12-09 Windows 安装态候选实测一个主 Agent 和同一父会话下两个子 Agent，各发起五条 PowerShell。三组均有四条真实运行、一条等待。逐组释放槽位后，只有所属会话的下一条命令启动。15 条命令的原输出和清理均核实，客户端正常退出。真实 Store 回归另覆盖两个主会话同时饱和、同根兄弟并行、排队取消和实际清理结束后归还原槽位。[调度回归](../../test/isolated/tools/shell/process-capacity.test.ts)
+
+此前验证主、子两组槽时，Windows PowerShell 5.1 的一次原生 Service 配对测试使用同一 Runner，保持四条主命令运行 180 秒，期间由一个子会话在同一模型批次发出六条命令。共享名额时第一条子 Job 从计划到运行耗时 181,894 ms，两组分槽时为 577 ms。在该固定压力下，主会话提交到六条子 Job 全部成功分别为 188.7 秒和 8.57 秒。两边均核对原输出及十条命令的清理证据。该数据属于当时两组槽的实现。
 
 显式[启动计时夹具](../../test/fixtures/windows-shell-timing.ts)可用 `bun packages/agent/test/fixtures/windows-shell-timing.ts` 复现；只运行隔离固定命令，不增加普通客户端入口或性能阈值。2026-11-05 Windows x64／Bun1.4.4，异步化前8次采样去掉首个完整调用后，同步 start 中位约739ms，校验期间最大心跳间隔约793ms；异步化后同入口同步 start 约0.04ms、最大心跳间隔约38ms，热调用总耗时中位约860ms。完整内容校验仍占数百毫秒，不承诺减少总 I/O。直接 Bash 启动约35ms的比较省略授权、校验、受限令牌／Job／ACL及清理，只是本机下界，不代表可省掉这些边界。数据仅为本次源码与本机隔离采样，不构成其他机器的延迟保证。
 

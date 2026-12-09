@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
@@ -20,7 +20,7 @@ import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 test.skipIf(process.platform !== 'win32')(
-  'Windows Sessions isolate concurrent Shell state/output/stop, queue process slots and share only authorized workspace files',
+  'Windows Sessions run independent Shell Jobs and isolate state/output/stop while sharing authorized workspace files',
   async () => {
     const root = temporaryDirectory('kite-service-shell-concurrency-');
     const workspace = join(root, 'workspace'),
@@ -36,6 +36,7 @@ test.skipIf(process.platform !== 'win32')(
       user,
       JSON.stringify({
         modelId: 'fixed',
+        tools: ['shell.execute', 'shell.read', 'shell.stop', 'task.spawn'].map((id) => ({ id })),
         models: [
           {
             id: 'fixed',
@@ -79,7 +80,48 @@ test.skipIf(process.platform !== 'win32')(
       b: 'set -e; test -z "$KITE_SHELL_CONCURRENCY_PROBE"; export KITE_SHELL_CONCURRENCY_PROBE=b; cd sub-b; printf "B-READY\\nB-TEMP:%s\\n" "$(cygpath -aw "$TMPDIR")"; printf ready > ../b.ready; until test -f ../allow-b-write; do sleep 0.05; done; printf from-b > ../shared.txt; printf ready > ../b-overwrote; until test -f ../release-b; do sleep 0.05; done; printf B-DONE; printf done > ../b-result',
       c: 'set -e; test -z "$KITE_SHELL_CONCURRENCY_PROBE"; cygpath -aw /usr/bin/bash.exe; printf "C-READY\\nC-TEMP:%s\\n" "$(cygpath -aw "$TMPDIR")"; printf c-workspace > c-result; printf c-full > ../c-external; printf C-DONE',
     };
+    const steps = (ids: string[]) =>
+      ids.map((id) => ({
+        name: 'exec_command',
+        arguments: {
+          cmd: `set -e; printf ready > ${id}.ready; until test -f ${id}.release; do sleep 0.05; done; printf '${id}'`,
+          background: true,
+          wait_ms: 0,
+        },
+      }));
+    const parentMarkers = ['root-one', 'root-two', 'root-three', 'root-four', 'root-wait'];
+    const childMarkers = ['child-one', 'child-two', 'child-three', 'child-four'];
+    const siblingMarker = 'sibling-shell-verified';
+    const makeModel = (
+      plan: (
+        messages: readonly { role: string; content: string }[],
+      ) => Promise<{ name: string; arguments: Record<string, unknown> }[]>,
+    ): ModelAdapter => {
+      let first = true;
+      return {
+        async *stream({ messages, tools }) {
+          const calls = first ? await plan(messages) : [];
+          first = false;
+          for (const call of calls) {
+            if (!tools.some(({ id }) => id === call.name))
+              throw Error(`shell_fixture_tool_missing:${call.name}`);
+            yield {
+              type: 'tool_call',
+              id: crypto.randomUUID(),
+              name: call.name,
+              arguments: JSON.stringify(call.arguments),
+            };
+          }
+          yield {
+            type: 'finish',
+            reason: calls.length ? 'tool_calls' : 'stop',
+            usage: { inputTokens: 1, outputTokens: 1 },
+          };
+        },
+      };
+    };
     let fresh = false;
+    let checkCapacity = false;
     const workspaceSerialLocks = createWorkspaceSerialLocks(profile);
     host.bindWorkspaceSerialLocks?.(workspaceSerialLocks);
     const runtime: ReturnType<typeof createRuntime> = createRuntime({
@@ -94,31 +136,36 @@ test.skipIf(process.platform !== 'win32')(
       },
       async resolveRunConfiguration(input) {
         const configuration = await host.resolveRunConfiguration!(input);
-        const key = fresh && input.session.id === 'b' ? 'fresh' : 'work';
-        const command =
-          key === 'fresh'
-            ? 'set -e; test -z "$KITE_SHELL_CONCURRENCY_PROBE"; printf fresh > fresh-result; printf FRESH-DONE'
-            : commands[input.session.id as keyof typeof commands];
-        let step = 0;
-        const model: ModelAdapter = {
-          async *stream() {
-            if (step++ === 0) {
-              yield {
-                type: 'tool_call',
-                id: crypto.randomUUID(),
-                name: 'shell_execute',
-                arguments: JSON.stringify({ command }),
-              };
-              yield {
-                type: 'finish',
-                reason: 'tool_calls',
-                usage: { inputTokens: 1, outputTokens: 1 },
-              };
-            } else
-              yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
-          },
-        };
+        const model = makeModel(async () => {
+          if (checkCapacity && input.session.id === 'a') return steps(parentMarkers);
+          if (checkCapacity && input.session.id === 'b')
+            return ['child-slots-holder', 'child-slots-sibling'].map((task) => ({
+              name: 'spawn_agent',
+              arguments: { message: task, task_name: task },
+            }));
+          const command =
+            fresh && input.session.id === 'b'
+              ? 'set -e; test -z "$KITE_SHELL_CONCURRENCY_PROBE"; printf fresh > fresh-result; printf FRESH-DONE'
+              : commands[input.session.id as keyof typeof commands];
+          return [{ name: 'exec_command', arguments: { cmd: command } }];
+        });
         return { ...configuration, model };
+      },
+      async resolveChildRunConfiguration(input) {
+        const configuration = await host.resolveChildRunConfiguration!(input);
+        return {
+          ...configuration,
+          model: makeModel(async (messages) => {
+            if (
+              messages.some(
+                ({ role, content }) => role === 'user' && content.includes('child-slots-holder'),
+              )
+            )
+              return steps(childMarkers);
+            await waitForMarkers(childMarkers);
+            return [{ name: 'exec_command', arguments: { cmd: `printf ${siblingMarker}` } }];
+          }),
+        };
       },
     });
     host.permissionManagement?.(runtime);
@@ -132,6 +179,15 @@ test.skipIf(process.platform !== 'win32')(
         await Bun.sleep(10);
       }
     };
+    const waitForMarkers = (ids: string[]) =>
+      until(async () =>
+        ids.every((id) => existsSync(join(workspace, `${id}.ready`))) ? true : undefined,
+      );
+    const release = (ids: string[]) => {
+      for (const id of ids) writeFileSync(join(workspace, `${id}.release`), 'release');
+    };
+    const shellJobs = async (sessionId: string) =>
+      (await store.listExecutions(sessionId)).filter((row) => row.definitionId === 'shell.command');
     const latest = async (sessionId: string) =>
       (await store.listExecutions(sessionId))
         .filter((row) => row.definitionId === 'shell.command')
@@ -209,11 +265,12 @@ test.skipIf(process.platform !== 'win32')(
       expect(readFileSync(join(workspace, 'shared.txt'), 'utf8')).toBe('from-b');
       expect((await store.getExecution(a.id))?.status).toBe('running');
       await submit('c');
-      const queued = await until(async () => {
+      const c = await until(async () => {
         const row = await latest('c');
-        return row?.status === 'planned' ? row : undefined;
+        return row?.status === 'succeeded' ? row : undefined;
       });
-      expect(existsSync(join(other, 'c-result'))).toBe(false);
+      expect((await store.getExecution(a.id))?.status).toBe('running');
+      expect((await store.getExecution(b.id))?.status).toBe('running');
       await runtime.cancelExecution({
         ...identity('a'),
         commandId: 'cancel-a-only',
@@ -227,10 +284,9 @@ test.skipIf(process.platform !== 'win32')(
         details: { cleanupConfirmed: true, processTreeStopped: true },
       });
       expect(existsSync(join(workspace, 'a-after'))).toBe(false);
-      const c = await until(async () => {
-        const row = await store.getExecution(queued.id);
-        return row?.status === 'succeeded' ? row : undefined;
-      });
+      // Confirmed cancellation clears the original uncollected allocation only.
+      await until(async () => (!existsSync(aTemp) ? true : undefined));
+      expect(existsSync(bTemp)).toBe(true);
       expect(bOwner.inspect()).toBe('alive');
       expect((await store.getExecution(b.id))?.status).toBe('running');
       expect(readFileSync(join(other, 'c-result'), 'utf8')).toBe('c-workspace');
@@ -272,14 +328,93 @@ test.skipIf(process.platform !== 'win32')(
       const bFinal = await output(b.id);
       expect(bFinal).toContain('B-DONE');
       expect(bFinal).not.toContain('C-DONE');
-      // The cancelled producer's staging remains owned by output collection.
-      const retained = await until(async () => {
-        const entries = readdirSync(control);
-        return entries.length === 1 ? entries : undefined;
+      await until(async () =>
+        (await store.getView('a')).runs.every((run) => !run.isActive) &&
+        (await store.getView('b')).runs.every((run) => !run.isActive)
+          ? true
+          : undefined,
+      );
+      // The other producers' successful collections clear their own staging.
+      await until(async () => (readdirSync(control).length === 0 ? true : undefined));
+      checkCapacity = true;
+      const originalRootIds = new Set((await shellJobs('a')).map(({ id }) => id));
+      await submit('a', 'root-shell-capacity');
+      const readyRootCount = () =>
+        parentMarkers.filter((name) => existsSync(join(workspace, `${name}.ready`))).length;
+      const rootBatch = await until(async () => {
+        const jobs = (await shellJobs('a')).filter(({ id }) => !originalRootIds.has(id));
+        return jobs.length === 5 &&
+          jobs.filter(({ status }) => status === 'running').length === 4 &&
+          readyRootCount() === 4
+          ? jobs
+          : undefined;
       });
-      expect(retained).toEqual([basename(aTemp)]);
+      const waitingJob = rootBatch.find(({ status }) => status === 'planned')!;
+      expect(waitingJob.reference).toBeNull();
+      const heldRootJobs = rootBatch.filter(({ status }) => status === 'running');
+      await submit('b', 'child-shell-capacity');
+      const children = await until(async () => {
+        const view = await store.getView('b');
+        const run = view.runs.find(
+          ({ originCommandId }) => originCommandId === 'child-shell-capacity',
+        );
+        if (!run) return undefined;
+        const ids = view.executions.flatMap((execution) => {
+          if (execution.runId !== run.id || execution.definitionId !== 'task.spawn') return [];
+          const result = execution.result as { details?: { agent_id?: string } } | null;
+          return result?.details?.agent_id ? [result.details.agent_id] : [];
+        });
+        if (ids.length === 2) return ids;
+        if (!run.isActive) throw Error(`shell_fixture_children_missing:${ids.length}`);
+        return undefined;
+      });
+      for (const id of children) expect((await store.getSession(id))?.parentSessionId).toBe('b');
+      await waitForMarkers(childMarkers);
+      const terminalSibling = await until(async () => {
+        for (const id of children) {
+          const jobs = await shellJobs(id);
+          if (jobs.length === 1 && jobs[0]?.status === 'succeeded') return jobs[0];
+        }
+        return undefined;
+      });
+      expect(await output(terminalSibling.id)).toBe(siblingMarker);
+      const holderChild = children.find((id) => id !== terminalSibling.sessionId)!;
+      expect((await shellJobs(holderChild)).map(({ status }) => status)).toEqual([
+        'running',
+        'running',
+        'running',
+        'running',
+      ]);
+      expect((await store.getExecution(waitingJob.id))?.status).toBe('planned');
+      expect(
+        await Promise.all(
+          heldRootJobs.map(async (job) => (await store.getExecution(job.id))?.status),
+        ),
+      ).toEqual(['running', 'running', 'running', 'running']);
+      await runtime.cancelExecution({
+        ...identity('a'),
+        commandId: 'cancel-waiting-root-shell',
+        executionId: waitingJob.id,
+      });
+      await until(async () => {
+        const job = await store.getExecution(waitingJob.id);
+        return job?.status === 'cancelled' ? job : undefined;
+      });
+      expect((await store.getExecution(waitingJob.id))?.reference).toBeNull();
+      release([...parentMarkers, ...childMarkers]);
+      await until(async () => {
+        const jobs = [
+          ...(await shellJobs('a')).filter(({ id }) => heldRootJobs.some((row) => row.id === id)),
+          ...(await shellJobs(holderChild)),
+        ];
+        return jobs.length === 8 && jobs.every(({ status }) => status === 'succeeded')
+          ? true
+          : undefined;
+      });
+      expect(readyRootCount()).toBe(4);
     } finally {
       writeFileSync(join(workspace, 'release-b'), 'release');
+      release([...parentMarkers, ...childMarkers]);
       await runtime.close();
       await store.close();
       await workspaceSerialLocks.close();
@@ -287,5 +422,5 @@ test.skipIf(process.platform !== 'win32')(
       removeTemporaryDirectory(root);
     }
   },
-  60000,
+  90000,
 );

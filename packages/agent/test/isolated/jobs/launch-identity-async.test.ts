@@ -19,6 +19,8 @@ for (const scenario of [
   'cancel-queued',
   'close-failure',
   'batch-failure',
+  'parallel-verification',
+  'duplicate-launch-proofs',
   'cooperative-yield',
 ] as const)
   test(`async launch proof retains full bytes and closes its bounded reads: ${scenario}`, async () => {
@@ -124,6 +126,34 @@ if(scenario==='sizes-and-short-reads'){
  hold=false;release();await assert.rejects(pending,/batch-original/);
  assert.equal(opened,7,'failed batch stops claiming later work');assert.equal(live.size,0);
  assert.equal((await launchIdentityAsync(path,true)).digest,createHash('sha256').update(payload).digest('hex'));
+}else if(scenario==='duplicate-launch-proofs'){
+ const fact=await launchIdentityAsync(path,true), alias=await launchIdentityAsync(root+'/./binary',true);
+ opened=0;
+ await verifyLaunchIdentitiesAsync([fact,{...fact},alias,{...alias}]);
+ assert.equal(opened,2,'same path and identity verify once, each alias is independently checked');
+ await verifyLaunchIdentitiesAsync([fact,{...fact}]);
+ assert.equal(opened,3,'the next verification takes a new complete proof');
+ await assert.rejects(verifyLaunchIdentitiesAsync([fact,{...fact,mode:'0'}]),/confined_launch_changed/);
+ fs.writeFileSync(path,Buffer.alloc(payload.length,112));
+ await assert.rejects(verifyLaunchIdentitiesAsync([fact,{...fact}]),/confined_launch_changed/);
+}else if(scenario==='parallel-verification'){
+ const paths=Array.from({length:10},(_,index)=>root+'/binary-'+index);
+ for(const path of paths)fs.writeFileSync(path,'fixture');
+ const facts=await Promise.all(paths.map(path=>launchIdentityAsync(path,true)));
+ opened=0;peak=0;hold=true;
+ const abort=new AbortController(),reason=Error('cancel-verification');let settled=false;
+ const pending=verifyLaunchIdentitiesAsync(facts,abort.signal);
+ pending.then(()=>settled=true,()=>settled=true);
+ try{
+  await until(()=>started===8);assert.equal(peak,8);assert.equal(opened,8);
+  abort.abort(reason);await Bun.sleep(10);
+  assert.equal(settled,false,'in-flight reads must close before verification settles');
+ }finally{hold=false;release();}
+ await assert.rejects(pending,error=>error===reason);
+ assert.equal(opened,8,'cancellation must prevent the remaining opens');assert.equal(live.size,0);
+ await verifyLaunchIdentitiesAsync(facts);
+ fs.writeFileSync(paths.at(-1),'changed');
+ await assert.rejects(verifyLaunchIdentitiesAsync(facts),/confined_launch_changed/);
 }else{
  tracking=true;await assert.rejects(launchIdentityAsync(path,true),scenario==='read-failure'?/fixture_read_failed/:/confined_launch_changed/);
 }

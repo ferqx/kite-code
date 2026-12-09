@@ -10,13 +10,14 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createArtifactStore } from '../../../src/artifacts';
 import { artifactPath } from '../../../src/artifacts-files';
@@ -219,6 +220,45 @@ test.skipIf(process.platform !== 'win32')(
       database.run('DROP TRIGGER artifact_fault');
       const ref = await f.artifacts.publish({ ...f.input, content: body });
       expect(ref.hash).toBe(hash);
+      // The opened hash directory itself must retain its owner-only ACL.
+      const bucket = dirname(path);
+      expect(
+        spawnSync('icacls', [bucket, '/grant', '*S-1-1-0:(RX)'], { encoding: 'utf8' }).status,
+      ).toBe(0);
+      try {
+        await rejects(f.artifacts.read(f.input));
+        await rejects(f.artifacts.publish({ ...f.input, refId: 'wide-bucket', content: body }));
+        expect(await f.store.getArtifactReference({ ...f.input, refId: 'wide-bucket' })).toBeNull();
+      } finally {
+        expect(
+          spawnSync('icacls', [bucket, '/remove:g', '*S-1-1-0'], { encoding: 'utf8' }).status,
+        ).toBe(0);
+      }
+      expect(await f.artifacts.read(f.input)).toEqual(body);
+      const profile = join(f.profile.dataRoot, 'owned');
+      const blobs = join(profile, 'blobs');
+      const moved = join(profile, 'displaced-blobs');
+      const pending = Buffer.from('parent directory remains pinned and private');
+      const pendingHash = createHash('sha256').update(pending).digest('hex');
+      const publisher = createWindowsArtifactTemporary(profile);
+      try {
+        publisher.write(pending);
+        expect(() => renameSync(blobs, moved)).toThrow();
+        expect(
+          spawnSync('icacls', [blobs, '/grant', '*S-1-1-0:(RX)'], { encoding: 'utf8' }).status,
+        ).toBe(0);
+        try {
+          expect(() => publisher.publish(pendingHash, String(pending.length))).toThrow();
+          expect(existsSync(artifactPath(profile, pendingHash))).toBe(false);
+        } finally {
+          expect(
+            spawnSync('icacls', [blobs, '/remove:g', '*S-1-1-0'], { encoding: 'utf8' }).status,
+          ).toBe(0);
+        }
+      } finally {
+        publisher.close();
+        if (existsSync(moved)) renameSync(moved, blobs);
+      }
       // Owned native fault probe: valid FR/nlink media with deliberately wrong hash must fail at EOF.
       const original = Buffer.from('expected full EOF'),
         changed = Buffer.from('modified full EOF');

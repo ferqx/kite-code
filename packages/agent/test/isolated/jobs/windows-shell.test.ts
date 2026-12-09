@@ -52,7 +52,7 @@ const files=['usr/bin/bash.exe','usr/bin/ls.exe','usr/bin/msys-2.0.dll','usr/bin
  sourceSha256:createHash('sha256').update('fixture').digest('hex'),sha256:createHash('sha256').update('fixture').digest('hex')}));
 for(const base of [root,join(root,'full')])for(const file of files){mkdirSync(join(base,dirname(file.name)),{recursive:true});writeFileSync(join(base,file.name),'fixture');}
 writeFileSync(join(root,'manifest.json'),JSON.stringify({identity:createHash('sha256').update(JSON.stringify(files)).digest('hex'),files}));
-let request,finish,unblock,lateFrame,closed=0,stopCalls=0;
+let request,finish,unblock,lateFrame,closed=0,stopCalls=0,discarded=0;
 const writes=[];
 const exited=new Promise(resolve=>finish=resolve);
 const ready=new Promise(resolve=>unblock=resolve);
@@ -81,6 +81,11 @@ try{
  const job=await createWindowsShellJob({cwd:root,controlBase:control,env:{},stateRoot:root,
   supervisorPath:join(root,'runner.exe'),shellExecutable:join(root,'usr/bin/bash.exe'),
   fullShellExecutable:join(root,'full/usr/bin/bash.exe'),
+  outputCollection:{async prepare(_context,identity){
+   const output=join(identity.canonical,'out');mkdirSync(output);
+   writeFileSync(join(output,'retain.txt'),'retained until original stop is proved');
+   return {env:{KITE_OUTPUT_DIR:output},cleanupTransferred:true,async discardAfterFailedProducer(){discarded++;}};
+  }},
   executionScope:()=>({filesystem:'workspace_write',network:'none'})});
  const started=Date.now();
  let resolved=false;
@@ -95,6 +100,7 @@ try{
  assert.equal(events[0].result.outcome,'outcome_unknown');assert.equal(events[0].supervision,'unknown');
  assert.equal(closed,0);assert.equal(readdirSync(control).length,1);
  await assert.rejects(job.dispose(handle),/windows_shell_cleanup_unconfirmed/);
+ assert.equal(discarded,0);assert.equal(existsSync(join(control,readdirSync(control)[0],'out','retain.txt')),true);
  assert.equal(events.length,1);
 }finally{rmSync(root,{recursive:true,force:true});}
 `;

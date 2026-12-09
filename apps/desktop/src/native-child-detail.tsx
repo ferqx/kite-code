@@ -39,6 +39,7 @@ export interface NativeChildDetailProps {
   onReportFocused?: (requestId: number) => void;
   onRetry?: () => void;
   executionUnconfirmed?: boolean;
+  observationUnavailable?: boolean;
   readActive: boolean;
   writeClipboardText?: (text: string) => Promise<void>;
   renderTurnOutputs?: ComponentProps<typeof Conversation>['renderTurnOutputs'];
@@ -61,6 +62,7 @@ export function NativeChildDetail({
   onReportFocused,
   onRetry,
   executionUnconfirmed = false,
+  observationUnavailable = false,
   readActive,
   writeClipboardText,
   renderTurnOutputs,
@@ -168,6 +170,27 @@ export function NativeChildDetail({
       ),
     [facts, storeId, messages, executionUnconfirmed],
   );
+  const presentation = facts?.presentation;
+  const toolFactsByMessage = useMemo(
+    () => new Map(presentation?.tools.map((entry) => [entry.messageId, entry])),
+    [presentation?.tools],
+  );
+  const fileTargetsByMessage = useMemo(
+    () => new Map(presentation?.fileTargets?.map((entry) => [entry.messageId, entry])),
+    [presentation?.fileTargets],
+  );
+  const textHandlesByMessage = useMemo(
+    () => new Map(presentation?.textHandles?.map(({ messageId, handle }) => [messageId, handle])),
+    [presentation?.textHandles],
+  );
+  const imageHandlesByMessage = useMemo(
+    () => new Map(presentation?.imageHandles?.map(({ messageId, handle }) => [messageId, handle])),
+    [presentation?.imageHandles],
+  );
+  const liveToolsByMessage = useMemo(
+    () => new Map(liveTools.map((tool) => [tool.message.id, tool.execution])),
+    [liveTools],
+  );
   const transcript = useMemo(
     () =>
       desktopTranscript({
@@ -204,14 +227,20 @@ export function NativeChildDetail({
       executionUnconfirmed,
     ],
   );
+  const currentRun = transcript.turnActivity?.turnId;
+  const deadline =
+    exactDispatchRun &&
+    currentRun === JSON.stringify(['native-run', storeId, sessionId, exactDispatchRun.id])
+      ? exactDispatchRun.deadlineAt
+      : undefined;
+  const retainedThrough = !readingActive || detail?.error ? detail?.observedAt : undefined;
+  const timerUntil = Math.min(deadline ?? Infinity, retainedThrough ?? Infinity);
   const toolPresentation = useRef(new NativeToolPresentation());
   const reasoningBodies = useRef(new NativeDisplayCache<NativeReasoningBody>());
   const operationDiffs = useRef(new NativeDisplayCache<NativeFileChangeDetail>());
   const renderImages = (id: string, images?: NativeToolMessageFact['images'], readOpen = true) => {
     const message = originals.get(id);
-    const handle = facts?.presentation?.imageHandles?.find(
-      (entry) => entry.messageId === id,
-    )?.handle;
+    const handle = imageHandlesByMessage.get(id);
     return message && (handle || message.files?.length) && bridge && imagePreviews ? (
       <NativeUserImages
         key={message.id}
@@ -304,9 +333,7 @@ export function NativeChildDetail({
     if (message.deferredText && (model.shell || model.toolName === 'shell_execute')) return null;
     if (message.deferredText && !model.agentWait && bridge) {
       const steeringDispatch = steeringDispatches.get(message.id);
-      const handle = facts?.presentation?.textHandles?.find(
-        (entry) => entry.messageId === message.id,
-      )?.handle;
+      const handle = textHandlesByMessage.get(message.id);
       if (handle)
         return (
           <NativeMessageText
@@ -416,16 +443,25 @@ export function NativeChildDetail({
       observationUnavailable: !!detail?.error,
       diagnostics,
       renderOriginal: renderMessage,
+      hasOriginal: (model) => {
+        const message = originals.get(model.id);
+        return (
+          !!message &&
+          !(message.deferredText && (model.shell || model.toolName === 'shell_execute'))
+        );
+      },
       renderImages: (model, fact, readOpen) =>
         fact?.images?.length ? renderImages(model.id, fact.images, readOpen) : null,
       hasDeferredText: (model) => !!originals.get(model.id)?.deferredText,
     });
-  const readError = detail?.error ? (
+  const unavailable =
+    detail?.error ?? (observationUnavailable ? 'environment_unavailable' : undefined);
+  const readError = unavailable ? (
     <div className="native-child-read-error" data-no-history={!facts || undefined}>
       <p role="alert">
         {facts ? '子 Agent 记录刷新失败。下方保留上次读取的内容。' : '无法读取子 Agent 记录。'}
       </p>
-      {onRetry && detail.executionId && (
+      {onRetry && detail?.executionId && (
         <Button
           variant="secondary"
           size="sm"
@@ -435,7 +471,7 @@ export function NativeChildDetail({
           重新读取
         </Button>
       )}
-      {diagnostics && <small>{detail.error}</small>}
+      {diagnostics && <small>{unavailable}</small>}
     </div>
   ) : null;
   if (readError && !facts)
@@ -468,6 +504,7 @@ export function NativeChildDetail({
             transcript.turnActivity
               ? {
                   ...transcript.turnActivity,
+                  ...(Number.isFinite(timerUntil) ? { timerUntilMs: timerUntil } : {}),
                   executionUnconfirmed,
                   unavailable: !!detail?.error || facts?.presentation?.unavailable,
                 }
@@ -493,17 +530,12 @@ export function NativeChildDetail({
                   diagnostics,
                   ...rows.flatMap((row) => {
                     const id = row.reasoningSource ?? row.id;
-                    const live =
-                      row.role === 'tool'
-                        ? liveTools.find((tool) => tool.message.id === id)?.execution
-                        : undefined;
+                    const live = row.role === 'tool' ? liveToolsByMessage.get(id) : undefined;
                     const toolFacts =
                       row.role === 'tool'
                         ? JSON.stringify([
-                            facts?.presentation?.tools?.find((entry) => entry.messageId === id),
-                            facts?.presentation?.fileTargets?.find(
-                              (entry) => entry.messageId === id,
-                            ),
+                            toolFactsByMessage.get(id),
+                            fileTargetsByMessage.get(id),
                             toolPresentation.current.retainedFact(row),
                             live,
                           ])
@@ -511,10 +543,8 @@ export function NativeChildDetail({
                     return [
                       originals.get(id),
                       outputs.get(id),
-                      facts?.presentation?.textHandles?.find((entry) => entry.messageId === id)
-                        ?.handle,
-                      facts?.presentation?.imageHandles?.find((entry) => entry.messageId === id)
-                        ?.handle,
+                      textHandlesByMessage.get(id),
+                      imageHandlesByMessage.get(id),
                       toolFacts,
                       !!live && executionUnconfirmed,
                       !!live && !!detail?.error,

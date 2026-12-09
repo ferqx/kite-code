@@ -1,6 +1,6 @@
 import { ArrowDown01Icon, BulbIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, type ReactNode, useEffect, useId } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useRef } from 'react';
 import { NativeButton } from './components/ui/button';
 import {
   Trace,
@@ -167,6 +167,7 @@ export function ConversationTrace({
   const firstTool = steps.find((step) => step.role === 'tool');
   const summaryIcon = firstTool ? toolIcon(firstTool) : BulbIcon;
   const panelId = useId();
+  const lastLargeReasoning = useRef<{ stepKey: string; width: number; height: number }>(undefined);
   const firstKey = first?.presentationKey ?? first?.id;
   // A running singleton can acquire a group disclosure while its details are
   // being read. Keep that first step mounted until the reader closes the group.
@@ -287,7 +288,32 @@ export function ConversationTrace({
                 >
                   {canRead ? (
                     <TraceCollapsibleTrigger asChild>
-                      <NativeButton type="button" className="conversation-trace-trigger">
+                      <NativeButton
+                        type="button"
+                        className="conversation-trace-trigger"
+                        onClick={({ currentTarget }) => {
+                          const wasLarge = lastLargeReasoning.current?.stepKey === stepKey;
+                          if (!reasoningOpen && !wasLarge) return;
+                          const viewport = currentTarget.closest('.conversation-viewport');
+                          const height = viewport?.clientHeight ?? 0;
+                          const width = viewport?.clientWidth ?? 0;
+                          if (!reasoningOpen) {
+                            const previous = lastLargeReasoning.current;
+                            if (previous?.width !== width || previous?.height !== height)
+                              lastLargeReasoning.current = undefined;
+                            return;
+                          }
+                          const body = currentTarget.nextElementSibling;
+                          if (!body) return;
+                          // Animating many screens of Markdown delays the first
+                          // readable frame. The button and its chevron stay mounted.
+                          const large = height > 0 && body.clientHeight > height * 4;
+                          body.toggleAttribute('data-instant-close', large);
+                          if (large && step.settled)
+                            lastLargeReasoning.current = { stepKey, width, height };
+                          else if (wasLarge) lastLargeReasoning.current = undefined;
+                        }}
+                      >
                         {heading}
                       </NativeButton>
                     </TraceCollapsibleTrigger>
@@ -299,6 +325,10 @@ export function ConversationTrace({
                       component={TraceCollapsibleContent}
                       open={reasoningOpen}
                       className="conversation-reasoning-body"
+                      data-instant-open={
+                        (step.settled && lastLargeReasoning.current?.stepKey === stepKey) ||
+                        undefined
+                      }
                       render={() => renderReasoning(step, detailsOpen && reasoningOpen)}
                     />
                   )}

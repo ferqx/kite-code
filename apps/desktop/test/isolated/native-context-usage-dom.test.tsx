@@ -487,6 +487,70 @@ test('a verified recent reply populates context before a long history finishes w
   }
 });
 
+test('revisiting a changed long history keeps its verified context while the new watermark is read', async () => {
+  const f = fixture();
+  const oldReply = message('s', '400');
+  const nextReply = { ...oldReply, id: 'later-reply', seq: '401' };
+  const reads: Request[] = [];
+  let finishLatest: (() => void) | undefined;
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      reads.push(request);
+      if (request.viewSelection === 3) return page(request, 'other', 50, 250);
+      if (request.viewSelection === 2) return page(request, 's', 340);
+      return new Promise<NativeContextUsagePage>((resolve) => {
+        finishLatest = () =>
+          resolve({
+            ...page(request, 's', 420),
+            latest: {
+              messageKey: modelUsageMessageKey(nextReply),
+              upperSeq: '401',
+              snapshotCursor: '43',
+            },
+          });
+      });
+    },
+  } as NativeBridge;
+  const changed: NativeSelection = {
+    ...selected('s', 4),
+    session: { ...selected().session, nextSeq: '401' },
+    canReadHistoryPreviews: true,
+    historyCursor: '43',
+  };
+  const render = (selection: NativeSelection, messages: readonly Message[], complete = true) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          selection={selection}
+          complete={complete}
+          messages={messages}
+          observeLoading
+          showSummary
+        />,
+      ),
+    );
+  const value = () =>
+    f.host.querySelector('.session-summary-overview meter')?.getAttribute('value');
+  try {
+    await render(selected(), [oldReply]);
+    expect(value()).toBe('340');
+    await render(selected('other', 3), [message('other')]);
+    expect(value()).toBe('50');
+    await render(changed, [oldReply], false);
+    expect(reads.at(-1)?.messageIds).toEqual([]);
+    expect(value()).toBe('340');
+    await act(async () => finishLatest!());
+    expect(value()).toBe('420');
+    await render(changed, [oldReply, nextReply]);
+    expect(value()).toBe('420');
+    expect(reads).toHaveLength(3);
+  } finally {
+    await f.close();
+  }
+});
+
 test('context reads and retained ratios remain bound to their Session, model, epoch and exact original message', async () => {
   const f = fixture();
   const binding = 'a'.repeat(64);

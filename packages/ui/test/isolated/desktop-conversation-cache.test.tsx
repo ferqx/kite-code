@@ -16,7 +16,10 @@ import {
   useConversationReadActive,
   useConversationResourceRetention,
 } from '../../src/conversation-activity';
-import { ConversationCache } from '../../src/desktop/ConversationCache';
+import {
+  ConversationCache,
+  type ConversationCacheAdmission,
+} from '../../src/desktop/ConversationCache';
 
 async function fixture(resumeAtRoot = false) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
@@ -62,6 +65,14 @@ async function fixture(resumeAtRoot = false) {
     });
   const host = dom.window.document.getElementById('root')!,
     root = createRoot(host);
+  host.className = 'history-panel';
+  let panelWidth = 700;
+  host.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, panelWidth, 500);
+  const rectangle = (element: HTMLElement | null) => {
+    if (element) element.getBoundingClientRect = () => new dom.window.DOMRect(10, 30, 600, 100);
+  };
+  const admission = { current: undefined as ConversationCacheAdmission | undefined };
+  let invalidViewportPreviews = 0;
   const effects = new Set<string>(),
     reads = new Set<string>(),
     calls: string[] = [],
@@ -84,6 +95,7 @@ async function fixture(resumeAtRoot = false) {
     nodes = 0,
     mediaBytes = 0,
     withViewport = false,
+    withWarmViewport = false,
     rootResume,
     repeatMediaRegistration = false,
   }: {
@@ -92,6 +104,7 @@ async function fixture(resumeAtRoot = false) {
     nodes?: number;
     mediaBytes?: number;
     withViewport?: boolean;
+    withWarmViewport?: boolean;
     rootResume?: number;
     repeatMediaRegistration?: boolean;
   }) {
@@ -148,6 +161,25 @@ async function fixture(resumeAtRoot = false) {
     }, [readable, id]);
     return (
       <section data-probe={id} ref={element}>
+        {withWarmViewport && (
+          <section className="conversation-viewport" data-warm-preview ref={rectangle}>
+            <div className="reading-column" ref={rectangle}>
+              <div data-conversation-layout-row={id} ref={rectangle}>
+                <article className="message assistant" ref={rectangle}>
+                  <p>
+                    {text} <a href="https://example.invalid/">source link</a>
+                  </p>
+                  <pre>
+                    <code>real code</code>
+                    <button type="button">copy code</button>
+                  </pre>
+                  <span role="status">stale tool status</span>
+                  <img alt="" src="https://example.invalid/" />
+                </article>
+              </div>
+            </div>
+          </section>
+        )}
         {withViewport && (
           <div className="conversation-viewport" ref={viewport} style={{ overflow: 'auto' }}>
             <div style={{ height: 1000 }}>reading viewport</div>
@@ -192,6 +224,18 @@ async function fixture(resumeAtRoot = false) {
     visibleCommits,
     commits,
     flushCosts,
+    admission,
+    get invalidViewportPreviews() {
+      return invalidViewportPreviews;
+    },
+    resizePanel(width: number) {
+      panelWidth = width;
+    },
+    paint() {
+      return act(async () => {
+        await new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
+      });
+    },
     get scans() {
       return scans;
     },
@@ -211,6 +255,8 @@ async function fixture(resumeAtRoot = false) {
         mediaBytes?: number;
         accounted?: boolean;
         withViewport?: boolean;
+        withWarmViewport?: boolean;
+        showViewportPreview?: boolean;
         repeatMediaRegistration?: boolean;
       } = {},
     ) {
@@ -224,6 +270,9 @@ async function fixture(resumeAtRoot = false) {
           >
             <ConversationCache
               identity={id}
+              admission={admission}
+              showViewportPreview={options.showViewportPreview}
+              onViewportPreviewInvalid={() => invalidViewportPreviews++}
               resumeContent={resumeAtRoot ? resumeProbe : undefined}
               loading={options.loading ?? false}
               visible={options.visible ?? true}
@@ -231,6 +280,7 @@ async function fixture(resumeAtRoot = false) {
                 scope: options.scope ?? 'store/window',
                 revision: options.revision ?? '1',
                 readActive: options.readable ?? true,
+                warmViewport: options.withWarmViewport,
               }}
             >
               <Probe
@@ -239,6 +289,7 @@ async function fixture(resumeAtRoot = false) {
                 nodes={options.nodes}
                 mediaBytes={options.mediaBytes}
                 withViewport={options.withViewport}
+                withWarmViewport={options.withWarmViewport}
                 repeatMediaRegistration={options.repeatMediaRegistration}
               />
             </ConversationCache>
@@ -261,6 +312,63 @@ async function fixture(resumeAtRoot = false) {
     },
   };
 }
+
+test('oversized live history keeps a scoped passive viewport and hands off to the real reader', async () => {
+  const f = await fixture();
+  const view = { scope: 'store/window', revision: '1', readActive: false, warmViewport: true };
+  try {
+    await f.render('a', {
+      text: 'Live answer in A',
+      mediaBytes: 9 * 1024 * 1024,
+      withWarmViewport: true,
+    });
+    await f.paint();
+    await f.render('b', { text: 'Only B', withWarmViewport: true });
+    expect(f.host.textContent).not.toContain('Live answer in A');
+    expect(f.released).toEqual(['a']);
+    expect(f.admission.current?.('unknown', view)).toBe(false);
+    expect(f.admission.current?.('a', { ...view, revision: '2' })).toBe(false);
+    expect(f.admission.current?.('a', { ...view, warmViewport: false })).toBe(false);
+    expect(f.admission.current?.('a', view)).toBe('viewport');
+    const replacement = await f.render('a', {
+      text: 'New A answer',
+      loading: true,
+      readable: false,
+      withWarmViewport: true,
+      showViewportPreview: true,
+    });
+    const preview = f.host.querySelector('.conversation-viewport-preview')!;
+    expect(preview.getAttribute('aria-hidden')).toBeNull();
+    expect(preview.textContent).toContain('Live answer in A');
+    expect(preview.textContent).toContain('real code');
+    expect(preview.textContent).not.toContain('stale tool status');
+    expect(preview.querySelectorAll('button, a[href], img')).toHaveLength(0);
+    expect(replacement.closest('fieldset')?.hasAttribute('inert')).toBe(true);
+    expect(f.reads.has('a')).toBe(false);
+
+    f.resizePanel(660);
+    await f.render('a', {
+      text: 'New A answer',
+      loading: true,
+      readable: false,
+      withWarmViewport: true,
+      showViewportPreview: true,
+    });
+    expect(f.invalidViewportPreviews).toBe(1);
+    expect(f.host.querySelector('.conversation-viewport-preview')).toBeNull();
+    const confirmed = await f.render('a', {
+      text: 'New A answer',
+      readable: true,
+      withWarmViewport: true,
+    });
+    expect(confirmed).toBe(replacement);
+    expect(confirmed.closest('fieldset')?.hasAttribute('inert')).toBe(false);
+    expect(confirmed.textContent).toContain('New A answer');
+    expect(f.reads.has('a')).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
 
 test('display restoration is visible to its owner while the retained tree stays unauthorized until readmission', async () => {
   for (const resumeAtRoot of [false, true]) {

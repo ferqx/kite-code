@@ -270,6 +270,8 @@ Core 保存原 Session 的 `authorization.check` Command 和无 Run Model，复�
 
 唯一 Loop 的主 Run 无总期限或累计额度，子 Run 激活后固定 30 分钟，包含等待后代的时间。暂时性 Model 失败沿本页模型重连边界最多重连5次，保留原失败 Execution 血缘并响应取消。长度截断的纯文本作为真实响应段保留并继续，截断工具批次零派发，摘要长度截断不发布。来源／能力变化可反复重新准备。完成治理不以重复诊断 key 代替当前必要条件核验。Shell 只有明确 `timeoutMs` 才有单次总期限。
 
+子轮次的持久期限到达时，Runtime 启动原 `deadline-${runId}` 取消并立即向该轮本地执行发送停止信号。轮次异常路径等待同一取消写入后再结算。停止的部分回复、已保存工具结果与仍未知的副作用保留原事实。[期限回归](test/isolated/child/deadline-runtime.test.ts)持有实际 SQLite 取消写入，核本地 Model 已退出，而原轮次仍等待取消事务；释放后核原请求和准确期限原因。
+
 长度续写请求遇到可重试 Provider 失败时，Runtime 仍从当前持久历史、真实人类补充、权限、工具和 Host Sources 重新准备，只恢复 Loop 的准确临时续写尾项。该尾项须绑定同 Store/Session/Run/工作/原 Command 的成功纯文本 length Execution；完整原输出与新历史中的唯一原 assistant 正文一致才允许追加。若当前已发布压缩已准确覆盖该原 assistant，则验证同 selection 的覆盖上界、原正文或完整 descriptor 及当前真实摘要后退役旧尾项，沿新摘要继续，不把旧正文灌回窗口。无效证明拒绝继续，普通重试不增加尾项，也不把失败尝试的部分文本加入上下文。[长度后重试回归](test/isolated/execution/model-length-retry.test.ts)核超过64KiB原 Artifact、真实 Tool、人类补充及 Source/权限刷新和错工作反例。
 
 Tool 的 `failed`、人工／自动拒绝、adapter 抛异常与 `outcome_unknown` 必须先结算原 Execution 和配对消息，再作为原 call 的准确结果交给下一 Model；不以 Tool 异常或同参连续五次失败结束 Loop，也不新增自动重试。已调用 adapter 后抛异常仍保守保存 unknown，不宣称没有效果。[执行边界](src/execution/index.ts)在adapter catch内建立一次独立纯JSON快照，拒绝循环、BigInt、非有限值、accessor和可执行toJSON，且不运行getter／toJSON；非法返回以 `outcome_unknown / invalid_tool_result` 配对交回，后续校验、status、content与持久结果只用该快照。原失败序列按实际 dispatch 标记记录，来源／能力准备失效不冒充已派发失败；该记录不再是 Run 取消条件。明确用户取消仍停止，无法保存原终态或 authority／Store 损坏仍失败关闭，Loop 不编造结果。[Loop 真实回归](test/isolated/execution/loop-tool-results.test.ts)、[长任务回归](test/isolated/execution/long-running.test.ts)与[原 Run 接续](test/isolated/recovery/run-resume-runtime.test.ts)核原配对、五次以后正常解释、零自动重放及持久边界；决定与历史替代范围见[工具结果与 Loop](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
@@ -332,6 +334,8 @@ MCP 连接 Job 的生命周期可能覆盖整个会话，不占普通 Shell 的�
 长期使用按历史累计与当前活动分别处理。Run 执行安全观察完整流式核历史及递归成员并增量计算原 revision，成功历史不再有4096条总量门槛；实际未确认的工具／Job 集合仍保有限安全诊断，不能以截断列表授予安全。Session/Run/Execution取消在原单事务中分页解析完整域，子树去重并核 root/Workspace，取消不再因256个历史子会话或4096项历史而被拒绝。child 创建不再按 root 的累计 Session 数拒绝，实际并发、父子资源顺序、权限、generation 和每 Run 30 分钟截止保持。[成功历史](test/isolated/storage/run-execution-safety-history.test.ts)、[完整取消](test/isolated/storage/cancellation-history.test.ts)和[真实子任务累计](test/isolated/child/history-runtime.test.ts)分别核这些边界，短时加速回归不代表已经运行数天或数周。
 
 Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍有 holder 或 waiter 的原 Semaphore。最后许可归还或没有取得许可的取消结束后，核空闲和 Map 中的原对象身份再删除键；handoff 继续保留预留许可，迟到重复 release 不能删除同 key 的新 owner。serial→slot 获取和逆序释放保持，未确认 Job 仍保留其原 permit。
+
+每个主会话和每个子会话各有 4 个内置 Shell Job 槽。Core 以持久 Job 的原 Session ID 分配等待和清理，跨轮次仍归同一个 Agent。浏览器、视觉工具及其进程容量观察使用 `processConcurrency`（默认 4）。Shell 槽位在该次 Job 及实际资源清理完成后才可供同一 Session 的下一条命令使用。[逐会话 Shell 资源回归](test/isolated/tools/shell/process-capacity.test.ts)
 
 [真实串行资源回归](test/isolated/resources/serial.test.ts)沿公共 Runtime／SQLite 完成普通 Tool 的完整结果、第二 Run 取消后的原 unknown 事实和冷只读原 View／metadata／cursor，另用同一原 owner 核排队取消、独立键、handoff、旧 release 与新 owner。空闲索引归还不代表原 RSS 或整个 Runtime 资源资格。
 

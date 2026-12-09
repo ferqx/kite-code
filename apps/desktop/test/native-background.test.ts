@@ -1358,6 +1358,46 @@ test('pending same-scope directory permits only fresh exact child readonly from 
   }
 });
 
+test('cold exact child detail verifies the selected root without waiting for its first directory', async () => {
+  const f = pendingChildDirectoryFixture();
+  f.port.listAllBackgroundExecutions = async () => {
+    throw Error('unrelated_directory_failure');
+  };
+  const read = (rootSessionId = 'root', viewSelection = 1, childSessionId = 'child') =>
+    readNativeBackgroundChild({
+      bridge: f.bridge,
+      generation: 1,
+      storeId: 'store',
+      exact: { executionId: f.item.execution.id, childSessionId },
+      signal: new AbortController().signal,
+      isCurrent: () => true,
+      environment: { rootSessionId, viewSelection },
+    });
+  try {
+    await expect(f.environment.open('unavailable-first-directory')).rejects.toThrow(
+      'unrelated_directory_failure',
+    );
+    const child = await read();
+    expect(child.messages).toEqual(f.rows);
+    expect(child.item.childRun?.id).toBe('original-child-run');
+    expect(child.upperSeq).toBe('2');
+    await expect(read('other-root')).rejects.toMatchObject({
+      code: 'background_observation_changed',
+    });
+    await expect(read('root', 2)).rejects.toMatchObject({
+      code: 'background_observation_changed',
+    });
+    await expect(read('root', 1, 'other-child')).rejects.toMatchObject({
+      code: 'background_child_unavailable',
+    });
+    expect(f.calls.filter((call) => call === 'GET child-view child')).toHaveLength(2);
+    expect(f.calls.every((call) => call.startsWith('GET'))).toBe(true);
+  } finally {
+    f.environment.release();
+    f.main.release();
+  }
+});
+
 for (const boundary of ['failed', 'closed', 'new-scope'] as const) {
   test(`prior child readonly candidate is revoked when pending directory is ${boundary}`, async () => {
     const f = pendingChildDirectoryFixture();

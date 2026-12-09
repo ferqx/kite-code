@@ -125,7 +125,7 @@ export class BrowserClient {
     );
     this.require('sessions');
     if (generation !== this.networkGeneration) throw new ClientError('browser_identity_mismatch');
-    validateDirectoryPage(page, frozen.storeId, frozen);
+    validateDirectoryPage(page, frozen.storeId, frozen, 'scanned');
     if (frozen.snapshotCursor !== undefined && frozen.snapshotCursor !== page.snapshotCursor)
       throw new ClientError('directory_identity_conflict');
     const seen = new Set<string>();

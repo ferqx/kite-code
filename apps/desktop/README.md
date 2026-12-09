@@ -243,7 +243,7 @@ CDP重载后曾出现原生窗口／View均报告可见而文档为hidden，原�
 
 2026-11-09，Windows x64／Bun1.4.4，`4a527742c` 加当前工作树：Controller、Native caller、执行 scope、历史和会话五份完整文件在宿主共109项／986断言通过；两份 transcript／history-presentation DOM 完整文件共49项／970断言通过。可控权限 gate 证明它未释放时原 Run completed 与较新同 Run running 均可发布，旧 selection 仍不含权限；突发事件最大在途 View GET 为1，当前选择未追赶外会话水位。旧链路同 gate 下151ms观察窗内零后继 View GET；新链路单样本执行发布约0.4ms，只是本地替身的因果证据，不是实际 Service／Provider 启动预算或性能分布。最终渲染微调已按上述两份完整 DOM 文件复验；这是早期受控gate结果；后续可见窗口过程已在前述段落归位，不扩展安装版、远端模型或其他平台资格。
 
-[NativeDirectoryProjection](src/native-presentation.ts)将目录中已保存的 `activity.updatedAt` 传给 Sidebar。Fork 使用存储层已记录的创建事件时间，后续消息更新接管排序。刷新和重开沿用目录返回的同一时间。[目录回归](test/native-directory.test.tsx)覆盖发布时间、刷新和重开的排序。
+[NativeDirectoryProjection](src/native-presentation.ts)将活动 Run 的 `activity.run.sortAt` 传给 Sidebar，兼容缺少该字段的目录。终态后传已保存的 `activity.updatedAt`。Fork 使用存储层已记录的创建事件时间，后续消息更新接管排序。刷新和重开沿用目录返回的同一时间。已有可读历史基线并且 Main 确认当前选择及权限时，权限选择器可在后续消息补读期间提交。服务端仍用原权限观察号和版本确认写入。[目录回归](test/native-directory.test.tsx)覆盖发布时间、刷新和重开的排序。
 
 2026-11-09，Windows／Bun1.4.4：目录与两份隔离 Sidebar 回归分别运行，共24项537断言通过；Desktop／UI 类型、四文件 Biome、文档结构与影响检查通过。Chrome156 的实际投影／Sidebar 生产样式隔离夹具按空项发布、刷新、消息时间接管逐步观察，145个连续动画帧中新增行始终第一、单份且保留原节点；阶段截图已核对，页面错误为0。不以该受控目录过程代替真实 Service／Electron 端到端或其他平台验收。本机原始证据已缺失。
 
@@ -1314,7 +1314,7 @@ Windows 本机使用生产组件和受控读取验证：Electron 44.3.0 的短�
 
 ## 原消息文件路径与常规摘要
 
-Markdown 文件引用复用 `messageFile.open`，可选正整数行号独立于路径传递。Windows Main 通过系统关联查找 VS Code，然后在原来源、工作区、普通文件和 frame 校验通过后，直接把文件作为参数交给注册的 `Code.exe`。使用 `--reuse-window` 复用最近使用的窗口，带行号时传 `--goto`。macOS 的 VS Code 行号定位使用固定 `vscode://file` 入口，其余编辑器继续打开文件。[文件回归](test/native-file-changes.test.ts)覆盖可选行号校验、编辑器参数、放行前 frame 复核，以及正文链接和工具回执各自的路径校验。[浏览器夹具](test/markdown-content-browser-runner.fixture.ts)覆盖流式闭合、深浅主题、窄列换行、悬停／焦点提示、激活和缓存返回。编辑器参数见 [VS Code 文档](https://code.visualstudio.com/docs/configure/command-line#_core-cli-options)。
+Markdown 文件引用复用 `messageFile.open`，可选正整数行号独立于路径传递。Windows Main 通过系统关联查找 VS Code，然后在原来源、工作区、普通文件和 frame 校验通过后，将编码后的 `vscode://file` URI 和可选行号交由系统注册关联处理。超过 Windows URL 长度上限的目标沿已核实的编辑器可执行文件及独立参数打开。VS Code 管理窗口复用、退出后重开和本地文件 URI 的打开确认。macOS 的 VS Code 行号定位使用固定 `vscode://file` 入口，其余编辑器继续打开文件。[文件回归](test/native-file-changes.test.ts)覆盖可选行号校验、编辑器关联交接、放行前 frame 复核，以及正文链接和工具回执各自的路径校验。[浏览器夹具](test/markdown-content-browser-runner.fixture.ts)覆盖流式闭合、深浅主题、窄列换行、悬停／焦点提示、激活和缓存返回。文件 URI 格式见 [VS Code 文档](https://code.visualstudio.com/docs/configure/command-line#_opening-vs-code-with-urls)。
 
 2026-11-30，macOS arm64／Electron 44.3 的[源码外候选窗口](test/isolated/native-bundle.test.ts)在首次运行和冷开后均先点击缺失文件，关闭 Toast，再点击项目外带中文及空格的图片链接。实际预览视图完成解码，文件名为 `.jpg` 的 PNG 保持原显示名称。原消息节点继续保留，关闭标签后预览退出，两次读取均未增加模型请求。路径夹具另核项目内外绝对及相对路径、符号链接、私有目录拒绝和失效会话。同一套件之后的独立启动诊断步骤等待「保存诊断」超时，整套用例未通过。
 
@@ -1584,6 +1584,42 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 单题题目显示在工具行，展开区显示答复。多题展开区逐题显示题目和答复。Windows Chromium 150% 的 900px 与 380px 视口对照核对展开、收起和重开，单题答复相对工具行标题的缩进由 26 CSS px 降为 4 CSS px。
 
 ## 会话消息渲染验证
+
+工具历史在 [NativeToolPresentation](src/native-tool-messages.tsx) 保留同一范围内已核实的终态展示对象。工具自身回执变更时按原身份更新。展示事实或工具顺序实质变化时核算快照预算，回复分片和会话切换沿用已核快照。历史工具渲染按原消息身份取得已核事实。折叠详情和悬停准备见 [共享 ToolActivity](../../packages/ui/README.md#原桌面展示层)。
+
+2026-12-09，Windows 同机隔离安装 `4e83dd3c` 和 `103b1d55`，启动后首次打开各有 600 轮的测试会话。两个会话共 2,392 条已保存的工具回执。会话就绪后固定等待 2 秒再切换，两版各测 8 次。首次打开单样本为 4,423 → 4,469 ms，热切回 P50／P95 为 565／621 → 566／741 ms，锚点偏移均为 0 物理像素，采样未出现加载、串会话或重复内容。快速连续切换的独立对照首次打开单样本为 5,115 → 4,418 ms，热切回 P50／P95 为 92／371 → 79／342 ms，原锚点偏移为 0。这项测量覆盖真实存档历史切换。活跃回复时终态 Shell 正文保留、零重复读取和原回执修订接管另由 [工具 DOM 回归](test/isolated/native-tool-messages-dom.test.tsx) 核对。
+
+[Native 选择接管](src/native.tsx)在 Main 确认冷会话后并行准备模型和已保存草稿，两个结果就绪后仍由同一次选择发布。[上下文估算](src/native-context-usage.ts)返回同一会话时，在新历史水位读取期间保留已经核实的估算，同时核对 Store、历史范围、上下文选择和模型配置。已保存成功轮次的「用时」可先展开已核实的过程，等待中的工具结果在原位接入。[选择回归](test/isolated/native-session-shell-dom.test.tsx) · [估算回归](test/isolated/native-context-usage-dom.test.tsx) · [思考轮次回归](../../packages/ui/test/desktop-reasoning-turns.test.tsx)
+
+[重连行投影](src/native-model-connections.ts)按原执行顺序和轮次建立索引，一次合并重连行。原请求缺失时沿已核实的重连关系定位，多个重连仍按各自在轮次中的证据顺序显示。[转写接管](src/native-transcript-display.ts)一次合并新到的生命周期行，保留已经核实的正文、工具分组和仍适用的原节点身份。[历史缓存](src/native-history-cache.ts)对未变的消息快照复用原大小估算，更新后的快照仍按同一容量限制计算。
+
+[历史 Run 核对](src/native-transcript.ts)沿当前选择分批读取，核实后合并发布一次。实时执行事实沿原观察独立发布，读取失败时保留已经核实的事实，切换后忽略旧选择的迟到结果。输入事实完全相同的转写复用已有投影。阅读定位优先使用可见消息本身的位置，在运行记录改变外层分组时保留原消息。仅在重开或正文及折叠状态变化时同步校对位置，异步正文尺寸仍由视口观察器处理。[分批核对回归](test/isolated/native-transcript-dom.test.tsx) · [阅读定位回归](../../packages/ui/test/isolated/desktop-conversation-window.test.ts)
+
+2026-12-09，Windows x64／Bun 1.4.4，同一进程分别用 HEAD `fae4e2761` 和本次实现交替执行合成负载，预热后各取 5 次的中位数。4,000 个已保存轮次各有一次重连时，重连行投影由 2,026.13 ms 降到 14.00 ms（约 145 倍）。在 4,000 条消息中接入逐轮时序记录由 323.23 ms 降到 5.03 ms（约 64 倍）。同一份含 4,000 条消息的快照反复退回缓存 50 次，含首次估算由 171.16 ms 降到 3.44 ms（约 50 倍）。这些数据只计本地函数，未包含服务读取、页面绘制或模型等待。原消息身份、跨轮重连位置与缓存边界在[转写回归](test/isolated/native-transcript-dom.test.tsx)、[历史交接回归](test/isolated/native-history-presentation-dom.test.tsx)和[缓存回归](test/native-history-cache.test.ts)核对。
+
+同机 [Chrome 缓存切换](test/session-cache-performance-browser-runner.fixture.ts)各执行 20 次，干净 HEAD 的 P95 为 78.81 ms，本次早期候选为 72.70 ms。两次均通过缓存节点、草稿、阅读位置和迟到回执检查，无页面错误。两组仍高于原 32 ms 门槛。
+
+本轮跟踪定位到缓存重挂载后的阅读定位在同一提交内重复测量，以及激活时的额外渲染。移除重复测量和缓存切换中的渲染期状态更新后，Windows Chrome 158.0.8127.108 的原生产夹具以 20 次切换复测，P50 为 22.55 ms、P95 为 28.70 ms，通过原 32 ms 门槛。该环境中干净 HEAD `fae4e2761` 的 P95 为 29.11 ms，上一版候选为 34.89 ms。连续画面、原正文节点、草稿和阅读位置断言通过，页面错误为零。
+
+2026-12-09，同一 Windows Electron 和配套 Service 用真实 SQLite 在两个各有 600 个已保存轮次的会话之间往返。每版在实际 Git Bash 任务运行期间发出 8 次窗口点击，记录目标正文和私有草稿首次一起出现在合成画面的耗时。上一工作树版本的 P50／P95 为 6,798.89／10,477.61 ms，本次候选为 4,948.87／5,640.15 ms。手动阅读的原消息与位置误差不超过 1 px 的次数从 3／8 到 8／8。两版在目标出现后均未绘制另一会话正文，未出现页面脚本错误。候选的主要开销仍是超出 DOM 保留预算后重建整段正文并核对阅读位置。该对照使用本机隔离 Profile、构建自对应源码的桌面应用和受控 Provider，测量范围是这一有后台负载的长会话切换。
+
+候选窗口另核实，两个长会话各约 5.28 万个 DOM 节点，超过单会话 1 万和非活动会话总计 2 万节点的保留上限。离开前两个会话各有 1,200 个已测量行高，重新打开时两个会话都重建了原视口和会话树。行高依附原节点，首轮布局的范围仍覆盖重新创建的正文。
+
+后续优化为已完整测量的回访历史保存轻量行几何，使用[共享 Conversation](../../packages/ui/src/desktop/Conversation.tsx)先挂载原阅读区域，再补齐完整时间线。继续使用原 DOM 缓存限额。在 Windows Electron 的两次同规模后台 Shell 探针中，首个目标画面为 349.45 ms 和 369.31 ms，首次正确画面分别挂载 18 行和 17 行（含首尾占位），两次核对原消息、位置和私有草稿。该探针使用源码构建、配套 Service 和受控负载。
+
+同环境另用普通安装包 `284ad9c9` 与 `4640dc83` 核对长会话回访。两版各在实际 Git Bash 任务运行期间，用鼠标往返两个各有 600 轮的会话 8 次。Windows UI Automation 从物理点击开始，核对目标原消息、私有草稿和原阅读位置，P50 为 2,995.92 → 342.83 ms，P95 为 3,071.17 → 384.46 ms。原阅读锚点最大误差为 0 → 1 个物理像素，两版均核对 Shell 正常释放与客户端正常退出。该计时包含辅助功能观察成本。前述源构建探针另测实际合成帧。
+
+离线安装器的最终载荷 `ed799900` 隔离安装后，与 `284ad9c9` 在同机沿原 600 轮负载各测 8 次。两版都以 Windows UI Automation 调用侧栏按钮，P50 为 3,104.61 → 356.89 ms，P95 为 3,168.87 → 477.27 ms。新版保留对应草稿与原正文，阅读锚点最大误差为 1 个物理像素。短 PowerShell 从点击发送到最终回复可见的中位数各取 3 次，为 3.370 → 3.478 秒。取消后原进程退出且原暂存目录清理，同级子 Agent 正常完成。正常退出后冷重开可读回两条原子 Agent 正文，模型请求重放数为零。诊断也观察到两版出现空白启动窗口，后续同制品成功再次启动，空白触发条件尚未确认。
+
+长会话从侧栏切回时，[Native](src/native.tsx)只为同一已核实会话准入上次可见的正文和配套草稿。超出整页缓存预算的会话可回显一屏只读文字，正文读取权限、输入权限和工具请求仍由当前视图决定。主进程确认目标后，历史仍在追赶时保留回显，直到正式正文就绪或实际读取权限失效。[历史读取](src/native-history.ts)从已完整应用的游标继续追赶，后续变更仍在到达时也能保存这个检查点，部分增量页和失败读取不会取得新检查点。进行中的同一回复如果保有原行身份和尺寸条件，正式正文也按原阅读区分批接管。主进程 [Run 元数据读取](electron/tool-messages.ts)按页限制并行数，在当前准入下复用仍对应原消息的本地终态，继续查询活动轮次。复用遇到历史代次、连接身份或授权边界变化时撤销。
+
+2026-12-09，Windows 同机隔离安装 `ed799900` 和 `4e83dd3c` 后，用两个各 600 轮的真实 SQLite 会话验证进行中的回复。两版各测 4 次尾部跟随和 4 次手动锚点，窗口为 1672×1183 物理像素。离开约 5 秒时切回，期间由本机 Provider 按相同触发节奏送入分片。Windows UI Automation 核对目标正文、草稿、加载提示、后续顺序和阅读锚点。尾部首次可读 P50／P95 从 2,898／2,977 ms 到 472／509 ms，最新分片可见从 2,898／2,977 ms 到 1,890／3,222 ms。手动锚点正文首次可读从 2,947／3,053 ms 到 489／507 ms，新版四次原锚点及收到下一分片后均为 0 px 偏移。新版返回采样没有整页加载，三个预期正文标记缺失样本出现在首次可读前，三个样本均保留准确草稿。两版各有一个原始模型请求，41 个分片按原顺序保存。新版个别追赶仍超过 3 秒，回程分片从本机发出到持久变更记时仅 1–2 ms，等待位于其后的读取和呈现链路。新版首次安装启动遇到空白窗口，独立重试完成测量。两版测量结束后未观测到测试自动化请求的正常退出，隔离进程组已清理。
+
+相同候选渲染器在隔离 Windows Electron 窗口中录下一次 2,316 ms 的切回主线程长任务。CPU 采样指向缓存宿主的面板几何读取、历史分批布局的尺寸核验和流式尾部对齐。试验 `88aa8b3b` 将面板复核改为由尺寸变化触发，安装复测仍有超过 3 秒的追赶，Bravo 的历史锚点在六次可读回访中偏移 150 个物理像素。另一次准备阶段已保存新分片，发送后视口停在第 595 轮。本次撤掉该试验，交付 `4e83dd3c`。
+
+同机生产 CSS 的独立 Chrome 窗口中，用 850 段、约 69,124 px 高的合成思考正文交替测量关闭。恢复原高度过渡时，从点击到收起的四次中位数为 540.45 ms，启用超长正文直接收起后为 163.28 ms。记录的最长帧间隔中位数由 296.75 ms 降到 163.28 ms。核对了鼠标与 Enter、标题位置、原按钮焦点、回复只出现一次、重新展开后的完整正文，以及较短正文和系统减少动态效果。数据范围是单条思考正文收起。[共享折叠实现](../../packages/ui/README.md#原桌面展示层)
+
+在同样规模的隔离 Chrome 生产样式夹具中交替重开单条已完成的超长思考。保留原高度过渡时四次中位数为 639.85 ms，同一视口下直接展开为 410.50 ms。四次候选重开均到达完整正文高度，原焦点、末尾内容和唯一最终回复保持。此处计时包含重建正文，范围是重开该条思考。
 
 [Native 首屏](src/native.tsx)在历史预览路径中，检测已确认失败、停止或中断的默认展开轮次是否正在核对已保存的工具回执，并复用 [SessionPage 首次展示](../../packages/ui/src/desktop/SessionPage.tsx)的 250 ms 等待窗口。增量追赶期间，已核实基线的 Run 与已保存工具回执沿当前选择只读并行核对。发送和实时工具读取继续使用原有准入条件。历史追赶期间暂缓写操作，选择恢复仍按主进程实际读取状态触发。原结果及时就绪时与正文同一帧发布。读取失败或超出等待时间时先发布已核实内容，后到结果沿原轮次更新。缓存中已可见的工具行直接恢复。定向[历史回归](test/isolated/native-history-presentation-dom.test.tsx)覆盖原回执、核对失败、慢读退路和增量追赶。
 
@@ -1879,7 +1915,7 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 
 [Main reader](electron/tool-messages.ts)的 toolMessages.contextUsage沿原有限IPC只接受一个已观察的完整助手Message ID，复用原read lease、关闭与退出释放；核准确当前Store、Session、Run、成功Model Execution、消息正文与来源后，调用现有 getContextEstimate，只回传模型、上下文选择、估算来源、输入／窗口数字和本地分项。原请求证据不足时，Main 核对准确原 Run 配置中唯一匹配的冻结模型窗口并单独回传，分子保持未知。响应前用轻量 Session 状态核 Store、选中会话、工作区和上下文选择，并复核原消息身份。旧服务由 SDK 选择完整 View。Renderer 只接收数值，不写入、不初始化Provider、不启动模型。这个用户可见的数值展示不开放测试Context面板。压缩发布后且当前选定上下文没有新增内容时，圆环和摘要直接消费同一会话快照中的压缩后统计。实时压缩行等待同一 View 的发布确认，避免先显示新记录再切换圆环。新内容进入上下文后，圆环和摘要在估算刷新期间保留已核实的压缩值。已确认的压缩重置使旧压缩值和同一助手消息的等待状态失效，允许重新查询展开后的窗口。Main 使用服务已核实的当前输入估算总量，并保留实测基线来源和本地分项。当前模型配置与原请求配置的标识一致时，Renderer 采用实测基线。切换模型、同 ID 改接配置或缺少匹配证据时，使用本地分项和当前模型窗口。配置标识只用于同一配置的相等校验。分子未知时仍可显示已核实的窗口。API的完整历史预测、实测基线和来源限制归 [Core owner](../../packages/agent/src/context-estimate.README.md)，未发送草稿、重新捕获的项目来源与随后模型／工具配置变化不在该预测内。
 
-普通回合结算后，相同上下文的 Main 查询从 Service 获得保存的数值及当前观察游标。重开不需要重建原模型输入和所选历史。旧回合、进行中的回合或新上下文仍可实时估算。Main 保持原消息、模型、读取租约与选区核对。 [回合统计与失效](../../packages/agent/src/context-estimate.README.md#回合结算)
+普通回合结算后，相同上下文的 Main 查询从 Service 获得保存的数值及当前观察游标。重开不需要重建原模型输入和所选历史。旧回合、进行中的回合或新上下文仍可实时估算。对于最新助手消息只有有界预览的旧长会话，Main 用同一原成功 Model 回执中已取得的正文核对预览记录的字节数和摘要。核实后可在完整正文加载前显示估算，摘要异常时保留未知。原选区、水位和读取租约仍逐次核对。 [Main 数值回归](test/native-tool-messages.test.ts) · [回合统计与失效](../../packages/agent/src/context-estimate.README.md#回合结算)
 
 macOS 实际窗口回归检查压缩前后的原消息、退出后重开的上下文、活动压缩进度、模型切换和选择隔离。原版本与本次改动均复现旧测试在模型切换时期待沿用实测基线。测试现核对 Main 返回的同一份本地分项合计、新模型窗口和圆环在切换过程中持续显示有效数值。 [实际 Electron 场景](test/isolated/native-compression-electron.test.ts)
 
@@ -2268,6 +2304,12 @@ Shell 详情沿右侧预览布局。顶部显示任务状态，命令与日志�
 
 只有 Session 的导航可先等待当前共享目录，等待属于本次导航并可独立取消。首次完整目录返回后，唯一同 Session carrier 才形成准确 pin；缺失或多个候选明确失败，后来的目录不能替这次失败选择目标。已绑定的导航、刷新和缓存继续使用该 execution，新 follow-up 不改投；只有用户再次明确打开才重新选取。连续切换及时退役旧等待，不关闭共享目录 owner。[导航回归](test/isolated/native-session-navigation-dom.test.tsx)同时核目录未返回时的100次切换、歧义拒绝及后续 carrier 不替换原目标。
 
+当前根的入口提供准确 Execution 和 child Session 时，首次目录仍在读取或读取失败也可以打开右侧详情。没有完整目录中对应项时，Main 按当前选择、根和准确 Execution 发起定点只读查询，Service 核原主体与血缘，Main 复核 child Session、原 Run 和读取前后的绑定。连接或权限实际不可用时，已打开的详情在内容区反馈读取失败。恢复同一选择后自动重新校准。该查询仅供读取子记录，停止、Job 输出与全局总览仍走各自原观察。[冷读回归](test/native-background.test.ts)核首份目录失败时可读、旧选择与错根或错 child 拒绝，以及零业务写入。
+
+子详情的展示缓存带上次核实的读取时点。校准或读取失败期间冻结保留正文的时钟；准确原子轮的活跃计时有持久 deadline 上界，保存的完成耗时继续使用 Run 原起止时间。自动超时的原因跟随准确已保存轮次，重开仍可看见。子 Run 取消而 carrier 尚未结算期间，摘要呈现「正在停止」，结算后沿 carrier 事实发布终态。子详情按消息 ID 索引已核实的工具、文件及正文句柄。[子详情时序回归](test/isolated/native-environment-child-recovery-dom.test.tsx)核缓存挂起、校准、落库终态与正文同屏；[环境回归](test/native-background-panel.test.tsx)核取消向终态交接。
+
+2026-12-09，Windows x64／Electron 44.3.0，在独立合成 Store 上以源码构建的 Native 窗口运行真实 Main、preload、renderer 和配套 Node Service。两个独立进程先后打开同一父历史，均可展开原「用时」，并从摘要打开完成和超时取消的子详情。四次打开耗时 265–295ms，观察到原正文和超时原因，未出现欢迎页、重复正文或错误闪现。关闭重开后核原 Run、Model 与委派计数，零重放。该证据覆盖应用窗口重开与历史读取，Windows 安装器、注册、升级及签名的状态归[发布 owner](docs/native-release.md#windows-managed-native-当前实现)。
+
 准确 carrier 已在同范围完整目录中核实后，首次打开不再排在后续全目录刷新之后。Renderer 在刷新在途保留上一完整 facts，仅对已 pin 的同 Execution／child Session 发起只读接纳；Session-only 或未知目标仍等待完整目录唯一解析。Main 为 child-only 读取保留最近一个完整同根观察，覆盖目录替换在途，以及 Main 已发布／正常关闭目录但 Renderer 尚未提交新观察的交接窗口；按请求 observation ID 选择准确候选。仍重新核准确 carrier、祖先与 child 绑定、固定上界完整历史及正文；失败、未完成取消、reset、scope 变化及超出上一代观察均失效。停止、Job输出等入口不使用这份候选，旧观察不能授予操作资格。加载期先显示准确目录已有的 child 名称，首次正文仍须完整核验后发布。[Main 回归](test/native-background.test.ts)与[首次进入 DOM](test/isolated/native-session-navigation-dom.test.tsx)持有替换目录，核原 child 独立读完、标题与原 Run 不变、成功 publication／close 交错时两次 exact 核验，以及失败／取消／身份／范围／超代观察拒绝和零业务写入。
 
 Main 从实际选中根的 controller snapshot 固定 Store／subject／generation／rootSessionId／viewSelection，复用 [NativeBackground](electron/background.ts)与原完整 reader。封闭 IPC 的 `surface: environment` 仅选择这份 Main 观察，不接收 renderer 根 ID 或路径；它与全局总览有独立读取生命周期，选中根变化只释放环境读取，旧停止资格失效。SSE 或显式刷新触发 GET，完整成功后才发布。页面仅缓存最多八个同代次／Store／根的展示快照，每份最多512KiB；没有 observation、完整输出或提交意图。失败保旧名称和状态，停用停止入口；准确停止继续走原 durable caller，未知／在途原取消不换 ID 重发。
@@ -2275,6 +2317,8 @@ Main 从实际选中根的 controller snapshot 固定 Store／subject／generati
 父会话在 [NativeDesktop](src/native.tsx)、子详情在独立 [NativeChildDetail](src/native-child-detail.tsx) 分别选择各自消息和已核实事实，再沿相同的活动工具映射、[desktopTranscript](src/native-transcript.ts) 轮次投影和[工具聚合](src/native-tool-messages.tsx)装配消息，复用共享 Conversation 及正文／工具回调；[SessionPage](../../packages/ui/src/desktop/SessionPage.tsx)同时承载主会话和当前子标签。父历史的展示缓存和未落库首发消息保留原适配。已核实的轮次过程、耗时、终态、最终回复、Markdown 与全文复制沿相同组件呈现；子标签不提供输入、审批或文件打开动作，父会话控件保留原权限门禁。完整 child reader 每次读取固定消息上界并核 ModelOutput 的 EOF／SHA／UTF-8 后显示。宿主将已验证 snapshot 交给 `ModelOutputMessage.verifiedSnapshot`，组件再次核准确出处和字节数，直接呈现已读正文与活动前缀。全局观察修订驱动目录和子详情更新，各自只有一个在途读取，期间变化合并为一次尾随读取，避免持续输出反复中止 GET。活动子页沿同一 context selection 的完整稳定消息前缀重读尾部；Main 核当前父子绑定，context 变化回退全量。公开已完成消息不可由 partial 写路径更新，未完成消息及正文必须重读；后台总览不使用增量游标，保持原完整固定快照。
 
 当前根环境的 [Main child reader](electron/background.ts)在同一已验证快照内附带只读 `presentation`：消息所需的原 Run、准确 Tool 回执和精简的活动执行事实。历史 Run 超出当前 View 时按原 ID 读取；Fork／Include 封存来源仍不借后来的来源轮次补终态。父历史 reader 与 child reader 共用 [nativeToolMessageFact](electron/tool-message-fact.ts) 的原执行／正文匹配、唯一请求目标、问答和授权展示校验。增量更新保留已核实的稳定工具事实及旧终态轮次；仍活动的轮次和未收齐回执的工具请求随尾部重读，直到确认终态及原目标，避免原 Run 离开当前 View 后失去展示。普通轮次／工具元数据读取失败仍交付已核实正文并明确提示，可用原刷新入口重新核对；下一次校准从头读取，身份错绑仍拒绝发布。展示数据不参与准确 carrier 的停止准入。后台总览完整日志继续使用原固定快照；其角色／序号诊断壳保留，正文改用同一 [NativeModelOutputMessage](src/native-model-output-message.tsx)，Markdown 准备、完整／不完整输出、原工具调用和 unsupported 处理均由公共组件负责。主页面也使用该 wrapper 的默认 Markdown renderer，仅注入获准的文件打开回调；推理记录仍须 Native 诊断门禁与显式展示请求同时开启。
+
+固定水位的 Model 正文和可独立核验的 Tool 回执各自以最多八个并发 GET 读取，仍按原消息序列发布，沿原读取取消与完整性校验。
 
 2026-10-21，macOS arm64／Bun1.4.2，`3cf44ed0f` 加本次工作树修改：[Main／reader](test/native-background.test.ts)、[环境卡](test/native-background-panel.test.tsx)、[工具事实](test/native-tool-messages.test.ts)、[轮次](test/isolated/native-transcript-dom.test.tsx)、[工具展示](test/isolated/native-tool-messages-dom.test.tsx)、[原始回执](test/isolated/native-tool-receipt-render-dom.test.tsx)、[实际 NativeDesktop 导航](test/isolated/native-session-navigation-dom.test.tsx)、[历史展示](test/isolated/native-history-presentation-dom.test.tsx)、[正文缓存](test/isolated/native-model-output-cache-dom.test.tsx)与[读取归属](test/isolated/native-read-ownership-dom.test.tsx)十个完整文件共122项／1729断言通过；核父子共用消息装配、折叠过程、工具聚合、最终正文／复制、元数据失败保正文、旧活动轮次补核及只读往返，另核诊断完整子日志的共享 Markdown／正文和推理门禁。Desktop typecheck、定向 Biome、统一边界、测试归属和文档检查通过。同一最终工作树的[普通 Electron 流式窗口](test/isolated/native-child-stream-electron.test.ts)通过，沿真实 Service 与受控 SSE 完成100次父／子 A/B 往返；两个子模型各执行一次，最终在途读取为0，未暴露测试诊断入口。不将本机回归推作其他平台或完整安装发行资格。
 

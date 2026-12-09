@@ -78,6 +78,17 @@ function fixture(mode: string, onConflict?: () => void) {
         };
       }
       if (mode === 'order') value.items[0]!.seq = '0';
+      if (mode === 'filtered') {
+        if (!after) {
+          value.items[0]!.seq = '9007199254740991';
+          value.nextAfterSeq = '9007199254740992';
+        } else if (after === '9007199254740992') {
+          value.items = [];
+          value.nextAfterSeq = '9007199254740993';
+        }
+      }
+      if (mode === 'cursor-before-visible') value.nextAfterSeq = '9007199254740992';
+      if (mode === 'cursor-at-upper') value.nextAfterSeq = value.upperSeq;
       return Response.json(value);
     },
     { preconnect() {} },
@@ -119,6 +130,17 @@ test('an opted-in legacy directory without Tool metadata stays readable', async 
   expect(rows.every((row) => row.sourceTool === undefined)).toBe(true);
 });
 
+test('background scan advances across a filtered tail and an entirely hidden page', async () => {
+  const f = fixture('filtered');
+  await f.client.connect();
+  const rows = await f.client.listAllBackgroundExecutions();
+  expect(rows.map((row) => row.execution.id)).toEqual(['one-1', 'two']);
+  expect(f.queries).toHaveLength(3);
+  expect(f.queries[1]).toContain('afterSeq=9007199254740992');
+  expect(f.queries[2]).toContain('afterSeq=9007199254740993');
+  expect(f.queries[2]).toContain('snapshotCursor=1');
+});
+
 test('whole background scan retries from zero at a changed snapshot and retains original Store provenance', async () => {
   const f = fixture('retry');
   await f.client.connect();
@@ -139,6 +161,8 @@ for (const mode of [
   'body',
   'source-mismatch',
   'source-body',
+  'cursor-before-visible',
+  'cursor-at-upper',
 ])
   test(`background scan rejects ${mode} without exposing a prefix`, async () => {
     const f = fixture(mode);

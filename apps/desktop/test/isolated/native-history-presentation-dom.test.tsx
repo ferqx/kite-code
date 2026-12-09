@@ -49,6 +49,7 @@ function fixture(
     missingTools?: boolean;
     lateChild?: boolean;
     historyCatchup?: boolean;
+    permissionDuringCatchup?: boolean;
     openMessageFile?: () => Promise<NativeResult>;
     planningStop?: 'skip' | 'manual';
     skillStop?: boolean;
@@ -135,6 +136,8 @@ function fixture(
   const pending: Record<Reader, (() => void)[]> = { runs: [], tools: [] };
   const pendingChildren: (() => void)[] = [];
   const listeners = new Set<(event: NativeEvent) => void>();
+  let currentPermission: 'accept_edits' | 'auto' | 'full' = 'auto';
+  let permissionRevision = 0;
   const state = (): NativeState => ({
     generation: 1,
     backgroundUnavailable: connectionUnavailable,
@@ -159,6 +162,22 @@ function fixture(
         ? { canReadHistoryPreviews: true, historyCursor: '1' }
         : {}),
       permissionUnavailable: connectionUnavailable || options.permissionUnavailable,
+      ...(options.permissionDuringCatchup && !connectionUnavailable
+        ? {
+            permissionModeFacts: {
+              observationId: permissionRevision + 1,
+              mode: {
+                storeId: 'store',
+                sessionId: selected,
+                scopeSessionId: selected,
+                mode: currentPermission,
+                revision: String(permissionRevision),
+                defaultMode: 'auto',
+                defaultRevision: '0',
+              },
+            },
+          }
+        : {}),
       session: {
         ...session,
         id: selected,
@@ -252,6 +271,8 @@ function fixture(
     async request(request): Promise<NativeResult> {
       requests.push(request);
       switch (request.method) {
+        case 'outputs.sources':
+          return { kind: 'outputs.sources', scope: request.scope, sources: [] };
         case 'outputs.query':
           return {
             kind: 'outputs.page',
@@ -295,6 +316,22 @@ function fixture(
         case 'attach':
         case 'state':
           return state();
+        case 'permission.mode': {
+          expect(request.observationId).toBe(permissionRevision + 1);
+          currentPermission = request.mode;
+          return {
+            kind: 'permission.mode',
+            commandId: 'permission-change',
+            state: 'applied',
+            receipt: {
+              status: 'applied',
+              mode: request.mode,
+              makeDefault: request.makeDefault,
+              revision: String(++permissionRevision),
+              defaultRevision: '0',
+            },
+          };
+        }
         case 'select': {
           selected = request.sessionId;
           revision++;
@@ -1043,7 +1080,47 @@ test('a cold Native view shows the verified baseline while newer streaming reads
   }
 });
 
-test('a readable cold baseline waits for the original tool facts before expanding its saved trace', async () => {
+test('the permission selector accepts a verified mode change while reply history catches up', async () => {
+  const f = fixture(false, false, false, { historyCatchup: true, permissionDuringCatchup: true });
+  try {
+    await f.render(false);
+    await f.until(() => f.pendingHistoryReads() === 1);
+    await f.advanceHistoryTarget();
+    await f.releaseHistoryRead();
+    await f.until(() => f.pendingHistoryReads() === 1 && !!f.host.textContent?.includes(final));
+    await f.until(
+      () =>
+        f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled === false,
+    );
+    const trigger = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
+    const viewport = f.host.querySelector('.conversation-viewport');
+    const document = f.host.ownerDocument;
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(
+        new document.defaultView!.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+      );
+    });
+    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+      (item) => /工作区内修改|Request Approval/.test(item.textContent ?? ''),
+    );
+    expect(option).toBeDefined();
+    await act(async () => option!.click());
+    expect(f.requests.filter((request) => request.method === 'permission.mode')).toEqual([
+      expect.objectContaining({ mode: 'accept_edits', observationId: 1, makeDefault: false }),
+    ]);
+    expect(f.pendingHistoryReads()).toBe(1);
+    expect(f.host.querySelector('.conversation-viewport')).toBe(viewport);
+    expect(f.host.querySelector('[data-permission-trigger]')).toBe(trigger);
+    expect(
+      f.host.querySelector<HTMLButtonElement>('.composer button[type="submit"]')?.disabled,
+    ).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a readable cold baseline expands its saved trace and fills in the original tool facts when verified', async () => {
   const f = fixture(false, false, false, { historyCatchup: true });
   try {
     await f.render(false);
@@ -1059,15 +1136,19 @@ test('a readable cold baseline waits for the original tool facts before expandin
     const reply = f.host.querySelector('.agent-turn-final');
     const elapsed = f.host.querySelector<HTMLButtonElement>(elapsedTrigger)!;
     expect(reply?.textContent).toContain('streamed reply 2');
-    expect(elapsed.disabled).toBe(true);
+    expect(elapsed.disabled).toBe(false);
     await act(async () => elapsed.click());
-    expect(elapsed.getAttribute('aria-expanded')).toBe('false');
-    expect(f.host.querySelector('.conversation-trace-trigger')).toBeNull();
+    expect(elapsed.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector('.agent-turn-content')?.getAttribute('aria-busy')).toBe('true');
+    expect(f.host.querySelector('.conversation-trace-trigger')?.textContent ?? '').not.toContain(
+      '读取了文件',
+    );
 
     await f.release('tools');
     expect(f.host.querySelector(elapsedTrigger)).toBe(elapsed);
     expect(elapsed.disabled).toBe(false);
-    await act(async () => elapsed.click());
+    expect(elapsed.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector('.agent-turn-content')?.hasAttribute('aria-busy')).toBe(false);
     expect(f.host.querySelector('.conversation-trace-trigger')?.textContent).toBe('读取了文件');
     expect(f.host.querySelector('.agent-turn-final')).toBe(reply);
   } finally {

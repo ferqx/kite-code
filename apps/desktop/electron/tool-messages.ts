@@ -5,6 +5,7 @@ import {
   type Message,
   type Run,
 } from '@kite-ai/client';
+import { NativeDisplayCache } from '../src/native-display-cache';
 import {
   contextUsageCandidate,
   modelUsageMessageKey,
@@ -28,6 +29,7 @@ import {
   nativeFileCreationCandidate,
   nativeLegacyShellOutput,
   nativeLiveShellInputFact,
+  nativeMessageMatchesStoredText,
   nativeToolMessageEligible,
   nativeToolMessageFact,
   nativeWebFetchBatchCandidate,
@@ -44,6 +46,8 @@ const shellJobScopeKey = (scope: ShellJobScope) =>
     scope.historyEpoch,
   ]);
 const shellJobWatchLimit = 128;
+const runReadConcurrency = 8;
+type TerminalRunFact = { messageId: string; run: NativeToolRunPage['runs'][number] };
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -67,21 +71,26 @@ const source = (message: Message) =>
 /** Result identity is established by the Execution, never by a repeated toolCallId. */
 export class NativeToolMessages {
   private readonly reads = new Map<string, Lease>();
+  private readonly terminalRuns = new NativeDisplayCache<TerminalRunFact[]>();
+  private runBoundary?: string;
   private shellJobs?: { key: string; watches: Map<string, { cursor?: string }> };
   private readonly client: AgentClient;
   private readonly current: () => NativeToolMessageScope | undefined;
   private readonly messages: () => ReadonlyMap<string, Message>;
   private readonly liveExecutions: () => readonly Execution[];
+  private readonly mayReuseTerminalRuns: () => boolean;
   constructor(
     client: AgentClient,
     current: () => NativeToolMessageScope | undefined,
     messages: () => ReadonlyMap<string, Message>,
     liveExecutions: () => readonly Execution[] = () => [],
+    mayReuseTerminalRuns: () => boolean = () => false,
   ) {
     this.client = client;
     this.current = current;
     this.messages = messages;
     this.liveExecutions = liveExecutions;
+    this.mayReuseTerminalRuns = mayReuseTerminalRuns;
   }
   private watchShellJob(scope: NativeToolMessageScope, id: string) {
     if (id.length > 256) return;
@@ -164,45 +173,89 @@ export class NativeToolMessages {
     const lease = this.open(input),
       { scope } = lease;
     try {
-      await this.client.verifyConnection({ signal: lease.abort.signal });
+      const admission = await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
+      const boundary = JSON.stringify([scope.generation, scope.storeId, scope.historyEpoch]);
+      if (
+        this.runBoundary !== boundary ||
+        admission?.dataAvailability !== 'available' ||
+        !this.mayReuseTerminalRuns()
+      ) {
+        this.terminalRuns.clear();
+        this.runBoundary = boundary;
+      }
+      const key = JSON.stringify([scope.workspaceId, scope.sessionId]);
+      const retained = new Map(this.terminalRuns.get(key)?.map((row) => [row.run.id, row]));
+      const settled = new Map<string, TerminalRunFact>();
+      let reused = false;
       const runs: NativeToolRunPage['runs'] = [],
-        read = new Set<string>();
+        sources = new Map<string, string>();
       for (const id of input.messageIds) {
         const message = this.messages().get(id);
         if (!message || message.sessionId !== scope.sessionId)
           throw new ClientError('tool_message_unavailable');
         // A sealed Fork/Include has a fixed historical boundary. A later source Run is not its terminal fact.
-        if (message.originMessage || !message.runId || read.has(message.runId)) continue;
-        read.add(message.runId);
-        const run = await this.client.getRun(message.runId, { signal: lease.abort.signal });
-        this.check(lease);
-        const current = this.messages().get(id);
+        if (!message.originMessage && message.runId && !sources.has(message.runId))
+          sources.set(message.runId, id);
+      }
+      const entries = [...sources];
+      for (let index = 0; index < entries.length; index += runReadConcurrency) {
+        const batch = await Promise.all(
+          entries.slice(index, index + runReadConcurrency).map(async ([runId, id]) => {
+            const saved = retained.get(runId);
+            if (saved?.messageId === id && this.mayReuseTerminalRuns()) {
+              reused = true;
+              return saved.run;
+            }
+            const run = await this.client.getRun(runId, { signal: lease.abort.signal });
+            this.check(lease);
+            if (run.id !== runId || run.sessionId !== scope.sessionId)
+              throw new ClientError('tool_message_identity_mismatch');
+            if (!presentableRun(run, scope.storeId, scope.sessionId)) return;
+            const fact = {
+              id: run.id,
+              originStoreId: run.originStoreId,
+              sessionId: run.sessionId,
+              status: run.status,
+              isActive: run.isActive,
+              createdAt: run.createdAt,
+              finishedAt: run.finishedAt,
+              reason: run.reason,
+              ...(run.agentContinuationOf ? { agentContinuationOf: run.agentContinuationOf } : {}),
+              ...(run.conversationTurnId ? { conversationTurnId: run.conversationTurnId } : {}),
+            };
+            if (
+              run.originStoreId === scope.storeId &&
+              !run.isActive &&
+              typeof run.finishedAt === 'number' &&
+              ['completed', 'failed', 'cancelled'].includes(run.status)
+            )
+              settled.set(runId, { messageId: id, run: fact });
+            return fact;
+          }),
+        );
+        for (const fact of batch) if (fact) runs.push(fact);
+      }
+      const confirmed = await this.client.verifyConnection({ signal: lease.abort.signal });
+      this.check(lease);
+      for (const [runId, id] of entries) {
+        const message = this.messages().get(id);
         if (
-          !current ||
-          current.runId !== message.runId ||
-          current.originMessage ||
-          current.sessionId !== scope.sessionId
+          !message ||
+          message.runId !== runId ||
+          message.originMessage ||
+          message.sessionId !== scope.sessionId
         )
           throw new ClientError('native_selection_changed');
-        if (run.id !== message.runId || run.sessionId !== scope.sessionId)
-          throw new ClientError('tool_message_identity_mismatch');
-        if (presentableRun(run, scope.storeId, scope.sessionId))
-          runs.push({
-            id: run.id,
-            originStoreId: run.originStoreId,
-            sessionId: run.sessionId,
-            status: run.status,
-            isActive: run.isActive,
-            createdAt: run.createdAt,
-            finishedAt: run.finishedAt,
-            reason: run.reason,
-            ...(run.agentContinuationOf ? { agentContinuationOf: run.agentContinuationOf } : {}),
-            ...(run.conversationTurnId ? { conversationTurnId: run.conversationTurnId } : {}),
-          });
       }
-      await this.client.verifyConnection({ signal: lease.abort.signal });
-      this.check(lease);
+      if (confirmed?.dataAvailability !== 'available' || !this.mayReuseTerminalRuns()) {
+        this.terminalRuns.clear();
+        if (reused) throw new ClientError('native_selection_changed');
+      } else if (settled.size) {
+        const completed = new Map(this.terminalRuns.get(key)?.map((row) => [row.run.id, row]));
+        for (const [id, row] of settled) completed.set(id, row);
+        this.terminalRuns.set(key, [...completed.values()]);
+      }
       return { kind: 'toolMessages.runs', readId: input.readId, scope: { ...scope }, runs };
     } finally {
       this.close(input.readId);
@@ -282,7 +335,7 @@ export class NativeToolMessages {
       if (
         execution.kind !== 'model' ||
         execution.status !== 'succeeded' ||
-        object(execution.result)?.content !== content
+        !nativeMessageMatchesStoredText(message, object(execution.result)?.content)
       )
         return page;
       const query = { storeId: scope.storeId, executionId: execution.id };
@@ -352,7 +405,13 @@ export class NativeToolMessages {
         };
       } else {
         const current = this.messages().get(message.id);
-        if (!current || modelUsageMessageKey(current) !== key || current.content !== content)
+        if (
+          !current ||
+          modelUsageMessageKey(current) !== key ||
+          current.content !== content ||
+          current.deferredText?.bytes !== message.deferredText?.bytes ||
+          current.deferredText?.sha256 !== message.deferredText?.sha256
+        )
           throw new ClientError('native_selection_changed');
       }
       if (
@@ -800,8 +859,9 @@ export class NativeToolMessages {
     this.reads.get(readId)?.abort.abort();
     this.reads.delete(readId);
   }
-  release() {
+  release(preserveTerminalRuns = false) {
     this.shellJobs = undefined;
+    if (!preserveTerminalRuns) this.terminalRuns.clear();
     for (const readId of this.reads.keys()) this.close(readId);
   }
 }

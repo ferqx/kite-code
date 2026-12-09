@@ -335,13 +335,16 @@ test('actual Core activity follows message clocks independently of mode, rename,
     });
     expect((await activity()).updatedAt).toBe(firstMessageTime);
     const beforeReads = await store.getMetadata();
-    await store.getView('working');
+    const opening = (await store.getView('working')).messages.find(
+      (message) => message.runId === first.id && message.role === 'user',
+    )!;
+    expect(opening.createdAt).toBeDefined();
     await store.getView('old');
     expect((await activity()).updatedAt).toBe(firstMessageTime);
     expect(await store.getMetadata()).toEqual(beforeReads);
     expect(await activity()).toMatchObject({
       queued: false,
-      run: { id: first.id, status: 'running', isActive: true },
+      run: { id: first.id, status: 'running', isActive: true, sortAt: opening.createdAt },
     });
     await store.acceptCommand({
       expectedStoreId,
@@ -352,7 +355,7 @@ test('actual Core activity follows message clocks independently of mode, rename,
     });
     expect(await activity()).toMatchObject({
       queued: true,
-      run: { id: first.id, status: 'running', isActive: true },
+      run: { id: first.id, status: 'running', isActive: true, sortAt: opening.createdAt },
     });
     await store.finishRun({
       expectedStoreId,
@@ -365,6 +368,7 @@ test('actual Core activity follows message clocks independently of mode, rename,
       queued: true,
       run: { id: first.id, status: 'completed', isActive: false },
     });
+    expect((await activity()).run?.sortAt).toBeUndefined();
     const second = await store.startRun({
       expectedStoreId,
       owner,

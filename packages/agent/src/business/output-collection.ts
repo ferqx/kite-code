@@ -201,8 +201,17 @@ export async function prepareOutputDirectory(
     closeIo(io);
   }
   context.signal.throwIfAborted();
-  await runtime.allocateShellOutput(context, identity, { ...outputIdentity, ...nativeIdentity });
-  return { env: { KITE_OUTPUT_DIR: path }, cleanupTransferred: true as const };
+  const canDiscardFailedOutput = await runtime.allocateShellOutput(context, identity, {
+    ...outputIdentity,
+    ...nativeIdentity,
+  });
+  return {
+    env: { KITE_OUTPUT_DIR: path },
+    cleanupTransferred: true as const,
+    async discardAfterFailedProducer() {
+      if (await canDiscardFailedOutput()) await removeRuntimeTempAsync(identity);
+    },
+  };
 }
 function media(path: string) {
   return (

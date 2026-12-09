@@ -273,6 +273,7 @@ interface State {
   wake?: () => void;
   observed: boolean;
   ended: boolean;
+  discardFailedOutput?: () => Promise<void>;
   cancel: () => Promise<StopConfirmation>;
 }
 export type WindowsShellOptions = WindowsShellBackend & {
@@ -896,6 +897,8 @@ async function createWindowsShellJobBackend(
             ...(commandLookup ? { commandLookup } : {}),
           },
         };
+        if (result.outcome === 'failed' || result.outcome === 'cancelled')
+          state.discardFailedOutput = collection?.discardAfterFailedProducer;
         enqueue({ type: 'terminal', result, supervision: confirmed ? 'ended' : 'unknown' });
         if (confirmed) context.signal.removeEventListener('abort', abort);
       })()
@@ -982,6 +985,7 @@ async function createWindowsShellJobBackend(
       const state = get(handle);
       await state.cancel();
       if (!state.ended) throw Error('windows_shell_cleanup_unconfirmed');
+      await state.discardFailedOutput?.();
     },
   };
 }

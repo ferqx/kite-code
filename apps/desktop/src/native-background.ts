@@ -136,14 +136,23 @@ export async function readNativeBackground(input: BackgroundRead) {
 
 export async function readNativeBackgroundChild(
   input: BackgroundRead & {
-    observationId: number;
-    item: BackgroundExecutionItem;
     previous?: NativeBackgroundChild;
     incremental?: boolean;
-  },
+  } & (
+      | { observationId: number; item: BackgroundExecutionItem; exact?: never }
+      | {
+          observationId?: never;
+          item?: never;
+          exact: { executionId: string; childSessionId: string };
+          environment: NonNullable<BackgroundRead['environment']>;
+        }
+    ),
 ): Promise<NativeBackgroundChild> {
   const surface = input.environment ? { surface: 'environment' as const } : {};
   const previous = input.previous;
+  const executionId = input.exact ? input.exact.executionId : input.item.execution.id;
+  const childId = input.exact ? input.exact.childSessionId : input.item.execution.childSessionId;
+  const expected = input.item ?? previous?.item;
   const incremental = !!(
     input.incremental &&
     previous &&
@@ -152,10 +161,11 @@ export async function readNativeBackgroundChild(
   );
   if (
     previous &&
-    (previous.session.id !== input.item.execution.childSessionId ||
-      previous.item.execution.id !== input.item.execution.id ||
-      previous.item.rootSession.id !== input.item.rootSession.id ||
-      previous.item.session.id !== input.item.session.id)
+    (previous.session.id !== childId ||
+      previous.item.execution.id !== executionId ||
+      previous.item.rootSession.id !==
+        (input.environment?.rootSessionId ?? expected?.rootSession.id) ||
+      previous.item.session.id !== expected?.session.id)
   )
     throw new ClientError('background_child_history_mismatch');
   let afterSeq = '0';
@@ -188,9 +198,7 @@ export async function readNativeBackgroundChild(
       afterSeq = message.seq;
     }
   }
-  const readId = crypto.randomUUID(),
-    executionId = input.item.execution.id,
-    childId = input.item.execution.childSessionId;
+  const readId = crypto.randomUUID();
   const close = () =>
     input.bridge
       .request({
@@ -213,13 +221,17 @@ export async function readNativeBackgroundChild(
     const opened = await input.bridge.request({
       method: 'background.child.open',
       generation: input.generation,
-      observationId: input.observationId,
       ...(incremental
         ? { cursor: { afterSeq, contextSelectionId: previous!.session.contextSelectionId } }
         : {}),
       executionId,
       readId,
-      ...surface,
+      ...(input.exact
+        ? {
+            surface: 'environment' as const,
+            target: { ...input.environment, childSessionId: input.exact.childSessionId },
+          }
+        : { ...surface, observationId: input.observationId }),
     });
     check();
     if (
@@ -232,10 +244,12 @@ export async function readNativeBackgroundChild(
           opened.viewSelection !== input.environment.viewSelection)) ||
       opened.viewGeneration !== input.generation ||
       opened.storeId !== input.storeId ||
-      opened.observationId !== input.observationId ||
+      (input.exact
+        ? !Number.isSafeInteger(opened.observationId) || opened.observationId < 1
+        : opened.observationId !== input.observationId) ||
       opened.executionId !== executionId ||
       opened.childSessionId !== childId ||
-      opened.childRunId !== (input.item.childRun?.id ?? null) ||
+      (input.item && opened.childRunId !== (input.item.childRun?.id ?? null)) ||
       typeof opened.wireBytes !== 'string' ||
       !/^[1-9][0-9]*$/.test(opened.wireBytes) ||
       BigInt(opened.wireBytes) > BigInt(Number.MAX_SAFE_INTEGER) ||
@@ -266,25 +280,31 @@ export async function readNativeBackgroundChild(
     const body = JSON.parse(
       new TextDecoder('utf-8', { fatal: true }).decode(bytes),
     ) as NativeBackgroundChild;
+    const item = body.item;
     if (
-      body.item.execution.id !== executionId ||
-      body.item.execution.childSessionId !== childId ||
-      body.item.execution.originStoreId !== input.item.execution.originStoreId ||
-      body.item.execution.rootWorkCommandId !== input.item.execution.rootWorkCommandId ||
-      body.item.execution.rootWorkSeq !== input.item.execution.rootWorkSeq ||
-      body.item.execution.parentExecutionId !== input.item.execution.parentExecutionId ||
-      body.item.session.id !== input.item.session.id ||
-      body.item.rootSession.id !== input.item.rootSession.id ||
-      (body.item.childRun?.id ?? null) !== opened.childRunId ||
-      (body.item.childRun !== null &&
-        (body.item.childRun.originCommandId !== `child-start-${executionId}` ||
-          body.item.childRun.originStoreId !== input.item.execution.originStoreId ||
-          body.item.childRun.rootWorkCommandId !== input.item.execution.rootWorkCommandId ||
-          body.item.childRun.rootWorkSeq !== input.item.execution.rootWorkSeq)) ||
+      item.execution.id !== executionId ||
+      item.execution.childSessionId !== childId ||
+      item.execution.sessionId !== item.session.id ||
+      item.execution.rootSessionId !== item.rootSession.id ||
+      item.rootSession.id !== (input.environment?.rootSessionId ?? expected?.rootSession.id) ||
+      (expected &&
+        (item.execution.originStoreId !== expected.execution.originStoreId ||
+          item.execution.rootWorkCommandId !== expected.execution.rootWorkCommandId ||
+          item.execution.rootWorkSeq !== expected.execution.rootWorkSeq ||
+          item.execution.parentExecutionId !== expected.execution.parentExecutionId ||
+          item.session.id !== expected.session.id ||
+          item.session.workspaceId !== expected.session.workspaceId)) ||
+      (item.childRun?.id ?? null) !== opened.childRunId ||
+      (item.childRun !== null &&
+        (item.childRun.sessionId !== childId ||
+          item.childRun.originCommandId !== `child-start-${executionId}` ||
+          item.childRun.originStoreId !== item.execution.originStoreId ||
+          item.childRun.rootWorkCommandId !== item.execution.rootWorkCommandId ||
+          item.childRun.rootWorkSeq !== item.execution.rootWorkSeq)) ||
       body.session.id !== childId ||
-      body.session.parentSessionId !== input.item.session.id ||
-      body.session.rootSessionId !== input.item.rootSession.id ||
-      body.session.workspaceId !== input.item.session.workspaceId ||
+      body.session.parentSessionId !== item.session.id ||
+      body.session.rootSessionId !== item.rootSession.id ||
+      body.session.workspaceId !== item.session.workspaceId ||
       !Array.isArray(body.messages) ||
       !Array.isArray(body.modelOutputs)
     )
@@ -306,16 +326,16 @@ export async function readNativeBackgroundChild(
           (run) =>
             run.carrierExecutionId !== executionId ||
             run.sessionId !== childId ||
-            run.originStoreId !== input.item.execution.originStoreId ||
-            run.rootWorkCommandId !== input.item.execution.rootWorkCommandId ||
-            run.rootWorkSeq !== input.item.execution.rootWorkSeq,
+            run.originStoreId !== item.execution.originStoreId ||
+            run.rootWorkCommandId !== item.execution.rootWorkCommandId ||
+            run.rootWorkSeq !== item.execution.rootWorkSeq,
         ) ||
         body.control.executions.some(
           (execution) =>
             execution.sessionId !== childId ||
-            execution.originStoreId !== input.item.execution.originStoreId ||
-            execution.rootWorkCommandId !== input.item.execution.rootWorkCommandId ||
-            execution.rootWorkSeq !== input.item.execution.rootWorkSeq ||
+            execution.originStoreId !== item.execution.originStoreId ||
+            execution.rootWorkCommandId !== item.execution.rootWorkCommandId ||
+            execution.rootWorkSeq !== item.execution.rootWorkSeq ||
             !runs.some((run) => run.id === execution.runId),
         )
       )
@@ -540,7 +560,7 @@ export async function readNativeBackgroundChild(
         !message?.outputBody ||
         outputs.has(entry.messageId) ||
         snapshot.storeId !== input.storeId ||
-        snapshot.rootSessionId !== input.item.rootSession.id ||
+        snapshot.rootSessionId !== item.rootSession.id ||
         snapshot.sessionId !== (message.originMessage?.sessionId ?? childId) ||
         snapshot.executionId !== message.outputBody.executionId ||
         snapshot.runId !== (message.originMessage ? message.originMessage.runId : message.runId) ||

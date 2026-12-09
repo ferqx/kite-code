@@ -5270,6 +5270,17 @@ body {
   animation: collapsible-motion-collapse var(--collapsible-collapse-duration)
     var(--collapsible-collapse-easing);
 }
+.kite-client .conversation-reasoning-body[data-state="closed"][data-instant-close] {
+  animation: none;
+  & > .collapsible-motion-reveal {
+    transition: none;
+  }
+}
+.kite-client
+  .conversation-reasoning-body[data-state="open"][data-instant-open]
+  > .collapsible-motion-reveal {
+  transition: none;
+}
 @keyframes collapsible-motion-collapse {
   from {
     visibility: visible;
@@ -7791,6 +7802,43 @@ body {
 }
 .conversation-cache-entry .conversation-viewport {
   will-change: scroll-position;
+}
+
+.conversation-viewport-preview {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.kite-client .history-panel:has(.conversation-viewport-preview) {
+  position: relative;
+}
+.conversation-viewport-preview,
+.conversation-viewport-preview * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+.kite-client .conversation-viewport-preview .reading-column {
+  position: absolute;
+  top: 0;
+  margin: 0;
+  max-width: none;
+  overflow: visible;
+  padding: 0;
+}
+.conversation-viewport-preview-row {
+  position: absolute;
+}
+.conversation-viewport-preview-row > .message {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+.conversation-cache-entry[data-viewport-preview] {
+  visibility: hidden;
+}
+.conversation-cache-entry[data-viewport-preview] * {
+  visibility: hidden !important;
 }
 
 /* Cached nodes resolve their first connected style without replaying hover transitions. */

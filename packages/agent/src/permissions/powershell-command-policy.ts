@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { win32 } from 'node:path';
 import { verifyLaunchIdentitiesAsync } from '../jobs/launch-identity';
@@ -92,6 +93,9 @@ type Syntax = {
   redirects: Argument[];
   entryScript: string | null;
 };
+// Competing parent, child and step policies can assess the same exact command.
+// Share only bounded syntax. Scope and interpreter identity are checked per call.
+const syntaxCache = new Map<string, Syntax>();
 type PathUse = 'read' | 'write' | 'remove';
 type PathInput = { value: string; use: PathUse };
 type Parameter = PathUse | 'text' | 'switch';
@@ -454,7 +458,9 @@ export function createPowerShellCommandPolicy(
   gitAvailable = false,
 ) {
   const identities = powerShellLaunchIdentities(shell);
-  const cache = new Map<string, Syntax>();
+  const parserIdentity = createHash('sha256')
+    .update(JSON.stringify([shell.systemDirectory, identities]))
+    .digest('hex');
   const systemRoot = win32.dirname(shell.systemDirectory);
   const bundledRg = rg.toLowerCase().replaceAll('/', '\\');
   return {
@@ -466,16 +472,17 @@ export function createPowerShellCommandPolicy(
     ): Promise<PowerShellClassification> {
       if (source.includes('\0') || Buffer.from(source).toString('utf8') !== source)
         throw new AgentError('invalid_shell_arguments');
-      let syntax = cache.get(source);
+      const cacheKey = source.length <= 8192 ? `${parserIdentity}:${source}` : undefined;
+      let syntax = cacheKey === undefined ? undefined : syntaxCache.get(cacheKey);
       if (!syntax) {
         try {
           syntax = JSON.parse(
             await runWindowsPowerShellInspection(shell, inspectAst, source, signal),
           ) as Syntax;
           if (!Array.isArray(syntax.commands) || !Array.isArray(syntax.redirects)) throw Error();
-          if (source.length <= 8192) {
-            if (cache.size >= 32) cache.delete(cache.keys().next().value!);
-            cache.set(source, syntax);
+          if (cacheKey !== undefined) {
+            if (syntaxCache.size >= 32) syntaxCache.delete(syntaxCache.keys().next().value!);
+            syntaxCache.set(cacheKey, syntax);
           }
         } catch (error) {
           signal?.throwIfAborted();

@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -16,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 import type { AgentClient, Execution, Json, Message } from '@kite-ai/client';
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import { directoryLink } from '../../../tests/fixtures/test-filesystem';
-import { editorFileTarget, openEditor, windowsVsCodeArgs } from '../electron/editor';
+import { editorFileTarget, openEditor } from '../electron/editor';
 import { NativeFileChanges, nativeFileReceiptFacts } from '../electron/file-changes';
 import type { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest, registerNativeIpc } from '../electron/native-ipc';
@@ -497,11 +498,61 @@ test('finite editor IPC confines receipt and clicked Markdown targets and rechec
   }
 });
 
-test('Windows VS Code reuses the last window and treats the verified path as one argument', () => {
-  const path = 'D:\\repo\\space #雪.ts';
-  expect(windowsVsCodeArgs(path)).toEqual(['--reuse-window', '--', path]);
-  expect(windowsVsCodeArgs(path, 94)).toEqual(['--reuse-window', '--goto', '--', `${path}:94:1`]);
-});
+test.skipIf(process.platform !== 'win32')(
+  'Windows delegates VS Code URLs and uses the verified editor for paths over the URL limit',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'kite-vscode-handoff-'));
+    const registered = join(directory, 'Code.exe');
+    const target = 'D:\\repo\\space #%雪.ts';
+    const opened: string[] = [];
+    const launched: { executable: string; args: string[]; cwd: string }[] = [];
+    const longTarget = join('D:/repo', '雪'.repeat(235) + '.ts');
+    writeFileSync(registered, 'This fixture is not an executable.');
+    const processes = new NativeProcessOwner(() => {
+      throw new Error('unexpected owned editor process');
+    });
+    const handoff = {
+      vscodeExecutable: registered,
+      async openUrl(url: string) {
+        opened.push(url);
+      },
+      async launchExternal(executable: string, args: string[], cwd: string) {
+        launched.push({ executable, args, cwd });
+      },
+    };
+    try {
+      await openEditor('vscode', target, processes, undefined, handoff);
+      await openEditor('vscode', target, processes, 94, handoff);
+      await openEditor('vscode', longTarget, processes, undefined, handoff);
+      await openEditor('vscode', longTarget, processes, 94, handoff);
+      expect(launched).toEqual([
+        {
+          executable: realpathSync.native(registered),
+          args: ['--reuse-window', '--', longTarget],
+          cwd: realpathSync.native(directory),
+        },
+        {
+          executable: realpathSync.native(registered),
+          args: ['--reuse-window', '--goto', '--', `${longTarget}:94:1`],
+          cwd: realpathSync.native(directory),
+        },
+      ]);
+      await expect(
+        openEditor('vscode', target, processes, 94, {
+          ...handoff,
+          vscodeExecutable: join(directory, 'Other.exe'),
+        }),
+      ).rejects.toThrow('文件编辑器不可用');
+      expect(opened).toEqual([
+        'vscode://file/D:/repo/space%20%23%25%E9%9B%AA.ts',
+        'vscode://file/D:/repo/space%20%23%25%E9%9B%AA.ts:94:1',
+      ]);
+    } finally {
+      rmSync(registered);
+      rmdirSync(directory);
+    }
+  },
+);
 
 test.skipIf(process.platform !== 'darwin')(
   'macOS VS Code encodes a line location as one file URL',

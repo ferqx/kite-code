@@ -1,6 +1,90 @@
 const ENTRY_SELECTOR = '[data-conversation-entry-key]';
+const MESSAGE_SELECTOR = 'article.message[data-message-id]';
+const readingEntries = new WeakMap<HTMLElement, WeakRef<HTMLElement>>();
 
-export type ConversationScrollAnchor = { entryKey: string; offset: number };
+export const STAGED_HISTORY_MIN_ROWS = 240;
+const STAGED_HISTORY_MAX_ROWS = 4_096;
+
+/** Already displayed geometry is a presentation hint and carries no read authority. */
+export type ConversationRowLayout = {
+  width: number;
+  viewportHeight: number;
+  columnTop: number;
+  pixelRatio: number;
+  keys: readonly string[];
+  offsets: readonly number[];
+  heights: readonly number[];
+  rowEnd: number;
+};
+
+export function measureConversationRowLayout(
+  viewport: HTMLElement,
+  column: HTMLElement,
+): ConversationRowLayout | undefined {
+  if (
+    !column.isConnected ||
+    column.childElementCount < STAGED_HISTORY_MIN_ROWS ||
+    column.childElementCount > STAGED_HISTORY_MAX_ROWS ||
+    !viewport.clientHeight ||
+    !column.clientWidth
+  )
+    return;
+  const view = column.ownerDocument.defaultView;
+  if (!view) return;
+  const keys: string[] = [];
+  const offsets: number[] = [];
+  const heights: number[] = [];
+  let last: HTMLElement | undefined;
+  for (const child of column.children) {
+    if (!(child instanceof view.HTMLElement)) return;
+    const key = child.dataset.conversationLayoutRow;
+    if (key === undefined || !child.style.containIntrinsicBlockSize) return;
+    const offset = child.offsetTop;
+    if (offsets.length && offset <= offsets.at(-1)!) return;
+    keys.push(key);
+    offsets.push(offset);
+    heights.push(child.offsetHeight);
+    last = child;
+  }
+  return {
+    width: column.clientWidth,
+    viewportHeight: viewport.clientHeight,
+    columnTop:
+      column.getBoundingClientRect().top -
+      viewport.getBoundingClientRect().top +
+      viewport.scrollTop,
+    pixelRatio: view.devicePixelRatio,
+    keys,
+    offsets,
+    heights,
+    rowEnd: last!.offsetTop + last!.offsetHeight,
+  };
+}
+
+export function conversationRowRange(layout: ConversationRowLayout, scrollTop: number) {
+  const { offsets, viewportHeight, columnTop } = layout;
+  const search = (position: number) => {
+    let start = 0;
+    let end = offsets.length;
+    while (start < end) {
+      const middle = (start + end) >>> 1;
+      if (offsets[middle]! <= position) start = middle + 1;
+      else end = middle;
+    }
+    return start;
+  };
+  const top = scrollTop - columnTop;
+  return {
+    from: Math.max(0, search(top - viewportHeight) - 1),
+    to: Math.min(offsets.length, search(top + 2 * viewportHeight) + 1),
+  };
+}
+
+export type ConversationScrollAnchor = {
+  entryKey: string;
+  offset: number;
+  message?: { id: string; offset: number };
+};
 
 /** Persist only a visible entry identity and its position relative to the viewport. */
 export function captureConversationScrollAnchor(
@@ -22,8 +106,19 @@ export function captureConversationScrollAnchor(
     const position = entry.getBoundingClientRect();
     if (position.top >= bounds.bottom) break;
     const entryKey = entry.dataset.conversationEntryKey;
-    if (entryKey !== undefined && position.bottom > bounds.top)
-      return { entryKey, offset: position.top - bounds.top };
+    if (entryKey !== undefined && position.bottom > bounds.top) {
+      const anchor: ConversationScrollAnchor = { entryKey, offset: position.top - bounds.top };
+      for (const message of entry.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)) {
+        const body = message.getBoundingClientRect();
+        if (body.height && body.top < bounds.bottom && body.bottom > bounds.top) {
+          anchor.message = { id: message.dataset.messageId!, offset: body.top - bounds.top };
+          readingEntries.set(viewport, new WeakRef(message));
+          return anchor;
+        }
+      }
+      readingEntries.set(viewport, new WeakRef(entry));
+      return anchor;
+    }
   }
   return undefined;
 }
@@ -36,12 +131,63 @@ export function restoreConversationScrollAnchor(
   if (!viewport.isConnected || !Number.isFinite(anchor.offset)) return false;
   const bounds = viewport.getBoundingClientRect();
   if (bounds.bottom <= bounds.top) return false;
-  const entry = [...viewport.querySelectorAll<HTMLElement>(ENTRY_SELECTOR)].find(
-    (candidate) => candidate.dataset.conversationEntryKey === anchor.entryKey,
-  );
+  const cached = readingEntries.get(viewport)?.deref();
+  const savedMessage = anchor.message;
+  let entry: HTMLElement | undefined;
+  let offset = anchor.offset;
+  if (savedMessage) {
+    if (
+      cached?.dataset.messageId === savedMessage.id &&
+      viewport.contains(cached) &&
+      cached.getBoundingClientRect().height
+    ) {
+      entry = cached;
+    } else {
+      // Run and trace facts can move the same message into a different wrapper.
+      for (const message of viewport.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)) {
+        if (
+          message.dataset.messageId !== savedMessage.id ||
+          !message.getBoundingClientRect().height
+        )
+          continue;
+        if (entry) {
+          entry = undefined;
+          break;
+        }
+        entry = message;
+      }
+    }
+    if (entry) offset = savedMessage.offset;
+  }
+  if (
+    !entry &&
+    cached?.dataset.conversationEntryKey === anchor.entryKey &&
+    viewport.contains(cached)
+  )
+    entry = cached;
+  if (!entry) {
+    // A saved anchor may outlive a viewport or a replaced history entry. Look
+    // it up once in the current tree, then reuse that attached element.
+    for (const candidate of viewport.querySelectorAll<HTMLElement>(ENTRY_SELECTOR)) {
+      if (candidate.dataset.conversationEntryKey !== anchor.entryKey) continue;
+      entry = candidate;
+      break;
+    }
+  }
   if (!entry) return false;
-  const offset = entry.getBoundingClientRect().top - bounds.top;
-  if (!Number.isFinite(offset)) return false;
-  viewport.scrollTop += offset - anchor.offset;
-  return true;
+  readingEntries.set(viewport, new WeakRef(entry));
+  const entryBounds = entry.getBoundingClientRect();
+  const delta = entryBounds.top - bounds.top - offset;
+  if (!Number.isFinite(delta)) return false;
+  let moved = 0;
+  if (delta) {
+    const before = viewport.scrollTop;
+    viewport.scrollTop = before + delta;
+    moved = viewport.scrollTop - before;
+  }
+  return Math.abs(delta - moved) < 1 &&
+    entryBounds.bottom - moved > bounds.top &&
+    entryBounds.top - moved < bounds.bottom
+    ? 'visible'
+    : 'clamped';
 }

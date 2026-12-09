@@ -519,9 +519,9 @@ export function useNativeContextUsage({
     sameTarget(compatible?.target, target) ||
     latestCovers(compatible?.latest, target, revision) ||
     (!historyComplete && sameRevision(compatible?.revision, revision));
-  // A newer history watermark schedules a read while the current view keeps its verified estimate.
-  const showEstimate =
-    hasExactEstimate || (compatible?.basis === basis && (!!target || !historyComplete));
+  // A new activation owns the next read, but an estimate retained for this
+  // exact Store, Session, context, model revision and reset remains readable.
+  const showEstimate = hasExactEstimate || (!!compatible && (!!target || !historyComplete));
   const waitingForEvidence =
     observation?.cache === cache &&
     observation.basis === basis &&

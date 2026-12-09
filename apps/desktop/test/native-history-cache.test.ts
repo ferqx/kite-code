@@ -75,6 +75,23 @@ test('inactive Native histories transfer ownership, including loaded empty snaps
   expect(cache.take('store', 'empty')).toEqual([]);
 });
 
+test('revisiting the same immutable history estimates its payload only once', () => {
+  const cache = new NativeHistoryCache();
+  let visits = 0;
+  const snapshot = messages();
+  Object.defineProperty(snapshot[0]!, 'content', {
+    get: () => {
+      visits++;
+      return 'retained original';
+    },
+  });
+  cache.save('store', 'session', snapshot);
+  expect(cache.take('store', 'session')).toBe(snapshot);
+  cache.save('store', 'session', snapshot);
+  expect(cache.take('store', 'session')).toBe(snapshot);
+  expect(visits).toBe(1);
+});
+
 test('100 departed Native sessions retain 12 histories and revisits refresh eviction order', () => {
   const cache = new NativeHistoryCache();
   for (let index = 0; index < 100; index++) cache.save('store', String(index), messages());

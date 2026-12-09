@@ -228,7 +228,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'background.shellCommand.close': ['readId'],
   'background.output.next': ['readId'],
   'background.output.close': ['readId'],
-  'background.child.open': ['observationId', 'executionId', 'readId', 'cursor'],
+  'background.child.open': ['observationId', 'executionId', 'readId', 'cursor', 'target'],
   'background.child.read': ['readId', 'offset', 'limit'],
   'background.child.close': ['readId'],
   'background.child.file': ['changeId', 'readId', 'offset', 'view'],
@@ -1287,6 +1287,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     if (
       method !== 'interaction.answer' &&
       method !== 'grants.read' &&
+      method !== 'background.child.open' &&
       !(skillCatalogueRevision && key === 'revision') &&
       fields[method as NativeRequest['method']].includes(key) &&
       (!Number.isSafeInteger(input[key]) || Number(input[key]) < 0)
@@ -1582,15 +1583,33 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
             (!Number.isSafeInteger(input.offset) || Number(input.offset) < 0)))))
   )
     throw Error('invalid_native_request');
-  if (method === 'background.child.open' && input.cursor !== undefined) {
-    const cursor = record(input.cursor);
-    exact(cursor, ['afterSeq', 'contextSelectionId']);
-    if (
-      input.surface !== 'environment' ||
-      !sequence(cursor.afterSeq) ||
-      !resourceId(cursor.contextSelectionId)
-    )
+  if (method === 'background.child.open') {
+    if (!resourceId(input.executionId) || !resourceId(input.readId))
       throw Error('invalid_native_request');
+    if (input.target !== undefined) {
+      const target = record(input.target);
+      exact(target, ['rootSessionId', 'viewSelection', 'childSessionId']);
+      if (
+        input.surface !== 'environment' ||
+        input.observationId !== undefined ||
+        !resourceId(target.rootSessionId) ||
+        !Number.isSafeInteger(target.viewSelection) ||
+        Number(target.viewSelection) < 1 ||
+        !resourceId(target.childSessionId)
+      )
+        throw Error('invalid_native_request');
+    } else if (!Number.isSafeInteger(input.observationId) || Number(input.observationId) < 1)
+      throw Error('invalid_native_request');
+    if (input.cursor !== undefined) {
+      const cursor = record(input.cursor);
+      exact(cursor, ['afterSeq', 'contextSelectionId']);
+      if (
+        input.surface !== 'environment' ||
+        !sequence(cursor.afterSeq) ||
+        !resourceId(cursor.contextSelectionId)
+      )
+        throw Error('invalid_native_request');
+    }
   }
   if (
     method === 'fileChanges.detail' &&

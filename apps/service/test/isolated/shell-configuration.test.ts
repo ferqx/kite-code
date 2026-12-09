@@ -2716,7 +2716,7 @@ test('Shell factory without selected tools is inert and unsupported platforms ar
 });
 
 nativeTest(
-  'attached background Shell preserves its binding and queues another Session until parent cancellation confirms the original stop',
+  'attached background Shell preserves its binding while another Session runs and exact parent cancellation stops the original',
   async () => {
     const f = await fixture({
       background: true,
@@ -2754,16 +2754,15 @@ nativeTest(
       await f.runtime.submitCommand({
         ...f.base,
         sessionId: 'other',
-        commandId: 'queued',
+        commandId: 'other-work',
         request: { kind: 'run.start', content: '新任务：next' },
       });
-      const queued = await until(async () => {
-        const row = (await f.store.listExecutions('other')).find(
-          (item) => item.definitionId === 'shell.command',
-        );
-        return row?.status === 'planned' ? row : undefined;
-      });
-      expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
+      await f.runtime.waitForCommand('other-work', { timeoutMs: 8000 });
+      const other = (await f.store.listExecutions('other')).find(
+        ({ definitionId }) => definitionId === 'shell.command',
+      );
+      expect(other?.status).toBe('succeeded');
+      expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('next');
       expect((await f.store.getExecution(first.id))?.status).toBe('running');
       await f.runtime.cancelCommand({
         ...f.base,
@@ -2777,8 +2776,7 @@ nativeTest(
       expect(() =>
         process.kill(-(first.reference as { processGroupId: number }).processGroupId, 0),
       ).toThrow();
-      await f.runtime.waitForCommand('queued', { timeoutMs: 8000 });
-      expect((await f.store.getExecution(queued.id))?.status).toBe('succeeded');
+      expect((await f.store.getExecution(other!.id))?.status).toBe('succeeded');
       expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('next');
       expect((await f.store.getView('s')).runs[0]?.status).toBe('completed');
     } finally {

@@ -1641,30 +1641,33 @@ function SessionPageContent({
   // Bind the first-frame decision to this activation, including an A -> B -> A
   // round trip. Starting a new activation does not need a second page render.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Admission and bypass are sampled only when the visible presentation changes.
-  const activation = useMemo(
-    () => ({
+  const activation = useMemo(() => {
+    const cached =
+      props.retainedPresentation && props.conversationCache
+        ? cacheAdmission.current?.(props.readingKey, props.conversationCache)
+        : false;
+    return {
       identity: presentationIdentity,
+      previewRevision: cached === 'viewport' ? props.conversationCache?.revision : undefined,
       // The first input was already visible before saved history enabled the gate.
       ready:
         !props.synchronizePresentation ||
         welcoming ||
-        (!!props.retainedPresentation &&
-          !!props.conversationCache &&
-          cacheAdmission.current?.(props.readingKey, props.conversationCache) === true) ||
+        cached === true ||
         (presentationIdentity !== undefined &&
           bypassedPresentation.current === presentationIdentity),
       holdExpired: false,
       layoutPrepared: false,
       readers: new Set<symbol>(),
-    }),
-    [presentationIdentity],
-  );
+    };
+  }, [presentationIdentity]);
   const [recorded, setPresentation] = useState<{
     activation: typeof activation;
     ready: boolean;
     holdExpired: boolean;
   }>();
   const presentation = recorded?.activation === activation ? recorded : activation;
+  const [invalidViewportPreview, setInvalidViewportPreview] = useState<typeof activation>();
   const presentationGuard = useRef({ activation, admitted: false, ready: false });
   const canPresent = !props.loading && !props.initialPresentationPending;
   const presentationHold =
@@ -1691,7 +1694,9 @@ function SessionPageContent({
   presentationGuard.current = {
     activation,
     ready: presentation.ready,
-    admitted: !!props.retainedPresentation || (canPresent && !presentationHold),
+    admitted:
+      (!!props.retainedPresentation && activation.previewRevision === undefined) ||
+      (canPresent && !presentationHold),
   };
   const finishPresentation = useCallback((identity: string | undefined) => {
     const guard = presentationGuard.current;
@@ -1718,12 +1723,19 @@ function SessionPageContent({
       });
     };
   }, [activation, finishPresentation]);
-  const presentationPending = !!(
+  const awaitingPresentation = !!(
     props.synchronizePresentation &&
     historyVisible &&
     !welcoming &&
     !presentation.ready
   );
+  const showViewportPreview = !!(
+    awaitingPresentation &&
+    props.conversationCache?.warmViewport &&
+    activation.previewRevision === props.conversationCache.revision &&
+    invalidViewportPreview !== activation
+  );
+  const presentationPending = awaitingPresentation && !showViewportPreview;
   // Descendant transitions can keep inherited visibility painted after hiding.
   // Composite the whole prepared subtree away without changing its measured layout.
   const presentationStyle: CSSProperties | undefined = presentationPending
@@ -2107,7 +2119,7 @@ function SessionPageContent({
                         className="session-view"
                         ref={setSessionViewElement}
                         data-presentation-pending={presentationPending || undefined}
-                        aria-busy={presentationPending || undefined}
+                        aria-busy={awaitingPresentation || undefined}
                       >
                         {props.beforeConversation}
                         {standalonePage ??
@@ -2150,6 +2162,10 @@ function SessionPageContent({
                                   loading={props.loading}
                                   visible={historyVisible && !welcoming}
                                   cache={props.conversationCache!}
+                                  showViewportPreview={showViewportPreview}
+                                  onViewportPreviewInvalid={() =>
+                                    setInvalidViewportPreview(activation)
+                                  }
                                 >
                                   {conversation}
                                 </ConversationCache>

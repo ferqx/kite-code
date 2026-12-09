@@ -995,6 +995,93 @@ test('an edited context always reads a fresh baseline before showing the new tai
   reader.dispose();
 });
 
+test('a live session can resume from the last applied cursor after leaving before a newer batch finishes', async () => {
+  type Request = Extract<Parameters<NativeBridge['request']>[0], { method: 'messages' }>;
+  const requests: Request[] = [];
+  const releases = new Map<string, () => void>();
+  const input = { id: 'input', sessionId: 's', seq: '1', content: 'original input' } as Message;
+  const reply = { id: 'reply', sessionId: 's', seq: '2', content: 'initial tail' } as Message;
+  const bridge = {
+    async request(request) {
+      if (request.method === 'messages.close') return null;
+      if (request.method !== 'messages') throw Error('unexpected');
+      requests.push(request);
+      if (request.changes) {
+        const target = request.changes;
+        await new Promise<void>((resolve) => releases.set(target.upperCursor, resolve));
+        return {
+          messages: [{ ...reply, content: `tail through ${target.upperCursor}` }],
+          highWaterSeq: '2',
+          nextAfterSeq: null,
+          changes: { ...target, nextCursor: target.upperCursor, removedIds: [] },
+        };
+      }
+      if (request.resume)
+        return {
+          messages: [{ ...reply, content: 'tail through 15' }],
+          highWaterSeq: '2',
+          nextAfterSeq: null,
+          changes: { ...request.resume, nextCursor: '15', removedIds: [] },
+        };
+      return {
+        messages: request.sessionId === 's' ? [input, reply] : [],
+        highWaterSeq: '2',
+        nextAfterSeq: null,
+      };
+    },
+  } as NativeBridge;
+  const open = (id: string, viewSelection: number, historyCursor: string) => {
+    const snapshot = selection(id, '2');
+    return {
+      ...snapshot,
+      session: { ...snapshot.session, contextSelectionId: `context-${id}` },
+      viewSelection,
+      viewGeneration: viewSelection,
+      historyCursor,
+    };
+  };
+  const reader = new NativeHistory(bridge, () => {});
+  try {
+    reader.select(1, { ...open('s', 1, '10'), historyTargetCursor: '12' });
+    await until(() => releases.has('12'));
+    reader.advance({
+      kind: 'messages.changed',
+      generation: 1,
+      storeId: 'store',
+      sessionId: 's',
+      viewSelection: 1,
+      historyEpoch: 0,
+      cursor: '13',
+    });
+    releases.get('12')!();
+    await until(() => releases.has('13'));
+    expect(reader.state).toMatchObject({ phase: 'loading', baselineReady: true, cursor: '12' });
+    const publishedTail = reader.state.messages.at(-1);
+    expect(publishedTail?.content).toBe('tail through 12');
+
+    reader.preview('other');
+    reader.select(1, open('other', 2, '14'));
+    await until(() => reader.state.phase === 'complete');
+    reader.preview('s');
+    expect(reader.state.messages.at(-1)).toBe(publishedTail);
+    reader.select(1, open('s', 3, '15'));
+    releases.get('13')!();
+    await until(() => reader.state.phase === 'complete');
+    expect(requests.at(-1)).toMatchObject({
+      sessionId: 's',
+      resume: { afterCursor: '12', upperCursor: '15' },
+    });
+    expect(reader.state.messages[0]).toBe(input);
+    expect(reader.state.messages.map(({ content }) => content)).toEqual([
+      'original input',
+      'tail through 15',
+    ]);
+  } finally {
+    reader.dispose();
+    for (const release of releases.values()) release();
+  }
+});
+
 test('Native fixed-high-water EOF publishes saved messages while queued same-scope revisions remain unqualified', async () => {
   const requests: Extract<Parameters<NativeBridge['request']>[0], { method: 'messages' }>[] = [];
   const releases: (() => void)[] = [];

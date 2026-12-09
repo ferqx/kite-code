@@ -1534,6 +1534,48 @@ export class ExtensionHost {
         );
       })());
     let visible: ReturnType<NonNullable<ActionContext['readDecisionToolResults']>> | undefined;
+    const readVisible: NonNullable<ActionContext['readDecisionToolResults']> = async (
+      stopAfter,
+    ) => {
+      if (extension.id === 'builtin.skills' && !(await verifiedSkillDispatch())) return [];
+      const { request } = await decisionInput();
+      const seen = new Set<string>();
+      const results: Awaited<
+        ReturnType<NonNullable<ActionContext['readDecisionToolResults']>>
+      >[number][] = [];
+      for (let index = request.messages.length - 1; index >= 0; index--) {
+        scope.signal.throwIfAborted();
+        const message = request.messages[index]!;
+        if (message.role !== 'tool' || message.sourceIds?.length !== 1) continue;
+        const id = message.sourceIds[0]!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const execution = await read.getExecution(id);
+        if (
+          execution?.kind !== 'tool' ||
+          execution.extensionId !== extension.id ||
+          execution.sessionId !== command.sessionId ||
+          execution.originStoreId !== command.originStoreId ||
+          execution.authorization?.dispatched !== true
+        )
+          continue;
+        if (extension.id === 'builtin.skills') {
+          if (execution.status !== 'succeeded') continue;
+          const original = await this.options.store.getExecution(id);
+          if (
+            !original ||
+            original.callId !== message.toolCallId ||
+            canonicalJson(
+              (original.decisionSource as Record<string, Json> | null)?.executionRoot ?? null,
+            ) !== canonicalJson(source.executionRoot ?? null)
+          )
+            continue;
+        }
+        results.push({ execution, content: message.content });
+        if (stopAfter?.(execution)) break;
+      }
+      return results;
+    };
     return {
       ...context,
       ...(extension.id === 'builtin.skills'
@@ -1562,45 +1604,11 @@ export class ExtensionHost {
             },
           }
         : {}),
-      readDecisionToolResults: () =>
-        (visible ??= (async () => {
-          if (extension.id === 'builtin.skills' && !(await verifiedSkillDispatch())) return [];
-          const snapshot = await decisionInput();
-          const seen = new Set<string>();
-          const results: Awaited<
-            ReturnType<NonNullable<ActionContext['readDecisionToolResults']>>
-          >[number][] = [];
-          for (const message of [...snapshot.request.messages].reverse()) {
-            scope.signal.throwIfAborted();
-            if (message.role !== 'tool' || message.sourceIds?.length !== 1) continue;
-            const id = message.sourceIds[0]!;
-            if (seen.has(id)) continue;
-            seen.add(id);
-            const execution = await read.getExecution(id);
-            if (
-              execution?.kind === 'tool' &&
-              execution.extensionId === extension.id &&
-              execution.sessionId === command.sessionId &&
-              execution.originStoreId === command.originStoreId &&
-              execution.authorization?.dispatched === true
-            ) {
-              if (extension.id === 'builtin.skills') {
-                if (execution.status !== 'succeeded') continue;
-                const original = await this.options.store.getExecution(id);
-                if (
-                  !original ||
-                  original.callId !== message.toolCallId ||
-                  canonicalJson(
-                    (original.decisionSource as Record<string, Json> | null)?.executionRoot ?? null,
-                  ) !== canonicalJson(source.executionRoot ?? null)
-                )
-                  continue;
-              }
-              results.push({ execution, content: message.content });
-            }
-          }
-          return results;
-        })()),
+      readDecisionToolResults(stopAfter) {
+        if (stopAfter) return readVisible(stopAfter);
+        visible ??= readVisible();
+        return visible;
+      },
     };
   }
   hasActiveOperations(sessionId: string): boolean {
@@ -1853,6 +1861,16 @@ export class ExtensionHost {
       const signal = options.signal
         ? AbortSignal.any([scope.signal, options.signal])
         : scope.signal;
+      const terminalShellTargets =
+        !observeUpdates && extension.id === 'builtin.shell'
+          ? new Set([
+              scope.command.sessionId,
+              scope.owner.sessionId,
+              ...refs.flatMap(({ commandId, executionId }) =>
+                executionId === null ? [commandId] : [commandId, executionId],
+              ),
+            ])
+          : undefined;
       let cursor = (await this.options.store.getMetadata()).lastChangeCursor;
       for (;;) {
         signal.throwIfAborted();
@@ -1920,9 +1938,27 @@ export class ExtensionHost {
         }
         if (Date.now() >= deadline) return { reason: 'timeout' as const, executions };
         if (!this.options.waitForChange) throw new AgentError('wait_unavailable');
-        const events = await this.options.waitForChange(cursor, signal, deadline - Date.now());
-        if (events.length) cursor = events.at(-1)!.cursor;
-        else cursor = (await this.options.store.getMetadata()).lastChangeCursor;
+        let events: Awaited<ReturnType<NonNullable<ExtensionHostOptions['waitForChange']>>>;
+        do {
+          events = await this.options.waitForChange(cursor, signal, deadline - Date.now());
+          if (events.length) cursor = events.at(-1)!.cursor;
+          else cursor = (await this.options.store.getMetadata()).lastChangeCursor;
+          // A Shell yield waits for the original terminal receipt. Output-only or
+          // unrelated writes cannot change that receipt. An empty wake still forces
+          // a fresh Store read for the deadline or a trimmed notification range.
+        } while (
+          terminalShellTargets &&
+          events.length &&
+          Date.now() < deadline &&
+          !events.some(
+            ({ type, objectId, sessionId }) =>
+              type !== 'execution.output' &&
+              (terminalShellTargets.has(objectId) ||
+                (type.startsWith('session.') &&
+                  sessionId !== null &&
+                  terminalShellTargets.has(sessionId))),
+          )
+        );
         for (const event of observeUpdates ? events : []) {
           if (
             event.type === 'command.accepted' &&

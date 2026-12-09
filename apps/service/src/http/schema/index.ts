@@ -1916,7 +1916,14 @@ export const SessionDirectoryActivitySchema = z.object({
   updatedAt: z.number().int().min(0).max(8640000000000000).nullable(),
   hasCreatedWorktree: z.boolean().optional(),
   executionOwner: z.enum(['held', 'unheld', 'unknown']).optional(),
-  run: z.object({ id, status: runStatus, isActive: z.boolean() }).nullable(),
+  run: z
+    .object({
+      id,
+      status: runStatus,
+      isActive: z.boolean(),
+      sortAt: z.number().int().min(0).max(8640000000000000).optional(),
+    })
+    .nullable(),
   queued: z.boolean(),
   pendingInteractions: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 });

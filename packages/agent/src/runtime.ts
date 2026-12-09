@@ -630,7 +630,7 @@ export interface RuntimeOptions {
     prepare(
       context: import('./extensions').JobContext,
       identity: import('./output-files').OutputDirectoryIdentity,
-    ): Promise<{ env: Readonly<Record<string, string>>; cleanupTransferred: true }>;
+    ): Promise<import('./output-files').PreparedShellOutputDirectory>;
   };
   /** Trusted Host metadata for an accepted public input, before interpretation starts.
    * It cannot select work, dispatch Tools/Jobs/Models, or confer business permission. */
@@ -3423,17 +3423,55 @@ export class AgentRuntime {
       owner: live.owner,
     };
   }
-  allocateShellOutput(
+  async allocateShellOutput(
     context: import('./extensions').JobContext,
     identity: import('./output-files').OutputDirectoryIdentity,
     outputIdentity: import('./output-files').OutputDirectoryIdentity,
   ) {
-    return this.options.store.allocateOutputCollection({
-      ...this.shellOutputScope(context.executionId),
+    const scope = this.shellOutputScope(context.executionId);
+    const allocated = await this.options.store.allocateOutputCollection({
+      ...scope,
       producerExecutionId: context.executionId,
       identity,
       outputIdentity,
     });
+    return async () => {
+      const execution = await this.options.store.getExecution(context.executionId);
+      if (
+        execution?.kind !== 'job' ||
+        execution.definitionId !== 'shell.command' ||
+        execution.sessionId !== scope.sessionId ||
+        execution.originStoreId !== scope.expectedStoreId ||
+        execution.ownerGeneration !== scope.owner.generation ||
+        (execution.status !== 'cancelled' && execution.status !== 'failed')
+      )
+        return false;
+      const [root, current] = await Promise.all([
+        this.options.store.getSession(scope.owner.sessionId),
+        this.options.store.getOutputCollection({
+          expectedStoreId: scope.expectedStoreId,
+          sessionId: scope.sessionId,
+          subjectId: scope.subjectId,
+          collectionId: allocated.id,
+        }),
+      ]);
+      return (
+        root?.ownerInstanceId === scope.owner.instanceId &&
+        root.ownerGeneration === scope.owner.generation &&
+        current?.state === 'failed' &&
+        current.errorCode === 'producer_failed' &&
+        current.source.storeId === scope.expectedStoreId &&
+        current.source.sessionId === scope.sessionId &&
+        current.source.subjectId === scope.subjectId &&
+        current.source.producerExecutionId === context.executionId &&
+        current.source.producerResultRevision === execution.resultRevision &&
+        current.startCommandId === null &&
+        current.collectorExecutionId === null &&
+        current.expectedFiles === null &&
+        current.publishedCount === 0 &&
+        canonicalJson({ ...current.allocation.identity }) === canonicalJson({ ...identity })
+      );
+    };
   }
   mutateShellOutput(
     context: import('./extensions').JobContext,
@@ -5112,9 +5150,10 @@ export class AgentRuntime {
         throw new AgentError('context_estimate_unavailable');
       if (original === undefined || unavailablePresentations.size > 0) {
         for (const id of message.sourceIds) {
+          // modelMessages already verified the sealed receipt against the original Tool.
+          if (recordedTools.has(id)) continue;
           const receipt = await this.options.store.getExecution(id);
           if (receipt?.kind !== 'tool') continue;
-          if (recordedTools.has(id)) continue;
           const captured = configured?.tools?.find(
             (tool) =>
               tool.id === receipt.definitionId && tool.version === receipt.definitionVersion,
@@ -9890,8 +9929,9 @@ export class AgentRuntime {
     let completionLifecycleDispatched = false;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     let expiry: Promise<void> | undefined;
-    const expire = () =>
-      (expiry ??= (async () => {
+    const expire = () => {
+      if (expiry) return expiry;
+      expiry = (async () => {
         const root = await this.options.store.getSession(owner.sessionId);
         if (
           root?.ownerInstanceId === owner.instanceId &&
@@ -9906,8 +9946,12 @@ export class AgentRuntime {
             runId: run.id,
           });
         }
-        controller.abort(new AgentError('child_deadline_exceeded'));
-      })());
+      })();
+      // Stop local work at the deadline. Settlement below waits for the exact
+      // durable cancellation, including the scoped descendants it fences.
+      controller.abort(new AgentError('child_deadline_exceeded'));
+      return expiry;
+    };
     const armDeadline = () => {
       if (run.deadlineAt === null) return;
       deadlineTimer = setTimeout(
@@ -9916,7 +9960,7 @@ export class AgentRuntime {
             armDeadline();
             return;
           }
-          void expire().catch(() => controller.abort(new AgentError('child_deadline_exceeded')));
+          void expire().catch(() => {});
         },
         Math.max(0, run.deadlineAt - Date.now()),
       );
@@ -13025,6 +13069,7 @@ export class AgentRuntime {
     } catch (error) {
       const errors: unknown[] = error instanceof AggregateError ? error.errors : [error];
       if (
+        expiry ||
         errors.some(
           (cause) => cause instanceof AgentError && cause.code === 'child_deadline_exceeded',
         )
@@ -14623,6 +14668,7 @@ export class AgentRuntime {
     let boundedCheckpoint = false;
     let previousRecentHistoryTokens: number | undefined;
     while (true) {
+      signal?.throwIfAborted();
       const page: import('./storage/types').SelectedContextPage & {
         verifiedInputMessageIds?: string[];
         retainedInputMessageIds?: string[];
@@ -14723,6 +14769,7 @@ export class AgentRuntime {
         });
       }
       for (const selectedMessage of page.messages) {
+        signal?.throwIfAborted();
         if (selectedMessage.status !== 'complete') continue;
         // Store's retained-input proof attests the applied input. Provider user
         // roles alone also include summaries, mail and background results.
@@ -14869,8 +14916,12 @@ export class AgentRuntime {
           const output = modelOutputReference(message.modelOutput);
           const executionId = message.sourceIds?.[0];
           const execution = executionId && (await this.options.store.getExecution(executionId));
-          const command =
-            execution && (await this.options.store.getCommand(execution.originCommandId));
+          if (execution && !historyCommands.has(execution.originCommandId))
+            historyCommands.set(
+              execution.originCommandId,
+              await this.options.store.getCommand(execution.originCommandId),
+            );
+          const command = execution && historyCommands.get(execution.originCommandId);
           if (
             !output?.complete ||
             message.status !== 'complete' ||

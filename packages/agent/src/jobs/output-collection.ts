@@ -1,12 +1,10 @@
 import { type JobContext, JobStartError } from '../extensions';
+import type { PreparedShellOutputDirectory } from '../output-files';
 import type { LaunchIdentity } from './launch-identity';
 
 /** Host-only durable allocation. A resolved preparation transfers directory cleanup ownership. */
 export interface ShellOutputCollection {
-  prepare(
-    context: JobContext,
-    runtimeTemp: LaunchIdentity,
-  ): Promise<{ env: Readonly<Record<string, string>>; cleanupTransferred: true }>;
+  prepare(context: JobContext, runtimeTemp: LaunchIdentity): Promise<PreparedShellOutputDirectory>;
 }
 
 export class ShellOutputPreparationCleanupError extends Error {

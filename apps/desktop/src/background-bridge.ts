@@ -56,6 +56,12 @@ export function nativeChildSteeringEnvelope(
   return undefined;
 }
 
+export type NativeChildTarget = {
+  rootSessionId: string;
+  viewSelection: number;
+  childSessionId: string;
+};
+
 export type NativeBackgroundRequest = (
   | { method: 'background.open'; generation: number; readId: string }
   | { method: 'background.next' | 'background.close'; generation: number; readId: string }
@@ -83,14 +89,16 @@ export type NativeBackgroundRequest = (
       label?: true;
     }
   | { method: 'background.shellCommand.close'; generation: number; readId: string }
-  | {
+  | ({
       method: 'background.child.open';
       cursor?: { afterSeq: string; contextSelectionId: string };
       generation: number;
-      observationId: number;
       executionId: string;
       readId: string;
-    }
+    } & (
+      | { observationId: number; target?: never }
+      | { observationId?: never; target: NativeChildTarget }
+    ))
   | {
       method: 'background.output.next' | 'background.output.close' | 'background.child.close';
       generation: number;

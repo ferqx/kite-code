@@ -169,15 +169,17 @@ async function sessionOutput(input: {
   let afterSeq = '0';
   let offset = 0;
   if (!starter) {
-    const receipts = await context.readDecisionToolResults?.();
-    for (const { execution: previous } of receipts ?? []) {
-      if (!['shell.execute', 'shell.read'].includes(previous.definitionId ?? '')) continue;
-      const prior = (previous.result as { details?: Record<string, Json> } | null)?.details;
-      if (prior?.session_id !== sessionId) continue;
-      const position = prior.outputPosition as { afterSeq: string; offset: number } | undefined;
-      if (position) ({ afterSeq, offset } = position);
-      break;
-    }
+    const priorDetails = (previous?: PublicExecution) =>
+      (previous?.result as { details?: Record<string, Json> } | null)?.details;
+    const matches = (previous: PublicExecution) =>
+      (previous.definitionId === 'shell.execute' || previous.definitionId === 'shell.read') &&
+      priorDetails(previous)?.session_id === sessionId;
+    const receipts = await context.readDecisionToolResults?.(matches);
+    const prior = receipts?.find(({ execution }) => matches(execution))?.execution;
+    const position = priorDetails(prior)?.outputPosition as
+      | { afterSeq: string; offset: number }
+      | undefined;
+    if (position) ({ afterSeq, offset } = position);
   }
   const outputStart = { afterSeq, offset };
   const page = await context.operations.readOutput(ref, { afterSeq, limit: 200 });

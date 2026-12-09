@@ -195,7 +195,7 @@ Native `listWorkspaceDirectory({storeId,afterSeq?,upperSeq?,limit?},{signal?})` 
 
 `listAllWorkspaces({signal?})`、`listAllSessions({workspaceId?,signal?})` 明确穷尽固定 upper 的所有页，没有任意总项目截断。只有完整成功才返回集合；重复 ID、范围/身份改变、游标冲突或 dispose/迟到页均失败，不发布前缀、不重绑定旧读取。原 `listWorkspaces/listSessions` 保留当前页兼容入口，不能用于完整目录或退出检查。Web 完整目录与 Native 完整退出检查应使用 listAll 方法。目录读取不执行模型、工具、恢复或 mutation，不推进 SSE 游标。
 
-`session_directory_activity` 提供 `listAllSessionDirectory({workspaceId?,signal?})`，返回全部 `{seq,session,activity}` 项。activity 提供最后已保存消息的更新时间、准确 active／latest Run 的有限状态、排队与待输入数量，不是控制权。活动 Run 还可含 `executionOwner: held/unheld/unknown`：这是 SQL 页读取后原 root 系统锁的独立观察，不属于数据库同 cursor 的快照承诺，也不证明业务终态或资源清理完成；旧 producer 可省略该字段。生成响应 schema 为旧 producer 保留 activity 可省略；已宣告能力却缺失则拒绝。完整 reader 固定首 upper 和 snapshotCursor，`directory_changed` 时丢弃整个前缀从0重读，最多三次完整扫描；持续变化明确失败，消费者保上次事实。错误水位、缺事实、取消和迟到结果均不发布前缀。旧 listAllSessions 的身份集合合同与旧服务兼容保持，不能从它的返回值推测目录活动。
+`session_directory_activity` 提供 `listAllSessionDirectory({workspaceId?,signal?})`，返回全部 `{seq,session,activity}` 项。activity 提供最后已保存消息的更新时间、准确 active／latest Run 的有限状态、排队与待输入数量，不是控制权。活动 Run 可提供 `sortAt`，桌面侧栏以此保持本轮开始时的顺序。旧服务可省略；`activity.updatedAt` 继续报告最新消息。活动 Run 还可含 `executionOwner: held/unheld/unknown`：这是 SQL 页读取后原 root 系统锁的独立观察，不属于数据库同 cursor 的快照承诺，也不证明业务终态或资源清理完成；旧 producer 可省略该字段。生成响应 schema 为旧 producer 保留 activity 可省略；已宣告能力却缺失则拒绝。完整 reader 固定首 upper 和 snapshotCursor，`directory_changed` 时丢弃整个前缀从0重读，最多三次完整扫描；持续变化明确失败，消费者保上次事实。错误水位、缺事实、取消和迟到结果均不发布前缀。旧 listAllSessions 的身份集合合同与旧服务兼容保持，不能从它的返回值推测目录活动。
 
 [SDK 目录反例](test/directory.test.ts) 核对高于 Number 精度的固定上界、闭合输入、未来字段、错误身份/重复项、dispose 后迟到页，另核快照漂移／缺事实／坏时间和持续变化；[真实目录链路](../../tests/isolated/unified-agent/directory.test.ts) 另用实际创建的超过 200 项验证 Native/Browser 的完整身份、workspace SQL 过滤、真实事件时间与冷 readonly 读取。
 
@@ -307,6 +307,8 @@ Provider Settings 的 `getProviderSettings({storeId})` 与 `updateProviderSettin
 `listBackgroundExecutions({storeId,workspaceId?,rootSessionId?,executionId?,afterSeq?,upperSeq?,snapshotCursor?,limit?,includeSourceTool?})` 读取公开 `/v1/background-executions` 的原 Job 目录。`listAllBackgroundExecutions({workspaceId?,rootSessionId?,includeSourceTool?,signal?})` 冻结当前连接 generation/Store，读取所有固定 Decimal64 upper 页面，并沿同一 snapshotCursor 核对。`directory_changed` 丢弃整个前缀后最多尝试3次完整扫描，两次重试前分别等待25／50ms，等待可被 AbortSignal 立即结束；持续变化明确失败，不无限重试，也不拼接不同快照的前缀。单次成功扫描无累计页数上限。返回 `BackgroundExecutionItem[]`，页面 Store 核当前准入；每项 Execution 保原 originStoreId，父 Run 与精确 child-start Run 按该原出处／root-work 核对，实际 Session/root/Workspace 保持。恢复根资格由 Store 的真实 root creator 与血缘证明决定，SDK不从旧来源推断控制许可。重复身份、错序、作用域和绑定冲突均拒绝完整结果。目录不包含 input/result/config/reference 正文，读取不发送 POST或推进ACK。 新权限检查和标题生成保存为 Model，沿该 Job 目录自然不产生 child 项，不依赖客户端隐藏。[有限 Client 测试](test/background-directory.test.ts)覆盖重扫上限、退避取消与完整身份反例；[真实 HTTP/Store](../../tests/isolated/unified-agent/background-directory.test.ts)覆盖超200原 Job、后代与公开物理恢复。
 
 原生和 Cookie Browser 的目录 reader 均可显式请求 `includeSourceTool:true`，完整扫描的每页保持该选择。可选 `sourceTool` 含直接父工具的 ID／定义／版本，并可携带准确父 Shell 调用的 `background:true` 或从原回执验证的 `continued:true`，ID 必须等于该 Job 的 `parentExecutionId` 且不能指向自身；闭合 validator 拒绝额外正文。缺字段的旧响应仍可读，不补后台身份；来源本身不授予停止或子会话读取权。默认请求不改变既有响应结构，实际事务与来源边界见[Store owner](../agent/src/storage/README.md#跨会话原-job-目录)。
+
+后台目录在隐藏内部 Job 前确定已扫描区间。`nextAfterSeq` 可越过最后一条可见记录，也可出现在全隐藏页。Native 和 Browser 沿同一快照继续读取，验证游标越过上次请求位置、覆盖本页可见记录，并严格低于固定上界；其他目录仍按末条可见记录验证后继。
 
 
 ## 终端展示的只读 metadata

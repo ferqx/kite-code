@@ -72,7 +72,12 @@ async function fixture() {
         </Collapsible>,
       ),
     );
-  const renderTool = (messages: Message[], open = false, grouped = false) =>
+  const renderTool = (
+    messages: Message[],
+    open = false,
+    grouped = false,
+    hasChildren?: (message: Message) => boolean | undefined,
+  ) =>
     act(async () =>
       root.render(
         <ToolActivity
@@ -80,6 +85,7 @@ async function fixture() {
           aggregate={grouped}
           expanded={open}
           onToggle={(next) => toggles.push(next)}
+          hasChildren={hasChildren}
           renderItem={(message) => {
             projections.push(message.text);
             return <Probe label={message.text} />;
@@ -128,6 +134,107 @@ test('a cold closed process does not create content, project descendants or star
     expect(f.host.querySelector('.collapsible-motion-reveal-inner')?.textContent).toBe(
       'latest hidden history',
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test('tool hover prepares exact saved display output without mounting or reading detail descendants', async () => {
+  const f = await fixture();
+  let outputReads = 0;
+  const message = {
+    ...tool('hover', ''),
+    toolResult: {
+      ok: true,
+      get stdout() {
+        outputReads++;
+        return 'Saved tool output';
+      },
+    },
+  };
+  const pointer = (button: HTMLButtonElement, event: string, pointerType = 'mouse') =>
+    act(async () => {
+      const mouse = new f.dom.window.MouseEvent(event, { bubbles: true });
+      Object.defineProperty(mouse, 'pointerType', { value: pointerType });
+      button.dispatchEvent(mouse);
+    });
+  const waitForDwell = () => act(async () => Bun.sleep(180));
+  try {
+    await f.renderTool([message], false, false, () => true);
+    const button = f.host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    expect(button).not.toBeNull();
+    expect(f.projections).toEqual([]);
+    const closedReads = outputReads;
+
+    await pointer(button, 'pointerover');
+    await pointer(button, 'pointerout');
+    await waitForDwell();
+    expect(outputReads).toBe(closedReads);
+    await pointer(button, 'pointerover', 'touch');
+    await waitForDwell();
+    expect(outputReads).toBe(closedReads);
+
+    await pointer(button, 'pointerover');
+    await waitForDwell();
+    expect(outputReads).toBe(closedReads + 1);
+    expect(f.projections).toEqual([]);
+    expect(f.mounted).toEqual([]);
+    expect(f.host.querySelector('.tool-activity-content')).toBeNull();
+
+    await act(async () => button.click());
+    expect(f.toggles).toEqual([true]);
+    await f.renderTool([message], true, false, () => true);
+    expect(outputReads).toBe(closedReads + 1);
+    const savedOutput = f.host.querySelector('.tool-detail');
+    expect(savedOutput?.textContent).toBe('Saved tool output');
+    // The enclosing row can receive new props without refreshing its exact saved body.
+    await f.renderTool([message], true, false, () => true);
+    expect(f.host.querySelector('.tool-detail')).toBe(savedOutput);
+    expect(outputReads).toBe(closedReads + 1);
+
+    await f.renderTool(
+      [{ ...tool('hover', ''), toolResult: { ok: true, stdout: 'Verified replacement output' } }],
+      true,
+      false,
+      () => true,
+    );
+    expect(f.host.querySelector('.tool-detail')?.textContent).toBe('Verified replacement output');
+  } finally {
+    await f.close();
+  }
+});
+
+test('keyboard focus prepares a closed tool only while focus remains', async () => {
+  const f = await fixture();
+  let outputReads = 0;
+  const message = {
+    ...tool('keyboard', ''),
+    toolResult: {
+      ok: true,
+      get stdout() {
+        outputReads++;
+        return 'Saved tool output';
+      },
+    },
+  };
+  try {
+    await f.renderTool([message], false, false, () => true);
+    const button = f.host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    const closedReads = outputReads;
+    await act(async () => {
+      button.focus();
+      button.blur();
+      await Bun.sleep(180);
+    });
+    expect(outputReads).toBe(closedReads);
+    await act(async () => {
+      button.focus();
+      await Bun.sleep(180);
+    });
+    expect(button.matches(':focus-visible')).toBe(true);
+    expect(outputReads).toBe(closedReads + 1);
+    expect(f.projections).toEqual([]);
+    expect(f.host.querySelector('.tool-activity-content')).toBeNull();
   } finally {
     await f.close();
   }

@@ -80,6 +80,7 @@ async function fixture(
   ],
   contextWindowTokens?: number,
   terminal?: { details: Json; outcome: 'succeeded' | 'failed'; confinement?: Json },
+  observePoll?: (executionReads: readonly string[]) => void,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-shell-unified-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
@@ -159,25 +160,41 @@ async function fixture(
     async dispose() {},
   };
   const registered = createShellExtension({ job, permissionsSchema });
-  const extension = reenter
-    ? {
-        ...registered,
-        tools: registered.tools!.map((tool) =>
-          tool.id === 'shell.execute'
-            ? {
-                ...tool,
-                async execute(input: Json, context: Parameters<typeof tool.execute>[1]) {
-                  await tool.execute(input, context);
-                  return tool.execute(
-                    { ...(input as Record<string, Json>), description: 'Updated display only' },
-                    context,
-                  );
-                },
-              }
-            : tool,
-        ),
-      }
-    : registered;
+  const extension = {
+    ...registered,
+    tools: registered.tools!.map((tool) => {
+      if (reenter && tool.id === 'shell.execute')
+        return {
+          ...tool,
+          async execute(input: Json, context: ToolContext) {
+            await tool.execute(input, context);
+            return tool.execute(
+              { ...(input as Record<string, Json>), description: 'Updated display only' },
+              context,
+            );
+          },
+        };
+      if (observePoll && tool.id === 'shell.read')
+        return {
+          ...tool,
+          async execute(input: Json, context: ToolContext) {
+            const getExecution = store.getExecution;
+            const reads: string[] = [];
+            store.getExecution = (id) => {
+              reads.push(id);
+              return getExecution.call(store, id);
+            };
+            try {
+              return await tool.execute(input, context);
+            } finally {
+              store.getExecution = getExecution;
+              observePoll(reads);
+            }
+          },
+        };
+      return tool;
+    }),
+  };
   const runtime = createRuntime({
     store,
     artifacts: createArtifactStore({
@@ -291,6 +308,51 @@ async function fixture(
     },
   };
 }
+
+test('poll_command resumes the most recent sealed output cursor without reading older tool receipts', async () => {
+  const priorCallCount = 16;
+  let pollReads: readonly string[] = [];
+  const f = await fixture(
+    [
+      calls(
+        ...Array.from({ length: priorCallCount }, (): [string, Record<string, unknown>] => [
+          'fixture.probe',
+          {},
+        ]),
+      ),
+      calls(['exec_command', { cmd: 'printf original' }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 0 }]),
+      [finish],
+    ],
+    false,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    (reads) => (pollReads = reads),
+  );
+  try {
+    await f.run();
+    const executions = await f.store.listExecutions('s');
+    const priorIds = new Set(
+      executions.filter(({ definitionId }) => definitionId === 'fixture.probe').map(({ id }) => id),
+    );
+    expect(priorIds.size).toBe(priorCallCount);
+    expect(f.started).toHaveLength(1);
+    const launch = executions.find(({ definitionId }) => definitionId === 'shell.execute')!;
+    const poll = executions.find(({ definitionId }) => definitionId === 'shell.read')!;
+    expect(launch.result).toMatchObject({
+      details: { session_id: 1, terminal: true, output: 'original durable output\n' },
+    });
+    expect(poll.result).toMatchObject({
+      details: { session_id: 1, terminal: true, output: '', has_more: false },
+    });
+    expect(pollReads).toContain(launch.id);
+    expect(pollReads.filter((id) => priorIds.has(id)).length).toBe(0);
+  } finally {
+    await f.close();
+  }
+}, 15000);
 
 test('confirmed Windows Shell cleanup presents the actual scope and recovery without changing the original receipt', async () => {
   for (const cleanupConfirmed of [false, true]) {

@@ -161,7 +161,7 @@ test('persisted expired child deadline prevents its first actual Model while the
   }
 });
 
-test('actual macOS timer commits exact Run cancellation and aborts an in-flight child Model while retaining its partial body', async () => {
+test('the deadline aborts the child Model while a held cancellation write still fences Run settlement', async () => {
   let calls = 0,
     aborts = 0;
   const child: ModelAdapter = {
@@ -180,11 +180,31 @@ test('actual macOS timer commits exact Run cancellation and aborts an in-flight 
       yield finish;
     },
   };
-  const f = await fixture(500, child);
+  const f = await fixture(1500, child);
+  let cancellationWaiting = false;
+  let releaseCancellation!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    releaseCancellation = resolve;
+  });
+  const cancelWork = f.store.cancelWork.bind(f.store);
+  f.store.cancelWork = async (input) => {
+    if (input.commandId.startsWith('deadline-')) {
+      cancellationWaiting = true;
+      await hold;
+    }
+    return cancelWork(input);
+  };
   try {
     await f.submit();
     await f.runtime.waitForCommand('work');
     const ref = await fact(async () => f.ref);
+    await fact(async () => (cancellationWaiting ? true : undefined));
+    expect(calls).toBe(1);
+    expect(aborts).toBe(1);
+    const unsettled = (await f.store.getView(ref.childSessionId!)).runs[0]!;
+    expect(unsettled.isActive).toBe(true);
+    expect(await f.store.getCommand(`deadline-${unsettled.id}`)).toBeNull();
+    releaseCancellation();
     const run = await fact(async () => {
       const value = (await f.store.getView(ref.childSessionId!)).runs[0];
       return value && !value.isActive ? value : undefined;
@@ -193,6 +213,7 @@ test('actual macOS timer commits exact Run cancellation and aborts an in-flight 
     expect(aborts).toBe(1);
     expect(run.status).toBe('cancelled');
     expect(run.reason).toBe('child_deadline_exceeded');
+    expect(await f.store.getCommand(`deadline-${run.id}`)).not.toBeNull();
     expect(
       (await f.store.listMessages(ref.childSessionId!)).some(
         (m) => m.status === 'incomplete' && m.content === 'persisted deadline partial',
@@ -212,6 +233,7 @@ test('actual macOS timer commits exact Run cancellation and aborts an in-flight 
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
     expect(calls).toBe(1);
   } finally {
+    releaseCancellation();
     await f.close();
   }
 });

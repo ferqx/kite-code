@@ -20,6 +20,8 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 
 公开查询为 `GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...`。主体来自宿主，闭合 query 不接受文件路径或回调。响应保留原请求、模型、selection、upper 和 cursor，分别提供测量／新增／总预测及累计覆盖情况；继承轮次另带可选 `origin`，消费者不得把该只读值写回分支的 `turn_context_estimate`。`includeBreakdown=true` 读取同一投影按封存工具来源、来源标识和消息角色归类的本地分项。该分项与 Provider 报告基线独立，包含 MCP 工具、系统工具、系统提示词、技能、项目指令文件和会话消息。原 `other` 字段保留用于 API 兼容，新估算返回 `0`。返回数值及有界的已记录名称。显式要求绑定摘要时，也可返回该次执行所核实的模型配置身份。Client 核目标与计数关系。UI 动态预测随观察更新，不同模型的下一次选择不能继承原比例。
 
+从旧历史重建统计时，消息投影已经核对准确原 Tool、终态、作用域及正文的封存结果。后续呈现校验复用这份证明，对原输入里没有相应独立封存结果的项目仍查原回执。 [工具结果冷读回归](../test/isolated/context/result-presentation-estimate.test.ts)
+
 ## 回合结算
 
 普通 Run 的完成、失败或取消结算沿最后一个已派发且有可核实终态的业务 Model 生成统计。摘要、图像观察和独立内部 Model 不充当该回合的锚点。预先计算的投影随终态事务封存，事务再次核对原身份、选区及计算期间有无相关历史变更。缺少所需证据或同时发生了相关变更时，原回合照常结算。回合估算是展示数据，实际模型用量仍由原 Execution 保有。 [SQLite 记录与迁移](storage/README.md) [设计取舍](../../../.agents/notes/implemented/bug-fix/2026-12-08-save-turn-context-estimates.md)

@@ -7,6 +7,7 @@ const MAX_ENTRY_BYTES = 16 * 1024 * 1024;
 /** Inactive, published data only. Taking an entry transfers ownership to the active view. */
 export class NativeHistoryCache {
   private entries = new Map<string, { storeId: string; messages: Message[]; bytes: number }>();
+  private snapshotBytes = new WeakMap<Message[], number>();
   private bytes = 0;
 
   private key(storeId: string, sessionId: string) {
@@ -29,7 +30,14 @@ export class NativeHistoryCache {
   save(storeId: string, sessionId: string, messages: Message[]) {
     const key = this.key(storeId, sessionId);
     this.remove(key);
-    const bytes = estimateNativeSnapshotBytes(messages) + key.length * 2;
+    // The history reader replaces snapshots and rows on every published change.
+    // Returning the same snapshot to the cache does not require another scan.
+    let payloadBytes = this.snapshotBytes.get(messages);
+    if (payloadBytes === undefined) {
+      payloadBytes = estimateNativeSnapshotBytes(messages);
+      this.snapshotBytes.set(messages, payloadBytes);
+    }
+    const bytes = payloadBytes + key.length * 2;
     if (bytes > MAX_ENTRY_BYTES) return;
     this.entries.set(key, { storeId, messages, bytes });
     this.bytes += bytes;
@@ -43,6 +51,7 @@ export class NativeHistoryCache {
 
   clear() {
     this.entries.clear();
+    this.snapshotBytes = new WeakMap();
     this.bytes = 0;
   }
 }

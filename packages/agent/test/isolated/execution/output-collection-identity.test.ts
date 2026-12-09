@@ -33,7 +33,7 @@ async function fixture() {
           allocation = JSON.parse(
             JSON.stringify({ identity, outputIdentity, outputRelativePath: 'out' }),
           );
-          return { allocation } as OutputCollection;
+          return async () => false;
         },
       } as AgentRuntime,
       context,
@@ -61,6 +61,7 @@ test('output allocation persists complete native identity and leaves launch iden
     expect(f.result).toEqual({
       env: { KITE_OUTPUT_DIR: join(f.producer, 'out') },
       cleanupTransferred: true,
+      discardAfterFailedProducer: expect.any(Function),
     });
     const fact = f.collection.allocation.outputIdentity;
     const io = createWorkspaceFileIo(fact.canonical, [], true);

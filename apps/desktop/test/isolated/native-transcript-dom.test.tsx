@@ -1440,6 +1440,65 @@ test('empty Model replies show a stable retry result and the saved blank turn ha
   }
 });
 
+test('retry rows follow their own source records when turns interleave and an original attempt is clipped', () => {
+  const attempt = (
+    runId: string,
+    id: string,
+    previousExecutionId?: string,
+  ): NativeToolExecution => ({
+    id,
+    originStoreId: 'store',
+    sessionId: 's',
+    runId,
+    kind: 'model',
+    definitionId: 'model',
+    definitionVersion: '1',
+    status: previousExecutionId ? 'succeeded' : 'failed',
+    resultRevision: '1',
+    cancelRequestedAt: null,
+    result: null,
+    ...(previousExecutionId
+      ? {
+          modelRetry: {
+            previousExecutionId,
+            attempt: 2,
+            maxAttempts: 6,
+            reason: 'connection_failed',
+          },
+        }
+      : {}),
+  });
+  const saved = (runId: string, id: string, seq: string, sourceId: string) => ({
+    ...message(id, 'assistant', seq, id),
+    runId,
+    sourceIds: [sourceId],
+  });
+  const transcript = desktopTranscript({
+    storeId: 'store',
+    sessionId: 's',
+    tools: [],
+    runs: [run('a'), run('b'), run('c')],
+    executions: [
+      attempt('a', 'a-first'),
+      attempt('b', 'b-retry', 'b-clipped'),
+      attempt('a', 'a-retry', 'a-first'),
+      attempt('c', 'c-first'),
+      attempt('c', 'c-retry', 'c-first'),
+    ],
+    messages: [
+      saved('a', 'a-partial', '1', 'a-first'),
+      saved('c', 'c-partial', '2', 'c-first'),
+      saved('b', 'b-result', '3', 'b-retry'),
+      saved('a', 'a-result', '4', 'a-retry'),
+    ],
+  });
+  expect(
+    transcript.messages
+      .filter((row) => row.role === 'assistant' || row.systemKind === 'model_connection')
+      .map((row) => (row.systemKind === 'model_connection' ? row.id.split(':').at(-1) : row.id)),
+  ).toEqual(['a-partial', 'c-partial', 'c-first', 'b-clipped', 'b-result', 'a-first', 'a-result']);
+});
+
 test('five failed reconnections keep the original row, failure detail and count on reopen', async () => {
   const f = fixture();
   const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
@@ -4113,7 +4172,12 @@ test('all historical Run batches stay in the selected read scope; late metadata 
     request: async (request) => {
       requests.push(request);
       if (request.method !== 'toolMessages.runs') return null;
-      if (request.viewSelection === 4) {
+      if (request.viewSelection === 3 && request.messageIds.length < 32)
+        throw Error('historical_batch_unavailable');
+      if (
+        request.viewSelection === 4 ||
+        (request.viewSelection === 2 && request.messageIds.length < 32)
+      ) {
         held = request;
         return new Promise<NativeToolRunPage>((resolve) => {
           release = resolve;
@@ -4131,7 +4195,11 @@ test('all historical Run batches stay in the selected read scope; late metadata 
       messages: messages(id, count),
       observationRevision: 1,
     });
-    return <pre>{JSON.stringify(facts.runs.map((value) => [value.sessionId, value.id]))}</pre>;
+    return (
+      <pre data-run-read-unavailable={facts.error ? 'true' : undefined}>
+        {JSON.stringify(facts.runs.map((value) => [value.sessionId, value.id]))}
+      </pre>
+    );
   }
   try {
     await act(async () => f.root.render(<Harness id="a" view={2} count={40} />));
@@ -4140,7 +4208,12 @@ test('all historical Run batches stay in the selected read scope; late metadata 
         .filter((request) => request.method === 'toolMessages.runs')
         .map((request) => request.messageIds.length),
     ).toEqual([32, 8]);
+    expect(JSON.parse(f.host.textContent!)).toEqual([]);
+    await act(async () => release(page(held!, 'a')));
     expect(JSON.parse(f.host.textContent!)).toHaveLength(40);
+    await act(async () => f.root.render(<Harness id="a" view={3} count={40} />));
+    expect(JSON.parse(f.host.textContent!)).toHaveLength(32);
+    expect(f.host.querySelector('pre')?.dataset.runReadUnavailable).toBe('true');
     await act(async () => f.root.render(<Harness id="a" view={4} count={1} />));
     expect(held).toBeDefined();
     await act(async () => f.root.render(<Harness id="b" view={5} count={1} />));

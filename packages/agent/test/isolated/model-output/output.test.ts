@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,7 @@ import { readModelOutput } from '../../../src/model-output';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
+import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import type { Json } from '../../../src/storage/types';
 
 const finish: ModelEvent = {
@@ -525,14 +527,35 @@ test('actual SDK controlled stream seals large content instead of copying growin
     expect(transport).toBe(1);
     expect(f.effects).toBe(0);
     const page = await f.runtime.listModelInputs(f.scope);
-    expect(
-      (
-        await f.store.getModelOutputSnapshot({
-          ...f.scope,
-          executionId: page.items[0]!.executionId,
-        })
-      ).output?.complete,
-    ).toBe(true);
+    const scope = { ...f.scope, executionId: page.items[0]!.executionId };
+    const snapshot = await f.store.getModelOutputSnapshot(scope);
+    expect(snapshot.output?.complete).toBe(true);
+    const database = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'), {
+      readonly: true,
+    });
+    const sourceQueries: string[] = [];
+    class ObservedModelOutput extends SqliteOperations {
+      override rows(sql: string, ...args: (string | number | bigint | null)[]) {
+        if (sql.includes("json_array_length(json_extract(source_json,'$.sourceIds'))")) {
+          const plan = database.query<{ detail: string }, typeof args>(`EXPLAIN QUERY PLAN ${sql}`);
+          sourceQueries.push(...plan.all(...args).map(({ detail }) => detail));
+          plan.finalize();
+        }
+        return super.rows(sql, ...args);
+      }
+    }
+    const operations = new ObservedModelOutput(database, true);
+    try {
+      expect(operations.call('getModelOutputSnapshot', [scope])).toMatchObject({
+        identity: snapshot.identity,
+        output: snapshot.output,
+        complete: true,
+      });
+      expect(sourceQueries.join('\n')).toMatch(/assistant_message_source.*<expr>=\?/);
+    } finally {
+      operations.releaseStatements();
+      database.close();
+    }
   } finally {
     await f.close();
   }

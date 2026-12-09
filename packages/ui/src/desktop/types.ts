@@ -318,6 +318,8 @@ export interface TurnActivity {
   readonly turnId: string;
   /** Keep the Turn active without displaying its running timer. */
   readonly hideRunningStatus?: boolean;
+  /** Latest instant a displayed live timer may advance to. */
+  readonly timerUntilMs?: number;
   /** An actual Run that automatically received a child Agent report for summary. */
   readonly automaticAgentSummary?: true;
   /** The exact automatic summary is active while history is catching up to its opening. */

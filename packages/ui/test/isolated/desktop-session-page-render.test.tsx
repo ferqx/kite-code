@@ -198,6 +198,106 @@ test('a new page presents its first message tree and composer together, includin
   }
 });
 
+test('a warm oversized live viewport keeps its draft visible until authoritative history is ready', async () => {
+  const host = document.getElementById('root')!;
+  const root = createRoot(host);
+  const previousRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    const row = this.closest<HTMLElement>('[data-conversation-layout-row]');
+    if (row) {
+      const index = Number(row.dataset.conversationLayoutRow?.split('-').at(-1));
+      return new DOMRect(40, index * 25, 500, 25);
+    }
+    if (this.matches('.history-panel,.conversation-viewport,.reading-column'))
+      return new DOMRect(0, 0, 700, 180);
+    return previousRect.call(this);
+  };
+  const show = (
+    id: string,
+    { loading = false, grouping = false, retained = false, fresh = false } = {},
+  ) =>
+    act(async () =>
+      root.render(
+        <SessionPage
+          workspaces={[]}
+          selected={id}
+          sessionLabel={id}
+          readingKey={id}
+          messages={
+            loading
+              ? []
+              : Array.from({ length: id === 'a' ? 105 : 1 }, (_, index) => ({
+                  id: `${id}-${index}`,
+                  role: 'assistant' as const,
+                  text: `${fresh ? 'Confirmed' : 'Seen'} ${id} ${index}`,
+                  settled: false,
+                }))
+          }
+          renderMessageContent={(message) => (
+            <>
+              <p>{message.text}</p>
+              {id === 'a' && (
+                <span hidden>
+                  {Array.from({ length: 110 }, (_, index) => (
+                    <i key={index} />
+                  ))}
+                </span>
+              )}
+            </>
+          )}
+          loading={loading}
+          initialPresentationPending={grouping}
+          synchronizePresentation
+          retainedPresentation={retained}
+          conversationCache={{
+            scope: 'store',
+            revision: '1',
+            warmViewport: true,
+            readActive: !loading && !grouping,
+          }}
+          connected
+          connectionLabel=""
+          actions={{}}
+          composer={{
+            draft: `Draft ${id}`,
+            scopeKey: id,
+            onChange: () => {},
+            active: false,
+            stopping: false,
+            disabled: loading,
+          }}
+        />,
+      ),
+    );
+  try {
+    await show('a');
+    await act(async () => {
+      await Bun.sleep(50);
+    });
+    await show('b');
+    expect(host.textContent).not.toContain('Seen a 0');
+    await show('a', { loading: true, retained: true });
+    const preview = host.querySelector<HTMLElement>('.conversation-viewport-preview')!;
+    expect(preview.textContent).toContain('Seen a 0');
+    expect(preview.textContent).not.toContain('Seen a 20');
+    expect(host.querySelector('.session-view')?.getAttribute('aria-busy')).toBe('true');
+    expect(host.querySelector('[data-presentation-pending]')).toBeNull();
+    const composer = host.querySelector('.composer');
+    expect(composer?.closest('footer')?.hasAttribute('inert')).toBe(false);
+    expect(host.querySelector('.conversation-cache-entry[inert]')).not.toBeNull();
+    await show('a', { grouping: true, fresh: true });
+    expect(host.querySelector('.conversation-viewport-preview')).toBe(preview);
+    await show('a', { fresh: true });
+    expect(host.querySelector('.conversation-viewport-preview')).toBeNull();
+    expect(host.querySelector('.composer')).toBe(composer);
+    expect(host.textContent).toContain('Confirmed a 0');
+    expect(host.textContent).not.toContain('Seen a 0');
+  } finally {
+    await act(async () => root.unmount());
+    HTMLElement.prototype.getBoundingClientRect = previousRect;
+  }
+});
+
 test('mounted history readers join the first reveal without hiding an already readable session', async () => {
   const host = document.getElementById('root')!;
   const root = createRoot(host);

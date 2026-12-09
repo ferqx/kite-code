@@ -10,7 +10,14 @@ import type { ModelAdapter } from '@kite-ai/ai';
 if (process.platform !== 'win32') throw Error('windows_shell_load_requires_windows');
 const mode = process.argv[2] ?? 'default';
 if (!['default', '32'].includes(mode)) throw Error('windows_shell_load_mode_invalid');
-const slots = mode === 'default' ? 4 : 32;
+const commandsPerSession = mode === 'default' ? 5 : 1;
+const concurrentPerSession = Math.min(commandsPerSession, 4);
+const sessions = Array.from(
+  { length: mode === 'default' ? 2 : 32 },
+  (_, i) => `load-${String(i).padStart(2, '0')}`,
+);
+const submitted = sessions.length * commandsPerSession;
+const concurrent = sessions.length * concurrentPerSession;
 const original = { ...io };
 let tracking = false,
   peakFiles = 0,
@@ -124,22 +131,24 @@ const runtime = createRuntime({
   store,
   permissions: host.permissions!,
   workspaceSerialLocks: locks,
-  ...(mode === 'default' ? {} : { processConcurrency: slots }),
   artifacts: createArtifactStore({ profile, store }),
   async resolveRunConfiguration(input) {
     const configuration = await host.resolveRunConfiguration!(input);
     const id = input.session.id;
-    const command = `set -e; test -z "$KITE_LOAD_STATE"; export KITE_LOAD_STATE=${id}; printf 'READY:${id}:%s\\n' "$TMPDIR"; printf ready > ready-${id}; until test -f release-all; do sleep 0.2; done; printf 'DONE:${id}\\n'; printf done > done-${id}`;
     let step = 0;
     const model: ModelAdapter = {
       async *stream() {
         if (step++ === 0) {
-          yield {
-            type: 'tool_call',
-            id: crypto.randomUUID(),
-            name: 'shell_execute',
-            arguments: JSON.stringify({ command }),
-          };
+          for (let i = 1; i <= commandsPerSession; i++) {
+            const label = `${id}-${i}`;
+            const cmd = `set -e; test -z "$KITE_LOAD_STATE"; export KITE_LOAD_STATE=${label}; printf 'READY:${label}:%s\\n' "$TMPDIR"; printf ready > ready-${label}; until test -f release-all; do sleep 0.2; done; printf 'DONE:${label}\\n'; printf done > done-${label}`;
+            yield {
+              type: 'tool_call',
+              id: crypto.randomUUID(),
+              name: 'exec_command',
+              arguments: JSON.stringify({ cmd }),
+            };
+          }
           yield {
             type: 'finish',
             reason: 'tool_calls',
@@ -152,7 +161,6 @@ const runtime = createRuntime({
   },
 });
 host.permissionManagement?.(runtime);
-const sessions = Array.from({ length: 32 }, (_, i) => `load-${String(i).padStart(2, '0')}`);
 const identity = (sessionId: string) => ({ expectedStoreId, subjectId: 'owner', sessionId });
 const rows = async () =>
   (
@@ -193,7 +201,40 @@ const mark = (phase: string, data?: unknown) => {
   events.push({ phase, ms: performance.now() - started, data });
   console.log(JSON.stringify(events.at(-1)));
 };
-const retained: ReturnType<typeof retainWindowsOwnedProcessObservation>[] = [];
+type JobRow = Awaited<ReturnType<typeof rows>>[number];
+const retained = new Map<string, ReturnType<typeof retainWindowsOwnedProcessObservation>>();
+const cancelled = new Set<string>();
+const labels = new Map<string, string>();
+async function observeRunning(row: JobRow) {
+  const reference = (await store.getExecution(row.id))!.reference as { supervisorPid: number };
+  const observation = retainWindowsOwnedProcessObservation(reference.supervisorPid);
+  retained.set(row.id, observation);
+  assert.equal(observation.inspect(), 'alive');
+}
+async function cancelExact(victims: JobRow[]) {
+  const at = performance.now();
+  await Promise.all(
+    victims.map(async (row) => {
+      await runtime.cancelExecution({
+        ...identity(row.session_id),
+        commandId: `cancel-${row.id}`,
+        executionId: row.id,
+      });
+      cancelled.add(row.id);
+    }),
+  );
+  await until(async () => {
+    const all = await rows();
+    return victims.every(
+      (row) => all.find((current) => current.id === row.id)?.state === 'cancelled',
+    )
+      ? true
+      : undefined;
+  }, 'exact_cancellations_settled');
+  for (const [id, owner] of retained)
+    assert.equal(owner.inspect(), cancelled.has(id) ? 'dead' : 'alive');
+  return performance.now() - at;
+}
 let confirmed = false;
 try {
   await runtime.createWorkspace({
@@ -245,7 +286,7 @@ try {
         polling = undefined;
       });
   }, 50);
-  mark('submit_32_sessions', { slots });
+  mark('submit_sessions', { sessions: sessions.length, commandsPerSession });
   await Promise.all(
     sessions.map((id) =>
       runtime.submitCommand({
@@ -257,92 +298,75 @@ try {
   );
   const initial = await until(async () => {
     const all = await rows();
-    const active = all.filter((row) => row.state === 'running');
     if (all.some((row) => ['failed', 'outcome_unknown'].includes(row.state)))
       throw Error(`windows_shell_load_failed:${JSON.stringify(all)}`);
-    return all.length === 32 &&
-      active.length === slots &&
-      active.every((row) => existsSync(join(workspace, `ready-${row.session_id}`)))
+    const saturated = sessions.every((id) => {
+      const own = all.filter((row) => row.session_id === id);
+      return (
+        own.filter(({ state }) => state === 'running').length === concurrentPerSession &&
+        own.filter(({ state }) => state === 'planned').length ===
+          commandsPerSession - concurrentPerSession
+      );
+    });
+    return all.length === submitted &&
+      saturated &&
+      readdirSync(workspace).filter((name) => name.startsWith('ready-')).length === concurrent
       ? all
       : undefined;
-  }, 'all_admitted_or_queued');
-  const running = initial.filter((row) => row.state === 'running'),
-    queued = initial.filter((row) => row.state === 'planned');
-  assert.equal(queued.length, 32 - slots);
-  for (const row of running) {
-    const reference = (await store.getExecution(row.id))!.reference as { supervisorPid: number };
-    const observation = retainWindowsOwnedProcessObservation(reference.supervisorPid);
-    retained.push(observation);
-    assert.equal(observation.inspect(), 'alive');
+  }, 'expected_per_session_saturation');
+  const running = initial.filter((row) => row.state === 'running');
+  const queued = initial.filter((row) => row.state === 'planned');
+  for (const row of initial) {
+    const job = await store.getExecution(row.id);
+    const command = (job?.input as { command?: string } | null | undefined)?.command;
+    assert.ok(command);
+    const label = /export KITE_LOAD_STATE=(load-\d{2}-\d+);/.exec(command)?.[1];
+    assert.ok(label && label.startsWith(`${row.session_id}-`));
+    labels.set(row.id, label);
   }
-  mark('held_running_and_queued', { running: running.length, queued: queued.length });
-  const cancelled = new Set<string>();
-  const victims = mode === 'default' ? queued.slice(-8) : running.slice(-8);
-  const cancelAt = performance.now();
-  await Promise.all(
-    victims.map(async (row) => {
-      await runtime.cancelExecution({
-        ...identity(row.session_id),
-        commandId: `cancel-${row.session_id}`,
-        executionId: row.id,
-      });
-      cancelled.add(row.id);
-    }),
-  );
-  await until(async () => {
-    const all = await rows();
-    return victims.every(
-      (row) => all.find((current) => current.id === row.id)?.state === 'cancelled',
-    )
-      ? true
-      : undefined;
-  }, 'cancelled_subset');
-  const subsetCancelMs = performance.now() - cancelAt;
+  assert.equal(new Set(labels.values()).size, submitted);
+  for (const row of running) await observeRunning(row);
+  mark('held_running', { running: running.length, queued: queued.length });
   if (mode === 'default') {
-    for (const row of victims) {
-      assert.equal(existsSync(join(workspace, `ready-${row.session_id}`)), false);
-      assert.equal((await store.getExecution(row.id))?.reference, null);
-    }
-    for (const owner of retained) assert.equal(owner.inspect(), 'alive');
-    const victim = running[0]!,
-      at = performance.now();
-    await runtime.cancelExecution({
-      ...identity(victim.session_id),
-      commandId: 'stop-running',
-      executionId: victim.id,
-    });
-    cancelled.add(victim.id);
+    const [cancelledQueued, replacement] = queued;
+    assert.ok(cancelledQueued && replacement);
+    assert.notEqual(cancelledQueued.session_id, replacement.session_id);
+    const queuedMs = await cancelExact([cancelledQueued]);
+    assert.equal((await store.getExecution(cancelledQueued.id))?.reference, null);
+    assert.equal(existsSync(join(workspace, `ready-${labels.get(cancelledQueued.id)}`)), false);
+    assert.equal((await store.getExecution(replacement.id))?.status, 'planned');
+    const cancelledRunning = running.find((row) => row.session_id === replacement.session_id);
+    assert.ok(cancelledRunning);
+    const runningMs = await cancelExact([cancelledRunning]);
     await until(
       async () =>
-        (await rows()).some(
-          (row) =>
-            row.state === 'running' &&
-            !running.some((original) => original.id === row.id) &&
-            existsSync(join(workspace, `ready-${row.session_id}`)),
-        )
+        (await store.getExecution(replacement.id))?.status === 'running' &&
+        existsSync(join(workspace, `ready-${labels.get(replacement.id)}`))
           ? true
           : undefined,
-      'replacement_uses_released_slot',
+      'replacement_in_original_session',
     );
-    assert.equal(retained[0]!.inspect(), 'dead');
-    for (const owner of retained.slice(1)) assert.equal(owner.inspect(), 'alive');
-    mark('running_cancel_and_replacement', { totalMs: performance.now() - at });
+    await observeRunning(replacement);
+    mark('cancelled_queued_and_running', { queuedMs, runningMs });
   } else {
-    for (const owner of retained.slice(-8)) assert.equal(owner.inspect(), 'dead');
-    for (const owner of retained.slice(0, 24)) assert.equal(owner.inspect(), 'alive');
+    const victims = running.slice(-8);
+    const ms = await cancelExact(victims);
+    mark('cancelled_subset', { count: victims.length, ms });
   }
-  mark('cancelled_subset', { count: victims.length, ms: subsetCancelMs });
   writeFileSync(join(workspace, 'release-all'), 'release');
   const terminal = await until(async () => {
     const all = await rows();
     if (all.some((row) => ['failed', 'outcome_unknown'].includes(row.state)))
       throw Error(`windows_shell_load_failed:${JSON.stringify(all)}`);
-    return all.length === 32 && all.every((row) => ['succeeded', 'cancelled'].includes(row.state))
+    return all.length === submitted &&
+      all.every((row) => ['succeeded', 'cancelled'].includes(row.state))
       ? all
       : undefined;
   }, 'all_terminal');
   const temps = new Set<string>();
   for (const row of terminal) {
+    const label = labels.get(row.id);
+    assert.ok(label);
     assert.equal(row.state, cancelled.has(row.id) ? 'cancelled' : 'succeeded');
     const output = (
       await store.listExecutionOutput({ executionId: row.id, afterSeq: '0', limit: 200 })
@@ -354,7 +378,7 @@ try {
       .join('');
     const actual = (await store.getExecution(row.id))!;
     if (actual.reference) {
-      const temp = new RegExp(`^READY:${row.session_id}:(.+)$`, 'm').exec(text)?.[1];
+      const temp = new RegExp(`^READY:${label}:(.+)$`, 'm').exec(text)?.[1];
       assert.ok(temp);
       assert.equal(temps.has(temp), false);
       temps.add(temp);
@@ -368,29 +392,55 @@ try {
       assert.equal(result.details.ownedProcesses.closed, true);
       assert.equal(result.details.ownedProcesses.closeUnknown, false);
     }
-    if (cancelled.has(row.id))
-      assert.equal(existsSync(join(workspace, `done-${row.session_id}`)), false);
+    if (cancelled.has(row.id)) assert.equal(existsSync(join(workspace, `done-${label}`)), false);
     else {
-      assert.equal(readFileSync(join(workspace, `done-${row.session_id}`), 'utf8'), 'done');
+      assert.equal(readFileSync(join(workspace, `done-${label}`), 'utf8'), 'done');
       assert.equal(text.split('DONE:').length, 2);
-      assert.ok(text.includes(`DONE:${row.session_id}`));
+      assert.ok(text.includes(`DONE:${label}`));
     }
   }
+  assert.equal(temps.size, retained.size);
   await until(async () => {
     const views = await Promise.all(sessions.map((id) => store.getView(id)));
     return views.every((view) => view.runs.every((run) => !run.isActive)) ? true : undefined;
   }, 'all_runs_settled');
+  await until(async () => {
+    const settled = await Promise.all(
+      terminal.map(async (row) => {
+        const record = await store.getExtensionRecord({
+          sessionId: row.session_id,
+          extensionId: 'builtin.files',
+          key: `allocation/${row.id}`,
+        });
+        const collectionId = (record?.value as { collectionId?: string } | undefined)?.collectionId;
+        if (!retained.has(row.id)) return !collectionId;
+        if (!collectionId) return false;
+        const allocation = await store.getOutputCollection({
+          ...identity(row.session_id),
+          collectionId,
+        });
+        return (
+          allocation?.source.producerExecutionId === row.id &&
+          (cancelled.has(row.id)
+            ? allocation.state === 'failed' && allocation.errorCode === 'producer_failed'
+            : allocation.state === 'ready') &&
+          !existsSync(allocation.allocation.identity.canonical)
+        );
+      }),
+    );
+    return settled.every(Boolean) ? true : undefined;
+  }, 'exact_output_allocations_released');
   if (snapshotTimer) clearInterval(snapshotTimer);
   await polling;
   await runtime.close();
   assert.equal(files.size, 0);
-  assert.deepEqual(readdirSync(control), []);
-  for (const owner of retained) assert.equal(owner.inspect(), 'dead');
-  assert.ok(peakAdmitted <= slots);
-  assert.ok(peakRunning <= slots);
-  assert.equal(peakRunning, slots);
-  assert.equal(peakFiles, 8);
+  for (const owner of retained.values()) assert.equal(owner.inspect(), 'dead');
+  assert.ok(peakAdmitted <= concurrent);
+  assert.equal(peakRunning, concurrent);
+  assert.ok(peakFiles > 0 && peakFiles <= 8);
+  if (mode === '32') assert.equal(peakFiles, 8);
   assert.ok(peakScratch <= 8 * 1048576);
+  assert.deepEqual(readdirSync(control), []);
   mark('all_closed', {
     succeeded: terminal.filter((row) => row.state === 'succeeded').length,
     cancelled: cancelled.size,
@@ -403,8 +453,9 @@ try {
     environment: { platform: process.platform, arch: process.arch, bun: Bun.version },
     observer:
       'asynchronous Core background directory; no synchronous SQLite on the measured thread',
-    slots,
-    submitted: 32,
+    sessions: sessions.length,
+    commandsPerSession,
+    submitted,
     peakRunning,
     peakAdmitted,
     peakFiles,
@@ -432,7 +483,7 @@ try {
   await polling;
   await store.close();
   await locks.close();
-  for (const owner of retained) owner.close();
+  for (const owner of retained.values()) owner.close();
   if (confirmed) removeTemporaryDirectory(root);
   else console.error(`Unconfirmed load fixture retained at ${root}`);
 }

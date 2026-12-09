@@ -669,6 +669,24 @@ test('environment adapter keeps unknown and restored child facts distinct and ne
   });
 });
 
+test('a persisted child cancellation retires the working indicator before the carrier settles', () => {
+  const child = backgroundItem(1, true);
+  expect(environmentDisplay([child], 'store').rows[0]?.status).toBe('running');
+  child.childRun!.status = 'cancelling';
+  expect(environmentDisplay([child], 'store').rows[0]?.status).toBe('stopping');
+  child.childRun!.status = 'cancelled';
+  child.childRun!.isActive = false;
+  expect(environmentDisplay([child], 'store').rows[0]).toMatchObject({
+    status: 'stopping',
+    cleanupConfirmed: false,
+    canStop: false,
+  });
+  child.execution.status = 'cancelled';
+  expect(environmentDisplay([child], 'store').rows[0]?.status).toBe('cancelled');
+  child.execution.status = 'outcome_unknown';
+  expect(environmentDisplay([child], 'store').rows[0]?.status).toBe('unknown');
+});
+
 test('environment updates one row per child while exact historical details remain available', async () => {
   const first = backgroundItem(1, true),
     second = backgroundItem(3, true),

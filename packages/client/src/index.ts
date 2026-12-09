@@ -3780,7 +3780,7 @@ export class AgentClient {
     );
     this.requireConnection();
     if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
-    validateDirectoryPage(page, frozen.storeId, frozen);
+    validateDirectoryPage(page, frozen.storeId, frozen, 'scanned');
     if (frozen.snapshotCursor !== undefined && frozen.snapshotCursor !== page.snapshotCursor)
       throw new ClientError('directory_identity_conflict');
     const seen = new Set<string>();

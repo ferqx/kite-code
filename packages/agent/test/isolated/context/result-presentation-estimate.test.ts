@@ -166,6 +166,15 @@ for (const mode of ['run', 'step'] as const)
           ),
         ).toBe('context_estimate_unavailable');
       }
+      let toolReads = 0;
+      store.getExecution = async (id) => {
+        if (id === toolId) toolReads++;
+        return readExecution(id);
+      };
+      expect((await runtime.readContextEstimate(input)).totalInputTokens).toBe(
+        expected.totalInputTokens,
+      );
+      expect(toolReads).toBe(1);
       store.getExecution = readExecution;
       store.readSavedTurnContext = readSavedTurnContext;
       await runtime.close();

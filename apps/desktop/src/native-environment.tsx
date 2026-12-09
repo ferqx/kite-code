@@ -57,8 +57,11 @@ type Child = {
   title?: string;
   loading: boolean;
   facts?: NativeBackgroundChild;
+  observedAt?: number;
   error?: string;
 };
+
+type ObservedChild = { facts: NativeBackgroundChild; observedAt: number };
 
 /** Retain verified display identity across directory reads with the same content. */
 function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgroundChild) {
@@ -112,13 +115,18 @@ const safeError = (cause: unknown) => {
     : 'environment_unavailable';
 };
 
+function childRunStopping(item: BackgroundExecutionItem) {
+  return item.childRun?.status === 'cancelling' || item.childRun?.status === 'cancelled';
+}
+
 /** Saved human authorization wins over check progress only within this exact carrier Run. */
 export function nativeChildActivity(facts: NativeBackgroundChild): string | undefined {
   const carrier = facts.item.execution;
   if (
     !['planned', 'dispatching', 'running'].includes(carrier.status) ||
     carrier.cancelRequested ||
-    carrier.cancelRequestedAt !== null
+    carrier.cancelRequestedAt !== null ||
+    childRunStopping(facts.item)
   )
     return;
   const runs =
@@ -184,9 +192,12 @@ export function environmentDisplay(
     )
       continue;
     const restored = e.originStoreId !== storeId;
+    const stopping =
+      (e.status === 'running' && e.cancelRequested) ||
+      ((e.status === 'running' || e.status === 'dispatching') && childRunStopping(item));
     const status: BackgroundExecutionSummary['status'] = restored
       ? 'restored'
-      : e.status === 'running' && e.cancelRequested
+      : stopping
         ? 'stopping'
         : e.status === 'succeeded'
           ? 'completed'
@@ -338,7 +349,7 @@ export function useNativeEnvironment({
     // cleanup has already aborted the retired read, so release the old Facts.
     else if (rawView !== pausedObservation.current?.view) pausedObservation.current = undefined;
   }, [paused, rawView]);
-  const childCache = useRef(new Map<string, { facts: NativeBackgroundChild; bytes: number }>());
+  const childCache = useRef(new Map<string, ObservedChild & { bytes: number }>());
   type ChildJob = {
     scope: string;
     sessionId: string;
@@ -352,7 +363,8 @@ export function useNativeEnvironment({
     directoryFacts?: Facts;
     queuedDirectoryFacts?: Facts;
     facts?: NativeBackgroundChild;
-    cached?: NativeBackgroundChild;
+    observedAt?: number;
+    cached?: ObservedChild;
     markdown?: NativeMarkdownOwner;
   };
   const childJob = useRef<ChildJob | undefined>(undefined);
@@ -521,24 +533,17 @@ export function useNativeEnvironment({
         job.full = false;
         try {
           const previous = latest.current?.scope === job.scope ? latest.current.facts : undefined;
-          const pinned =
-            job.targetResolved &&
-            previous?.items.some(
-              (entry) =>
-                entry.execution.id === job.executionId &&
-                entry.execution.childSessionId === job.sessionId,
-            );
           // A known exact carrier can be freshly checked by Main without waiting
           // for an unrelated full directory. Session-only discovery still waits.
-          const facts = pinned
+          const facts = job.targetResolved
             ? previous
             : pendingRead.current?.scope === job.scope
               ? await waitForNativeDirectory(pendingRead.current.promise, job.abort.signal)
               : previous;
           job.abort.signal.throwIfAborted();
           if (live.current !== job.scope || !readable.current || childJob.current !== job) return;
-          if (!facts) throw new Error('background_child_unavailable');
           if (!job.targetResolved) {
+            if (!facts) throw new Error('background_child_unavailable');
             job.targetResolved = true;
             const candidates = facts?.items.filter(
               (entry) => entry.execution.childSessionId === job.sessionId,
@@ -560,12 +565,12 @@ export function useNativeEnvironment({
               entry.execution.id === job.executionId &&
               entry.execution.childSessionId === job.sessionId,
           );
-          if (!item || !facts || !bridge || !storeId || !rootSessionId || !viewSelection)
+          if (!bridge || !storeId || !rootSessionId || !viewSelection)
             throw new Error('background_child_unavailable');
-          job.title = item.childSession?.title;
+          job.title = item?.childSession?.title ?? job.title;
           job.directoryFacts = facts;
           if (job.queuedDirectoryFacts === facts) job.queued = false;
-          if (!job.facts && !job.cached)
+          if (item && !job.facts && !job.cached)
             job.cached = childCache.current.get(
               JSON.stringify([
                 generation,
@@ -575,11 +580,12 @@ export function useNativeEnvironment({
                 job.sessionId,
                 job.executionId,
               ]),
-            )?.facts;
-          if (!job.facts && job.cached) {
+            );
+          if (item && !job.facts && job.cached) {
             const owner = new NativeMarkdownOwner(job.abort.signal);
             try {
-              for (const entry of job.cached.modelOutputs) await owner.prepare(entry.snapshot);
+              for (const entry of job.cached.facts.modelOutputs)
+                await owner.prepare(entry.snapshot);
               job.abort.signal.throwIfAborted();
               if (childJob.current !== job || live.current !== job.scope || !readable.current) {
                 owner.dispose();
@@ -591,14 +597,16 @@ export function useNativeEnvironment({
             }
             job.markdown?.dispose();
             job.markdown = owner;
-            job.facts = job.cached;
+            job.facts = job.cached.facts;
+            job.observedAt = job.cached.observedAt;
             setChild({
               scope: job.scope,
               sessionId: job.sessionId,
               executionId: job.executionId,
               title: job.title,
               loading: true,
-              facts: job.cached,
+              facts: job.facts,
+              observedAt: job.observedAt,
             });
           }
           const previousDisplay = job.facts;
@@ -606,8 +614,9 @@ export function useNativeEnvironment({
             bridge,
             generation,
             storeId,
-            observationId: facts.observationId,
-            item,
+            ...(item && facts
+              ? { observationId: facts.observationId, item }
+              : { exact: { executionId: job.executionId, childSessionId: job.sessionId } }),
             signal: job.abort.signal,
             isCurrent: () =>
               readable.current && live.current === job.scope && childJob.current === job,
@@ -615,6 +624,8 @@ export function useNativeEnvironment({
             incremental: !full,
             previous: !full ? previousDisplay : undefined,
           });
+          const observedAt = Date.now();
+          job.title = verified.session.title;
           const result = retainChildDisplay(verified, previousDisplay);
           const owner =
             result.modelOutputs !== previousDisplay?.modelOutputs
@@ -641,6 +652,7 @@ export function useNativeEnvironment({
             job.markdown = owner;
           }
           job.facts = result;
+          job.observedAt = observedAt;
           job.cached = undefined;
           if (full || result !== previousDisplay) {
             const key = JSON.stringify([
@@ -655,7 +667,8 @@ export function useNativeEnvironment({
             // source IDs, without serializing full bodies or allocating wire copies.
             const bytes = estimateNativeSnapshotBytes(result);
             childCache.current.delete(key);
-            if (bytes <= 16 * 1024 * 1024) childCache.current.set(key, { facts: result, bytes });
+            if (bytes <= 16 * 1024 * 1024)
+              childCache.current.set(key, { facts: result, bytes, observedAt });
             let total = [...childCache.current.values()].reduce(
               (sum, entry) => sum + entry.bytes,
               0,
@@ -679,6 +692,7 @@ export function useNativeEnvironment({
                   title: job.title,
                   loading: false,
                   facts: result,
+                  observedAt,
                 },
           );
         } catch (cause) {
@@ -698,6 +712,7 @@ export function useNativeEnvironment({
               title: job.title,
               loading: false,
               facts: job.facts,
+              observedAt: job.observedAt,
               error: safeError(cause),
             });
         }
@@ -722,8 +737,10 @@ export function useNativeEnvironment({
       executionId !== undefined &&
       child?.scope === scope &&
       child.sessionId === sessionId &&
-      child.executionId === executionId
-        ? child.facts
+      child.executionId === executionId &&
+      child.facts &&
+      child.observedAt !== undefined
+        ? { facts: child.facts, observedAt: child.observedAt }
         : undefined;
     childNavigation.current = { scope, sessionId, executionId };
     childRead.current?.abort();
@@ -748,7 +765,7 @@ export function useNativeEnvironment({
       cached: retained,
     };
     childJob.current = job;
-    setChild({ scope, sessionId, executionId, title: job.title, loading: true, facts: retained });
+    setChild({ scope, sessionId, executionId, title: job.title, loading: true, ...retained });
     void runChild(job);
   }
   function retryChild(target: Child, refreshDirectory = false) {
@@ -1058,6 +1075,8 @@ export function useNativeEnvironment({
         : [],
     childScope: scope,
     childReadAvailable: !!bridge && !!scope && !unavailable && !paused && !awaitingFreshRead,
+    childNavigationAvailable: !!bridge && !!scope && !paused,
+    childObservationUnavailable: unavailable,
     openChild,
     closeChild: () => {
       childNavigation.current = undefined;
@@ -1136,8 +1155,7 @@ export function useNativeEnvironment({
               error: diagnostics ? current?.error : undefined,
               onOpen: (sessionId, executionId) => {
                 if (!onOpenChild) return void openChild(sessionId, executionId);
-                if (!bridge || !scope || unavailable || paused || awaitingFreshRead || !executionId)
-                  return;
+                if (!bridge || !scope || paused || !executionId) return;
                 const row = display?.rows.find((row) => row.executionId === executionId);
                 onOpenChild(
                   sessionId,

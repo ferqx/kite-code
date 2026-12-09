@@ -366,7 +366,7 @@ heap／external／ArrayBuffer明显回落，但RSS仍较高，不能仅据此判
 
 [Shell混合压力](test/isolated/multi-session-shell-load.test.ts)沿[共享脚本与宿主配置](test/isolated/multi-session-shell-load.shared.ts)补充真实外部执行：4根各派发3子，每个根／子经默认 `shell.launch` 创建一个attached Shell，再保持实际Model SSE。每个有限脚本包含256KiB双流突发、每200ms持续stdout／stderr、每tick约10ms有界CPU工作和一个真实 `/bin/sleep` 后代；90秒硬截止及显式finish防止测试无限运行。测试使用实际macOS host coalition监督与guardian资产，分别核公共Execution、原输出覆盖证明、脚本ledger和实际PID；不以Tool文字、受控Job adapter或逻辑终态代替OS退出。
 
-默认Model／process各4时，实际4个Shell与4个Model运行、12个Shell请求排队，准确根停止撤销所属运行／排队效果且不派发已取消工作。可信测试Host各16时，实际16个Model和16个Shell重叠至少30秒，同时反复完整读取Model正文、固定H输出、取消GET和SSE，再准确停止一根子树和另一个child，其余根／兄弟继续。测试专属配额不进入普通配置或启动协议。
+当前夹具验证 16 个会话各启动一个 Shell Job，两档分别限制实际 Model 并发为 4 或 16。2026-10-15 的旧全局进程配额下，默认 4 档实见 4 个 Shell 与 4 个 Model 运行、12 个 Shell 排队。旧测试 Host 的 16 档实见 16 个 Model 和 16 个 Shell 重叠至少 30 秒，同时反复读取完整 Model 正文和固定水位输出、取消 GET 和 SSE，再停止一根子树和另一个子 Agent，其他根与兄弟继续。测试专属 Model 配额仅用于隔离夹具。
 
 该默认4档发现子Model已结束而attached Shell尚未收束时，Task过早提交成功触发原 `child_execution_unsettled`，随后carrier遗留running。修复归[Task owner](../../packages/agent/src/extensions/task/README.md)：原owner／Store／carrier范围内的短只读快照与同事务cursor驱动等待，不等待detached；最终Store完成门禁和持久取消事实保持。旧实现定向超时、新实现自然收束／取消／旧cursor唤醒／close回归及真实默认档均通过，不靠扩大timeout掩盖未结算。
 
@@ -719,6 +719,8 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 ## 默认 Shell 装配
 
+同一 Service 内，每个主会话和每个子会话各有 4 个 Shell 进程名额。Core 按原 Job 持久归属的会话选择队列。某会话的第五个 Shell Job 等待该会话释放名额，其他主会话和兄弟子会话可以使用自己的名额。取消按原 Job 寻址，已有许可持有至清理确认。普通进程沿既有通用容量调度。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
+
 Windows 的真实 Service 按会话绑定 PowerShell 或 Git Bash。Auto 下 PowerShell 可直接派发已核实的只读调用，Git Shell 的默认工作区调用由实际 Job 审核后走受限 Git Bash，核实的只读命令使用只读文件范围。原装 Git Bash 调用按实际进程范围交给自动审核，批准后由原 Job 派发。 [权限 owner](../../packages/agent/src/permissions/README.md) · [两个后端的原生 Service 回归](test/isolated/windows-shell-auto.test.ts)
 
 `git.worktree@1` 通过同一 builtin.shell 装配，默认目录新增模型名 `git_worktree`。只选该工具时仍提供内部 Shell Job 和封存资产，不开放模型 Shell。[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)定义三个 action 和安全/恢复契约；[configuration](src/configuration.ts)从既有 policyRuntime 注入独立 worktreeHost 闭包，不把回调放入结构化克隆的 options。删除首次派发前，[根查询](src/worktree-host.ts)完整分页读取同 Store Workspace Directory、逐条核 getWorkspace 和物理路径，再核最终 cursor/高水位；任何读失败、漂移或不能解释的根都拒绝。登记根不依赖活跃状态。当前 Tool 的 Run safety 由既有 Context读取且必须准确排除自身，不能以整个活动 Run 的 quiescent 代替。
@@ -731,11 +733,11 @@ Shell 请求描述按准确 kind／定义／版本限定，合法同名 Model �
 
 2026-11-12 Windows x64，四个真实 Bash 子 Job 在 V6 基线与 V7 候选均触及原夹具的 12 秒等待上限。将该分支的夹具预算设为 30 秒，并让固定模型从真实工具回执读取当前 `plan_ref` 后，V7 的[检索集成](test/isolated/shell-search-configuration.test.ts)通过 25 个断言，覆盖子角色继承范围、计划审阅前的只读检索、原两级外部写入审批和 SQLite 冷读。生产期限和原业务断言保持。
 
-[Windows 跨会话回归](test/isolated/shell-concurrency-configuration.test.ts)使用默认可信装配、实际 Runtime／SQLite／Bash和固定本地模型，核同工作区两个会话实际并行、有限 process 名额排队、单独取消不停止其他会话、Full／另一工作区及下一轮环境重置。原 Job 和双流分别绑定会话，但 Workspace 文件仍共享；不据该回归宣称文件竞争、Git 索引隔离或完整 Native 窗口验收。执行与启动耗时的当前边界归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。
+[Windows 跨 Agent 回归](test/isolated/shell-concurrency-configuration.test.ts)使用默认可信装配、实际 Runtime／SQLite／Git Bash 和固定本地模型。在主会话运行四个 Shell Job 且第五个仍在等待时，另一主会话的子 Agent 可以执行 Shell。一个子会话的四个 Job 持续运行，兄弟子会话仍可完成自己的 Job。试验还核对等待的原 Job 单独取消、正在运行的进程树独立清理、另一工作区的 Full 权限和下一轮环境重置。同一工作区中的文件继续共享。执行与启动耗时的当前边界归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。
 
-[校验调度回归](test/isolated/shell-verification-scheduling.test.ts)在隔离测试子进程保持 B 的实际资产读取未完成，核 A 的原 Native Job 仍能取消、释放的 process 名额允许 C 完成；取消 B 后须等待读取关闭，B 没有 native reference 或业务写入。读取暂停仅在隔离夹具启用，普通 dev／prod 没有新增诊断入口。该例验证真实默认配置、Runtime 和 SQLite 的跨会话因果顺序，不依靠速度阈值猜测并发。
+[校验调度回归](test/isolated/shell-verification-scheduling.test.ts)在隔离测试子进程保持 B 的实际资产读取未完成，核 A 的原 Native Job 仍能取消，C 可用自己的名额完成。取消 B 后须等待读取关闭，B 保持无 native reference、无业务写入。读取暂停仅在隔离夹具启用。该例验证真实默认配置、Runtime 和 SQLite 的跨会话因果顺序。
 
-显式[Windows 32会话压测](test/fixtures/windows-shell-load.ts)分别运行 `bun apps/service/test/fixtures/windows-shell-load.ts default`、`bun apps/service/test/fixtures/windows-shell-load.ts 32`，只改变隔离 Runtime 的 process 名额，正式默认值不变。2026-11-05 Windows x64／Bun1.4.4，本轮源码接真实默认配置／持久权限／SQLite／Git Bash、固定本地模型：默认4槽实见4条运行、28条排队，取消8条排队与1条运行任务后23条成功；32槽实见32条同时 running 且业务就绪，单独取消8条后其余24条成功。两例均核原 HANDLE 存活／死亡、独立 temp／输出／环境、取消后零完成写入、全部准确关闭与零残留控制目录。所有会话共用至多8个校验 FD／8MiB读缓冲；这不是整个 Service 或 Bash 后代的内存上限。
+显式[Windows Shell 压测](test/fixtures/windows-shell-load.ts)默认从两个会话各提交五个 Job，核对八个同时运行、两个分别排队，随后停止一个等待中的 Job，并通过停止另一会话中的运行 Job 释放该会话自己的名额。参数 `32` 让 32 个会话各提交一个 Job，核对全部就绪、单独停止 8 个及其余 24 个完成。两档使用真实原 HANDLE、独立临时目录、输出、环境和控制目录清理验证。2026-11-05 Windows x64／Bun 1.4.4 的旧调度实测中，全局 4 槽实见 4 条运行、28 条排队，取消 8 条排队与 1 条运行任务后 23 条成功。旧版隔离 32 槽实见 32 条同时就绪，停止 8 条后其余 24 条成功。资产校验仍共用至多 8 个读取 FD 和 8 MiB 缓冲。
 
 配置捕获和 MCP 来源／选取复核经 [host-read.ts](src/host-read.ts) 每轮执行一个新鲜的同步检查单元，避免32个已就绪 Promise 连续执行原生权限／路径检查；不缓存内容、ETag、权限或来源证明。原 Native 检查与同步 publication／CAS 临界区保持，排队接受已有取消信号，正在执行的原子 Native 检查仍须完成。[调度回归](test/isolated/host-read.test.ts)核实际事件循环轮次、文件变化后的新读取、排队零读取取消及异常后继续。重复的模型工具 schema 编译复用归 [模型工具 owner](../../packages/agent/src/model-tools.README.md#字段转换规则)，Windows 临时目录异步清理与 unknown 归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。普通 Run 装配未新增取消合约，恢复装配继续使用原信号。
 

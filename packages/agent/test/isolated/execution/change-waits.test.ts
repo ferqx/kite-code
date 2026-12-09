@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ChangeWaits } from '../../../src/execution/change-waits';
+import { InteractionGate } from '../../../src/execution/interactions';
 import type { Store } from '../../../src/storage/port';
 import { AgentError, type ChangeEvent } from '../../../src/storage/types';
 
@@ -22,11 +23,13 @@ function fixture() {
     async getChanges(input: Parameters<Store['getChanges']>[0]) {
       reads.push(input);
       if (failure) throw failure;
-      return { events, cursor: events.at(-1)?.cursor ?? input.after };
+      const page = events.filter(({ cursor }) => BigInt(cursor) > BigInt(input.after));
+      return { events: page, metadata: { lastChangeCursor: events.at(-1)?.cursor ?? input.after } };
     },
   } as unknown as Store;
   const waits = new ChangeWaits(store);
   return {
+    store,
     waits,
     reads,
     publish(page: ChangeEvent[]) {
@@ -37,6 +40,79 @@ function fixture() {
     },
   };
 }
+
+test('queued authorization shares each durable event page and rereads authority only for relevant events', async () => {
+  const f = fixture();
+  const signal = new AbortController().signal;
+  let checks = 0;
+  const gate = new InteractionGate(
+    f.store,
+    {
+      async authorize() {
+        checks++;
+        return { allowed: false, revision: 'policy-2' };
+      },
+    },
+    f.waits.wait.bind(f.waits),
+  );
+  const jobs = Array.from({ length: 24 }, (_, index) => {
+    const executionId = `job-${index}`;
+    return gate.policyChanged(
+      {
+        expectedStoreId: 'store',
+        owner: { sessionId: 's', instanceId: 'owner', generation: '1' },
+        executionId,
+        signal,
+        requiredRefs: [],
+        async requirements() {
+          return [];
+        },
+      },
+      {
+        kind: 'job',
+        sessionId: 's',
+        runId: 'r',
+        executionId,
+        definitionId: 'shell.command',
+        definitionVersion: '1',
+        input: {},
+        signal,
+      },
+      { allowed: true, revision: 'policy-1' },
+      '0',
+    );
+  });
+  const completed = Promise.allSettled(jobs);
+  try {
+    const allListening = async () => {
+      for (let attempts = 0; attempts < 20 && f.waits.size !== jobs.length; attempts++)
+        await Bun.sleep(1);
+      expect(f.waits.size).toBe(jobs.length);
+    };
+    await allListening();
+    f.publish([{ ...event('1'), type: 'output.appended' }]);
+    await f.waits.poll();
+    await allListening();
+    expect(checks).toBe(0);
+    f.publish([{ ...event('2'), type: 'host_control.changed' }]);
+    await f.waits.poll();
+    const results = await completed;
+    expect(
+      results.every(
+        (result) =>
+          result.status === 'rejected' && result.reason.code === 'permission_control_changed',
+      ),
+    ).toBe(true);
+    expect(checks).toBe(jobs.length);
+    expect(f.reads).toEqual([
+      { after: '0', limit: 200 },
+      { after: '1', limit: 200 },
+    ]);
+  } finally {
+    f.waits.close();
+    await completed;
+  }
+});
 
 test('65 concurrent wakes preserve 64 active registrations and admit older waiters first', async () => {
   const f = fixture();

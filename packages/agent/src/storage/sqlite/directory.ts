@@ -375,12 +375,21 @@ export function readDirectory(
               AND EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create' AND c.subject_id=?
                 AND ${publishedSessionCreation(db)})
               ORDER BY s.rowid LIMIT ?
-            ), latest_activity_change AS (
-              SELECT e.scope_session_id,MAX(e.cursor) AS cursor FROM change_event e
-              JOIN roots s ON s.id=e.scope_session_id
-              WHERE e.type IN ('message.updated','session.forked') GROUP BY e.scope_session_id
             ) SELECT s.*,r.id AS activity_run_id,r.status AS activity_run_status,r.is_active AS activity_run_active,
               r.cancel_requested AS activity_run_cancel_requested,
+              CASE WHEN r.is_active=1 THEN COALESCE(
+                (SELECT json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')
+                  FROM command input JOIN message m ON m.session_id=input.session_id AND m.seq>input.seq
+                  WHERE input.id=r.origin_command_id AND input.session_id=s.id
+                    AND m.run_id=r.id AND m.role='user' AND m.status='complete'
+                    AND m.fork_source_message_id IS NULL
+                    AND json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.originCommandId')=input.id
+                    AND json_type(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt')='integer'
+                    AND json_extract(CASE WHEN json_valid(m.source_json) THEN m.source_json END,'$.createdAt') BETWEEN 0 AND 8640000000000000
+                  ORDER BY m.seq LIMIT 1),
+                CASE WHEN r.started_at<>'' AND r.started_at NOT GLOB '*[^0-9]*'
+                  THEN CAST(r.started_at AS INTEGER) END
+              ) END AS activity_run_sort_at,
               EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.status='accepted' AND c.cancelled=0 AND c.root_work_seq>s.stop_boundary
                 AND c.kind IN ('run.start','input.follow_up')) AS activity_queued,
               (SELECT COUNT(*) FROM interaction i WHERE i.presentation_session_id=s.id
@@ -414,9 +423,13 @@ export function readDirectory(
                   THEN json_extract(e.payload_json,'$.occurredAt') END
                 END AS activity_updated_at
             FROM roots s
-            LEFT JOIN run r ON r.rowid=(SELECT rowid FROM run WHERE session_id=s.id ORDER BY is_active DESC,rowid DESC LIMIT 1)
-            LEFT JOIN latest_activity_change c ON c.scope_session_id=s.id
-            LEFT JOIN change_event e ON e.cursor=c.cursor
+            LEFT JOIN run r ON r.rowid=COALESCE(
+              (SELECT rowid FROM run WHERE session_id=s.id AND is_active=1),
+              (SELECT rowid FROM run WHERE session_id=s.id ORDER BY rowid DESC LIMIT 1)
+            )
+            LEFT JOIN change_event e ON e.cursor=(SELECT cursor FROM change_event
+              WHERE scope_session_id=s.id AND type IN ('message.updated','session.forked')
+              ORDER BY cursor DESC LIMIT 1)
             ORDER BY CAST(s.directory_seq AS INTEGER)`,
             afterSeq,
             upperSeq,
@@ -437,8 +450,9 @@ export function readDirectory(
             sessionInput.subjectId,
           )
         : new Map();
-    const items = pageRows.map((row) =>
-      kind === 'workspace'
+    const items = pageRows.map((row) => {
+      const sortAt = eventTime(row.activity_run_sort_at);
+      return kind === 'workspace'
         ? {
             seq: String(row.directory_seq),
             workspace: {
@@ -469,12 +483,13 @@ export function readDirectory(
                         !!row.activity_run_cancel_requested,
                       ),
                       isActive: !!row.activity_run_active,
+                      ...(sortAt === null ? {} : { sortAt }),
                     },
               queued: !!row.activity_queued,
               pendingInteractions: Number(row.activity_pending),
             },
-          },
-    );
+          };
+    });
     const result = {
       storeId: input.expectedStoreId,
       items,

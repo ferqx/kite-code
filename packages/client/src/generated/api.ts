@@ -4407,6 +4407,7 @@ export type SessionDirectoryPage = {
           | 'cancelled'
           | 'interrupted';
         isActive: boolean;
+        sortAt?: number;
       } | null;
       queued: boolean;
       pendingInteractions: number;
@@ -4430,6 +4431,7 @@ export type SessionDirectoryActivity = {
       | 'cancelled'
       | 'interrupted';
     isActive: boolean;
+    sortAt?: number;
   } | null;
   queued: boolean;
   pendingInteractions: number;

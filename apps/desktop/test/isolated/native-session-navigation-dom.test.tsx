@@ -187,6 +187,9 @@ function fixture(
   const bytes = new Map<string, Buffer>();
   const requests: NativeRequest[] = [];
   const listeners = new Set<(event: NativeEvent) => void>();
+  let overrideRequest:
+    | ((request: NativeRequest) => NativeResult | Promise<NativeResult> | undefined)
+    | undefined;
   const state = (): NativeState => ({
     generation: 1,
     historyEpoch,
@@ -267,6 +270,8 @@ function fixture(
     },
     async request(request): Promise<NativeResult> {
       requests.push(request);
+      const handled = overrideRequest?.(request);
+      if (handled !== undefined) return handled;
       switch (request.method) {
         case 'attach':
         case 'state':
@@ -447,7 +452,7 @@ function fixture(
             rootSessionId: 'root',
             storeId: 'store',
             readId: request.readId,
-            observationId: request.observationId,
+            observationId: request.observationId ?? revision,
             executionId: detail.execution.id,
             childSessionId: child.id,
             childRunId: childRun.id,
@@ -512,6 +517,10 @@ function fixture(
     });
   return {
     host,
+    baseState: state,
+    override(request: NonNullable<typeof overrideRequest>) {
+      overrideRequest = request;
+    },
     copied,
     groupedParentCarrier() {
       item.sourceTool = {
@@ -835,6 +844,146 @@ function fixture(
   };
 }
 
+test('warm oversized history remains visible after Main admits its exact target until history takes over', async () => {
+  const f = fixture(true);
+  const view = f.host.ownerDocument.defaultView!;
+  const originalBounds = view.HTMLElement.prototype.getBoundingClientRect;
+  view.HTMLElement.prototype.getBoundingClientRect = function () {
+    const row = this.closest<HTMLElement>('[data-conversation-layout-row]');
+    if (row) {
+      const index = Number(row.dataset.conversationLayoutRow?.split('-').at(-1));
+      return new view.DOMRect(40, (Number.isFinite(index) ? index : 1) * 24, 500, 24);
+    }
+    if (this.matches('.history-panel,.conversation-viewport,.reading-column'))
+      return new view.DOMRect(0, 0, 680, 84);
+    return originalBounds.call(this);
+  };
+  const count = 108;
+  const first = { ...f.baseState().selection!.session, nextSeq: String(count) };
+  const second = { ...first, id: 'secondary', title: 'Secondary project chat', nextSeq: '1' };
+  const markdown = Array.from({ length: 52 }, (_, index) => `**item ${index}**`).join(' ');
+  let attached = first;
+  let serial = 1;
+  let returning = false;
+  let pendingSelection: (() => void) | undefined;
+  let pendingHistory: (() => void) | undefined;
+  const selection = () => {
+    const base = f.baseState();
+    const original = base.selection!;
+    return {
+      ...base,
+      selection: {
+        ...original,
+        session: attached,
+        viewSelection: serial,
+        viewGeneration: serial,
+        runs: attached === first ? original.runs : [],
+        activeCommand: attached === first ? original.activeCommand : undefined,
+        permissions: original.permissions && {
+          ...original.permissions,
+          mode: {
+            ...original.permissions.mode,
+            sessionId: attached.id,
+            scopeSessionId: attached.id,
+          },
+        },
+      },
+    };
+  };
+  f.override((request) => {
+    if (request.method === 'attach' || request.method === 'state') return selection();
+    if (request.method === 'select') {
+      const admit = () => {
+        attached = request.sessionId === first.id ? first : second;
+        serial = request.activationId ?? serial + 1;
+        return selection();
+      };
+      if (returning && request.sessionId === first.id)
+        return new Promise<NativeResult>((resolve) => {
+          pendingSelection = () => resolve(admit());
+        });
+      return admit();
+    }
+    if (request.method === 'directory')
+      return {
+        storeId: 'store',
+        sessions: [first, second],
+        workspaces: [{ id: 'w', name: 'Workspace', rootUri: 'file:///workspace' }],
+      };
+    if (request.method === 'draft.read')
+      return {
+        id: request.sessionId,
+        storeId: 'store',
+        workspaceId: 'w',
+        rootSessionId: request.sessionId,
+        revision: 1,
+        content:
+          request.sessionId === first.id ? 'Primary private draft' : 'Secondary private draft',
+      };
+    if (request.method !== 'messages') return;
+    const primary = request.sessionId === first.id;
+    const history: Message[] = Array.from({ length: primary ? count : 1 }, (_, index) => ({
+      id: `${request.sessionId}-warm-${index + 1}`,
+      sessionId: request.sessionId,
+      seq: String(index + 1),
+      role: 'assistant',
+      status: 'complete',
+      runId: null,
+      content: primary
+        ? `${returning ? 'Verified primary' : 'Previously seen primary'} ${index + 1}\n\n${markdown}`
+        : 'Secondary transcript',
+    }));
+    const reply = { messages: history, highWaterSeq: String(history.length), nextAfterSeq: null };
+    if (returning && primary && !pendingHistory)
+      return new Promise<NativeResult>((resolve) => {
+        pendingHistory = () => resolve(reply);
+      });
+    return reply;
+  });
+  const preview = () => f.host.querySelector<HTMLElement>('.conversation-viewport-preview');
+  const pending = () => f.host.querySelector('[data-presentation-pending]');
+  try {
+    await f.render();
+    await f.click('Original');
+    await until(() => f.host.textContent?.includes('Previously seen primary 1') === true, 9000);
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        view.requestAnimationFrame(() => setTimeout(resolve, 0)),
+      );
+    });
+    await f.click(second.title);
+    await until(() => f.host.textContent?.includes('Secondary transcript') === true);
+    expect(f.host.textContent).not.toContain('Previously seen primary');
+    returning = true;
+    await f.click('Original');
+    await until(() => !!pendingSelection && !!preview());
+    const originalPreview = preview()!;
+    expect(originalPreview.textContent).toContain('Previously seen primary 1');
+    expect(promptValue(f.host.querySelector('textarea.prompt-editor'))).toBe(
+      'Primary private draft',
+    );
+    expect(pending()).toBeNull();
+    await act(async () => pendingSelection?.());
+    await until(() => !!pendingHistory);
+    expect(attached.id).toBe(first.id);
+    expect(preview()).toBe(originalPreview);
+    expect(pending()).toBeNull();
+    expect(promptValue(f.host.querySelector('textarea.prompt-editor'))).toBe(
+      'Primary private draft',
+    );
+    expect(f.host.querySelector('.conversation-cache-entry[inert]')).not.toBeNull();
+    await act(async () => pendingHistory?.());
+    await until(
+      () => !preview() && f.host.textContent?.includes('Verified primary 1') === true,
+      9000,
+    );
+    expect(f.host.textContent).not.toContain('Previously seen primary');
+    expect(pending()).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 test('first exact child visit uses its verified carrier before a pending directory refresh completes', async () => {
   const f = fixture(true);
   try {
@@ -965,6 +1114,9 @@ test('closing or collapsing a running child preserves saved parent messages befo
       expect(f.host.textContent).not.toContain('Original accepted child receipt');
       expect(f.host.querySelector('.conversation-loading')).toBeNull();
       expect(f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!.disabled).toBe(
+        false,
+      );
+      expect(f.host.querySelector<HTMLButtonElement>('.composer-actions button')!.disabled).toBe(
         true,
       );
       expect(promptValue(f.host.querySelector('textarea.prompt-editor'))).toBe(
@@ -1269,9 +1421,10 @@ test('an active child tab reacquires its exact carrier automatically after a his
     await f.waitForText('Child prefix');
     const opensAfter = f.requests.filter((request) => request.method === 'background.child.open');
     expect(opensAfter.length).toBeGreaterThan(opensBefore.length);
-    const resumed = opensAfter.at(-1)!;
+    const resumed = opensAfter[opensBefore.length]!;
     expect(resumed.executionId).toBe(first.executionId);
     expect(resumed.cursor).toBeUndefined();
+    expect(opensAfter.every((request) => request.executionId === first.executionId)).toBe(true);
     expect(f.host.querySelector('[role="tab"][aria-selected="true"]') === selectedTab).toBe(true);
     expect(f.host.querySelector('.session-tab-child')!.textContent).toContain('Child prefix');
     await f.update('Child tail after epoch reset');
@@ -1394,7 +1547,10 @@ test('repeated reply calibrations retain controls and transcript while history f
       expect(f.host.querySelector('.message.assistant') === message).toBe(true);
       expect(f.host.querySelector('textarea.prompt-editor') === input).toBe(true);
       expect(f.host.querySelector('[data-permission-trigger]') === permission).toBe(true);
-      expect(permission!.disabled).toBe(true);
+      expect(permission!.disabled).toBe(false);
+      expect(f.host.querySelector<HTMLButtonElement>('.composer-actions button')!.disabled).toBe(
+        true,
+      );
       expect(message!.textContent).not.toContain(text);
       expect(f.host.querySelector('.conversation-footer')!.textContent).toBe(footerText);
       await f.releaseParent();
@@ -1541,7 +1697,7 @@ test('closing a held child tab closes its own reader and ignores late EOF; remou
   }
 });
 
-test('parent history refresh stays active during a child tab and gates writes until fresh EOF', async () => {
+test('parent history refresh stays active during a child tab and gates input and stop until fresh EOF', async () => {
   const f = fixture(true);
   const action = (label: string) =>
     f.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
@@ -1583,7 +1739,7 @@ test('parent history refresh stays active during a child tab and gates writes un
     expect(action('排队后续输入').disabled).toBe(true);
     await f.click('排队后续输入');
     const permission = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]');
-    expect(permission === null || permission.disabled).toBe(true);
+    expect(permission?.disabled).toBe(false);
     await f.edit('');
     expect(action('停止任务').disabled).toBe(true);
     // Disabled controls cannot submit a mutation while only cached display is available.
@@ -1847,9 +2003,14 @@ for (const initial of ['unique', 'ambiguous', 'missing'] as const)
       else expect(childOpens()[0]!.executionId).toBe(first.execution.id);
       entries = [second];
       await act(async () => root.render(<Harness revision={1} />));
-      expect(childOpens()).toHaveLength(ambiguous ? 0 : 1);
+      expect(childOpens()).toHaveLength(ambiguous ? 0 : 2);
+      if (!ambiguous)
+        expect(childOpens().at(-1)).toMatchObject({
+          executionId: first.execution.id,
+          target: { rootSessionId: 'root', viewSelection: 1, childSessionId: 'child' },
+        });
       expect(dom.window.document.body.textContent).toContain(
-        ambiguous ? 'background_child_target_unavailable' : 'background_child_unavailable',
+        ambiguous ? 'background_child_target_unavailable' : 'fixture_child_read',
       );
       entries = [first, second];
       await act(async () => root.render(<Harness revision={2} />));

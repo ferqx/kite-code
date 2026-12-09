@@ -259,6 +259,7 @@ export async function verifyLaunchIdentitiesAsync(
   signal?: AbortSignal,
 ): Promise<void> {
   if (!Array.isArray(facts) || facts.length > 200) throw Error('invalid_confined_identity');
+  const proofs = new Map<string, LaunchIdentity>();
   for (const fact of facts) {
     if (
       !fact ||
@@ -271,16 +272,28 @@ export async function verifyLaunchIdentitiesAsync(
         (typeof fact.digest !== 'string' || !/^[a-f0-9]{64}$/.test(fact.digest)))
     )
       throw Error('invalid_confined_identity');
-    const current = await launchIdentityAsync(fact.path, fact.digest !== null, signal);
-    if (
-      current.canonical !== fact.canonical ||
-      current.device !== fact.device ||
-      current.inode !== fact.inode ||
-      current.mode !== fact.mode ||
-      current.digest !== fact.digest
-    )
-      throw Error('confined_launch_changed');
+    // One fresh proof can satisfy repeated references to the same captured file.
+    // Distinct aliases or conflicting identities still receive their own check.
+    proofs.set(
+      JSON.stringify([fact.path, fact.canonical, fact.device, fact.inode, fact.mode, fact.digest]),
+      fact,
+    );
   }
+  await mapAssetVerification(
+    [...proofs.values()],
+    async (fact, readSignal) => {
+      const current = await launchIdentityAsync(fact.path, fact.digest !== null, readSignal);
+      if (
+        current.canonical !== fact.canonical ||
+        current.device !== fact.device ||
+        current.inode !== fact.inode ||
+        current.mode !== fact.mode ||
+        current.digest !== fact.digest
+      )
+        throw Error('confined_launch_changed');
+    },
+    signal,
+  );
 }
 
 /** Only after actual group stop; never follow a replaced runtime directory or child symlink. */

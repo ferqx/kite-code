@@ -443,6 +443,29 @@ test('a new renderer origin restores the committed receipt and only a newer term
   }
 });
 
+test('a cold session starts its saved draft read while model preparation is still held', async () => {
+  const f = fixture({ holdDraft: true });
+  try {
+    await f.render();
+    await f.ready('a');
+    f.hold();
+    await f.click('b');
+    await f.until(() => f.pending('selection') > 0);
+    await f.release('selection');
+    await f.until(() => f.pending('models') > 0);
+    expect(f.pending('draft')).toBe(1);
+    const editor = () => f.query('.composer [role="textbox"]');
+    expect(promptValue(editor())).not.toBe('Draft B');
+    await f.release('draft');
+    expect(promptValue(editor())).not.toBe('Draft B');
+    await act(async () => f.resume());
+    await f.ready('b');
+    expect(promptValue(editor())).toBe('Draft B');
+  } finally {
+    await f.close();
+  }
+});
+
 test('a cached Session restores its own model, permission and draft before Main confirms while reads and writes remain revoked', async () => {
   const f = fixture();
   try {

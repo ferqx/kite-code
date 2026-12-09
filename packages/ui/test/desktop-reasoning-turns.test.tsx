@@ -108,6 +108,106 @@ function render(messages: Message[], host = false, running = false) {
   return { calls, html, document: new JSDOM(html).window.document };
 }
 
+test.each([
+  1200, 6400,
+])('reasoning body of %ipx closes and reopens through its original control', async (height) => {
+  await withConversationRoot(async (host, root) => {
+    const messages: Message[] = [
+      { ...user('input'), turnId: 'run' },
+      { ...thinking('run'), settled: true, reasoningSource: 'source' },
+      {
+        id: 'answer',
+        role: 'assistant',
+        text: '原回复',
+        turnId: 'run',
+        settled: true,
+        finalReply: true,
+      },
+      terminal('run', 'completed'),
+    ];
+    await act(async () =>
+      root.render(
+        <Conversation
+          messages={messages}
+          loading={false}
+          selected
+          connected
+          traceTurns
+          saveReading={() => {}}
+          renderReasoning={() => <p>思考正文</p>}
+        />,
+      ),
+    );
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!.click(),
+    );
+    const toggle = host.querySelector<HTMLButtonElement>('.conversation-reasoning > button')!;
+    toggle.focus();
+    await act(async () => toggle.click());
+    const body = toggle.nextElementSibling!;
+    const viewport = toggle.closest('.conversation-viewport')!;
+    Object.defineProperty(body, 'clientHeight', { value: height });
+    Object.defineProperty(viewport, 'clientHeight', { value: 800, configurable: true });
+    await act(async () => toggle.click());
+    expect(body.hasAttribute('data-instant-close')).toBe(height > 3200);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(host.ownerDocument.activeElement).toBe(toggle);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.nextElementSibling?.textContent).toBe('思考正文');
+    expect(toggle.nextElementSibling?.hasAttribute('data-instant-open')).toBe(height > 3200);
+    Object.defineProperty(toggle.nextElementSibling!, 'clientHeight', { value: height });
+    await act(async () => toggle.click());
+    Object.defineProperty(viewport, 'clientHeight', { value: 900, configurable: true });
+    await act(async () => toggle.click());
+    expect(toggle.nextElementSibling?.hasAttribute('data-instant-open')).toBe(false);
+  });
+});
+
+test('a saved elapsed disclosure opens its verified process while other tool receipts are pending', async () => {
+  await withConversationRoot(async (host, root) => {
+    const rows: Message[] = [
+      { ...user('prompt'), turnId: 'run' },
+      { ...thinking('run'), settled: true, reasoningSource: 'saved-thinking' },
+      {
+        id: 'reply',
+        role: 'assistant',
+        text: '最后回复',
+        turnId: 'run',
+        settled: true,
+        finalReply: true,
+      },
+      terminal('run', 'completed'),
+    ];
+    const draw = (pending: boolean) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            messages={rows}
+            loading={false}
+            selected
+            connected
+            traceTurns
+            pendingTraceToolTurns={pending ? new Set(['run']) : undefined}
+            saveReading={() => {}}
+            renderReasoning={() => <p>思考正文</p>}
+          />,
+        ),
+      );
+    await draw(true);
+    const control = host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
+    await act(async () => control.click());
+    expect(control.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('.conversation-reasoning button')?.textContent).toContain('已思考');
+    expect(host.querySelector('.agent-turn-content')?.getAttribute('aria-busy')).toBe('true');
+    await draw(false);
+    expect(host.querySelector('button.agent-turn-summary')).toBe(control);
+    expect(control.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('.agent-turn-content')?.hasAttribute('aria-busy')).toBe(false);
+    expect(host.querySelectorAll('.agent-turn-final .message.assistant')).toHaveLength(1);
+  });
+});
+
 test('a child report continues the latest user Turn once, before summary progress and reply', async () => {
   await withConversationRoot(async (host, root) => {
     const progress: Message = {
@@ -3034,7 +3134,8 @@ test('completed Trace summaries preserve original single-step disclosure and det
   const mixed = renderSummary(
     [
       { ...thinking('run'), settled: true },
-      completed('edit', 'edit_file', { title: '修改', changeConfirmed: true }),
+      completed('edit', 'edit_file', { title: '修改', target: 'first.ts', changeConfirmed: true }),
+      completed('edit-other', 'edit_file', { title: '修改', target: 'second.ts' }),
       completed('read', 'read_file'),
       completed('images', 'view_images', { toolImageCount: 2 }),
     ],
@@ -3045,6 +3146,7 @@ test('completed Trace summaries preserve original single-step disclosure and det
   );
   const details = mixed.window.document.querySelector('.conversation-trace-steps');
   expect(details?.textContent).toContain('已编辑');
+  expect(details?.textContent).toContain('已编辑second.ts');
   expect(details?.textContent).not.toContain('已查看 2 张图像');
   expect(mixed.window.document.querySelector('.tool-image-activity')?.textContent).toContain(
     '已查看 2 张图像',
