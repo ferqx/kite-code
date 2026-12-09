@@ -3681,6 +3681,49 @@ test('Native Shell facts separate Tool acceptance, exact Job state, ordered outp
         outputComplete: true,
       },
     });
+
+    const numeric = receipt('execute', 'succeeded');
+    Object.assign(numeric.job, {
+      parentExecutionId: numeric.execution.id,
+      originCommandId: numeric.ref.commandId,
+    });
+    Object.assign(numeric.details, {
+      session_id: 17,
+      status: 'succeeded',
+      terminal: true,
+      has_more: false,
+      output: 'visible output\nwarning\n',
+      exit_code: 0,
+      execution_id: numeric.execution.id,
+      ref: numeric.ref,
+      execution: numeric.job,
+      stdout: 'visible output\n',
+      stderr: 'warning\n',
+      truncated: false,
+      outputStart: { afterSeq: '0', offset: 0 },
+      outputPosition: { afterSeq: '2', offset: 0 },
+    });
+    numeric.save(
+      JSON.stringify({
+        session_id: 17,
+        status: 'succeeded',
+        terminal: true,
+        has_more: false,
+        output: 'visible output\nwarning\n',
+        exit_code: 0,
+        execution_id: numeric.execution.id,
+      }),
+    );
+    expect((await numeric.read()).fact.shellResultVerified).toBe(true);
+    expect((await numeric.read()).message.shell).toMatchObject({
+      operation: 'execute',
+      jobStatus: 'succeeded',
+      output: 'visible output\nwarning\n',
+      outputComplete: true,
+    });
+    numeric.details.truncated = true;
+    expect((await numeric.read()).message.shell?.outputComplete).toBe(false);
+
     foreground.details.droppedBytes = '2';
     foreground.save();
     expect((await foreground.read()).message.shell).toMatchObject({

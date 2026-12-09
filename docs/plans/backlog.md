@@ -4,6 +4,7 @@
 
 | 问题 | 影响 | 证据与下一步 |
 | --- | --- | --- |
+| P0：Windows 桌面 Shell 输出回执修复的真实窗口复验 | 产生 stdout/stderr 的 Session Shell 结果曾在聊天工具卡显示为空或“命令结果未提供”，用户无法读取命令结果 | 执行轨迹 #43060 保存了 stdout 与退出码 0，但同一调用的聊天卡缺少结果；Main 回执校验已修复，且 [回归测试](../../apps/desktop/test/native-tool-messages.test.ts#L3685)覆盖实际数字 session_id、stdout/stderr sidecar 与截断标记。重建并重启 Windows Desktop 后，实际运行分别产生 stdout/stderr、无输出及不完整输出的命令，逐步核对卡片内容、退出状态和完整性提示；通过前保持 P0。 |
 | CLI help 仍列出旧命令/选项并写 LangGraph thread | 用户可能照帮助调用已拒绝入口 | cli/index.ts 的 printHelp 与 rejectUnsupportedOptions 不一致；单独修正帮助与相应测试 |
 | TUI 帮助列出 Ctrl+E 和 ?，处理入口不完整 | 帮助与操作不一致 | HelpPanel、useGlobalKeys、CtrlSafeTextInput；确认产品意图后实现或删除提示 |
 

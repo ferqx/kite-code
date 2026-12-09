@@ -580,6 +580,9 @@ function numericShellReceipt(
       (!terminal ||
         !Number.isSafeInteger(details.exit_code) ||
         details.exit_code !== jobDetails?.exitCode)) ||
+    (details.stdout !== undefined && typeof details.stdout !== 'string') ||
+    (details.stderr !== undefined && typeof details.stderr !== 'string') ||
+    (details.truncated !== undefined && typeof details.truncated !== 'boolean') ||
     (starter
       ? details.execution_id !== execution.id ||
         job.parentExecutionId !== execution.id ||
@@ -591,11 +594,15 @@ function numericShellReceipt(
         call?.shellId !== sessionId)
   )
     return;
+  // These stream copies are auxiliary details; the model-visible receipt contains `output` only.
   const {
     ref: _ref,
     execution: _job,
     outputStart: _start,
     outputPosition: _end,
+    stdout: _stdout,
+    stderr: _stderr,
+    truncated: _truncated,
     ...visible
   } = details;
   if (!isDeepStrictEqual(JSON.parse(content), visible)) return;
@@ -612,7 +619,7 @@ function numericShellReceipt(
       jobStatus: status,
       failureReason: desktopShellFailure(status, jobResult),
       ...(typeof details.exit_code === 'number' ? { exitCode: details.exit_code } : {}),
-      outputComplete: terminal && !details.has_more,
+      outputComplete: terminal && !details.has_more && details.truncated !== true,
     },
   };
 }
