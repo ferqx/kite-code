@@ -169,25 +169,44 @@ test('readonly execution ends the turn during held admission and newer same-Run 
 /** Observe paint ranges while keeping each paragraph one continuous text node. */
 function streamingReveals(dom: JSDOM) {
   const reveals: string[] = [];
-  class TextHighlight {
-    readonly range: AbstractRange;
-    constructor(range: AbstractRange) {
-      this.range = range;
+  const pending: { text: string; node: Text; offset: number }[] = [];
+  let seen = new WeakMap<Text, Set<number>>();
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  class TextHighlight extends Set<AbstractRange> {
+    override add(range: AbstractRange) {
+      const node = range.startContainer as Text;
+      expect(range.endContainer).toBe(node);
+      let offsets = seen.get(node);
+      if (!offsets) {
+        offsets = new Set();
+        seen.set(node, offsets);
+      }
+      if (!pending.length)
+        queueMicrotask(() => {
+          pending.sort((a, b) =>
+            a.node === b.node
+              ? a.offset - b.offset
+              : a.node.compareDocumentPosition(b.node) & 4
+                ? -1
+                : 1,
+          );
+          reveals.push(...pending.splice(0).map(({ text }) => text));
+        });
+      for (const part of graphemes.segment(node.data.slice(range.startOffset, range.endOffset))) {
+        const offset = range.startOffset + part.index;
+        if (offsets.has(offset)) continue;
+        offsets.add(offset);
+        pending.push({ node, text: part.segment, offset });
+      }
+      return super.add(range);
     }
   }
   const highlights = new Map<string, TextHighlight>();
-  const set = highlights.set;
-  highlights.set = function (name, highlight) {
-    if (!this.has(name)) {
-      expect(highlight.range.startContainer).toBe(highlight.range.endContainer);
-      reveals.push(
-        (highlight.range.startContainer as Text).data.slice(
-          highlight.range.startOffset,
-          highlight.range.endOffset,
-        ),
-      );
-    }
-    return set.call(this, name, highlight);
+  const deleteHighlight = highlights.delete.bind(highlights);
+  highlights.delete = (name) => {
+    const result = deleteHighlight(name);
+    if (!highlights.size) seen = new WeakMap();
+    return result;
   };
   Object.defineProperty(dom.window, 'Highlight', { value: TextHighlight, configurable: true });
   Object.defineProperty(dom.window, 'CSS', {
@@ -4547,8 +4566,17 @@ test('same reading identity retains terminal Conversation nodes and manual proce
         ),
       ),
     );
-    expect(held[1]!.request.messageIds).toHaveLength(1);
+    const second = held[1]!;
+    expect(second.request.messageIds).toEqual(['f-32']);
+    const whileHeld = [...f.host.querySelectorAll('.agent-turn')];
+    expect(whileHeld).toHaveLength(33);
+    expect(whileHeld.every((node, index) => node === nodes[index])).toBe(true);
+    expect(nodes[0]!.getAttribute('data-turn-status')).toBe('completed');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    // The historical refresh publishes only after all of its pages are admitted.
+    await act(async () => second.release(page(second.request, [run('r-32')])));
     expect(f.host.querySelectorAll('.agent-turn')).toHaveLength(32);
+    expect(f.host.querySelectorAll('.agent-turn')[31]).toBe(nodes[32]);
     expect(nodes[0]!.getAttribute('data-turn-status')).toBe('failed');
     expect(nodes[1]!.isConnected).toBe(false);
     expect(nodes[32]!.isConnected).toBe(true);
