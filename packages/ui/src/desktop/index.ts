@@ -102,7 +102,7 @@ export {
   SheetTitle,
   SheetTrigger,
 } from './components/ui/sheet';
-export { Spinner } from './components/ui/spinner';
+export { ButtonSpinner, Spinner } from './components/ui/spinner';
 export { Switch } from './components/ui/switch';
 export { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 export { Textarea } from './components/ui/textarea';

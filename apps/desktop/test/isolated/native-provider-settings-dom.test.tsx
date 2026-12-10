@@ -1805,6 +1805,9 @@ test('Delete requires explicit confirmation, submits once without secret, refres
       },
     ]);
     expect(f.button('删除 可删除服务').getAttribute('aria-busy')).toBe('true');
+    expect(
+      f.button('删除 可删除服务').querySelector('[data-button-spinner][data-active]'),
+    ).not.toBeNull();
     await act(async () => release());
     expect(applied).toBe(1);
     expect(f.panelHost.childElementCount).toBe(0);
@@ -2076,10 +2079,16 @@ test('Repeated Add submission is synchronously blocked while its original reques
     await act(async () => render([submitting]));
     expect(f.button('保存提供商配置').disabled).toBe(true);
     expect(f.button('保存提供商配置').getAttribute('aria-busy')).toBe('true');
+    expect(
+      f.button('保存提供商配置').querySelector('[data-button-spinner][data-active]'),
+    ).not.toBeNull();
     expect(f.panelHost.querySelectorAll('.provider-notice')).toHaveLength(0);
     expect(f.toast()?.textContent).toBeUndefined();
     await act(async () => release());
     expect(f.toast()?.textContent).toContain('保存未能完成，请检查当前配置后重试。');
+    expect(
+      f.button('保存提供商配置').querySelector('[data-button-spinner][data-active]'),
+    ).toBeNull();
     expect(f.button('保存提供商配置').disabled).toBe(true);
     expect(f.field('模型名称').value).toBe('fixture-model');
   } finally {

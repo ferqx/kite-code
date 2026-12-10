@@ -1,8 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeToastProps } from './native-message';
 
-/** Presentation only: an old callback can neither retarget an error nor dismiss a newer one. */
-export function useNativeErrorFeedback(scope: string) {
+/** Presentation only: an old callback can neither retarget a message nor dismiss a newer one. */
+export function useNativeFeedback(scope: string) {
   const owner = useMemo(() => ({ scope }), [scope]);
   const current = useRef<typeof owner | undefined>(owner);
   const sequence = useRef(0);
@@ -30,3 +30,5 @@ export function useNativeErrorFeedback(scope: string) {
   }, []);
   return { report, dismiss, message: occurrence?.owner === owner ? occurrence.message : undefined };
 }
+
+export const useNativeErrorFeedback = useNativeFeedback;

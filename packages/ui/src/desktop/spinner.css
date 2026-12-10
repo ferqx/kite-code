@@ -17,6 +17,16 @@
   }
 }
 
+[data-slot="spinner"][data-button-spinner] {
+  --loading-ring-track: color-mix(in srgb, currentColor 30%, transparent);
+  --loading-ring-highlight: currentColor;
+}
+
+[data-slot="spinner"][data-button-spinner]:not([data-active]) {
+  visibility: hidden;
+  animation: none;
+}
+
 @media (forced-colors: active) {
   [data-slot="spinner"]:not([hidden]) {
     forced-color-adjust: none;

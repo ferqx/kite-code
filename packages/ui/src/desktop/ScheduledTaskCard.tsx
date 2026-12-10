@@ -18,7 +18,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
-import { Spinner } from './components/ui/spinner';
+import { ButtonSpinner, Spinner } from './components/ui/spinner';
 import { useErrorFeedback } from './error-feedback';
 import { ScheduledRunStatus } from './ScheduledTaskHistory';
 import {
@@ -43,18 +43,20 @@ export function ScheduledTaskCard({
   const { onRunNow, onToggle, onDelete } = props;
   const canEdit = !!props.onUpdate && !!task.draft;
   const latestRun = task.runs?.[0];
-  const [pending, setPending] = useState(false),
+  const [pendingAction, setPendingAction] = useState<'menu' | 'delete'>(),
     pendingRef = useRef(false);
+  const pending = pendingAction !== undefined;
+  const deleting = pendingAction === 'delete';
   const [error, setError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const card = useRef<HTMLElement>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const editOnMenuClose = useRef(false);
   const reportError = useErrorFeedback();
-  async function perform(action: () => ScheduledTaskMutation) {
+  async function perform(action: () => ScheduledTaskMutation, kind: 'menu' | 'delete' = 'menu') {
     if (pendingRef.current) return;
     pendingRef.current = true;
-    setPending(true);
+    setPendingAction(kind);
     setError(undefined);
     try {
       await action();
@@ -66,7 +68,7 @@ export function ScheduledTaskCard({
       else setError(message);
     } finally {
       pendingRef.current = false;
-      setPending(false);
+      setPendingAction(undefined);
     }
   }
   return (
@@ -95,7 +97,7 @@ export function ScheduledTaskCard({
                 size="icon-sm"
                 aria-label={`${task.name}的更多操作`}
               >
-                {pending ? (
+                {pendingAction === 'menu' ? (
                   <Spinner size={14} aria-hidden="true" />
                 ) : (
                   <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
@@ -206,8 +208,10 @@ export function ScheduledTaskCard({
             <Button
               variant="destructive"
               disabled={pending}
-              onClick={() => void perform(() => onDelete(task.id))}
+              aria-busy={deleting || undefined}
+              onClick={() => void perform(() => onDelete(task.id), 'delete')}
             >
+              <ButtonSpinner active={deleting} />
               删除
             </Button>
           </div>

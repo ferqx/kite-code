@@ -1,4 +1,4 @@
-import { Button, Input, Textarea } from '@kite-ai/ui/desktop';
+import { Button, ButtonSpinner, Input, Textarea } from '@kite-ai/ui/desktop';
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
@@ -290,7 +290,8 @@ export function NativeProviderSettings({
   }>();
   const [error, setErrorState] = useState(''),
     [reading, setReading] = useState(false),
-    [writing, setWriting] = useState(false);
+    [writingOperation, setWritingOperation] = useState<'save' | 'remove' | 'lookup'>();
+  const writing = writingOperation !== undefined;
   const [dismissedError, setDismissedError] = useState<string>();
   useEffect(() => {
     if (!error) setDismissedError(undefined);
@@ -655,7 +656,7 @@ export function NativeProviderSettings({
     setBaseURL('');
     setModelNames('');
     setError('');
-    setWriting(false);
+    setWritingOperation(undefined);
     flight.current = false;
     void read();
     return () => {
@@ -1008,7 +1009,7 @@ export function NativeProviderSettings({
     setSecret('');
     setFieldError(undefined);
     setError('');
-    setWriting(true);
+    setWritingOperation(operation.kind === 'remove' ? 'remove' : 'save');
     flight.current = true;
     try {
       const response = await bridge.request({
@@ -1073,7 +1074,7 @@ export function NativeProviderSettings({
       release?.();
       if (mounted.current && current.current === original) {
         flight.current = false;
-        setWriting(false);
+        setWritingOperation(undefined);
         scheduleRecovery();
       }
     }
@@ -1096,7 +1097,7 @@ export function NativeProviderSettings({
     const original = identity,
       editing = editorVersion.current;
     flight.current = true;
-    setWriting(true);
+    setWritingOperation('lookup');
     try {
       const response = await bridge.request({
         method: 'settings.providers.lookup',
@@ -1136,7 +1137,7 @@ export function NativeProviderSettings({
     } finally {
       if (mounted.current && current.current === original) {
         flight.current = false;
-        setWriting(false);
+        setWritingOperation(undefined);
         scheduleRecovery();
       }
     }
@@ -1335,6 +1336,7 @@ export function NativeProviderSettings({
               const label = connectionLabel(entry, item);
               const selected =
                 providerId === entry.id && connectionId === item.id && panelMode !== 'add';
+              const deleting = selected && panelMode === 'remove' && writingOperation === 'remove';
               return (
                 <li
                   className="provider-instance"
@@ -1383,9 +1385,10 @@ export function NativeProviderSettings({
                             models?.pending ||
                             undefined
                           }
-                          aria-busy={(selected && panelMode === 'remove' && writing) || undefined}
+                          aria-busy={deleting || undefined}
                           onClick={(event) => void remove(entry, item, event.currentTarget)}
                         >
+                          <ButtonSpinner active={deleting} />
                           删除
                         </Button>
                       </div>
@@ -1826,8 +1829,9 @@ export function NativeProviderSettings({
                         className="provider-button provider-save"
                         type="submit"
                         disabled={!writable || directory.loading}
-                        aria-busy={writing || undefined}
+                        aria-busy={writingOperation === 'save' || undefined}
                       >
+                        <ButtonSpinner active={writingOperation === 'save'} />
                         保存提供商配置
                       </Button>
                     </footer>

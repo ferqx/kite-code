@@ -17,4 +17,10 @@ function Spinner({
   return <span {...ringProps} role="status" aria-hidden={ariaHidden} aria-label={ariaLabel} />;
 }
 
-export { Spinner };
+function ButtonSpinner({ active }: { active: boolean }) {
+  return (
+    <Spinner aria-hidden="true" size={14} data-button-spinner data-active={active || undefined} />
+  );
+}
+
+export { ButtonSpinner, Spinner };

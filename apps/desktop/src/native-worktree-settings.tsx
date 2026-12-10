@@ -1,4 +1,4 @@
-import { Button, Input, useErrorFeedback } from '@kite-ai/ui/desktop';
+import { Button, ButtonSpinner, Input, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort, NativeWorktreeSettingsFacts } from './native-bridge';
 
@@ -18,7 +18,9 @@ export function NativeWorktreeSettings({
   const requestPending = useRef(false);
   const [facts, setFacts] = useState<NativeWorktreeSettingsFacts>();
   const [draft, setDraft] = useState<string | null>(null);
-  const [busy, setBusy] = useState(true);
+  const [activity, setActivity] = useState<'read' | 'pick' | 'save' | undefined>('read');
+  const busy = activity !== undefined;
+  const saving = activity === 'save';
   const [needsRead, setNeedsRead] = useState(false);
   const [error, setError] = useState('');
   const reportError = useErrorFeedback();
@@ -47,7 +49,7 @@ export function NativeWorktreeSettings({
     observation.current?.abort();
     const current = new AbortController();
     observation.current = current;
-    setBusy(true);
+    setActivity('read');
     void request()
       .then((value) => {
         if (current.signal.aborted) return;
@@ -60,7 +62,7 @@ export function NativeWorktreeSettings({
         reportError?.('无法读取工作树目录，请重新读取。');
       })
       .finally(() => {
-        if (!current.signal.aborted) setBusy(false);
+        if (!current.signal.aborted) setActivity(undefined);
       });
   }, [reportError, request]);
 
@@ -80,7 +82,7 @@ export function NativeWorktreeSettings({
     if (!facts || needsRead || busy || requestPending.current || !current || current.signal.aborted)
       return;
     requestPending.current = true;
-    setBusy(true);
+    setActivity('pick');
     try {
       const result = await bridge.request({ method: 'settings.general.worktree.pick', generation });
       if (current.signal.aborted) return;
@@ -104,7 +106,7 @@ export function NativeWorktreeSettings({
       browse.current?.focus();
     } finally {
       requestPending.current = false;
-      if (!current.signal.aborted) setBusy(false);
+      if (!current.signal.aborted) setActivity(undefined);
     }
   }
 
@@ -113,7 +115,7 @@ export function NativeWorktreeSettings({
     if (!facts || needsRead || busy || requestPending.current || !current || current.signal.aborted)
       return;
     requestPending.current = true;
-    setBusy(true);
+    setActivity('save');
     setError('');
     try {
       const updated = await request(directory);
@@ -145,7 +147,7 @@ export function NativeWorktreeSettings({
       }
     } finally {
       requestPending.current = false;
-      if (!current.signal.aborted) setBusy(false);
+      if (!current.signal.aborted) setActivity(undefined);
     }
   }
 
@@ -203,7 +205,12 @@ export function NativeWorktreeSettings({
             重新读取
           </Button>
         ) : (
-          <Button type="submit" disabled={busy || value.trim() === saved}>
+          <Button
+            type="submit"
+            aria-busy={saving || undefined}
+            disabled={busy || value.trim() === saved}
+          >
+            <ButtonSpinner active={saving} />
             保存
           </Button>
         )}

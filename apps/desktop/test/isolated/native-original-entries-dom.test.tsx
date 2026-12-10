@@ -183,6 +183,63 @@ test('General keeps the Windows Shell choice through failed preparation and upda
   }
 });
 
+test('General shows a working-tree spinner only while saving the directory', async () => {
+  const f = fixture();
+  const picker = Promise.withResolvers<void>();
+  const saving = Promise.withResolvers<void>();
+  const facts = {
+    kind: 'settings.general.worktree' as const,
+    storeId: 'store',
+    customDirectory: null,
+    defaultDirectory: '/profile/worktrees',
+  };
+  const bridge = {
+    async request(request: NativeRequest) {
+      if (request.method === 'settings.general.worktree.read') return facts;
+      if (request.method === 'settings.general.worktree.pick') {
+        await picker.promise;
+        return { kind: 'settings.general.worktree.picked', directoryPath: '/profile/picked' };
+      }
+      if (request.method === 'settings.general.worktree.save') {
+        await saving.promise;
+        return { ...facts, customDirectory: request.directory };
+      }
+      return null;
+    },
+  } as NativeBridge;
+  try {
+    await act(async () =>
+      f.root.render(
+        <NativeGeneralSettings
+          bridge={bridge}
+          generation={1}
+          storeId="store"
+          editor="vscode"
+          onEditorChange={() => {}}
+          canConfigureWorktrees
+        />,
+      ),
+    );
+    const row = f.host.querySelector('.settings-worktree-row')!;
+    const save = row.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const browse = [...row.querySelectorAll('button')].find(
+      (button) => button.textContent === '浏览',
+    )!;
+    const loading = () => save.querySelector('[data-button-spinner][data-active]');
+    await act(async () => browse.click());
+    expect(loading()).toBeNull();
+    await act(async () => picker.resolve());
+    await act(async () => save.click());
+    expect(save.getAttribute('aria-busy')).toBe('true');
+    expect(loading()).not.toBeNull();
+    await act(async () => saving.resolve());
+    expect(loading()).toBeNull();
+    expect(row.querySelector('input')?.value).toBe('/profile/picked');
+  } finally {
+    await f.close();
+  }
+});
+
 test('General shows detected applications with icons and selects a detected target by keyboard', async () => {
   const f = fixture();
   const requests: NativeRequest[] = [];

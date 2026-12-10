@@ -95,7 +95,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 会话的全选快捷键在焦点或选区位于终端时选择该终端文本。工作树日志及内联 Shell 使用 [useTerminalText](src/desktop/useTerminalText.ts) 保留选区内的文本，取消选择后呈现最新快照。Desktop 的后台 Shell 详情沿用同一行为。
 
-会话行的运行中与等待执行 Spinner 和空间操作图标在[共享样式](src/desktop/style.css)中统一消费 `--ui-icon-size`（14px）；桌面的加载指示复用 [Spinner](src/desktop/components/ui/spinner.tsx) 和[圆环样式](src/desktop/spinner.css)。圆环沿用「变更」页的轨道和高亮弧段，正常时每秒一圈，启用减少动态效果时静止。行内默认14px，内容区沿各自布局指定尺寸。会话标题的左缩进按空间行的10px内边距、图标宽度与10px间距计算，与空间名称左缘对齐；选中背景仍覆盖整行。
+会话行的运行中与等待执行 Spinner 和空间操作图标在[共享样式](src/desktop/style.css)中统一消费 `--ui-icon-size`（14px）；桌面的加载指示复用 [Spinner](src/desktop/components/ui/spinner.tsx) 和[圆环样式](src/desktop/spinner.css)。圆环沿用「变更」页的轨道和高亮弧段，正常时每秒一圈，启用减少动态效果时静止。行内默认14px，内容区沿各自布局指定尺寸。会话标题的左缩进按空间行的10px内边距、图标宽度与10px间距计算，与空间名称左缘对齐；选中背景仍覆盖整行。操作按钮使用同一圆环并预留图标位置，提交前后按钮尺寸及文字位置保持。
 
 2026-11-09，Windows x64／Bun1.4.4，`e8a483d65`加会话缩进修复：两份侧栏完整回归14项／393断言、定向Biome、隔离Native生产样式编译及文档检查通过。用户截图中的旧26px缩进改为34px，与空间行文字起点一致。IAB连接本机服务超时，本机Chrome观察因工具无法可靠识别当前URL而中止，修后实际外观及折叠／切换全过程尚未验收；不以DOM回归或编译结果代替实机结论。
 

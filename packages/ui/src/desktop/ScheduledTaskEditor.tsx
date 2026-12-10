@@ -8,6 +8,7 @@ import {
 } from './components/ui/dropdown-menu';
 import { Input } from './components/ui/input';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
+import { ButtonSpinner } from './components/ui/spinner';
 import { TimePicker } from './components/ui/time-picker';
 import {
   ModelEffortSelector,
@@ -285,7 +286,13 @@ export function ScheduledTaskEditor({
         <Button variant="ghost" onClick={onClose} disabled={pending}>
           取消
         </Button>
-        <Button type="submit" className="primary" disabled={!valid || !save || pending}>
+        <Button
+          type="submit"
+          className="primary"
+          disabled={!valid || !save || pending}
+          aria-busy={pending || undefined}
+        >
+          <ButtonSpinner active={pending} />
           {task ? '保存' : '创建'}
         </Button>
       </footer>

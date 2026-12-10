@@ -128,7 +128,7 @@ import {
 } from './native-directory-session-dialog';
 import { NativeDisplayCache } from './native-display-cache';
 import { useNativeEnvironment } from './native-environment';
-import { useNativeErrorFeedback } from './native-error-feedback';
+import { useNativeErrorFeedback, useNativeFeedback } from './native-error-feedback';
 import { nativeExecutionObservation } from './native-execution-observation';
 import { NativeExtensions } from './native-extensions';
 import { NativeOperationDiff } from './native-file-changes';
@@ -1058,6 +1058,8 @@ function NativeDesktopContent({
     state?.generation ?? generation.current,
     directory?.storeId,
   ]);
+  // The deletion receipt remains visible when the deleted conversation hands off to a new one.
+  const sessionDeletionFeedback = useNativeFeedback(draftFeedbackScope);
   const {
     message: draftPersistenceMessage,
     report: showDraftPersistenceError,
@@ -1123,7 +1125,11 @@ function NativeDesktopContent({
     )
       showInputError(firstPreflightError.message);
   }, [firstPreflightError, firstSubmission, preparing, newTextScope, showInputError]);
-  const currentToast = inputErrorMessage ?? draftPersistenceMessage ?? operationMessage;
+  const currentToast =
+    inputErrorMessage ??
+    draftPersistenceMessage ??
+    operationMessage ??
+    sessionDeletionFeedback.message;
   const setError = useCallback(
     (message: string | undefined, operation?: string) =>
       showOperationMessage(
@@ -5441,6 +5447,7 @@ function NativeDesktopContent({
     sessionDialogTarget.current = target;
     sessionDialogTrigger.current = trigger;
     showOperationMessage();
+    sessionDeletionFeedback.report();
     setSessionDialog({ kind, label: row.title });
     void observeDirectorySession(target);
   }
@@ -5450,6 +5457,8 @@ function NativeDesktopContent({
       showOperationMessage('会话操作结果待确认。请从项目栏查询结果。');
     else if (submission.phase === 'failed')
       showOperationMessage(directorySessionError(submission.error));
+    else if (submission.phase === 'applied' && submission.kind === 'delete')
+      sessionDeletionFeedback.report('会话已删除');
   }
 
   async function submitDirectorySession(title: string) {
@@ -5476,6 +5485,7 @@ function NativeDesktopContent({
         !result ||
         !('submission' in result) ||
         result.kind !== 'session.directory.result' ||
+        result.submission.kind !== sessionDialog.kind ||
         result.submission.sessionId !== target.sessionId ||
         result.submission.workspaceId !== target.workspaceId ||
         result.submission.intent.expectedStoreId !== target.storeId
@@ -5508,6 +5518,7 @@ function NativeDesktopContent({
     sessionMutationFlight.current = true;
     setSessionMutationPending(true);
     showOperationMessage();
+    sessionDeletionFeedback.report();
     try {
       const result = await bridge.request({
         method: 'lookupSessionMutation',
@@ -5515,7 +5526,13 @@ function NativeDesktopContent({
         commandId,
       });
       if (!isCurrentRead(current, epoch)) return;
-      if (result && 'submission' in result && result.kind === 'session.directory.result') {
+      if (
+        result &&
+        'submission' in result &&
+        result.kind === 'session.directory.result' &&
+        result.submission.intent.commandId === commandId &&
+        result.submission.intent.expectedStoreId === directory?.storeId
+      ) {
         showSessionMutationResult(result.submission);
       } else if (
         result &&
@@ -11156,14 +11173,24 @@ function NativeDesktopContent({
       beforeConversation={
         <>
           <NativeToast
-            key={inputErrorMessage ? 'input' : draftPersistenceMessage ? 'draft' : 'operation'}
+            key={
+              inputErrorMessage
+                ? 'input'
+                : draftPersistenceMessage
+                  ? 'draft'
+                  : operationMessage
+                    ? 'operation'
+                    : 'session-deletion'
+            }
             message={currentToast}
             onDismiss={
               inputErrorMessage
                 ? dismissInputError
                 : draftPersistenceMessage
                   ? dismissDraftPersistenceError
-                  : dismissOperationMessage
+                  : operationMessage
+                    ? dismissOperationMessage
+                    : sessionDeletionFeedback.dismiss
             }
           />
           <NativeApprovalFeedback

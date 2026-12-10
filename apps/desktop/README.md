@@ -1342,7 +1342,7 @@ Windows x64／Chrome 157 运行 `bun apps/desktop/test/markdown-content-browser-
 
 [元数据 reader](src/native-file-targets.ts)复用原32项扫描与所属 GET 释放，消息结果有 path 仅用于筛选请求，不授予行为；Main核准确原 Execution后只给成功的 Files read/write/edit 提供原 [ToolRow](../../packages/ui/src/desktop/ToolActivity.tsx)文件路径。完整历史不依赖 View 的近200项执行列表，未知格式／未核结果沿原正文保留。面板与工具行重复扫描同一封存结果时保持相同观察 ID，不相互撤销；历史文件元数据仍只以成功写入／编辑作为操作差异，不把读取算作变更；右侧Git列表独立读取整个仓库。失去当前scope即清元数据，刷新失败可显式重读，关正文只结束其 reader。
 
-[常规设置](src/native-general-settings.tsx)提供编辑器、[默认工作树目录](src/native-worktree-settings.tsx)及 Windows 集成终端设置。默认工作树目录由支持首发工作树的配套 Service 按当前 Store 提供，通过受限设置 IPC 读取和保存。「浏览」由 Main 打开原生文件夹选择器，取消后保留当前输入，选中的路径填回字段。用户保存后才更新偏好，空值恢复默认目录。字段保留校验失败的输入，回执丢失后读取已保存值。设置与已接纳尝试的归属见 [Service owner](../service/README.md#会话执行工作树)。常规和外观复用 [settings-row](src/native-tailwind.css) 沿设置页内容边缘排列，组内分隔线由各行绘制。设置分类页顶部显示标题和可用操作，目录与字段直接接在标题区之后。移除默认模型行后，常规不再请求模型配置，Main 移除该行专用的 `settings.general.models.read/close` 端口。
+[常规设置](src/native-general-settings.tsx)提供编辑器、[默认工作树目录](src/native-worktree-settings.tsx)及 Windows 集成终端设置。默认工作树目录由支持首发工作树的配套 Service 按当前 Store 提供，通过受限设置 IPC 读取和保存。「浏览」由 Main 打开原生文件夹选择器，取消后保留当前输入，选中的路径填回字段。用户保存后才更新偏好，空值恢复默认目录。保存期间按钮显示加载圆环，目录读取和浏览沿各自的等待状态。字段保留校验失败的输入，回执丢失后读取已保存值。设置与已接纳尝试的归属见 [Service owner](../service/README.md#会话执行工作树)。常规和外观复用 [settings-row](src/native-tailwind.css) 沿设置页内容边缘排列，组内分隔线由各行绘制。设置分类页顶部显示标题和可用操作，目录与字段直接接在标题区之后。移除默认模型行后，常规不再请求模型配置，Main 移除该行专用的 `settings.general.models.read/close` 端口。
 
 ### Windows 集成终端 Shell
 
@@ -2153,7 +2153,7 @@ Main 核实准备项目的规范路径后即可校验提示词引用和保存首
 
 ## Native 定时任务
 
-[定时任务页面](../../packages/ui/src/desktop/ScheduledTasks.tsx)在 NativeWindowFrame 的窗口层打开新增和编辑弹窗，遮罩覆盖应用顶栏、侧栏和内容区。Windows 应用菜单的打开快捷键和原生菜单转发的应用操作在此期间暂停。定时任务页在 macOS 隐藏主区 header 的底部阴影，在 Windows 将顶栏下边线宽度设为零。Windows 的锚定与兼容样式共用该宽度规则。任务卡片进入同一内容区的详情页，返回恢复列表位置。模型读取失败同时传给弹窗内模型字段，仍沿原目录读和重试。
+[定时任务页面](../../packages/ui/src/desktop/ScheduledTasks.tsx)在 NativeWindowFrame 的窗口层打开新增和编辑弹窗，遮罩覆盖应用顶栏、侧栏和内容区。Windows 应用菜单的打开快捷键和原生菜单转发的应用操作在此期间暂停。定时任务页在 macOS 隐藏主区 header 的底部阴影，在 Windows 将顶栏下边线宽度设为零。Windows 的锚定与兼容样式共用该宽度规则。任务卡片进入同一内容区的详情页，返回恢复列表位置。模型读取失败同时传给弹窗内模型字段，仍沿原目录读和重试。创建、编辑保存和确认删除由提交按钮显示加载圆环。立即运行和暂停／启用仍由任务卡的更多操作按钮显示加载圆环。
 
 2026-12-07，macOS arm64／Chromium 158，`d4cd2109d` 加本轮工作树。[窗口布局回归](test/session-shell-browser-runner.fixture.ts)的 `--window-header` 使用生产样式驱动两种布局进入定时任务、返回会话和前进。macOS 与 Windows 在任务页分别采样 17 帧和 16 帧，均未绘制顶栏下边线，返回会话时恢复边线。本轮验证范围为隔离渲染器。
 
@@ -2603,7 +2603,7 @@ Windows 隔离实窗延迟个人目录读取，首次进入在读取完成后一
 
 设置里的技能列表筛选当前配置的技能。公开技能发现和安装由主插件页的 ClawHub 与 skills.sh 来源提供。设置浮窗的请求和回执集合已经移除公开技能搜索与安装。随包推荐的已知技能仍可通过原 Main 安装器添加。
 
-关闭或替换原详情后，迟到操作失败不会通知新面板。技能添加或卸载完成时，同一 Bridge、attach generation 与 Store 的当前 Skills 页面接收通知并重读完整目录。旧页面释放订阅。卸载后焦点回到筛选框，独立目录页面回到刷新按钮。
+关闭或替换原详情后，迟到操作失败不会通知新面板。技能添加或卸载完成时，同一 Bridge、attach generation 与 Store 的当前 Skills 页面接收通知并重读完整目录。旧页面释放订阅。确认卸载后，原详情的卸载按钮显示加载圆环。卸载后焦点回到筛选框，独立目录页面回到刷新按钮。
 
 [Main 安装器](electron/skill-marketplace.ts)通过[有限 IPC](src/skill-marketplace-contract.ts)核对公开 GitHub 仓库和 Skill 标识。请求沿现有可信顶层 Renderer 与 attach generation 校验。安装位置由 Main 固定在 `~/.kite-code/skills`，请求限定仓库与技能身份。下载有文件数和字节预算，安装校验相对路径并写入暂存目录，独占预留目标后发布完整 `SKILL.md`。配套脚本的使用由任务权限决定。正常并发及重试保留已有内容。强制退出打断发布时，未完成目录保留占位并从已安装目录省略。读取、正文和后续任务装配见 [Service owner](../service/README.md#同源-skill-知识目录)。
 
@@ -2958,7 +2958,7 @@ Windows Chrome 隔离回归在深浅两种窗口核对展开、收起和重开�
 
 同一 Windows 制品另用受管 `.txt` 附件核对桌面打开入口。原会话的「最近浏览」可打开文件标签，二级分支在来源删除前后均显示聊天附件卡片，均未在「最近浏览」列出这个文件。冷重开后，按分支的已选历史直接核验仍可读取完整原文。当前 [上传列表投影](src/native-output-files.tsx)与 [Main 预览](electron/native-caller.ts)要求附件原出处属于当前会话。
 
-改名和删除弹框首帧使用目录已显示的名称，等待后台核对时保持提交按钮禁用。标题、正文和按钮位置在同名核对前后保持稳定，用户已输入的名称继续保留。实际断线或核对失败时显示原因及可用的重试操作。
+改名和删除弹框首帧使用目录已显示的名称，等待后台核对时保持提交按钮禁用。标题、正文和按钮位置在同名核对前后保持稳定，用户已输入的名称继续保留。删除提交后由原按钮显示加载动画。Renderer 收到原提交或按原命令查询的已应用删除回执后，通过共用 Toast 显示「会话已删除」。该提示按连接代次和 Store 隔离，可随当前会话切换到新对话页。实际断线或核对失败时显示原因及可用的重试操作。
 
 目录回执确证后，[Main](electron/native-caller.ts)按准确 Session 更新目录并撤销在途旧目录读取。同一 Store 的删除通知和重新读取时确认的删除状态也进入这条删除处理路径。删除当前根会话时，Main 释放所属读取，并把已关闭的会话及项目身份交给 [renderer](src/native.tsx)。正在查看该会话的窗口直接打开原项目的新对话页。查看其他会话时保留阅读位置和草稿。丢失回执时仍可从项目栏查询原命令。
 
@@ -3209,7 +3209,7 @@ Native 提供“下一页待决请求（替换当前窗口）”与“停止读�
 
 ## Native Provider 与下一次模型选择
 
-提供商正常保存期间仅底部按钮显示忙碌。确认删除后，原列表按钮显示忙碌。Main 的 `submitting` 仍参与写入互斥。提交失败、结果待确认和后台核对提示通过 [NativeToast](src/native-message.tsx)显示在设置对话框内，避开表单滚动区域。未决操作的 Toast 保留至原提交核实，每个未决结果可独立查询。字段校验保留在表单控件处。删除受阻原因在窗口级弹窗关闭后通过 Toast 显示。[表单回归](test/isolated/native-provider-settings-dom.test.tsx)在保存未返回时注入 Main 的 `submitting`，核对单次写入、按钮忙碌、Toast 的出现条件和原回执查询。
+提供商保存期间仅底部按钮显示加载圆环。确认删除后，原连接行的按钮显示加载圆环。Main 的 `submitting` 仍参与写入互斥。提交失败、结果待确认和后台核对提示通过 [NativeToast](src/native-message.tsx)显示在设置对话框内，避开表单滚动区域。未决操作的 Toast 保留至原提交核实，每个未决结果可独立查询。字段校验保留在表单控件处。删除受阻原因在窗口级弹窗关闭后通过 Toast 显示。[表单回归](test/isolated/native-provider-settings-dom.test.tsx)在保存未返回时注入 Main 的 `submitting`，核对单次写入、按钮忙碌、Toast 的出现条件和原回执查询。
 
 Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，使用隔离开发窗口和本机服务验证先拒绝保存、关闭失败 Toast 后重试成功，再打开删除弹窗、按 Escape 取消和确认删除。547 个保存忙碌帧中没有额外提示，表单内容高度保持。删除弹窗显示 48 个关联模型的数量，省略模型名称，初始焦点在取消。Escape 后配置原样保留并聚焦原删除按钮。确认后原连接和模型配置移除，列表更新并聚焦新增。默认模型、定时任务引用和结果未知由表单回归覆盖。本机原始证据已缺失。
 
@@ -4447,7 +4447,7 @@ Responses 会话使用当前连接的网页搜索，DeepSeek 备用状态反映 
 
 插件注册已撤下而文件或数据仍待清理时，[原详情](src/native-plugins-settings.tsx)保留标题、阅读位置和操作区错误。设置列表移除已撤下的插件行，原详情仍可查看结果。返回商店时，目录重新核对安装状态和条目操作。[卸载交互回归](test/isolated/native-plugins-settings-dom.test.tsx)
 
-[Native 插件宿主](electron/native-marketplace.ts)将商店版本的停用和移除交给配对 Service，凭准确安装记录和所属 Store 核对现行状态。卸载在同一请求内停止目标插件的连接，包括正在建立或有在途请求的连接。Service 核实停止并撤下注册后，原 Worker 清理对应的安装文件和运行数据。其他会话任务可继续。停用后重开详情显示当前启用状态，恢复使用仍通过原连接入口。[安装与停用回归](test/isolated/native-agent-plugins.test.ts) · [配对发布回归](../service/test/isolated/process-service.test.ts)
+[Native 插件宿主](electron/native-marketplace.ts)将商店版本的停用和移除交给配对 Service，凭准确安装记录和所属 Store 核对现行状态。卸载在同一请求内停止目标插件的连接，包括正在建立或有在途请求的连接。Service 核实停止并撤下注册后，原 Worker 清理对应的安装文件和运行数据。其他会话任务可继续。启用或停用提交后，原按钮显示加载圆环。停用后重开详情显示当前启用状态，恢复使用仍通过原连接入口。[安装与停用回归](test/isolated/native-agent-plugins.test.ts) · [配对发布回归](../service/test/isolated/process-service.test.ts)
 
 Windows 开发制品用一个实际阻止删除的文件句柄复验了该流程。确认不保留运行数据后，原操作先进入忙碌，随后在同一详情显示一次清理失败。焦点回到详情标题，正文保留原阅读位置。注册已撤下，原文件和清理意图仍存在，退回商店及冷重开后，已安装列表均无该插件。早期实窗发现普通 Worker 错误在桥上丢失，修复后由原错误码传递。[Worker 错误回归](test/isolated/native-agent-plugins.test.ts)
 

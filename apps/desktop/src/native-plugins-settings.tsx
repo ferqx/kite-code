@@ -1,5 +1,6 @@
 import {
   Button,
+  ButtonSpinner,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -1147,6 +1148,7 @@ function Marketplaces({
                         disabled={working}
                         onClick={() => void submit('setEnabled')}
                       >
+                        <ButtonSpinner active={pending === 'setEnabled'} />
                         {detail.enabled ? '停用插件' : '启用插件'}
                       </Button>
                     )}

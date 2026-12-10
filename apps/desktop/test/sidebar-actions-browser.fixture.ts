@@ -1525,6 +1525,9 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await page.evaluate(() => window.sessionShellFixture.resume());
       await open('Renamed B', '删除');
       const remove = page.getByRole('dialog', { name: '删除会话？' });
+      const deleted = page
+        .locator('.native-toast-card[role="status"]')
+        .filter({ hasText: '会话已删除' });
       await expect(remove.getByText(/聊天记录将被删除/)).toBeVisible();
       assert.equal(
         await remove
@@ -1535,6 +1538,7 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await remove.getByRole('button', { name: '取消' }).click();
       await remove.waitFor({ state: 'hidden' });
       assert.equal(await rowElement('Renamed B').count(), 1);
+      await expect(deleted).toHaveCount(0);
 
       await page.evaluate(() => {
         window.sessionShellFixture.hold();
@@ -1544,26 +1548,39 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await pending('session-observation');
       await sampleDialogOpening(remove);
       const deleteButton = remove.getByRole('button', { name: '删除', exact: true });
+      const deleteSpinner = deleteButton.locator('[data-slot="spinner"]');
       assert.equal(await deleteButton.isDisabled(), true);
+      await expect(deleteSpinner).toBeHidden();
       await release('session-observation');
       await expect(deleteButton).toBeEnabled();
       await assertStableDialogOpening(remove);
+      const idleDeleteBounds = await deleteButton.boundingBox();
       await deleteButton.click();
       await pending('session-mutation');
+      await expect(deleteSpinner).toBeVisible();
+      await expect(deleteSpinner).toHaveCSS('animation-name', 'loading-ring-rotate');
+      await expect(deleteButton).toHaveAttribute('aria-busy', 'true');
+      assert.deepEqual(await deleteButton.boundingBox(), idleDeleteBounds);
+      await page.keyboard.press('Escape');
+      await expect(remove).toBeVisible();
+      await expect(deleted).toHaveCount(0);
       assert.equal(await rowElement('Renamed B').count(), 1);
       await release('session-mutation');
       await remove.waitFor({ state: 'hidden' });
       await row('Renamed B').waitFor({ state: 'hidden' });
       await page.locator('.native-toast-card').getByText('会话操作结果待确认。').waitFor();
+      await expect(deleted).toHaveCount(0);
       const lookup = row('查询会话操作结果');
       await lookup.waitFor();
       await lookup.click();
       await page.getByRole('menuitem', { name: '删除 · Renamed B' }).click();
       await pending('session-lookup');
+      await expect(deleted).toHaveCount(0);
       await release('session-lookup');
       await lookup.waitFor({ state: 'hidden' });
       await expect(rowElement('Renamed B')).toHaveCount(0);
-      await expect(page.locator('.native-toast-card')).toHaveCount(0);
+      await expect(page.locator('.native-toast-card')).toHaveCount(1);
+      await expect(deleted.getByText('会话已删除', { exact: true })).toBeVisible();
       const observed = await page.evaluate(() => {
         const sample = Reflect.get(window, 'sessionFrames');
         sample.done = true;
@@ -1649,19 +1666,44 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await lookup.waitFor({ state: 'hidden' });
       assert.equal(await page.locator('.native-toast-card').count(), 0);
       await open('Renamed A', '删除');
-      await remove.getByRole('button', { name: '删除', exact: true }).waitFor();
+      await expect(deleteButton).toBeEnabled();
+      await expect(deleted).toHaveCount(0);
+      await page.evaluate(() => {
+        const bridge = window.sessionShellFixture.bridge;
+        const original = bridge.request.bind(bridge);
+        bridge.request = async (request) => {
+          if (request.method !== 'session.directory.submit') return original(request);
+          bridge.request = original;
+          await new Promise<void>((resolve) => Reflect.set(window, 'rejectSessionDelete', resolve));
+          throw Error('session_observation_changed');
+        };
+      });
+      await deleteButton.click();
+      await expect(deleteSpinner).toBeVisible();
+      await page.evaluate(() => Reflect.get(window, 'rejectSessionDelete')());
+      await expect(deleteSpinner).toHaveCount(0);
+      await expect(remove.locator('.native-toast')).toContainText('会话状态已变化，请重新核对。');
+      await expect(deleted).toHaveCount(0);
+      await expect(rowElement('Renamed A')).toHaveCount(1);
+      await remove.getByRole('button', { name: '重新核对' }).click();
+      await expect(deleteButton).toBeEnabled();
       await page.screenshot({ path: path.join(artifact, `session-delete-${colorScheme}.png`) });
       await page.evaluate(() => window.sessionShellFixture.hold());
-      await remove.getByRole('button', { name: '删除', exact: true }).click();
+      await deleteButton.click();
       await pending('session-mutation');
-      await expect(remove.getByRole('button', { name: '删除', exact: true })).toBeDisabled();
+      await expect(deleteButton).toBeDisabled();
+      await expect(deleteSpinner).toBeVisible();
       await expect(editor).toHaveValue('Keep this draft');
       await expect(page.getByText('Reply a', { exact: true })).toBeVisible();
       await page.evaluate(() => window.sessionShellFixture.resume());
       await page.locator('.new-conversation-page').waitFor();
       await expect(frame.locator('.session-header')).toHaveCount(0);
       await row('Renamed A').waitFor({ state: 'hidden' });
+      await expect(remove).toBeHidden();
+      await expect(deleted.getByText('会话已删除', { exact: true })).toBeVisible();
       assert.equal(await page.getByText('Reply a', { exact: true }).count(), 0);
+      await expect(deleted).toHaveCount(0, { timeout: 8000 });
+      await expect(page.locator('.new-conversation-page')).toBeVisible();
       assert.deepEqual(errors, []);
     } finally {
       await page.close();

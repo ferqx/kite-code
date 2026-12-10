@@ -1352,6 +1352,7 @@ test('adding a Git market checks its index, keeps input on failure and opens its
 });
 
 test('a previously configured market keeps installed plugin actions in settings', async () => {
+  const disable = Promise.withResolvers<void>();
   let registered: NativeInstalledPlugin | undefined = {
     ...plugin,
     marketplaceEntryId: shopEntry.id,
@@ -1372,7 +1373,14 @@ test('a previously configured market keeps installed plugin actions in settings'
       const panel = () => doc.querySelector('.settings-editor-panel')!;
       expect(panel().textContent).toContain('modern-web-guidance');
       await act(async () => button('停用插件', panel()).click());
+      expect(
+        button('停用插件', panel()).querySelector('[data-button-spinner][data-active]'),
+      ).not.toBeNull();
+      await act(async () => disable.resolve());
       expect(!!button('启用插件', panel())).toBe(true);
+      expect(
+        button('启用插件', panel()).querySelector('[data-button-spinner][data-active]'),
+      ).toBeNull();
       await act(async () => button('启用插件', panel()).click());
       expect(panel().querySelector('input[type="checkbox"]')).toBeNull();
       expect(send.some(({ method }) => method === 'settings.plugins.remove')).toBe(false);
@@ -1395,6 +1403,7 @@ test('a previously configured market keeps installed plugin actions in settings'
         case 'settings.plugins.list':
           return { kind: 'settings.plugins.list', plugins: registered ? [registered] : [] };
         case 'settings.plugins.setEnabled':
+          if (!request.enabled) await disable.promise;
           if (registered) registered = { ...registered, enabled: request.enabled };
           return { kind: 'settings.plugins.list', plugins: registered ? [registered] : [] };
         case 'settings.plugins.remove':

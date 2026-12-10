@@ -202,8 +202,11 @@ test('async edit preserves complete fields on failure, blocks duplicate save, an
   expect(calls).toBe(1);
   expect(closed).toBe(0);
   expect(document.querySelector('form')!.getAttribute('aria-busy')).toBe('true');
+  const save = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(save.querySelector('[data-button-spinner][data-active]')).not.toBeNull();
   expect((document.querySelector('input[type="time"]') as HTMLInputElement).disabled).toBe(true);
   await act(async () => reject(new Error('offline')));
+  expect(save.querySelector('[data-button-spinner][data-active]')).toBeNull();
   expect(document.querySelector('[role="alert"]')!.textContent).toContain('offline');
   expect((document.querySelector('input[type="time"]') as HTMLInputElement).disabled).toBe(false);
   expect((document.querySelector('input[type="time"]') as HTMLInputElement).value).toBe('14:35');
@@ -254,6 +257,7 @@ test.each([
 });
 test('task card edit, pause, run now, exact history session and explicit delete use host callbacks', async () => {
   const actions: string[] = [];
+  const deletion = Promise.withResolvers<void>();
   await render(
     <ScheduledTasks
       {...base}
@@ -269,6 +273,7 @@ test('task card edit, pause, run now, exact history session and explicit delete 
       }}
       onDelete={(id) => {
         actions.push(`delete:${id}`);
+        return deletion.promise;
       }}
     />,
   );
@@ -292,6 +297,12 @@ test('task card edit, pause, run now, exact history session and explicit delete 
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Daily review的更多操作');
   await chooseTaskAction('删除');
   await click('删除');
+  const confirmation = document.querySelector('.scheduled-delete-confirm')!;
+  expect(confirmation.querySelector('button[aria-busy="true"]')?.textContent).toBe('删除');
+  expect(confirmation.querySelector('[data-button-spinner][data-active]')).not.toBeNull();
+  expect(taskMenuTrigger().querySelector('[data-slot="spinner"]')).toBeNull();
+  await act(async () => deletion.resolve());
+  expect(document.querySelector('.scheduled-delete-confirm')).toBeNull();
   expect(actions).toEqual(['toggle:t:false', 'run:t', 'open:t:r', 'delete:t']);
 });
 test('run history labels every scheduler state and preserves failed and unknown outcomes', async () => {

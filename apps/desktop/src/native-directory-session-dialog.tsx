@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  Spinner,
 } from '@kite-ai/ui/desktop';
 import { useRef, useState } from 'react';
 import type { NativeSessionFacts } from './native-bridge';
@@ -115,6 +116,19 @@ export function NativeDirectorySessionDialog({
                 disabled={pending || !valid}
                 aria-busy={pending || undefined}
               >
+                {!rename && (
+                  <Spinner
+                    aria-hidden="true"
+                    size={14}
+                    className={pending ? undefined : 'invisible'}
+                    style={
+                      {
+                        '--loading-ring-track': 'color-mix(in srgb, currentColor 30%, transparent)',
+                        '--loading-ring-highlight': 'currentColor',
+                      } as React.CSSProperties
+                    }
+                  />
+                )}
                 {rename ? '保存' : '删除'}
               </Button>
             )}

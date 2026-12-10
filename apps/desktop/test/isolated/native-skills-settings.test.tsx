@@ -246,6 +246,9 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
     expect(calls[1]?.selection.skillVersion).toBe('c'.repeat(64));
     expect(dialog()).toBeNull();
     expect(button(panel, '卸载').disabled).toBe(true);
+    expect(
+      button(panel, '卸载').querySelector('[data-button-spinner][data-active]'),
+    ).not.toBeNull();
     await act(async () => editorControl.current!.close());
     await openDetail(host, 'computer-use');
     await act(async () => finishUninstall());

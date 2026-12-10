@@ -1,5 +1,11 @@
 import type { UserSkillCataloguePage } from '@kite-ai/client';
-import { Button, MessageContent, Switch, useErrorFeedback } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  ButtonSpinner,
+  MessageContent,
+  Switch,
+  useErrorFeedback,
+} from '@kite-ai/ui/desktop';
 import { ApplicationConfirmationDialog } from '@kite-ai/ui/desktop/confirmation';
 import {
   type RefObject,
@@ -886,6 +892,7 @@ export function NativeSkillsSettings({
                           })
                         }
                       >
+                        <ButtonSpinner active={!!detailUninstall?.busy} />
                         卸载
                       </Button>
                     )
