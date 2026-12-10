@@ -78,7 +78,10 @@ export class NativeOutputSources {
     if (scope.storeId !== requested.storeId || scope.sessionId !== requested.sessionId)
       throw new ClientError('output_scope_unavailable');
     const readSequence = ++this.readSequence;
-    const items = await this.client.listAllBackgroundExecutions({ rootSessionId: scope.sessionId });
+    const items = await this.client.listAllBackgroundExecutions({
+      rootSessionId: scope.sessionId,
+      projection: 'children',
+    });
     this.check(scope);
     const sources = new Map<string, Source>();
     for (const item of items) {

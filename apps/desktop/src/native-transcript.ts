@@ -1278,6 +1278,7 @@ export function desktopTranscript({
   } else {
     for (const index of [...foldedShellReads].reverse()) modeled.splice(index, 1);
   }
+  const turnsWithMessages = new Set(modeled.map((message) => message.turnId));
   for (const [turnId, timing] of sealedTimings)
     modeled.push({
       id: `native-run-timing:${turnId}`,
@@ -1325,6 +1326,20 @@ export function desktopTranscript({
     const timedOut = run.status === 'cancelled' && run.reason === 'child_deadline_exceeded';
     const failedOrInterrupted =
       run.status === 'failed' || run.status === 'interrupted' || stoppedByService;
+    // The selected View contains older Runs even when only the recent message page
+    // is readable. Their timestamps have no row to attach to until that history arrives.
+    if (
+      !run.isActive &&
+      !turnsWithMessages.has(turnId) &&
+      !turnsWaitingForOpening.has(turnId) &&
+      (run.status === 'completed' ||
+        (historyLoading &&
+          !timedOut &&
+          (failureNoticesSince === undefined ||
+            run.finishedAt === null ||
+            run.finishedAt < failureNoticesSince)))
+    )
+      continue;
     const continuation = continuationByRun.get(run.id);
     const conversationTurnId = conversationTurnByRun.get(run.id);
     modeled.push({

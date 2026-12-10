@@ -844,7 +844,7 @@ function fixture(
   };
 }
 
-test('warm oversized history remains visible after Main admits its exact target until history takes over', async () => {
+test('a long saved history resumes the original message tree without a passive preview', async () => {
   const f = fixture(true);
   const view = f.host.ownerDocument.defaultView!;
   const originalBounds = view.HTMLElement.prototype.getBoundingClientRect;
@@ -946,6 +946,8 @@ test('warm oversized history remains visible after Main admits its exact target 
     await f.render();
     await f.click('Original');
     await until(() => f.host.textContent?.includes('Previously seen primary 1') === true, 9000);
+    const originalViewport = f.host.querySelector('.conversation-viewport');
+    expect(originalViewport).not.toBeNull();
     await act(async () => {
       await new Promise<void>((resolve) =>
         view.requestAnimationFrame(() => setTimeout(resolve, 0)),
@@ -956,22 +958,23 @@ test('warm oversized history remains visible after Main admits its exact target 
     expect(f.host.textContent).not.toContain('Previously seen primary');
     returning = true;
     await f.click('Original');
-    await until(() => !!pendingSelection && !!preview());
-    const originalPreview = preview()!;
-    expect(originalPreview.textContent).toContain('Previously seen primary 1');
+    await until(() => !!pendingSelection);
+    expect(preview()).toBeNull();
+    expect(f.host.querySelector('.conversation-viewport')).toBe(originalViewport);
+    expect(pending()).toBeNull();
+    expect(f.host.textContent).not.toContain('Secondary transcript');
     expect(promptValue(f.host.querySelector('textarea.prompt-editor'))).toBe(
       'Primary private draft',
     );
-    expect(pending()).toBeNull();
     await act(async () => pendingSelection?.());
     await until(() => !!pendingHistory);
     expect(attached.id).toBe(first.id);
-    expect(preview()).toBe(originalPreview);
+    expect(preview()).toBeNull();
+    expect(f.host.querySelector('.conversation-viewport')).toBe(originalViewport);
     expect(pending()).toBeNull();
     expect(promptValue(f.host.querySelector('textarea.prompt-editor'))).toBe(
       'Primary private draft',
     );
-    expect(f.host.querySelector('.conversation-cache-entry[inert]')).not.toBeNull();
     await act(async () => pendingHistory?.());
     await until(
       () => !preview() && f.host.textContent?.includes('Verified primary 1') === true,

@@ -98,6 +98,57 @@ test('a visible message keeps its own position when saved metadata regroups its 
   }
 });
 
+test('a preview anchor holds the same message when the completed viewport would clamp its position', () => {
+  const dom = new JSDOM(
+    '<main><div data-conversation-entry-key="turn"><article class="message" data-message-id="reply"></article></div><div id="space"></div></main>',
+  );
+  try {
+    const { document, DOMRect } = dom.window;
+    const viewport = document.querySelector('main')!;
+    const reply = document.querySelector('article')!;
+    const space = document.getElementById('space')!;
+    let top = 0;
+    let contentHeight = 700;
+    let replyPosition = 158;
+    Object.defineProperty(space, 'offsetHeight', {
+      get: () => Number.parseInt(space.style.blockSize, 10) || 0,
+    });
+    Object.defineProperties(viewport, {
+      clientHeight: { value: 700 },
+      scrollHeight: { get: () => Math.max(700, contentHeight + space.offsetHeight) },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, viewport.scrollHeight - viewport.clientHeight));
+        },
+      },
+    });
+    viewport.getBoundingClientRect = () => new DOMRect(0, 0, 400, 700);
+    space.getBoundingClientRect = () =>
+      new DOMRect(0, contentHeight - top, 400, space.offsetHeight);
+    reply.parentElement!.getBoundingClientRect = () => new DOMRect(0, -top, 400, contentHeight);
+    reply.getBoundingClientRect = () => new DOMRect(0, replyPosition - top, 400, 50);
+    const anchor = { ...captureConversationScrollAnchor(viewport)!, keepTailSpace: true as const };
+    contentHeight = 829;
+    replyPosition = 560;
+    expect(restoreConversationScrollAnchor(viewport, anchor, space)).toBe('visible');
+    expect(reply.getBoundingClientRect().top).toBe(158);
+    expect(space.offsetHeight).toBe(273);
+    contentHeight = 1300;
+    expect(restoreConversationScrollAnchor(viewport, anchor, space)).toBe('visible');
+    expect(reply.getBoundingClientRect().top).toBe(158);
+    expect(space.offsetHeight).toBe(0);
+    viewport.scrollTop = 0;
+    contentHeight = 400;
+    replyPosition = 220;
+    expect(restoreConversationScrollAnchor(viewport, anchor, space)).toBe('visible');
+    expect(reply.getBoundingClientRect().top).toBe(158);
+    expect(space.offsetHeight).toBe(362);
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('missing, hidden or invalid anchors cannot write a fabricated scroll position', () => {
   const dom = new JSDOM('<main id="viewport"></main>');
   try {

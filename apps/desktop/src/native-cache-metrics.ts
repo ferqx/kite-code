@@ -23,6 +23,7 @@ export function useNativeCacheMetrics({
   historyComplete,
   observationRevision,
   suspended = false,
+  pauseReads = false,
 }: {
   bridge?: NativeBridge;
   generation: number;
@@ -32,6 +33,7 @@ export function useNativeCacheMetrics({
   historyComplete: boolean;
   observationRevision: number;
   suspended?: boolean;
+  pauseReads?: boolean;
 }) {
   const storeId = selection?.storeId,
     sessionId = selection?.session.id,
@@ -47,16 +49,19 @@ export function useNativeCacheMetrics({
   ]);
   const boundary = JSON.stringify([generation, historyEpoch]);
   const snapshots = useRef({
+    bridge,
     boundary,
     storeId,
     version: 0,
     cache: new NativeDisplayCache<readonly (readonly [string, Receipt])[]>(),
   });
   if (
+    snapshots.current.bridge !== bridge ||
     snapshots.current.boundary !== boundary ||
     (storeId && snapshots.current.storeId !== storeId)
   ) {
     snapshots.current.cache.clear();
+    snapshots.current.bridge = bridge;
     snapshots.current.boundary = boundary;
     snapshots.current.version++;
   }
@@ -110,15 +115,28 @@ export function useNativeCacheMetrics({
       cache.current.scope !== scope ||
       cache.current.version !== version ||
       cache.current.retryRevision !== retryRevision
-    )
-      cache.current = { scope, version, retryRevision, read: new Map() };
+    ) {
+      // Reuse exact, verified successful receipts. A missing sample may have
+      // been read before the underlying Model settled and still needs a read.
+      const retained =
+        cache.current.version === version && cache.current.retryRevision === retryRevision
+          ? snapshots.current.cache.get(displayKey)
+          : undefined;
+      cache.current = {
+        scope,
+        version,
+        retryRevision,
+        read: new Map(retained?.filter(([, receipt]) => receipt.sample)),
+      };
+    }
     if (
       !bridge ||
       !storeId ||
       !sessionId ||
       !workspaceId ||
       viewSelection === undefined ||
-      !available
+      !available ||
+      pauseReads
     )
       return;
     const current = cache.current;
@@ -181,9 +199,9 @@ export function useNativeCacheMetrics({
             content: message.content,
             sample: page.entries.find((entry) => entry.messageId === message.id),
           });
+        snapshots.current.cache.set(displayKey, [...current.read]);
       }
       if (active && pending.length) {
-        snapshots.current.cache.set(displayKey, [...current.read]);
         setState({ scope, version, read: new Map(current.read), error: '' });
       }
     })().catch(() => {
@@ -214,6 +232,7 @@ export function useNativeCacheMetrics({
     viewSelection,
     historyEpoch,
     available,
+    pauseReads,
     retryRevision,
     displayKey,
     version,

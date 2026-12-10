@@ -49,6 +49,7 @@ function fixture(
     missingTools?: boolean;
     lateChild?: boolean;
     historyCatchup?: boolean;
+    recentTail?: boolean;
     permissionDuringCatchup?: boolean;
     openMessageFile?: () => Promise<NativeResult>;
     planningStop?: 'skip' | 'manual';
@@ -76,7 +77,8 @@ function fixture(
 
   const restoreWorker = withImage ? installImagePreviewWorker() : () => {};
   const base = backgroundItem();
-  const session = { ...base.rootSession, nextSeq: '6' };
+  const nextSeq = options.recentTail ? '410' : '6';
+  const session = { ...base.rootSession, nextSeq };
   const stoppedRun = {
     ...base.run!,
     id: 'old-run',
@@ -85,6 +87,15 @@ function fixture(
     isActive: false,
     finishedAt: 3000,
     reason: 'cancel_requested',
+  };
+  const earlierRun = {
+    ...stoppedRun,
+    id: 'archived-run',
+    originCommandId: 'archived-input',
+    status: 'completed' as const,
+    reason: null,
+    createdAt: 1000,
+    finishedAt: 3_601_000,
   };
   let selected = 'root',
     revision = 1,
@@ -158,7 +169,7 @@ function fixture(
             historyTargetCursor: String(historyTarget),
           }
         : {}),
-      ...(options.skillStop && selected === 'root'
+      ...((options.skillStop || options.recentTail) && selected === 'root'
         ? { canReadHistoryPreviews: true, historyCursor: '1' }
         : {}),
       permissionUnavailable: connectionUnavailable || options.permissionUnavailable,
@@ -182,9 +193,23 @@ function fixture(
         ...session,
         id: selected,
         rootSessionId: selected,
-        nextSeq: selected === 'root' ? (options.lateChild ? '7' : '6') : '2',
+        nextSeq: selected === 'root' ? (options.lateChild ? '7' : nextSeq) : '2',
       },
-      runs: options.skillStop && selected === 'root' ? [stoppedRun] : [],
+      runs:
+        selected === 'root' && options.recentTail
+          ? [
+              earlierRun,
+              {
+                ...stoppedRun,
+                status: 'completed',
+                reason: null,
+                createdAt: 1000,
+                finishedAt: 50563,
+              },
+            ]
+          : options.skillStop && selected === 'root'
+            ? [stoppedRun]
+            : [],
       executions: [],
       interactions: [],
       interactionsAfterId: null,
@@ -224,6 +249,21 @@ function fixture(
         : final,
     ),
   ];
+  if (options.recentTail)
+    for (const [index, saved] of messages.entries()) {
+      messages[index] = {
+        ...saved,
+        seq: String(403 + index),
+        ...(saved.role === 'user' ? { content: '结论如何' } : {}),
+        ...(saved.id === 'final' ? { createdAt: 50500 } : {}),
+      };
+    }
+  if (options.recentTail)
+    messages.unshift({
+      ...message('archived-process', 'assistant', '402', ''),
+      runId: earlierRun.id,
+      toolCalls: [{ id: 'archived-call', name: 'files.read', arguments: '{}' }],
+    });
   if (options.lateChild) {
     messages[3] = { ...messages[3]!, seq: '5' };
     messages[4] = { ...messages[4]!, seq: '6' };
@@ -263,6 +303,7 @@ function fixture(
     messages.splice(3, 1);
   }
   if (withImage) messages[0]!.images = [{ name: 'selected.png', reference: imageReference }];
+  const copied: string[] = [];
   const bridge: NativeBridge = {
     watch(listener) {
       listeners.add(listener);
@@ -362,6 +403,28 @@ function fixture(
           };
         case 'messages': {
           if (failHistory) throw Error('history_unavailable');
+          if (options.recentTail && request.sessionId === 'root') {
+            const page = { messages, nextAfterSeq: null, highWaterSeq: request.upperSeq! };
+            if (request.afterSeq !== '0') return page;
+            return new Promise((resolve) =>
+              historyReads.push(() =>
+                resolve({
+                  ...page,
+                  messages: [
+                    {
+                      ...message('archived-input', 'user', '1', '较早的问题'),
+                      runId: earlierRun.id,
+                    },
+                    {
+                      ...message('archived-reply', 'assistant', '2', '较早的回复'),
+                      runId: earlierRun.id,
+                    },
+                    ...page.messages,
+                  ],
+                }),
+              ),
+            );
+          }
           if (options.historyCatchup && request.sessionId === 'root') {
             const changes = request.changes;
             return new Promise((resolve) => {
@@ -592,7 +655,14 @@ function fixture(
       }
     },
   };
-  Object.assign(dom.window, { kiteNative: bridge });
+  Object.assign(dom.window, {
+    kiteNative: {
+      ...bridge,
+      async writeClipboardText(text: string) {
+        copied.push(text);
+      },
+    },
+  });
   const host = dom.window.document.getElementById('root')!,
     root = createRoot(host);
   const until = async (ready: () => boolean) => {
@@ -608,6 +678,7 @@ function fixture(
     });
   return {
     host,
+    copied,
     requests,
     urls,
     revoked,
@@ -1156,6 +1227,55 @@ test('a readable cold baseline expands its saved trace and fills in the original
   }
 });
 
+test('recent history gives the last saved turn its disclosure, footer and tool priority before older messages arrive', async () => {
+  const f = fixture(false, false, false, { recentTail: true });
+  try {
+    await f.render(false);
+    await f.until(() => f.pending('tools') === 1 && f.pendingHistoryReads() === 1);
+    const read = f.requests.find((request) => request.method === 'toolMessages.list');
+    expect(read).toMatchObject({ messageIds: ['tool-2', 'tool-1'] });
+    await f.until(() => !!f.host.querySelector(elapsedTrigger));
+    const reply = f.host.querySelector('.agent-turn-final');
+    const elapsed = f.host.querySelector<HTMLButtonElement>(elapsedTrigger)!;
+    expect(elapsed.textContent).toContain('用时 49 秒');
+    expect(
+      [...f.host.querySelectorAll('.agent-turn-summary')].map((row) => row.textContent),
+    ).toEqual(['用时 49 秒']);
+    expect(reply?.querySelector('.message-meta')).not.toBeNull();
+    expect(f.host.querySelector('.user-message-body')?.textContent).toBe('结论如何');
+    await act(async () => elapsed.click());
+    const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
+    await act(async () => trace.click());
+    expect(trace.getAttribute('aria-expanded')).toBe('true');
+    const tool = f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
+    expect(tool.disabled).toBe(false);
+    await act(async () => tool.click());
+    expect(f.host.textContent).toContain('正在读取工具结果');
+    expect(f.host.textContent).not.toContain(raw);
+    await f.release('tools');
+    expect(f.host.querySelector(elapsedTrigger)).toBe(elapsed);
+    expect(f.host.querySelector('.conversation-trace-trigger')).toBe(trace);
+    expect(trace.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.textContent).toContain('file-2.ts');
+    expect(f.pendingHistoryReads()).toBe(1);
+    await f.releaseHistoryRead();
+    await act(async () => {
+      const viewport = f.host.querySelector('.conversation-viewport')!;
+      viewport.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    await f.until(() => !!f.host.querySelector('[data-message-id="archived-reply"]'));
+    expect(f.host.querySelector('[data-message-id="final"]')?.closest('.agent-turn-final')).toBe(
+      reply,
+    );
+    const order = f.host.querySelector('.reading-column')!.textContent!;
+    expect(order.indexOf('较早的问题')).toBeLessThan(order.indexOf('用时 1 小时'));
+    expect(order.indexOf('用时 1 小时')).toBeLessThan(order.indexOf('较早的回复'));
+    expect(order.indexOf('较早的回复')).toBeLessThan(order.indexOf('结论如何'));
+  } finally {
+    await f.close();
+  }
+});
+
 for (const outcome of ['receipt', 'read failure', 'slow read', 'catchup'] as const) {
   test(`cold stopped history with a saved tool uses one bounded first presentation: ${outcome}`, async () => {
     const f = fixture(outcome === 'read failure', false, false, {
@@ -1334,7 +1454,7 @@ test('a failed historical Run check retains readable messages and reconciles aut
   }
 });
 
-test('reentering cached history restores the original DOM before fresh ownership and tool checks, with operations gated', async () => {
+test('reentering cached history restores the original DOM and local controls before fresh tool checks', async () => {
   const f = fixture();
   try {
     await f.render();
@@ -1369,9 +1489,10 @@ test('reentering cached history restores the original DOM before fresh ownership
       f.host.querySelector('fieldset.conversation-cache-entry')?.hasAttribute('aria-disabled'),
     ).toBe(false);
     const copy = f.host.querySelector<HTMLButtonElement>('.agent-turn-final .message-copy')!;
-    expect(copy.getAttribute('aria-disabled')).toBe('true');
+    expect(copy.getAttribute('aria-disabled')).toBeNull();
     const beforeLocalActions = f.requests.length;
     await act(async () => copy.click());
+    expect(f.copied.at(-1)).toContain(final);
     await act(async () =>
       f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!.click(),
     );
@@ -1605,7 +1726,7 @@ test('repeatedly selecting an in-flight target reuses the original selection req
   }
 });
 
-test('cached history restores its original nodes while the selection request is still pending and gates all operations', async () => {
+test('cached history restores original nodes and local controls while the selection request gates writes', async () => {
   const f = fixture();
   try {
     await f.render();
@@ -1627,9 +1748,9 @@ test('cached history restores its original nodes while the selection request is 
     expect(f.host.textContent).not.toContain('Other ready');
     expect(
       f.host.querySelector('fieldset.conversation-cache-entry')?.getAttribute('aria-disabled'),
-    ).toBe('true');
+    ).toBeNull();
     const copy = reply.querySelector<HTMLButtonElement>('.message-copy')!;
-    expect(copy.getAttribute('aria-disabled')).toBe('true');
+    expect(copy.getAttribute('aria-disabled')).toBeNull();
     const submit = f.host.querySelector<HTMLButtonElement>('.composer button[type="submit"]')!;
     expect(submit.disabled).toBe(true);
     const beforeActions = f.requests.length;
@@ -1643,6 +1764,7 @@ test('cached history restores its original nodes while the selection request is 
         }),
       );
     });
+    expect(f.copied.at(-1)).toContain(final);
     expect(f.requests.slice(beforeActions)).toEqual([]);
 
     await f.releaseSelection();

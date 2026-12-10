@@ -68,6 +68,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 [真实Store回归](../../test/isolated/storage/message-changes.test.ts)核5001条后同seq更新、重放、新reader、依赖分页、无可见行的全局事件及失效；[输入接管](../../test/isolated/storage/human-work-control.test.ts)核旧处理记录在业务消息保存后沿增量取得准确替换证明。桌面基线、原子合并与恢复归[Native owner](../../../../apps/desktop/README.md)。
 
+全库扫描只投影游标、事件类型、会话和对象身份。另一会话的正文更新可以推进当前会话的覆盖游标，在这一批没有当前会话正文或展示依赖变更时立即返回空候选页。旧游标、历史回收和依赖变化仍沿同一读取规则核对。
+
 ## 消息首次记录时间
 
 `MessageRecord.createdAt` 是可选的首次发布毫秒时间，由 [appendMessage](sqlite/operations.ts)在原消息事务内写入 `source_json` 和初始 `message_part`；调用者的同名值不能覆盖新记录时间。Model 流式追加与最终正文接管保留原字段，Fork 原样复制来源 JSON，冷重开沿原记录读取；不增加 DDL、迁移、格式版本或读取写入副作用。
@@ -367,6 +369,8 @@ Host 自动封存 prepare 中 session namespace 的 `records.get/list` 完整原
 ## 跨会话原 Job 目录
 
 `listBackgroundExecutions` 的可选 `includeSourceTool:true` 在原目录事务中投影直接父 Tool 的 `sourceTool:{id,definitionId,definitionVersion,background?,continued?}`，连接同 Session、原 origin Store 和 root work 的 Tool。准确的父 shell.execute@1 原输入可证明 `background:true`。其持久回执返回数字会话、准确指向原 Job 且当时仍活动时投影 `continued:true`。目录不输出输入、结果、引用或授权正文。默认或显式 false 时不增加该字段，既有闭合目录响应保持。父级不是 Tool、缺少可核实来源或旧响应无此字段时，不补造来源。来源是只读事实，不授予操作权；Desktop 可由准确的后台启动或会话交回事实展示原命令。缺失来源时保留原目录语义，`cancelWithParent` 只表示取消边。SQL 格式和原 Job 生命周期保持。
+
+带有 `rootSessionId` 的目录读取可选 `projection=children` 或 `projection=environment`。前者读取子任务载体，后者另外读取由原 Shell 来源证明的后台命令，包括已打开的 Shell 页签仍需核对的终态。SQL 在分页前应用投影条件。固定游标、主体和父子证据仍由同一读事务校验。默认完整列表和精确执行读取沿原合同。
 
 `listBackgroundExecutions` 在短只读事务按原 Execution rowid 的 Decimal64 顺序读取全部 `kind=job`，包括普通 Job、child/task carrier 和后代 Session 内的 Job。先按真实 root `session.create` 主体、原 source／root-work Command 主体、出处与序号、实际 parent ancestry 全程未删除状态与可选 Workspace/root/Execution 过滤，再按固定 upper 和最多200项分页；后代还核原 child-start request 与 carrier、来源和根工作绑定。当前 Store 用于准入；旧来源只在 root creator 原出处已经不同于当前 Store 的准确恢复根内接纳，不为普通根放宽来源。重复恢复保留期间各 Store 的真实来源。`limit+1` 判定准确 EOF。只返回原身份、状态、attempt、result revision、delivery、取消事实和有限 Session/Run metadata，不读取大 input/result/config/reference 正文。runless Job 的 `run` 沿原 parent Execution 链找到原父 Run；`childRun` 只查 `child-start-{execution.id}`，原 child-start Command／request 必须准确绑定载体，已有 reference runId 必须一致，不选择最新 Run。
 

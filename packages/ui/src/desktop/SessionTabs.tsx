@@ -16,6 +16,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
+import { ConversationCache, type ConversationCacheScope } from './ConversationCache';
 import { NativeButton } from './components/ui/button';
 import { ButtonLabel } from './components/ui/button-label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
@@ -110,6 +111,10 @@ export interface SessionTabsProps {
   readonly retainSelectedFile?: boolean;
   readonly renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   readonly renderChildSession?: (props: SessionChildPageProps) => ReactNode;
+  readonly childConversationCache?: Omit<ConversationCacheScope, 'readActive'> & {
+    readonly parent: string;
+    readonly readActive: (child: SessionChildTarget) => boolean | undefined;
+  };
   readonly renderShell?: (executionId: string, onTitleChange: (title: string) => void) => ReactNode;
   readonly renderFile?: (props: SessionFilePageProps) => ReactNode;
   readonly onChildSessionChange?: (target: SessionChildTarget | undefined) => void;
@@ -646,7 +651,12 @@ export function useSessionTabs(
     return tab.id;
   };
   const openChild = (target: SessionChildTarget, title: string, childAgentIdentity?: string) => {
-    if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
+    if (
+      latest.current.scope !== scope ||
+      (!target.executionId &&
+        (pending.current || latest.current.restoring || latest.current.restoreIssue))
+    )
+      return false;
     const tabs = latest.current.tabs;
     const id = `child-${JSON.stringify([target.sessionId, target.executionId ?? null])}`;
     const existing = tabs.find((tab) => tab.id === id);
@@ -816,7 +826,12 @@ function SessionTabsHeader({
   dispatch,
   onClose,
   visible,
-}: SessionTabsHeaderPresentation & { visible: boolean; onClose: () => void }) {
+  childPanelId,
+}: SessionTabsHeaderPresentation & {
+  visible: boolean;
+  onClose: () => void;
+  childPanelId?: string;
+}) {
   const activeTab = useRef<HTMLDivElement>(null);
   const keyboardClose = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
@@ -833,7 +848,8 @@ function SessionTabsHeader({
   useLayoutEffect(() => {
     const tab = activeTab.current;
     const strip = tab?.parentElement;
-    if (!visible || !data.tabs.some(({ id }) => id === data.active) || !tab || !strip) return;
+    const selected = data.tabs.find(({ id }) => id === data.active);
+    if (!visible || !selected || !tab || !strip) return;
     // Opening a file can select a tab without moving keyboard focus. Reveal the
     // whole chip, including its close button, without scrolling its ancestors.
     const reveal = () => {
@@ -845,13 +861,16 @@ function SessionTabsHeader({
       if (item.left < viewport.left) strip.scrollLeft += item.left - viewport.left;
       else if (item.right > viewport.right) strip.scrollLeft += item.right - viewport.right;
     };
-    reveal();
+    // Managed child content may change a large part of the pane in this
+    // commit. Read both chip bounds in the first ResizeObserver delivery.
+    if (!childPanelId || selected.kind !== 'child' || typeof ResizeObserver === 'undefined')
+      reveal();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(reveal);
     observer.observe(strip);
     observer.observe(tab);
     return () => observer.disconnect();
-  }, [visible, data.active, data.tabs]);
+  }, [childPanelId, visible, data.active, data.tabs]);
   return (
     <header className="right-sidebar-heading session-dock-heading session-tabs-heading">
       <SessionDockTitle kind="browser" />
@@ -863,7 +882,16 @@ function SessionTabsHeader({
             key={tab.id}
             ref={tab.id === data.active ? activeTab : undefined}
           >
-            <TabsTrigger value={tab.id} title={tab.title}>
+            <TabsTrigger
+              value={tab.id}
+              title={tab.title}
+              {...(tab.kind === 'child' && childPanelId
+                ? {
+                    id: `${childPanelId}-tab-${tab.id}`,
+                    'aria-controls': `${childPanelId}-${tab.id}`,
+                  }
+                : {})}
+            >
               {tab.kind === 'child' ? (
                 <ChildAgentIcon identity={tab.childAgentIdentity} />
               ) : (
@@ -956,6 +984,7 @@ export function SessionTabs({
   retainSelectedFile = false,
   renderBrowser,
   renderChildSession,
+  childConversationCache,
   renderShell,
   renderFile,
   onChildSessionChange,
@@ -976,17 +1005,27 @@ export function SessionTabs({
     data: model,
     dispatch: (action) => dispatchTabsAction({ model, onClose, workspace }, action),
   };
-  const child = visible ? tabs.find((tab) => tab.id === active && tab.kind === 'child') : undefined;
-  const childSessionId = child?.kind === 'child' ? child.sessionId : undefined;
-  const childExecutionId = child?.kind === 'child' ? child.executionId : undefined;
+  const child = visible && selected?.kind === 'child' ? selected : undefined;
+  const childSessionId = child?.sessionId;
+  const childExecutionId = child?.executionId;
+  const childReadActive = child && childConversationCache?.readActive(child);
+  const retainedChild = childReadActive !== undefined ? child : undefined;
+  const childPanelId = useId();
+  const managedChild = selected?.kind === 'child' && childConversationCache ? selected : undefined;
+  const renderChild = (tab: Extract<SessionTab, { kind: 'child' }>) =>
+    renderChildSession?.({
+      sessionId: tab.sessionId,
+      executionId: tab.executionId,
+      onTitleChange: (value) => title(tab.id, value),
+    });
   const childChange = useRef(onChildSessionChange);
   childChange.current = onChildSessionChange;
   useEffect(() => {
     childChange.current?.(
       childSessionId ? { sessionId: childSessionId, executionId: childExecutionId } : undefined,
     );
-    return () => childChange.current?.(undefined);
   }, [childSessionId, childExecutionId]);
+  useEffect(() => () => childChange.current?.(undefined), []);
   return (
     <aside
       className={`session-tabs${present ? ' right-sidebar' : ''}`}
@@ -1001,41 +1040,76 @@ export function SessionTabs({
           {...localChrome}
           visible={present && visible}
           onClose={() => onClose()}
+          childPanelId={childConversationCache ? childPanelId : undefined}
         />
         <SessionTabsRestoreStatus {...localChrome} />
-        {tabs.map((tab) => (
-          <TabsContent className="session-tab-content" value={tab.id} key={tab.id} forceMount>
-            {tab.kind === 'file' ? (
-              showFile && active === tab.id ? (
-                renderFile?.({ target: tab.target, visible })
-              ) : null
-            ) : tab.kind === 'workspace' ? (
-              <div className="session-tab-workspace">
-                {workspace?.render(visible && active === tab.id)}
-              </div>
-            ) : tab.kind === 'child' ? (
-              visible && active === tab.id ? (
-                <div className="session-tab-child">
-                  {renderChildSession?.({
-                    sessionId: tab.sessionId,
-                    executionId: tab.executionId,
+        {childConversationCache && (
+          <div
+            className="session-tab-content"
+            id={managedChild && `${childPanelId}-${managedChild.id}`}
+            role="tabpanel"
+            aria-labelledby={managedChild && `${childPanelId}-tab-${managedChild.id}`}
+            data-state={managedChild ? 'active' : 'inactive'}
+            hidden={!managedChild}
+            tabIndex={managedChild ? 0 : undefined}
+          >
+            <div className={child ? 'session-tab-child' : undefined}>
+              <ConversationCache
+                identity={JSON.stringify([childConversationCache.parent, retainedChild?.id])}
+                loading={false}
+                visible={!!retainedChild}
+                cache={{
+                  ...childConversationCache,
+                  warmViewport: childConversationCache.restoreInteractive === undefined,
+                  readActive: childReadActive === true,
+                }}
+                deferRestore={childConversationCache.restoreInteractive === undefined}
+              >
+                <>{retainedChild && renderChild(retainedChild)}</>
+              </ConversationCache>
+              {child && !retainedChild && renderChild(child)}
+            </div>
+          </div>
+        )}
+        {tabs
+          .filter((tab) => tab !== managedChild)
+          .map((tab) =>
+            childConversationCache && tab.kind === 'child' ? (
+              <div
+                key={tab.id}
+                id={`${childPanelId}-${tab.id}`}
+                role="tabpanel"
+                hidden
+                aria-labelledby={`${childPanelId}-tab-${tab.id}`}
+              />
+            ) : (
+              <TabsContent className="session-tab-content" value={tab.id} key={tab.id} forceMount>
+                {tab.kind === 'file' ? (
+                  showFile && active === tab.id ? (
+                    renderFile?.({ target: tab.target, visible })
+                  ) : null
+                ) : tab.kind === 'workspace' ? (
+                  <div className="session-tab-workspace">
+                    {workspace?.render(visible && active === tab.id)}
+                  </div>
+                ) : tab.kind === 'child' ? (
+                  visible && active === tab.id ? (
+                    <div className="session-tab-child">{renderChild(tab)}</div>
+                  ) : null
+                ) : tab.kind === 'shell' ? (
+                  visible && active === tab.id ? (
+                    renderShell?.(tab.executionId, (value) => title(tab.id, value))
+                  ) : null
+                ) : renderBrowser ? (
+                  renderBrowser({
+                    id: tab.id,
+                    visible: visible && active === tab.id,
                     onTitleChange: (value) => title(tab.id, value),
-                  })}
-                </div>
-              ) : null
-            ) : tab.kind === 'shell' ? (
-              visible && active === tab.id ? (
-                renderShell?.(tab.executionId, (value) => title(tab.id, value))
-              ) : null
-            ) : renderBrowser ? (
-              renderBrowser({
-                id: tab.id,
-                visible: visible && active === tab.id,
-                onTitleChange: (value) => title(tab.id, value),
-              })
-            ) : null}
-          </TabsContent>
-        ))}
+                  })
+                ) : null}
+              </TabsContent>
+            ),
+          )}
       </Tabs>
     </aside>
   );

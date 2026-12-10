@@ -61,6 +61,8 @@ Native 只读 `GET /v1/sessions/:id/execution-root` 复用同一解析器，核�
 
 `session_state` 能力提供只读会话状态、倒序历史、固定水位的轮次位置索引和原消息文本分块。大正文的预览带 UTF-8 字节数和 SHA-256，正文块核原 Store、Session、Message、序号、摘要与偏移。默认历史和完整 View 沿原读取合同，Desktop 的具体采用和验证归[Desktop owner](../desktop/README.md#执行观察与操作准入)。
 
+`GET /v1/sessions/:id/view` 可用 `includeMessages=false` 在同一读事务取得完整 Run 和执行事实，消息字段返回空列表。供已经通过独立历史 reader 读取消息的调用方使用。支持的根执行目录投影见[存储 owner](../../packages/agent/src/storage/README.md#跨会话原-job-目录)。
+
 ## 会话持久文件
 
 交付文件列表在现有来源准入后只返回已登记的元数据，不读取归档正文。PDF 页渲染读取准确归档引用后以实际 PDF 文件头准入，再执行原解析与渲染。单文件解析和下载继续使用原归档引用。 [识别边界](../../packages/agent/src/business/output-collection.README.md#存储与读取) · [HTTP 回归](test/isolated/output-files.test.ts)

@@ -1183,6 +1183,7 @@ export class NativeToolPresentation {
     boundary?: { bridge: unknown; key: string },
     pendingMessageIds?: ReadonlySet<string>,
     creationKeys?: ReadonlySet<string>,
+    { showPendingReceipts = false }: { showPendingReceipts?: boolean } = {},
   ): DesktopMessage[] {
     if (boundary && (boundary.bridge !== this.bridge || boundary.key !== this.boundary)) {
       this.bridge = boundary.bridge;
@@ -1337,6 +1338,11 @@ export class NativeToolPresentation {
       const pending =
         factsByMessage.get(message.id)?.some((fact) => fact.inputPending) ||
         (entry && pendingExecutions.has(entry.execution.id));
+      if (!entry && !prior && showPendingReceipts && pendingMessageIds?.has(message.id)) {
+        // The saved receipt already owns its place and disclosure. Its typed
+        // result will replace the pending details under the same presentation key.
+        return [{ ...message, text: '', status: undefined, executionUnconfirmed: true }];
+      }
       if (pending) {
         if (this.complete.delete(key)) snapshotDirty = true;
         return [];
@@ -1915,6 +1921,11 @@ export function useNativeToolMessages({
     void (async () => {
       let readError = false;
       const batches: Message[][] = [];
+      if (savedSelection?.canReadHistoryPreviews) {
+        pending.reverse();
+        // Publish the visible tail before requests for older receipts.
+        if (pending.length) batches.push(pending.splice(0, 4));
+      }
       for (let index = 0; index < pending.length; index += 32)
         batches.push(pending.slice(index, index + 32));
       for (const messages of batches) {
@@ -2120,6 +2131,7 @@ export function useNativeToolMessages({
     historyEpoch,
     retryRevision,
     unavailable,
+    savedSelection?.canReadHistoryPreviews,
     observationRevision,
     eligible,
     inputRevisions,

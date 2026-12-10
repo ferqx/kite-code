@@ -79,6 +79,8 @@ export interface DesktopOptions {
   readonly onSnapshot: (snapshot: DesktopSnapshot) => void;
   /** Readonly execution facts; this callback conveys no operation admission. */
   readonly onExecutionObservation?: (view: SessionView) => void;
+  /** An admitted pre-reconciliation watermark can seed a disposable read-ahead. */
+  readonly onOriginalSelectionView?: (view: SessionView) => void;
   readonly onPermissionSubmission?: (submission: PermissionSubmission) => void;
   readonly onContextSubmission?: (submission: ContextSubmission) => void;
   readonly onInteractionSubmission?: (submission: InteractionAnswerSubmission) => void;
@@ -299,6 +301,7 @@ export class DesktopController {
       try {
         reconciledView = await this.client.reconcileSessionState(sessionId, {
           signal: this.readSignal(activation.signal),
+          onOriginalView: this.options.onOriginalSelectionView,
           ...(this.options.lightweightSessionState &&
           this.client.serverInfo?.capabilities.includes('session_state')
             ? { lightweight: true }

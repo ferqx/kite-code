@@ -1,8 +1,4 @@
-import {
-  type BackgroundExecutionItem,
-  ClientError,
-  verifyModelOutputSnapshot,
-} from '@kite-ai/client';
+import { type BackgroundExecutionItem, ClientError } from '@kite-ai/client';
 import {
   type NativeBackgroundChild,
   nativeBackgroundPageBytes,
@@ -10,6 +6,7 @@ import {
 } from './background-bridge';
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
+import { decodeNativeChildHistory } from './native-child-history-decode';
 import { nativeToolMessagePageBytes, presentableRun } from './tool-messages-bridge';
 
 const decimal = (value: string) => {
@@ -25,6 +22,51 @@ export type BackgroundRead = {
   isCurrent: () => boolean;
   environment?: { rootSessionId: string; viewSelection: number };
 };
+
+async function readChildHistory(bytes: ArrayBuffer, hash: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  let worker: Worker | undefined;
+  if (bytes.byteLength >= 256 * 1024 && typeof window !== 'undefined' && window.Worker) {
+    try {
+      worker = new Worker(new URL('./native-child-history-worker.ts', import.meta.url), {
+        type: 'module',
+      });
+    } catch {
+      // Keep the same decoder available if the browser cannot create a Worker.
+    }
+  }
+  if (!worker) return decodeNativeChildHistory(bytes, hash, signal);
+  const reader = worker;
+  return new Promise<NativeBackgroundChild>((resolve, reject) => {
+    const dispose = () => {
+      signal.removeEventListener('abort', abort);
+      reader.terminate();
+    };
+    const abort = () => {
+      dispose();
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    reader.onmessage = (
+      event: MessageEvent<{ history?: NativeBackgroundChild; error?: string }>,
+    ) => {
+      dispose();
+      if (event.data.history) resolve(event.data.history);
+      else reject(new ClientError(event.data.error ?? 'background_child_invalid'));
+    };
+    reader.onerror = reader.onmessageerror = () => {
+      dispose();
+      reject(new ClientError('background_child_invalid'));
+    };
+    try {
+      reader.postMessage({ bytes, hash }, [bytes]);
+    } catch (error) {
+      dispose();
+      reject(error);
+    }
+  });
+}
+
 export async function readNativeBackground(input: BackgroundRead) {
   const surface = input.environment ? { surface: 'environment' as const } : {};
   const readId = crypto.randomUUID(),
@@ -138,6 +180,7 @@ export async function readNativeBackgroundChild(
   input: BackgroundRead & {
     previous?: NativeBackgroundChild;
     incremental?: boolean;
+    preview?: true;
   } & (
       | { observationId: number; item: BackgroundExecutionItem; exact?: never }
       | {
@@ -156,6 +199,7 @@ export async function readNativeBackgroundChild(
   const incremental = !!(
     input.incremental &&
     previous &&
+    !previous.preview &&
     input.environment &&
     !previous.presentation?.unavailable
   );
@@ -168,6 +212,7 @@ export async function readNativeBackgroundChild(
       previous.item.session.id !== expected?.session.id)
   )
     throw new ClientError('background_child_history_mismatch');
+  const preview = !incremental && !!input.environment && input.preview === true;
   let afterSeq = '0';
   if (incremental && previous) {
     const activeRuns = new Set(
@@ -223,7 +268,9 @@ export async function readNativeBackgroundChild(
       generation: input.generation,
       ...(incremental
         ? { cursor: { afterSeq, contextSelectionId: previous!.session.contextSelectionId } }
-        : {}),
+        : preview
+          ? { preview: true as const }
+          : {}),
       executionId,
       readId,
       ...(input.exact
@@ -272,14 +319,8 @@ export async function readNativeBackgroundChild(
       check,
       invalid: () => new ClientError('background_child_chunk_invalid'),
     });
-    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
-      .map((x) => x.toString(16).padStart(2, '0'))
-      .join('');
+    const body = await readChildHistory(bytes.buffer, opened.wireHash, input.signal);
     check();
-    if (hash !== opened.wireHash) throw new ClientError('background_child_hash_mismatch');
-    const body = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes),
-    ) as NativeBackgroundChild;
     const item = body.item;
     if (
       item.execution.id !== executionId ||
@@ -309,6 +350,18 @@ export async function readNativeBackgroundChild(
       !Array.isArray(body.modelOutputs)
     )
       throw new ClientError('background_child_invalid');
+    if (
+      preview
+        ? body.preview !== true ||
+          body.control ||
+          body.modelOutputs.length > 0 ||
+          (body.presentation &&
+            Object.keys(body.presentation).some(
+              (key) => key !== 'runs' && key !== 'tools' && key !== 'executions',
+            ))
+        : body.preview !== undefined
+    )
+      throw new ClientError('background_child_history_mismatch');
     if (!incremental && body.afterSeq !== undefined)
       throw new ClientError('background_child_history_mismatch');
     if (incremental && body.afterSeq !== '0' && body.afterSeq !== afterSeq)
@@ -554,8 +607,7 @@ export async function readNativeBackgroundChild(
     const outputs = new Set<string>();
     for (const entry of body.modelOutputs) {
       const message = messages.get(entry.messageId),
-        snapshot = await verifyModelOutputSnapshot(entry.snapshot, input.signal);
-      check();
+        snapshot = entry.snapshot;
       if (
         !message?.outputBody ||
         outputs.has(entry.messageId) ||
@@ -570,11 +622,11 @@ export async function readNativeBackgroundChild(
         snapshot.output.toolCalls.length !== message.outputBody.toolCallCount
       )
         throw new ClientError('background_child_history_mismatch');
-      entry.snapshot = snapshot;
       outputs.add(entry.messageId);
     }
     for (const message of body.messages)
       if (
+        !preview &&
         message.outputBody &&
         message.outputBody.readAvailability !== 'unsupported' &&
         message.contentFormat !== 'unsupported' &&

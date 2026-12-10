@@ -396,12 +396,15 @@ export interface SessionPageProps {
   /** Host-confirmed current Turn; omitted when the message source has no Turn identity. */
   turnActivity?: TurnActivity;
   loading: boolean;
+  partialHistory?: boolean;
   /** Cold history waits for its initial grouping without pausing an existing reading. */
   initialPresentationPending?: boolean;
   /** Briefly hold the first reveal while mounted readers finish, without interrupting their work. */
   initialPresentationHoldMs?: number;
   /** Reveal the first message tree and footer together after host data and layout preparation. */
   synchronizePresentation?: boolean;
+  /** Let the host schedule supplementary reads after the current transcript is visible. */
+  onConversationPresented?: () => (() => void) | undefined;
   /** A same-scope readonly footer can accompany an existing retained message tree immediately. */
   retainedPresentation?: boolean;
   connected: boolean;
@@ -465,6 +468,7 @@ export interface SessionPageProps {
   trajectoryTabRequest?: { requestId: number };
   renderTrajectory?: (props: SessionTrajectoryPageProps) => ReactNode;
   renderChildSession?: (props: SessionChildPageProps) => ReactNode;
+  childConversationCache?: SessionTabsProps['childConversationCache'];
   onChildSessionChange?: (target: SessionChildTarget | undefined) => void;
   newConversation?: NewConversationProps;
   workbench?: boolean;
@@ -817,6 +821,11 @@ function SessionPageContent({
     return true;
   }, []);
   const detailsPending = !!(props.loading || props.browserPending || tabModel.restoring);
+  const exactChildActive =
+    !props.loading &&
+    tabModel.tabs.some(
+      (tab) => tab.id === tabModel.active && tab.kind === 'child' && !!tab.executionId,
+    );
   const tabReaders = useRef({ scope: tabsScopeKey, ready: !detailsPending });
   if (tabReaders.current.scope !== tabsScopeKey || (!tabReaders.current.ready && !detailsPending))
     tabReaders.current = { scope: tabsScopeKey, ready: !detailsPending };
@@ -1307,8 +1316,7 @@ function SessionPageContent({
       !request ||
       !tabsScopeKey ||
       props.loading ||
-      tabModel.restoring ||
-      tabModel.restoreIssue
+      (!request.executionId && (tabModel.restoring || tabModel.restoreIssue))
     )
       return;
     // A retained request is one navigation intent. Temporary selection scopes
@@ -1648,6 +1656,7 @@ function SessionPageContent({
         : false;
     return {
       identity: presentationIdentity,
+      cached,
       previewRevision: cached === 'viewport' ? props.conversationCache?.revision : undefined,
       // The first input was already visible before saved history enabled the gate.
       ready:
@@ -1694,9 +1703,7 @@ function SessionPageContent({
   presentationGuard.current = {
     activation,
     ready: presentation.ready,
-    admitted:
-      (!!props.retainedPresentation && activation.previewRevision === undefined) ||
-      (canPresent && !presentationHold),
+    admitted: activation.cached === true || (canPresent && !presentationHold),
   };
   const finishPresentation = useCallback((identity: string | undefined) => {
     const guard = presentationGuard.current;
@@ -1736,6 +1743,13 @@ function SessionPageContent({
     invalidViewportPreview !== activation
   );
   const presentationPending = awaitingPresentation && !showViewportPreview;
+  const onConversationPresented = props.onConversationPresented;
+  const conversationPresented =
+    historyVisible && !welcoming && presentation.ready && !props.loading;
+  useEffect(
+    () => (conversationPresented ? onConversationPresented?.() : undefined),
+    [conversationPresented, onConversationPresented],
+  );
   // Descendant transitions can keep inherited visibility painted after hiding.
   // Composite the whole prepared subtree away without changing its measured layout.
   const presentationStyle: CSSProperties | undefined = presentationPending
@@ -1809,8 +1823,11 @@ function SessionPageContent({
       renderReasoning={props.renderReasoning}
       turnActivity={props.turnActivity}
       preserveReadingAnchor={keepAlive}
+      windowHistory={props.conversationCache?.restoreInteractive !== undefined}
+      restoreViewport={showViewportPreview}
       messageNavigation
       loading={props.loading}
+      partialHistory={props.partialHistory}
       initialPresentationPending={props.initialPresentationPending}
       onPresentationReady={
         props.synchronizePresentation ? () => finishPresentation(presentationIdentity) : undefined
@@ -2162,6 +2179,7 @@ function SessionPageContent({
                                   loading={props.loading}
                                   visible={historyVisible && !welcoming}
                                   cache={props.conversationCache!}
+                                  presented={!awaitingPresentation}
                                   showViewportPreview={showViewportPreview}
                                   onViewportPreviewInvalid={() =>
                                     setInvalidViewportPreview(activation)
@@ -2309,7 +2327,7 @@ function SessionPageContent({
                               }
                               visible={
                                 tabsVisible &&
-                                tabReaders.current.ready &&
+                                (tabReaders.current.ready || exactChildActive) &&
                                 !props.covered &&
                                 !hostDetailsOpen
                               }
@@ -2322,6 +2340,7 @@ function SessionPageContent({
                               present={tabsPresented}
                               renderBrowser={props.renderBrowser}
                               renderChildSession={props.renderChildSession}
+                              childConversationCache={props.childConversationCache}
                               renderShell={props.renderShell}
                               renderFile={props.renderFile}
                               onChildSessionChange={props.onChildSessionChange}

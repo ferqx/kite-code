@@ -242,7 +242,9 @@ export class NativeBackground {
       const items = await this.client.listAllBackgroundExecutions({
         signal: lease.abort.signal,
         rootSessionId: lease.scope.rootSessionId,
-        ...(lease.scope.rootSessionId ? { includeSourceTool: true } : {}),
+        ...(lease.scope.rootSessionId
+          ? { includeSourceTool: true, projection: 'environment' }
+          : {}),
       });
       this.check(lease);
       if (
@@ -589,6 +591,7 @@ export class NativeBackground {
     executionId: string;
     readId: string;
     cursor?: { afterSeq: string; contextSelectionId: string };
+    preview?: true;
   }): Promise<NativeBackgroundChildOpen> {
     if (this.children.has(input.readId)) throw new ClientError('background_read_busy');
     const observed =
@@ -620,10 +623,16 @@ export class NativeBackground {
       const childId = item.execution.childSessionId;
       if (!childId || !item.childSession || (target && childId !== target.childSessionId))
         throw new ClientError('background_child_unavailable');
+      const lightweight = this.client.serverInfo?.capabilities.includes('session_state');
+      const preview = input.preview === true;
+      if (preview && (!lease.scope.rootSessionId || !lightweight || input.cursor))
+        throw new ClientError('background_child_unavailable');
       const signal = lease.abort.signal,
         parents: Awaited<ReturnType<AgentClient['getExecution']>>[] = [],
         seen = new Set<string>([item.execution.id]);
-      let parentId = item.execution.parentExecutionId;
+      // The passive preview uses the exact, authorized directory binding. Full
+      // detail also verifies the parent executions used by its control facts.
+      let parentId = preview ? null : item.execution.parentExecutionId;
       while (parentId) {
         if (seen.has(parentId)) throw new ClientError('background_child_binding_changed');
         seen.add(parentId);
@@ -638,23 +647,28 @@ export class NativeBackground {
         parents.push(parent);
         parentId = parent.parentExecutionId ?? null;
       }
-      const view = await this.client.getView(childId, { signal });
-      const valid = (v: typeof view) =>
-        v.storeId === lease.scope.storeId &&
-        v.session.id === childId &&
-        v.session.parentSessionId === item.session.id &&
-        v.session.rootSessionId === item.rootSession.id &&
-        v.session.workspaceId === item.session.workspaceId &&
-        v.session.deletedAt === null;
-      if (!valid(view)) throw new ClientError('background_child_binding_changed');
-      const upperSeq = view.session.nextSeq,
+      const view = preview
+        ? undefined
+        : await (lightweight
+            ? this.client.getSessionState(childId, { signal })
+            : this.client.getView(childId, { signal, includeMessages: false }));
+      const session = view?.session ?? item.childSession;
+      const valid = (candidate: typeof session) =>
+        candidate.id === childId &&
+        candidate.parentSessionId === item.session.id &&
+        candidate.rootSessionId === item.rootSession.id &&
+        candidate.workspaceId === item.session.workspaceId &&
+        candidate.deletedAt === null;
+      if (!valid(session) || (view && view.storeId !== lease.scope.storeId))
+        throw new ClientError('background_child_binding_changed');
+      const upperSeq = session.nextSeq,
         messages: NativeBackgroundChild['messages'] = [],
         modelOutputs: NativeBackgroundChild['modelOutputs'] = [],
         ids = new Set<string>();
       const baseSeq =
         input.cursor &&
         lease.scope.rootSessionId &&
-        input.cursor.contextSelectionId === view.session.contextSelectionId &&
+        input.cursor.contextSelectionId === session.contextSelectionId &&
         decimal(input.cursor.afterSeq) <= decimal(upperSeq)
           ? input.cursor.afterSeq
           : '0';
@@ -720,56 +734,168 @@ export class NativeBackground {
         return { messageId: message.id, snapshot };
       };
       let afterSeq = baseSeq;
-      for (;;) {
-        this.check(lease);
-        const page = await this.client.listMessages(childId, {
+      if (preview) {
+        const recent = await this.client.listMessages(childId, {
           signal,
-          afterSeq,
           upperSeq,
-          limit: 200,
-          ...(lease.scope.rootSessionId &&
-          this.client.serverInfo?.capabilities.includes('session_state') &&
-          this.client.serverInfo.capabilities.includes('message_changes')
-            ? { previews: true }
-            : {}),
+          limit: 24,
+          newestFirst: true,
+          previews: true,
         });
         this.check(lease);
-        for (const message of page) {
-          if (
-            message.sessionId !== childId ||
-            decimal(message.seq) <= decimal(afterSeq) ||
-            decimal(message.seq) > decimal(upperSeq) ||
-            ids.has(message.id)
-          )
+        let previous = decimal(upperSeq) + 1n;
+        for (const message of recent) {
+          const seq = decimal(message.seq);
+          if (message.sessionId !== childId || seq >= previous || ids.has(message.id))
             throw new ClientError('background_child_history_mismatch');
-          messages.push(message);
+          previous = seq;
           ids.add(message.id);
-          afterSeq = message.seq;
         }
-        const readable = page.filter(
-          (message) =>
-            message.outputBody &&
-            message.outputBody.readAvailability !== 'unsupported' &&
-            message.contentFormat !== 'unsupported',
+        messages.push(
+          ...recent
+            .slice()
+            .reverse()
+            .filter(
+              (message) =>
+                message.role !== 'assistant' ||
+                !message.outputBody?.complete ||
+                decimal(message.outputBody.contentBytes) <=
+                  BigInt(Buffer.byteLength(message.content)),
+            ),
         );
-        for (let i = 0; i < readable.length; i += childHistoryReaders) {
-          const batch = await Promise.all(
-            readable.slice(i, i + childHistoryReaders).map(readOutput),
+        if (
+          !messages.some(
+            (message) =>
+              (message.role === 'user' || message.role === 'assistant') && message.content.trim(),
+          )
+        ) {
+          // A tool-only tail or an abbreviated saved reply cannot anchor the completed layout.
+          // Keep its original assignment readable while the trace is verified.
+          const opening = await this.client.listMessages(childId, {
+            signal,
+            afterSeq: '0',
+            upperSeq,
+            limit: 8,
+            previews: true,
+          });
+          this.check(lease);
+          const assignment = opening.find(
+            (message) => message.role === 'user' && message.content.trim(),
           );
-          modelOutputs.push(...batch);
+          if (
+            assignment &&
+            assignment.sessionId === childId &&
+            !ids.has(assignment.id) &&
+            decimal(assignment.seq) > 0n &&
+            decimal(assignment.seq) < decimal(messages[0]?.seq ?? upperSeq) &&
+            decimal(assignment.seq) <= decimal(upperSeq)
+          )
+            messages.unshift(assignment);
         }
-        if (page.length < 200) break;
+      } else {
+        for (;;) {
+          this.check(lease);
+          const page = await this.client.listMessages(childId, {
+            signal,
+            afterSeq,
+            upperSeq,
+            limit: 200,
+            ...(lease.scope.rootSessionId &&
+            this.client.serverInfo?.capabilities.includes('session_state') &&
+            this.client.serverInfo.capabilities.includes('message_changes')
+              ? { previews: true }
+              : {}),
+          });
+          this.check(lease);
+          for (const message of page) {
+            if (
+              message.sessionId !== childId ||
+              decimal(message.seq) <= decimal(afterSeq) ||
+              decimal(message.seq) > decimal(upperSeq) ||
+              ids.has(message.id)
+            )
+              throw new ClientError('background_child_history_mismatch');
+            messages.push(message);
+            ids.add(message.id);
+            afterSeq = message.seq;
+          }
+          const readable = page.filter(
+            (message) =>
+              message.outputBody &&
+              message.outputBody.readAvailability !== 'unsupported' &&
+              message.contentFormat !== 'unsupported',
+          );
+          for (let i = 0; i < readable.length; i += childHistoryReaders) {
+            const batch = await Promise.all(
+              readable.slice(i, i + childHistoryReaders).map(readOutput),
+            );
+            modelOutputs.push(...batch);
+          }
+          if (page.length < 200) break;
+        }
       }
-      const final = await this.client.getView(childId, { signal });
+      const final = await (preview
+        ? this.client.getSessionState(childId, { signal })
+        : this.client.getView(childId, { signal, includeMessages: false }));
       this.check(lease);
       if (
-        !valid(final) ||
-        final.session.contextSelectionId !== view.session.contextSelectionId ||
+        final.storeId !== lease.scope.storeId ||
+        !valid(final.session) ||
+        final.session.contextSelectionId !== session.contextSelectionId ||
         decimal(final.session.nextSeq) < decimal(upperSeq)
       )
         throw new ClientError('background_child_binding_changed');
       let presentation: NativeBackgroundChild['presentation'];
-      if (lease.scope.rootSessionId) {
+      if (preview) {
+        const receiptRuns = new Map(
+          final.runs
+            .filter((run) => presentableRun(run, lease.scope.storeId, childId))
+            .map((run) => [run.id, run]),
+        );
+        const executions = final.executions.filter(
+          (execution) =>
+            execution.kind === 'tool' &&
+            execution.sessionId === childId &&
+            execution.originStoreId === lease.scope.storeId &&
+            execution.runId !== null &&
+            receiptRuns.has(execution.runId),
+        );
+        const byId = new Map(executions.map((execution) => [execution.id, execution]));
+        const tools: NativeToolMessageFact[] = [];
+        let bytes = 0;
+        for (let index = messages.length - 1; index >= 0; index--) {
+          const message = messages[index]!;
+          if (!nativeToolMessageEligible(message) || message.originMessage) continue;
+          const execution = byId.get(message.sourceIds[0]);
+          if (!execution || execution.runId !== message.runId) continue;
+          const fact = nativeToolMessageFact({
+            execution,
+            run: receiptRuns.get(execution.runId!),
+            message,
+            messages,
+            sessionId: childId,
+          });
+          if (!fact) continue;
+          // A partially read command never becomes complete display evidence.
+          if (fact.shellInput?.commandNextOffset != null)
+            fact.shellInput = {
+              operation: fact.shellInput.operation,
+              shellId: fact.shellInput.shellId,
+            };
+          const size = Buffer.byteLength(JSON.stringify(fact));
+          if (bytes + size > 64 * 1024) continue;
+          bytes += size;
+          tools.push(fact);
+        }
+        presentation = {
+          runs: [...receiptRuns.values()].map(nativeRunFact),
+          tools,
+          executions: executions
+            .filter((execution) => receiptRuns.get(execution.runId!)?.isActive)
+            .map((execution) => nativeToolExecution(execution, receiptRuns.get(execution.runId!))),
+        };
+      }
+      if (lease.scope.rootSessionId && !preview) {
         const receiptRuns = new Map(final.runs.map((run) => [run.id, run]));
         const runs = new Map(
           final.runs
@@ -792,7 +918,7 @@ export class NativeBackground {
                       observationId: lease.observationId,
                     },
                     childId,
-                    selection: view.session.contextSelectionId,
+                    selection: session.contextSelectionId,
                     messageId: message.id,
                     seq: message.seq,
                     hash: message.deferredText.sha256,
@@ -812,7 +938,7 @@ export class NativeBackground {
             handle: this.childReceiptHandle({
               lease: { scope: lease.scope, item: lease.item, observationId: lease.observationId },
               childId,
-              selection: view.session.contextSelectionId,
+              selection: session.contextSelectionId,
               messageId: message.id,
               seq: message.seq,
               hash: createHash('sha256').update(JSON.stringify(message)).digest('hex'),
@@ -822,15 +948,32 @@ export class NativeBackground {
         let commandBytes = 0;
         let unavailable: true | undefined;
         try {
-          for (const message of messages) {
-            if (message.originMessage || !message.runId || runs.has(message.runId)) continue;
-            const run = await this.client.getRun(message.runId, { signal });
+          const viewExecutions = new Map(
+            final.executions.map((execution) => [execution.id, execution]),
+          );
+          const runIds = new Set(
+            messages.flatMap((message) =>
+              !message.originMessage && message.runId && !runs.has(message.runId)
+                ? [message.runId]
+                : [],
+            ),
+          );
+          const ids = [...runIds];
+          for (let offset = 0; offset < ids.length; offset += childHistoryReaders) {
+            const batch = ids.slice(offset, offset + childHistoryReaders);
+            const results = await Promise.allSettled(
+              batch.map((id) => receiptRuns.get(id) ?? this.client.getRun(id, { signal })),
+            );
             this.check(lease);
-            if (run.id !== message.runId || run.sessionId !== childId)
-              throw new ClientError('background_child_history_mismatch');
-            if (presentableRun(run, lease.scope.storeId, childId)) {
-              runs.set(run.id, nativeRunFact(run));
-              receiptRuns.set(run.id, run);
+            for (const [index, result] of results.entries()) {
+              if (result.status === 'rejected') throw result.reason;
+              const run = result.value;
+              if (run.id !== batch[index] || run.sessionId !== childId)
+                throw new ClientError('background_child_history_mismatch');
+              if (presentableRun(run, lease.scope.storeId, childId)) {
+                runs.set(run.id, nativeRunFact(run));
+                receiptRuns.set(run.id, run);
+              }
             }
           }
           for (let i = 0; i < messages.length; i += childHistoryReaders) {
@@ -838,7 +981,8 @@ export class NativeBackground {
             const executions = await Promise.allSettled(
               batch.map((message) =>
                 nativeToolMessageEligible(message)
-                  ? this.client.getExecution(message.sourceIds[0], { signal })
+                  ? (viewExecutions.get(message.sourceIds[0]) ??
+                    this.client.getExecution(message.sourceIds[0], { signal }))
                   : undefined,
               ),
             );
@@ -917,7 +1061,7 @@ export class NativeBackground {
                       observationId: lease.observationId,
                     },
                     childId,
-                    selection: view.session.contextSelectionId,
+                    selection: session.contextSelectionId,
                     messageId: message.id,
                     seq: message.seq,
                     hash,
@@ -1039,7 +1183,13 @@ export class NativeBackground {
         )
           throw new ClientError('background_child_binding_changed');
       }
-      await this.fresh(lease);
+      const confirmed = await this.fresh(lease);
+      if (
+        preview &&
+        (confirmed.childSession?.contextSelectionId !== session.contextSelectionId ||
+          confirmed.childSession.deletedAt !== null)
+      )
+        throw new ClientError('background_child_binding_changed');
       const controlRuns = final.runs.filter(
         (run) =>
           run.carrierExecutionId === item.execution.id &&
@@ -1050,65 +1200,70 @@ export class NativeBackground {
       );
       const controlIds = new Set(controlRuns.map((run) => run.id));
       const body: NativeBackgroundChild = {
+        ...(preview ? { preview: true } : {}),
         ...(presentation ? { presentation } : {}),
-        control: {
-          runs: controlRuns.map(
-            ({
-              id,
-              sessionId,
-              originStoreId,
-              originCommandId,
-              carrierExecutionId,
-              rootWorkCommandId,
-              rootWorkSeq,
-              isActive,
-            }) => ({
-              id,
-              sessionId,
-              originStoreId,
-              originCommandId,
-              carrierExecutionId,
-              rootWorkCommandId,
-              rootWorkSeq,
-              isActive,
-            }),
-          ),
-          executions: final.executions
-            .filter(
-              (execution) =>
-                execution.runId !== null &&
-                controlIds.has(execution.runId) &&
-                execution.originStoreId === item.execution.originStoreId &&
-                execution.sessionId === childId &&
-                execution.rootWorkCommandId === item.execution.rootWorkCommandId &&
-                execution.rootWorkSeq === item.execution.rootWorkSeq,
-            )
-            .map(
-              ({
-                id,
-                sessionId,
-                originStoreId,
-                runId,
-                rootWorkCommandId,
-                rootWorkSeq,
-                authorization,
-                status,
-                cancelRequestedAt,
-              }) => ({
-                id,
-                sessionId,
-                originStoreId,
-                runId,
-                rootWorkCommandId,
-                rootWorkSeq,
-                authorization,
-                status,
-                cancelRequestedAt,
-              }),
-            ),
-        },
+        ...(!preview
+          ? {
+              control: {
+                runs: controlRuns.map(
+                  ({
+                    id,
+                    sessionId,
+                    originStoreId,
+                    originCommandId,
+                    carrierExecutionId,
+                    rootWorkCommandId,
+                    rootWorkSeq,
+                    isActive,
+                  }) => ({
+                    id,
+                    sessionId,
+                    originStoreId,
+                    originCommandId,
+                    carrierExecutionId,
+                    rootWorkCommandId,
+                    rootWorkSeq,
+                    isActive,
+                  }),
+                ),
+                executions: final.executions
+                  .filter(
+                    (execution) =>
+                      execution.runId !== null &&
+                      controlIds.has(execution.runId) &&
+                      execution.originStoreId === item.execution.originStoreId &&
+                      execution.sessionId === childId &&
+                      execution.rootWorkCommandId === item.execution.rootWorkCommandId &&
+                      execution.rootWorkSeq === item.execution.rootWorkSeq,
+                  )
+                  .map(
+                    ({
+                      id,
+                      sessionId,
+                      originStoreId,
+                      runId,
+                      rootWorkCommandId,
+                      rootWorkSeq,
+                      authorization,
+                      status,
+                      cancelRequestedAt,
+                    }) => ({
+                      id,
+                      sessionId,
+                      originStoreId,
+                      runId,
+                      rootWorkCommandId,
+                      rootWorkSeq,
+                      authorization,
+                      status,
+                      cancelRequestedAt,
+                    }),
+                  ),
+              },
+            }
+          : {}),
         item,
-        session: view.session,
+        session,
         upperSeq,
         ...(input.cursor ? { afterSeq: baseSeq } : {}),
         messages,
@@ -1116,6 +1271,10 @@ export class NativeBackground {
       };
       const bytes = new TextEncoder().encode(JSON.stringify(body));
       this.check(lease);
+      const known = this.knownSessions;
+      if (!known || !this.valid({ scope: known.scope, abort: lease.abort }))
+        this.knownSessions = { scope: lease.scope, ids: new Set([childId]) };
+      else known.ids.add(childId);
       open.bytes = bytes;
       return {
         kind: 'background.child.opened',

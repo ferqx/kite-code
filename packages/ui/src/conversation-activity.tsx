@@ -12,6 +12,8 @@ export type ConversationResourceRetention = {
 };
 type ConversationActivity = {
   readActive: boolean;
+  /** Interact with the verified text already displayed by the admitted tree. */
+  localActive?: boolean;
   resume: number;
   retention?: ConversationResourceRetention;
 };

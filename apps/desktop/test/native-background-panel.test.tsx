@@ -1383,6 +1383,7 @@ test('live environment child coalesces revisions, closes held reads and immediat
     },
   };
   let displayedChild: ReturnType<typeof useNativeEnvironment>['child'];
+  let advanceChild: ReturnType<typeof useNativeEnvironment>['advanceChild'];
   function Surface() {
     const [revision, setRevision] = useState(0);
     const [unavailable, setUnavailable] = useState(false);
@@ -1395,6 +1396,7 @@ test('live environment child coalesces revisions, closes held reads and immediat
       onChanged: async () => undefined,
     });
     displayedChild = environment.child;
+    advanceChild = environment.advanceChild;
     return (
       <>
         <button type="button" onClick={() => setUnavailable((value) => !value)}>
@@ -1438,13 +1440,31 @@ test('live environment child coalesces revisions, closes held reads and immediat
       ).toBe(true);
       expect(host.querySelector('[data-error]')!.textContent).toBe('');
       expect(host.querySelector('[data-child]')!.textContent).toBe('first prefix');
+      const notice = {
+        kind: 'messages.changed' as const,
+        generation: 1,
+        storeId: 'store',
+        sessionId: item.childSession!.id,
+        viewSelection: 1,
+        historyEpoch: 0,
+        cursor: '2',
+      };
+      const directoryReads = () => calls.filter((call) => call.method === 'background.open').length;
+      const beforeStream = directoryReads();
       prefix = 'next prefix';
       hold = true;
-      await click(host, 'revision');
       const count = () => calls.filter((call) => call.method === 'background.child.open').length;
+      await act(async () => {
+        advanceChild({ ...notice, sessionId: 'unrelated-child' });
+        advanceChild({ ...notice, historyEpoch: 1 });
+      });
+      expect(count()).toBe(2);
+      await act(async () => advanceChild(notice));
       expect(count()).toBe(3);
-      await click(host, 'revision');
-      await click(host, 'revision');
+      await act(async () => {
+        advanceChild({ ...notice, cursor: '3' });
+        advanceChild({ ...notice, cursor: '4' });
+      });
       expect(count()).toBe(3);
       prefix = 'latest prefix';
       hold = false;
@@ -1453,6 +1473,7 @@ test('live environment child coalesces revisions, closes held reads and immediat
       });
       await settle();
       expect(count()).toBe(4);
+      expect(directoryReads()).toBe(beforeStream);
       expect(host.querySelector('[data-child]')!.textContent).toBe('latest prefix');
       expect(
         calls

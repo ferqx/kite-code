@@ -5768,7 +5768,10 @@ export class AgentRuntime {
   getChanges(input: Parameters<Store['getChanges']>[0]) {
     return this.options.store.getChanges(input);
   }
-  async getView(id: string): Promise<
+  async getView(
+    id: string,
+    options?: { includeMessages?: false },
+  ): Promise<
     Awaited<ReturnType<Store['getView']>> & {
       compressionProgress?: {
         runId: string;
@@ -5783,7 +5786,12 @@ export class AgentRuntime {
     // neither its in-flight row nor the just-committed compression Message.
     const enteringProgress = this.compressionProgress.get(id);
     const observedProgress = enteringProgress && { ...enteringProgress };
-    const original = await this.options.store.getView(id);
+    const original = await this.options.store.getView(id, options);
+    if (options?.includeMessages === false)
+      return this.withCompressionProgress(
+        original,
+        observedProgress ?? this.compressionProgress.get(id),
+      );
     const executions = new Map(original.executions.map((execution) => [execution.id, execution]));
     const view = {
       ...original,

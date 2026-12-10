@@ -2572,11 +2572,19 @@ export async function startService(options: ServiceOptions) {
     context.json((await runtime.listSessions()).map((session) => schemas.Session.parse(session))),
   );
   app.get('/v1/sessions/:id/view', async (context) => {
-    const view = await runtime.getView(context.req.param('id'));
+    const { includeMessages } = sessionExportQuery(context.req.queries(), schemas.SessionViewQuery);
+    const view = await runtime.getView(
+      context.req.param('id'),
+      includeMessages === 'false' ? { includeMessages: false } : undefined,
+    );
+    context.req.raw.signal.throwIfAborted();
     return context.json(
       SessionViewSchema.parse({
         ...view,
-        messages: await messageResponses(runtime, view.messages, view.storeId, subjectId),
+        messages:
+          includeMessages === 'false'
+            ? []
+            : await messageResponses(runtime, view.messages, view.storeId, subjectId),
         executions: view.executions.map(executionResponse),
       }),
     );

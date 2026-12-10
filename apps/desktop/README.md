@@ -1659,6 +1659,28 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 ### 大会话首次构建
 
+支持轻量会话状态和持久历史变更的 Service 上，主会话冷打开可先从同一已准入选择读取固定水位内的近期正文。Main 从协调前已核实的会话状态预读正文，协调、输入和权限事实继续准备。只有当前 Store、会话、上下文选择、历史代次和读取水位均匹配才复用预读。首次完整扫描及增量追赶完成前，已展示的近期正文保持只读。较早的消息沿原身份合入已有正文，完整基线负责发布续读游标。缓存仍受现有 Store、选择代次、读取权限和容量约束。[历史 reader](src/native-history.ts) · [Main 选择](electron/native-caller.ts)
+
+长会话完整的消息读取回包后再读旧模型重连记录。当前 View 的重连事实照常进入首屏。Main 按 Store、会话及历史代次保存有界的已核旧重连记录及已覆盖的执行边界。边界推进后从已有游标接续扫描。切换回收在途观察。已读历史与其他会话的写入隔离，原会话的持久变化替换对应消息。
+
+主会话和子详情共用 [Conversation](../../packages/ui/src/desktop/Conversation.tsx) 的 Message Scroller 视口。长历史首次挂载近期条目，阅读位置接近已挂载区顶部时逐批补入较早条目。回访使用已核实的阅读位置和可用的行高。补入条目和流式正文更新沿原消息校对锚点，整段全选及导航可以主动构建已读条目。初读期间前置已有轮次事实，补入较早记录时将耗时放在各自的正文上方。[首屏回归](test/isolated/native-history-presentation-dom.test.tsx)悬置完整历史，检查较早 Run 的时间戳只随对应消息进入原位置。
+
+子详情冷打开用精确载体的已核实水位读取近期正文、轮次和有界工具回执。首批前后核对原父子绑定，完整读取继续核对执行祖先和操作事实。读取暂停后的必要目录校验可先完成，解除子详情读取依赖。主会话的累计用量和上下文估算在消息呈现后各自更新。工具回执优先核对近期条目，单批最多并行读取四个执行。子历史接管时，视口按实际几何为原可见正文保留所需的尾部空间。主动滚动或回到最新消息后按实际阅读位置处理。
+
+主会话和子 Agent 命中同一 Store、历史代次和目标身份的缓存时接回原消息树，保留工具开合、长任务消息和阅读位置。已经显示的文字可复制，开合控件响应本地交互。查询原件、正文分块和写入继续由当前读取及操作范围校验。长工具结果在原项展开后发起精确读取，使用既有的分块校验和原项重试入口。[正文折叠](../../packages/ui/src/desktop/PromptMarkdown.tsx) · [会话缓存](../../packages/ui/src/desktop/ConversationCache.tsx)
+
+待发队列和附件准入读取轻量会话状态。子详情接管需要完整执行及 Run 事实时，使用省略正文的 View，消息继续由已有定水位读取器负责。会话摘要查询只包含子任务载体和符合原来源规则的后台 Shell，产物归属查询只包含子任务载体。子 Agent 的正文更新直接推动准确子详情的尾部读取，执行目录由生命周期、归属变化和新的有效观察刷新。[子详情](electron/background.ts) · [目录投影](../../packages/agent/src/storage/sqlite/background-directory.ts)
+
+2026-12-10，在 Windows x64 的隔离 Electron 窗口中，用配套 Service 和 SQLite 回放两份获准的桌面历史副本。294 条和 663 条的主会话从指针按下到首个可读正文采样分别用时 467 ms、396 ms。八个子详情中七个用时 310–401 ms，一个在父会话密集读取期间用时 1,044 ms。已出现的子正文保持到完整历史接管，同一可见正文的最大位置变化为 0.3 CSS px。各六次主会话和子详情缓存回切均未出现加载提示，主会话用时 105–889 ms，子详情为 93–117 ms。回放使用已保存的日志，受控流式及断线恢复另由[真实 HTTP 回归](test/isolated/native-history-incremental-http.test.ts)验证。
+
+同日，用相同日志再启动两个主会话和一个新子 Agent，由本地测试提供方持续输出，三路均经真实 Service 保存。目录投影前后的短回放中，SQLite 后台目录操作的中位耗时从 102 ms 降到 37 ms。最终构建的主会话冷开为 355 和 256 ms，两条归档子详情及运行中的子详情为 359、317 和 499 ms。各 18 次主会话和子详情缓存回切分别为 34–127 ms 和 146–237 ms，过程未发现加载提示、正文接管后空白或可见消息重复。主、子会话手动上翻和回切的原消息锚点偏差均为 0 CSS px。测量从指针按下到首个可读采样帧，已在跟随最新消息时的新内容追加按实际阅读模式处理。
+
+同一隔离窗口还复测了原子 Agent 长任务消息。修复前正文出现约 1.3 秒后才显示「展开」。修复后，即使测试夹具在主进程额外延迟完整子记录回包 850 ms，正文和「展开」仍在同一采样帧出现，读取准入恢复后可用键盘展开及收起。两条主会话的冷开也观察到已结束轮次的「用时」标题随近期消息暂时进入末端视口，完整历史接管后离开当前视口，缓存回切未再出现。子详情的完整记录显示该标题在所属轮次正文上方。折叠、准入和缓存副本分别由[长任务正文回归](../../packages/ui/test/isolated/prompt-editor.test.tsx)和[会话缓存回归](../../packages/ui/test/isolated/desktop-conversation-cache.test.tsx)覆盖。
+
+同日复查「结论如何」的首屏，原来短暂置于消息尾部的「用时 2 小时 20 分 31 秒」来自更早的 Run。近期页含有这个 Run 的部分记录，尚无可显示的消息可以承接该耗时。首屏将这类标题留到原轮次可显示时。使用相同隔离日志和实际 Electron／Service／SQLite 的 681 个采样帧中，未发现孤立用时行。「结论如何」首次呈现为一行，原轮次「用时 49 秒」、复制、Fork 和时间同时出现。归档子详情长任务的「展开」随首帧出现，之后实际键盘可展开和收起。主、子工具均核实一次点击打开各自的可读结果。冷开从点击到可操作消息行测得两个主会话 488、395 ms，归档和运行中子详情 397、293 ms。两个主会话和子 Agent 三路同时输出期间各循环切换四次，主会话 31–115 ms，子详情 14–21 ms。采样中缓存切换没有 Loading、空白或串会话；所测手动阅读锚点保持 0 CSS px。Shell 主会话首屏曾观察到 127 ms 的 Renderer 长任务。归档子详情的首个 IPC 约在点击后 1 ms 发出，回包耗时 272 ms，首屏前捕获的单项 SQLite 执行最长 11 ms，Worker 完整子历史接收至返回一次 87 ms。 [Native 首屏回归](test/isolated/native-history-presentation-dom.test.tsx) · [连续读取与断线恢复](test/isolated/native-history-incremental-http.test.ts)
+
+同机 [600 轮合成回归](test/initial-render-performance-browser-runner.fixture.ts)以合成 bridge 隔离渲染耗时。首个可读合成器帧为 431 ms，改动前测得约 9.38 秒。新实现约 14.32 秒后全部 1,200 个条目构建完成。回归核对首帧为按原序排列的消息末段，最终包含完整历史。首屏测量与全部 DOM 构建分别记录。
+
 桌面会话在一个滚动区呈现完整时间线。Native 沿固定水位在后台读取，长正文使用原消息的有界预览和分块读取。思维链首次展开时才构造工具与思考明细，已读正文在后台读取恢复期间保留。旧窗口和轮次占位的性能数据保留为历史记录。
 
 长会话首次构建允许新的侧栏选择打断。消息节点保留在同一正文区，浏览器按阅读位置布局离屏条目，支持原生全选、跳转到任意已读消息和恢复锚点。工具匹配先按消息、执行和原调用身份建立索引，再核对来源与版本。历史保留已排序的消息位置索引，同序号改写只替换对应位置，尾部新消息沿核实的分页顺序追加，旧位置增删或重新基线仍按完整位置校验。只改当前已可见、未完成助手回复的正文或正文预览字节数时，Native 复用已投影的历史行。执行状态、工具、压缩、完整正文凭据、选择或旧消息变化时沿原投影处理。轮次接近阅读区时立即查询产物。[轮次文件卡](src/native-output-files.tsx)在历史首次呈现时，等待阅读范围内已完成轮次的来源和产物页核实结束，再一起显示正文与文件卡。已有有效缓存时直接显示。回复节点预先保留原布局。普通重读失败时保留同一权限与来源内已经核实的文件。轮次离开阅读范围时暂停新查询，读取资格失效时撤下原呈现。后到的有效产物补在原轮次。首次呈现后新增的回复直接显示，附件核实后再补齐。 [浏览器逐帧回归](test/native-history-presentation-browser-runner.fixture.ts)的 `--turn-outputs` 覆盖静态慢读同帧、实时正文先显示、失败恢复与回切。轮次文件卡由按钮翻页，「输出」栏在滚动接近底部时自动续页。各来源使用原游标。临时续页失败后保留已核实结果并重试该页，快照变化时重建已加载的窗口。[读取回归](test/isolated/native-output-files-dom.test.tsx)核对轮次进入可读范围即查询，以及菜单、分页和切换来源。已读卡片随原页面保留。Main 按原 Run 标记执行生命周期和已核实来源的产物变化。若原事件缺少可核实 Run 身份，则按已核来源会话重新读取。普通校准保留原来源与同权限的已核文件页，核实新结果后更新原位置。连接或权限变化、来源或会话被撤销时立即失效。重新挂载时，当前来源仍有效的父轮和子来源卡片可在历史校验期间从缓存显示，不发起轮次查询。离开阅读区后暂停新的轮次查询。「输出」栏独立读取会话及获准子来源。相关实现见[会话展示](../../packages/ui/src/desktop/Conversation.tsx)、[工具与轮次投影](src/native-transcript.ts)和[产物读取](src/native-output-files.tsx)。
@@ -1929,7 +1951,7 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 ## 原输入区累计缓存命中率
 
-[NativeDesktop](src/native.tsx)通过 [cache metrics adapter](src/native-cache-metrics.ts)给原 [Composer](../../packages/ui/src/desktop/Composer.tsx)传累计缓存用量，在上下文圆环的悬停提示中显示原累计百分比及完整命中／总输入 token；它与上方上下文占用的分子和分母独立，展示实现见 [UI owner](../../packages/ui/README.md)。缓存文字不单独占据工具栏；读取中保留圆环，无样本时提示明确说明暂无数据。完整历史读到固定高水位后，按所选会话全部已观察的完整助手消息读取，不限于 View 近200项；真实 cached input为0且input大于0才计作已核实的0%样本，缺缓存字段或总量为0不补造样本。分叉／包含的封存消息保原来源，同一个原 Store／Model Execution只计一次。后台历史／View 校准和新一轮用量读取期间，保留同一阅读范围内、正文与来源仍匹配的已核实样本；新样本整批核实后才更新累计值。原消息改变或移除即剔除对应样本；切换会话只恢复目标会话自己的样本，在新 viewSelection 下仍重新读取。generation、Store 或 history epoch 变化清空旧指标快照。失败保留仍匹配的原样本，可显式重新读取，不启动或重放任务。
+[NativeDesktop](src/native.tsx)通过 [cache metrics adapter](src/native-cache-metrics.ts)给原 [Composer](../../packages/ui/src/desktop/Composer.tsx)传累计缓存用量，在上下文圆环的悬停提示中显示原累计百分比及完整命中／总输入 token；它与上方上下文占用的分子和分母独立，展示实现见 [UI owner](../../packages/ui/README.md)。缓存文字不单独占据工具栏；读取中保留圆环，无样本时提示明确说明暂无数据。完整历史读到固定高水位后，按所选会话全部已观察的完整助手消息读取，不限于 View 近200项；真实 cached input为0且input大于0才计作已核实的0%样本，缺缓存字段或总量为0不补造样本。分叉／包含的封存消息保原来源，同一个原 Store／Model Execution只计一次。后台历史／View 校准和新一轮用量读取期间，保留同一阅读范围内、正文与来源仍匹配的已核实样本；新样本整批核实后才更新累计值。原消息改变或移除即剔除对应样本；切换会话复用目标会话内正文和来源仍匹配的已核实终态样本。新消息、未取得样本的记录及显式重试沿当前 viewSelection 读取。generation、Store 或 history epoch 变化清空旧指标快照。失败保留仍匹配的原样本，可显式重新读取，不启动或重放任务。
 
 [Main reader](electron/tool-messages.ts)沿已有有限IPC增加 `toolMessages.usage`，复用close与所属read lease，每批至多32个已观察 Message ID，从当前生成 Client GET核原 Model Execution／Session／Run、成功结果和准确content，以及前后连接与原消息未变。它只返回已核实的缓存命中／未命中token；整数、非负及cached不大于input分别校验，不将缺失视为0。封存来源读取不可变Model用量，不借来源Run后来状态取得热事实；当前Store保存的旧Store结果另核终态出处，foreign active拒绝。读取失败不发布部分新样本；原历史正文、权限与准确停止继续独立，未新增Core／HTTP／SQL／私有持久格式。
 
@@ -2180,6 +2202,8 @@ Main 核实准备项目的规范路径后即可校验提示词引用和保存首
 
 ## Native 当前会话环境信息与子详情
 
+长子会话首次进入时，或者已知准确派发身份、长度尚待核实时，沿父会话准入优先读取近期正文和原轮次展示事实。末尾只有工具回执或尚待完整读取的长正文时，先显示原任务消息并沿该消息保留阅读位置。完整历史在后台接管，依赖全文和真实工具凭据的操作等待原读取完成。缓存命中后先恢复上次已核正文。在同一父选择代次内回访时复用已核稳定前缀，重新选择父会话时再校准完整基线。Main 复用最终 View 中身份一致的 Run 与工具记录，超出 View 范围的记录仍按原身份有界读取。较大的子历史回包由 [Web Worker](src/native-child-history-worker.ts)核对传输摘要和 Model 正文摘要并解码。Renderer 在采用前核对当前读取代次、会话来源和各消息位置。
+
 会话摘要在 Git 状态就绪前即可读取已核实的当前执行目录。文件管理器使用同一个会话执行目录。Git Worker 对已绑定的默认工作树按该目录读取分离 HEAD、文件状态及增删行数。读取范围限该 Git 检出，其他私有目录和 Git 管理目录仍按原边界处理。
 
 2026-12-05，在 macOS 普通 Electron 窗口冷开此前的合成工作树会话，摘要显示准确路径和分离 HEAD。外部新增、移除一个文件后，摘要从一个变更文件更新为两个，再恢复为一个。变更列表使用同一工作树，返回会话后摘要恢复，采样未发现来源目录闪现，全程零新增模型请求。[真实 Git 回归](test/isolated/workspace-changes-execution-root.test.ts)另核详情范围和退出后旧读取失效。
@@ -2332,7 +2356,7 @@ Main 的 `state` 与 `messages` 只读请求不等待父元数据刷新结束。
 
 父历史的可读展示不再等待 Run／Tool／Files 三类辅助元数据全部完成。完整固定水位消息发布后，即使辅助读取在途、返回时又有后继历史校准，正文和草稿仍可显示；未核实工具沿原局部待核组件，不自动展开原结果 JSON，也不取得文件或执行动作。加载图标只用于当前准确会话尚无可读消息；历史 EOF 与 Main 新鲜资格继续独立约束写入。[主子导航 DOM](test/isolated/native-session-navigation-dom.test.tsx)持有原 spawn Tool 元数据，核运行 child 期间子标签切换、关闭与重进、主正文／输入节点与私有草稿保持、父历史并行更新以及父校准未结束时权限仍禁用。[实际窗口](test/isolated/native-child-stream-electron.test.ts)另用真实只读 select 建立新的 viewSelection，持有准确已成功 spawn Tool 的 HTTP200 元数据回复；原180秒 wait与两个 child仍活动时核左栏单击返回和重进，Model调用不增加。该读取不触发 child 完成或重放任务。
 
-多个根并发时，单一全局SSE仍消费并确认全部事件，sidebar／全局总览沿全局修订更新。当前父metadata／history仅由本根或全局失效触发；环境另用 `selectedEnvironmentRevision` 跟随本根、已知后代及保守的新Session创建通知。完整根目录得到的Session索引只用于失效路由，不授予读取或停止权，换根／reset清除；不对每个未选中Session发View GET。Main 的 `environmentReadUnavailable` 把同选择metadata在途与真实读取失效分开，普通刷新期间正文可继续，发送／停止仍等原metadata资格。相邻回归核100个无关root／child事件不重读当前父View，也不丢全局目录或游标推进。
+多个根并发时，单一全局SSE仍消费并确认全部事件，sidebar／全局总览沿全局修订更新。当前父metadata／history仅由本根或全局失效触发；环境用 `selectedEnvironmentRevision` 跟随本根及后代的生命周期变化和保守的新 Session 创建通知。已知子 Agent 的正文增量沿准确子会话身份直达打开的子详情。完整根目录得到的Session索引只用于失效路由，不授予读取或停止权，换根／reset清除；不对每个未选中Session发View GET。Main 的 `environmentReadUnavailable` 把同选择metadata在途与真实读取失效分开，普通刷新期间正文可继续，发送／停止仍等原metadata资格。相邻回归核100个无关root／child事件不重读当前父View，也不丢全局目录或游标推进。
 
 [Controller](src/controller.ts)为每次selection读取持有AbortController，替换／网络释放立即取消旧GET链；每个await后与写入缓存前均复核当前选择，退役结果不再进入缓存。Renderer state刷新至多1个在途与1个最新后继，密集通知共享后继且保留显式刷新后的新事实要求；错误、结果按原generation／nonce／epoch隔离。child可取消自己等待共享目录的任务而不取消目录owner，同一份新目录只消费一次；真实后续修订仍排尾随读取。[读取所有权](test/isolated/native-read-ownership-dom.test.tsx)与[导航回归](test/isolated/native-session-navigation-dom.test.tsx)核100次通知／等待、迟到错误和换根，SDK完整后台目录的有限重扫规则归[Client owner](../../packages/client/README.md#完整后台执行目录)。
 
@@ -2342,9 +2366,9 @@ Main 的 `state` 与 `messages` 只读请求不等待父元数据刷新结束。
 
 实际多根窗口还发现滚动后立即离开会保留旧消息DOM：GC后脱离document的节点500→2217，heap snapshot定位13棵Conversation经Document动画controller→RAF closure→旧viewport持有。原Radix ScrollAreaThumb卸载遗漏持续RAF清理；消息区现使用组件库 ScrollArea，并通过版本绑定补丁补齐卸载清理，原阅读位置／自动跟随／跳最新／细滚动条保持，资源归属和100轮立即卸载回归归[UI owner](../../packages/ui/README.md#完整模型正文展示)。修复前的GET已排空与单一SSE并不能证明DOM释放，两项证据分别保留。
 
-活动大正文持续改变时，纯全文key缓存仍会miss。多根长正文CPU profile曾在开发React运行时复现99次约60ms长任务，固定parser的micromark tokenizer／调用栈占主要时间；不能用Promise延后同一主线程工作解释为消除阻塞。[Native Markdown准备](src/native-markdown.ts)现将至少32768个UTF-16单位的已验证Model正文交给[静态Worker](src/native-markdown-worker.ts)，只运行UI公开的固定remark／GFM／CJK强调兼容／公式纯解析。renderer、语法缓存和Worker共同使用UI声明的parseOnly扩展，准确源码、offset和原输出／复制不变；源码位置与中文边界回归归[UI owner](../../packages/ui/README.md#markdown-消息内容)。一个active计算、最多8个pending、排队源文本估算16MiB，超限明确 `native_markdown_busy`；活动单篇仍完整解析。准确任务ID／原文和AbortSignal隔离迟到结果，取消当前计算终止对应Worker，不取消业务。
+活动大正文持续改变时，纯全文key缓存仍会miss。多根长正文CPU profile曾在开发React运行时复现99次约60ms长任务，固定parser的micromark tokenizer／调用栈占主要时间；不能用Promise延后同一主线程工作解释为消除阻塞。[Native Markdown准备](src/native-markdown.ts)将至少8192个UTF-16单位的已完成Model正文和至少32768个单位的活动Model正文交给[静态Worker](src/native-markdown-worker.ts)，只运行UI公开的固定remark／GFM／CJK强调兼容／公式纯解析。renderer、语法缓存和Worker共同使用UI声明的parseOnly扩展，准确源码、offset和原输出／复制不变；源码位置与中文边界回归归[UI owner](../../packages/ui/README.md#markdown-消息内容)。一个active计算、最多8个pending、排队源文本估算16MiB，超限明确 `native_markdown_busy`；活动单篇仍完整解析。准确任务ID／原文和AbortSignal隔离迟到结果，取消当前计算终止对应Worker，不取消业务。
 
-child每批完整facts按序准备所有正文，缓存重进也先准备，再发布新formatted内容；旧已验证正文保留到替换完成。每批只注册一个owner abort listener，新批提交后立即释放旧批；重用稳定snapshot时清理核owner身份，inactive LRU不强持超预算AST。当前展示与正在准备的新批可短时各持一份纯树，不能将其算成全局语法缓存8MiB的进程内存上限。手动Model全文的有限HTTP／IPC在CPU准备前已关闭，成功展示的owner直到关闭／卸载才释放，验证失败立即清理。[准备回归](test/native-markdown.test.ts)核队列、超载、100次revision、共享前缀、取消及迟到身份；[正文回归](../../packages/ui/test/model-output.test.tsx)核成功展示与拒绝释放。最终真实窗口数据须同时说明React构建环境，不把旧开发运行时与production差异全部归因Worker。
+子会话新读取的完整记录按序准备大正文。缓存重进立即恢复已核正文并复用可用语法树，旧已核内容保留到替换完成。每批只注册一个 owner abort listener，新批提交后立即释放旧批。重用稳定 snapshot 时清理核对 owner 身份，inactive LRU 保持原 AST 预算。当前展示与正在准备的新批可短时各持一份纯树，两者与全局语法缓存 8 MiB 分别计量。手动 Model 全文的有限 HTTP／IPC 在 CPU 准备前已关闭，成功展示的 owner 直到关闭或卸载才释放，验证失败立即清理。 [准备回归](test/native-markdown.test.ts) · [正文回归](../../packages/ui/test/model-output.test.tsx)
 
 Worker只导入公开纯子路径 `@kite-ai/ui/desktop/markdown`；[共享构建解析](scripts/markdown-worker-resolution.ts)将准确 `decode-named-character-reference` 依赖固定为锁定包的默认纯实体查表入口，避免browser入口在Worker中访问document。production renderer／Worker与development预打包共用该exact alias，不改变CSP、webSecurity或其他browser条件。[实际构建回归](test/native-markdown-build.test.ts)把真实Vite Worker产物置于无document／window／Node权限的VM执行，与固定parser核中文、emoji、多码点实体、后置reference和GFM的AST一致；普通sandbox的Electron短probe另核静态asset真实响应及所属进程退出。
 

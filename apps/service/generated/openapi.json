@@ -2341,6 +2341,15 @@
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_-]+$"
             }
+          },
+          {
+            "name": "projection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["children", "environment"]
+            }
           }
         ],
         "responses": {
@@ -4863,6 +4872,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "includeMessages",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "false"
             }
           }
         ],
@@ -25974,6 +25992,17 @@
         "required": ["storeId", "workspaceId"],
         "additionalProperties": false
       },
+      "SessionViewQuery": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "includeMessages": {
+            "type": "string",
+            "const": "false"
+          }
+        },
+        "additionalProperties": false
+      },
       "SessionExecutionRoot": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -26057,6 +26086,10 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "projection": {
+            "type": "string",
+            "enum": ["children", "environment"]
           }
         },
         "required": ["storeId"],

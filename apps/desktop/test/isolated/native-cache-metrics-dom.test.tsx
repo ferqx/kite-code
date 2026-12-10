@@ -366,13 +366,15 @@ test('retained samples still require the original body and source, and never cro
   }
 });
 
-test('returning to cached Sessions displays their own verified rate while fresh usage is held; late reads and epoch resets cannot revive old facts', async () => {
+test('returning to cached Sessions reuses verified samples and only reads changed usage; late reads and epoch resets cannot revive old facts', async () => {
   const f = fixture();
+  const requested: string[][] = [];
   let hold = false,
     release: (() => void) | undefined;
   const bridge = {
     request: async (request: NativeRequest) => {
       if (request.method !== 'toolMessages.usage') return null;
+      requested.push(request.messageIds);
       if (hold) {
         hold = false;
         await new Promise<void>((resolve) => {
@@ -380,7 +382,7 @@ test('returning to cached Sessions displays their own verified rate while fresh 
         });
       }
       const id = request.messageIds[0]!;
-      return pageFor(request, id, [
+      return pageFor(request, id === 'a-new' ? 'a' : id, [
         {
           messageId: id,
           executionId: `model-${id}`,
@@ -391,13 +393,13 @@ test('returning to cached Sessions displays their own verified rate while fresh 
       ]);
     },
   } as NativeBridge;
-  const render = (id: string, view: number, complete = true, epoch = 0) =>
+  const render = (id: string, view: number, complete = true, epoch = 0, next = false) =>
     act(async () =>
       f.root.render(
         <Harness
           bridge={bridge}
           selected={selection(id, view)}
-          messages={[message(id, id)]}
+          messages={[message(id, id), ...(next ? [message('a-new', id)] : [])]}
           complete={complete}
           historyEpoch={epoch}
         />,
@@ -414,9 +416,12 @@ test('returning to cached Sessions displays their own verified rate while fresh 
     await render('a', 4, false);
     expect(f.host.querySelector('.composer-context-usage')).toBe(rate);
     expect(rate?.getAttribute('aria-description')).toContain('缓存命中率 40%');
-    hold = true;
     await render('a', 4);
+    expect(requested).toEqual([['a'], ['b']]);
+    hold = true;
+    await render('a', 4, true, 0, true);
     expect(release).toBeDefined();
+    expect(requested).toEqual([['a'], ['b'], ['a-new']]);
     expect(f.host.querySelector('.composer-context-usage')).toBe(rate);
     expect(rate?.getAttribute('aria-description')).toContain('缓存命中率 40%');
     await render('b', 5, false);

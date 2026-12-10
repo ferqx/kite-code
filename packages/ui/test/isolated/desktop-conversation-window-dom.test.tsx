@@ -75,6 +75,12 @@ async function fixture(count = 220, holdAnimationFrames = false) {
   const isViewport = (node: HTMLElement) => node.classList.contains('conversation-viewport');
   const scrollPositions = new WeakMap<HTMLElement, number>();
   Object.defineProperties(dom.window.HTMLElement.prototype, {
+    scrollTo: {
+      configurable: true,
+      value(options: ScrollToOptions) {
+        this.scrollTop = options.top ?? this.scrollTop;
+      },
+    },
     clientHeight: {
       configurable: true,
       get() {
@@ -325,6 +331,9 @@ test('the complete timeline keeps its visible anchor through an update and a reo
   const f = await fixture(140);
   try {
     await f.render();
+    expect(f.rows().length).toBeLessThan(140);
+    expect(f.row('u-139')).toBeDefined();
+    await f.selectAll();
     expect(f.rows()).toHaveLength(140);
     expect(f.host.querySelector('[data-history-placeholder]')).toBeNull();
     expect(f.viewport().scrollTop).toBe(f.viewport().scrollHeight - f.viewport().clientHeight);
@@ -424,6 +433,7 @@ test('an in-progress return stages the saved rows and immediately follows its fr
   });
   try {
     await f.render({ messages: [...history, live('Already displayed first chunk')], turnActivity });
+    await f.selectAll();
     const keys = Array.from(
       f.host.querySelectorAll<HTMLElement>('[data-conversation-layout-row]'),
       ({ dataset }) => dataset.conversationLayoutRow!,
@@ -500,6 +510,7 @@ test('continuous history defers closed turn tools until expansion', async () => 
       },
     });
     expect(history.length).toBeGreaterThan(100);
+    await f.selectAll();
     expect(f.rows()).toHaveLength(40);
     expect(f.rows()[0]!.dataset.conversationEntryKey).toBe('question-0');
     expect(f.host.textContent).toContain('Answer #19 complete.');

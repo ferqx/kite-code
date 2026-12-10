@@ -1551,6 +1551,7 @@ export const schemas = {
     input: json,
   }),
   SessionExecutionRootQuery: z.strictObject({ storeId: id, workspaceId: id }),
+  SessionViewQuery: z.strictObject({ includeMessages: z.literal('false').optional() }),
   SessionExecutionRoot: z.strictObject({
     storeId: id,
     sessionId: id,
@@ -1949,6 +1950,7 @@ export const BackgroundExecutionQuerySchema = SessionDirectoryQuerySchema.extend
     .optional(),
   rootSessionId: id.optional(),
   executionId: id.optional(),
+  projection: z.enum(['children', 'environment']).optional(),
   snapshotCursor: sequence.optional(),
 });
 const backgroundRun = z.strictObject({
@@ -2814,7 +2816,12 @@ export const apiRoutes = [
     query: 'MessageChangesQuery',
     response: 'MessageChangesPage',
   },
-  { method: 'get', path: '/v1/sessions/{id}/view', response: 'SessionView' },
+  {
+    method: 'get',
+    path: '/v1/sessions/{id}/view',
+    query: 'SessionViewQuery',
+    response: 'SessionView',
+  },
   { method: 'get', path: '/v1/sessions/{id}/state', response: 'SessionView' },
   {
     method: 'get',

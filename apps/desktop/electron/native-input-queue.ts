@@ -107,8 +107,10 @@ export class NativeInputQueue {
       ...(row.error ? { error: row.error } : {}),
     };
   }
-  private async root(scope: Scope) {
-    const view = await this.client.getView(scope.sessionId);
+  private async root(scope: Scope, signal?: AbortSignal) {
+    const view = await (this.client.serverInfo?.capabilities.includes('session_state')
+      ? this.client.getSessionState(scope.sessionId, { signal })
+      : this.client.getView(scope.sessionId, { signal, includeMessages: false }));
     if (
       !this.same(scope) ||
       view.storeId !== scope.storeId ||
@@ -135,10 +137,10 @@ export class NativeInputQueue {
     const abort = new AbortController();
     this.reading = { readId: request.readId, abort };
     try {
-      const view = await this.root(scope);
+      const view = await this.root(scope, abort.signal);
       const active = view.runs.find((run) => run.isActive);
       const activeCommand = active
-        ? await this.client.getCommand(active.originCommandId)
+        ? await this.client.getCommand(active.originCommandId, { signal: abort.signal })
         : undefined;
       const items: NativeInputQueueObservation['entries'] = [],
         seen = new Set<string>();

@@ -271,6 +271,10 @@ test('a warm oversized live viewport keeps its draft visible until authoritative
     );
   try {
     await show('a');
+    const renderedOpening = () => host.querySelector('[data-message-id="a-0"]');
+    const deadline = Date.now() + 2000;
+    while (!renderedOpening() && Date.now() < deadline) await act(async () => Bun.sleep(25));
+    expect(renderedOpening()).not.toBeNull();
     await act(async () => {
       await Bun.sleep(50);
     });
@@ -551,6 +555,66 @@ test('a consumed child navigation never reopens on selection handoff, while a fr
     expect(closes).toBe(2);
     await show('b', 1, false, true);
     expect(closes).toBe(2);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('an exact child opens during browser recovery and returning reuses its mounted transcript', async () => {
+  const host = document.getElementById('root')!;
+  const root = createRoot(host);
+  let finishBrowser!: (page: { id: string; title: string }) => void;
+  const browser = new Promise<{ id: string; title: string }>((resolve) => {
+    finishBrowser = resolve;
+  });
+  const show = (sessionId: string, requestId: number) =>
+    act(async () =>
+      root.render(
+        <SessionPage
+          workspaces={[]}
+          sessionLabel="Session"
+          readingKey="parent"
+          messages={[]}
+          connected
+          connectionLabel=""
+          loading={false}
+          actions={{}}
+          renderBrowser={() => <div>Browser page</div>}
+          restoreBrowser={() => browser}
+          childTabRequest={{
+            sessionId,
+            executionId: `run-${sessionId}`,
+            requestId,
+            title: sessionId,
+          }}
+          childConversationCache={{
+            parent: 'parent',
+            scope: 'store',
+            revision: '1',
+            readActive: () => true,
+          }}
+          renderChildSession={({ sessionId }) => <div data-child-body={sessionId}>{sessionId}</div>}
+        />,
+      ),
+    );
+  try {
+    await show('child-a', 1);
+    const original = host.querySelector('[data-child-body="child-a"]');
+    expect(original).not.toBeNull();
+    await act(async () => Bun.sleep(30));
+    await show('child-b', 2);
+    expect(host.querySelector('[data-child-body="child-a"]')).toBeNull();
+    expect(host.querySelector('[data-child-body="child-b"]')).not.toBeNull();
+    for (const tab of host.querySelectorAll('[role="tab"]')) {
+      const panel = document.getElementById(tab.getAttribute('aria-controls')!);
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id);
+      expect(panel?.hasAttribute('hidden')).toBe(tab.getAttribute('aria-selected') !== 'true');
+    }
+    await act(async () => Bun.sleep(30));
+    await show('child-a', 3);
+    expect(host.querySelector('[data-child-body="child-a"]')).toBe(original);
+    await act(async () => finishBrowser({ id: 'restored-web', title: 'Restored browser' }));
+    expect(host.querySelector('[data-child-body="child-a"]')).toBe(original);
   } finally {
     await act(async () => root.unmount());
   }

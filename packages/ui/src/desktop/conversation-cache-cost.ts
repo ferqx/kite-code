@@ -3,6 +3,7 @@ import type { RetainedConversationResource } from '../conversation-activity';
 export const CONVERSATION_CACHE_ENTRY_BYTES = 8 * 1024 * 1024;
 export const CONVERSATION_CACHE_ENTRY_NODES = 10_000;
 const NODES_PER_TASK = 1024;
+const IMMEDIATE_NODE_BUDGET = 3 * NODES_PER_TASK;
 
 export type ConversationCacheCostSnapshot = { bytes: number; nodes: number };
 export type ConversationCacheCostScheduler = (task: () => void) => () => void;
@@ -82,9 +83,18 @@ export class ConversationCacheCost {
     this.resourceBytes = 0;
   }
 
-  /** Draining records never walks the DOM; unobserved mutations cannot use an old estimate. */
-  snapshot(): ConversationCacheCostSnapshot | undefined {
+  /** A streaming mutation can leave a small live tree unmeasured at the moment it detaches. */
+  snapshot(measureMissing = false): ConversationCacheCostSnapshot | undefined {
     this.drain(false);
+    if (measureMissing && this.observer && this.measured?.revision !== this.revision) {
+      const cost = { nodes: 0, bytes: 0 };
+      const walker = this.container.ownerDocument.createTreeWalker(this.container, 0xffffffff);
+      if (this.measure(walker, cost, IMMEDIATE_NODE_BUDGET)) {
+        this.cancel?.();
+        this.cancel = undefined;
+        this.measured = { revision: this.revision, ...cost };
+      }
+    }
     const measured = this.measured;
     return measured?.revision === this.revision
       ? { nodes: measured.nodes, bytes: measured.bytes + this.resourceBytes }
@@ -124,6 +134,21 @@ export class ConversationCacheCost {
       this.invalidate(notify);
   }
 
+  private measure(walker: TreeWalker, cost: ConversationCacheCostSnapshot, budget: number) {
+    for (let count = 0; count < budget; count++) {
+      const node = walker.nextNode();
+      if (!node) return true;
+      cost.nodes++;
+      cost.bytes += 96 + (node.nodeValue?.length ?? 0) * 2;
+      if (
+        cost.nodes > CONVERSATION_CACHE_ENTRY_NODES ||
+        cost.bytes > CONVERSATION_CACHE_ENTRY_BYTES
+      )
+        return true;
+    }
+    return false;
+  }
+
   private invalidate(notify = true) {
     if (!this.observer) return;
     this.revision++;
@@ -133,28 +158,15 @@ export class ConversationCacheCost {
     if (!this.observer) return;
     const revision = this.revision;
     let walker: TreeWalker | undefined;
-    let nodes = 0;
-    let bytes = 0;
+    const cost = { nodes: 0, bytes: 0 };
     const step = () => {
       if (!this.observer || revision !== this.revision) return;
       this.cancel = undefined;
       this.drain();
       if (!this.observer || revision !== this.revision) return;
       walker ??= this.container.ownerDocument.createTreeWalker(this.container, 0xffffffff);
-      for (let count = 0; count < NODES_PER_TASK; count++) {
-        const node = walker.nextNode();
-        if (!node) {
-          this.measured = { revision, bytes, nodes };
-          return;
-        }
-        nodes++;
-        bytes += 96 + (node.nodeValue?.length ?? 0) * 2;
-        if (nodes > CONVERSATION_CACHE_ENTRY_NODES || bytes > CONVERSATION_CACHE_ENTRY_BYTES) {
-          this.measured = { revision, bytes, nodes };
-          return;
-        }
-      }
-      this.cancel = this.schedule(step);
+      if (this.measure(walker, cost, NODES_PER_TASK)) this.measured = { revision, ...cost };
+      else this.cancel = this.schedule(step);
     };
     this.cancel = this.schedule(step);
   }

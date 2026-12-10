@@ -4,6 +4,7 @@ import {
   type ReactElement,
   type RefObject,
   useCallback,
+  useDeferredValue,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -22,6 +23,7 @@ import {
 import {
   type ConversationViewportPreview,
   captureConversationViewportPreview,
+  conversationViewportSurface,
 } from './conversation-viewport-preview';
 
 export interface ConversationCacheScope {
@@ -33,6 +35,8 @@ export interface ConversationCacheScope {
   readActive: boolean;
   /** Current local folding may remain available while host reads recalibrate. */
   interactive?: boolean;
+  /** This exact target can resume its verified local tree during host revalidation. */
+  restoreInteractive?: boolean;
   /** The host has admitted read-only reuse of this exact target's visible text. */
   warmViewport?: boolean;
 }
@@ -63,6 +67,14 @@ function createEntry(document: Document): Entry {
   return { container, resources: new Set(), used: 0, cost: new ConversationCacheCost(container) };
 }
 
+function retainPreview(entry: Entry) {
+  const lightweight = createEntry(entry.container.ownerDocument);
+  lightweight.preview = entry.preview;
+  lightweight.previewRevision = entry.previewRevision;
+  lightweight.used = entry.used;
+  return lightweight;
+}
+
 function createEntryChanged(
   retire: (key: string, entry: Entry) => void,
   key: string,
@@ -74,8 +86,8 @@ function createEntryChanged(
   return entry.onChanged;
 }
 
-function admittedCost(entry: Entry) {
-  const cost = entry.cost.snapshot();
+function admittedCost(entry: Entry, measureMissing?: boolean) {
+  const cost = entry.cost.snapshot(measureMissing);
   return cost &&
     cost.bytes <= CONVERSATION_CACHE_ENTRY_BYTES &&
     cost.nodes <= CONVERSATION_CACHE_ENTRY_NODES
@@ -99,11 +111,11 @@ function CacheHost({
   useLayoutEffect(() => {
     const element = host.current!;
     onCommit(element);
-    if (element.firstChild !== (container ?? null))
+    if (element.firstChild !== (container ?? preview?.container ?? null))
       element.replaceChildren(...(container ? [container] : []));
-    const already = element.children[1];
-    if (preview && container) {
-      const bounds = element.closest('.history-panel')?.getBoundingClientRect();
+    const already = container ? element.children[1] : element.firstElementChild;
+    if (preview) {
+      const bounds = conversationViewportSurface(element)?.getBoundingClientRect();
       if (
         !bounds ||
         Math.abs(bounds.width - preview.width) > 1 ||
@@ -136,6 +148,7 @@ function CacheHost({
 const CacheEntry = memo(function CacheEntry({
   active,
   readActive,
+  localActive,
   interactive,
   hidingForPreview,
   resources,
@@ -146,6 +159,7 @@ const CacheEntry = memo(function CacheEntry({
 }: {
   active: boolean;
   readActive: boolean;
+  localActive: boolean;
   interactive: boolean;
   hidingForPreview: boolean;
   resources: Set<RetainedConversationResource>;
@@ -200,12 +214,16 @@ const CacheEntry = memo(function CacheEntry({
   const retention = useMemo(() => ({ retain, isPaused: () => !activeState.current }), [retain]);
   const permitted = active && interactive;
   const readsPermitted = active && readActive;
+  const allowsLocalAction = (target: EventTarget | null) =>
+    localActive &&
+    target instanceof fieldset.current!.ownerDocument.defaultView!.Element &&
+    !!target.closest('button[aria-expanded], button[data-copy-state], summary');
   // The transcript handles its own scroll and disclosure restoration. Hosts
   // with arbitrary descendants can still observe resume through the Context.
   const contextualResume = resumeContent ? 0 : resume;
   const activity = useMemo(
-    () => ({ readActive: readsPermitted, resume: contextualResume, retention }),
-    [readsPermitted, contextualResume, retention],
+    () => ({ readActive: readsPermitted, localActive, resume: contextualResume, retention }),
+    [readsPermitted, localActive, contextualResume, retention],
   );
   const content = useMemo(
     () => (children && resumeContent ? resumeContent(children, resume) : children),
@@ -231,16 +249,20 @@ const CacheEntry = memo(function CacheEntry({
           positions.current.set(target, { top: target.scrollTop, left: target.scrollLeft });
         else positions.current.delete(target);
       }}
-      aria-disabled={!permitted || undefined}
+      aria-disabled={(!permitted && !localActive) || undefined}
       aria-busy={(active && !readActive) || undefined}
       onClickCapture={(event) => {
-        if (!permitted) {
+        if (!permitted && !allowsLocalAction(event.target)) {
           event.preventDefault();
           event.stopPropagation();
         }
       }}
       onKeyDownCapture={(event) => {
-        if (!permitted && (event.key === 'Enter' || event.key === ' ')) {
+        if (
+          !permitted &&
+          !allowsLocalAction(event.target) &&
+          (event.key === 'Enter' || event.key === ' ')
+        ) {
           event.preventDefault();
           event.stopPropagation();
         }
@@ -260,7 +282,9 @@ export function ConversationCache({
   visible,
   cache,
   admission,
+  presented = true,
   showViewportPreview = false,
+  deferRestore = false,
   onViewportPreviewInvalid,
   resumeContent,
   children,
@@ -270,7 +294,10 @@ export function ConversationCache({
   visible: boolean;
   cache: ConversationCacheScope;
   admission?: RefObject<ConversationCacheAdmission | undefined>;
+  presented?: boolean;
   showViewportPreview?: boolean;
+  /** Paint the admitted viewport before waking a retained tree during tab input. */
+  deferRestore?: boolean;
   onViewportPreviewInvalid?: () => void;
   resumeContent?: ResumeContent;
   children: ReactElement;
@@ -281,6 +308,7 @@ export function ConversationCache({
     entries: new Map<string, Entry>(),
   }));
   const activeEntry = useRef<Entry | undefined>(undefined);
+  const interactiveRetention = cache.restoreInteractive !== undefined;
   const ownerDocument = useRef<Document | undefined>(undefined);
   const clock = useRef(0);
   if (state.scope !== cache.scope) {
@@ -298,21 +326,41 @@ export function ConversationCache({
     });
   } else if (visible) {
     const candidate = state.entries.get(identity)!;
-    if (candidate.content && activeEntry.current !== candidate && !admittedCost(candidate)) {
-      const replacement = createEntry(document);
-      replacement.preview = candidate.preview;
-      replacement.previewRevision = candidate.previewRevision;
+    if (
+      candidate.content &&
+      activeEntry.current !== candidate &&
+      !admittedCost(candidate, interactiveRetention)
+    ) {
       setState({
         ...state,
-        entries: new Map(state.entries).set(identity, replacement),
+        entries: new Map(state.entries).set(identity, retainPreview(candidate)),
       });
     }
   }
   const active = visible ? state.entries.get(identity) : undefined;
-  const preview =
-    showViewportPreview && cache.warmViewport && active?.previewRevision === cache.revision
-      ? active.preview
-      : undefined;
+  const restored = useDeferredValue(deferRestore ? active : undefined);
+  const [invalidPreview, setInvalidPreview] = useState<Entry>();
+  const restoring = deferRestore && active !== restored && active !== invalidPreview;
+  // Sample the previously painted view at activation. Capturing the first
+  // cold frame must not replace the currently visible tree with its own copy.
+  const returningPreview = useMemo(
+    () =>
+      deferRestore && active?.previewRevision === cache.revision ? active?.preview : undefined,
+    [deferRestore, active, cache.revision],
+  );
+  const preview = cache.warmViewport
+    ? showViewportPreview && active?.previewRevision === cache.revision
+      ? active?.preview
+      : restoring
+        ? returningPreview
+        : undefined
+    : undefined;
+  const activeTree = preview && (loading || restoring) ? undefined : active;
+  const resumeLocalTree = !!(cache.restoreInteractive && activeTree?.content);
+  useLayoutEffect(() => {
+    if (invalidPreview && (!restoring || invalidPreview !== active) && restored === active)
+      setInvalidPreview(undefined);
+  }, [invalidPreview, restored, active, restoring]);
   useLayoutEffect(() => {
     if (showViewportPreview && !preview) onViewportPreviewInvalid?.();
   }, [showViewportPreview, preview, onViewportPreviewInvalid]);
@@ -322,31 +370,41 @@ export function ConversationCache({
       if (next.scope !== state.scope || next.revision !== state.revision) return false;
       const entry = state.entries.get(key);
       if (!entry || entry === activeEntry.current) return false;
-      if (entry.content && admittedCost(entry)) return true;
-      return next.warmViewport && entry.preview && entry.previewRevision === next.revision
-        ? 'viewport'
-        : false;
+      if (next.restoreInteractive !== undefined && !next.restoreInteractive) return false;
+      if (next.warmViewport && entry.preview && entry.previewRevision === next.revision)
+        return 'viewport';
+      return !!entry.content && !!admittedCost(entry, next.restoreInteractive);
     };
     return () => {
       admission.current = undefined;
     };
   }, [admission, state]);
-  const retireChanged = useCallback((key: string, entry: Entry) => {
-    if (activeEntry.current === entry || !entry.content) return;
-    setState((previous) => {
-      if (previous.entries.get(key) !== entry || activeEntry.current === entry) return previous;
-      const entries = new Map(previous.entries);
-      entries.delete(key);
-      return { ...previous, entries };
-    });
-  }, []);
+  const retireChanged = useCallback(
+    (key: string, entry: Entry) => {
+      if (
+        activeEntry.current === entry ||
+        !entry.content ||
+        (interactiveRetention && admittedCost(entry, true))
+      )
+        return;
+      setState((previous) => {
+        if (previous.entries.get(key) !== entry || activeEntry.current === entry) return previous;
+        const entries = new Map(previous.entries);
+        if (entry.preview && entry.previewRevision === previous.revision)
+          entries.set(key, retainPreview(entry));
+        else entries.delete(key);
+        return { ...previous, entries };
+      });
+    },
+    [interactiveRetention],
+  );
   const entries = useRef(state.entries);
   useLayoutEffect(() => {
     if (!active || !cache.warmViewport) {
       if (active) active.preview = undefined;
       return;
     }
-    if (!cache.readActive || loading || showViewportPreview) return;
+    if (!presented || loading || showViewportPreview || active !== activeTree) return;
     const element = active.container;
     const view = element.ownerDocument.defaultView!;
     let frame: number | undefined;
@@ -355,8 +413,11 @@ export function ConversationCache({
       frame = view.requestAnimationFrame(() => {
         frame = undefined;
         if (activeEntry.current === active) {
-          active.preview = captureConversationViewportPreview(element);
-          active.previewRevision = state.revision;
+          const preview = captureConversationViewportPreview(element);
+          if (preview) {
+            active.preview = preview;
+            active.previewRevision = state.revision;
+          }
         }
       });
     };
@@ -369,7 +430,15 @@ export function ConversationCache({
       observer.disconnect();
       element.removeEventListener('scroll', schedule, true);
     };
-  }, [active, cache.warmViewport, cache.readActive, loading, showViewportPreview, state.revision]);
+  }, [
+    active,
+    activeTree,
+    cache.warmViewport,
+    presented,
+    loading,
+    showViewportPreview,
+    state.revision,
+  ]);
   useLayoutEffect(() => {
     const document = ownerDocument.current!;
     const releaseHiddenMedia = () => {
@@ -387,7 +456,7 @@ export function ConversationCache({
     return () => document.removeEventListener('visibilitychange', releaseHiddenMedia);
   }, []);
   useLayoutEffect(() => {
-    if (active && !loading) {
+    if (active && !loading && (cache.restoreInteractive === undefined || presented)) {
       active.content = children;
       active.used = ++clock.current;
     }
@@ -397,20 +466,18 @@ export function ConversationCache({
       nodes = 0;
     const candidates = inactive
       .flatMap(([key, entry]) => {
-        const full = entry.content && admittedCost(entry);
-        const cost = full || (entry.previewRevision === state.revision ? entry.preview : undefined);
+        const full = entry.content && admittedCost(entry, interactiveRetention);
+        const preview = entry.previewRevision === state.revision ? entry.preview : undefined;
+        const cost = full
+          ? { bytes: full.bytes + (preview?.bytes ?? 0), nodes: full.nodes + (preview?.nodes ?? 0) }
+          : preview;
         if (!cost) {
           retained.delete(key);
           return [];
         }
-        if (full) entry.preview = undefined;
-        else if (entry.content) {
+        if (!full && entry.content) {
           // Release the oversized tree and every resource, keeping only the inert text.
-          const lightweight = createEntry(entry.container.ownerDocument);
-          lightweight.preview = entry.preview;
-          lightweight.previewRevision = entry.previewRevision;
-          lightweight.used = entry.used;
-          retained.set(key, lightweight);
+          retained.set(key, retainPreview(entry));
         }
         bytes += cost.bytes;
         nodes += cost.nodes;
@@ -432,9 +499,12 @@ export function ConversationCache({
   return (
     <>
       <CacheHost
-        container={active?.container}
+        container={restoring && preview ? undefined : active?.container}
         preview={preview}
-        onPreviewInvalid={onViewportPreviewInvalid}
+        onPreviewInvalid={() => {
+          if (restoring && active) setInvalidPreview(active);
+          onViewportPreviewInvalid?.();
+        }}
         onCommit={(host) => {
           activeEntry.current = active;
           entries.current = state.entries;
@@ -444,13 +514,19 @@ export function ConversationCache({
       {[...state.entries].map(([key, entry]) =>
         createPortal(
           <CacheEntry
-            active={entry === active}
+            active={entry === activeTree}
             resumeContent={resumeContent}
             resources={entry.resources}
             cost={entry.cost}
             onChanged={createEntryChanged(retireChanged, key, entry)}
-            readActive={entry === active && cache.readActive}
-            interactive={entry === active && !loading && (cache.interactive ?? cache.readActive)}
+            readActive={entry === activeTree && cache.readActive}
+            localActive={
+              entry === activeTree &&
+              (resumeLocalTree || (!!cache.restoreInteractive && presented && !loading))
+            }
+            interactive={
+              entry === activeTree && !loading && (cache.interactive ?? cache.readActive)
+            }
             hidingForPreview={entry === active && !!preview}
           >
             {entry === active && !loading

@@ -22,6 +22,10 @@ export class NativeMessageHistoryResume {
     this.active = undefined;
   }
 
+  has(key: string): boolean {
+    return this.cache.get(key) !== undefined;
+  }
+
   complete(key: string, cursor: string, upperSeq: string, rows?: Message[]) {
     if (rows) this.cache.set(key, { cursor, upperSeq, rows });
     this.active = { key, cursor, upperSeq };

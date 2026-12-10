@@ -92,6 +92,7 @@ export type NativeBackgroundRequest = (
   | ({
       method: 'background.child.open';
       cursor?: { afterSeq: string; contextSelectionId: string };
+      preview?: true;
       generation: number;
       executionId: string;
       readId: string;
@@ -146,6 +147,7 @@ export type NativeBackgroundPage = {
   entries: BackgroundExecutionItem[];
 };
 export type NativeBackgroundChild = {
+  preview?: true;
   /** Verified conversation presentation, separate from the exact carrier's control observations. */
   presentation?: {
     unavailable?: true;

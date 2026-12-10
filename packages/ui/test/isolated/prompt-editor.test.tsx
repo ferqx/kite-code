@@ -221,12 +221,15 @@ test('long user prose expands without replacing Markdown and pauses its controls
     </ConversationActivityContext.Provider>
   );
   try {
-    await render(view(true));
+    await render(view(false));
     const markdown = document.querySelector('.prompt-markdown')!;
     const heading = markdown.querySelector('h1')!;
     const button = markdown.querySelector<HTMLButtonElement>('.prompt-markdown-toggle')!;
+    expect(button.disabled).toBe(true);
     expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(document.getElementById(button.getAttribute('aria-controls')!)).not.toBeNull();
+    await render(view(true));
+    expect(markdown.querySelector('.prompt-markdown-toggle')).toBe(button);
     await act(async () => button.click());
     expect(markdown.getAttribute('data-expanded')).toBe('true');
     expect(markdown.querySelector('h1')).toBe(heading);

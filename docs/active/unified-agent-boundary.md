@@ -161,6 +161,10 @@ Extension 的业务 Context 贡献只接收 scoped read projections，Core 检�
 
 Native 摘要的目录沿当前会话已核实的执行根发布，Git 状态另行读取。默认首发工作树位于客户端私有目录下时，Git 读取限于当前绑定的物理检出和它的 Git 指针。Git 索引、对象及共享管理目录继续沿原保护检查。打开文件夹使用摘要的已核实目录。 [Native owner](../../apps/desktop/README.md#native-当前会话环境信息与子详情)
 
+Native 长历史的近期预览沿已核实的 Main 选择读取，完整历史仍负责发布增量续读游标。子 Agent 的近期预览沿原执行和父子会话准入，携带有界正文和原轮次展示事实。完整子历史的大回包在 Renderer Worker 校验传输及各 Model 正文摘要，解码后由读者复核作用域、原消息和正文身份再发布。 [Native 历史 owner](../../apps/desktop/README.md#大会话首次构建) · [子详情 owner](../../apps/desktop/README.md#native-当前会话环境信息与子详情)
+
+正文通知沿当前父作用域路由至准确的子详情读者。目录与正文各自刷新，目录的根范围投影在 Service 的 SQLite Worker 内完成。需要完整 Run 和执行事实的子详情可独立读取省略正文的 View。恢复、内容与操作资格分别沿原作用域核实。 [桌面 owner](../../apps/desktop/README.md#大会话首次构建) · [目录 owner](../../packages/agent/src/storage/README.md#跨会话原-job-目录)
+
 会话文件编辑的 Native 私有文件元数据可附已验证的预览增删行数。该统计从成功回执的有界预览提取，差异正文继续使用原按需读取。统计不改变公开 HTTP schema、原 Tool 版本或编辑器准入。
 
 Native Files 恢复读取将当前 Store 准入与原 Run/Execution 出处分开：plain 原 Message 沿准确原 Run 核 Execution，sealed Fork 严格沿封存原 Session/Run/Store，不从当前 Run 补空来源。GET 原 Run 只核固定身份，不用其后来状态限制已有成功 Files；观察封存原定义、revision 和完整结果的固定摘要，detail/open 再核，同 revision 换绑也拒绝。普通 Markdown 只命名当前文件，有原 Run 时核出处，无 Run 的原用户消息仍沿当前准入的源 View 同项目和物理目标；不能据此取得文件贡献或执行权。完整原结果摘要不额外持久保存正文，实际恢复/冷读与安全范围归上述 Native owner。

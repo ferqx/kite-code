@@ -7810,7 +7810,7 @@ body {
   overflow: hidden;
   pointer-events: none;
 }
-.kite-client .history-panel:has(.conversation-viewport-preview) {
+.kite-client .history-panel:has(> .conversation-cache-host > .conversation-viewport-preview) {
   position: relative;
 }
 .conversation-viewport-preview,
@@ -7832,6 +7832,13 @@ body {
 .conversation-viewport-preview-row > .message {
   width: 100%;
   max-width: none;
+  margin: 0;
+}
+.conversation-viewport-preview [data-preview-control] {
+  display: inline-flex;
+  align-items: center;
+}
+.conversation-viewport-preview-tool > :first-child {
   margin: 0;
 }
 .conversation-cache-entry[data-viewport-preview] {
@@ -8019,6 +8026,7 @@ body {
 }
 .kite-client .session-tab-child {
   display: flex;
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;

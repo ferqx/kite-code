@@ -428,6 +428,12 @@ test('real SQLite and Native HTTP reads a continuous long history and opens a le
       },
     });
     await client.connect();
+    const fetchMessages = client.listMessages.bind(client);
+    const serviceReads: (string | undefined)[] = [];
+    client.listMessages = (id, options) => {
+      serviceReads.push(options?.afterSeq);
+      return fetchMessages(id, options);
+    };
     caller = new NativeCaller(client, () => {});
     await caller.invoke({ method: 'attach' });
     const state = await caller.invoke({ method: 'select', generation: 1, sessionId: 'long' });
@@ -446,13 +452,15 @@ test('real SQLite and Native HTTP reads a continuous long history and opens a le
         },
       } as NativeBridge,
       () => {},
+      true,
     );
     reader.select(1, selection, state.historyEpoch);
     await until(() => reader!.state.phase === 'complete');
     expect(reader.state.messages).toHaveLength(5_001);
     expect(reader.state.messages[0]?.id).toBe('saved-2');
     expect(reader.state.messages.at(-1)?.id).toBe('saved-5002');
-    expect(requested[0]).toBe('0');
+    expect(requested.slice(0, 2)).toEqual(['4954', '0']);
+    expect(serviceReads.filter((afterSeq) => afterSeq === '4954')).toHaveLength(1);
     expect(requested.length).toBeGreaterThan(25);
     const large = reader.state.messages.find((message) => message.id === 'saved-5001')!;
     expect(large.deferredText).toEqual({
@@ -478,6 +486,12 @@ test('real SQLite and Native HTTP reads a continuous long history and opens a le
     } while (offset !== large.deferredText!.bytes);
     expect(Buffer.concat(chunks).toString()).toBe(legacy);
     expect((await client.getSessionState('long')).messages).toEqual([]);
+    const view = await client.getView('long');
+    expect(view.messages.length).toBeGreaterThan(0);
+    expect(await client.getView('long', { includeMessages: false })).toEqual({
+      ...view,
+      messages: [],
+    });
     await caller.invoke({ method: 'directory', generation: 1 });
     const copied: string[] = [];
     await caller.copySessionMarkdown(

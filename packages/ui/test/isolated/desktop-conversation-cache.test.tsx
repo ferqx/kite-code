@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import {
   act,
+  type CSSProperties,
   cloneElement,
   Profiler,
   type ReactElement,
@@ -109,7 +110,7 @@ async function fixture(resumeAtRoot = false) {
     repeatMediaRegistration?: boolean;
   }) {
     const readable = useConversationReadActive();
-    const contextualResume = useConversationActivity().resume;
+    const { resume: contextualResume, localActive } = useConversationActivity();
     const retention = useConversationResourceRetention();
     useEffect(() => {
       if (!mediaBytes || !retention) return;
@@ -165,6 +166,14 @@ async function fixture(resumeAtRoot = false) {
           <section className="conversation-viewport" data-warm-preview ref={rectangle}>
             <div className="reading-column" ref={rectangle}>
               <div data-conversation-layout-row={id} ref={rectangle}>
+                <div className="agent-turn-summary-row">
+                  <button className="agent-turn-summary" type="button" ref={rectangle}>
+                    用时 49 秒
+                  </button>
+                </div>
+                <button className="conversation-trace-trigger" type="button" ref={rectangle}>
+                  工具执行
+                </button>
                 <article className="message assistant" ref={rectangle}>
                   <p>
                     {text} <a href="https://example.invalid/">source link</a>
@@ -173,8 +182,34 @@ async function fixture(resumeAtRoot = false) {
                     <code>real code</code>
                     <button type="button">copy code</button>
                   </pre>
+                  <div className="prompt-markdown" data-expanded>
+                    <div
+                      className="prompt-markdown-viewport"
+                      style={{ '--prompt-line-trim': '6px' } as CSSProperties}
+                    >
+                      prompt text
+                    </div>
+                    <div className="prompt-markdown-controls">
+                      <button className="prompt-markdown-toggle" type="button">
+                        Collapse prose
+                      </button>
+                    </div>
+                  </div>
                   <span role="status">stale tool status</span>
+                  <footer className="message-meta" data-default-visible ref={rectangle}>
+                    <button className="message-copy" type="button" title="复制回复">
+                      <svg aria-hidden="true" viewBox="0 0 16 16">
+                        <path d="M1 1h7v7H1z" stroke="currentColor" />
+                      </svg>
+                    </button>
+                    <time>昨天 23:35</time>
+                  </footer>
                   <img alt="" src="https://example.invalid/" />
+                </article>
+                <article className="message user" ref={rectangle}>
+                  <div className="user-message-body" ref={rectangle}>
+                    结论如何
+                  </div>
                 </article>
               </div>
             </div>
@@ -186,6 +221,11 @@ async function fixture(resumeAtRoot = false) {
           </div>
         )}
         <textarea defaultValue={id} />
+        {localActive && (
+          <button type="button" aria-expanded={count > 0} onClick={() => setCount(count + 1)}>
+            附近的工具结果
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -247,6 +287,7 @@ async function fixture(resumeAtRoot = false) {
       options: {
         loading?: boolean;
         readable?: boolean;
+        restoreInteractive?: boolean;
         visible?: boolean;
         scope?: string;
         revision?: string;
@@ -280,6 +321,7 @@ async function fixture(resumeAtRoot = false) {
                 scope: options.scope ?? 'store/window',
                 revision: options.revision ?? '1',
                 readActive: options.readable ?? true,
+                restoreInteractive: options.restoreInteractive,
                 warmViewport: options.withWarmViewport,
               }}
             >
@@ -342,7 +384,18 @@ test('oversized live history keeps a scoped passive viewport and hands off to th
     expect(preview.textContent).toContain('Live answer in A');
     expect(preview.textContent).toContain('real code');
     expect(preview.textContent).not.toContain('stale tool status');
+    expect(preview.querySelector('span.agent-turn-summary')?.textContent).toBe('用时 49 秒');
+    expect(preview.querySelector('span.conversation-trace-trigger')?.textContent).toBe('工具执行');
+    expect(preview.querySelector('.message-meta time')?.textContent).toBe('昨天 23:35');
+    expect(preview.querySelector('.message-copy svg path')?.getAttribute('d')).toBe('M1 1h7v7H1z');
+    expect(preview.querySelector<HTMLElement>('.user-message-body')?.style.width).toBe('600px');
     expect(preview.querySelectorAll('button, a[href], img')).toHaveLength(0);
+    expect(preview.querySelector('.prompt-markdown')?.hasAttribute('data-expanded')).toBe(true);
+    const crop = preview.querySelector<HTMLElement>('.prompt-markdown-viewport')!;
+    expect(crop.style.getPropertyValue('--prompt-line-trim')).toBe('6px');
+    expect(
+      preview.querySelector('span.prompt-markdown-toggle[aria-hidden="true"]')?.textContent,
+    ).toBe('Collapse prose');
     expect(replacement.closest('fieldset')?.hasAttribute('inert')).toBe(true);
     expect(f.reads.has('a')).toBe(false);
 
@@ -409,6 +462,30 @@ test('display restoration is visible to its owner while the retained tree stays 
     } finally {
       await f.close();
     }
+  }
+});
+
+test('live edits to a small retained transcript do not prevent immediate local disclosure', async () => {
+  const f = await fixture();
+  try {
+    const options = { restoreInteractive: true, accounted: false };
+    const original = await f.render('a', { ...options, text: 'Original body' });
+    await f.render('a', { ...options, text: 'An additional streamed paragraph before switching' });
+    await f.render('b', options);
+    expect(original.isConnected).toBe(false);
+    const returning = await f.render('a', { ...options, loading: true, readable: false });
+    expect(returning).toBe(original);
+    expect(returning.textContent).toContain('An additional streamed paragraph before switching');
+    expect(f.reads.has('a')).toBe(false);
+    const toggle = returning.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    await act(async () =>
+      returning.querySelector<HTMLButtonElement>('button:not([aria-expanded])')!.click(),
+    );
+    expect(f.calls).toEqual([]);
+  } finally {
+    await f.close();
   }
 });
 

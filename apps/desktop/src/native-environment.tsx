@@ -2,6 +2,7 @@ import { type BackgroundExecutionItem, ClientError } from '@kite-ai/client';
 import { type BackgroundExecutionSummary, BackgroundExecutions } from '@kite-ai/ui/desktop';
 import {
   type ReactNode,
+  startTransition,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -11,11 +12,18 @@ import {
 import type { NativeBackgroundChild } from './background-bridge';
 import { type NativeAgentActivity, nativeAgentActivities } from './native-agent-activity';
 import { readNativeBackground, readNativeBackgroundChild } from './native-background';
-import type { NativeBridge, NativeCallerMetadata, NativeSelection } from './native-bridge';
+import type {
+  NativeBridge,
+  NativeCallerMetadata,
+  NativeHistoryChange,
+  NativeSelection,
+} from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
+import { sameNativeDisplayValue } from './native-display-cache';
 import { estimateNativeSnapshotBytes } from './native-history-cache';
 import { readNativeShellCommand } from './native-job-output';
 import { NativeMarkdownOwner } from './native-markdown';
+import { afterNativePresentation } from './native-presentation-frame';
 import { NativeSessionRecovery } from './native-session-recovery';
 import { NativeShellDetail } from './native-shell-detail';
 
@@ -61,7 +69,7 @@ type Child = {
   error?: string;
 };
 
-type ObservedChild = { facts: NativeBackgroundChild; observedAt: number };
+type ObservedChild = { scope: string; facts: NativeBackgroundChild; observedAt: number };
 
 /** Retain verified display identity across directory reads with the same content. */
 function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgroundChild) {
@@ -76,7 +84,7 @@ function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgr
     // read watermark, which can advance without any change to this output.
     const { output: _body, snapshotCursor: _cursor, ...metadata } = entry.snapshot;
     const { output: _priorBody, snapshotCursor: _priorCursor, ...priorMetadata } = prior.snapshot;
-    return JSON.stringify(metadata) === JSON.stringify(priorMetadata) ? prior : entry;
+    return sameNativeDisplayValue(metadata, priorMetadata) ? prior : entry;
   });
   const sameOutputs =
     modelOutputs.length === previous.modelOutputs.length &&
@@ -84,9 +92,7 @@ function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgr
   const previousMessages = new Map(previous.messages.map((message) => [message.id, message]));
   const messages = next.messages.map((message) => {
     const prior = previousMessages.get(message.id);
-    return prior && (message === prior || JSON.stringify(message) === JSON.stringify(prior))
-      ? prior
-      : message;
+    return prior && sameNativeDisplayValue(message, prior) ? prior : message;
   });
   const sameMessages =
     messages.length === previous.messages.length &&
@@ -99,7 +105,7 @@ function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgr
       afterSeq: _priorAfterSeq,
       ...priorDisplay
     } = previous;
-    if (JSON.stringify(display) === JSON.stringify(priorDisplay)) return previous;
+    if (sameNativeDisplayValue(display, priorDisplay)) return previous;
   }
   return {
     ...next,
@@ -264,6 +270,7 @@ export function useNativeEnvironment({
   controlUnavailable = false,
   executionUnconfirmed = false,
   paused = false,
+  holdDirectory = false,
   summaryVisible = true,
   submissions,
   onChanged,
@@ -286,6 +293,8 @@ export function useNativeEnvironment({
   executionUnconfirmed?: boolean;
   /** A known selection handoff pauses IO while retaining the displayed card. */
   paused?: boolean;
+  /** A first screen is being rendered. Exact child readers keep their own scope. */
+  holdDirectory?: boolean;
   summaryVisible?: boolean;
   submissions?: readonly NativeCallerMetadata[];
   plan?: ReactNode;
@@ -343,6 +352,7 @@ export function useNativeEnvironment({
   >(undefined);
   const awaitingFreshRead = !!rawView && pausedObservation.current?.view === rawView;
   const view = rawView && (paused || awaitingFreshRead) ? { ...rawView, busy: true } : rawView;
+  const deferDirectory = holdDirectory && !awaitingFreshRead;
   useLayoutEffect(() => {
     if (paused) pausedObservation.current = { view: rawView, read: pendingRead.current };
     // A replacement read/error owns the new raw object. Its preceding effect
@@ -376,6 +386,49 @@ export function useNativeEnvironment({
   latest.current = view;
   const readable = useRef(!unavailable && !paused && !awaitingFreshRead);
   readable.current = !unavailable && !paused && !awaitingFreshRead;
+  const childCacheKey = (sessionId: string, executionId: string | undefined) =>
+    JSON.stringify([generation, historyEpoch, storeId, rootSessionId, sessionId, executionId]);
+  function cachedChild(
+    sessionId: string,
+    executionId: string,
+    facts: Facts | undefined,
+  ): ObservedChild | undefined {
+    const cached = childCache.current.get(childCacheKey(sessionId, executionId));
+    if (!cached) return;
+    // A new selection of the same root can still present this exact cached child.
+    // Main independently verifies the current selection and carrier before any fresh read.
+    if (!facts) return cached;
+    const item = facts?.items.find(
+      (entry) => entry.execution.id === executionId && entry.execution.childSessionId === sessionId,
+    );
+    if (
+      item?.childSession?.contextSelectionId === cached.facts.session.contextSelectionId &&
+      item?.childRun?.id === cached.facts.item.childRun?.id &&
+      item?.execution.originStoreId === cached.facts.item.execution.originStoreId &&
+      item?.session.id === cached.facts.item.session.id
+    )
+      return cached;
+    return undefined;
+  }
+  function rememberChild(job: ChildJob, facts: NativeBackgroundChild, observedAt: number) {
+    const key = childCacheKey(job.sessionId, job.executionId);
+    const entries = childCache.current;
+    const bytes = estimateNativeSnapshotBytes(facts, 16 * 1024 * 1024);
+    // Keep a small admitted first screen if a full transcript exceeds the budget.
+    if (bytes > 16 * 1024 * 1024) {
+      if (entries.get(key)?.facts.session.contextSelectionId !== facts.session.contextSelectionId)
+        entries.delete(key);
+      return;
+    }
+    entries.delete(key);
+    entries.set(key, { scope: job.scope, facts, bytes, observedAt });
+    let total = [...entries.values()].reduce((sum, entry) => sum + entry.bytes, 0);
+    while (entries.size > 12 || total > 64 * 1024 * 1024) {
+      const oldest = entries.keys().next().value!;
+      total -= entries.get(oldest)!.bytes;
+      entries.delete(oldest);
+    }
+  }
   const controlBlocked = controlUnavailable || executionUnconfirmed;
   const control = useRef({
     unavailable: unavailable || paused,
@@ -413,7 +466,8 @@ export function useNativeEnvironment({
     if (!bridge || !scope || !storeId || !rootSessionId || !viewSelection || !cacheKey) return;
     const display =
       latest.current?.scope === scope ? latest.current.display : cache.current.get(cacheKey);
-    if (paused) return;
+    // A resumed directory must become readable before it can release child reads.
+    if (paused || deferDirectory) return;
     if (unavailable) {
       setView({ scope, display, busy: false, error: 'environment_unavailable' });
       return;
@@ -424,12 +478,13 @@ export function useNativeEnvironment({
     }
     const abort = new AbortController();
     directoryQueued.current = false;
-    setView({
-      scope,
-      display,
-      facts: latest.current?.scope === scope ? latest.current.facts : undefined,
-      busy: true,
-    });
+    if (!awaitingFreshRead)
+      setView({
+        scope,
+        display,
+        facts: latest.current?.scope === scope ? latest.current.facts : undefined,
+        busy: true,
+      });
     const promise = readNativeBackground({
       bridge,
       generation,
@@ -502,6 +557,7 @@ export function useNativeEnvironment({
     directoryTick,
     unavailable,
     paused,
+    deferDirectory,
   ]);
   useEffect(() => {
     const before = lastDirectoryRevision.current;
@@ -510,13 +566,14 @@ export function useNativeEnvironment({
       before.scope !== scope ||
       (before.revision === revision && before.refresh === refresh) ||
       unavailable ||
-      paused
+      paused ||
+      deferDirectory
     )
       return;
     if (pendingRead.current?.scope === scope || stopBusy.current?.scope === scope)
       directoryQueued.current = true;
     else setDirectoryTick((value) => value + 1);
-  }, [scope, revision, refresh, unavailable, paused]);
+  }, [scope, revision, refresh, unavailable, paused, deferDirectory]);
 
   async function runChild(job: ChildJob) {
     if (job.running) return;
@@ -570,33 +627,9 @@ export function useNativeEnvironment({
           job.title = item?.childSession?.title ?? job.title;
           job.directoryFacts = facts;
           if (job.queuedDirectoryFacts === facts) job.queued = false;
-          if (item && !job.facts && !job.cached)
-            job.cached = childCache.current.get(
-              JSON.stringify([
-                generation,
-                historyEpoch,
-                storeId,
-                rootSessionId,
-                job.sessionId,
-                job.executionId,
-              ]),
-            );
-          if (item && !job.facts && job.cached) {
-            const owner = new NativeMarkdownOwner(job.abort.signal);
-            try {
-              for (const entry of job.cached.facts.modelOutputs)
-                await owner.prepare(entry.snapshot);
-              job.abort.signal.throwIfAborted();
-              if (childJob.current !== job || live.current !== job.scope || !readable.current) {
-                owner.dispose();
-                return;
-              }
-            } catch (cause) {
-              owner.dispose();
-              throw cause;
-            }
-            job.markdown?.dispose();
-            job.markdown = owner;
+          if (!job.facts && !job.cached)
+            job.cached = cachedChild(job.sessionId, job.executionId, facts);
+          if (!job.facts && job.cached) {
             job.facts = job.cached.facts;
             job.observedAt = job.cached.observedAt;
             setChild({
@@ -609,8 +642,7 @@ export function useNativeEnvironment({
               observedAt: job.observedAt,
             });
           }
-          const previousDisplay = job.facts;
-          const verified = await readNativeBackgroundChild({
+          const childRequest = {
             bridge,
             generation,
             storeId,
@@ -621,6 +653,40 @@ export function useNativeEnvironment({
             isCurrent: () =>
               readable.current && live.current === job.scope && childJob.current === job,
             environment: { rootSessionId, viewSelection },
+          };
+          if (!job.facts && root?.canReadHistoryPreviews) {
+            const recent = await readNativeBackgroundChild({
+              ...childRequest,
+              preview: true,
+            }).catch(() => undefined);
+            job.abort.signal.throwIfAborted();
+            if (!childRequest.isCurrent()) return;
+            if (
+              recent?.messages.some(
+                (message) =>
+                  (message.role === 'assistant' || message.role === 'user') &&
+                  message.content.trim(),
+              )
+            ) {
+              job.facts = recent;
+              job.observedAt = Date.now();
+              rememberChild(job, recent, job.observedAt);
+              setChild({
+                scope: job.scope,
+                sessionId: job.sessionId,
+                executionId: job.executionId,
+                title: recent.session.title,
+                loading: true,
+                facts: recent,
+                observedAt: job.observedAt,
+              });
+              await afterNativePresentation(window);
+              if (!childRequest.isCurrent()) return;
+            }
+          }
+          const previousDisplay = job.facts;
+          const verified = await readNativeBackgroundChild({
+            ...childRequest,
             incremental: !full,
             previous: !full ? previousDisplay : undefined,
           });
@@ -654,51 +720,33 @@ export function useNativeEnvironment({
           job.facts = result;
           job.observedAt = observedAt;
           job.cached = undefined;
-          if (full || result !== previousDisplay) {
-            const key = JSON.stringify([
-              generation,
-              historyEpoch,
-              storeId,
-              rootSessionId,
-              job.sessionId,
-              job.executionId,
-            ]);
-            // Bound all retained strings and metadata, including tool arguments and
-            // source IDs, without serializing full bodies or allocating wire copies.
-            const bytes = estimateNativeSnapshotBytes(result);
-            childCache.current.delete(key);
-            if (bytes <= 16 * 1024 * 1024)
-              childCache.current.set(key, { facts: result, bytes, observedAt });
-            let total = [...childCache.current.values()].reduce(
-              (sum, entry) => sum + entry.bytes,
-              0,
-            );
-            while (childCache.current.size > 12 || total > 64 * 1024 * 1024) {
-              const oldest = childCache.current.keys().next().value!;
-              total -= childCache.current.get(oldest)!.bytes;
-              childCache.current.delete(oldest);
-            }
-          }
-          setChild((current) =>
-            current?.facts === result &&
-            current.title === job.title &&
-            !current.loading &&
-            !current.error
-              ? current
-              : {
-                  scope: job.scope,
-                  sessionId: job.sessionId,
-                  executionId: job.executionId,
-                  title: job.title,
-                  loading: false,
-                  facts: result,
-                  observedAt,
-                },
+          if (full || result !== previousDisplay) rememberChild(job, result, observedAt);
+          startTransition(() =>
+            setChild((current) => {
+              if (
+                live.current !== job.scope ||
+                childJob.current !== job ||
+                job.facts !== result ||
+                (current?.facts === result &&
+                  current.title === job.title &&
+                  !current.loading &&
+                  !current.error)
+              )
+                return current;
+              return {
+                scope: job.scope,
+                sessionId: job.sessionId,
+                executionId: job.executionId,
+                title: job.title,
+                loading: false,
+                facts: result,
+                observedAt,
+              };
+            }),
           );
         } catch (cause) {
-          // A failed full calibration cannot turn cached data into a verified
-          // prefix for this visit. The next revision must retry the whole read.
-          if (full) job.full = true;
+          // The next revision revalidates the whole history after a failed read.
+          job.full = true;
           if (
             readable.current &&
             !job.abort.signal.aborted &&
@@ -733,15 +781,32 @@ export function useNativeEnvironment({
       awaitingFreshRead
     )
       return;
-    const retained =
+    const active = childJob.current;
+    if (
+      active?.scope === scope &&
+      active.sessionId === sessionId &&
+      (executionId === undefined || active.executionId === executionId) &&
+      !active.abort.signal.aborted
+    )
+      return;
+    const previous =
       executionId !== undefined &&
       child?.scope === scope &&
       child.sessionId === sessionId &&
       child.executionId === executionId &&
       child.facts &&
       child.observedAt !== undefined
-        ? { facts: child.facts, observedAt: child.observedAt }
+        ? { scope, facts: child.facts, observedAt: child.observedAt }
         : undefined;
+    const retained =
+      previous ??
+      (executionId
+        ? cachedChild(
+            sessionId,
+            executionId,
+            latest.current?.scope === scope ? latest.current.facts : undefined,
+          )
+        : undefined);
     childNavigation.current = { scope, sessionId, executionId };
     childRead.current?.abort();
     const abort = new AbortController();
@@ -761,12 +826,27 @@ export function useNativeEnvironment({
       abort,
       running: false,
       queued: true,
-      full: true,
+      // The same live selection can continue its previously verified stable prefix.
+      full: !root?.canReadHistoryPreviews || retained?.scope !== scope,
       cached: retained,
     };
     childJob.current = job;
-    setChild({ scope, sessionId, executionId, title: job.title, loading: true, ...retained });
+    setChild({
+      scope,
+      sessionId,
+      executionId,
+      title: job.title,
+      loading: true,
+      facts: retained?.facts,
+      observedAt: retained?.observedAt,
+    });
     void runChild(job);
+  }
+  function closeChild() {
+    childNavigation.current = undefined;
+    childRead.current?.abort();
+    childJob.current = undefined;
+    setChild(undefined);
   }
   function retryChild(target: Child, refreshDirectory = false) {
     const navigation = childNavigation.current;
@@ -839,7 +919,7 @@ export function useNativeEnvironment({
       current?.display ??
       (cacheKey || previewKey ? cache.current.get(cacheKey ?? previewKey!) : undefined),
     stale = !!current?.error || (!paused && unavailable),
-    busy = !stale && (paused || !current?.facts || current.busy || controlBlocked);
+    busy = !stale && (paused || holdDirectory || !current?.facts || current.busy || controlBlocked);
   const shellReadAvailable =
     !!bridge && !!scope && readable.current && !stale && !!(current?.facts || current?.busy);
   const labels = useRef<{ scope: string; names: Map<string, string> } | undefined>(undefined);
@@ -1050,6 +1130,41 @@ export function useNativeEnvironment({
 
   return {
     child: visibleChild,
+    advanceChild: (notice: NativeHistoryChange) => {
+      const job = childJob.current;
+      if (
+        !job ||
+        job.scope !== scope ||
+        job.sessionId !== notice.sessionId ||
+        notice.generation !== generation ||
+        notice.storeId !== storeId ||
+        notice.viewSelection !== viewSelection ||
+        notice.historyEpoch !== historyEpoch
+      )
+        return;
+      job.queued = true;
+      void runChild(job);
+    },
+    childForTab: (sessionId: string, executionId?: string): Child | undefined => {
+      if (
+        visibleChild?.sessionId === sessionId &&
+        (executionId === undefined || visibleChild.executionId === executionId)
+      )
+        return visibleChild;
+      if (!scope || !executionId || unavailable) return;
+      const cached = cachedChild(sessionId, executionId, current?.facts);
+      return cached
+        ? {
+            scope,
+            sessionId,
+            executionId,
+            title: cached.facts.session.title,
+            loading: true,
+            facts: cached.facts,
+            observedAt: cached.observedAt,
+          }
+        : undefined;
+    },
     agentActivities: display?.agents ?? [],
     childAgentIconSlots: display?.childAgentIconSlots ?? emptyChildAgentIconSlots,
     approvalOwners:
@@ -1074,15 +1189,22 @@ export function useNativeEnvironment({
           }) ?? [])
         : [],
     childScope: scope,
+    childDisplayAvailable: !!scope && !unavailable && !paused,
     childReadAvailable: !!bridge && !!scope && !unavailable && !paused && !awaitingFreshRead,
     childNavigationAvailable: !!bridge && !!scope && !paused,
     childObservationUnavailable: unavailable,
     openChild,
-    closeChild: () => {
-      childNavigation.current = undefined;
-      childRead.current?.abort();
-      childJob.current = undefined;
-      setChild(undefined);
+    closeChild,
+    closeChildIfOwned: (owner: { scope?: string; sessionId: string; executionId?: string }) => {
+      const target = childNavigation.current;
+      if (
+        !target ||
+        target.scope !== owner.scope ||
+        target.sessionId !== owner.sessionId ||
+        (owner.executionId !== undefined && target.executionId !== owner.executionId)
+      )
+        return;
+      closeChild();
     },
     refreshChild: () => {
       if (visibleChild) retryChild(visibleChild, true);

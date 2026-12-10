@@ -49,7 +49,8 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   openFile?: (path: string, line?: number) => void;
   fileRootUri?: string;
 }) {
-  const { readActive } = useConversationActivity();
+  const { readActive, localActive } = useConversationActivity();
+  const canToggle = readActive || localActive === true;
   const blocked = useReadGate();
   const root = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
@@ -76,7 +77,9 @@ export const PromptMarkdown = memo(function PromptMarkdown({
     const content = element?.querySelector('.typeset-chat');
     const viewport = content?.parentElement;
     const toggle = controls.current;
-    if (!readActive || !element || !content || !viewport || !toggle) return;
+    // The text is already admitted for display. Its crop depends only on its
+    // geometry, even when the surrounding history reader is catching up.
+    if (!element || !content || !viewport || !toggle) return;
     if (!text) {
       setLineTrim(undefined);
       return;
@@ -109,14 +112,18 @@ export const PromptMarkdown = memo(function PromptMarkdown({
       new view.ResizeObserver(([entry]) => {
         if (entry) measure(entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height);
       });
-    if (observer) observer.observe(content);
-    else resize();
+    if (observer) {
+      observer.observe(content);
+      // Measure a likely long prompt before its first paint. ResizeObserver still
+      // catches changes after scrolling, resizing or a late font becoming available.
+      if (text.length >= 240 || text.split('\n', 9).length === 9) resize();
+    } else resize();
     view.addEventListener('resize', resize);
     return () => {
       observer?.disconnect();
       view.removeEventListener('resize', resize);
     };
-  }, [text, readActive]);
+  }, [text]);
   useLayoutEffect(() => {
     if (expanded && revealing.current) {
       revealing.current.scrollIntoView?.({ block: 'nearest' });
@@ -136,7 +143,7 @@ export const PromptMarkdown = memo(function PromptMarkdown({
         style={overflow ? ({ '--prompt-line-trim': `${lineTrim}px` } as CSSProperties) : undefined}
         onFocusCapture={(event) => {
           // Keyboard navigation must reveal a link or code action hidden by the crop.
-          if (!readActive || blocked || expanded || !overflow) return;
+          if (!canToggle || blocked || expanded || !overflow) return;
           const target = event.target.getBoundingClientRect();
           if (target.bottom > event.currentTarget.getBoundingClientRect().bottom) {
             revealing.current = event.target;
@@ -173,9 +180,9 @@ export const PromptMarkdown = memo(function PromptMarkdown({
             aria-label={expanded ? '收起用户消息' : '展开用户消息'}
             aria-controls={id}
             aria-expanded={expanded}
-            disabled={!readActive}
+            disabled={!canToggle}
             onClick={() => {
-              if (!readActive || blocked) return;
+              if (!canToggle || blocked) return;
               collapsing.current = expanded;
               setExpanded(!expanded);
             }}

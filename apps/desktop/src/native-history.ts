@@ -1,6 +1,7 @@
 import type { Message } from '@kite-ai/client';
 import type { NativeBridge, NativeHistoryChange, NativeSelection } from './native-bridge';
 import { NativeHistoryCache } from './native-history-cache';
+import { afterNativePresentation } from './native-presentation-frame';
 import { nativeReadDeadline } from './native-read-deadline';
 
 export type HistoryState = {
@@ -8,6 +9,8 @@ export type HistoryState = {
   phase: 'loading' | 'complete' | 'unavailable';
   /** The fixed snapshot is readable while newer durable changes are still arriving. */
   baselineReady: boolean;
+  /** A recent, read-only suffix is visible while the full baseline is assembled. */
+  recentReady?: boolean;
   highWaterSeq?: string;
   cursor?: string;
   error?: string;
@@ -22,6 +25,11 @@ type HistoryScope = {
   contextSelectionId?: string;
   previews?: boolean;
 };
+
+export function recentHistoryAfterSeq(upperSeq: string) {
+  const upper = BigInt(upperSeq);
+  return upper > 320n ? String(upper - 48n) : undefined;
+}
 
 function isHistoryChange(scope: HistoryScope | undefined, notice: NativeHistoryChange) {
   return (
@@ -43,6 +51,7 @@ export class NativeHistory {
   private cursor?: string;
   private revision?: number;
   private baselineReady = false;
+  private recentReady = false;
   private messages: Message[] = [];
   private positions = new Map<string, number>();
   private readonly inlineReasoningVersions = new WeakMap<Message, string>();
@@ -55,9 +64,11 @@ export class NativeHistory {
   state: HistoryState = { messages: [], phase: 'loading', baselineReady: false };
   private bridge: NativeBridge;
   private changed: (value: HistoryState) => void;
-  constructor(bridge: NativeBridge, changed: (value: HistoryState) => void) {
+  private readonly presentRecent: boolean;
+  constructor(bridge: NativeBridge, changed: (value: HistoryState) => void, presentRecent = false) {
     this.bridge = bridge;
     this.changed = changed;
+    this.presentRecent = presentRecent;
   }
   private publish(phase: HistoryState['phase'], highWaterSeq?: string, error?: string) {
     // A whole applied cursor is reusable even while newer batches keep the page loading.
@@ -74,6 +85,7 @@ export class NativeHistory {
       messages: this.messages,
       phase,
       baselineReady: this.baselineReady,
+      ...(this.recentReady ? { recentReady: true } : {}),
       highWaterSeq,
       cursor: this.cursor,
       error,
@@ -85,6 +97,7 @@ export class NativeHistory {
     this.revision = undefined;
     this.cursor = undefined;
     this.baselineReady = false;
+    this.recentReady = false;
     if (this.run && this.scope) {
       this.run.canceled = true;
       void this.bridge
@@ -291,6 +304,57 @@ export class NativeHistory {
         BigInt(saved.upperSeq) <= BigInt(upperSeq)
           ? { afterCursor: saved.cursor, upperCursor: target.baselineCursor }
           : undefined;
+      const recentAfterSeq =
+        this.presentRecent && scope.previews && !this.messages.length
+          ? recentHistoryAfterSeq(upperSeq)
+          : undefined;
+      if (recentAfterSeq) {
+        // Sequence slots are shared with commands. This bounded suffix may be
+        // sparse, so the same fixed high-water baseline still follows it.
+        const lower = BigInt(recentAfterSeq);
+        const recent = await nativeReadDeadline(
+          this.bridge.request({
+            method: 'messages',
+            generation: scope.generation,
+            sessionId: scope.sessionId,
+            expectedStoreId: scope.storeId,
+            readId: run.readId,
+            afterSeq: recentAfterSeq,
+            upperSeq,
+            limit: 200,
+            previews: true,
+          }),
+        ).catch(() => undefined);
+        if (run.canceled || this.scope !== scope) return;
+        if (
+          recent &&
+          'messages' in recent &&
+          recent.highWaterSeq === upperSeq &&
+          recent.nextAfterSeq === null &&
+          !recent.changes &&
+          recent.messages.some((message) => message.role === 'assistant' || message.role === 'user')
+        ) {
+          const ids = new Set<string>();
+          let last = lower;
+          for (const message of recent.messages) {
+            const seq = BigInt(message.seq);
+            if (
+              message.sessionId !== scope.sessionId ||
+              ids.has(message.id) ||
+              seq <= last ||
+              seq > BigInt(upperSeq)
+            )
+              throw Error('history_page_sequence_mismatch');
+            last = seq;
+            ids.add(message.id);
+          }
+          this.install(recent.messages.map((message) => this.retain(message, run.readId)));
+          this.recentReady = true;
+          this.publish('loading', upperSeq);
+          if (typeof window !== 'undefined') await afterNativePresentation(window);
+          if (run.canceled || this.scope !== scope) return;
+        }
+      }
       for (;;) {
         const page = await nativeReadDeadline(
           this.bridge.request({
@@ -358,6 +422,7 @@ export class NativeHistory {
       // EOF proves the complete reading, including removal or replacement of older records.
       this.install([...scanned.values()].map((message) => this.retain(message, run.readId)));
       this.baselineReady = true;
+      this.recentReady = false;
       this.cursor = target.baselineCursor;
       if (target.cursor !== target.baselineCursor) this.wanted ??= target;
       this.publish(this.wanted ? 'loading' : 'complete', upperSeq);

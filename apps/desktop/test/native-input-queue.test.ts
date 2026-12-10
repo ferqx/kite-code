@@ -69,8 +69,12 @@ function fixture() {
     data = memoryPrivateData();
   let beforePost: (() => Promise<void>) | undefined;
   const client = {
-    serverInfo: { storeId: 'store', subjectId: 'user', capabilities: ['pending_input_queue'] },
-    getView: async (sessionId: string) => ({
+    serverInfo: {
+      storeId: 'store',
+      subjectId: 'user',
+      capabilities: ['pending_input_queue', 'session_state'],
+    },
+    getSessionState: async (sessionId: string) => ({
       storeId: current.storeId,
       session: {
         id: sessionId,

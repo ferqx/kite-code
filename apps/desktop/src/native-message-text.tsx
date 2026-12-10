@@ -1,6 +1,6 @@
 import type { Message } from '@kite-ai/client';
-import { Button, Spinner, useConversationReadActive } from '@kite-ai/ui/desktop';
-import { useEffect, useRef, useState } from 'react';
+import { Button, ConversationActivityContext, Spinner } from '@kite-ai/ui/desktop';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
 import { nativeReadDeadline } from './native-read-deadline';
@@ -32,6 +32,8 @@ export function NativeMessageText({
   childHandle,
   projectText,
   readOnOpen = false,
+  allowCurrentRead = false,
+  toolOutput = false,
 }: {
   bridge: NativeBridge;
   generation: number;
@@ -45,8 +47,12 @@ export function NativeMessageText({
   childHandle?: string;
   projectText?: (text: string) => string | undefined;
   readOnOpen?: boolean;
+  allowCurrentRead?: boolean;
+  toolOutput?: boolean;
 }) {
-  const readActive = useConversationReadActive();
+  const activity = useContext(ConversationActivityContext);
+  const readActive =
+    activity.readActive || (allowCurrentRead && activity.retention?.isPaused() === false);
   const { id, sessionId, seq, deferredText } = message;
   const byteLength = Number(deferredText?.bytes);
   const sha256 = deferredText?.sha256;
@@ -188,11 +194,12 @@ export function NativeMessageText({
   ]);
   const complete =
     state.text === undefined ? undefined : projectText ? projectText(state.text) : state.text;
-  const previewText = readOnOpen
-    ? undefined
-    : projectText
-      ? message.content
-      : message.content.slice(0, 360);
+  const previewText =
+    readOnOpen && !toolOutput
+      ? undefined
+      : projectText
+        ? message.content
+        : message.content.slice(0, 360);
   const start = page * displayCharacters;
   const safeBoundary = (position: number) =>
     complete && /[\uD800-\uDBFF]/.test(complete[position - 1] ?? '') ? position - 1 : position;
@@ -205,10 +212,10 @@ export function NativeMessageText({
         </pre>
       )}
       {readOnOpen && canRead && state.text === undefined && !state.failed && (
-        <Spinner aria-label="读取文件" />
+        <Spinner aria-label={toolOutput ? '读取工具结果' : '读取文件'} />
       )}
       {readOnOpen && (state.failed || (state.text !== undefined && complete === undefined)) && (
-        <p role="status">无法读取已保存的计划。</p>
+        <p role="status">{toolOutput ? '无法读取完整工具结果。' : '无法读取已保存的计划。'}</p>
       )}
       {!automatic && state.text === undefined && (!readOnOpen || state.failed) && (
         <Button

@@ -9,6 +9,9 @@ import { verifyFirstActivation } from './child-first-activation';
 import type { SqliteOperations } from './operations';
 import { outputCollectionActionEffect, outputCollectorEffect } from './output-collection';
 
+const backgroundShellInput = `origin_tool.adapter_id='shell.execute'
+  AND origin_tool.definition_version='1' AND json_type(origin_tool.intent_json,'$.background')='true'`;
+
 function decimal(value: string | undefined, fallback: string) {
   const text = value ?? fallback;
   if (
@@ -39,6 +42,7 @@ export function readBackgroundExecutions(
           'snapshotCursor',
           'limit',
           'includeSourceTool',
+          'projection',
         ].includes(key),
     )
   )
@@ -51,6 +55,22 @@ export function readBackgroundExecutions(
       throw new AgentError('invalid_page');
   if (input.includeSourceTool !== undefined && typeof input.includeSourceTool !== 'boolean')
     throw new AgentError('invalid_page');
+  if (
+    input.projection !== undefined &&
+    (!input.rootSessionId ||
+      input.executionId ||
+      !['children', 'environment'].includes(input.projection))
+  )
+    throw new AgentError('invalid_page');
+  const projection =
+    input.projection === 'children'
+      ? 'AND e.child_session_id IS NOT NULL'
+      : input.projection === 'environment'
+        ? `AND (e.child_session_id IS NOT NULL OR
+            (e.adapter_id='shell.command' AND e.definition_version='1' AND
+              ((origin_tool.adapter_id='shell.launch' AND origin_tool.definition_version='1') OR
+                (${backgroundShellInput}))))`
+        : '';
   const limit = input.limit ?? 200;
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new AgentError('invalid_page');
   db.db.run('BEGIN');
@@ -72,7 +92,8 @@ export function readBackgroundExecutions(
       `WITH RECURSIVE eligible(id,root_id,workspace_id,restored) AS (
         SELECT r.id,r.id,r.workspace_id,creator.origin_store_id<>? FROM session r JOIN command creator ON creator.session_id=r.id AND creator.kind='session.create'
         WHERE r.parent_id IS NULL AND r.root_id=r.id AND r.delete_requested=0
-        AND (? IS NULL OR r.workspace_id=?) AND (? IS NULL OR r.id=?)
+        ${input.workspaceId === undefined ? '' : 'AND r.workspace_id=?'}
+        ${input.rootSessionId === undefined ? '' : 'AND r.id=?'}
         AND creator.subject_id=?
         UNION
         SELECT child.id,parent.root_id,parent.workspace_id,parent.restored FROM session child JOIN eligible parent ON child.parent_id=parent.id
@@ -87,8 +108,7 @@ export function readBackgroundExecutions(
       e.parent_execution_id,e.predecessor_execution_id,e.child_session_id,e.root_session_id,e.cancel_with_parent,e.step_id,e.call_id,e.attempt,e.adapter_id,e.definition_version,e.state,
       e.owner_generation,e.cancel_requested,e.cancel_requested_at,e.result_revision,e.delivery,e.delivery_reason,e.delivery_target_session_id,e.context_selection_id,json_extract(e.reference_json,'$.runId') AS reference_run_id,
       origin_tool.id AS source_tool_id,origin_tool.adapter_id AS source_tool_definition_id,origin_tool.definition_version AS source_tool_definition_version,
-      CASE WHEN origin_tool.adapter_id='shell.execute' AND origin_tool.definition_version='1'
-        AND json_type(origin_tool.intent_json,'$.background')='true' THEN 1 END AS source_tool_background,
+      CASE WHEN ${backgroundShellInput} THEN 1 END AS source_tool_background,
        CASE WHEN ?=1 AND e.adapter_id='shell.command' AND e.definition_version='1'
          AND origin_tool.adapter_id='shell.execute' AND origin_tool.definition_version='1'
          AND origin_tool.state='succeeded'
@@ -109,23 +129,22 @@ export function readBackgroundExecutions(
       LEFT JOIN execution origin_tool ON origin_tool.id=e.parent_execution_id AND origin_tool.kind='tool'
       AND origin_tool.session_id=e.session_id AND origin_tool.origin_store_id=e.origin_store_id
       AND origin_tool.root_work_command_id=e.root_work_command_id AND origin_tool.root_work_seq=e.root_work_seq
-      WHERE e.kind='job' AND e.rowid>? AND e.rowid<=? AND (? IS NULL OR e.id=?)
+      WHERE e.kind='job' AND e.rowid>? AND e.rowid<=?
+      ${input.executionId === undefined ? '' : 'AND e.id=?'}
+      ${projection}
       AND (e.origin_store_id=? OR s.restored=1) AND source.origin_store_id=e.origin_store_id AND source.subject_id=?
       AND e.root_session_id=s.root_id AND source.root_work_command_id=e.root_work_command_id AND source.root_work_seq=e.root_work_seq
       AND EXISTS(SELECT 1 FROM command root_work WHERE root_work.id=e.root_work_command_id AND root_work.session_id=s.root_id AND root_work.subject_id=source.subject_id AND root_work.origin_store_id=e.origin_store_id AND root_work.seq=e.root_work_seq)
       ORDER BY e.rowid LIMIT ?`,
       input.expectedStoreId,
-      input.workspaceId ?? null,
-      input.workspaceId ?? null,
-      input.rootSessionId ?? null,
-      input.rootSessionId ?? null,
+      ...(input.workspaceId === undefined ? [] : [input.workspaceId]),
+      ...(input.rootSessionId === undefined ? [] : [input.rootSessionId]),
       input.subjectId,
       input.subjectId,
       input.includeSourceTool ? 1 : 0,
       afterSeq,
       upperSeq,
-      input.executionId ?? null,
-      input.executionId ?? null,
+      ...(input.executionId === undefined ? [] : [input.executionId]),
       input.expectedStoreId,
       input.subjectId,
       limit + 1,

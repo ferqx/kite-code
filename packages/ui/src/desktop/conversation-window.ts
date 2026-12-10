@@ -84,16 +84,20 @@ export type ConversationScrollAnchor = {
   entryKey: string;
   offset: number;
   message?: { id: string; offset: number };
+  keepTailSpace?: true;
 };
 
 /** Persist only a visible entry identity and its position relative to the viewport. */
 export function captureConversationScrollAnchor(
   viewport: HTMLElement,
+  preferProse = false,
 ): ConversationScrollAnchor | undefined {
   if (!viewport.isConnected) return undefined;
   const bounds = viewport.getBoundingClientRect();
   if (bounds.bottom <= bounds.top) return undefined;
   const entries = viewport.querySelectorAll<HTMLElement>(ENTRY_SELECTOR);
+  const selector = preferProse ? `${MESSAGE_SELECTOR}:is(.user,.assistant)` : MESSAGE_SELECTOR;
+  let fallback: { entry: HTMLElement; anchor: ConversationScrollAnchor } | undefined;
   let start = 0;
   let end = entries.length;
   while (start < end) {
@@ -108,7 +112,7 @@ export function captureConversationScrollAnchor(
     const entryKey = entry.dataset.conversationEntryKey;
     if (entryKey !== undefined && position.bottom > bounds.top) {
       const anchor: ConversationScrollAnchor = { entryKey, offset: position.top - bounds.top };
-      for (const message of entry.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)) {
+      for (const message of entry.querySelectorAll<HTMLElement>(selector)) {
         const body = message.getBoundingClientRect();
         if (body.height && body.top < bounds.bottom && body.bottom > bounds.top) {
           anchor.message = { id: message.dataset.messageId!, offset: body.top - bounds.top };
@@ -116,17 +120,23 @@ export function captureConversationScrollAnchor(
           return anchor;
         }
       }
+      if (preferProse) {
+        fallback ??= { entry, anchor };
+        continue;
+      }
       readingEntries.set(viewport, new WeakRef(entry));
       return anchor;
     }
   }
-  return undefined;
+  if (fallback) readingEntries.set(viewport, new WeakRef(fallback.entry));
+  return fallback?.anchor;
 }
 
 /** Compensate the anchor's own movement, never unrelated tail height changes. */
 export function restoreConversationScrollAnchor(
   viewport: HTMLElement,
   anchor: ConversationScrollAnchor,
+  tail?: HTMLElement,
 ) {
   if (!viewport.isConnected || !Number.isFinite(anchor.offset)) return false;
   const bounds = viewport.getBoundingClientRect();
@@ -159,6 +169,7 @@ export function restoreConversationScrollAnchor(
     }
     if (entry) offset = savedMessage.offset;
   }
+  const foundMessage = !!entry;
   if (
     !entry &&
     cached?.dataset.conversationEntryKey === anchor.entryKey &&
@@ -179,9 +190,26 @@ export function restoreConversationScrollAnchor(
   const entryBounds = entry.getBoundingClientRect();
   const delta = entryBounds.top - bounds.top - offset;
   if (!Number.isFinite(delta)) return false;
+  const before = viewport.scrollTop;
+  if (tail && anchor.keepTailSpace && foundMessage) {
+    const desired = before + delta;
+    const height = viewport.clientHeight;
+    const padding = viewport.ownerDocument.defaultView?.getComputedStyle(viewport).paddingBottom;
+    const naturalHeight =
+      tail.getBoundingClientRect().top -
+      bounds.top +
+      before -
+      viewport.clientTop +
+      (Number.parseFloat(padding ?? '') || 0);
+    const reserve = Math.min(height, Math.max(0, Math.ceil(desired + height - naturalHeight)));
+    const size = reserve ? `${reserve}px` : '';
+    if (tail.style.blockSize !== size) tail.style.blockSize = size;
+    const shortfall = Math.ceil(desired + height - viewport.scrollHeight);
+    if (shortfall > 0 && reserve < height)
+      tail.style.blockSize = `${Math.min(height, reserve + shortfall)}px`;
+  }
   let moved = 0;
-  if (delta) {
-    const before = viewport.scrollTop;
+  if (delta || viewport.scrollTop !== before) {
     viewport.scrollTop = before + delta;
     moved = viewport.scrollTop - before;
   }

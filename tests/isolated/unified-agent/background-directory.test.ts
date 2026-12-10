@@ -291,6 +291,33 @@ test('public background directory reads all original Jobs beyond history, scopes
     expect(carrier.childSession?.id).toBe(child.childSessionId);
     expect(carrier.childRun?.id).toBe(activation.run.id);
     expect(carrier.run?.id).toBe(run.id);
+    const rootSessionId = carrier.rootSession.id;
+    const children = await client.listAllBackgroundExecutions({
+      rootSessionId,
+      includeSourceTool: true,
+      projection: 'children',
+    });
+    expect(children).toEqual(
+      all.filter((item) => item.rootSession.id === rootSessionId && item.childSession),
+    );
+    expect(
+      await client.listAllBackgroundExecutions({
+        rootSessionId,
+        includeSourceTool: true,
+        projection: 'environment',
+      }),
+    ).toEqual(
+      all.filter(
+        (item) =>
+          item.rootSession.id === rootSessionId &&
+          (item.childSession ||
+            (item.execution.definitionId === 'shell.command' &&
+              item.execution.definitionVersion === '1' &&
+              item.sourceTool?.definitionVersion === '1' &&
+              (item.sourceTool.definitionId === 'shell.launch' ||
+                (item.sourceTool.definitionId === 'shell.execute' && item.sourceTool.background)))),
+      ),
+    );
     const readOnlyDatabase = new Database(join(root, 'test', 'core.db'), { readonly: true });
     const directory = new SqliteOperations(readOnlyDatabase, true);
     try {

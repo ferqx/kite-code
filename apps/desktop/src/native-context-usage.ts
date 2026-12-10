@@ -128,6 +128,7 @@ export function useNativeContextUsage({
   modelBindingDigest,
   modelRevision,
   suspended = false,
+  pauseReads = false,
 }: {
   bridge?: NativeBridge;
   generation: number;
@@ -141,6 +142,7 @@ export function useNativeContextUsage({
   modelBindingDigest?: string;
   modelRevision?: number;
   suspended?: boolean;
+  pauseReads?: boolean;
 }) {
   const storeId = selection?.storeId,
     sessionId = selection?.session.id,
@@ -254,6 +256,7 @@ export function useNativeContextUsage({
   );
   const canStart =
     readable &&
+    !pauseReads &&
     !checkpoint &&
     (historyComplete || target?.kind === 'latest') &&
     !selection?.viewLoading;
@@ -308,6 +311,7 @@ export function useNativeContextUsage({
     if (
       !bridge ||
       !readable ||
+      pauseReads ||
       !storeId ||
       !sessionId ||
       !workspaceId ||
@@ -487,6 +491,7 @@ export function useNativeContextUsage({
   }, [
     bridge,
     readable,
+    pauseReads,
     basis,
     cache,
     displayKey,

@@ -1759,7 +1759,11 @@ export class AgentClient {
   /** Explicit lifecycle handoff. Ordinary history reads never invoke reconciliation. */
   async reconcileSessionState(
     sessionId: string,
-    options: { signal?: AbortSignal; lightweight?: boolean } = {},
+    options: {
+      signal?: AbortSignal;
+      lightweight?: boolean;
+      onOriginalView?: (view: Responses['SessionView']) => void;
+    } = {},
   ): Promise<Responses['SessionView']> {
     this.requireCapability('session_reconciliation');
     const generation = this.connectionGeneration,
@@ -1791,6 +1795,7 @@ export class AgentClient {
       throw new ClientError('session_identity_mismatch');
     const expectedOwnerGeneration = root.session.ownerGeneration;
     if (expectedOwnerGeneration === undefined) throw new ClientError('session_identity_mismatch');
+    options.onOriginalView?.(original);
     const digest = await crypto.subtle.digest(
       'SHA-256',
       new TextEncoder().encode(JSON.stringify([storeId, rootId, expectedOwnerGeneration])),
@@ -2487,10 +2492,10 @@ export class AgentClient {
       options.signal,
     );
   }
-  getView(sessionId: string, options: { signal?: AbortSignal } = {}) {
+  getView(sessionId: string, options: { signal?: AbortSignal; includeMessages?: false } = {}) {
     this.requireConnection();
     return this.fetchJSON(
-      `/v1/sessions/${encodeURIComponent(sessionId)}/view`,
+      `/v1/sessions/${encodeURIComponent(sessionId)}/view${options.includeMessages === false ? '?includeMessages=false' : ''}`,
       'SessionView',
       options,
     );
@@ -3830,6 +3835,7 @@ export class AgentClient {
       workspaceId?: string;
       rootSessionId?: string;
       includeSourceTool?: boolean;
+      projection?: 'children' | 'environment';
       signal?: AbortSignal;
     } = {},
   ) {
@@ -3839,25 +3845,40 @@ export class AgentClient {
     const workspaceId = options.workspaceId,
       rootSessionId = options.rootSessionId,
       signal = options.signal;
-    return collectSnapshotDirectory(
-      (page) => {
-        if (generation !== this.connectionGeneration || this.serverInfo?.storeId !== storeId)
-          throw new ClientError('connection_superseded');
-        return this.listBackgroundExecutions(
-          {
-            storeId,
-            workspaceId,
-            rootSessionId,
-            includeSourceTool: options.includeSourceTool,
-            ...page,
-          },
-          { signal },
-        );
-      },
-      signal,
-      (item) => item.execution.id,
-      25,
-    );
+    const read = (projection: typeof options.projection) =>
+      collectSnapshotDirectory(
+        (page) => {
+          if (generation !== this.connectionGeneration || this.serverInfo?.storeId !== storeId)
+            throw new ClientError('connection_superseded');
+          return this.listBackgroundExecutions(
+            {
+              storeId,
+              workspaceId,
+              rootSessionId,
+              includeSourceTool: options.includeSourceTool,
+              projection,
+              ...page,
+            },
+            { signal },
+          );
+        },
+        signal,
+        (item) => item.execution.id,
+        25,
+      );
+    try {
+      return await read(options.projection);
+    } catch (error) {
+      // Older paired Services reject the optional projection. The existing
+      // scoped directory still supplies the same verified child/Shell facts.
+      if (
+        !options.projection ||
+        !(error instanceof ClientError) ||
+        error.code !== 'invalid_request'
+      )
+        throw error;
+      return read(undefined);
+    }
   }
   async listWorkspaceDirectory(
     input: import('./generated/api').WorkspaceDirectoryQuery,

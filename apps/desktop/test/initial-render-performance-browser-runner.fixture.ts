@@ -237,7 +237,7 @@ const report = {
   toolsPerTurn,
   artifact,
   method:
-    'Trusted click to the first CDP PNG frame with a readable tail. The stable marker requires the complete timeline and unchanged entry keys and height over two frames. History EOF, DOM readiness and paint are measured separately. Message bodies come from a controlled bridge. Churn compares visible tail text against committed input props.',
+    'Trusted click to the first CDP PNG frame with a readable tail. Home requests older rows after the first paint and history EOF. The stable marker checks all entry keys and unchanged height across two frames. History EOF, DOM readiness and paint are measured separately. Message bodies come from a controlled bridge. Churn compares visible tail text against committed input props.',
   cases: [] as unknown[],
   pageDiagnostics: [] as {
     turns: number;
@@ -705,6 +705,28 @@ try {
           clickCount: 1,
         });
       }
+      let fullHistoryRequestedAt: number | undefined;
+      if (!cancel) {
+        await page.waitForFunction(
+          () => {
+            const fixture = window.initialRenderFixture;
+            return (
+              fixture.stage() >= 1 &&
+              fixture.events.some(
+                ({ kind, sessionId }) => kind === 'history:eof' && sessionId === 'large',
+              )
+            );
+          },
+          undefined,
+          { timeout: 120_000 },
+        );
+        if ((await page.evaluate(() => window.initialRenderFixture.stage())) === 1) {
+          fullHistoryRequestedAt = Date.now();
+          const history = page.getByRole('region', { name: '会话消息', exact: true });
+          await history.press('Home');
+          await page.getByRole('button', { name: '回到最新消息', exact: true }).click();
+        }
+      }
       await page.waitForFunction(
         (expected) => window.initialRenderFixture.stage() === expected,
         cancel ? 3 : 2,
@@ -833,6 +855,8 @@ try {
           : undefined,
         firstReadablePaintMs: first ? first.at - click.at : undefined,
         loadedWindowStablePaintMs: complete ? complete.at - click.at : undefined,
+        requestedOlderHistoryPaintMs:
+          complete && fullHistoryRequestedAt ? complete.at - fullHistoryRequestedAt : undefined,
         historyEofMs: eof ? eof.at - click.at : undefined,
         structuralReadyMs: structural ? structural.at - click.at : undefined,
         structuralToReadablePaintMs: structural && first ? first.at - structural.at : undefined,
@@ -873,6 +897,7 @@ try {
       const record = {
         summary,
         click,
+        fullHistoryRequestedAt,
         cancelRequestedAt,
         smallClick,
         colors,
@@ -958,10 +983,17 @@ try {
           const sourceIndex = index;
           return `${sourceIndex % 2 ? 'm' : 'u'}-large-${Math.floor(sourceIndex / 2)}`;
         });
+        const firstIds = initialReadFrames[0]!.messageIds;
+        assert.ok(firstIds.length);
         assert.deepEqual(
-          initialReadFrames[0]!.messageIds,
+          firstIds,
+          expectedIds.slice(-firstIds.length),
+          'initial messages are not the latest ordered suffix',
+        );
+        assert.deepEqual(
+          initialReadFrames.at(-1)!.messageIds,
           expectedIds,
-          'initial DOM did not include the complete timeline',
+          'the complete timeline was not restored in order',
         );
         if (shape === 'long') {
           const bodyCounts = await page.evaluate(() => ({

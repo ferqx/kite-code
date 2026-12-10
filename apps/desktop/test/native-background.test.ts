@@ -1223,7 +1223,7 @@ test('selected live child accepts a newer verified active Model prefix without d
   }
 });
 
-test('incremental child IPC cursor is environment-only, exact and bounded', () => {
+test('child IPC cursor and recent preview stay environment-only and mutually exclusive', () => {
   const request = {
     method: 'background.child.open' as const,
     generation: 1,
@@ -1247,6 +1247,14 @@ test('incremental child IPC cursor is environment-only, exact and bounded', () =
   expect(() => decodeNativeRequest({ ...request, method: 'background.output.open' })).toThrow(
     'invalid_native_request',
   );
+  const preview = { ...request, cursor: undefined, preview: true };
+  expect(decodeNativeRequest(preview)).toMatchObject({ preview: true });
+  for (const invalid of [
+    { ...preview, surface: undefined },
+    { ...preview, cursor: request.cursor },
+    { ...preview, preview: false },
+  ])
+    expect(() => decodeNativeRequest(invalid)).toThrow('invalid_native_request');
 });
 
 function pendingChildDirectoryFixture() {
@@ -1325,6 +1333,99 @@ function pendingChildDirectoryFixture() {
     },
   };
 }
+
+test('selected child recent messages use exact lightweight state and never grant full-body access', async () => {
+  const f = pendingChildDirectoryFixture();
+  f.port.serverInfo!.capabilities.push('session_state', 'message_changes');
+  const tail: Message = {
+    ...f.rows[1]!,
+    status: 'complete',
+    content: 'bounded reply preview',
+    outputBody: {
+      kind: 'model_output',
+      executionId: 'saved-model',
+      complete: true,
+      contentBytes: '20000',
+      reasoningBytes: '0',
+      toolCallCount: 0,
+    },
+  };
+  const tool: Message = {
+    ...f.rows[0]!,
+    id: 'saved-child-tool',
+    seq: '209',
+    role: 'tool',
+    runId: f.item.childRun!.id,
+    sourceIds: ['saved-child-execution'],
+    toolCallId: 'saved-child-call',
+    content: 'saved child list result',
+  };
+  const execution: Execution = {
+    ...f.item.execution,
+    id: 'saved-child-execution',
+    sessionId: 'child',
+    runId: tool.runId,
+    kind: 'tool',
+    status: 'succeeded',
+    definitionId: 'files.list',
+    definitionVersion: '1',
+    toolCallId: tool.toolCallId,
+    result: { outcome: 'succeeded', content: tool.content },
+  };
+  f.port.getSessionState = async (id) => {
+    f.calls.push(`GET child-state ${id}`);
+    return {
+      storeId: 'store',
+      session: { ...f.item.childSession!, nextSeq: '211' },
+      runs: [f.item.childRun!],
+      executions: [execution],
+    } as never;
+  };
+  f.port.listMessages = async (id, options) => {
+    expect(id).toBe('child');
+    expect(options).toMatchObject({ upperSeq: '210', previews: true });
+    if (options?.newestFirst) {
+      expect(options.limit).toBe(24);
+      return structuredClone([{ ...tail, seq: '210' }, tool]);
+    }
+    expect(options).toMatchObject({ afterSeq: '0', limit: 8 });
+    return structuredClone(f.rows);
+  };
+  f.port.getModelOutput = async () => {
+    throw Error('unexpected_model_body');
+  };
+  try {
+    const directory = await f.environment.open('selected-children');
+    const detail = await readNativeBackgroundChild({
+      bridge: f.bridge,
+      generation: 1,
+      storeId: 'store',
+      observationId: directory.observationId,
+      item: f.item,
+      signal: new AbortController().signal,
+      isCurrent: () => true,
+      environment: { rootSessionId: 'root', viewSelection: 1 },
+      preview: true,
+    });
+    expect(detail.messages).toEqual([f.rows[0]!, tool]);
+    expect(detail.preview).toBe(true);
+    expect(detail.upperSeq).toBe('210');
+    expect(detail.control).toBeUndefined();
+    expect(detail.presentation).toMatchObject({
+      tools: [{ messageId: tool.id, executionId: execution.id, status: 'succeeded' }],
+    });
+    expect(detail.presentation?.fileTargets).toBeUndefined();
+    expect(detail.presentation?.textHandles).toBeUndefined();
+    expect(detail.modelOutputs).toEqual([]);
+    expect(f.calls.filter((call) => call === 'GET child-state child')).toHaveLength(1);
+    expect(f.calls).not.toContain('GET execution parent-tool');
+    expect(f.calls).not.toContain(`GET execution ${execution.id}`);
+    expect(f.calls).not.toContain('GET child-view child');
+  } finally {
+    f.environment.release();
+    f.main.release();
+  }
+});
 
 test('pending same-scope directory permits only fresh exact child readonly from its prior complete observation', async () => {
   const f = pendingChildDirectoryFixture();

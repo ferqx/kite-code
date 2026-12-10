@@ -542,28 +542,41 @@ export function renderNativeToolGroup(
     model: (typeof group)[number],
     expanded: boolean | undefined,
     onToggle: (open: boolean) => void,
-  ) => (
-    <ToolActivity
-      aggregate={false}
-      inTrace={controls.inTrace}
-      directTraceDetails={controls.directTraceDetails}
-      traceSummaryTitle={controls.traceSummaryTitle}
-      parentDisclosureOpen={controls.parentDisclosureOpen}
-      unverified
-      metadataPending={options.metadataPending?.has(model.id)}
-      messages={[{ ...model, toolName: undefined, title: model.title ?? '工具结果', text: '' }]}
-      expanded={expanded}
-      onToggle={onToggle}
-      activityId={
-        !aggregate && group.length === 1 ? controls.activityId : (model.presentationKey ?? model.id)
-      }
-      restoredExpanded={controls.restoredExpanded}
-      hasChildren={() => hasOriginal(model)}
-      renderChildren={(_id, open) => renderOriginal(model, open)}
-    />
-  );
+  ) => {
+    const pending = options.metadataPending?.has(model.id);
+    return (
+      <ToolActivity
+        aggregate={false}
+        inTrace={controls.inTrace}
+        directTraceDetails={controls.directTraceDetails}
+        traceSummaryTitle={controls.traceSummaryTitle}
+        parentDisclosureOpen={controls.parentDisclosureOpen}
+        unverified
+        metadataPending={pending}
+        messages={[{ ...model, toolName: undefined, title: model.title ?? '工具结果', text: '' }]}
+        expanded={expanded}
+        onToggle={onToggle}
+        activityId={
+          !aggregate && group.length === 1
+            ? controls.activityId
+            : (model.presentationKey ?? model.id)
+        }
+        restoredExpanded={controls.restoredExpanded}
+        hasChildren={() => !!pending || hasOriginal(model)}
+        renderChildren={(_id, open) =>
+          pending ? (
+            <p className="tool-detail-status" aria-busy="true">
+              正在读取工具结果…
+            </p>
+          ) : (
+            renderOriginal(model, open)
+          )
+        }
+      />
+    );
+  };
   if (!aggregate && group.length === 1 && unverified.has(group[0]!.id))
-    return originalTool(group[0]!, controls.expanded, controls.onToggle);
+    return <>{originalTool(group[0]!, controls.expanded, controls.onToggle)}</>;
   const renderToolImages = (model: DesktopMessage, readOpen = true) =>
     options.renderImages?.(model, factFor(model), readOpen);
   const models = group.map((model) => {

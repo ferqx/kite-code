@@ -563,7 +563,9 @@ test('real NativeDesktop never restores A into the immediately presented B tree 
     await flush(() => button('Session B').click());
     await until(() => tabTitle('RETAINED PAGE B'));
     await flush(() => button('Session A').click());
-    await until(() => tabTitle('RETAINED PAGE A'));
+    // The cached tab can paint before Main confirms A. Hold the next selection
+    // only after the test has established the Main-side A scope.
+    await until(() => tabTitle('RETAINED PAGE A') && current.sessionId === 'a');
     const before = events.length;
     holdB = true;
     await flush(() => button('Session B').click());

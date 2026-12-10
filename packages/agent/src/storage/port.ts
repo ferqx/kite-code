@@ -744,6 +744,7 @@ export interface Store {
   ): Promise<WorkspaceRemoval | null>;
   listBackgroundExecutions(input: {
     includeSourceTool?: boolean;
+    projection?: 'children' | 'environment';
     expectedStoreId: string;
     subjectId: string;
     workspaceId?: string;
@@ -1043,7 +1044,7 @@ export interface Store {
     messages: MessageRecord[];
     removedIds: string[];
   }>;
-  getView(sessionId: string): Promise<SessionView>;
+  getView(sessionId: string, options?: { includeMessages?: false }): Promise<SessionView>;
   getSessionState(sessionId: string): Promise<SessionState>;
   listSessionHistoryEntries(
     sessionId: string,

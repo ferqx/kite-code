@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { useConversationReadActive } from '../conversation-activity';
+import { useConversationActivity } from '../conversation-activity';
 import { useErrorFeedback } from './error-feedback';
 
 export const ClipboardWriteContext = createContext<((text: string) => Promise<void>) | undefined>(
@@ -18,9 +18,9 @@ export function useTextCopy(
   const onError = useErrorFeedback();
   const errorCallback = useRef(onError);
   errorCallback.current = onError;
-  const conversationReadActive = useConversationReadActive();
+  const activity = useConversationActivity();
   const copyEligible = useContext(CodeCopyEligibilityContext);
-  const readActive = conversationReadActive && copyEligible;
+  const readActive = (activity.readActive || activity.localActive === true) && copyEligible;
   const inheritedWrite = useContext(ClipboardWriteContext);
   const writer = writeClipboardText ?? inheritedWrite;
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');

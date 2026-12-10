@@ -228,7 +228,14 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'background.shellCommand.close': ['readId'],
   'background.output.next': ['readId'],
   'background.output.close': ['readId'],
-  'background.child.open': ['observationId', 'executionId', 'readId', 'cursor', 'target'],
+  'background.child.open': [
+    'observationId',
+    'executionId',
+    'readId',
+    'cursor',
+    'preview',
+    'target',
+  ],
   'background.child.read': ['readId', 'offset', 'limit'],
   'background.child.close': ['readId'],
   'background.child.file': ['changeId', 'readId', 'offset', 'view'],
@@ -1585,6 +1592,11 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'background.child.open') {
     if (!resourceId(input.executionId) || !resourceId(input.readId))
+      throw Error('invalid_native_request');
+    if (
+      input.preview !== undefined &&
+      (input.preview !== true || input.surface !== 'environment' || input.cursor !== undefined)
+    )
       throw Error('invalid_native_request');
     if (input.target !== undefined) {
       const target = record(input.target);

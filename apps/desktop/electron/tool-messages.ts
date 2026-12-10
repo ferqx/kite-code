@@ -47,6 +47,7 @@ const shellJobScopeKey = (scope: ShellJobScope) =>
   ]);
 const shellJobWatchLimit = 128;
 const runReadConcurrency = 8;
+const toolReadConcurrency = 4;
 type TerminalRunFact = { messageId: string; run: NativeToolRunPage['runs'][number] };
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -691,15 +692,26 @@ export class NativeToolMessages {
           });
         }
       }
-      for (const id of input.messageIds) {
+      const readTool = async (id: string) => {
         const message = this.messages().get(id);
         if (!message || message.sessionId !== scope.sessionId)
           throw new ClientError('tool_message_unavailable');
-        if (!nativeToolMessageEligible(message)) continue;
+        if (!nativeToolMessageEligible(message)) return;
         const execution = await this.client.getExecution(message.sourceIds[0]!, {
           signal: lease.abort.signal,
         });
         this.check(lease);
+        return { id, message, execution };
+      };
+      const pages = async function* () {
+        for (let index = 0; index < input.messageIds.length; index += toolReadConcurrency) {
+          const batch = input.messageIds.slice(index, index + toolReadConcurrency);
+          yield* await Promise.all(batch.map(readTool));
+        }
+      };
+      for await (const tool of pages()) {
+        if (!tool) continue;
+        const { id, message, execution } = tool;
         let receiptRun: Run | undefined;
         const worktreeIssue =
           execution.definitionId === 'git.worktree' &&

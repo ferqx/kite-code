@@ -7,6 +7,7 @@ import {
   ReduceParagraphIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { MessageScroller, useMessageScroller } from '@shadcn/react/message-scroller';
 import {
   type ComponentProps,
   createContext,
@@ -978,12 +979,50 @@ function ConversationTraceSegment({
   );
 }
 
+function ConversationJump({
+  busy,
+  onJump,
+}: {
+  busy: boolean;
+  onJump: (scrollToEnd: ReturnType<typeof useMessageScroller>['scrollToEnd']) => void;
+}) {
+  const { scrollToEnd } = useMessageScroller();
+  return (
+    <div className="conversation-jump">
+      <Button
+        className="jump-latest"
+        size="icon"
+        aria-label="回到最新消息"
+        title="回到最新消息"
+        onClick={() => onJump(scrollToEnd)}
+      >
+        {busy ? (
+          <span className="jump-latest-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+        ) : (
+          <HugeiconsIcon icon={ArrowDown02Icon} aria-hidden="true" />
+        )}
+      </Button>
+    </div>
+  );
+}
+
+const initialHistoryRows = 12;
+const olderHistoryRowsPerCommit = 32;
+
 export function Conversation({
   messages: incomingMessages,
   loading: historyLoading,
+  partialHistory = false,
   initialPresentationPending = false,
+  retainedPresentation = false,
   onPresentationReady,
   preserveReadingAnchor = false,
+  windowHistory = false,
+  restoreViewport = false,
   messageNavigation = false,
   turnActivity: incomingTurnActivity,
 
@@ -1015,12 +1054,20 @@ export function Conversation({
 }: {
   messages: readonly Message[];
   loading: boolean;
+  /** The host has only published a recent slice of the saved history. */
+  partialHistory?: boolean;
   /** First mount waits for host-owned grouping; an already readable tree stays live. */
   initialPresentationPending?: boolean;
+  /** Already presented history can resume before its background reader returns. */
+  retainedPresentation?: boolean;
   /** The initial readable message tree has committed; this never grants read or write authority. */
   onPresentationReady?: () => void;
   /** Retain the visible message identity when the transcript changes size or resumes. */
   preserveReadingAnchor?: boolean;
+  /** Keep older history out of the DOM until the reader approaches it. */
+  windowHistory?: boolean;
+  /** A saved viewport stays visible until its reading rows have been restored. */
+  restoreViewport?: boolean;
   messageNavigation?: boolean;
   turnActivity?: TurnActivity;
   /** A branch boundary follows a complete history entry, or precedes the first entry. */
@@ -1066,6 +1113,8 @@ export function Conversation({
   ) & {
     /** Return false while the host's original message body is still being read. */
     reveal: (element: HTMLElement) => boolean;
+    /** A preview can anchor reading without taking focus from the selected tab. */
+    moveFocus?: false;
     onFocused?: () => void;
   };
   /** Host-adapted tool facts within the original grouping and reading state. */
@@ -1091,13 +1140,25 @@ export function Conversation({
   });
   const restoringRows =
     !!restoreRows && (restoreRows.from > 0 || restoreRows.to < restoreRows.layout.keys.length);
+  // With no measured layout, reveal the tail first and add preceding rows in
+  // small commits. Existing reading anchors keep their original restoration path.
+  const [firstRowKey, setFirstRowKey] = useState<string | null | undefined>(() =>
+    preserveReadingAnchor &&
+    !restoreViewport &&
+    !initialReading?.rowLayout &&
+    initialReading?.follow !== false
+      ? undefined
+      : null,
+  );
   const savedRowLayout = useRef<ConversationRowLayout | undefined>(initialReading?.rowLayout);
+  const measuringCompleteHistory = useRef(true);
   const restoreAllRows = useCallback(() => {
-    flushSync(() =>
+    flushSync(() => {
+      setFirstRowKey(null);
       setRestoreRows((current) =>
         current ? { ...current, from: 0, to: current.layout.keys.length } : undefined,
-      ),
-    );
+      );
+    });
   }, []);
   // Keep the first large tree interruptible by a later navigation. Once shown,
   // history and streaming changes always reconcile against the current reading.
@@ -1111,6 +1172,7 @@ export function Conversation({
   );
   const preparing =
     !presented.current &&
+    !retainedPresentation &&
     (initialPresentationPending || (largeHistory && !largeTreeReady && !restoringRows));
   useLayoutEffect(() => {
     if (!historyLoading && !preparing) presented.current = true;
@@ -1129,8 +1191,9 @@ export function Conversation({
     measureOffscreenRows && !restoringRows && (readingResume === 0 || activity.readActive);
   const diagnostics = useDesktopDiagnostics();
   const previousResume = useRef(readingResume);
-  const viewport = useRef<HTMLElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const previewTail = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Loading can replace the column even when message count stays above the threshold.
   useLayoutEffect(() => {
     const column = content.current;
@@ -1140,10 +1203,12 @@ export function Conversation({
     const RowElement = view.Element;
     let frame: number | undefined;
     const saveMeasuredRows = () => {
-      if (!preserveReadingAnchor || frame !== undefined) return;
+      if (!preserveReadingAnchor || !measuringCompleteHistory.current || frame !== undefined)
+        return;
       frame = view.requestAnimationFrame(() => {
         frame = undefined;
-        savedRowLayout.current = measureConversationRowLayout(element, column);
+        if (measuringCompleteHistory.current)
+          savedRowLayout.current = measureConversationRowLayout(element, column);
       });
     };
     // A guessed height above a manual reader can move their scroll position by
@@ -1355,6 +1420,45 @@ export function Conversation({
   if (!loading) currentMessages.current = messages;
   const currentTurn = useRef(turnActivity?.turnId);
   currentTurn.current = turnActivity?.turnId;
+  const settledTail = useRef<string | undefined>(undefined);
+  settledTail.current = undefined;
+  if (preserveReadingAnchor && !turnActivity) {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!;
+      if (message.role !== 'assistant' && message.role !== 'user') continue;
+      if (message.settled) settledTail.current = message.id;
+      break;
+    }
+  }
+  const followingAnchor = useRef<
+    { messageId: string; anchor: ConversationScrollAnchor } | undefined
+  >(undefined);
+  const writeFollowing = useCallback(
+    (element: HTMLElement) => {
+      const messageId = preserveReadingAnchor ? settledTail.current : undefined;
+      const saved = followingAnchor.current;
+      const tail = previewTail.current ?? undefined;
+      if (
+        saved &&
+        saved.messageId === messageId &&
+        restoreConversationScrollAnchor(element, saved.anchor, tail)
+      ) {
+        writeScroll(element, element.scrollTop);
+        return;
+      }
+      if (saved && tail) tail.style.blockSize = '';
+      followingAnchor.current = undefined;
+      writeScroll(element, element.scrollHeight);
+      if (messageId) {
+        // Calibrating saved tool cards and reply bodies must not move text that
+        // has already painted. A newly published tail resumes normal following.
+        const anchor = captureConversationScrollAnchor(element, true);
+        if (anchor?.message)
+          followingAnchor.current = { messageId, anchor: { ...anchor, keepTailSpace: true } };
+      }
+    },
+    [preserveReadingAnchor, writeScroll],
+  );
   useLayoutEffect(
     () => () => {
       restore.current = true;
@@ -1389,11 +1493,15 @@ export function Conversation({
           : undefined;
         setFollowing(false);
       }
-      if (reading.current.follow) writeScroll(element, element.scrollHeight);
+      if (reading.current.follow) writeFollowing(element);
       else if (
         preserveReadingAnchor &&
         reading.current.anchor &&
-        restoreConversationScrollAnchor(element, reading.current.anchor)
+        restoreConversationScrollAnchor(
+          element,
+          reading.current.anchor,
+          previewTail.current ?? undefined,
+        )
       )
         writeScroll(element, element.scrollTop);
       else syncMessageNavigation(element);
@@ -1401,7 +1509,7 @@ export function Conversation({
     observer.observe(element);
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
-  }, [loading, writeScroll, preserveReadingAnchor, syncMessageNavigation]);
+  }, [loading, writeFollowing, writeScroll, preserveReadingAnchor, syncMessageNavigation]);
   const activeTurnId = turnActivity?.turnId;
   const streamingTail = useMemo(() => {
     if (!activeTurnId) return undefined;
@@ -1432,20 +1540,35 @@ export function Conversation({
     if (reading.current.follow) {
       // A streamed paragraph can commit between the last observer delivery and paint.
       // Settle the new tail in this commit while a manual reader retains its own anchor.
-      if (restore.current || appendedText || typeof ResizeObserver === 'undefined')
-        writeScroll(element, element.scrollHeight);
+      if (
+        restore.current ||
+        appendedText ||
+        followingAnchor.current ||
+        typeof ResizeObserver === 'undefined'
+      )
+        writeFollowing(element);
     } else {
       const restored =
         preserveReadingAnchor &&
         reading.current.anchor &&
-        restoreConversationScrollAnchor(element, reading.current.anchor);
+        restoreConversationScrollAnchor(
+          element,
+          reading.current.anchor,
+          previewTail.current ?? undefined,
+        );
       if (restored) {
         anchorVisible = restored === 'visible';
         writeScroll(element, element.scrollTop);
       } else if (restore.current) writeScroll(element, reading.current.top);
     }
     restore.current = false;
-    if (preserveReadingAnchor && !reading.current.follow && !jumpedMarker.current && !anchorVisible)
+    if (
+      preserveReadingAnchor &&
+      !reading.current.follow &&
+      !jumpedMarker.current &&
+      !anchorVisible &&
+      !reading.current.anchor?.keepTailSpace
+    )
       reading.current.anchor = captureConversationScrollAnchor(element) ?? reading.current.anchor;
   }, [
     expanded,
@@ -1455,6 +1578,7 @@ export function Conversation({
     readingResume,
     restoreRows,
     streamingText,
+    writeFollowing,
     writeScroll,
   ]);
   const onToggle = useRef((id: string, open: boolean) => {
@@ -1630,6 +1754,7 @@ export function Conversation({
       } else if (
         structural(message) &&
         message.turnId &&
+        (!partialHistory || message.role === 'thinking') &&
         message.turnId !== awaitingOpeningTurn &&
         !hiddenSummaryTurns.has(message.turnId) &&
         !inputTurns.has(message.turnId) &&
@@ -2886,10 +3011,68 @@ export function Conversation({
     jumpToTurnEntry,
     restoredMarkerSignature,
     loading,
+    partialHistory,
     preserveReadingAnchor,
     traceContentId,
   ]);
   const { empty, busy } = projection;
+  const visibleEntries = projection.visibleEntries;
+  const firstMountedRow =
+    !loading && !focusMessage && firstRowKey !== null
+      ? firstRowKey === undefined
+        ? visibleEntries.length > initialHistoryRows * 2
+          ? visibleEntries.length - initialHistoryRows
+          : 0
+        : Math.max(
+            0,
+            visibleEntries.findIndex(([entry]) => entry?.key === firstRowKey),
+          )
+      : 0;
+  measuringCompleteHistory.current = firstMountedRow === 0;
+  const mountedKey = visibleEntries[firstMountedRow]?.[0]?.key;
+  const previousMountedKey = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    const previous = previousMountedKey.current;
+    previousMountedKey.current = mountedKey;
+    if (loading || !previous || previous === mountedKey || !element) return;
+    if (reading.current.follow) writeFollowing(element);
+    else if (
+      preserveReadingAnchor &&
+      reading.current.anchor &&
+      restoreConversationScrollAnchor(
+        element,
+        reading.current.anchor,
+        previewTail.current ?? undefined,
+      )
+    )
+      writeScroll(element, element.scrollTop);
+  }, [loading, mountedKey, preserveReadingAnchor, writeFollowing, writeScroll]);
+  const nextMountedKey =
+    visibleEntries[Math.max(0, firstMountedRow - olderHistoryRowsPerCommit)]?.[0]?.key;
+  const showOlderHistory = () => {
+    if (!windowHistory || !firstMountedRow || !nextMountedKey) return;
+    const element = viewport.current;
+    if (element && element.scrollTop <= element.clientHeight)
+      setFirstRowKey((current) => (current === mountedKey ? nextMountedKey : current));
+  };
+  useLayoutEffect(() => {
+    if (!loading && firstRowKey !== null && mountedKey && firstRowKey !== mountedKey)
+      setFirstRowKey(mountedKey);
+  }, [firstRowKey, loading, mountedKey]);
+  useEffect(() => {
+    const view = viewport.current?.ownerDocument.defaultView;
+    if (!firstMountedRow || !nextMountedKey || !view || windowHistory) return;
+    let frame = view.requestAnimationFrame(() => {
+      // Let the latest messages paint before giving React more history to build.
+      frame = view.requestAnimationFrame(() => {
+        startTransition(() => {
+          setFirstRowKey((current) => (current === mountedKey ? nextMountedKey : current));
+        });
+      });
+    });
+    return () => view.cancelAnimationFrame(frame);
+  }, [firstMountedRow, mountedKey, nextMountedKey, windowHistory]);
   // Rows appended while away do not invalidate the measured prefix. Mount the
   // new tail at its actual height and use saved geometry only for the prefix.
   const stagedRows =
@@ -2918,7 +3101,7 @@ export function Conversation({
   }, [loading, restoreRows, stagedRows]);
   useEffect(() => {
     const view = viewport.current?.ownerDocument.defaultView;
-    if (!stagedRows || !restoringRows || !view) return;
+    if (!stagedRows || !restoringRows || !view || windowHistory) return;
     let frame = view.requestAnimationFrame(() => {
       // Allow the restored viewport to paint before extending the ordinary DOM.
       frame = view.requestAnimationFrame(() => {
@@ -2933,7 +3116,7 @@ export function Conversation({
       });
     });
     return () => view.cancelAnimationFrame(frame);
-  }, [restoringRows, stagedRows]);
+  }, [restoringRows, stagedRows, windowHistory]);
   const showStagedPosition = useCallback((top: number) => {
     setRestoreRows((current) => {
       if (!current) return current;
@@ -3041,6 +3224,7 @@ export function Conversation({
       return projection.renderEntry(entry, openTurns, traceProcesses);
     };
     const entryContent = projection.visibleEntries.map((visibleEntry, index) => {
+      if (index < firstMountedRow) return null;
       const entry = visibleEntry[0]!;
       const message = entry.groups[0]?.[0];
       const isMarker = messageNavigation && !loading && message && isNavigationMessage(message);
@@ -3133,6 +3317,7 @@ export function Conversation({
     restoredMarkerSignature,
     activeTurnId,
     stagedRows,
+    firstMountedRow,
   ]);
   const forkAfter = forkDivider?.afterMessageId;
   const forkIndex = useMemo(() => {
@@ -3174,14 +3359,20 @@ export function Conversation({
     return () => {
       markerTargets.current = [];
     };
-  }, [markerKeys, stagedRows, syncMessageNavigation]);
+  }, [markerKeys, stagedRows, firstMountedRow, syncMessageNavigation]);
   const jumpToMessage = useCallback(
     (key: string) => {
       const element = viewport.current;
-      const target = markerTargets.current.find(
+      let target = markerTargets.current.find(
         (candidate) => candidate.dataset.conversationMessageMarker === key,
       );
       if (!element) return;
+      if (!target && firstMountedRow) {
+        restoreAllRows();
+        target = markerTargets.current.find(
+          (candidate) => candidate.dataset.conversationMessageMarker === key,
+        );
+      }
       if (!target && stagedRows) {
         const index = stagedRows.layout.keys.indexOf(key);
         if (index < 0) return;
@@ -3200,7 +3391,11 @@ export function Conversation({
         element.scrollTop +
         target.getBoundingClientRect().top -
         conversationMessageNavigationTop(element);
-      if (reading.current.follow && (top >= element.scrollTop - 1 || element.scrollTop <= 1)) {
+      if (
+        reading.current.follow &&
+        !firstMountedRow &&
+        (top >= element.scrollTop - 1 || element.scrollTop <= 1)
+      ) {
         setActiveMarker(key);
         return;
       }
@@ -3216,7 +3411,14 @@ export function Conversation({
         : undefined;
       setFollowing(false);
     },
-    [preserveReadingAnchor, showStagedPosition, stagedRows, writeScroll],
+    [
+      firstMountedRow,
+      preserveReadingAnchor,
+      restoreAllRows,
+      showStagedPosition,
+      stagedRows,
+      writeScroll,
+    ],
   );
   const focusedMessage = useRef<typeof focusMessage>(undefined);
   const focusTurn =
@@ -3256,9 +3458,15 @@ export function Conversation({
           target.getBoundingClientRect().top -
           conversationMessageNavigationTop(element),
       );
-      if (preserveReadingAnchor) reading.current.anchor = captureConversationScrollAnchor(element);
+      if (preserveReadingAnchor) {
+        const anchor = captureConversationScrollAnchor(element, focusMessage.moveFocus === false);
+        reading.current.anchor =
+          anchor?.message && focusMessage.moveFocus === false
+            ? { ...anchor, keepTailSpace: true }
+            : anchor;
+      }
       setFollowing(false);
-      target.focus({ preventScroll: true });
+      if (focusMessage.moveFocus !== false) target.focus({ preventScroll: true });
       focusMessage.onFocused?.();
       return true;
     };
@@ -3276,145 +3484,194 @@ export function Conversation({
     });
     return () => observer.disconnect();
   }, [focusMessage, focusTurn, loading, selected, onToggle, writeScroll, preserveReadingAnchor]);
+  const releasePreviewAnchor = () => {
+    followingAnchor.current = undefined;
+    if (reading.current.anchor?.keepTailSpace)
+      reading.current.anchor = { ...reading.current.anchor, keepTailSpace: undefined };
+  };
   return (
     <ClipboardWriteContext.Provider value={writeClipboardText}>
-      <div className="conversation-container">
-        <div className="conversation">
-          <section
-            ref={viewport}
-            className="conversation-viewport"
-            data-warm-preview={(preserveReadingAnchor && largeHistory && !loading) || undefined}
-            aria-label="会话消息"
-            aria-busy={loading || busy}
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: Native scroll regions need keyboard scrolling and selection shortcuts.
-            tabIndex={0}
-            onKeyDownCapture={(event) => {
-              if (restoringRows && event.key === 'Tab') restoreAllRows();
-            }}
-            onScroll={() => {
-              const element = viewport.current;
-              if (!element || loading || restore.current) return;
-              if (
-                writtenScrollTop.current !== undefined &&
-                Math.abs(element.scrollTop - writtenScrollTop.current) < 1
-              )
-                return;
-              writtenScrollTop.current = undefined;
-              jumpedMarker.current = undefined;
-              traceDisclosure.current = false;
-              // Resume only at the actual bottom. A wider near-bottom zone
-              // makes the following-state commit snap a manual scroll to the tail.
-              // scrollTop is fractional while the two heights are rounded.
-              const remaining = element.scrollHeight - element.clientHeight - element.scrollTop;
-              const follow = remaining <= 1;
-              reading.current = {
-                ...reading.current,
-                top: element.scrollTop,
-                follow,
-                expanded: reading.current.expanded,
-                anchor:
-                  preserveReadingAnchor && !follow
-                    ? captureConversationScrollAnchor(element)
-                    : undefined,
-              };
-              if (stagedRows) showStagedPosition(element.scrollTop);
-              setFollowing(follow);
-              syncMessageNavigation(element);
-            }}
-          >
-            <div
-              ref={content}
-              className="reading-column"
-              data-measure-rows={measureOffscreenRows || undefined}
+      <MessageScroller.Provider defaultScrollPosition="start" scrollEdgeThreshold={1}>
+        <div className="conversation-container">
+          <MessageScroller.Root className="conversation">
+            <MessageScroller.Viewport
+              ref={viewport}
+              className="conversation-viewport"
+              role="region"
+              preserveScrollOnPrepend={false}
+              data-warm-preview={(preserveReadingAnchor && !loading) || undefined}
+              aria-label="会话消息"
+              aria-busy={loading || busy}
+              tabIndex={0}
+              onWheelCapture={(event) => {
+                releasePreviewAnchor();
+                if (event.deltaY < 0) showOlderHistory();
+              }}
+              onTouchMoveCapture={() => {
+                releasePreviewAnchor();
+                showOlderHistory();
+              }}
+              onPointerDownCapture={(event) => {
+                if (event.target === viewport.current) releasePreviewAnchor();
+              }}
+              onKeyDownCapture={(event) => {
+                if (restoringRows || firstMountedRow) {
+                  if (
+                    ['Home', 'Tab'].includes(event.key) ||
+                    ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a')
+                  )
+                    restoreAllRows();
+                  else if (event.key === 'ArrowUp' || event.key === 'PageUp') showOlderHistory();
+                }
+                if (
+                  ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(
+                    event.key,
+                  )
+                )
+                  releasePreviewAnchor();
+              }}
+              onScroll={() => {
+                const element = viewport.current;
+                if (!element || loading || restore.current) return;
+                if (
+                  writtenScrollTop.current !== undefined &&
+                  Math.abs(element.scrollTop - writtenScrollTop.current) < 1
+                )
+                  return;
+                if (
+                  reading.current.anchor?.keepTailSpace &&
+                  restoreConversationScrollAnchor(
+                    element,
+                    reading.current.anchor,
+                    previewTail.current ?? undefined,
+                  )
+                ) {
+                  writeScroll(element, element.scrollTop);
+                  return;
+                }
+                writtenScrollTop.current = undefined;
+                followingAnchor.current = undefined;
+                jumpedMarker.current = undefined;
+                traceDisclosure.current = false;
+                // Resume only at the actual bottom. A wider near-bottom zone
+                // makes the following-state commit snap a manual scroll to the tail.
+                // scrollTop is fractional while the two heights are rounded.
+                const remaining = element.scrollHeight - element.clientHeight - element.scrollTop;
+                const follow = remaining <= 1;
+                const tail = previewTail.current;
+                if (
+                  tail?.style.blockSize &&
+                  (follow ||
+                    element.scrollTop <=
+                      element.scrollHeight - tail.offsetHeight - element.clientHeight)
+                )
+                  tail.style.blockSize = '';
+                reading.current = {
+                  ...reading.current,
+                  top: element.scrollTop,
+                  follow,
+                  expanded: reading.current.expanded,
+                  anchor:
+                    preserveReadingAnchor && !follow
+                      ? captureConversationScrollAnchor(element)
+                      : undefined,
+                };
+                if (stagedRows) showStagedPosition(element.scrollTop);
+                if (!follow) showOlderHistory();
+                setFollowing(follow);
+                syncMessageNavigation(element);
+              }}
             >
-              {!loading &&
-                (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
-                  <div className="welcome">
-                    <h1>{emptyState?.title ?? (selected ? '从一个想法开始' : '继续你的工作')}</h1>
-                    <p>
-                      {emptyState?.detail ??
-                        (selected
-                          ? '描述你的目标，或写下需要一起解决的问题。'
-                          : connected
-                            ? '选择已有会话，或为新的工作创建一个会话。'
-                            : '选择本地项目，连接你的模型与工具。')}
-                    </p>
-                  </div>
-                ) : (
-                  <LatestReplyContext.Provider value={latestReply}>
-                    {forkDivider && forkIndex >= 0
-                      ? [
-                          ...entryContent.slice(0, forkIndex),
-                          <div
-                            key="fork-divider"
-                            className="conversation-fork-divider my-5 flex items-center gap-4"
-                            data-fork-divider=""
-                          >
-                            <span aria-hidden="true" className="h-px flex-1 bg-border" />
-                            <UiButton
-                              variant="link"
-                              size="sm"
-                              disabled={!forkDivider.onOpenSource}
-                              onClick={forkDivider.onOpenSource}
-                            >
-                              <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
-                              {forkDivider.sourceUnavailable ? '来源会话不可用' : '从聊天中继续'}
-                            </UiButton>
-                            <span aria-hidden="true" className="h-px flex-1 bg-border" />
-                          </div>,
-                          ...entryContent.slice(forkIndex),
-                        ]
-                      : entryContent}
-                  </LatestReplyContext.Provider>
-                ))}
+              <MessageScroller.Content role="presentation">
+                <div
+                  ref={content}
+                  className="reading-column"
+                  data-measure-rows={measureOffscreenRows || undefined}
+                >
+                  {!loading &&
+                    (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
+                      <div className="welcome">
+                        <h1>
+                          {emptyState?.title ?? (selected ? '从一个想法开始' : '继续你的工作')}
+                        </h1>
+                        <p>
+                          {emptyState?.detail ??
+                            (selected
+                              ? '描述你的目标，或写下需要一起解决的问题。'
+                              : connected
+                                ? '选择已有会话，或为新的工作创建一个会话。'
+                                : '选择本地项目，连接你的模型与工具。')}
+                        </p>
+                      </div>
+                    ) : (
+                      <LatestReplyContext.Provider value={latestReply}>
+                        {forkDivider && forkIndex >= firstMountedRow
+                          ? [
+                              ...entryContent.slice(0, forkIndex),
+                              <div
+                                key="fork-divider"
+                                className="conversation-fork-divider my-5 flex items-center gap-4"
+                                data-fork-divider=""
+                              >
+                                <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                                <UiButton
+                                  variant="link"
+                                  size="sm"
+                                  disabled={!forkDivider.onOpenSource}
+                                  onClick={forkDivider.onOpenSource}
+                                >
+                                  <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
+                                  {forkDivider.sourceUnavailable
+                                    ? '来源会话不可用'
+                                    : '从聊天中继续'}
+                                </UiButton>
+                                <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                              </div>,
+                              ...entryContent.slice(forkIndex),
+                            ]
+                          : entryContent}
+                      </LatestReplyContext.Provider>
+                    ))}
+                </div>
+                <div ref={previewTail} aria-hidden="true" />
+              </MessageScroller.Content>
+            </MessageScroller.Viewport>
+            {navigationOverflow && markers.length > 0 && (
+              <ConversationMessageNavigation
+                markers={markers}
+                activeKey={activeMarker}
+                onJump={jumpToMessage}
+              />
+            )}
+          </MessageScroller.Root>
+          {loading && (
+            <div className="conversation-loading" role="status" aria-label="正在加载聊天">
+              <Spinner aria-hidden="true" size={16} />
             </div>
-          </section>
-          {navigationOverflow && markers.length > 0 && (
-            <ConversationMessageNavigation
-              markers={markers}
-              activeKey={activeMarker}
-              onJump={jumpToMessage}
-            />
           )}
-        </div>
-        {loading && (
-          <div className="conversation-loading" role="status" aria-label="正在加载聊天">
-            <Spinner aria-hidden="true" size={16} />
-          </div>
-        )}
-        {!following && !loading && (
-          <div className="conversation-jump">
-            <Button
-              className="jump-latest"
-              size="icon"
-              aria-label="回到最新消息"
-              title="回到最新消息"
-              onClick={() => {
+          {!following && !loading && (
+            <ConversationJump
+              busy={busy}
+              onJump={(scrollToEnd) => {
                 const element = viewport.current;
                 if (!element) return;
                 reading.current.follow = true;
+                followingAnchor.current = undefined;
+                if (previewTail.current) previewTail.current.style.blockSize = '';
                 traceDisclosure.current = false;
                 reading.current.anchor = undefined;
                 jumpedMarker.current = undefined;
-                writeScroll(element, element.scrollHeight);
+                if (typeof element.scrollTo === 'function' && scrollToEnd({ behavior: 'instant' }))
+                  writeScroll(element, element.scrollTop);
+                else writeScroll(element, element.scrollHeight);
                 if (stagedRows) showStagedPosition(element.scrollTop);
                 reading.current = { ...reading.current, follow: true, top: element.scrollTop };
                 setFollowing(true);
               }}
-            >
-              {busy ? (
-                <span className="jump-latest-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-              ) : (
-                <HugeiconsIcon icon={ArrowDown02Icon} aria-hidden="true" />
-              )}
-            </Button>
-          </div>
-        )}
-      </div>
+            />
+          )}
+        </div>
+      </MessageScroller.Provider>
     </ClipboardWriteContext.Provider>
   );
 }

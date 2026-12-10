@@ -47,7 +47,9 @@ import type {
   NativeState,
 } from '../src/native-bridge';
 import type { NativeBrowserRestoreScope } from '../src/native-browser-bridge';
+import { NativeDisplayCache } from '../src/native-display-cache';
 import { nativeHasUnsettledWork } from '../src/native-execution-observation';
+import { recentHistoryAfterSeq } from '../src/native-history';
 import { previousSessionEffort } from '../src/native-model-preference-bridge';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
 import {
@@ -217,6 +219,11 @@ export class NativeCaller {
     history?: Awaited<ReturnType<typeof readNativeModelRetryHistory>>;
     reading?: Promise<void>;
   };
+  private modelRetryHistoryReady?: { selection: number; epoch: number };
+  private readonly modelRetryHistoryCache = new NativeDisplayCache<{
+    floor: string;
+    history: Awaited<ReturnType<typeof readNativeModelRetryHistory>>;
+  }>();
   private executionRefreshing?: Promise<void>;
   private executionTarget?: { selection: number; cursor: string };
   private admissionRevision = 0;
@@ -314,6 +321,21 @@ export class NativeCaller {
   private observedMessages = new Map<string, Message>();
   private readonly messageEdit: NativeMessageEdit;
   private readonly historyResume = new NativeMessageHistoryResume();
+  private recentHistory?: {
+    selection: number;
+    epoch: number;
+    abort: AbortController;
+    prepared?: {
+      storeId: string;
+      sessionId: string;
+      cursor: string;
+      contextSelectionId: string;
+      upperSeq: string;
+      afterSeq: string;
+      abort: AbortController;
+      messages: Promise<Message[] | undefined>;
+    };
+  };
   private historyEpoch = 0;
   private historyHead?: {
     sessionId: string;
@@ -430,6 +452,7 @@ export class NativeCaller {
       readContextOnSelect: false,
       readActiveCommandOnSelect: true,
       lightweightSessionState: true,
+      onOriginalSelectionView: (view) => this.prepareRecentHistory(view),
       onSnapshot: (snapshot) => {
         if (snapshot.sessionId === this.selected) {
           if (
@@ -442,7 +465,10 @@ export class NativeCaller {
         }
         this.changed();
       },
-      onExecutionObservation: (view) => this.observeExecution(view),
+      onExecutionObservation: (view) => {
+        this.prepareRecentHistory(view);
+        this.observeExecution(view);
+      },
       onPermissionSubmission: (submission) => {
         const snapshot = this.controller.snapshot;
         const facts = snapshot?.permissions ?? snapshot?.permissionModeFacts;
@@ -1077,6 +1103,7 @@ export class NativeCaller {
   private resetEditedHistory() {
     this.historyEpoch++;
     this.historyResume.clear();
+    this.closeRecentHistory();
     this.historyHead = undefined;
     this.messageRead?.abort.abort();
   }
@@ -1231,11 +1258,80 @@ export class NativeCaller {
       this.historyEpoch,
     ]);
     if (this.selectionActivation?.key === key) return this.selectionActivation.reading;
+    this.closeRecentHistory();
+    if (
+      this.client.serverInfo?.capabilities.includes('session_state') &&
+      this.client.serverInfo.capabilities.includes('message_changes')
+    ) {
+      this.recentHistory = {
+        selection: this.selection,
+        epoch: this.historyEpoch,
+        abort: new AbortController(),
+      };
+    }
     // Share the original activation outcome, including a lost reply or failure.
     // Current permissions still come from the Controller's fresh snapshot.
     const reading = this.controller.selectSession(sessionId);
     this.selectionActivation = { key, reading };
     return reading;
+  }
+
+  private closeRecentHistory() {
+    this.recentHistory?.abort.abort();
+    this.recentHistory = undefined;
+  }
+
+  private prepareRecentHistory(view: SessionView) {
+    const read = this.recentHistory;
+    const session = view.session;
+    if (
+      !read ||
+      read.selection !== this.selection ||
+      read.epoch !== this.historyEpoch ||
+      session.id !== this.selected ||
+      session.deletedAt != null ||
+      !session.contextSelectionId ||
+      !view.snapshotCursor
+    )
+      return;
+    const afterSeq = recentHistoryAfterSeq(session.nextSeq);
+    const key = JSON.stringify([
+      this.generation,
+      view.storeId,
+      session.workspaceId,
+      session.id,
+      this.historyEpoch,
+      true,
+    ]);
+    if (!afterSeq || this.historyResume.has(key)) return;
+    const previous = read.prepared;
+    if (
+      previous?.cursor === view.snapshotCursor &&
+      previous.contextSelectionId === session.contextSelectionId &&
+      previous.upperSeq === session.nextSeq
+    )
+      return;
+    previous?.abort.abort();
+    const abort = new AbortController();
+    // Adoption still requires the renderer's ordinary selection at this exact View.
+    read.prepared = {
+      storeId: view.storeId,
+      sessionId: session.id,
+      cursor: view.snapshotCursor,
+      contextSelectionId: session.contextSelectionId,
+      upperSeq: session.nextSeq,
+      afterSeq,
+      abort,
+      messages: this.client
+        .listMessages(session.id, {
+          afterSeq,
+          upperSeq: session.nextSeq,
+          limit: 200,
+          previews: true,
+          signal: AbortSignal.any([read.abort.signal, abort.signal, AbortSignal.timeout(8_000)]),
+        })
+        .catch(() => undefined),
+    };
   }
   private prepareWorkspaceBranch(
     generation: number,
@@ -1351,6 +1447,7 @@ export class NativeCaller {
     this.toolMessages.release(switchingSession);
     this.imageReads.release();
     this.interactionHistory.release();
+    this.closeRecentHistory();
     this.messageRead?.abort.abort();
     this.messageRead = undefined;
     this.outputReads.release();
@@ -1660,6 +1757,37 @@ export class NativeCaller {
     this.modelRetryHistory = undefined;
   }
 
+  private usesRecentHistory(view: SessionView) {
+    return (
+      this.client.serverInfo?.capabilities.includes('session_state') &&
+      this.client.serverInfo.capabilities.includes('message_changes') &&
+      recentHistoryAfterSeq(view.session.nextSeq)
+    );
+  }
+
+  private startModelRetryHistoryAfterPage(view: SessionView) {
+    if (
+      !this.usesRecentHistory(view) ||
+      (this.modelRetryHistoryReady?.selection === this.selection &&
+        this.modelRetryHistoryReady.epoch === this.historyEpoch)
+    )
+      return;
+    const ready = { selection: this.selection, epoch: this.historyEpoch };
+    this.modelRetryHistoryReady = ready;
+    setImmediate(() => {
+      if (
+        this.closed ||
+        ready !== this.modelRetryHistoryReady ||
+        this.selection !== ready.selection ||
+        this.historyEpoch !== ready.epoch
+      )
+        return;
+      const current = this.messageReadSnapshot()?.view;
+      if (current?.session.id === view.session.id && current.storeId === view.storeId)
+        this.observedModelRetryHistory(current);
+    });
+  }
+
   private observedModelRetryHistory(view: SessionView): readonly NativeToolExecution[] {
     const scope = {
       storeId: view.storeId,
@@ -1671,7 +1799,7 @@ export class NativeCaller {
     const epoch = this.historyEpoch;
     const key = JSON.stringify([
       generation,
-      selection,
+      epoch,
       scope.storeId,
       scope.sessionId,
       scope.workspaceId,
@@ -1684,17 +1812,23 @@ export class NativeCaller {
     }
     if (previous?.key !== key || previous.epoch !== epoch) {
       this.resetModelRetryHistory();
+      const cached = this.modelRetryHistoryCache.get(key);
       this.modelRetryHistory = {
         key,
         epoch,
         view,
         abort: new AbortController(),
-        history: previous?.key === key ? previous.history : undefined,
+        floor: cached?.floor,
+        history: cached?.history,
       };
     }
     const owner = this.modelRetryHistory!;
     owner.view = view;
-    if (!owner.reading && owner.floor !== floor) {
+    const historyCanStart =
+      !this.usesRecentHistory(view) ||
+      (this.modelRetryHistoryReady?.selection === selection &&
+        this.modelRetryHistoryReady.epoch === epoch);
+    if (historyCanStart && !owner.reading && owner.floor !== floor) {
       const current = () =>
         this.modelRetryHistory === owner &&
         !owner.abort.signal.aborted &&
@@ -1715,6 +1849,7 @@ export class NativeCaller {
           if (!current()) return;
           owner.history = history;
           owner.floor = floor;
+          this.modelRetryHistoryCache.set(key, { floor, history });
           this.observeExecution(owner.view);
         },
         () => {
@@ -1996,6 +2131,7 @@ export class NativeCaller {
       this.permissionUnavailable = true;
       this.historyEpoch++;
       this.historyResume.clear();
+      this.closeRecentHistory();
       this.modelRetryHistory?.abort.abort();
       this.executionObservation = undefined;
       this.executionTarget = undefined;
@@ -2068,6 +2204,7 @@ export class NativeCaller {
                 this.controller.resetObservation();
                 this.historyEpoch++;
                 this.historyResume.clear();
+                this.closeRecentHistory();
                 this.modelRetryHistory?.abort.abort();
                 this.executionObservation = undefined;
                 this.executionTarget = undefined;
@@ -2176,28 +2313,33 @@ export class NativeCaller {
               )
                 this.directoryNewSessions.set(change.sessionId, BigInt(change.cursor));
               const messageUpdate = change.type === 'message.updated' && !!change.sessionId;
-              const messageHistory =
-                messageUpdate &&
-                change.sessionId === this.selected &&
+              const hasMessageChanges =
                 this.client.serverInfo?.capabilities.includes('message_changes');
+              const messageHistory =
+                messageUpdate && change.sessionId === this.selected && hasMessageChanges;
+              const childHistory =
+                messageUpdate &&
+                hasMessageChanges &&
+                !!this.selected &&
+                change.sessionId !== this.selected &&
+                this.environment.includesSession(change.sessionId!);
               if (messageHistory) {
-                const sessionId = change.sessionId!;
                 this.historyHead = {
-                  sessionId,
+                  sessionId: change.sessionId!,
                   selection: this.selection,
                   cursor: change.cursor,
                 };
-                if (!this.observationUnavailable)
-                  this.emit({
-                    kind: 'messages.changed',
-                    generation: this.generation,
-                    storeId: originalStore,
-                    sessionId,
-                    viewSelection: this.selection,
-                    historyEpoch: this.historyEpoch,
-                    cursor: change.cursor,
-                  });
               }
+              if ((messageHistory || childHistory) && !this.observationUnavailable)
+                this.emit({
+                  kind: 'messages.changed',
+                  generation: this.generation,
+                  storeId: originalStore,
+                  sessionId: change.sessionId!,
+                  viewSelection: this.selection,
+                  historyEpoch: this.historyEpoch,
+                  cursor: change.cursor,
+                });
               const activity = change.payload;
               if (
                 change.type === 'host_control.changed' &&
@@ -2253,11 +2395,6 @@ export class NativeCaller {
                     updatedAt: activity.updatedAt,
                   });
                   if (knownSession) this.scheduleMessageActivity();
-                }
-                if (sessionId !== this.selected && this.environment.includesSession(sessionId)) {
-                  this.environmentRevision++;
-                  this.selectedEnvironmentRevision++;
-                  this.scheduleMessageActivity();
                 }
                 return;
               }
@@ -2418,7 +2555,8 @@ export class NativeCaller {
               }
               // Creation is conservative: the next exact root directory establishes
               // a new descendant's membership. Known descendants need no foreign View GET.
-              if (affectsEnvironment) this.selectedEnvironmentRevision++;
+              if (affectsEnvironment && !messageHistory && !childHistory)
+                this.selectedEnvironmentRevision++;
             },
             onReset: () => {
               reset = true;
@@ -4737,8 +4875,15 @@ export class NativeCaller {
           if (this.refreshing === reading) this.refreshing = undefined;
           if (this.refreshRequested && this.observer) this.scheduleRefresh(this.observer.signal);
         }
-        await this.drainRefresh(true);
-        await branchPreparation;
+        const canPresent =
+          this.client.serverInfo?.capabilities.includes('session_state') &&
+          this.controller.snapshot?.sessionId === request.sessionId &&
+          !this.permissionUnavailable &&
+          !this.observationUnavailable;
+        if (!canPresent) await this.drainRefresh(true);
+        const viewForPresentation = this.controller.snapshot?.view;
+        if (!viewForPresentation || !this.usesRecentHistory(viewForPresentation))
+          await branchPreparation;
         this.assertGeneration(generation);
         if (this.selected !== request.sessionId || view !== this.selection)
           throw new ClientError('native_selection_changed');
@@ -5088,6 +5233,7 @@ export class NativeCaller {
               upperSeq,
               restored.advanced ? [...restored.rows.values()] : undefined,
             );
+            this.startModelRetryHistoryAfterPage(snapshot.view);
             result = restored.page;
             break;
           }
@@ -5128,14 +5274,34 @@ export class NativeCaller {
                 { signal: reading.abort.signal },
               );
               messages = changesPage.messages;
-            } else
-              messages = await this.client.listMessages(request.sessionId, {
-                afterSeq: request.afterSeq,
-                upperSeq,
-                limit,
-                ...(request.previews ? { previews: true } : {}),
-                signal: reading.abort.signal,
-              });
+            } else {
+              const prefetched = this.recentHistory;
+              const page = prefetched?.prepared;
+              const reusable =
+                page &&
+                request.previews &&
+                limit === 200 &&
+                prefetched?.selection === selection &&
+                prefetched.epoch === historyEpoch &&
+                page.storeId === snapshot.view.storeId &&
+                page.sessionId === request.sessionId &&
+                page.cursor === snapshot.view.snapshotCursor &&
+                page.contextSelectionId === snapshot.view.session.contextSelectionId &&
+                page.upperSeq === upperSeq &&
+                page.afterSeq === request.afterSeq;
+              const ready = reusable ? await page.messages : undefined;
+              reading.abort.signal.throwIfAborted();
+              if (prefetched === this.recentHistory) this.closeRecentHistory();
+              messages =
+                ready ??
+                (await this.client.listMessages(request.sessionId, {
+                  afterSeq: request.afterSeq,
+                  upperSeq,
+                  limit,
+                  ...(request.previews ? { previews: true } : {}),
+                  signal: reading.abort.signal,
+                }));
+            }
           } catch (error) {
             if (
               request.changes &&
@@ -5148,6 +5314,7 @@ export class NativeCaller {
             ) {
               this.historyEpoch++;
               this.historyResume.clear();
+              this.closeRecentHistory();
               this.historyHead = undefined;
               this.permissionUnavailable = true;
               if (this.observer) this.scheduleSelectionRefresh(this.observer.signal);
@@ -5207,6 +5374,11 @@ export class NativeCaller {
               reading.baseline = undefined;
             } else reading.baseline.afterSeq = page.nextAfterSeq;
           }
+          if (
+            page.nextAfterSeq === null &&
+            (changesPage || request.afterSeq !== recentHistoryAfterSeq(upperSeq))
+          )
+            this.startModelRetryHistoryAfterPage(snapshot.view);
           result = page;
           break;
         }
@@ -6547,7 +6719,9 @@ export class NativeCaller {
       return { storeId, workspaceId, rootSessionId: sessionId };
     }
     if (this.observationUnavailable) throw new ClientError('attachment_scope_unavailable');
-    const view = await this.client.getView(sessionId);
+    const view = await (this.client.serverInfo?.capabilities.includes('session_state')
+      ? this.client.getSessionState(sessionId)
+      : this.client.getView(sessionId, { includeMessages: false }));
     this.assertGeneration(generation);
     if (view.session.deletedAt !== null)
       this.requireAttachments().deleteSession(storeId, sessionId);

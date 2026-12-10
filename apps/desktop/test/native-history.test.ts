@@ -26,6 +26,61 @@ function until(predicate: () => boolean) {
     poll();
   });
 }
+
+test('a cold long selection can show recent verified rows before its baseline without granting a checkpoint', async () => {
+  const tail: Message = {
+    id: 'latest',
+    sessionId: 's',
+    seq: '5001',
+    role: 'assistant',
+    status: 'complete',
+    runId: 'run',
+    content: 'Latest saved reply',
+  };
+  const older: Message = { ...tail, id: 'original', seq: '1', content: 'Earlier saved reply' };
+  const baseline = Promise.withResolvers<void>();
+  const positions: string[] = [];
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method === 'messages.close') return null;
+        if (request.method !== 'messages') throw Error('unexpected_request');
+        positions.push(request.afterSeq!);
+        const full = request.afterSeq === '0';
+        if (full) await baseline.promise;
+        return {
+          highWaterSeq: '5001',
+          nextAfterSeq: null,
+          messages: structuredClone(full ? [older, tail] : [tail]),
+        };
+      },
+    } as NativeBridge,
+    () => {},
+    true,
+  );
+  try {
+    reader.select(1, { ...selection(), historyCursor: '2', canReadHistoryPreviews: true });
+    await until(() => reader.state.recentReady === true);
+    expect(reader.state).toMatchObject({
+      phase: 'loading',
+      baselineReady: false,
+      cursor: undefined,
+      messages: [tail],
+    });
+    const displayed = reader.state.messages[0];
+    baseline.resolve();
+    await until(() => reader.state.phase === 'complete');
+    expect(reader.state.recentReady).toBeUndefined();
+    expect(reader.state.cursor).toBe('2');
+    expect(reader.state.messages).toEqual([older, tail]);
+    expect(reader.state.messages[1]).toBe(displayed);
+    expect(positions).toEqual(['4953', '0']);
+  } finally {
+    baseline.resolve();
+    reader.dispose();
+  }
+});
+
 test('inline reasoning uses its own byte count and retains cursor fallback for older Services', async () => {
   const thought = {
     id: 'thought',

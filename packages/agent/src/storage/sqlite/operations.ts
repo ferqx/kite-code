@@ -3495,7 +3495,9 @@ export class SqliteOperations {
               .reverse(),
             messages: lightweight
               ? readCompressionStateMessages(this, id, String(session.next_seq))
-              : readPublicMessages(this, id, '0', '9223372036854775807', 200),
+              : (args[1] as { includeMessages?: false } | undefined)?.includeMessages === false
+                ? []
+                : readPublicMessages(this, id, '0', '9223372036854775807', 200),
             snapshotCursor: meta.lastChangeCursor,
             storeId: meta.storeId,
           };

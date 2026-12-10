@@ -4042,6 +4042,7 @@ export type ExtensionCommandRequest = {
   input: ExtensionCommandRequest___schema0;
 };
 export type SessionExecutionRootQuery = { storeId: string; workspaceId: string };
+export type SessionViewQuery = { includeMessages?: 'false' };
 export type SessionExecutionRoot = {
   storeId: string;
   sessionId: string;
@@ -4059,6 +4060,7 @@ export type BackgroundExecutionQuery = {
   includeSourceTool?: boolean;
   rootSessionId?: string;
   executionId?: string;
+  projection?: 'children' | 'environment';
 };
 export type BackgroundExecutionItem = {
   seq: string;

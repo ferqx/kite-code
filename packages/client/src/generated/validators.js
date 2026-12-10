@@ -316671,6 +316671,7 @@ var schema642 = {
     includeSourceTool: { type: 'boolean' },
     rootSessionId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
     executionId: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' },
+    projection: { type: 'string', enum: ['children', 'environment'] },
   },
   required: ['storeId'],
   additionalProperties: false,
@@ -317138,6 +317139,39 @@ function validate308(
                             var valid0 = _errs18 === errors;
                           } else {
                             var valid0 = true;
+                          }
+                          if (valid0) {
+                            if (data.projection !== undefined) {
+                              let data9 = data.projection;
+                              const _errs20 = errors;
+                              if (typeof data9 !== 'string') {
+                                validate308.errors = [
+                                  {
+                                    instancePath: instancePath + '/projection',
+                                    schemaPath: '#/properties/projection/type',
+                                    keyword: 'type',
+                                    params: { type: 'string' },
+                                    message: 'must be string',
+                                  },
+                                ];
+                                return false;
+                              }
+                              if (!(data9 === 'children' || data9 === 'environment')) {
+                                validate308.errors = [
+                                  {
+                                    instancePath: instancePath + '/projection',
+                                    schemaPath: '#/properties/projection/enum',
+                                    keyword: 'enum',
+                                    params: { allowedValues: schema642.properties.projection.enum },
+                                    message: 'must be equal to one of the allowed values',
+                                  },
+                                ];
+                                return false;
+                              }
+                              var valid0 = _errs20 === errors;
+                            } else {
+                              var valid0 = true;
+                            }
                           }
                         }
                       }

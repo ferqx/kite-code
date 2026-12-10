@@ -5,7 +5,7 @@ import {
   ConversationActivityContext,
   ReadingStateCache,
 } from '@kite-ai/ui/desktop';
-import { type ComponentProps, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { nativeChildSteeringEnvelope } from './background-bridge';
 import type { NativeFileChangeDetail } from './file-changes-bridge';
 import type { NativeBridge } from './native-bridge';
@@ -88,8 +88,12 @@ export function NativeChildDetail({
       : undefined;
   // An exact dispatch tab already has its title from the originating row.
   const title = executionId === undefined ? (facts?.session.title ?? detail?.title) : undefined;
-  const readingActive = readActive && !!facts && !detail?.loading;
-  const activity = useMemo(() => ({ readActive: readingActive, resume: 0 }), [readingActive]);
+  const readingActive = readActive && !!facts && !facts.preview && !detail?.loading;
+  const retainedActivity = useContext(ConversationActivityContext);
+  const activity = useMemo(
+    () => ({ ...retainedActivity, readActive: readingActive && retainedActivity.readActive }),
+    [readingActive, retainedActivity],
+  );
   useEffect(() => {
     if (title) onTitleChange(title);
   }, [title, onTitleChange]);
@@ -175,6 +179,23 @@ export function NativeChildDetail({
     () => new Map(presentation?.tools.map((entry) => [entry.messageId, entry])),
     [presentation?.tools],
   );
+  const pendingToolReceipts = useMemo(
+    () =>
+      facts?.preview
+        ? new Set(
+            messages
+              .filter(
+                (message) =>
+                  message.role === 'tool' &&
+                  message.status === 'complete' &&
+                  message.sourceIds?.length === 1 &&
+                  !toolFactsByMessage.has(message.id),
+              )
+              .map(({ id }) => id),
+          )
+        : undefined,
+    [facts?.preview, messages, toolFactsByMessage],
+  );
   const fileTargetsByMessage = useMemo(
     () => new Map(presentation?.fileTargets?.map((entry) => [entry.messageId, entry])),
     [presentation?.fileTargets],
@@ -205,6 +226,7 @@ export function NativeChildDetail({
         storeId,
         sessionId,
         failureNoticesSince,
+        historyLoading: facts?.preview === true,
         traceTurns: true,
         fullReply: (message) => {
           const displayed = displayedReplies.get(message.id);
@@ -264,6 +286,10 @@ export function NativeChildDetail({
           transcript.messages,
           [...(facts?.presentation?.tools ?? []), ...(facts?.presentation?.liveTools ?? [])],
           liveTools,
+          undefined,
+          pendingToolReceipts,
+          undefined,
+          { showPendingReceipts: true },
         ),
       ),
     [
@@ -272,6 +298,7 @@ export function NativeChildDetail({
       facts?.presentation?.tools,
       facts?.presentation?.liveTools,
       liveTools,
+      pendingToolReceipts,
     ],
   );
   const reportId = useMemo(() => {
@@ -281,6 +308,7 @@ export function NativeChildDetail({
       !reportFocus ||
       !target ||
       !facts ||
+      facts.preview ||
       target.isActive ||
       (reportFocus.runId !== undefined && reportFocus.runId !== target.id)
     )
@@ -313,7 +341,20 @@ export function NativeChildDetail({
     // Opening a running child must not move the reader later when a report arrives.
     onReportFocused?.(reportFocus.requestId);
   }, [assignment, exactDispatchRun, onReportFocused, readingActive, reportFocus, reportId]);
-  const focusMessage = useMemo(
+  const savedReading = readings.get(readingKey);
+  const previewId =
+    facts?.preview && savedReading?.follow !== false
+      ? models.reduce<string | undefined>(
+          (latest, message) =>
+            (message.role === 'user' || message.role === 'assistant') &&
+            message.presentation !== 'hidden' &&
+            message.text.trim()
+              ? message.id
+              : latest,
+          undefined,
+        )
+      : undefined;
+  const focusMessage = useMemo<ComponentProps<typeof Conversation>['focusMessage']>(
     () =>
       reportId && reportFocus
         ? {
@@ -321,8 +362,10 @@ export function NativeChildDetail({
             reveal: () => true,
             onFocused: () => onReportFocused?.(reportFocus.requestId),
           }
-        : undefined,
-    [onReportFocused, reportFocus, reportId],
+        : previewId
+          ? { messageId: previewId, reveal: () => true, moveFocus: false as const }
+          : undefined,
+    [onReportFocused, reportFocus, reportId, previewId],
   );
   const renderMessage = (
     model: Parameters<NonNullable<ComponentProps<typeof Conversation>['renderMessageContent']>>[0],
@@ -345,6 +388,8 @@ export function NativeChildDetail({
             childHandle={handle}
             available={activity.readActive}
             active={open}
+            readOnOpen={message.role === 'tool'}
+            toolOutput={message.role === 'tool'}
             automatic={message.role !== 'tool' && message.role !== 'user'}
             projectText={
               steeringDispatch && parentSessionId
@@ -442,6 +487,7 @@ export function NativeChildDetail({
       executionUnconfirmed,
       observationUnavailable: !!detail?.error,
       diagnostics,
+      metadataPending: pendingToolReceipts,
       renderOriginal: renderMessage,
       hasOriginal: (model) => {
         const message = originals.get(model.id);
@@ -486,7 +532,7 @@ export function NativeChildDetail({
       {diagnostics && facts?.presentation?.unavailable && (
         <p role="alert">无法核对子会话轮次或工具状态，已保留原消息；后台将自动重新核对。</p>
       )}
-      {diagnostics && facts && (
+      {diagnostics && facts && !facts.preview && (
         <p>
           已完整读取子日志至固定序号 {facts.upperSeq}，原子轮次{' '}
           {facts.item.childRun?.id ?? '尚未确认'}。
@@ -511,9 +557,11 @@ export function NativeChildDetail({
               : undefined
           }
           loading={!facts}
+          partialHistory={facts?.preview === true}
+          retainedPresentation={!!facts && !!detail?.loading}
           selected
           connected
-          initialReading={readings.get(readingKey)}
+          initialReading={savedReading}
           saveReading={(state) => readings.save(readingKey, state)}
           focusMessage={focusMessage}
           renderMessageContent={renderMessage}
@@ -556,6 +604,7 @@ export function NativeChildDetail({
           }
           traceTurns
           preserveReadingAnchor
+          windowHistory
           renderReasoning={(model, open) => {
             const original = model.reasoningSource
               ? originals.get(model.reasoningSource)

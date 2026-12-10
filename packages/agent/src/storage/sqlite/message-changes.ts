@@ -30,7 +30,8 @@ export function readMessageChanges(
   const upperSeq = input.upperSeq ?? String(session.next_seq);
   if (BigInt(upperSeq) > BigInt(String(session.next_seq))) throw new AgentError('cursor_ahead');
   const events = db.rows(
-    'SELECT * FROM change_event WHERE cursor>? AND cursor<=? ORDER BY cursor LIMIT 200',
+    `SELECT cursor,type,scope_session_id,object_id FROM change_event
+     WHERE cursor>? AND cursor<=? ORDER BY cursor LIMIT 200`,
     input.afterCursor,
     input.upperCursor,
   );
@@ -47,6 +48,20 @@ export function readMessageChanges(
   // their bounded pages on metadata changes, including foreign child/name changes.
   // Ordinary streaming message.updated events take only the direct-ID path.
   const derived = events.some((event) => event.type !== 'message.updated');
+  // Foreign text-only updates still advance coverage. They have no candidates
+  // in this transcript, even if several Agents stream concurrently.
+  if (!derived && !direct.length)
+    return {
+      storeId: meta.storeId,
+      sessionId: input.sessionId,
+      afterCursor: input.afterCursor,
+      upperCursor: input.upperCursor,
+      highWaterSeq: upperSeq,
+      nextCursor,
+      nextAfterSeq: null,
+      messages: [],
+      removedIds: [],
+    };
   const source = "CASE WHEN json_valid(m.source_json) THEN m.source_json ELSE '{}' END";
   const decision =
     "CASE WHEN json_valid(e.decision_source_json) THEN e.decision_source_json ELSE '{}' END";

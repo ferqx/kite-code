@@ -260,6 +260,12 @@ for (const [initiallyOpen, preserveReadingAnchor] of [
         turnActivity: initiallyOpen ? turnActivity : undefined,
       });
       if (preserveReadingAnchor) {
+        const viewport = f.host.querySelector('.conversation-viewport')!;
+        await act(async () => {
+          viewport.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true }),
+          );
+        });
         expect(f.host.querySelectorAll('[data-conversation-entry-key]').length).toBeGreaterThan(
           220,
         );

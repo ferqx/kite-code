@@ -168,7 +168,11 @@ export class NativeMarkdownOwner {
   async prepare(snapshot: ModelOutputSnapshot): Promise<void> {
     this.check();
     const text = snapshot.output.content;
-    if (text.length < 32768 || (typeof Worker === 'undefined' && this.parse === defaultPrepare))
+    const minimumLength = snapshot.output.complete ? 8192 : 32768;
+    if (
+      text.length < minimumLength ||
+      (typeof Worker === 'undefined' && this.parse === defaultPrepare)
+    )
       return;
     const value = await prepareNativeMarkdown(text, this.signal, this.parse);
     this.check();
