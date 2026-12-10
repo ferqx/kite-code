@@ -27,6 +27,7 @@ import {
 } from './authorization-check-output';
 import { semanticReviewContent, semanticReviewContext } from './authorization-review-context';
 import { isBrowserOrchestrator } from './browser-tool-identity';
+import { planImplementationGuidanceForRequest } from './business/planning/runtime-guidance';
 import { openAutomaticTitleOperation } from './business/session-title/operation';
 import {
   type CompressionHistory,
@@ -221,6 +222,7 @@ import { autoCheckOptions } from './permissions/auto-check';
 import { intersectPermissionPolicies } from './permissions/inheritance';
 import { sealWorktreeDecision } from './permissions/worktree-authorization';
 import { formatShellResult } from './shell-result-presentation';
+import { childDeadlineMessage, isChildDeadlineMessage } from './run-budget-context';
 import { readSourceRequestJournal, sourceRequestJournalNode } from './source-request-journal';
 import type { InputFileImport } from './storage/input-file-imports';
 import type {
@@ -5188,6 +5190,9 @@ export class AgentRuntime {
       )
         ? lastMessage
         : undefined;
+    const childDeadline = isChildDeadlineMessage(lastMessage, run.id, run.deadlineAt)
+      ? lastMessage
+      : undefined;
     const request = {
       ...saved.request,
       messages: [
@@ -5195,6 +5200,7 @@ export class AgentRuntime {
         ...modelToolMessages(history),
         ...saved.request.messages.slice(split).filter(isSource),
         ...(childCapacity ? [childCapacity] : []),
+        ...(childDeadline ? [childDeadline] : []),
       ],
     };
     const config = frozenTokenModel(run.configuration, saved.request.modelId);
@@ -10618,6 +10624,9 @@ export class AgentRuntime {
         if (modelRequest)
           projection.requests.set('model', {
             ...modelRequest,
+            ...(planImplementationGuidanceForRequest(sealed?.sources, run.id, session.id)
+              ? { planImplementationGuidance: true }
+              : {}),
             input: {
               kind: 'model_request',
               planStateSources:
@@ -11905,6 +11914,9 @@ export class AgentRuntime {
                     ...actual,
                     messages: [...actual.messages, this.childCapacityMessage(run)],
                   };
+                } else if (session.parentSessionId !== null && !wireWindow) {
+                  const deadline = childDeadlineMessage(run.id, run.deadlineAt, Date.now());
+                  if (deadline) actual = { ...actual, messages: [...actual.messages, deadline] };
                 }
               }
               const usableInput = wireWindow ? undefined : windowBudget?.usableInputTokens;

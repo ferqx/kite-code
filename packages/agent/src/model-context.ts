@@ -58,13 +58,24 @@ export function childAgentNamingSource(sessionId: string): ContextSource {
   };
 }
 
+interface AgentContractPolicy {
+  readonly collaboration?: boolean;
+  readonly shellSearch?: boolean;
+}
+
 /** Pure trusted-host contract. These instructions never grant dispatch permission. */
 export function agentContractSource(
   workspaceRoot: string,
   environment?: WorkingEnvironment,
+  policy?: AgentContractPolicy,
 ): ContextSource {
+  let instructions = agentInstructions;
+  if (policy?.collaboration === false)
+    instructions = instructions.replace(/^# Collaboration\n[\s\S]*?(?=^# |(?![\s\S]))/m, '');
+  if (policy?.shellSearch === false)
+    instructions = instructions.replace(/^- When using Shell to search, [^\n]+\n/m, '');
   const workingEnvironment = renderWorkingEnvironment(workspaceRoot, environment);
-  const content = `${agentInstructions}\n\n${workingEnvironment}`;
+  const content = `${instructions}\n\n${workingEnvironment}`;
   return {
     id: 'agent:contract',
     kind: 'agent_contract',

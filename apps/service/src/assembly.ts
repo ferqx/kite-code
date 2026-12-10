@@ -592,6 +592,12 @@ export async function createWorkspaceAssembly(options: {
     const contract = agentContractSource(
       root,
       options.workingEnvironment ?? { platform: process.platform },
+      {
+        // The host already validated this selection against its registered tool IDs.
+        // A reserved Task or Shell candidate keeps its instructions even if hidden later.
+        collaboration: selectedToolIds.some((id) => id.startsWith('task.')),
+        shellSearch: selectedToolIds.some((id) => id === 'shell.execute' || id === 'shell.launch'),
+      },
     );
     const captureSources: NonNullable<ContextSources['captureBatch']> = async (
       requests,

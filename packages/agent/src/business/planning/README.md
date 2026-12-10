@@ -32,6 +32,8 @@ Plan 原记录和历史审阅正文不随当前文件变化；恢复保留实际
 
 首次 `write_plan` 省略 `expected_plan_ref` 可直接保存，返回的 `plan_ref` 可直接送审。运行时在正常模型请求中提供已保存版本的 `plan_ref`，压缩后为已核实的进度提供 `progress_ref`。原工具回执引用与运行时引用均绑定准确版本和修订。后者还必须与该工具决策冻结的上下文来源一致。进度另核当前真实 Run，显式模型 `run_id` 拒绝。完成或补偿在公开 Schema 要求 `execution_id`。`file_base_ref` 只用于原计划文件的明确外部变化处理，`null` 保留缺失文件创建恢复。内部函数和用户 Action 的显式 Run、版本及摘要合同保持，原记录 CAS 及批准核验继续执行。
 
+只有实际新模型请求引用本轮、当前且已获批的计划时，原运行时观察块才补充“先登记进行中，再实施；完成引用原回执”的简短指引。恢复时沿原封存来源确认是否携带该指引，不升级旧观察或重新解释原批准。指引属于展示，不改变权限、审批或进度门禁。
+
 `createPlanningValidation` 显式装配 ordinary Tools、用户 Actions、只读 Query、必要条件 evaluator 与 Run initializer。import 不读文件、不启动 Model/进程。默认未启用计划或 required 验证，普通对话可以直接完成；默认 Service 装配由 Service owner 接入，本叶子的存在不代表正式 UI/默认入口已迁移。
 
 实现使用[公共扩展端口](../../extensions/index.ts)，没有 SQL、Provider、旧 Runtime 或第二 Loop。`requirePlan` 登记 dispatch/completion 义务；`requiredValidation` 登记 completion 义务。`initializeRequirements(input, policy?)` 由可信宿主调用：`policy.requirePlan=true` 仅对原 Run 单调加强，false 不削弱工厂已有要求；`readOnlyDefinitions` 仅接受宿主实际装配并确认只读的 `{kind:'tool',definitionId,definitionVersion}`，封存为准确 Run 的不可变集合，模型输入/JSONC/远端 annotation 不取得此接口。未批准时只允许 Model、原管理 Tools 与准确封存的只读 Tool 派发；只读父 Tool 的普通 Job/child 仍独立受计划门禁，Full 不能绕过。initializer 在首次执行前创建 `run/<actualRunId>/...` 不可变 executable 记录，再由 Core 封存准确 Session/Run/原 Store。关闭后续配置或缺少 evaluator 不能删除已登记要求。

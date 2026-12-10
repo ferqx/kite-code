@@ -240,7 +240,7 @@ Job.start 的可选只读 `dispatchAuthorization` 来自资源等待后的最终
 
 普通 Task 的模型表面由[六工具 owner](src/extensions/task/README.md)维护，默认通用 child 异步受理并在 carrier ensure 事务保存有限 `agent_completion` 订阅，不让模型选择 required/background/after_turn。稳定 Agent 以 child Session 为身份，每轮仍有准确 carrier、Run、配置、结果 revision 和取消范围。已受理 child 满槽时保留准确 planned carrier，等槽位后在激活前重核当前权限；后续普通父输入不因 selected-work 使它暂缓，准确停止、取消及旧控制仍核验；具体边界和回归由同一六工具 owner 维护。旧 Task 工具、参数、专用 required-result 义务及显式 after_turn 执行已删除；通用受控 Operation、当前邮箱订阅与 Planning 条件保留，没有旧工具兼容入口。
 
-child 在实际激活时持久保存 `deadlineAt=startedAt+1_800_000`，根 Run 的 `deadlineAt=null`。Runtime 计时器与 SQL 最后派发使用同一固定期限，到期按真实 Run 提交取消并停止 attached 域；已激活独立 child 与 detached Job 保持自己的适用域。迟到 partial、终态或 unknown 可以保存，不能启动新工作。没有公开短期限或累计 token/Tool/attempt 额度。期限 owner 与真实持续等待证据见[child README](test/isolated/child/README.md)。
+child 在实际激活时持久保存 `deadlineAt=startedAt+1_800_000`，根 Run 的 `deadlineAt=null`。Runtime 计时器与 SQL 最后派发使用同一固定期限，到期按真实 Run 提交取消并停止 attached 域；已激活独立 child 与 detached Job 保持自己的适用域。迟到 partial、终态或 unknown 可以保存，不能启动新工作。没有公开短期限或累计 token/Tool/attempt 额度。 子 Run 离实际期限不足五分钟时，新的普通模型请求尾部提示该真实期限和组装时的剩余时间；根 Run、不临近期限和已封存请求不补此提示。提示参与原输入预算，估算重用原已保存内容而非重算历史倒计时，不改变取消逻辑或提供新权限。期限 owner 与真实持续等待证据见[child README](test/isolated/child/README.md)。
 
 审批与问题的权威事实由[Interaction 事务](src/storage/sqlite/interactions/README.md)保存。宿主权限判断可返回 `approval`，Core 在获取 Tool/Job 资源前登记准确参数、定义版本、policy revision、来源和必要 refs；等待不持有该执行资源。超过有限卡预算的完整人工请求由可信 sealer 发布到准确原 Execution scope Artifact，有限卡复用 `policy.review` 完整附件协议；接受及最终授权均核原内容与当前准确 policy/input，卡预算不扩大，正文不截断。根入口回答保存同一请求的答案，实际 owner 复核当前权限和新鲜度后接纳，`markDispatching` 还要求准确决定引用。子请求从真实 ancestry 派生根展示投影，公开 child 入口不能直接回答。人工明确拒绝只拒绝该准确调用，不提交整 Run／Command 取消；原失败交给后续模型，批准、接纳和执行是不同事实。`ToolContext.requestInput` 登记当前已派发 attempt 的有界问题，使用实际每 Run permission binding 与 control-read stamp，schema 校验和接纳后返回信息，不获得其他执行权限；等待期间 stamp 漂移拒绝接受，迟到答案保留历史而不复活取消的工作。
 
@@ -282,7 +282,7 @@ Tool 的 `failed`、人工／自动拒绝、adapter 抛异常与 `outcome_unknow
 
 普通来源发现与旧依据变化分别处理。[文件工具工厂](src/tools/files-tools.ts)仅为 read/list/glob/search 提供可信 `ToolDefinition.contextDiscovery=read_only`；Core 冻结原 Model 的 source requests，各 Tool 用原请求集加本次准确输入复核，不混入同批兄弟刚引入的目标。只有宿主捕获的低权限项目指令新增、原模型全部来源仍不变时，合格只读调用可以继续；下一 Model 同时取得新指令与真实结果，不追溯改写旧 Model。未知工具、扩展自报同 kind 和不透明来源没有该资格。[混合批次回归](test/isolated/context/tool-batch-freshness.test.ts)验证正常四项各一次及旧来源改写／删除保守拒绝；[真实 SIGKILL 恢复](test/isolated/recovery/source-discovery-resume.test.ts)核原 response 和下一 Model planned 两个边界，四个读取不重放。
 
-[模型上下文组装](src/model-context.ts)统一普通请求、压缩请求和展开校验的来源位置。默认宿主通过 `agentContractSource` 将[固定基础指令](src/prompts/agent-contract.md)与[工作环境段](src/working-environment.ts)组装为 `agent:contract`。工作环境段使用当前执行根、平台、Shell 方言与解释器版本，以及随包 `rg` 的已核验版本。提示模板随 Agent 构建内嵌。调整系统提示内容或组装前，须取得用户对该次变更的[明确准许](../../AGENTS.md#自主推进与授权)。
+[模型上下文组装](src/model-context.ts)统一普通请求、压缩请求和展开校验的来源位置。默认宿主通过 `agentContractSource` 将[固定基础指令](src/prompts/agent-contract.md)与[工作环境段](src/working-environment.ts)组装为 `agent:contract`。工作环境段使用当前执行根、平台、Shell 方言与解释器版本，以及随包 `rg` 的已核验版本。提示模板随 Agent 构建内嵌。默认 Service 只在宿主选定相应工具时附协作和 Shell 检索指导；项目来源角色、工作环境事实和独立工作树规则不受影响。调整系统提示内容或组装前，须取得用户对该次变更的[明确准许](../../AGENTS.md#自主推进与授权)。 不改写已封存的模型输入；若升级后的系统合同与仍待恢复派发的原来源不符，继续按原规则拒绝该恢复，不重新执行已派发的效果。
 
 已捕获的技能正文和资料带对应的加载或读取来源进入模型输入。与该来源内容一致的历史工具结果在请求中呈现为简短引用，原始回执继续保存。详见 [Skills 去重和压缩规则](src/skills/README.md)。
 

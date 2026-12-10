@@ -15,6 +15,8 @@ export interface SourceRequest {
   sessionId: string;
   /** Supplied by the actual Core capture boundary, never by Model input. */
   runId?: string;
+  /** Presentation choice for the actual Core-built model request, never copied from tool input. */
+  planImplementationGuidance?: true;
   workspaceId: string;
   definitionId: string;
   input: Json;
