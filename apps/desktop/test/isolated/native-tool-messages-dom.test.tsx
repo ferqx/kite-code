@@ -516,6 +516,138 @@ test('an unknown creation receipt keeps its group open and focused through settl
   }
 });
 
+test('a new child first shows its observed name and work status and keeps the row on receipt', async () => {
+  const f = fixture();
+  const savedFact: NativeToolMessageFact = {
+    messageId: 'saved-spawn',
+    executionId: 'spawn-execution',
+    definitionId: 'task.spawn',
+    definitionVersion: '1',
+    status: 'succeeded',
+    resultRevision: '1',
+    agentSpawnDispatchId: 'spawn-carrier',
+    agentSpawnState: 'running',
+  };
+  const saved = {
+    ...desktopToolMessage(savedFact, savedFact.messageId, ''),
+    presentationKey: 'spawn-execution',
+    turnId: 'active-spawn',
+  };
+  const live = {
+    ...saved,
+    id: 'native-execution:spawn-execution',
+    settled: false,
+    status: 'running' as const,
+  };
+  let opens = 0;
+  const render = (
+    started: boolean,
+    completed: boolean,
+    workStatus: 'planned' | 'running' = 'running',
+  ) =>
+    act(async () =>
+      f.root.render(
+        <Conversation
+          selected
+          connected
+          loading={false}
+          messages={[completed ? saved : live]}
+          saveReading={() => {}}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools: completed ? [savedFact] : [],
+              retainedFact: () => undefined,
+              liveTools: [],
+              activeTurn: 'active-spawn',
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              renderOriginal: () => null,
+              agentProps: () =>
+                started
+                  ? {
+                      childDispatchId: 'spawn-carrier',
+                      childAgent: { name: '对账检查', workStatus },
+                      childDetail: { label: '对账检查', onOpen: () => opens++ },
+                    }
+                  : {},
+            })
+          }
+        />,
+      ),
+    );
+  try {
+    await render(false, false);
+    expect(f.host.textContent).not.toContain('创建子 Agent');
+    expect(f.host.querySelector('.child-agent-creation-link')).toBeNull();
+    await render(true, false);
+    const row = f.host.querySelector<HTMLButtonElement>('.child-agent-creation-link')!;
+    expect(row.textContent).toBe('对账检查·工作中');
+    row.focus();
+    await render(true, true, 'planned');
+    expect(f.host.querySelector('.child-agent-creation-link')).toBe(row);
+    expect(row.textContent).toBe('对账检查·工作中');
+    expect(row.ownerDocument.activeElement).toBe(row);
+    await act(async () => row.click());
+    expect(opens).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a saved child receipt keeps its original row when tool facts are read again', async () => {
+  const f = fixture();
+  const presentation = new NativeToolPresentation();
+  const fact: NativeToolMessageFact = {
+    messageId: 'fork-receipt',
+    executionId: 'original-spawn',
+    definitionId: 'task.spawn',
+    definitionVersion: '1',
+    status: 'succeeded',
+    resultRevision: '1',
+  };
+  const row = {
+    ...desktopToolMessage(fact, fact.messageId, ''),
+    turnId: 'archived-turn',
+    sealedTurn: true as const,
+  };
+  const draw = (tools: readonly NativeToolMessageFact[]) =>
+    act(async () =>
+      f.root.render(
+        <Conversation
+          selected
+          connected
+          loading={false}
+          messages={presentation.project('fork', [row], tools, [], undefined, new Set([row.id]))}
+          saveReading={() => {}}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools,
+              retainedFact: (model) => presentation.retainedFact(model),
+              liveTools: [],
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              renderOriginal: () => null,
+            })
+          }
+        />,
+      ),
+    );
+  try {
+    await draw([fact]);
+    const original = f.host.querySelector<HTMLElement>('.child-agent-creation-line')!;
+    expect(original.textContent).toBe('子 Agent·已创建');
+    await draw([]);
+    expect(f.host.querySelector('.child-agent-creation-line')).toBe(original);
+    expect(f.host.textContent).not.toContain('创建子 Agent');
+    await draw([{ ...fact }]);
+    expect(f.host.querySelector('.child-agent-creation-line')).toBe(original);
+  } finally {
+    await f.close();
+  }
+});
+
 test('an unstarted creation expands in its original row and keeps its successful sibling openable', async () => {
   const f = fixture();
   const rejected: NativeToolMessageFact = {

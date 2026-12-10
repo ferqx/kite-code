@@ -40,9 +40,11 @@ import {
 } from './agent-mail-operations';
 import {
   acceptedAgentReportPositionSql,
+  readConversationOpeningInputs,
   readOriginalAgentReport,
   readPublicMessageEntries,
   readPublicMessages,
+  readPublicMessageWindow,
 } from './agent-result-display';
 import { callArtifact } from './artifact-operations';
 import {
@@ -104,6 +106,7 @@ import {
   conversationHistoryWhere,
   validateMessageEdit,
 } from './context-selection-operations';
+import { readConversationOutputs } from './conversation-outputs';
 import {
   bindDesktopShell,
   readDesktopShellPreference,
@@ -163,6 +166,7 @@ import { getWorkingInput, getWorkingInputRoot, registerWorkingInput } from './in
 import {
   callInteraction,
   closeUndispatchedApprovalAfterFailure,
+  interactionRecord,
   verifyInteractionDispatch,
 } from './interaction-operations';
 import {
@@ -3286,6 +3290,172 @@ export class SqliteOperations {
             this.event(String(execution.session_id), id, 'message.updated');
           }
         });
+      case 'readConversationWindow': {
+        const read = args[0] as Parameters<Store['readConversationWindow']>[0];
+        this.db.run('BEGIN');
+        try {
+          this.identity(read.expectedStoreId);
+          const session = this.row('SELECT * FROM session WHERE id=?', read.sessionId);
+          if (!session) throw new AgentError('session_not_found');
+          const selected = this.session(session);
+          const highWaterSeq = read.upperSeq ?? selected.nextSeq;
+          if (
+            selected.deletedAt !== null ||
+            selected.contextSelectionId !== read.contextSelectionId ||
+            BigInt(highWaterSeq) > BigInt(selected.nextSeq)
+          )
+            throw new AgentError('conversation_window_changed');
+          if (selected.parentSessionId !== null) {
+            const parent = this.row(
+              `SELECT e.id FROM execution e JOIN session p ON p.id=e.session_id
+                WHERE e.id=? AND e.kind='job' AND e.child_session_id=?
+                AND e.session_id=? AND e.root_session_id=? AND e.origin_store_id=?
+                AND p.root_id=e.root_session_id AND p.workspace_id=? AND p.delete_requested=0`,
+              read.childDispatchId ?? '',
+              selected.id,
+              read.parentSessionId ?? '',
+              selected.rootSessionId,
+              read.expectedStoreId,
+              selected.workspaceId,
+            );
+            if (!parent || selected.parentSessionId !== read.parentSessionId)
+              throw new AgentError('conversation_window_changed');
+          } else if (read.childDispatchId !== undefined || read.parentSessionId !== undefined)
+            throw new AgentError('conversation_window_changed');
+          const upperSeq =
+            read.beforeSeq === undefined ? highWaterSeq : String(BigInt(read.beforeSeq) - 1n);
+          const { messages, hasEarlier } = readPublicMessageWindow(
+            this,
+            selected.id,
+            upperSeq,
+            read.limit,
+          );
+          const openingInputs =
+            read.beforeSeq === undefined
+              ? readConversationOpeningInputs(this, selected.id, upperSeq, messages)
+              : [];
+          const toolIds = [
+            ...new Set(
+              messages.flatMap((message) =>
+                message.role === 'tool' &&
+                message.status === 'complete' &&
+                message.sourceIds?.length === 1
+                  ? message.sourceIds
+                  : [],
+              ),
+            ),
+          ];
+          const toolRows = toolIds.length
+            ? this.rows(
+                `SELECT execution.*,
+              CASE WHEN COALESCE(length(CAST(result_json AS BLOB)), 0)
+                + COALESCE(length(CAST(intent_json AS BLOB)), 0)
+                + COALESCE(length(CAST(decision_source_json AS BLOB)), 0) > ? THEN 1 END AS deferred,
+              CASE WHEN length(CAST(result_json AS BLOB)) > ? THEN NULL ELSE result_json END AS bounded_result
+             FROM execution WHERE kind='tool' AND id IN (${toolIds.map(() => '?').join(',')})`,
+                96 * 1024,
+                96 * 1024,
+                ...toolIds,
+              )
+            : [];
+          const tools: ExecutionRecord[] = [];
+          const deferredTools: ExecutionRecord[] = [];
+          for (const row of toolRows) {
+            if (row.deferred) {
+              deferredTools.push(
+                this.execution({
+                  ...row,
+                  intent_json: 'null',
+                  result_json: null,
+                  decision_source_json: 'null',
+                }),
+              );
+            } else tools.push(this.execution({ ...row, result_json: row.bounded_result ?? null }));
+          }
+          const modelIds = [
+            ...new Set([
+              ...messages.flatMap((message) =>
+                message.role === 'assistant' && message.sourceIds?.length === 1
+                  ? message.sourceIds
+                  : [],
+              ),
+              ...toolRows.flatMap((row) => {
+                const decision = parse(row.decision_source_json) as {
+                  modelExecutionId?: unknown;
+                } | null;
+                return typeof decision?.modelExecutionId === 'string'
+                  ? [decision.modelExecutionId]
+                  : [];
+              }),
+            ]),
+          ];
+          const models = modelIds.length
+            ? this.rows(
+                `SELECT execution.*, ${agentSpawnCalls}
+              FROM execution WHERE kind='model' AND session_id=?
+              AND id IN (${modelIds.map(() => '?').join(',')}) ORDER BY rowid`,
+                read.expectedStoreId,
+                selected.id,
+                ...modelIds,
+              ).flatMap((row) => {
+                const batches = agentSpawnBatches(row.agent_spawn_calls);
+                return batches ? [this.executionState(row, { agentSpawnBatches: batches })] : [];
+              })
+            : [];
+          const runIds = [
+            ...new Set(
+              [...messages, ...tools, ...deferredTools].flatMap(({ runId }) =>
+                runId ? [runId] : [],
+              ),
+            ),
+          ];
+          const runs = runIds.length
+            ? this.rows(
+                `SELECT run.*, ${compressionResetRunSql} AS compression_reset
+             FROM run WHERE id IN (${runIds.map(() => '?').join(',')}) ORDER BY rowid`,
+                ...runIds,
+              ).map((row) => this.runRecord(row))
+            : [];
+          const reviewIds = toolRows
+            .filter((row) => row.adapter_id === 'planning.review' && row.definition_version === '1')
+            .map((row) => row.id!);
+          const reviews = reviewIds.length
+            ? this.rows(
+                `SELECT i.* FROM interaction i JOIN execution e ON e.id=i.execution_id
+              WHERE i.execution_id IN (${reviewIds.map(() => '?').join(',')})
+              AND i.session_id=? AND i.session_id=e.session_id AND i.origin_store_id=e.origin_store_id
+              AND i.run_id=e.run_id AND i.attempt=e.attempt
+              AND i.kind='plan_review' AND i.definition_id=e.adapter_id AND i.definition_version=e.definition_version
+              AND i.state IN ('answered','cancelled') ORDER BY i.id`,
+                ...reviewIds,
+                selected.id,
+              ).map(interactionRecord)
+            : [];
+          const { storeId, lastChangeCursor: snapshotCursor } = this.metadata();
+          const outputs =
+            read.outputSubjectId === undefined
+              ? undefined
+              : readConversationOutputs(this, selected, storeId, read.outputSubjectId, runs);
+          this.db.run('COMMIT');
+          return {
+            storeId,
+            snapshotCursor,
+            highWaterSeq,
+            session: selected,
+            hasEarlier,
+            messages,
+            openingInputs,
+            runs,
+            tools,
+            deferredTools,
+            models,
+            reviews,
+            ...(outputs ? { outputs } : {}),
+          };
+        } catch (error) {
+          return this.rollback(error);
+        }
+      }
       case 'listMessageChanges': {
         this.db.run('BEGIN');
         try {

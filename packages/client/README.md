@@ -26,6 +26,12 @@ V1 bundle 保留新 `tool_input` 引用、有限压缩字段及缺少新字段�
 
 Cookie 调用者使用同一组游标和分页核验。BrowserClient 在读取服务信息时声明支持 `message_changes`，收到能力后可通过 `listMessageChanges(sessionId, input, { signal })` 读取固定游标区间。网关绑定当前 Store，浏览器传入 `afterCursor`、`upperCursor` 及可选的消息分页边界。
 
+[AgentClient.readConversationWindow](src/index.ts) 使用配对 Service 的 `conversation_window` 能力。调用方提供选定上下文和固定消息上界，并可持 `nextBeforeSeq` 继续向前读。Client 检查连接代次、原 Store、会话及父会话、消息顺序与工具来源。Run、已结算审阅和创建批次均核对所属范围。该页用于构建桌面展示。完整基线仍按 `message_changes` 的持久游标追赶。
+
+Client 用兼容请求头接收可选的首屏文件页。核对文件的 Store、来源会话和原 Run，以及展示用父 Run 与已返回消息窗口的关系。身份不符时丢弃该可选投影，正文仍按原窗口交付。旧 Service 缺少该字段时，文件继续通过独立的查阅与操作接口处理。
+
+支持 `conversation_window_latest` 的 Service 可为首窗确定原消息水位。客户端核对返回的水位和会话状态一致，续页继续核对请求使用原水位。首窗的 `openingInputs` 须是连续页之前的完整用户消息，按会话、原 Run 及封存来源与本页关联。续页位置取连续消息边界。
+
 具备 `session_state` 能力时，桌面使用 `getSessionState`、`listSessionHistoryEntries` 和 `readMessageText`。轮次索引按同一序号水位翻页，正文读取按原消息序号和摘要定位。历史降级到旧能力时使用既有完整 View 与正序历史。
 
 已通过独立历史 reader 读取正文的调用方可用 `getView(sessionId, { includeMessages: false })` 取得同一 View 的完整 Run 和执行事实。支持该选项的 Service 返回空消息列表。

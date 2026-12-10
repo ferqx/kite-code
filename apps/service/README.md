@@ -59,6 +59,10 @@ Native 只读 `GET /v1/sessions/:id/execution-root` 复用同一解析器，核�
 
 可选能力`message_changes`公开只读`GET /v1/sessions/:id/message-changes`，闭合查询和回应来自[HTTP schema](src/http/schema/index.ts)并生成Client及OpenAPI。原Store与持久变更范围由[Runtime/Store](../../packages/agent/src/storage/README.md#消息历史变更读取)核实，Service沿`messageResponses`保原公开消息、Fork来源及正文引用投影，不从SSE载荷拼装消息，不发起补写或重放执行。首个候选页可取得Store当前序号上界，后续固定该值，回收/过期要求新基线。桌面和已协商该能力的 Web 网关读取同一投影。普通消息 SSE 可转发 Store 投影的可选 `updatedAt`，作为已保存的会话目录排序事实。Files 通知也可包含 Store 核实的原 `outputRunId`，供客户端定向更新该轮列表。消息增量仍由原只读接口读取。进行中的内联思考可带 UTF-8 字节数，思考详情仍由原模型输出接口提供。[真实HTTP回归](test/isolated/http.test.ts)覆盖分页、保存消息、闭合查询和Store拒绝，客户端接收边界归[Client owner](../../packages/client/README.md#消息历史增量)。
 
+配对宿主读取 `GET /v1/sessions/:id/conversation-window` 时固定 Store 和上下文选择。支持 `conversation_window_latest` 的 Service 可在首窗读取事务内确定消息上界，续页携带原上界。子详情同时提供子派发与父会话身份。每页按原序返回最多 48 条连续记录，桌面首窗请求最多 24 条。跨页轮次的已核实原始输入随首窗通过 `openingInputs` 返回，与消息及随页事实共用 1.5 MiB 的序列化预算。SQLite 在同一快照多查看一个公开记录的位置，确定是否确有更早历史。仅在有更早记录或序列化预算截页时，`nextBeforeSeq` 才指向继续向前读取的连续页边界。Run、工具、创建批次和已结算计划审阅随页返回。长正文继续沿原消息分块读取。此读取使用原调用者身份，对带浏览器 Origin 的请求拒绝。公开响应和兼容检查由同一 [HTTP schema](src/http/schema/index.ts) 生成。
+
+配对宿主在首屏请求发送 `x-kite-conversation-output-files: 1` 时可接收 `outputs`。Service 用已认证主体在同一 SQLite 快照投影首屏实际包含的 Run。每个已核实来源最多带 6 张卡及后续页位置，总量最多 16 个来源且占用原页预算内至多 48 KiB。存在来源且项目为空表示已核实该页为空，未随页提供的来源由客户端独立读取。子来源沿原派发、子 Run 和父 Run 核对，文件字节和操作仍用原输出入口。旧客户端未发送请求头时继续收到原窗口字段。[输出接口回归](test/isolated/output-files.test.ts)
+
 `session_state` 能力提供只读会话状态、倒序历史、固定水位的轮次位置索引和原消息文本分块。大正文的预览带 UTF-8 字节数和 SHA-256，正文块核原 Store、Session、Message、序号、摘要与偏移。默认历史和完整 View 沿原读取合同，Desktop 的具体采用和验证归[Desktop owner](../desktop/README.md#执行观察与操作准入)。
 
 `GET /v1/sessions/:id/view` 可用 `includeMessages=false` 在同一读事务取得完整 Run 和执行事实，消息字段返回空列表。供已经通过独立历史 reader 读取消息的调用方使用。支持的根执行目录投影见[存储 owner](../../packages/agent/src/storage/README.md#跨会话原-job-目录)。

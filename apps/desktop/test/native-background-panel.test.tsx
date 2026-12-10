@@ -807,8 +807,8 @@ test('environment updates one row per child while exact historical details remai
       <>
         <p>{environment.child.facts?.item.execution.id}</p>
         <p>{environment.child.error}</p>
-        <button type="button" onClick={environment.refreshChild}>
-          刷新准确详情
+        <button type="button" onClick={() => setRevision((value) => value + 1)}>
+          收到目录变更
         </button>
         <button type="button" onClick={environment.closeChild}>
           返回列表
@@ -863,7 +863,7 @@ test('environment updates one row per child while exact historical details remai
       await act(async () => completed);
       expect(opens).toEqual(['job-3']);
       expect(host.textContent).toContain('job-3');
-      await click(host, '刷新准确详情');
+      await click(host, '收到目录变更');
       await act(async () => completed);
       expect(opens).toEqual(['job-3', 'job-3']);
       await click(host, '返回列表');

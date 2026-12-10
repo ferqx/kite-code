@@ -113,6 +113,8 @@ export type NativeToolMessageFact = Pick<
 > & {
   messageId: string;
   executionId: string;
+  /** Exact placement and tool kind are readable. The full receipt is read on demand. */
+  deferredReceipt?: true;
   /** Allowlisted action or timeout from the original execution, for the failure title. */
   failureOperation?: string;
   planReadFile?: true;

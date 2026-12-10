@@ -20,7 +20,7 @@ export function captureQueuedPromptChange(element: HTMLElement): (text: string) 
   throw Error('prompt_change_callback_not_found');
 }
 
-/** Navigation admits Main work in the task following its first rendering opportunity. */
+/** Wait for navigation to publish a view held until the first rendering opportunity. */
 export function nextDesktopPresentation(dom: JSDOM): Promise<void> {
   return new Promise((resolve) => {
     dom.window.requestAnimationFrame(() => setTimeout(resolve, 0));

@@ -1,9 +1,16 @@
 import { expect, test } from 'bun:test';
 import type { AgentClient, Message } from '@kite-ai/client';
 import { NativeMessageHistoryResume } from '../electron/message-history-resume';
-import { estimateNativeSnapshotBytes, NativeHistoryCache } from '../src/native-history-cache';
+import {
+  estimateNativeSnapshotBytes,
+  NativeHistoryCache,
+  type NativeHistoryReading,
+} from '../src/native-history-cache';
 
-const messages = (content = 'cached') => [{ id: 'm', content }] as Message[];
+const reading = (content = 'cached'): NativeHistoryReading => ({
+  messages: [{ id: 'm', content }] as Message[],
+  historyStart: 'included',
+});
 
 test('Main only resumes from complete observed rows and reconciles removals before restoring read access', async () => {
   const cache = new NativeMessageHistoryResume();
@@ -67,19 +74,20 @@ test('Main only resumes from complete observed rows and reconciles removals befo
 
 test('inactive Native histories transfer ownership, including loaded empty snapshots', () => {
   const cache = new NativeHistoryCache();
-  const snapshot = messages();
+  const snapshot = reading();
+  const empty = { messages: [], historyStart: 'included' } as const satisfies NativeHistoryReading;
   cache.save('store', 'session', snapshot);
-  cache.save('store', 'empty', []);
+  cache.save('store', 'empty', empty);
   expect(cache.take('store', 'session')).toBe(snapshot);
   expect(cache.take('store', 'session')).toBeUndefined();
-  expect(cache.take('store', 'empty')).toEqual([]);
+  expect(cache.take('store', 'empty')).toBe(empty);
 });
 
 test('revisiting the same immutable history estimates its payload only once', () => {
   const cache = new NativeHistoryCache();
   let visits = 0;
-  const snapshot = messages();
-  Object.defineProperty(snapshot[0]!, 'content', {
+  const snapshot = reading();
+  Object.defineProperty(snapshot.messages[0]!, 'content', {
     get: () => {
       visits++;
       return 'retained original';
@@ -94,12 +102,12 @@ test('revisiting the same immutable history estimates its payload only once', ()
 
 test('100 departed Native sessions retain 12 histories and revisits refresh eviction order', () => {
   const cache = new NativeHistoryCache();
-  for (let index = 0; index < 100; index++) cache.save('store', String(index), messages());
+  for (let index = 0; index < 100; index++) cache.save('store', String(index), reading());
   for (let index = 0; index < 88; index++)
     expect(cache.take('store', String(index))).toBeUndefined();
   const revisited = cache.take('store', '88')!;
   cache.save('store', '88', revisited);
-  cache.save('store', '100', messages());
+  cache.save('store', '100', reading());
   expect(cache.take('store', '89')).toBeUndefined();
   expect(cache.take('store', '88')).toBe(revisited);
   for (let index = 90; index <= 100; index++)
@@ -108,19 +116,19 @@ test('100 departed Native sessions retain 12 histories and revisits refresh evic
 
 test('Native byte budgets evict before count limit and oversized replacement drops prior data', () => {
   const cache = new NativeHistoryCache();
-  const large = messages('x'.repeat(6 * 1024 * 1024));
+  const large = reading('x'.repeat(6 * 1024 * 1024));
   for (let index = 0; index < 6; index++) cache.save('store', String(index), large);
   expect(cache.take('store', '0')).toBeUndefined();
   for (let index = 1; index < 6; index++) expect(cache.take('store', String(index))).toBe(large);
-  cache.save('store', 'oversized', messages());
-  cache.save('store', 'oversized', messages('x'.repeat(8 * 1024 * 1024)));
+  cache.save('store', 'oversized', reading());
+  cache.save('store', 'oversized', reading('x'.repeat(8 * 1024 * 1024)));
   expect(cache.take('store', 'oversized')).toBeUndefined();
 });
 
 test('Native cache Store keys cannot collide and removal frees only the named Store', () => {
   const cache = new NativeHistoryCache();
-  const one = messages('first');
-  const two = messages('second');
+  const one = reading('first');
+  const two = reading('second');
   cache.save('a/b', 'c', one);
   cache.save('a', 'b/c', two);
   expect(cache.take('a/b', 'c')).toBe(one);

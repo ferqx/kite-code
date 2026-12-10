@@ -73,6 +73,7 @@ import type {
   SessionLogPage,
   SessionRecord,
   SessionState,
+  SessionStateExecution,
   SessionView,
   StoredModelInput,
   StoreMetadata,
@@ -1024,6 +1025,31 @@ export interface Store {
     sessionId: string,
     options?: { limit?: number; afterSeq?: string; upperSeq?: string; newestFirst?: boolean },
   ): Promise<MessageRecord[]>;
+  readConversationWindow(input: {
+    expectedStoreId: string;
+    sessionId: string;
+    contextSelectionId: string;
+    upperSeq?: string;
+    beforeSeq?: string;
+    limit: number;
+    childDispatchId?: string;
+    parentSessionId?: string;
+    outputSubjectId?: string;
+  }): Promise<{
+    storeId: string;
+    snapshotCursor: string;
+    highWaterSeq: string;
+    session: SessionRecord;
+    hasEarlier: boolean;
+    messages: MessageRecord[];
+    openingInputs: MessageRecord[];
+    runs: RunRecord[];
+    tools: ExecutionRecord[];
+    deferredTools: ExecutionRecord[];
+    models: SessionStateExecution[];
+    reviews: InteractionRecord[];
+    outputs?: import('../output-files').ConversationOutputPage[];
+  }>;
   /** Durable change cursor, independent of Message.seq (which does not advance for partials). */
   listMessageChanges(input: {
     expectedStoreId: string;

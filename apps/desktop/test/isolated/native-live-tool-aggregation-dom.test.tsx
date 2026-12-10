@@ -233,6 +233,13 @@ function fixture() {
                               status: execution.status,
                               resultRevision: execution.resultRevision,
                               target: `file-${execution.id}.ts`,
+                              ...(execution.definitionId === 'task.spawn'
+                                ? {
+                                    agentSpawnDispatchId: 'child-dispatch',
+                                    agentSpawnName: 'Child',
+                                    agentSpawnState: 'running' as const,
+                                  }
+                                : {}),
                               ...(shellFact?.shellInput
                                 ? {
                                     shellInput: shellFact.shellInput,
@@ -602,7 +609,7 @@ for (const expanded of [false, true])
       const nextRead = nextTrace.querySelector('.tool-activity-step')!;
       expect(nextRead.textContent).toContain('file-execution-3.ts');
       const childRow = activity.nextElementSibling;
-      expect(!!childRow?.querySelector('.tool-activity')).toBe(true);
+      expect(childRow?.querySelector('.tool-activity')).toBeNull();
       expect(childRow?.querySelector('.conversation-trace') === null).toBe(true);
       expect(childRow?.nextElementSibling === nextTrace).toBe(true);
       for (const refresh of [() => f.start(items), () => f.complete(2), () => f.flush()]) {
@@ -612,6 +619,9 @@ for (const expanded of [false, true])
         expect(nextTrace.querySelector('.tool-activity-step') === nextRead).toBe(true);
         expect(nextRead.getAttribute('data-status')).toBe('running');
       }
+      const childControl = childRow?.querySelector('.child-agent-creation-link');
+      expect(childControl?.textContent).toBe('Child·工作中');
+      expect(f.host.textContent).not.toContain('创建子 Agent');
       await f.complete(1);
       await f.flush();
       expect(activity.querySelector(':scope > .conversation-trace-trigger')).toBeNull();

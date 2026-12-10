@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import type { Message } from '@kite-ai/client';
+import { ClientError, type Message } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -11,7 +11,240 @@ import { useNativeEnvironment } from '../../src/native-environment';
 import { backgroundItem } from '../background-item.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-test('a failed first child read offers a retry for the exact dispatch and lets the slow retry finish', async () => {
+test('a warm child applies cursor updates while its older read is held, then rejects that read reverting them', async () => {
+  const dom = new JSDOM('<div id="root"/>', { pretendToBeVisual: true });
+  const restoreLayout = prepareDesktopDom(dom);
+  const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+  const prior = keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  const item = backgroundItem(1, true);
+  const initialText = 'Original cached reply';
+  const input: Message = {
+    id: 'saved-assignment',
+    sessionId: 'child',
+    runId: item.childRun!.id,
+    seq: '1',
+    role: 'user',
+    status: 'complete',
+    content: 'Original assigned work',
+  };
+  const reply: Message = {
+    id: 'stream-reply',
+    sessionId: 'child',
+    runId: item.childRun!.id,
+    seq: '2',
+    role: 'assistant',
+    status: 'incomplete',
+    content: initialText,
+  };
+  const baseline: NativeBackgroundChild = {
+    item,
+    session: item.childSession!,
+    upperSeq: '2',
+    historyCursor: '10',
+    messages: [input, reply],
+    modelOutputs: [],
+    presentation: { runs: [], tools: [], executions: [] },
+  };
+  const firstChanges = Promise.withResolvers<void>();
+  const slowHistory = Promise.withResolvers<void>();
+  const recalibration = Promise.withResolvers<void>();
+  const wire = new Map<string, Buffer>();
+  const cursors: string[] = [];
+  let latest = '11';
+  let fullReads = 0;
+  let expireCursor: string | undefined;
+  const bridge: NativeBridge = {
+    watch: () => () => {},
+    async request(request) {
+      if (request.method === 'background.open')
+        return {
+          kind: 'background.page',
+          viewGeneration: 1,
+          viewSelection: 1,
+          rootSessionId: 'root',
+          storeId: 'store',
+          readId: request.readId,
+          observationId: 1,
+          startIndex: 0,
+          nextIndex: 1,
+          total: 1,
+          complete: true,
+          entries: [item],
+        };
+      if (request.method === 'background.child.open') {
+        let body: NativeBackgroundChild;
+        if (request.preview) body = { ...baseline, preview: true, historyCursor: undefined };
+        else if (request.changes) {
+          const afterCursor = request.changes.afterCursor;
+          cursors.push(afterCursor);
+          if (afterCursor === expireCursor) throw new ClientError('cursor_expired');
+          await firstChanges.promise;
+          body = {
+            ...baseline,
+            historyCursor: latest,
+            changes: { afterCursor, upperCursor: latest, removedIds: [] },
+            messages: [{ ...reply, content: `Verified live prefix ${latest}` }],
+          };
+        } else {
+          if (++fullReads > 1) await slowHistory.promise;
+          body = { ...baseline, ...(request.cursor ? { afterSeq: '0' } : {}) };
+          if (expireCursor) {
+            await recalibration.promise;
+            body = {
+              ...baseline,
+              historyCursor: '13',
+              messages: [input, { ...reply, content: 'Verified live prefix 13' }],
+            };
+          }
+        }
+        const bytes = Buffer.from(JSON.stringify(body));
+        wire.set(request.readId, bytes);
+        return {
+          kind: 'background.child.opened',
+          viewGeneration: 1,
+          viewSelection: 1,
+          rootSessionId: 'root',
+          storeId: 'store',
+          observationId: 1,
+          readId: request.readId,
+          executionId: item.execution.id,
+          childSessionId: item.childSession!.id,
+          childRunId: item.childRun!.id,
+          wireBytes: String(bytes.length),
+          wireHash: createHash('sha256').update(bytes).digest('hex'),
+        };
+      }
+      if (request.method === 'background.child.read') {
+        const bytes = wire.get(request.readId)!;
+        const chunk = bytes.subarray(request.offset, request.offset + request.limit);
+        const nextOffset = request.offset + chunk.length;
+        return {
+          kind: 'background.child.chunk',
+          readId: request.readId,
+          offset: request.offset,
+          nextOffset,
+          eof: nextOffset === bytes.length,
+          data: chunk.toString('base64'),
+        };
+      }
+      if (request.method === 'background.child.close') wire.delete(request.readId);
+      return null;
+    },
+  };
+  let environment!: ReturnType<typeof useNativeEnvironment>;
+  function Harness() {
+    environment = useNativeEnvironment({
+      bridge,
+      generation: 1,
+      revision: 1,
+      unavailable: false,
+      onChanged: async () => {},
+      selection: {
+        viewGeneration: 1,
+        viewSelection: 1,
+        storeId: 'store',
+        session: item.rootSession,
+        canReadHistoryPreviews: true,
+        runs: [],
+        executions: [],
+        interactions: [],
+        interactionsAfterId: null,
+      } as unknown as NativeSelection,
+    });
+    return (
+      <NativeChildDetail
+        child={environment.child}
+        generation={1}
+        storeId="store"
+        sessionId="child"
+        executionId={item.execution.id}
+        readActive
+        onTitleChange={() => {}}
+      />
+    );
+  }
+  async function until(condition: () => boolean) {
+    for (let i = 0; i < 100 && !condition(); i++)
+      await act(async () => {
+        await Bun.sleep(10);
+      });
+    expect(condition()).toBe(true);
+  }
+  const row = () => dom.window.document.querySelector('article[data-message-id="stream-reply"]');
+  const userRow = () =>
+    dom.window.document.querySelector('article[data-message-id="saved-assignment"]');
+  const open = () => environment.openChild('child', item.execution.id);
+  const announce = () =>
+    act(async () =>
+      environment.advanceChild({
+        kind: 'messages.changed',
+        generation: 1,
+        storeId: 'store',
+        sessionId: 'child',
+        viewSelection: 1,
+        historyEpoch: 0,
+        cursor: latest,
+      }),
+    );
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => open());
+    await until(() => environment.child?.loading === false);
+    await act(async () => environment.closeChild());
+    await act(async () => open());
+    expect(row()?.textContent).toContain(initialText);
+    const cachedRow = row();
+    const cachedInput = userRow();
+    expect(cachedInput?.textContent).toContain(input.content);
+    await until(() => cursors.length === 1 && fullReads === 2);
+    await act(async () => firstChanges.resolve());
+    await until(() => row()?.textContent?.includes('prefix 11') === true);
+    expect(environment.child?.loading).toBe(true);
+    latest = '12';
+    await announce();
+    await until(() => row()?.textContent?.includes('prefix 12') === true);
+    expect(cursors).toEqual(['10', '11']);
+    expect(row()).toBe(cachedRow);
+    expect(userRow()).toBe(cachedInput);
+    await act(async () => slowHistory.resolve());
+    await until(() => environment.child?.loading === false);
+    expect(row()).toBe(cachedRow);
+    expect(row()?.textContent).toContain('prefix 12');
+    expect(userRow()).toBe(cachedInput);
+    expect(environment.child?.facts?.historyCursor).toBe('12');
+
+    expireCursor = '12';
+    latest = '14';
+    await announce();
+    await until(() => fullReads === 3);
+    expect(row()?.textContent).toContain('prefix 12');
+    expect(userRow()).toBe(cachedInput);
+    await act(async () => recalibration.resolve());
+    await until(() => row()?.textContent?.includes('prefix 14') === true);
+    expect(cursors).toEqual(['10', '11', '12', '13']);
+    expect(row()).toBe(cachedRow);
+    expect(userRow()).toBe(cachedInput);
+  } finally {
+    firstChanges.resolve();
+    slowHistory.resolve();
+    recalibration.resolve();
+    await act(async () => root.unmount());
+    restoreLayout();
+    dom.window.close();
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('a failed first child read recovers the exact dispatch without inserting an error or a retry', async () => {
   const dom = new JSDOM('<div id="root"/>', { pretendToBeVisual: true });
   const restoreLayout = prepareDesktopDom(dom);
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
@@ -98,7 +331,8 @@ test('a failed first child read offers a retry for the exact dispatch and lets t
     },
   };
   let environment!: ReturnType<typeof useNativeEnvironment>;
-  const pendingFrames: { busy: string | null; error: boolean; welcome: boolean }[] = [];
+  const pendingFrames: { busy: string | null; alert: boolean; retry: boolean; welcome: boolean }[] =
+    [];
   function Harness() {
     environment = useNativeEnvironment({
       bridge,
@@ -124,7 +358,8 @@ test('a failed first child read offers a retry for the exact dispatch and lets t
             dom.window.document
               .querySelector('[aria-label="会话消息"]')
               ?.getAttribute('aria-busy') ?? null,
-          error: !!dom.window.document.querySelector('.native-child-read-error'),
+          alert: !!dom.window.document.querySelector('.native-child-detail [role="alert"]'),
+          retry: (dom.window.document.body.textContent ?? '').includes('重新读取'),
           welcome: !!dom.window.document.querySelector('.welcome'),
         });
     });
@@ -136,7 +371,6 @@ test('a failed first child read offers a retry for the exact dispatch and lets t
         sessionId="child"
         executionId={item.execution.id}
         readActive
-        onRetry={environment.refreshChild}
         onTitleChange={() => {}}
       />
     );
@@ -150,30 +384,19 @@ test('a failed first child read offers a retry for the exact dispatch and lets t
     expect(dom.window.document.querySelector('[aria-label="正在加载聊天"]')).not.toBeNull();
     await act(async () => environment.openChild('child', item.execution.id));
     expect(environment.child?.error).toBe('fixture_child_read_failed');
-    const alert = dom.window.document.querySelector('.native-child-read-error [role="alert"]')!;
-    expect(alert.textContent).toBe('无法读取子 Agent 记录。');
+    expect(dom.window.document.querySelector('.native-child-detail [role="alert"]')).toBeNull();
     expect(dom.window.document.querySelector('.welcome')).toBeNull();
     expect(dom.window.document.querySelector('[aria-label="正在加载聊天"]')).toBeNull();
-    const retry = dom.window.document.querySelector<HTMLButtonElement>(
-      '.native-child-read-error button',
-    )!;
-    expect(retry.textContent).toBe('重新读取');
-    expect(retry.disabled).toBe(false);
-    await act(async () => {
-      retry.click();
-      retry.click();
-    });
+    expect(opens).toBe(1);
+    await wait(300);
     expect(opens).toBe(2);
     expect(targets).toEqual([item.execution.id, item.execution.id]);
-    expect(retry.disabled).toBe(true);
     expect(environment.child?.loading).toBe(true);
     // The next timer fires after 1000 ms while the exact retry is still held.
     await wait(1250);
     expect(opens).toBe(2);
     expect(closed).not.toContain(retriedReadId);
-    expect(dom.window.document.querySelector('.native-child-read-error [role="alert"]')).toBe(
-      alert,
-    );
+    expect(dom.window.document.querySelector('.native-child-detail [role="alert"]')).toBeNull();
     expect(dom.window.document.querySelector('.welcome')).toBeNull();
     await act(async () => release());
     await wait(20);
@@ -184,12 +407,12 @@ test('a failed first child read offers a retry for the exact dispatch and lets t
     expect(
       dom.window.document.querySelector('[aria-label="会话消息"]')?.getAttribute('aria-busy'),
     ).toBe('false');
-    expect(dom.window.document.querySelector('.native-child-read-error')).toBeNull();
     expect(dom.window.document.querySelector('.welcome')).not.toBeNull();
     expect(pendingFrames.length).toBeGreaterThan(2);
-    expect(
-      pendingFrames.every((frame) => (frame.busy === 'true' || frame.error) && !frame.welcome),
-    ).toBe(true);
+    expect(pendingFrames.some((frame) => frame.busy === 'true')).toBe(true);
+    expect(pendingFrames.every((frame) => !frame.alert && !frame.retry && !frame.welcome)).toBe(
+      true,
+    );
     await wait(1100);
     expect(opens).toBe(2);
     expect(dom.window.document.body.textContent).not.toContain('fixture_child_read_failed');
@@ -330,7 +553,6 @@ test('automatic child retries retain verified messages through repeated child an
         sessionId="child"
         executionId={item.execution.id}
         readActive
-        onRetry={environment.refreshChild}
         onTitleChange={() => {}}
       />
     );
@@ -355,9 +577,7 @@ test('automatic child retries retain verified messages through repeated child an
     expect(dom.window.document.querySelector('[data-message-id="child-message"]')).toBe(
       savedMessage,
     );
-    expect(
-      dom.window.document.querySelector('.native-child-read-error [role="alert"]')?.textContent,
-    ).toBe('子 Agent 记录刷新失败。下方保留上次读取的内容。');
+    expect(dom.window.document.querySelector('.native-child-detail [role="alert"]')).toBeNull();
     directoryFail = true;
     revision++;
     await act(async () => root.render(<Harness />));
@@ -375,11 +595,13 @@ test('automatic child retries retain verified messages through repeated child an
     while (environment.child?.error && Date.now() < deadline) await wait(25);
     expect(environment.child?.error).toBeUndefined();
     expect(environment.child?.loading).toBe(false);
-    expect(dom.window.document.querySelector('.native-child-read-error')).toBeNull();
     expect(environment.child?.facts?.messages[0]?.content).toBe('Saved child progress');
     expect(opens).toBeGreaterThan(2);
     expect(frames.length).toBeGreaterThan(5);
     expect(frames.every((text) => text.includes('Saved child progress'))).toBe(true);
+    expect(frames.every((text) => !/无法读取子 Agent 记录|记录刷新失败|重新读取/.test(text))).toBe(
+      true,
+    );
     expect(dom.window.document.body.textContent).toContain('Saved child progress');
   } finally {
     await act(async () => root.unmount());

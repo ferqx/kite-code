@@ -465,16 +465,22 @@ test('display restoration is visible to its owner while the retained tree stays 
   }
 });
 
-test('live edits to a small retained transcript do not prevent immediate local disclosure', async () => {
+test.each([
+  0, 1850,
+])('live edits with %i extra transcript elements preserve immediate local disclosure', async (nodes) => {
   const f = await fixture();
   try {
     const options = { restoreInteractive: true, accounted: false };
-    const original = await f.render('a', { ...options, text: 'Original body' });
-    await f.render('a', { ...options, text: 'An additional streamed paragraph before switching' });
+    const original = await f.render('a', { ...options, nodes, text: 'Original body' });
+    await f.render('a', {
+      ...options,
+      nodes,
+      text: 'An additional streamed paragraph before switching',
+    });
     await f.render('b', options);
     expect(original.isConnected).toBe(false);
     const returning = await f.render('a', { ...options, loading: true, readable: false });
-    expect(returning).toBe(original);
+    expect(returning === original).toBe(true);
     expect(returning.textContent).toContain('An additional streamed paragraph before switching');
     expect(f.reads.has('a')).toBe(false);
     const toggle = returning.querySelector<HTMLButtonElement>('button[aria-expanded]')!;

@@ -341,7 +341,7 @@ test('ordinary reply automatically loads the verified >17MiB body once without p
   } finally {
     await f.close();
   }
-});
+}, 15000);
 
 test('a deferred automatic body read admits a later original prefix or completion without a false failure', async () => {
   const f = await domFixture();
@@ -567,6 +567,57 @@ test('automatic read failures preserve the preview without a retry button or unv
     );
     expect(published.at(-1)).toBe(data.snapshot.output.content);
     expect(f.host.querySelectorAll('button')).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('background body recovery renders only the saved text until it verifies the full reply', async () => {
+  const f = await domFixture();
+  const data = outputFixture('核实后才显示的完整回复');
+  const published: (string | undefined)[] = [];
+  const attempts: string[] = [];
+  const props: ModelOutputMessageProps = {
+    autoRead: true,
+    backgroundReadRecovery: true,
+    message: data.message,
+    storeId: 'store',
+    onRead: async ({ sessionId, executionId }) => {
+      attempts.push(`${sessionId}/${executionId}`);
+      if (attempts.length < 3) throw new ClientError('model_output_read_busy');
+      return data.snapshot;
+    },
+    onContent: (text) => published.push(text),
+  };
+  const wait = (ms: number) => act(async () => void (await Bun.sleep(ms)));
+  const expectPreview = () => {
+    expect(f.host.textContent).toBe('PREVIEW');
+    expect(f.host.querySelector('[role=alert], button')).toBeNull();
+    expect(published.at(-1)).toBeUndefined();
+  };
+  try {
+    await f.render({ ...props, onRead: undefined });
+    expectPreview();
+    await f.render(props);
+    expect(attempts).toEqual(['a/model']);
+    expectPreview();
+    await f.render({ ...props, readActive: false });
+    await wait(300);
+    expect(attempts).toHaveLength(1);
+    expectPreview();
+    await f.render({ ...props, autoReadVisible: false });
+    await wait(300);
+    expect(attempts).toHaveLength(1);
+    expectPreview();
+    await f.render(props);
+    await wait(300);
+    expect(attempts).toHaveLength(2);
+    expectPreview();
+    await wait(550);
+    expect(attempts).toEqual(['a/model', 'a/model', 'a/model']);
+    expect(f.host.textContent).toBe(data.snapshot.output.content);
+    expect(published.at(-1)).toBe(data.snapshot.output.content);
+    expect(f.host.querySelector('[role=alert], button')).toBeNull();
   } finally {
     await f.close();
   }

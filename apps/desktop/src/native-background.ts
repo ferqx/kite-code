@@ -7,6 +7,7 @@ import {
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
 import { decodeNativeChildHistory } from './native-child-history-decode';
+import { nativeHistoryStart } from './native-history-pages';
 import { nativeToolMessagePageBytes, presentableRun } from './tool-messages-bridge';
 
 const decimal = (value: string) => {
@@ -181,6 +182,9 @@ export async function readNativeBackgroundChild(
     previous?: NativeBackgroundChild;
     incremental?: boolean;
     preview?: true;
+    changes?: true;
+    earlier?: { beforeSeq: string; upperSeq: string; contextSelectionId: string };
+    deferredBodies?: true;
   } & (
       | { observationId: number; item: BackgroundExecutionItem; exact?: never }
       | {
@@ -196,7 +200,11 @@ export async function readNativeBackgroundChild(
   const executionId = input.exact ? input.exact.executionId : input.item.execution.id;
   const childId = input.exact ? input.exact.childSessionId : input.item.execution.childSessionId;
   const expected = input.item ?? previous?.item;
+  const changeCursor = input.changes ? previous?.historyCursor : undefined;
+  if (input.changes && changeCursor === undefined)
+    throw new ClientError('background_child_history_mismatch');
   const incremental = !!(
+    !input.changes &&
     input.incremental &&
     previous &&
     !previous.preview &&
@@ -266,11 +274,20 @@ export async function readNativeBackgroundChild(
     const opened = await input.bridge.request({
       method: 'background.child.open',
       generation: input.generation,
-      ...(incremental
-        ? { cursor: { afterSeq, contextSelectionId: previous!.session.contextSelectionId } }
-        : preview
-          ? { preview: true as const }
-          : {}),
+      ...(input.earlier ? { earlier: input.earlier } : {}),
+      ...(input.deferredBodies ? { deferredBodies: true as const } : {}),
+      ...(changeCursor !== undefined
+        ? {
+            changes: {
+              afterCursor: changeCursor,
+              contextSelectionId: previous!.session.contextSelectionId,
+            },
+          }
+        : incremental
+          ? { cursor: { afterSeq, contextSelectionId: previous!.session.contextSelectionId } }
+          : preview
+            ? { preview: true as const }
+            : {}),
       executionId,
       readId,
       ...(input.exact
@@ -296,7 +313,7 @@ export async function readNativeBackgroundChild(
         : opened.observationId !== input.observationId) ||
       opened.executionId !== executionId ||
       opened.childSessionId !== childId ||
-      (input.item && opened.childRunId !== (input.item.childRun?.id ?? null)) ||
+      (expected?.childRun && opened.childRunId !== expected.childRun.id) ||
       typeof opened.wireBytes !== 'string' ||
       !/^[1-9][0-9]*$/.test(opened.wireBytes) ||
       BigInt(opened.wireBytes) > BigInt(Number.MAX_SAFE_INTEGER) ||
@@ -357,9 +374,39 @@ export async function readNativeBackgroundChild(
           body.modelOutputs.length > 0 ||
           (body.presentation &&
             Object.keys(body.presentation).some(
-              (key) => key !== 'runs' && key !== 'tools' && key !== 'executions',
+              (key) =>
+                key !== 'runs' &&
+                key !== 'tools' &&
+                key !== 'executions' &&
+                !(
+                  body.presentation?.window === true &&
+                  (key === 'window' ||
+                    key === 'textHandles' ||
+                    (input.deferredBodies &&
+                      (key === 'modelHandles' || key === 'imageHandles' || key === 'steering')) ||
+                    key === 'reviews' ||
+                    key === 'openingOutputs')
+                ),
             ))
         : body.preview !== undefined
+    )
+      throw new ClientError('background_child_history_mismatch');
+    if (
+      body.historyStart !== undefined ||
+      (body.beforeSeq !== undefined &&
+        (!preview ||
+          body.presentation?.window !== true ||
+          (body.beforeSeq !== null &&
+            (typeof body.beforeSeq !== 'string' ||
+              !body.messages.some((message) => message?.seq === body.beforeSeq)))))
+    )
+      throw new ClientError('background_child_history_mismatch');
+    if (
+      input.earlier &&
+      (body.presentation?.window !== true ||
+        body.upperSeq !== input.earlier.upperSeq ||
+        body.session.contextSelectionId !== input.earlier.contextSelectionId ||
+        body.messages.some((message) => decimal(message.seq) >= decimal(input.earlier!.beforeSeq)))
     )
       throw new ClientError('background_child_history_mismatch');
     if (!incremental && body.afterSeq !== undefined)
@@ -368,6 +415,28 @@ export async function readNativeBackgroundChild(
       throw new ClientError('background_child_history_mismatch');
     if (body.afterSeq !== undefined && decimal(body.afterSeq) > decimal(body.upperSeq))
       throw new ClientError('background_child_history_mismatch');
+    if (body.historyCursor !== undefined) decimal(body.historyCursor);
+    const changes = body.changes;
+    if (changeCursor !== undefined) {
+      if (
+        !changes ||
+        body.control ||
+        body.preview ||
+        changes.afterCursor !== changeCursor ||
+        body.session.contextSelectionId !== previous!.session.contextSelectionId ||
+        body.historyCursor === undefined ||
+        decimal(body.historyCursor) < decimal(changeCursor) ||
+        decimal(body.historyCursor) > decimal(changes.upperCursor) ||
+        !Array.isArray(changes.removedIds) ||
+        changes.removedIds.some((id) => typeof id !== 'string' || !id) ||
+        new Set(changes.removedIds).size !== changes.removedIds.length ||
+        (body.historyCursor === changeCursor &&
+          (changes.upperCursor !== changeCursor ||
+            body.messages.length ||
+            changes.removedIds.length))
+      )
+        throw new ClientError('background_child_history_mismatch');
+    } else if (changes) throw new ClientError('background_child_history_mismatch');
     let lastSeq = decimal(body.afterSeq ?? '0');
     if (body.control) {
       const runs = body.control.runs;
@@ -406,6 +475,27 @@ export async function readNativeBackgroundChild(
       lastSeq = decimal(message.seq);
       messages.set(message.id, message);
     }
+    if (body.openingInputs !== undefined) {
+      if (!preview || input.earlier || !body.beforeSeq || !Array.isArray(body.openingInputs))
+        throw new ClientError('background_child_history_mismatch');
+      let previousSeq = 0n;
+      for (const message of body.openingInputs) {
+        const seq = decimal(message.seq);
+        if (
+          message.sessionId !== childId ||
+          message.role !== 'user' ||
+          message.status !== 'complete' ||
+          messages.has(message.id) ||
+          seq <= previousSeq ||
+          seq >= decimal(body.beforeSeq)
+        )
+          throw new ClientError('background_child_history_mismatch');
+        previousSeq = seq;
+        messages.set(message.id, message);
+      }
+    }
+    if (changes?.removedIds.some((id) => messages.has(id)))
+      throw new ClientError('background_child_history_mismatch');
     if (body.presentation) {
       const { runs, tools, executions } = body.presentation;
       if (
@@ -433,6 +523,60 @@ export async function readNativeBackgroundChild(
             execution.originStoreId !== input.storeId ||
             !runs.some((run) => run.id === execution.runId),
         )
+      )
+        throw new ClientError('background_child_history_mismatch');
+      const opening = body.presentation.openingOutputs;
+      if (
+        opening !== undefined &&
+        (!preview ||
+          !opening ||
+          opening.storeId !== input.storeId ||
+          opening.sessionId !== childId ||
+          opening.rootSessionId !== item.rootSession.id ||
+          typeof opening.snapshotCursor !== 'string' ||
+          !/^(0|[1-9][0-9]*)$/.test(opening.snapshotCursor) ||
+          !Array.isArray(opening.pages) ||
+          opening.pages.length > 16 ||
+          opening.pages.some(
+            (page) =>
+              !page ||
+              page.child !== undefined ||
+              page.sessionId !== childId ||
+              page.turnRunId !== page.runId ||
+              !runs.some((run) => run.id === page.runId) ||
+              !Array.isArray(page.items) ||
+              page.items.length > 6 ||
+              page.items.some(
+                (file) =>
+                  !file ||
+                  file.storeId !== input.storeId ||
+                  file.sessionId !== childId ||
+                  file.ownerRunId !== page.runId,
+              ),
+          ))
+      )
+        delete body.presentation.openingOutputs;
+      const reviews = body.presentation.reviews;
+      if (
+        reviews !== undefined &&
+        (!Array.isArray(reviews) ||
+          new Set(reviews.map((review) => review?.id)).size !== reviews.length ||
+          reviews.some(
+            (review) =>
+              review?.kind !== 'plan_review' ||
+              review.definitionId !== 'planning.review' ||
+              review.definitionVersion !== '1' ||
+              !['answered', 'cancelled'].includes(review.state) ||
+              review.sessionId !== childId ||
+              review.originStoreId !== input.storeId ||
+              !tools.some(
+                (tool) =>
+                  tool.definitionId === review.definitionId &&
+                  tool.definitionVersion === review.definitionVersion &&
+                  tool.executionId === review.executionId &&
+                  messages.get(tool.messageId)?.runId === review.runId,
+              ),
+          ))
       )
         throw new ClientError('background_child_history_mismatch');
       const targets = body.presentation.fileTargets;
@@ -496,6 +640,25 @@ export async function readNativeBackgroundChild(
       )
         throw new ClientError('background_child_history_mismatch');
       const textHandles = body.presentation.textHandles;
+      const modelHandles = body.presentation.modelHandles;
+      if (
+        modelHandles !== undefined &&
+        (!input.deferredBodies ||
+          !Array.isArray(modelHandles) ||
+          new Set(modelHandles.map((entry) => entry?.messageId)).size !== modelHandles.length ||
+          modelHandles.some((entry) => {
+            const message = entry && messages.get(entry.messageId);
+            return (
+              !entry ||
+              !/^[a-f0-9]{64}$/.test(entry.handle) ||
+              message?.role !== 'assistant' ||
+              !message.outputBody ||
+              message.outputBody.readAvailability === 'unsupported' ||
+              message.contentFormat === 'unsupported'
+            );
+          }))
+      )
+        throw new ClientError('background_child_history_mismatch');
       if (
         textHandles !== undefined &&
         (!Array.isArray(textHandles) ||
@@ -624,13 +787,17 @@ export async function readNativeBackgroundChild(
         throw new ClientError('background_child_history_mismatch');
       outputs.add(entry.messageId);
     }
+    const deferredModels = new Set(
+      body.presentation?.modelHandles?.map(({ messageId }) => messageId),
+    );
     for (const message of body.messages)
       if (
         !preview &&
         message.outputBody &&
         message.outputBody.readAvailability !== 'unsupported' &&
         message.contentFormat !== 'unsupported' &&
-        !outputs.has(message.id)
+        !outputs.has(message.id) &&
+        !deferredModels.has(message.id)
       )
         throw new ClientError('background_child_history_mismatch');
     if (incremental && previous && body.afterSeq !== '0') {
@@ -665,6 +832,12 @@ export async function readNativeBackgroundChild(
             []),
           ...(body.presentation.textHandles ?? []),
         ];
+        if (previous.presentation?.modelHandles || body.presentation.modelHandles)
+          body.presentation.modelHandles = [
+            ...(previous.presentation?.modelHandles?.filter((entry) => ids.has(entry.messageId)) ??
+              []),
+            ...(body.presentation.modelHandles ?? []),
+          ];
         body.presentation.imageHandles = [
           ...(previous.presentation?.imageHandles?.filter((entry) => ids.has(entry.messageId)) ??
             []),
@@ -685,6 +858,7 @@ export async function readNativeBackgroundChild(
         ];
       }
     }
+    if (!changes) body.historyStart = preview ? nativeHistoryStart(body.beforeSeq) : 'included';
     return body;
   } finally {
     input.signal.removeEventListener('abort', abort);

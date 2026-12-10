@@ -253,23 +253,3 @@
 [data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-number {
   color: #b5cea8;
 }
-
-.kite-client .native-child-read-error {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 12px 16px;
-  color: var(--muted-foreground);
-}
-
-.kite-client .native-child-read-error[data-no-history] {
-  flex: 1;
-  align-content: center;
-  justify-content: center;
-}
-
-.kite-client .native-child-read-error > p {
-  margin: 0;
-}

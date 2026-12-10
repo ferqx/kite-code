@@ -1,4 +1,4 @@
-/** Give a retained page a rendering opportunity before admitting fresh view work. */
+/** Yield through a rendering opportunity for the retained page. */
 export function afterNativePresentation(view: Window): Promise<void> {
   if (view.document.hidden || typeof view.requestAnimationFrame !== 'function')
     return Promise.resolve();
@@ -15,8 +15,7 @@ export function afterNativePresentation(view: Window): Promise<void> {
     const deadline = setTimeout(finish, 100);
     frame = view.requestAnimationFrame(() => {
       frame = undefined;
-      // RAF precedes paint. Fresh IO starts in the following task, after this
-      // rendering opportunity; actual painted latency is verified separately.
+      // RAF precedes paint. The following task lets the pending frame render.
       task = setTimeout(finish, 0);
     });
   });

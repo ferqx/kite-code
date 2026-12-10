@@ -1259,6 +1259,7 @@ export class AgentRuntime {
     this.listExecutionOutput = this.accountEntry(this.listExecutionOutput, 'observation');
     this.listMessages = this.accountEntry(this.listMessages, 'observation');
     this.listMessageChanges = this.accountEntry(this.listMessageChanges, 'observation');
+    this.readConversationWindow = this.accountEntry(this.readConversationWindow, 'observation');
     this.getChanges = this.accountEntry(this.getChanges, 'observation');
     this.getView = this.accountEntry(this.getView, 'observation');
     this.getSessionState = this.accountEntry(this.getSessionState, 'observation');
@@ -5584,6 +5585,13 @@ export class AgentRuntime {
     return {
       ...page,
       messages: await Promise.all(page.messages.map((message) => this.publicMessage(message))),
+    };
+  }
+  async readConversationWindow(input: Parameters<Store['readConversationWindow']>[0]) {
+    const window = await this.options.store.readConversationWindow(input);
+    return {
+      ...window,
+      messages: await Promise.all(window.messages.map((message) => this.publicMessage(message))),
     };
   }
   private async publicMessage(message: MessageRecord, known?: ExecutionRecord) {

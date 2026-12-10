@@ -236,10 +236,13 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'background.output.next': ['readId'],
   'background.output.close': ['readId'],
   'background.child.open': [
+    'earlier',
+    'deferredBodies',
     'observationId',
     'executionId',
     'readId',
     'cursor',
+    'changes',
     'preview',
     'target',
   ],
@@ -248,6 +251,9 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'background.child.file': ['changeId', 'readId', 'offset', 'view'],
   'background.child.file.close': ['readId'],
   'background.child.text': ['handle', 'offset'],
+  'background.child.model.open': ['handle', 'readId'],
+  'background.child.model.read': ['readId', 'offset', 'limit'],
+  'background.child.model.close': ['readId'],
   'background.child.image.open': ['handle', 'readId', 'index'],
   'background.child.image.read': ['readId', 'offset'],
   'background.child.image.close': ['readId'],
@@ -420,6 +426,8 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
     'changes',
     'resume',
     'previews',
+    'window',
+    'beforeSeq',
   ],
   'messages.close': ['readId'],
   'messages.text': ['viewSelection', 'historyEpoch', 'messageId', 'offset'],
@@ -1578,6 +1586,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   )
     throw Error('invalid_native_request');
   if (
+    method.startsWith('background.child.model.') &&
+    (input.surface !== 'environment' ||
+      (method === 'background.child.model.open' && !resourceId(input.handle)))
+  )
+    throw Error('invalid_native_request');
+  if (
     method.startsWith('background.child.image.') &&
     (input.surface !== 'environment' ||
       (method === 'background.child.image.open' &&
@@ -1601,6 +1615,24 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'background.child.open') {
     if (!resourceId(input.executionId) || !resourceId(input.readId))
+      throw Error('invalid_native_request');
+    if (input.earlier !== undefined) {
+      const earlier = record(input.earlier);
+      exact(earlier, ['beforeSeq', 'upperSeq', 'contextSelectionId']);
+      if (
+        input.preview !== true ||
+        !sequence(earlier.beforeSeq) ||
+        earlier.beforeSeq === '0' ||
+        !sequence(earlier.upperSeq) ||
+        BigInt(String(earlier.beforeSeq)) > BigInt(String(earlier.upperSeq)) ||
+        !resourceId(earlier.contextSelectionId)
+      )
+        throw Error('invalid_native_request');
+    }
+    if (
+      input.deferredBodies !== undefined &&
+      (input.deferredBodies !== true || input.surface !== 'environment')
+    )
       throw Error('invalid_native_request');
     if (
       input.preview !== undefined &&
@@ -1628,6 +1660,18 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
         input.surface !== 'environment' ||
         !sequence(cursor.afterSeq) ||
         !resourceId(cursor.contextSelectionId)
+      )
+        throw Error('invalid_native_request');
+    }
+    if (input.changes !== undefined) {
+      const changes = record(input.changes);
+      exact(changes, ['afterCursor', 'contextSelectionId']);
+      if (
+        input.surface !== 'environment' ||
+        input.cursor !== undefined ||
+        input.preview !== undefined ||
+        !sequence(changes.afterCursor) ||
+        !resourceId(changes.contextSelectionId)
       )
         throw Error('invalid_native_request');
     }
@@ -1687,6 +1731,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (
     (method === 'background.child.read' ||
+      method === 'background.child.model.read' ||
       method === 'interactionHistory.attachment.read' ||
       method === 'modelOutput.read' ||
       method === 'modelInput.read' ||
@@ -1726,6 +1771,19 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       throw Error('invalid_native_request');
     if (
       method === 'messages' &&
+      (input.window !== undefined || input.beforeSeq !== undefined) &&
+      (input.window !== true ||
+        !input.expectedStoreId ||
+        !input.readId ||
+        !input.upperSeq ||
+        input.afterSeq !== undefined ||
+        input.changes !== undefined ||
+        input.resume !== undefined ||
+        (input.limit !== undefined && Number(input.limit) > 48))
+    )
+      throw Error('invalid_native_request');
+    if (
+      method === 'messages' &&
       input.resume !== undefined &&
       (input.changes !== undefined ||
         input.afterSeq !== '0' ||
@@ -1751,7 +1809,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       )
         throw Error('invalid_native_request');
     }
-    for (const key of ['afterSeq', 'upperSeq', ...(method === 'grants.read' ? ['revision'] : [])])
+    for (const key of [
+      'afterSeq',
+      'upperSeq',
+      'beforeSeq',
+      ...(method === 'grants.read' ? ['revision'] : []),
+    ])
       if (
         input[key] !== undefined &&
         (typeof input[key] !== 'string' ||

@@ -1773,6 +1773,49 @@ export const MessageChangesPageSchema = z.object({
   messages: z.array(schemas.Message),
   removedIds: z.array(id),
 });
+const ConversationWindowQuerySchema = z.strictObject({
+  storeId: id,
+  contextSelectionId: id,
+  upperSeq: sequence.optional(),
+  beforeSeq: sequence.optional(),
+  limit: z.number().int().min(1).max(48).optional(),
+  childDispatchId: id.optional(),
+  parentSessionId: id.optional(),
+});
+const ConversationWindowSchema = z.object({
+  storeId: id,
+  session: schemas.Session,
+  snapshotCursor: sequence,
+  highWaterSeq: sequence,
+  nextBeforeSeq: sequence.nullable(),
+  messages: z.array(schemas.Message).max(48),
+  openingInputs: z.array(schemas.Message).max(48).optional(),
+  runs: z.array(schemas.Run),
+  models: z.array(schemas.Execution),
+  reviews: z.array(schemas.Interaction),
+  outputs: z
+    .array(
+      z.strictObject({
+        turnRunId: id,
+        sessionId: id,
+        runId: id,
+        child: z
+          .strictObject({ carrierExecutionId: id, name: z.string().min(1).max(512) })
+          .optional(),
+        items: z.array(OutputFileSummarySchema).max(6),
+        nextCursor: z.string().min(1).max(256).optional(),
+      }),
+    )
+    .max(16)
+    .optional(),
+  tools: z.array(
+    z.object({
+      messageId: id,
+      execution: schemas.Execution,
+      deferred: z.literal(true).optional(),
+    }),
+  ),
+});
 export const SessionViewSchema = z.object({
   session: schemas.Session.extend({
     /** Read-only ownership facts from the same fixed Store view; never a recovery grant. */
@@ -1860,6 +1903,7 @@ export const BrowserInfoSchema = z.object({
       'session_directory_activity',
       'history',
       'message_changes',
+      'conversation_window',
       'context',
       'execution_output',
       'model_inputs',
@@ -2294,6 +2338,8 @@ export const apiSchemas = {
   }),
   MessageChangesQuery: MessageChangesQuerySchema,
   MessageChangesPage: MessageChangesPageSchema,
+  ConversationWindowQuery: ConversationWindowQuerySchema,
+  ConversationWindow: ConversationWindowSchema,
   SessionView: SessionViewSchema,
   CommandRequest: CommandRequestSchema,
   ResumeJobReportResponse: ResumeJobReportResponseSchema,
@@ -2815,6 +2861,12 @@ export const apiRoutes = [
     path: '/v1/sessions/{id}/message-changes',
     query: 'MessageChangesQuery',
     response: 'MessageChangesPage',
+  },
+  {
+    method: 'get',
+    path: '/v1/sessions/{id}/conversation-window',
+    query: 'ConversationWindowQuery',
+    response: 'ConversationWindow',
   },
   {
     method: 'get',

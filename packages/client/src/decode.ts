@@ -102,6 +102,7 @@ export interface Responses {
   MessageTextChunk: API.MessageTextChunk;
   SessionHistoryEntries: API.SessionHistoryEntries;
   MessageChangesPage: API.MessageChangesPage;
+  ConversationWindow: API.ConversationWindow;
   StreamReady: API.StreamReady;
   StreamCheckpoint: API.StreamCheckpoint;
   ExtensionList: API.ExtensionList;
@@ -138,6 +139,7 @@ export function validateRequest(
     | 'TraceCredentialBind'
     | 'TraceCredentialRevoke'
     | 'MessageChangesQuery'
+    | 'ConversationWindowQuery'
     | 'MessageTextQuery'
     | 'SessionHistoryEntriesQuery'
     | 'FileCheckpointListQuery'

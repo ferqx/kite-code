@@ -47,6 +47,12 @@ Native MCP／Skills 全局设置沿[独立用户 API](../../apps/service/README.
 
 Native 消息历史在完整基线之后，可按 `message_changes` 能力用持久 `change_event` 游标接续。消息序号只标记顺序。SSE 目标游标唤醒读取，基线取自同一 View，只有整批候选页完成后才按原消息 ID 原子合并并推进已处理游标。同窗口重新打开会话时，Main 独立核实其已读完整基线、当前选择和观察 epoch 后，才允许 Renderer 接续旧快照。缓存回收、连接失效和超预算读数沿原完整分页恢复。正常正文事件跳过 View 全读，Run、权限及执行事实独立核验，元数据变化仍覆盖展示依赖。消息可带内联思考的字节数，思考详情按原执行身份读取。
 
+桌面配对 Service 以 `conversation_window` 提供同一 SQLite 读取事务中的有界消息页和关联展示证据。Client 校验原 Store、会话、选定上下文、父子身份、页游标和原消息与执行的关系。Main 仅把核实后的展示事实交给 Renderer。窗口的快照游标记录取数时点，完整基线和变更的覆盖仍由原持久游标负责。恢复、授权和操作分别使用各自的原入口。[Desktop](../../apps/desktop/README.md#大会话首次构建) · [Store](../../packages/agent/src/storage/README.md#消息历史变更读取)
+
+主、子会话共用窗口身份校验、持久变更批次校验和消息合并。窗口读取水位与续读游标来自同一会话状态。展示范围根据已核实的页边界和缓存连续前缀确定，随可读消息保存。首个主会话窗口已覆盖固定水位时直接发布完整基线。子详情先核实原派发及父子范围，可在控制复核期间发布已覆盖起点的只读窗口。正文续读发布已覆盖的变更批次，独立于完整历史、目录和工具权限复核。来自较早水位的完整快照接管时保留已应用的正文变更。游标失效保留已读内容并重新校准。[Desktop](../../apps/desktop/README.md#大会话首次构建)
+
+Service 首窗事务为子详情确定当前消息水位，并附带与本页原 Run 核实匹配的开场输入。开场输入和连续页覆盖独立表达。子详情按页合并正文，原模型全文沿 Main 绑定派发、上下文选择及消息身份的有限读取接管。文件、Fork 和执行权限沿原范围核对。 [Desktop](../../apps/desktop/README.md#大会话首次构建)
+
 Web 经 Cookie 网关取得当前 View 并核实归属和读取资格后，可先展示该会话上次已核实的完整历史。随后读取有界变更，或在完整读取预计请求更少时重新建立基线。更新后的历史在核完全部分页后发布，失败或撤权按当前读取结果处理。旧网关沿用完整分页校验。TUI 保持原读取路径。完整合同和实际证据归[Store](../../packages/agent/src/storage/README.md#消息历史变更读取)、[Client](../../packages/client/README.md#消息历史增量)、[Native](../../apps/desktop/README.md)及[Web](../../apps/web/README.md)。
 
 支持 `session_state` 时，Native 从轻量快照取得历史观察水位，独立分批读取完整时间线和后继持久变更。Renderer 后台自动恢复同一会话的读取，当前权限、停止与提交仍由原准入读取决定。超大旧正文通过原消息的分块读取。Web／TUI 继续使用各自的读取路径。
@@ -272,6 +278,8 @@ MCP 的 resources/prompts、live-only `mcp.catalogue.refresh` 均是普通 Tool/
 完整后台目录沿公开 `BackgroundExecutionPage` 投影原主体根会话树与准确来源 Command；当前 Store 用于准入与快照，Execution／Command／Run 保持原 origin。旧来源只在原 root creator 已证明恢复的根内接纳，真实 source／root-work 与不可变 child-start／carrier／Workspace 血缘在分页前核实；多次恢复保期间各原 Store。私有 input/result/configuration 不进入 DTO。固定 Execution 分配上界与同一 Store change cursor，跨页变化整份重读，有限 `getView` 不承担完整目录。原父 Run 从实际执行父链定位，准确 child Run 从原 child-start Command 定位，不能改投当前 active Run。
 
 Native 会话窗口共享当前 Profile 的配套 Service。每个 Root 的主帧、窗口、可信 renderer URL 和读取观察独立核实。目录操作绑定已核实的 Store、Workspace 和根 Session。同一来源的会话操作在 Main 共享原意图和待确认门禁，关闭窗口只注销所属观察，存活窗口按原命令查询。布局是 Main 的本机显示偏好。Markdown 剪贴板写入只沿目标的公开对话读取，在正文与范围核实后由可信 Main 执行。详见[桌面会话管理](../../apps/desktop/README.md#native-会话管理与分支)。
+
+会话首屏输出文件投影仅携带源身份、已核实的卡片元数据和分页位置。SQLite 用已认证主体在消息窗口的同一水位读取。Main 按选中范围及文件展示观察管理缓存，原件范围、当前准入和文件操作仍由原调用路径在实际使用时核对。 [桌面读取](../../apps/desktop/README.md#大会话首次构建)
 
 Native 全局总览的[后台 Main](../../apps/desktop/electron/background.ts)登记完整公开观察，独立于选中会话；有限 IPC 只指定已观察原执行。停止前 fresh 核同原身份／代次／状态，内部 [caller prepare](../../apps/desktop/electron/caller-journal.ts)只为准确 `execution.cancel` 保存实际后代 Session、根、原主体和 Workspace，普通选中根门禁及冷 GET-only 合同保持。完整原输出复用固定 H，子日志核原载体和固定消息上界／完整 ModelOutput。close/reset只释放 GET，原 Task/Run/Job 的业务状态由 Service/Core 决定；当前源 Store与恢复为新Store的兼容范围分别按[owner](../../apps/desktop/README.md#native-跨会话后台总览)和[实施进度](../plans/unified-agent-refactor-v1-progress.md)核验。
 

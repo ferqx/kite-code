@@ -1,20 +1,39 @@
-import type { ModelOutputSnapshot } from '@kite-ai/client';
+import type { Message, ModelOutputSnapshot } from '@kite-ai/client';
+import { InteractionCard, modelOutputTerminalObserved } from '@kite-ai/ui';
 import {
-  Button,
   Conversation,
   ConversationActivityContext,
+  PromptMarkdown,
   ReadingStateCache,
 } from '@kite-ai/ui/desktop';
-import { type ComponentProps, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { nativeChildSteeringEnvelope } from './background-bridge';
 import type { NativeFileChangeDetail } from './file-changes-bridge';
+import {
+  NativeAgentCreationHistory,
+  nativeAgentCreationBatches,
+  projectNativeAgentGroups,
+} from './native-agent-groups';
 import type { NativeBridge } from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
 import { NativeDisplayCache } from './native-display-cache';
-import { nativeChildActivity, type useNativeEnvironment } from './native-environment';
+import {
+  nativeChildActivity,
+  nativeChildReadingAvailable,
+  type useNativeEnvironment,
+} from './native-environment';
 import { NativeOperationDiff } from './native-file-changes';
 import type { NativeImagePreviews } from './native-image-previews';
 import { NativeMessageText } from './native-message-text';
+import { readNativeModelOutput, readNativeReasoning } from './native-model-output';
 import { NativeModelOutputMessage } from './native-model-output-message';
 import { type NativeReasoningBody, renderNativeReasoning } from './native-reasoning';
 import {
@@ -25,6 +44,7 @@ import {
 import { type NativeToolRenderer, renderNativeToolGroup } from './native-tool-renderer';
 import { desktopTranscript, nativeReplyKey } from './native-transcript';
 import { NativeUserImages } from './native-user-images';
+import type { NativeOpeningOutputs } from './output-files-bridge';
 import type { NativeToolMessageFact } from './tool-messages-bridge';
 
 export interface NativeChildDetailProps {
@@ -37,13 +57,15 @@ export interface NativeChildDetailProps {
   executionId?: string;
   reportFocus?: { requestId: number; runId?: string };
   onReportFocused?: (requestId: number) => void;
-  onRetry?: () => void;
+  onOpeningNeedsHistory?: (sessionId: string, executionId: string, needed: boolean) => void;
   executionUnconfirmed?: boolean;
-  observationUnavailable?: boolean;
   readActive: boolean;
   writeClipboardText?: (text: string) => Promise<void>;
-  renderTurnOutputs?: ComponentProps<typeof Conversation>['renderTurnOutputs'];
-  turnOutputFacts?: (turnId: string) => readonly unknown[];
+  renderTurnOutputs?: (
+    turn: Parameters<NonNullable<ComponentProps<typeof Conversation>['renderTurnOutputs']>>[0],
+    opening?: NativeOpeningOutputs,
+  ) => ReactNode;
+  turnOutputFacts?: (turnId: string, opening?: NativeOpeningOutputs) => readonly unknown[];
   onTitleChange: (title: string) => void;
   /** Owned by the parent so switching tabs retains bounded reading data, without hidden readers. */
   readingCache?: ReadingStateCache;
@@ -60,9 +82,8 @@ export function NativeChildDetail({
   executionId,
   reportFocus,
   onReportFocused,
-  onRetry,
+  onOpeningNeedsHistory,
   executionUnconfirmed = false,
-  observationUnavailable = false,
   readActive,
   writeClipboardText,
   renderTurnOutputs,
@@ -88,7 +109,7 @@ export function NativeChildDetail({
       : undefined;
   // An exact dispatch tab already has its title from the originating row.
   const title = executionId === undefined ? (facts?.session.title ?? detail?.title) : undefined;
-  const readingActive = readActive && !!facts && !facts.preview && !detail?.loading;
+  const readingActive = readActive && !!facts && nativeChildReadingAvailable(detail);
   const retainedActivity = useContext(ConversationActivityContext);
   const activity = useMemo(
     () => ({ ...retainedActivity, readActive: readingActive && retainedActivity.readActive }),
@@ -103,6 +124,7 @@ export function NativeChildDetail({
     failureNoticeWindow.current = { readingKey, since: Date.now() };
   const failureNoticesSince = failureNoticeWindow.current.since;
   const savedMessages = facts?.messages;
+  const openingOutputs = facts?.presentation?.openingOutputs;
   const savedOutputs = facts?.modelOutputs;
   const parentSessionId = facts?.item.session.id;
   const steeringFacts = facts?.presentation?.steering;
@@ -151,17 +173,37 @@ export function NativeChildDetail({
     () => new Map(savedOutputs?.map((output) => [output.messageId, output.snapshot])),
     [savedOutputs],
   );
+  const modelHandles = useMemo(
+    () =>
+      new Map(
+        facts?.presentation?.modelHandles?.map(({ messageId, handle }) => [messageId, handle]),
+      ),
+    [facts?.presentation?.modelHandles],
+  );
+  const verifiedBodyCache = useRef(new NativeDisplayCache<ModelOutputSnapshot>());
+  const openingInputIds = useMemo(
+    () => new Set(facts?.openingInputs?.map(({ id }) => id)),
+    [facts?.openingInputs],
+  );
   // Snapshot availability is not display admission: a closed reader shows only its preview.
   const [displayedReplies, setDisplayedReplies] = useState(
-    () => new Map<string, { identity: string; snapshot: ModelOutputSnapshot; text: string }>(),
+    () =>
+      new Map<string, { identity: string; evidence: ModelOutputSnapshot | string; text: string }>(),
   );
   const currentReplies = useRef({
     readingKey,
     originals,
     outputs,
+    modelHandles,
     readActive: activity.readActive,
   });
-  currentReplies.current = { readingKey, originals, outputs, readActive: activity.readActive };
+  currentReplies.current = {
+    readingKey,
+    originals,
+    outputs,
+    modelHandles,
+    readActive: activity.readActive,
+  };
   const liveTools = useMemo(
     () =>
       liveToolMessages(
@@ -181,7 +223,7 @@ export function NativeChildDetail({
   );
   const pendingToolReceipts = useMemo(
     () =>
-      facts?.preview
+      facts?.preview || (facts?.historyCursor !== undefined && !facts.presentation?.unavailable)
         ? new Set(
             messages
               .filter(
@@ -194,7 +236,13 @@ export function NativeChildDetail({
               .map(({ id }) => id),
           )
         : undefined,
-    [facts?.preview, messages, toolFactsByMessage],
+    [
+      facts?.preview,
+      facts?.historyCursor,
+      facts?.presentation?.unavailable,
+      messages,
+      toolFactsByMessage,
+    ],
   );
   const fileTargetsByMessage = useMemo(
     () => new Map(presentation?.fileTargets?.map((entry) => [entry.messageId, entry])),
@@ -231,7 +279,7 @@ export function NativeChildDetail({
         fullReply: (message) => {
           const displayed = displayedReplies.get(message.id);
           return displayed?.identity === nativeReplyKey(readingKey, message) &&
-            displayed.snapshot === outputs.get(message.id)
+            displayed.evidence === (outputs.get(message.id) ?? modelHandles.get(message.id))
             ? displayed.text
             : undefined;
         },
@@ -243,6 +291,7 @@ export function NativeChildDetail({
       sessionId,
       failureNoticesSince,
       outputs,
+      modelHandles,
       readingKey,
       displayedReplies,
       activity.readActive,
@@ -258,6 +307,22 @@ export function NativeChildDetail({
   const retainedThrough = !readingActive || detail?.error ? detail?.observedAt : undefined;
   const timerUntil = Math.min(deadline ?? Infinity, retainedThrough ?? Infinity);
   const toolPresentation = useRef(new NativeToolPresentation());
+  const creationHistory = useRef(new NativeAgentCreationHistory());
+  const creationBatches = useMemo(
+    () =>
+      creationHistory.current.retain(
+        JSON.stringify([readingKey, facts?.session.contextSelectionId]),
+        nativeAgentCreationBatches(presentation?.executions ?? [], storeId, sessionId),
+      ),
+    [readingKey, facts?.session.contextSelectionId, presentation?.executions, storeId, sessionId],
+  );
+  const creationKeys = useMemo(
+    () =>
+      new Set(
+        creationBatches.flatMap(({ toolKeys }) => toolKeys.filter((key) => key !== undefined)),
+      ),
+    [creationBatches],
+  );
   const reasoningBodies = useRef(new NativeDisplayCache<NativeReasoningBody>());
   const operationDiffs = useRef(new NativeDisplayCache<NativeFileChangeDetail>());
   const renderImages = (id: string, images?: NativeToolMessageFact['images'], readOpen = true) => {
@@ -278,7 +343,7 @@ export function NativeChildDetail({
       />
     ) : null;
   };
-  const models = useMemo(
+  const projectedModels = useMemo(
     () =>
       groupNativeToolMessages(
         toolPresentation.current.project(
@@ -288,8 +353,11 @@ export function NativeChildDetail({
           liveTools,
           undefined,
           pendingToolReceipts,
-          undefined,
-          { showPendingReceipts: true },
+          creationKeys,
+          {
+            showPendingReceipts:
+              facts?.presentation?.window !== true && facts?.historyCursor === undefined,
+          },
         ),
       ),
     [
@@ -299,7 +367,41 @@ export function NativeChildDetail({
       facts?.presentation?.liveTools,
       liveTools,
       pendingToolReceipts,
+      creationKeys,
+      facts?.presentation?.window,
+      facts?.historyCursor,
     ],
+  );
+  const agentGroups = useMemo(
+    () =>
+      projectNativeAgentGroups(projectedModels, {
+        factFor: (row) =>
+          toolFactsByMessage.get(row.id) ?? toolPresentation.current.retainedFact(row),
+        messageFor: (row) => originals.get(row.id),
+        activityFor: () => undefined,
+        liveWaitTargets: new Map(
+          projectedModels.flatMap((row) => {
+            const ids = toolPresentation.current.retainedAgentWaitDispatchIds(row);
+            return ids ? [[row.id, ids] as const] : [];
+          }),
+        ),
+        batches: creationBatches,
+        activeTurn: executionUnconfirmed ? undefined : currentRun,
+      }),
+    [
+      creationBatches,
+      currentRun,
+      executionUnconfirmed,
+      originals,
+      projectedModels,
+      toolFactsByMessage,
+    ],
+  );
+  const models = agentGroups.messages;
+  const pendingTraceToolTurns = toolPresentation.current.pendingTurns(
+    transcript.messages,
+    projectedModels,
+    facts?.preview || detail?.loading ? pendingToolReceipts : undefined,
   );
   const reportId = useMemo(() => {
     const target = exactDispatchRun;
@@ -342,18 +444,6 @@ export function NativeChildDetail({
     onReportFocused?.(reportFocus.requestId);
   }, [assignment, exactDispatchRun, onReportFocused, readingActive, reportFocus, reportId]);
   const savedReading = readings.get(readingKey);
-  const previewId =
-    facts?.preview && savedReading?.follow !== false
-      ? models.reduce<string | undefined>(
-          (latest, message) =>
-            (message.role === 'user' || message.role === 'assistant') &&
-            message.presentation !== 'hidden' &&
-            message.text.trim()
-              ? message.id
-              : latest,
-          undefined,
-        )
-      : undefined;
   const focusMessage = useMemo<ComponentProps<typeof Conversation>['focusMessage']>(
     () =>
       reportId && reportFocus
@@ -362,18 +452,38 @@ export function NativeChildDetail({
             reveal: () => true,
             onFocused: () => onReportFocused?.(reportFocus.requestId),
           }
-        : previewId
-          ? { messageId: previewId, reveal: () => true, moveFocus: false as const }
-          : undefined,
-    [onReportFocused, reportFocus, reportId, previewId],
+        : undefined,
+    [onReportFocused, reportFocus, reportId],
   );
+  const modelRead = (message: Message, handle: string, signal: AbortSignal) => ({
+    bridge: bridge!,
+    generation,
+    expectedStoreId: storeId,
+    sessionId: message.originMessage?.sessionId ?? sessionId,
+    executionId: message.outputBody!.executionId,
+    childHandle: handle,
+    signal,
+    isCurrent: () => {
+      const current = currentReplies.current;
+      return (
+        current.readActive &&
+        current.readingKey === readingKey &&
+        current.modelHandles.get(message.id) === handle
+      );
+    },
+  });
   const renderMessage = (
     model: Parameters<NonNullable<ComponentProps<typeof Conversation>['renderMessageContent']>>[0],
     open = true,
   ) => {
     const message = originals.get(model.id);
     if (!message) return null;
-    if (message.deferredText && (model.shell || model.toolName === 'shell_execute')) return null;
+    if (
+      message.deferredText &&
+      (model.shell || model.toolName === 'shell_execute') &&
+      !toolFactsByMessage.get(model.id)?.deferredReceipt
+    )
+      return null;
     if (message.deferredText && !model.agentWait && bridge) {
       const steeringDispatch = steeringDispatches.get(message.id);
       const handle = textHandlesByMessage.get(message.id);
@@ -400,8 +510,20 @@ export function NativeChildDetail({
           />
         );
     }
+    if (
+      message.role === 'user' &&
+      !message.agentMessage &&
+      !message.agentResult &&
+      !message.outputBody &&
+      message.contentFormat !== 'unsupported'
+    )
+      return model.text ? <PromptMarkdown text={model.text} files={message.files} /> : null;
     const snapshot = outputs.get(model.id);
+    const handle = modelHandles.get(model.id);
+    const evidence = snapshot ?? handle;
     const identity = nativeReplyKey(readingKey, message);
+    const bodyKey = JSON.stringify([facts?.session.contextSelectionId, identity]);
+    const verified = snapshot ?? (handle ? verifiedBodyCache.current.get(bodyKey) : undefined);
     const publishDisplayed = (text: string | undefined, explicitClose = false) => {
       setDisplayedReplies((previous) => {
         const current = currentReplies.current;
@@ -410,7 +532,7 @@ export function NativeChildDetail({
           current.readingKey !== readingKey ||
           !original ||
           nativeReplyKey(readingKey, original) !== identity ||
-          current.outputs.get(message.id) !== snapshot
+          (current.outputs.get(message.id) ?? current.modelHandles.get(message.id)) !== evidence
         )
           return previous;
         // Pausing retains the verified display; explicit dismissal must still revoke it.
@@ -421,19 +543,19 @@ export function NativeChildDetail({
             return (
               owner &&
               entry.identity === nativeReplyKey(readingKey, owner) &&
-              entry.snapshot === current.outputs.get(id)
+              entry.evidence === (current.outputs.get(id) ?? current.modelHandles.get(id))
             );
           }),
         );
-        if (text === undefined || !snapshot) next.delete(message.id);
-        else next.set(message.id, { identity, snapshot, text });
+        if (text === undefined || !evidence) next.delete(message.id);
+        else next.set(message.id, { identity, evidence, text });
         if (
           next.size === previous.size &&
           [...next].every(([id, entry]) => {
             const before = previous.get(id);
             return (
               before?.identity === entry.identity &&
-              before.snapshot === entry.snapshot &&
+              before.evidence === entry.evidence &&
               before.text === entry.text
             );
           })
@@ -448,22 +570,49 @@ export function NativeChildDetail({
         message={message}
         storeId={storeId}
         canReadRestoredOrigin
-        verifiedSnapshot={snapshot}
+        verifiedSnapshot={verified}
+        prioritizeViewport={!!handle && !verified}
+        terminalObserved={modelOutputTerminalObserved(
+          message,
+          presentation?.executions ?? [],
+          presentation?.runs ?? [],
+        )}
         onContent={publishDisplayed}
-        onClose={() => publishDisplayed(undefined, true)}
+        onClose={() => {
+          verifiedBodyCache.current.delete(bodyKey);
+          publishDisplayed(undefined, true);
+        }}
         onRead={
           snapshot
             ? async ({ signal }) => {
                 signal.throwIfAborted();
                 return snapshot;
               }
-            : undefined
+            : handle && bridge && message.outputBody
+              ? async ({ signal }) => {
+                  const request = modelRead(message, handle, signal);
+                  const body = await readNativeModelOutput(request);
+                  if (body.output.complete && request.isCurrent())
+                    verifiedBodyCache.current.set(bodyKey, body);
+                  return body;
+                }
+              : undefined
         }
       />
     );
   };
-  const renderTools: NativeToolRenderer = (group, controls) =>
-    renderNativeToolGroup(group, controls, {
+  const renderTools: NativeToolRenderer = (group, controls) => {
+    const row =
+      group.length === 1 && group[0]?.toolName === 'planning.review' ? group[0] : undefined;
+    const receipt = row && toolFactsByMessage.get(row.id);
+    const review =
+      receipt &&
+      presentation?.reviews?.find(
+        (card) =>
+          card.executionId === receipt.executionId && card.runId === originals.get(row.id)?.runId,
+      );
+    if (review) return <InteractionCard interaction={review} inlinePlanReview />;
+    return renderNativeToolGroup(group, controls, {
       tools: facts?.presentation?.tools ?? [],
       targets: facts?.presentation?.fileTargets,
       renderFileChange: bridge
@@ -484,6 +633,9 @@ export function NativeChildDetail({
         : undefined,
       retainedFact: (model) => toolPresentation.current.retainedFact(model),
       liveTools,
+      agentGroups: agentGroups.creationGroups,
+      agentOperations: agentGroups.operationGroups,
+      activeTurn: currentRun,
       executionUnconfirmed,
       observationUnavailable: !!detail?.error,
       diagnostics,
@@ -493,42 +645,20 @@ export function NativeChildDetail({
         const message = originals.get(model.id);
         return (
           !!message &&
-          !(message.deferredText && (model.shell || model.toolName === 'shell_execute'))
+          !(
+            message.deferredText &&
+            (model.shell || model.toolName === 'shell_execute') &&
+            !toolFactsByMessage.get(model.id)?.deferredReceipt
+          )
         );
       },
       renderImages: (model, fact, readOpen) =>
         fact?.images?.length ? renderImages(model.id, fact.images, readOpen) : null,
       hasDeferredText: (model) => !!originals.get(model.id)?.deferredText,
     });
-  const unavailable =
-    detail?.error ?? (observationUnavailable ? 'environment_unavailable' : undefined);
-  const readError = unavailable ? (
-    <div className="native-child-read-error" data-no-history={!facts || undefined}>
-      <p role="alert">
-        {facts ? '子 Agent 记录刷新失败。下方保留上次读取的内容。' : '无法读取子 Agent 记录。'}
-      </p>
-      {onRetry && detail?.executionId && (
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={!readActive || detail.loading}
-          onClick={onRetry}
-        >
-          重新读取
-        </Button>
-      )}
-      {diagnostics && <small>{unavailable}</small>}
-    </div>
-  ) : null;
-  if (readError && !facts)
-    return (
-      <section className="native-child-detail" aria-label="子 Agent 详情">
-        {readError}
-      </section>
-    );
+  };
   return (
     <section className="native-child-detail" aria-label="子 Agent 详情">
-      {readError}
       {diagnostics && facts?.presentation?.unavailable && (
         <p role="alert">无法核对子会话轮次或工具状态，已保留原消息；后台将自动重新核对。</p>
       )}
@@ -556,8 +686,13 @@ export function NativeChildDetail({
                 }
               : undefined
           }
-          loading={!facts}
-          partialHistory={facts?.preview === true}
+          loading={!facts && !detail?.error}
+          historyStart={facts?.historyStart}
+          openingInputIds={openingInputIds}
+          earlierHistoryPending={facts?.preview === true && detail?.loading === true}
+          onOpeningNeedsHistory={(needed) => {
+            if (detail?.executionId) onOpeningNeedsHistory?.(sessionId, detail.executionId, needed);
+          }}
           retainedPresentation={!!facts && !!detail?.loading}
           selected
           connected
@@ -565,9 +700,12 @@ export function NativeChildDetail({
           saveReading={(state) => readings.save(readingKey, state)}
           focusMessage={focusMessage}
           renderMessageContent={renderMessage}
-          renderTurnOutputs={renderTurnOutputs}
+          renderTurnOutputs={
+            renderTurnOutputs && ((turn) => renderTurnOutputs(turn, openingOutputs))
+          }
           renderMessageAttachments={(model) => renderImages(model.id)}
           renderToolActivity={renderTools}
+          pendingTraceToolTurns={pendingTraceToolTurns}
           historyEntryFacts={
             turnOutputFacts || !renderTurnOutputs
               ? (rows, turnId) => [
@@ -591,6 +729,7 @@ export function NativeChildDetail({
                     return [
                       originals.get(id),
                       outputs.get(id),
+                      modelHandles.get(id),
                       textHandlesByMessage.get(id),
                       imageHandlesByMessage.get(id),
                       toolFacts,
@@ -598,23 +737,29 @@ export function NativeChildDetail({
                       !!live && !!detail?.error,
                     ];
                   }),
-                  ...(turnId ? (turnOutputFacts?.(turnId) ?? []) : []),
+                  ...(turnId ? (turnOutputFacts?.(turnId, openingOutputs) ?? []) : []),
                 ]
               : undefined
           }
           traceTurns
           preserveReadingAnchor
           windowHistory
+          messageNavigation
+          emptyState={
+            facts ? { title: '暂无消息', detail: '当前会话没有可展示的历史消息。' } : null
+          }
           renderReasoning={(model, open) => {
             const original = model.reasoningSource
               ? originals.get(model.reasoningSource)
               : undefined;
             const snapshot = original && outputs.get(original.id);
+            const handle = original && modelHandles.get(original.id);
+            const runId = original?.originMessage ? original.originMessage.runId : original?.runId;
             return renderNativeReasoning({
               scope: readingKey,
               original,
               open,
-              revision: snapshot?.bodyHash,
+              revision: snapshot?.bodyHash ?? handle,
               cache: reasoningBodies.current,
               read:
                 snapshot && activity.readActive
@@ -622,7 +767,10 @@ export function NativeChildDetail({
                       signal.throwIfAborted();
                       return snapshot.output.reasoning;
                     }
-                  : undefined,
+                  : original?.outputBody && handle && runId && bridge && activity.readActive
+                    ? (signal) =>
+                        readNativeReasoning({ ...modelRead(original, handle, signal), runId })
+                    : undefined,
             });
           }}
           writeClipboardText={writeClipboardText}

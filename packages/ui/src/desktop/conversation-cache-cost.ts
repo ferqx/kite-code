@@ -3,7 +3,6 @@ import type { RetainedConversationResource } from '../conversation-activity';
 export const CONVERSATION_CACHE_ENTRY_BYTES = 8 * 1024 * 1024;
 export const CONVERSATION_CACHE_ENTRY_NODES = 10_000;
 const NODES_PER_TASK = 1024;
-const IMMEDIATE_NODE_BUDGET = 3 * NODES_PER_TASK;
 
 export type ConversationCacheCostSnapshot = { bytes: number; nodes: number };
 export type ConversationCacheCostScheduler = (task: () => void) => () => void;
@@ -83,13 +82,14 @@ export class ConversationCacheCost {
     this.resourceBytes = 0;
   }
 
-  /** A streaming mutation can leave a small live tree unmeasured at the moment it detaches. */
+  /** Verify a tree whose cost was invalidated by a streaming update just before it detached. */
   snapshot(measureMissing = false): ConversationCacheCostSnapshot | undefined {
     this.drain(false);
     if (measureMissing && this.observer && this.measured?.revision !== this.revision) {
       const cost = { nodes: 0, bytes: 0 };
       const walker = this.container.ownerDocument.createTreeWalker(this.container, 0xffffffff);
-      if (this.measure(walker, cost, IMMEDIATE_NODE_BUDGET)) {
+      // An extra step distinguishes an exact fit from a tree over the admission limit.
+      if (this.measure(walker, cost, CONVERSATION_CACHE_ENTRY_NODES + 1)) {
         this.cancel?.();
         this.cancel = undefined;
         this.measured = { revision: this.revision, ...cost };

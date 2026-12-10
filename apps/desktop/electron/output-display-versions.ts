@@ -1,5 +1,6 @@
-import type { Change } from '@kite-ai/client';
+import type { BackgroundExecutionItem, Change, ConversationWindow } from '@kite-ai/client';
 import {
+  type NativeOpeningOutputs,
   type NativeOutputDisplayState,
   type NativeOutputFileVersion,
   type NativeOutputSource,
@@ -28,10 +29,12 @@ export class NativeOutputDisplayVersions {
   private epoch = 0;
   private nextRevision = 0;
   private roots = new Map<string, Root>();
+  private windowInvalidation = 0n;
 
   reset() {
     this.epoch++;
     this.roots.clear();
+    this.windowInvalidation = 0n;
   }
 
   private root(sessionId: string) {
@@ -71,6 +74,45 @@ export class NativeOutputDisplayVersions {
     return revoked;
   }
 
+  opening(
+    rootSessionId: string,
+    page: ConversationWindow,
+    child?: BackgroundExecutionItem,
+  ): NativeOpeningOutputs | undefined {
+    if (!page.outputs?.length || BigInt(page.snapshotCursor) < this.windowInvalidation) return;
+    const root = this.root(rootSessionId);
+    const admit = (source: NativeOutputSource) => {
+      root.sessions.add(source.sessionId);
+      root.sources.add(nativeOutputSourceKey(source));
+    };
+    if (child?.childSession && child.childRun && child.run)
+      admit({
+        sessionId: child.childSession.id,
+        runId: child.childRun.id,
+        parentRunId: child.run.id,
+        carrierExecutionId: child.execution.id,
+        name: child.childSession.title || '子 Agent',
+      });
+    for (const source of page.outputs)
+      if (source.child)
+        admit({
+          ...source.child,
+          sessionId: source.sessionId,
+          runId: source.runId,
+          parentRunId: source.turnRunId,
+        });
+    return {
+      storeId: page.storeId,
+      rootSessionId,
+      sessionId: page.session.id,
+      snapshotCursor: page.snapshotCursor,
+      epoch: this.epoch,
+      rootRevision: root.revision,
+      fileRevision: this.nextRevision,
+      pages: page.outputs,
+    };
+  }
+
   changed(change: Change, output = nativeOutputRecord(change)): boolean {
     const { type, sessionId, objectId } = change;
     const run = type === 'run.started' || type === 'run.finished' || type === 'run.interrupted';
@@ -83,6 +125,10 @@ export class NativeOutputDisplayVersions {
         : undefined;
     const runId = run ? objectId : typeof hint === 'string' && hint.length ? hint : undefined;
     const revoke = type === 'host_control.changed' || type.startsWith('permission.');
+    if (revoke || output || run || type === 'session.delete_requested') {
+      const cursor = BigInt(change.cursor);
+      if (cursor > this.windowInvalidation) this.windowInvalidation = cursor;
+    }
     // Creation exposes no ancestry. Refresh the directory without discarding admitted cards.
     const discover =
       type === 'session.created' ||

@@ -875,6 +875,10 @@ body {
     /* The overlay viewport extends behind the header. Its default client region
        preserves text input without subtracting the native header's drag area. */
   }
+  .conversation-viewport[data-opening-layout-pending] {
+    visibility: hidden;
+    opacity: 0;
+  }
   /* Keep the reading column's track space before its viewport is mounted. */
   .conversation-footer,
   .new-conversation-welcome,
@@ -919,12 +923,17 @@ body {
     ):has(+ .conversation-entry > .message-group:first-child > .message.user) {
     margin-block-end: var(--conversation-message-gap);
   }
-  .reading-column[data-measure-rows] > .conversation-entry {
+  /* Keep the row formatting context from the first page when using the viewport window. */
+  .reading-column:is([data-windowed-history], [data-measure-rows]) > .conversation-entry {
     contain: layout style;
     overflow: clip;
     overflow-clip-margin: var(--conversation-clip-margin);
   }
-  .reading-column[data-measure-rows] > .conversation-entry[style*="contain-intrinsic-block-size"] {
+  /* The viewport window already bounds its rows. Chromium can defer painting
+     reattached rows for a frame when it also skips their rendering. */
+  .reading-column[data-measure-rows]:not(
+      [data-windowed-history]
+    ) > .conversation-entry[style*="contain-intrinsic-block-size"] {
     content-visibility: auto;
   }
   .conversation-message-navigation {
@@ -1072,7 +1081,8 @@ body {
     display: flex;
     align-items: center;
     gap: var(--control-gap);
-    height: var(--icon-button-size-sm);
+    block-size: var(--icon-button-size-sm);
+    flex: none;
     margin-top: var(--message-meta-offset);
     color: var(--muted-foreground);
     font-size: 12px;
@@ -4447,7 +4457,7 @@ body {
       top: auto;
     }
 
-    & > .agent-turn-final:last-child {
+    & > :is(.agent-turn-final, [data-reply-actions-pending]):last-child {
       padding-block-end: 0;
     }
   }
@@ -4690,15 +4700,23 @@ body {
   margin: var(--conversation-block-gap) 0 var(--conversation-message-gap);
   transition: margin-top var(--collapsible-collapse-duration) var(--collapsible-collapse-easing);
 }
-.kite-client .agent-turn-final:has(.message.assistant > .message-meta) {
+.kite-client .agent-turn-final:has(.message.assistant > .message-meta),
+.kite-client [data-reply-actions-pending] {
   padding-block-end: 8px;
 }
-.kite-client .agent-turn-final .message.assistant:has(> .message-meta) {
+.kite-client .agent-turn-final .message.assistant:has(> .message-meta),
+.kite-client [data-reply-actions-pending] > .message-group > .message.assistant {
   margin-block-end: 0;
 }
 .kite-client .agent-turn-final .message.assistant > .message-meta {
   position: relative;
   top: auto;
+  margin-block-start: var(--conversation-block-gap);
+}
+.kite-client [data-reply-actions-pending] > .message-group > .message.assistant::after {
+  content: "";
+  display: block;
+  block-size: var(--icon-button-size-sm);
   margin-block-start: var(--conversation-block-gap);
 }
 .kite-client .conversation-trace-turn > .agent-turn-summary-row,
@@ -4738,6 +4756,10 @@ body {
   & > .agent-turn-body > .tool-activity,
   & > .agent-turn-body > .message-group > .message:not(:has(> .message-meta)) {
     margin-block: 0;
+  }
+
+  & > .agent-turn-body:empty {
+    display: none;
   }
 
   & > .agent-turn-body > .tool-activity + .tool-activity {
@@ -9874,9 +9896,6 @@ body {
   overflow-wrap: anywhere;
 }
 
-.kite-client .message.assistant:has(> [data-turn-outputs-pending]) {
-  visibility: hidden;
-}
 .turn-output-files {
   margin-block: var(--conversation-block-gap);
 }

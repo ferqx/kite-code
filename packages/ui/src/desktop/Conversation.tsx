@@ -11,6 +11,7 @@ import { MessageScroller, useMessageScroller } from '@shadcn/react/message-scrol
 import {
   type ComponentProps,
   createContext,
+  createElement,
   Fragment,
   memo,
   type ReactNode,
@@ -63,10 +64,12 @@ import {
   TraceTitle,
 } from './components/ui/trace';
 import {
+  type ConversationHistoryStart,
   type ConversationRowLayout,
   type ConversationScrollAnchor,
   captureConversationScrollAnchor,
   conversationRowRange,
+  estimateConversationRowLayout,
   measureConversationRowLayout,
   restoreConversationScrollAnchor,
 } from './conversation-window';
@@ -78,6 +81,7 @@ import { MessageCopyButton, type MessageCopyRole } from './MessageCopyButton';
 import { ModelConnection } from './ModelConnection';
 import { mcpLoginTraceOutcome } from './mcp-login-presentation';
 import { formatMessageTime } from './message-time';
+import { ConversationOutputLayoutContext } from './OutputFiles';
 import { PromptMarkdown } from './PromptMarkdown';
 import { pruneReadingState } from './reading-state';
 import { statusLabel } from './status';
@@ -611,7 +615,6 @@ const MessageItem = memo(function MessageItem({
   showMetadata = true,
   latestReplyCandidate = false,
   turnOutputs,
-  synchronizeTurnOutputs = false,
 }: {
   message: Message;
   expanded?: boolean;
@@ -632,17 +635,8 @@ const MessageItem = memo(function MessageItem({
   showMetadata?: boolean;
   latestReplyCandidate?: boolean;
   turnOutputs?: ReactNode;
-  synchronizeTurnOutputs?: boolean;
 }) {
   const [metadataNow, setMetadataNow] = useState(() => Date.now());
-  // The first saved snapshot can coordinate with outputs. New replies never wait here.
-  const [awaitInitialOutputs, setAwaitInitialOutputs] = useState(
-    synchronizeTurnOutputs && message.finalReply === true && !!turnOutputs,
-  );
-  const releaseInitialOutputs = useCallback(() => setAwaitInitialOutputs(false), []);
-  useLayoutEffect(() => {
-    if (awaitInitialOutputs && !turnOutputs) releaseInitialOutputs();
-  }, [awaitInitialOutputs, releaseInitialOutputs, turnOutputs]);
   // Raw model reasoning is never part of the readable transcript.
   if (message.role === 'thinking') return null;
   if (message.role === 'tool') return null;
@@ -911,11 +905,7 @@ const MessageItem = memo(function MessageItem({
           </>
         )}
       </CodeCopyEligibilityContext.Provider>
-      <InitialTurnOutputPresentationContext
-        value={awaitInitialOutputs ? releaseInitialOutputs : undefined}
-      >
-        {turnOutputs}
-      </InitialTurnOutputPresentationContext>
+      {turnOutputs}
       {hasMetadata && (
         <MessageMetadata replyId={latestReplyCandidate ? message.id : undefined}>
           {message.role !== 'assistant' && actions}
@@ -942,10 +932,6 @@ const MessageItem = memo(function MessageItem({
     </article>
   );
 });
-
-export const InitialTurnOutputPresentationContext = createContext<(() => void) | undefined>(
-  undefined,
-);
 
 export const ConversationTurnElementContext = createContext<
   RefObject<HTMLElement | null> | undefined
@@ -1016,7 +1002,10 @@ const olderHistoryRowsPerCommit = 32;
 export function Conversation({
   messages: incomingMessages,
   loading: historyLoading,
-  partialHistory = false,
+  historyStart,
+  openingInputIds,
+  earlierHistoryPending = false,
+  onOpeningNeedsHistory,
   initialPresentationPending = false,
   retainedPresentation = false,
   onPresentationReady,
@@ -1054,8 +1043,13 @@ export function Conversation({
 }: {
   messages: readonly Message[];
   loading: boolean;
-  /** The host has only published a recent slice of the saved history. */
-  partialHistory?: boolean;
+  /** Coverage of the displayed history, independent of any in-flight read. */
+  historyStart?: ConversationHistoryStart;
+  /** Original inputs whose preceding history is still being filled. */
+  openingInputIds?: ReadonlySet<string>;
+  /** Earlier rows are still being read for the displayed window. */
+  earlierHistoryPending?: boolean;
+  onOpeningNeedsHistory?: (needed: boolean) => void;
   /** First mount waits for host-owned grouping; an already readable tree stays live. */
   initialPresentationPending?: boolean;
   /** Already presented history can resume before its background reader returns. */
@@ -1132,6 +1126,8 @@ export function Conversation({
   const traceContentId = useId();
   const [latestReply] = useState(latestReplyStore);
   const presented = useRef(false);
+  const [openingViewportReady, setOpeningViewportReady] = useState(false);
+  const missingEarlierHistory = historyStart === 'unconfirmed';
   const [restoreRows, setRestoreRows] = useState(() => {
     const layout = preserveReadingAnchor ? initialReading?.rowLayout : undefined;
     if (!layout) return;
@@ -1144,6 +1140,7 @@ export function Conversation({
   // small commits. Existing reading anchors keep their original restoration path.
   const [firstRowKey, setFirstRowKey] = useState<string | null | undefined>(() =>
     preserveReadingAnchor &&
+    !windowHistory &&
     !restoreViewport &&
     !initialReading?.rowLayout &&
     initialReading?.follow !== false
@@ -1152,8 +1149,11 @@ export function Conversation({
   );
   const savedRowLayout = useRef<ConversationRowLayout | undefined>(initialReading?.rowLayout);
   const measuringCompleteHistory = useRef(true);
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [windowPosition, setWindowPosition] = useState(initialReading?.top ?? 0);
   const restoreAllRows = useCallback(() => {
     flushSync(() => {
+      setShowAllHistory(true);
       setFirstRowKey(null);
       setRestoreRows((current) =>
         current ? { ...current, from: 0, to: current.layout.keys.length } : undefined,
@@ -1174,12 +1174,15 @@ export function Conversation({
     !presented.current &&
     !retainedPresentation &&
     (initialPresentationPending || (largeHistory && !largeTreeReady && !restoringRows));
-  useLayoutEffect(() => {
-    if (!historyLoading && !preparing) presented.current = true;
-  }, [historyLoading, preparing]);
-  useLayoutEffect(() => {
-    if (!historyLoading && !initialPresentationPending && !preparing) onPresentationReady?.();
-  });
+  const openingLayoutPending =
+    windowHistory &&
+    !presented.current &&
+    !openingViewportReady &&
+    !initialReading &&
+    !focusMessage &&
+    !restoreViewport &&
+    earlierHistoryPending &&
+    missingEarlierHistory;
   const messages = preparing ? [] : incomingMessages;
   const loading = historyLoading || preparing;
   const turnActivity = preparing ? undefined : incomingTurnActivity;
@@ -1194,6 +1197,57 @@ export function Conversation({
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const previewTail = useRef<HTMLDivElement>(null);
+  const shortOpeningAnchor = useRef<ConversationScrollAnchor | undefined>(undefined);
+  const waitingForOpeningInput = useRef<string | undefined>(undefined);
+  const measureOpening = useCallback(
+    (element: HTMLElement) => {
+      if (element.clientHeight <= 0) {
+        onOpeningNeedsHistory?.(true);
+        return;
+      }
+      const fits = element.scrollHeight <= element.clientHeight + 1;
+      if (fits && openingInputIds?.size) {
+        // A short view exposes the beginning of the turn. Keep its tools
+        // together until the pages reach that exact input.
+        const toolTurns = new Set(
+          incomingMessages.filter(({ role }) => role === 'tool').map(({ turnId }) => turnId),
+        );
+        const opening = incomingMessages.find(
+          ({ id, turnId }) => turnId && openingInputIds.has(id) && toolTurns.has(turnId),
+        );
+        if (opening) {
+          waitingForOpeningInput.current = opening.id;
+          onOpeningNeedsHistory?.(true);
+          return;
+        }
+      }
+      const openingId = waitingForOpeningInput.current;
+      const connectedOpening = openingId && incomingMessages.some(({ id }) => id === openingId);
+      if (!fits || openingInputIds?.size || connectedOpening) {
+        if (fits)
+          shortOpeningAnchor.current = captureConversationScrollAnchor(element) ?? undefined;
+        waitingForOpeningInput.current = undefined;
+        setOpeningViewportReady(true);
+      } else {
+        onOpeningNeedsHistory?.(true);
+      }
+    },
+    [incomingMessages, onOpeningNeedsHistory, openingInputIds],
+  );
+  useLayoutEffect(() => {
+    if (loading || initialPresentationPending) return;
+    // Measure the natural document. A full viewport can show the latest messages
+    // immediately; a shorter suffix needs earlier rows to establish its scroll range.
+    if (openingLayoutPending) {
+      if (viewport.current) measureOpening(viewport.current);
+      return;
+    }
+    if (!presented.current && (incomingMessages.length || emptyState !== null)) {
+      presented.current = true;
+      onOpeningNeedsHistory?.(false);
+    }
+    onPresentationReady?.();
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: Loading can replace the column even when message count stays above the threshold.
   useLayoutEffect(() => {
     const column = content.current;
@@ -1292,7 +1346,7 @@ export function Conversation({
           (entry) => entry.dataset.conversationTurnEntry === key,
         );
       let target = findTarget();
-      if (!target && restoringRows) {
+      if (!target && (restoringRows || windowHistory)) {
         restoreAllRows();
         target = findTarget();
       }
@@ -1310,7 +1364,7 @@ export function Conversation({
       setFollowing(false);
       target.focus({ preventScroll: true });
     },
-    [preserveReadingAnchor, restoreAllRows, restoringRows, writeScroll],
+    [preserveReadingAnchor, restoreAllRows, restoringRows, windowHistory, writeScroll],
   );
   const restoredExpanded = useRef(
     new Set(
@@ -1422,7 +1476,7 @@ export function Conversation({
   currentTurn.current = turnActivity?.turnId;
   const settledTail = useRef<string | undefined>(undefined);
   settledTail.current = undefined;
-  if (preserveReadingAnchor && !turnActivity) {
+  if (preserveReadingAnchor && !windowHistory && !turnActivity) {
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index]!;
       if (message.role !== 'assistant' && message.role !== 'user') continue;
@@ -1435,9 +1489,27 @@ export function Conversation({
   >(undefined);
   const writeFollowing = useCallback(
     (element: HTMLElement) => {
-      const messageId = preserveReadingAnchor ? settledTail.current : undefined;
+      const messageId = settledTail.current;
       const saved = followingAnchor.current;
       const tail = previewTail.current ?? undefined;
+      const opening = shortOpeningAnchor.current;
+      if (opening && restoreConversationScrollAnchor(element, opening, tail)) {
+        if (element.scrollHeight - element.clientHeight - element.scrollTop > 1) {
+          shortOpeningAnchor.current = undefined;
+          reading.current.follow = false;
+          reading.current.anchor = opening;
+          setFollowing(false);
+        }
+        writeScroll(element, element.scrollTop);
+        return;
+      }
+      shortOpeningAnchor.current = undefined;
+      if (windowHistory && tail?.style.blockSize) tail.style.blockSize = '';
+      if (windowHistory && element.scrollHeight <= element.clientHeight) {
+        followingAnchor.current = undefined;
+        writeScroll(element, 0);
+        return;
+      }
       if (
         saved &&
         saved.messageId === messageId &&
@@ -1457,59 +1529,75 @@ export function Conversation({
           followingAnchor.current = { messageId, anchor: { ...anchor, keepTailSpace: true } };
       }
     },
-    [preserveReadingAnchor, writeScroll],
+    [windowHistory, writeScroll],
   );
   useLayoutEffect(
     () => () => {
       restore.current = true;
+      // A loading or hidden opening may have attached and detached its DOM.
+      // Only a presented transcript can grant a later warm reading position.
+      if (!presented.current || !currentMessages.current?.length) return;
       save.current(
-        currentMessages.current
-          ? pruneReadingState(
-              { ...reading.current, rowLayout: savedRowLayout.current },
-              currentMessages.current,
-              currentTurn.current,
-            )
-          : reading.current,
+        pruneReadingState(
+          { ...reading.current, rowLayout: savedRowLayout.current },
+          currentMessages.current,
+          currentTurn.current,
+        ),
       );
     },
     [],
   );
+  const synchronizeScroll = useCallback(() => {
+    const element = viewport.current;
+    if (!element?.isConnected || loading) return;
+    if (openingLayoutPending) {
+      measureOpening(element);
+      return;
+    }
+    if (restore.current) return;
+    if (
+      traceDisclosure.current &&
+      reading.current.follow &&
+      element.scrollHeight - element.clientHeight - element.scrollTop > 1
+    ) {
+      traceDisclosure.current = false;
+      reading.current.follow = false;
+      reading.current.top = element.scrollTop;
+      reading.current.anchor = preserveReadingAnchor
+        ? captureConversationScrollAnchor(element)
+        : undefined;
+      setFollowing(false);
+    }
+    if (reading.current.follow) writeFollowing(element);
+    else if (
+      preserveReadingAnchor &&
+      reading.current.anchor &&
+      restoreConversationScrollAnchor(
+        element,
+        reading.current.anchor,
+        previewTail.current ?? undefined,
+      )
+    )
+      writeScroll(element, element.scrollTop);
+    else syncMessageNavigation(element);
+  }, [
+    loading,
+    measureOpening,
+    openingLayoutPending,
+    writeFollowing,
+    writeScroll,
+    preserveReadingAnchor,
+    syncMessageNavigation,
+  ]);
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element || loading || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      // Child-local body reads and collapse animations do not commit Conversation.
-      // ResizeObserver runs before paint; delaying this write exposes the old tail for a frame.
-      if (
-        traceDisclosure.current &&
-        reading.current.follow &&
-        element.scrollHeight - element.clientHeight - element.scrollTop > 1
-      ) {
-        traceDisclosure.current = false;
-        reading.current.follow = false;
-        reading.current.top = element.scrollTop;
-        reading.current.anchor = preserveReadingAnchor
-          ? captureConversationScrollAnchor(element)
-          : undefined;
-        setFollowing(false);
-      }
-      if (reading.current.follow) writeFollowing(element);
-      else if (
-        preserveReadingAnchor &&
-        reading.current.anchor &&
-        restoreConversationScrollAnchor(
-          element,
-          reading.current.anchor,
-          previewTail.current ?? undefined,
-        )
-      )
-        writeScroll(element, element.scrollTop);
-      else syncMessageNavigation(element);
-    });
+    // Also cover child-local body reads and collapse animations.
+    const observer = new ResizeObserver(synchronizeScroll);
     observer.observe(element);
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
-  }, [loading, writeFollowing, writeScroll, preserveReadingAnchor, syncMessageNavigation]);
+  }, [loading, synchronizeScroll]);
   const activeTurnId = turnActivity?.turnId;
   const streamingTail = useMemo(() => {
     if (!activeTurnId) return undefined;
@@ -1521,6 +1609,9 @@ export function Conversation({
     return undefined;
   }, [activeTurnId, messages]);
   const followedText = useRef<string | undefined>(undefined);
+  const laidOutHistory = useRef<{ count: number; first?: string; last?: string } | undefined>(
+    undefined,
+  );
   const streamingText = streamingTail?.text;
   // The viewport observer handles size changes from child-local content and the panel.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Visible content, disclosure and reopening can move an anchor before ResizeObserver runs.
@@ -1528,10 +1619,19 @@ export function Conversation({
     const element = viewport.current;
     const appendedText = streamingText !== undefined && streamingText !== followedText.current;
     followedText.current = streamingText;
-    if (!element || loading) {
+    if (!element || loading || openingLayoutPending) {
       restore.current = true;
       return;
     }
+    const previous = laidOutHistory.current;
+    const first = messages[0]?.id;
+    const last = messages.at(-1)?.id;
+    if (appendedText || (previous && previous.last !== last) || !reading.current.follow)
+      shortOpeningAnchor.current = undefined;
+    const historyChanged =
+      windowHistory &&
+      (previous?.count !== messages.length || previous.first !== first || previous.last !== last);
+    if (historyChanged) laidOutHistory.current = { count: messages.length, first, last };
     // The previous top puts the saved message near the active viewport before
     // reading its rect, even when the offscreen rows are still represented by space.
     if (restore.current && restoreRows && !reading.current.follow)
@@ -1543,6 +1643,7 @@ export function Conversation({
       if (
         restore.current ||
         appendedText ||
+        historyChanged ||
         followingAnchor.current ||
         typeof ResizeObserver === 'undefined'
       )
@@ -1574,10 +1675,12 @@ export function Conversation({
     expanded,
     loading,
     messages,
+    openingLayoutPending,
     preserveReadingAnchor,
     readingResume,
     restoreRows,
     streamingText,
+    windowHistory,
     writeFollowing,
     writeScroll,
   ]);
@@ -1592,7 +1695,6 @@ export function Conversation({
   const restoredMarkerSignature = JSON.stringify([...restoredExpanded.current].sort());
   // biome-ignore lint/correctness/useExhaustiveDependencies: Marker ref contents and the loading-driven restore lifecycle both invalidate the retained projection.
   const projection = useMemo(() => {
-    const initializingConversation = !presented.current && !loading;
     const visibleToolIds = new Set(
       messages.filter(isVisibleTool).map((message) => message.id.slice(5)),
     );
@@ -1725,6 +1827,14 @@ export function Conversation({
         ? (message.turnId ?? turnBySubmission.get(message.presentationKey ?? message.id))
         : undefined;
     const inputTurns = new Set([...visible].map(inputTurn).filter(Boolean));
+    const contiguousInputTurns = openingInputIds?.size
+      ? new Set(
+          [...visible]
+            .filter((message) => !openingInputIds.has(message.id))
+            .map(inputTurn)
+            .filter(Boolean),
+        )
+      : inputTurns;
     const anchoredTurns = new Set<string>();
     const preparationFor = (row: Message | undefined, input: Message | undefined) =>
       input?.role === 'user' &&
@@ -1754,7 +1864,7 @@ export function Conversation({
       } else if (
         structural(message) &&
         message.turnId &&
-        (!partialHistory || message.role === 'thinking') &&
+        (!missingEarlierHistory || message.role === 'thinking') &&
         message.turnId !== awaitingOpeningTurn &&
         !hiddenSummaryTurns.has(message.turnId) &&
         !inputTurns.has(message.turnId) &&
@@ -2244,7 +2354,6 @@ export function Conversation({
         <div key={message.presentationKey ?? message.id} className="message-group">
           <MessageItem
             turnOutputs={turnOutputs}
-            synchronizeTurnOutputs={initializingConversation}
             message={childWithUniqueSteps(message)}
             childDetail={childDetail(message)}
             childTools={
@@ -2396,6 +2505,23 @@ export function Conversation({
           terminalStatus,
         });
       if (traceTurns) {
+        // Completion facts can reach the end of the projection before the owning
+        // history. Keep its file reader available while the turn header waits.
+        if (
+          completed &&
+          !finalGroup &&
+          processGroups.length === 0 &&
+          resultNotices.length === 0 &&
+          !inputTurns.has(entry.turnId)
+        )
+          return { content: turnOutputs, turnStatus: 'completed' };
+        const turnKey = `turn:${entry.turnId}:complete`;
+        const traceLayoutPending =
+          windowHistory &&
+          sealed &&
+          !committedOpenTurns.current.includes(turnKey) &&
+          ((missingEarlierHistory && !contiguousInputTurns.has(entry.turnId)) ||
+            pendingTraceToolTurns?.has(entry.turnId));
         const messages = processGroups.flat();
         const lastMessage = messages.at(-1);
         const showElapsed = lastTurnEntry && ended && (!sealed || finishedDuration !== undefined);
@@ -2472,7 +2598,6 @@ export function Conversation({
           shared?.summary?.kind === 'notice' && shared.summary.label === waitingLabel
             ? undefined
             : waitingLabel;
-        const turnKey = `turn:${entry.turnId}:complete`;
         const hasProcess =
           !agentSummaryContinuation &&
           lastTurnEntry &&
@@ -2486,7 +2611,7 @@ export function Conversation({
             (pendingChildren || (committedTraceProcesses.current.get(turnKey) ?? ongoing)));
         if (!agentSummaryContinuation && lastTurnEntry) {
           if (ongoing || showElapsed) traceProcesses.set(turnKey, open);
-          if (open && (hasProcess || ongoing)) trackOpen(turnKey);
+          if (open && (hasProcess || ongoing) && !traceLayoutPending) trackOpen(turnKey);
         }
         const processLabel = showRunning
           ? sharedHeader?.kind === 'running'
@@ -2531,10 +2656,22 @@ export function Conversation({
         const renderBody = (group: Message[], showReply = false) => {
           const message = group[0]!;
           const imageTool = isImageViewTool(message);
+          // The live tail and its saved reply use the same action space.
+          const reserveReplyActions =
+            showReply &&
+            lastTurnEntry &&
+            !renderMessage &&
+            !unsuccessful &&
+            (ongoing || completed) &&
+            message.role === 'assistant' &&
+            !message.finalReply &&
+            !entry.intermediateReply &&
+            !agentSummaryContinuation;
           return (
             <div
               key={message.presentationKey ?? message.id}
               className={cn('agent-turn-body', message.finalReply && 'agent-turn-final')}
+              data-reply-actions-pending={reserveReplyActions || undefined}
             >
               {renderGroup(group, showReply || message.finalReply ? 'result' : 'process', {
                 defaultImageOpen: imageTool && ongoing && turnActive,
@@ -2652,8 +2789,12 @@ export function Conversation({
           </div>
         ) : null;
         const content = segments.flatMap(({ start, blocks: section, collapsible }) => {
+          // Historical tools in the first page can belong to a block whose
+          // beginning or classification is still being read. Keep prose readable.
           const renderSection = () =>
-            section.map((block, index) => renderBlock(block, start + index));
+            collapsible && traceLayoutPending
+              ? null
+              : section.map((block, index) => renderBlock(block, start + index));
           if (!hasProcess || !collapsible) return renderSection();
           const boundary = blocks[start - 1]?.[0];
           return [
@@ -2661,7 +2802,9 @@ export function Conversation({
               key={boundary ? `process:${traceKey(boundary)}` : turnKey}
               id={processId(start)}
               open={open}
-              aria-busy={pendingTraceToolTurns?.has(entry.turnId!) || undefined}
+              aria-busy={
+                traceLayoutPending || pendingTraceToolTurns?.has(entry.turnId!) || undefined
+              }
               className="agent-turn-content"
               render={() => <div className="conversation-trace-process">{renderSection()}</div>}
             />,
@@ -2959,6 +3102,8 @@ export function Conversation({
         timing?.turnFinishedAtMs,
         lastEntryByTurn.get(turnId ?? '') === entry,
         turnId && pendingTraceToolTurns?.has(turnId),
+        !!turnId && inputTurns.has(turnId),
+        missingEarlierHistory && !!turnId && !contiguousInputTurns.has(turnId),
         runningToolTurns.has(turnId ?? ''),
         thinkingTurns.has(turnId ?? ''),
         entry.groups.length,
@@ -3011,14 +3156,187 @@ export function Conversation({
     jumpToTurnEntry,
     restoredMarkerSignature,
     loading,
-    partialHistory,
+    missingEarlierHistory,
+    openingInputIds,
+    windowHistory,
     preserveReadingAnchor,
     traceContentId,
   ]);
   const { empty, busy } = projection;
   const visibleEntries = projection.visibleEntries;
+  const forkAfter = forkDivider?.afterMessageId;
+  const forkIndex = useMemo(() => {
+    if (forkAfter === null) return 0;
+    if (forkAfter === undefined) return -1;
+    const index = visibleEntries.findIndex((segments) =>
+      segments.some(({ groups }) =>
+        groups.some((group) => group.some(({ id }) => id === forkAfter)),
+      ),
+    );
+    return index < 0 ? -1 : index + 1;
+  }, [forkAfter, visibleEntries]);
+  const forkLayoutKey = forkIndex < 0 ? undefined : JSON.stringify(['fork-divider', forkAfter]);
+  const windowed =
+    windowHistory && !loading && !showAllHistory && !focusMessage && visibleEntries.length >= 96;
+  const measuredWindow = useRef<{
+    geometry: Pick<ConversationRowLayout, 'width' | 'viewportHeight' | 'columnTop' | 'pixelRatio'>;
+    heights: Map<string, number>;
+  }>({
+    geometry: initialReading?.rowLayout ?? {
+      width: 0,
+      viewportHeight: 720,
+      columnTop: 0,
+      pixelRatio: 1,
+    },
+    heights: new Map(
+      initialReading?.rowLayout?.keys.map(
+        (key, index) => [key, initialReading.rowLayout!.heights[index]!] as const,
+      ),
+    ),
+  });
+  const [measurementRevision, setMeasurementRevision] = useState(0);
+  const [scrollAhead, setScrollAhead] = useState<-1 | 0 | 1>(0);
+  const [pinnedHistoryRows, setPinnedHistoryRows] = useState<readonly string[]>([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The observer owns the mutable measurements.
+  const virtualLayout = useMemo(() => {
+    if (!windowed) return undefined;
+    const keys = visibleEntries.map(([entry]) => entry!.key);
+    if (forkLayoutKey !== undefined) keys.splice(forkIndex, 0, forkLayoutKey);
+    return estimateConversationRowLayout(
+      keys,
+      measuredWindow.current.geometry,
+      measuredWindow.current.heights,
+    );
+  }, [windowed, visibleEntries, forkIndex, forkLayoutKey, measurementRevision]);
+  const virtualRows = useMemo(() => {
+    if (!virtualLayout) return undefined;
+    const anchor = reading.current.anchor;
+    const anchorIndex = anchor ? virtualLayout.keys.indexOf(anchor.entryKey) : -1;
+    const top = following
+      ? virtualLayout.columnTop + Math.max(0, virtualLayout.rowEnd - virtualLayout.viewportHeight)
+      : anchor && anchorIndex >= 0
+        ? virtualLayout.columnTop + virtualLayout.offsets[anchorIndex]! - anchor.offset
+        : windowPosition;
+    const range = conversationRowRange(virtualLayout, top, scrollAhead);
+    for (const key of pinnedHistoryRows) {
+      const index = virtualLayout.keys.indexOf(key);
+      if (index < 0) continue;
+      range.from = Math.min(range.from, index);
+      range.to = Math.max(range.to, index + 1);
+    }
+    return { layout: virtualLayout, ...range };
+  }, [virtualLayout, following, windowPosition, pinnedHistoryRows, scrollAhead]);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    const column = content.current;
+    if (!windowed || !element || !column || typeof ResizeObserver === 'undefined') return;
+    const view = element.ownerDocument.defaultView!;
+    const measure = () => {
+      if (!element.isConnected || !column.clientWidth || !element.clientHeight) return;
+      const saved = measuredWindow.current;
+      const width = column.clientWidth;
+      const pixelRatio = view.devicePixelRatio;
+      const viewportHeight = element.clientHeight;
+      const columnTop =
+        column.getBoundingClientRect().top -
+        element.getBoundingClientRect().top +
+        element.scrollTop;
+      const resized = saved.geometry.width !== width || saved.geometry.pixelRatio !== pixelRatio;
+      let changed =
+        resized ||
+        saved.geometry.viewportHeight !== viewportHeight ||
+        Math.abs(saved.geometry.columnTop - columnTop) > 1;
+      // Until an offscreen row can be measured at the new width, its previous
+      // footprint is a better placeholder than resetting the whole scroll range.
+      saved.geometry = { width, pixelRatio, viewportHeight, columnTop };
+      for (const child of column.children) {
+        if (!(child instanceof view.HTMLElement)) continue;
+        const key = child.dataset.conversationLayoutRow;
+        if (!key) continue;
+        const adjacent = child.nextElementSibling;
+        const bounds = child.getBoundingClientRect();
+        const height =
+          adjacent instanceof view.HTMLElement && adjacent.dataset.conversationLayoutRow
+            ? adjacent.getBoundingClientRect().top - bounds.top
+            : bounds.height;
+        const previous = saved.heights.get(key);
+        if (height > 0 && (previous === undefined || Math.abs(previous - height) > 0.05)) {
+          saved.heights.set(key, height);
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      // A late attachment can already have moved the DOM when ResizeObserver runs.
+      // Keep the anchor recorded before the change while recalculating the spacers.
+      if (!reading.current.follow && !reading.current.anchor)
+        reading.current.anchor = captureConversationScrollAnchor(element);
+      setMeasurementRevision((revision) => revision + 1);
+    };
+    const observer = new ResizeObserver(measure);
+    const sync = () => {
+      observer.disconnect();
+      observer.observe(element);
+      for (const row of column.children)
+        if (row.hasAttribute('data-conversation-layout-row')) observer.observe(row);
+      measure();
+    };
+    const children = new view.MutationObserver(sync);
+    children.observe(column, { childList: true });
+    sync();
+    return () => {
+      children.disconnect();
+      observer.disconnect();
+    };
+  }, [windowed]);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!virtualRows || !element || openingLayoutPending) return;
+    savedRowLayout.current = virtualRows.layout;
+    if (reading.current.follow) writeFollowing(element);
+    else if (
+      reading.current.anchor &&
+      restoreConversationScrollAnchor(
+        element,
+        reading.current.anchor,
+        previewTail.current ?? undefined,
+      )
+    )
+      writeScroll(element, element.scrollTop);
+  }, [openingLayoutPending, virtualRows, writeFollowing, writeScroll]);
+  useEffect(() => {
+    const element = viewport.current;
+    if (!windowed || !element) return;
+    const document = element.ownerDocument;
+    const pin = () => {
+      const selection = document.getSelection();
+      const rowKeyFor = (node: Node | null | undefined) => {
+        if (!node || !element.contains(node)) return undefined;
+        const member = node.nodeType === 1 ? (node as Element) : node.parentElement;
+        return member?.closest<HTMLElement>('[data-conversation-layout-row]')?.dataset
+          .conversationLayoutRow;
+      };
+      const keys = [rowKeyFor(document.activeElement)];
+      if (selection && !selection.isCollapsed)
+        keys.push(rowKeyFor(selection.anchorNode), rowKeyFor(selection.focusNode));
+      const visible = [...new Set(keys.filter((key) => key !== undefined))];
+      setPinnedHistoryRows((current) =>
+        current.length === visible.length && current.every((key, index) => key === visible[index])
+          ? current
+          : visible,
+      );
+    };
+    document.addEventListener('focusin', pin);
+    document.addEventListener('selectionchange', pin);
+    pin();
+    return () => {
+      document.removeEventListener('focusin', pin);
+      document.removeEventListener('selectionchange', pin);
+    };
+  }, [windowed]);
+  // Desktop uses normal document flow below the windowing threshold. All
+  // received rows contribute their height before the first wheel or thumb drag.
   const firstMountedRow =
-    !loading && !focusMessage && firstRowKey !== null
+    !windowHistory && !loading && !focusMessage && firstRowKey !== null
       ? firstRowKey === undefined
         ? visibleEntries.length > initialHistoryRows * 2
           ? visibleEntries.length - initialHistoryRows
@@ -3028,14 +3346,23 @@ export function Conversation({
             visibleEntries.findIndex(([entry]) => entry?.key === firstRowKey),
           )
       : 0;
-  measuringCompleteHistory.current = firstMountedRow === 0;
+  measuringCompleteHistory.current = !windowed && firstMountedRow === 0;
   const mountedKey = visibleEntries[firstMountedRow]?.[0]?.key;
   const previousMountedKey = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const element = viewport.current;
     const previous = previousMountedKey.current;
     previousMountedKey.current = mountedKey;
-    if (loading || !previous || previous === mountedKey || !element) return;
+    // Windowed rows already restore their position after a range or height change.
+    if (
+      windowed ||
+      loading ||
+      openingLayoutPending ||
+      !previous ||
+      previous === mountedKey ||
+      !element
+    )
+      return;
     if (reading.current.follow) writeFollowing(element);
     else if (
       preserveReadingAnchor &&
@@ -3047,22 +3374,24 @@ export function Conversation({
       )
     )
       writeScroll(element, element.scrollTop);
-  }, [loading, mountedKey, preserveReadingAnchor, writeFollowing, writeScroll]);
+  }, [
+    windowed,
+    loading,
+    openingLayoutPending,
+    mountedKey,
+    preserveReadingAnchor,
+    writeFollowing,
+    writeScroll,
+  ]);
   const nextMountedKey =
     visibleEntries[Math.max(0, firstMountedRow - olderHistoryRowsPerCommit)]?.[0]?.key;
-  const showOlderHistory = () => {
-    if (!windowHistory || !firstMountedRow || !nextMountedKey) return;
-    const element = viewport.current;
-    if (element && element.scrollTop <= element.clientHeight)
-      setFirstRowKey((current) => (current === mountedKey ? nextMountedKey : current));
-  };
   useLayoutEffect(() => {
     if (!loading && firstRowKey !== null && mountedKey && firstRowKey !== mountedKey)
       setFirstRowKey(mountedKey);
   }, [firstRowKey, loading, mountedKey]);
   useEffect(() => {
     const view = viewport.current?.ownerDocument.defaultView;
-    if (!firstMountedRow || !nextMountedKey || !view || windowHistory) return;
+    if (!firstMountedRow || !nextMountedKey || !view) return;
     let frame = view.requestAnimationFrame(() => {
       // Let the latest messages paint before giving React more history to build.
       frame = view.requestAnimationFrame(() => {
@@ -3072,11 +3401,12 @@ export function Conversation({
       });
     });
     return () => view.cancelAnimationFrame(frame);
-  }, [firstMountedRow, mountedKey, nextMountedKey, windowHistory]);
+  }, [firstMountedRow, mountedKey, nextMountedKey]);
   // Rows appended while away do not invalidate the measured prefix. Mount the
   // new tail at its actual height and use saved geometry only for the prefix.
   const stagedRows =
-    restoreRows &&
+    virtualRows ??
+    (restoreRows &&
     !loading &&
     !focusMessage &&
     !forkDivider &&
@@ -3084,9 +3414,9 @@ export function Conversation({
       (key, index) => projection.visibleEntries[index]?.[0]?.key === key,
     )
       ? restoreRows
-      : undefined;
+      : undefined);
   useLayoutEffect(() => {
-    if (!restoreRows || loading) return;
+    if (!restoreRows || loading || windowed) return;
     const column = content.current;
     if (
       !stagedRows ||
@@ -3098,7 +3428,7 @@ export function Conversation({
       restore.current = true;
       setRestoreRows(undefined);
     }
-  }, [loading, restoreRows, stagedRows]);
+  }, [loading, restoreRows, stagedRows, windowed]);
   useEffect(() => {
     const view = viewport.current?.ownerDocument.defaultView;
     if (!stagedRows || !restoringRows || !view || windowHistory) return;
@@ -3117,14 +3447,21 @@ export function Conversation({
     });
     return () => view.cancelAnimationFrame(frame);
   }, [restoringRows, stagedRows, windowHistory]);
-  const showStagedPosition = useCallback((top: number) => {
-    setRestoreRows((current) => {
-      if (!current) return current;
-      const visible = conversationRowRange(current.layout, top);
-      if (visible.from >= current.from && visible.to <= current.to) return current;
-      return { layout: current.layout, ...visible };
-    });
-  }, []);
+  const showStagedPosition = useCallback(
+    (top: number) => {
+      if (windowed) {
+        setWindowPosition(top);
+        return;
+      }
+      setRestoreRows((current) => {
+        if (!current) return current;
+        const visible = conversationRowRange(current.layout, top);
+        if (visible.from >= current.from && visible.to <= current.to) return current;
+        return { layout: current.layout, ...visible };
+      });
+    },
+    [windowed],
+  );
   useLayoutEffect(
     () => latestReply.set(projection.latestReplyId),
     [latestReply, projection.latestReplyId],
@@ -3160,6 +3497,7 @@ export function Conversation({
               expanded,
               restoredMarkerSignature,
               activeTurnId,
+              missingEarlierHistory,
             ],
             messages,
           }
@@ -3228,8 +3566,10 @@ export function Conversation({
       const entry = visibleEntry[0]!;
       const message = entry.groups[0]?.[0];
       const isMarker = messageNavigation && !loading && message && isNavigationMessage(message);
-      const measuredRow = stagedRows && index < stagedRows.layout.keys.length;
-      if (measuredRow && (index < stagedRows.from || index >= stagedRows.to)) return null;
+      const layoutIndex = virtualRows && forkIndex >= 0 && index >= forkIndex ? index + 1 : index;
+      const measuredRow = stagedRows && layoutIndex < stagedRows.layout.keys.length;
+      if (measuredRow && (layoutIndex < stagedRows.from || layoutIndex >= stagedRows.to))
+        return null;
       const segments = visibleEntry.map(renderSegment);
       const traceTurn =
         traceTurns &&
@@ -3257,7 +3597,7 @@ export function Conversation({
           data-conversation-layout-row={preserveReadingAnchor ? entry.key : undefined}
           style={
             measuredRow
-              ? { containIntrinsicBlockSize: `auto ${stagedRows.layout.heights[index]!}px` }
+              ? { containIntrinsicBlockSize: `auto ${stagedRows.layout.heights[layoutIndex]!}px` }
               : undefined
           }
           data-entry-kind={
@@ -3279,7 +3619,8 @@ export function Conversation({
         </Entry>
       );
     });
-    if (stagedRows && stagedRows.to < stagedRows.layout.keys.length) {
+    if (stagedRows && !virtualRows && stagedRows.to < stagedRows.layout.keys.length) {
+      // New rows have real heights and follow the measured prefix.
       entryContent.splice(
         stagedRows.layout.keys.length,
         0,
@@ -3287,15 +3628,6 @@ export function Conversation({
           key="staged-history-after"
           aria-hidden="true"
           style={{ height: stagedRows.layout.rowEnd - stagedRows.layout.offsets[stagedRows.to]! }}
-        />,
-      );
-    }
-    if (stagedRows?.from) {
-      entryContent.unshift(
-        <div
-          key="staged-history-before"
-          aria-hidden="true"
-          style={{ height: stagedRows.layout.offsets[stagedRows.from] }}
         />,
       );
     }
@@ -3316,20 +3648,16 @@ export function Conversation({
     expanded,
     restoredMarkerSignature,
     activeTurnId,
+    missingEarlierHistory,
     stagedRows,
+    virtualRows,
+    forkIndex,
     firstMountedRow,
   ]);
-  const forkAfter = forkDivider?.afterMessageId;
-  const forkIndex = useMemo(() => {
-    if (forkAfter === null) return 0;
-    if (forkAfter === undefined) return -1;
-    const index = projection.visibleEntries.findIndex((segments) =>
-      segments.some(({ groups }) =>
-        groups.some((group) => group.some(({ id }) => id === forkAfter)),
-      ),
-    );
-    return index < 0 ? -1 : index + 1;
-  }, [forkAfter, projection.visibleEntries]);
+  const forkVisible =
+    forkDivider &&
+    forkIndex >= firstMountedRow &&
+    (!virtualRows || (forkIndex >= virtualRows.from && forkIndex < virtualRows.to));
   useLayoutEffect(() => {
     committedOpenTurns.current = openTurns;
     committedTraceProcesses.current = traceProcesses;
@@ -3489,7 +3817,12 @@ export function Conversation({
     if (reading.current.anchor?.keepTailSpace)
       reading.current.anchor = { ...reading.current.anchor, keepTailSpace: undefined };
   };
-  return (
+  // The windowed history already owns its row measurements and tail spacing.
+  // Keep the scroller viewport while avoiding an extra spacer measurement on cache resume.
+  const ScrollContent = windowHistory ? 'div' : MessageScroller.Content;
+  return createElement(
+    ConversationOutputLayoutContext.Provider,
+    { value: synchronizeScroll },
     <ClipboardWriteContext.Provider value={writeClipboardText}>
       <MessageScroller.Provider defaultScrollPosition="start" scrollEdgeThreshold={1}>
         <div className="conversation-container">
@@ -3499,18 +3832,14 @@ export function Conversation({
               className="conversation-viewport"
               role="region"
               preserveScrollOnPrepend={false}
+              data-opening-layout-pending={openingLayoutPending || undefined}
               data-warm-preview={(preserveReadingAnchor && !loading) || undefined}
               aria-label="会话消息"
-              aria-busy={loading || busy}
+              aria-busy={loading || openingLayoutPending || busy}
+              inert={openingLayoutPending || undefined}
               tabIndex={0}
-              onWheelCapture={(event) => {
-                releasePreviewAnchor();
-                if (event.deltaY < 0) showOlderHistory();
-              }}
-              onTouchMoveCapture={() => {
-                releasePreviewAnchor();
-                showOlderHistory();
-              }}
+              onWheelCapture={releasePreviewAnchor}
+              onTouchMoveCapture={releasePreviewAnchor}
               onPointerDownCapture={(event) => {
                 if (event.target === viewport.current) releasePreviewAnchor();
               }}
@@ -3521,7 +3850,6 @@ export function Conversation({
                     ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a')
                   )
                     restoreAllRows();
-                  else if (event.key === 'ArrowUp' || event.key === 'PageUp') showOlderHistory();
                 }
                 if (
                   ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(
@@ -3558,6 +3886,18 @@ export function Conversation({
                 // scrollTop is fractional while the two heights are rounded.
                 const remaining = element.scrollHeight - element.clientHeight - element.scrollTop;
                 const follow = remaining <= 1;
+                const top = element.scrollTop;
+                const delta = top - reading.current.top;
+                const scrollPastWindow =
+                  virtualRows &&
+                  ((virtualRows.from > 0 &&
+                    top <
+                      virtualRows.layout.columnTop +
+                        virtualRows.layout.offsets[virtualRows.from]!) ||
+                    (virtualRows.to < virtualRows.layout.keys.length &&
+                      top + element.clientHeight >
+                        virtualRows.layout.columnTop +
+                          virtualRows.layout.offsets[virtualRows.to]!));
                 const tail = previewTail.current;
                 if (
                   tail?.style.blockSize &&
@@ -3568,7 +3908,7 @@ export function Conversation({
                   tail.style.blockSize = '';
                 reading.current = {
                   ...reading.current,
-                  top: element.scrollTop,
+                  top,
                   follow,
                   expanded: reading.current.expanded,
                   anchor:
@@ -3576,17 +3916,36 @@ export function Conversation({
                       ? captureConversationScrollAnchor(element)
                       : undefined,
                 };
-                if (stagedRows) showStagedPosition(element.scrollTop);
-                if (!follow) showOlderHistory();
-                setFollowing(follow);
+                const selection = element.ownerDocument.getSelection();
+                if (windowHistory && showAllHistory && (!selection || selection.isCollapsed)) {
+                  setWindowPosition(element.scrollTop);
+                  const activeElement = element.ownerDocument.activeElement;
+                  const row = activeElement?.closest<HTMLElement>('[data-conversation-layout-row]');
+                  const key = row && element.contains(row) && row.dataset.conversationLayoutRow;
+                  setPinnedHistoryRows(key ? [key] : []);
+                  setShowAllHistory(false);
+                }
+                const moveWindow = () => {
+                  if (virtualRows)
+                    setScrollAhead(
+                      Math.abs(delta) >= element.clientHeight / 2 ? (delta > 0 ? 1 : -1) : 0,
+                    );
+                  if (stagedRows) showStagedPosition(top);
+                  setFollowing(follow);
+                };
+                // A native thumb can cross the overscan in one scroll event.
+                // Fill its new viewport before the browser paints the exposed spacer.
+                if (scrollPastWindow) flushSync(moveWindow);
+                else moveWindow();
                 syncMessageNavigation(element);
               }}
             >
-              <MessageScroller.Content role="presentation">
+              <ScrollContent role="presentation">
                 <div
                   ref={content}
                   className="reading-column"
                   data-measure-rows={measureOffscreenRows || undefined}
+                  data-windowed-history={windowHistory || undefined}
                 >
                   {!loading &&
                     (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
@@ -3605,13 +3964,22 @@ export function Conversation({
                       </div>
                     ) : (
                       <LatestReplyContext.Provider value={latestReply}>
-                        {forkDivider && forkIndex >= firstMountedRow
+                        {!!stagedRows?.from && (
+                          <div
+                            aria-hidden="true"
+                            style={{ height: stagedRows.layout.offsets[stagedRows.from] }}
+                          />
+                        )}
+                        {forkVisible
                           ? [
                               ...entryContent.slice(0, forkIndex),
                               <div
                                 key="fork-divider"
                                 className="conversation-fork-divider my-5 flex items-center gap-4"
                                 data-fork-divider=""
+                                data-conversation-layout-row={
+                                  virtualRows ? forkLayoutKey : undefined
+                                }
                               >
                                 <span aria-hidden="true" className="h-px flex-1 bg-border" />
                                 <UiButton
@@ -3630,11 +3998,21 @@ export function Conversation({
                               ...entryContent.slice(forkIndex),
                             ]
                           : entryContent}
+                        {virtualRows && virtualRows.to < virtualRows.layout.keys.length && (
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              height:
+                                virtualRows.layout.rowEnd -
+                                virtualRows.layout.offsets[virtualRows.to]!,
+                            }}
+                          />
+                        )}
                       </LatestReplyContext.Provider>
                     ))}
                 </div>
                 <div ref={previewTail} aria-hidden="true" />
-              </MessageScroller.Content>
+              </ScrollContent>
             </MessageScroller.Viewport>
             {navigationOverflow && markers.length > 0 && (
               <ConversationMessageNavigation
@@ -3644,12 +4022,12 @@ export function Conversation({
               />
             )}
           </MessageScroller.Root>
-          {loading && (
+          {(loading || openingLayoutPending) && (
             <div className="conversation-loading" role="status" aria-label="正在加载聊天">
               <Spinner aria-hidden="true" size={16} />
             </div>
           )}
-          {!following && !loading && (
+          {!following && !loading && !openingLayoutPending && (
             <ConversationJump
               busy={busy}
               onJump={(scrollToEnd) => {
@@ -3672,6 +4050,6 @@ export function Conversation({
           )}
         </div>
       </MessageScroller.Provider>
-    </ClipboardWriteContext.Provider>
+    </ClipboardWriteContext.Provider>,
   );
 }

@@ -26,6 +26,8 @@ function decimal(value: string | undefined, fallback: string) {
 export function readBackgroundExecutions(
   db: SqliteOperations,
   input: Parameters<Store['listBackgroundExecutions']>[0],
+  /** Only the conversation reader supplies work IDs inside its owning read transaction. */
+  openingWorkIds?: readonly string[],
 ): BackgroundExecutionPage {
   if (
     !input ||
@@ -73,7 +75,7 @@ export function readBackgroundExecutions(
         : '';
   const limit = input.limit ?? 200;
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new AgentError('invalid_page');
-  db.db.run('BEGIN');
+  if (!openingWorkIds) db.db.run('BEGIN');
   try {
     const snapshotCursor = db.metadata().lastChangeCursor;
     if (
@@ -132,6 +134,7 @@ export function readBackgroundExecutions(
       WHERE e.kind='job' AND e.rowid>? AND e.rowid<=?
       ${input.executionId === undefined ? '' : 'AND e.id=?'}
       ${projection}
+      ${openingWorkIds ? `AND e.root_work_command_id IN (${openingWorkIds.map(() => '?').join(',')})` : ''}
       AND (e.origin_store_id=? OR s.restored=1) AND source.origin_store_id=e.origin_store_id AND source.subject_id=?
       AND e.root_session_id=s.root_id AND source.root_work_command_id=e.root_work_command_id AND source.root_work_seq=e.root_work_seq
       AND EXISTS(SELECT 1 FROM command root_work WHERE root_work.id=e.root_work_command_id AND root_work.session_id=s.root_id AND root_work.subject_id=source.subject_id AND root_work.origin_store_id=e.origin_store_id AND root_work.seq=e.root_work_seq)
@@ -145,6 +148,7 @@ export function readBackgroundExecutions(
       afterSeq,
       upperSeq,
       ...(input.executionId === undefined ? [] : [input.executionId]),
+      ...(openingWorkIds ?? []),
       input.expectedStoreId,
       input.subjectId,
       limit + 1,
@@ -366,9 +370,10 @@ export function readBackgroundExecutions(
       nextAfterSeq: rows.length > limit ? String(scanned.at(-1)!.directory_seq) : null,
       snapshotCursor,
     };
-    db.db.run('COMMIT');
+    if (!openingWorkIds) db.db.run('COMMIT');
     return result;
   } catch (error) {
+    if (openingWorkIds) throw error;
     return db.rollback(error);
   }
 }

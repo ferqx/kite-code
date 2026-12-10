@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { nativeLiveAgentWaitDispatchIds } from './native-agent-activity';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
+import type { NativeHistoryWindow } from './native-history';
 import { nativeMcpToolLoginLive } from './native-mcp-auth-status';
 import { nativeReadDeadline } from './native-read-deadline';
 import { desktopShell } from './native-shell-receipt';
@@ -1171,13 +1172,13 @@ type CompleteToolPresentation = {
 export class NativeToolPresentation {
   private scope: string | undefined;
   private complete = new Map<string, CompleteToolPresentation>();
-  private order = new Map<string, number>();
-  private nextOrder = 0;
+  private liveOrder = new Map<string, number>();
+  private nextLiveOrder = 0;
   private started = new Map<string, number>();
   private nextStart = 0;
   private readonly cached = new NativeDisplayCache<{
     complete: readonly [string, CompleteToolPresentation][];
-    order: readonly string[];
+    liveOrder: readonly string[];
     started: readonly [string, number][];
   }>();
   private boundary: string | undefined;
@@ -1187,6 +1188,28 @@ export class NativeToolPresentation {
   retainedFact(message: DesktopMessage): NativeToolMessageFact | undefined {
     const prior = this.complete.get(message.presentationKey ?? message.id);
     return prior?.message.id === message.id ? prior.fact : undefined;
+  }
+
+  pendingTurns(
+    messages: readonly DesktopMessage[],
+    presented: readonly DesktopMessage[],
+    pendingMessageIds?: ReadonlySet<string>,
+  ) {
+    if (!pendingMessageIds?.size) return undefined;
+    const admitted = new Set(
+      presented.flatMap((row) =>
+        !pendingMessageIds.has(row.id) || this.retainedFact(row)
+          ? [row.presentationKey ?? row.id]
+          : [],
+      ),
+    );
+    return new Set(
+      messages.flatMap((row) =>
+        row.turnId && pendingMessageIds.has(row.id) && !admitted.has(row.presentationKey ?? row.id)
+          ? [row.turnId]
+          : [],
+      ),
+    );
   }
 
   retainsLiveRow(message: DesktopMessage) {
@@ -1231,8 +1254,8 @@ export class NativeToolPresentation {
       this.scope = scope;
       const saved = this.cached.get(scope);
       this.complete = new Map(saved?.complete);
-      this.order = new Map(saved?.order.map((key, index) => [key, index]));
-      this.nextOrder = this.order.size;
+      this.liveOrder = new Map(saved?.liveOrder.map((key, index) => [key, index]));
+      this.nextLiveOrder = this.liveOrder.size;
       this.started = new Map(saved?.started);
       this.nextStart = 0;
       for (const order of this.started.values()) this.nextStart = Math.max(this.nextStart, order);
@@ -1278,11 +1301,11 @@ export class NativeToolPresentation {
       if (message.role !== 'tool') return [message];
       const key = message.presentationKey ?? message.id;
       keep.add(key);
-      if (!this.order.has(key)) {
-        this.order.set(key, this.nextOrder++);
+      const entry = liveById.get(message.id);
+      if (entry && !this.liveOrder.has(key)) {
+        this.liveOrder.set(key, this.nextLiveOrder++);
         snapshotDirty = true;
       }
-      const entry = liveById.get(message.id);
       const previous = this.complete.get(key);
       const ready = entry
         ? nativeLiveToolPresentationReady(entry, factsByMessage.get(message.id) ?? [])
@@ -1354,6 +1377,26 @@ export class NativeToolPresentation {
         // Keep the previously verified row mounted until the complete receipt takes over.
         return [{ ...prior, executionUnconfirmed: true, toolStopping: false }];
       }
+      if (
+        !entry &&
+        message.settled &&
+        prior?.settled &&
+        prior.id === message.id &&
+        previous?.fact &&
+        !factsByMessage.has(message.id)
+      ) {
+        // An already confirmed receipt keeps its display as well as its fact
+        // when the scoped reader temporarily has no replacement.
+        const retained = previous.rendered ?? prior;
+        return [
+          {
+            ...retained,
+            turnId: message.turnId,
+            presentationGroupId: message.presentationGroupId,
+            executionUnconfirmed: true,
+          },
+        ];
+      }
       // Creation membership is independently verified by the View or original
       // Model batch. Preserve its slot while the request or receipt is read.
       if (message.turnId && (message.toolName === 'spawn_agent' || creationKeys?.has(key)))
@@ -1401,16 +1444,20 @@ export class NativeToolPresentation {
     });
     for (const key of this.complete.keys())
       if (!keep.has(key) && this.complete.delete(key)) snapshotDirty = true;
-    for (const key of this.order.keys())
-      if (!keep.has(key) && this.order.delete(key)) snapshotDirty = true;
+    for (const key of this.liveOrder.keys())
+      if (!keep.has(key) && this.liveOrder.delete(key)) snapshotDirty = true;
     for (const key of this.started.keys())
       if (!keep.has(key) && this.started.delete(key)) snapshotDirty = true;
-    // History receipts can arrive ahead of still-running View entries. Replace
-    // tools in their first observed order inside each original readable block,
-    // without moving tools across narration, guidance, or Run boundaries.
+    // Preserve observed live tool order through receipt handoff. Archived
+    // tools use their persisted positions, regardless of the page read order.
     const positions: { key: string; indices: number[] }[] = [];
     groupNativeToolMessages(result).forEach((message, index) => {
-      if (message.role !== 'tool' || !message.presentationGroupId) return;
+      if (
+        message.role !== 'tool' ||
+        !message.presentationGroupId ||
+        !this.liveOrder.has(message.presentationKey ?? message.id)
+      )
+        return;
       if (positions.at(-1)?.key !== message.presentationGroupId)
         positions.push({ key: message.presentationGroupId, indices: [] });
       positions.at(-1)!.indices.push(index);
@@ -1420,8 +1467,8 @@ export class NativeToolPresentation {
         .map((index) => result[index]!)
         .sort(
           (left, right) =>
-            this.order.get(left.presentationKey ?? left.id)! -
-            this.order.get(right.presentationKey ?? right.id)!,
+            this.liveOrder.get(left.presentationKey ?? left.id)! -
+            this.liveOrder.get(right.presentationKey ?? right.id)!,
         );
       indices.forEach((index, offset) => {
         result[index] = tools[offset]!;
@@ -1432,7 +1479,7 @@ export class NativeToolPresentation {
     if (snapshotDirty)
       this.cached.set(scope, {
         complete: [...this.complete],
-        order: [...this.order.keys()],
+        liveOrder: [...this.liveOrder.keys()],
         started: [...this.started],
       });
     return result;
@@ -1692,6 +1739,7 @@ export function useNativeToolMessages({
   observationRevision,
   executions = selection?.executions,
   finishedShellJobs,
+  window,
   suspended = false,
 }: {
   bridge?: NativeBridge;
@@ -1703,6 +1751,7 @@ export function useNativeToolMessages({
   observationRevision: number;
   executions?: readonly NativeToolExecution[];
   finishedShellJobs?: readonly (readonly [string, string])[];
+  window?: NativeHistoryWindow;
   suspended?: boolean;
 }) {
   const storeId = savedSelection?.storeId,
@@ -1737,6 +1786,24 @@ export function useNativeToolMessages({
   )
     receiptCache.current = candidates;
   const eligible = receiptCache.current;
+  const windowTools = useMemo(() => {
+    if (!window?.tools.length || !storeId || !sessionId)
+      return new Map<string, NativeToolMessageFact>();
+    const receipts = new Map(window.messages.map((message) => [message.id, message]));
+    const verified = new Map(window.tools.map((fact) => [fact.messageId, fact]));
+    return new Map(
+      eligible.flatMap((message) => {
+        const previous = receipts.get(message.id);
+        const fact = verified.get(message.id);
+        return previous &&
+          fact &&
+          message.sessionId === sessionId &&
+          sameToolReceipt(previous, message)
+          ? [[message.id, fact] as const]
+          : [];
+      }),
+    );
+  }, [eligible, sessionId, storeId, window]);
   const [retryRevision, setRetryRevision] = useState(0);
   const liveRead = useNativeLiveToolInputs({
     bridge,
@@ -1930,6 +1997,23 @@ export function useNativeToolMessages({
     const settlementOnly = new Map<string, string>();
     const pending = eligible.filter((message) => {
       const previous = current.read.get(message.id);
+      const inWindow = windowTools.get(message.id);
+      if (
+        !previous &&
+        inWindow &&
+        inWindow.status !== 'outcome_unknown' &&
+        !inWindow.shellJobExecutionId &&
+        (!inWindow.shellInput?.commandNextOffset || !!message.deferredText)
+      ) {
+        current.read.set(message.id, {
+          message,
+          fact: inWindow,
+          observationRevision,
+          callRevision: inputRevisions.get(message.id)?.call,
+          inputRevision: inputRevisions.get(message.id)?.omission,
+        });
+        return false;
+      }
       if (
         !previous ||
         previous.commandPending ||
@@ -2171,6 +2255,7 @@ export function useNativeToolMessages({
     eligible,
     inputRevisions,
     observedJobs,
+    windowTools,
   ]);
   const error = state.scope === scope ? state.error : undefined;
   const pendingMessageIds = useMemo(() => {
@@ -2178,6 +2263,7 @@ export function useNativeToolMessages({
     return new Set(
       eligible
         .filter((message) => {
+          if (windowTools.has(message.id)) return false;
           if (cache.current.scope !== scope || cache.current.retryRevision !== retryRevision)
             return true;
           const previous = cache.current.read.get(message.id);
@@ -2187,27 +2273,27 @@ export function useNativeToolMessages({
         })
         .map((message) => message.id),
     );
-  }, [eligible, retryRevision, scope, state]);
+  }, [eligible, retryRevision, scope, state, windowTools]);
   return {
     pendingMessageIds,
     entries: useMemo(() => {
-      if (state.scope !== scope) return liveInputs;
+      if (state.scope !== scope) return [...liveInputs, ...windowTools.values()];
       const messagesById = new Map(eligible.map((message) => [message.id, message]));
-      return [
-        ...liveInputs,
-        ...state.entries.flatMap((fact) => {
-          const record = cache.current.read.get(fact.messageId);
-          const original = record?.message;
-          const current = messagesById.get(fact.messageId);
-          if (!original || !current || !sameToolReceipt(original, current)) return [];
-          return [
-            record.callRevision !== inputRevisions.get(fact.messageId)?.call
-              ? withoutToolInput(fact)
-              : fact,
-          ];
-        }),
-      ];
-    }, [state, scope, eligible, inputRevisions, liveInputs]),
+      const facts = new Map(windowTools);
+      for (const fact of state.entries) {
+        const record = cache.current.read.get(fact.messageId);
+        const original = record?.message;
+        const current = messagesById.get(fact.messageId);
+        if (!original || !current || !sameToolReceipt(original, current)) continue;
+        facts.set(
+          fact.messageId,
+          record.callRevision !== inputRevisions.get(fact.messageId)?.call
+            ? withoutToolInput(fact)
+            : fact,
+        );
+      }
+      return [...liveInputs, ...facts.values()];
+    }, [state, scope, eligible, inputRevisions, liveInputs, windowTools]),
     loading: pendingMessageIds.size > 0,
     error: error ?? liveRead.error,
     retry: () => setRetryRevision((value) => value + 1),

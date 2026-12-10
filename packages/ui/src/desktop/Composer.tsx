@@ -971,9 +971,7 @@ export function Composer(incoming: ComposerProps) {
             data-permission-trigger
             readOnly={props.readGate?.permission}
             aria-disabled={props.permissionPending || undefined}
-            aria-busy={
-              fullPermissionPending || props.permissionPending || props.sessionLoading || undefined
-            }
+            aria-busy={fullPermissionPending || props.permissionPending || undefined}
             aria-label={`${permissionText.name}${permissionLanguage === 'zh' ? '：' : ': '}${permissionLabel}${props.permissionPending ? (permissionLanguage === 'zh' ? '，切换中' : ', changing') : ''}`}
             title={permissionLabel}
             disabled={
@@ -984,7 +982,7 @@ export function Composer(incoming: ComposerProps) {
           >
             {permissionIcon ? (
               <HugeiconsIcon data-icon="inline-start" icon={permissionIcon} />
-            ) : props.permissionPending || props.sessionLoading ? (
+            ) : props.permissionPending ? (
               <Spinner aria-hidden="true" />
             ) : (
               <HugeiconsIcon data-icon="inline-start" icon={Shield01Icon} />

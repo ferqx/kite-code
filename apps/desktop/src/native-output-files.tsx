@@ -2,7 +2,6 @@ import type { Message, OutputFilesPage, OutputFileTarget } from '@kite-ai/client
 import {
   ConversationTurnElementContext,
   FileReferences,
-  InitialTurnOutputPresentationContext,
   NativeButton,
   type OutputFileSummary,
   OutputFiles,
@@ -31,6 +30,7 @@ import { NativeLocalFilePreview } from './native-local-file-preview';
 import { NativeOutputReadCache } from './native-output-read-cache';
 import {
   type LocalOfficeRequest,
+  type NativeOpeningOutputs,
   type NativeOutputDisplayState,
   type NativeOutputSource,
   nativeOutputSourceKey,
@@ -75,6 +75,7 @@ export function useNativeOutputFiles(input: {
   historyEpoch?: number;
   pendingReading?: { storeId: string; sessionId: string };
   display?: NativeOutputDisplayState;
+  openingOutputs?: NativeOpeningOutputs;
   /** The current, verified history baseline may read saved outputs before catchup ends. */
   readBaselineOutputs?: boolean;
   available?: boolean;
@@ -93,6 +94,7 @@ export function useNativeOutputFiles(input: {
 }) {
   const [request, setRequest] = useState<{
     scope: string;
+    rootKey?: string;
     value: SessionFileTabRequest;
     ownerRunId?: string;
   }>();
@@ -102,6 +104,21 @@ export function useNativeOutputFiles(input: {
   const displaySessionId = input.sessionId ?? input.pendingReading?.sessionId;
   const display = input.display?.storeId === displayStoreId ? input.display : undefined;
   const displayRoot = display?.roots.find((root) => root.sessionId === displaySessionId);
+  const validOpening = (opening: NativeOpeningOutputs | undefined, sessionId?: string) =>
+    input.available !== false &&
+    opening &&
+    opening.storeId === displayStoreId &&
+    opening.rootSessionId === displaySessionId &&
+    opening.sessionId === sessionId &&
+    opening.epoch === display?.epoch &&
+    opening.rootRevision === displayRoot?.revision
+      ? opening
+      : undefined;
+  const opening = validOpening(input.openingOutputs, displaySessionId);
+  const openingPages = useMemo(
+    () => new Map(opening?.pages.map((page) => [openingPageKey(page.sessionId, page.runId), page])),
+    [opening],
+  );
   const authority = JSON.stringify([
     input.generation,
     displayStoreId,
@@ -112,6 +129,12 @@ export function useNativeOutputFiles(input: {
     input.available === false,
   ]);
   const key = JSON.stringify([scopeKey, authority]);
+  const displayKey = displayRoot
+    ? JSON.stringify([
+        JSON.stringify([input.generation, displayStoreId, displaySessionId]),
+        authority,
+      ])
+    : key;
   const retained = useRef<
     | {
         bridge?: NativeBridge;
@@ -131,7 +154,7 @@ export function useNativeOutputFiles(input: {
   const cache = retained.current.cache;
   const activation = cache.select(key);
   // Authority changes retire the display. Data changes only revalidate its read windows.
-  const rootKey = JSON.stringify([key, displayRoot?.revision]);
+  const rootKey = JSON.stringify([displayKey, displayRoot?.revision]);
   cache.cover(
     input.available === false
       ? []
@@ -203,13 +226,27 @@ export function useNativeOutputFiles(input: {
   const sources = observedSources ?? [];
   const sourcesByParent = useMemo(() => {
     const grouped = new Map<string, { source: NativeOutputSource; key: string }[]>();
-    for (const source of observedSources ?? []) {
+    const candidates = new Map(
+      (observedSources ?? []).map((source) => [nativeOutputSourceKey(source), source]),
+    );
+    for (const page of opening?.pages ?? []) {
+      if (!page.child) continue;
+      const source = {
+        ...page.child,
+        sessionId: page.sessionId,
+        runId: page.runId,
+        parentRunId: page.turnRunId,
+      };
+      const key = nativeOutputSourceKey(source);
+      if (!candidates.has(key)) candidates.set(key, source);
+    }
+    for (const [key, source] of candidates) {
       const parent = grouped.get(source.parentRunId) ?? [];
-      parent.push({ source, key: nativeOutputSourceKey(source) });
+      parent.push({ source, key });
       grouped.set(source.parentRunId, parent);
     }
     return grouped;
-  }, [observedSources]);
+  }, [observedSources, opening]);
   const sourcesChecked =
     observedSources !== undefined ||
     (failedSourceRead?.key === sourceReadKey && failedSourceRead.cache === cache);
@@ -312,19 +349,27 @@ export function useNativeOutputFiles(input: {
   useLayoutEffect(() => {
     operationHandlers.current = { onEdit: input.onEdit, onError: input.onError };
   });
+  const readable = !!(
+    input.bridge &&
+    input.storeId &&
+    input.sessionId &&
+    input.available !== false
+  );
+  const canOperate = () => readable && currentKey.current === key && cache.valid(rootKey);
   const actions = {
     onOpen: (file: OutputFileSummary) => {
-      if (currentKey.current !== key || !cache.valid(rootKey)) return;
+      if (!canOperate()) return;
       const requestId = ++sequence.current;
       remember(outputTargetKey(file), requestId);
       setRequest({
         scope: key,
+        rootKey,
         ownerRunId: file.ownerRunId,
         value: { target: target(file), title: file.name, requestId },
       });
     },
     onOpenInApp: async (file: OutputFileSummary) => {
-      if (currentKey.current !== key || !cache.valid(rootKey)) return;
+      if (!canOperate()) return;
       try {
         await input.bridge?.request({
           method: 'outputs.openInApp',
@@ -332,7 +377,7 @@ export function useNativeOutputFiles(input: {
           target: target(file),
         });
       } catch (error) {
-        if (currentKey.current !== key || !cache.valid(rootKey)) return;
+        if (!canOperate()) return;
         const code = error instanceof Error ? error.message : undefined;
         operationHandlers.current.onError?.(
           code === 'output_open_in_app_unsupported'
@@ -344,13 +389,13 @@ export function useNativeOutputFiles(input: {
       }
     },
     onSave: (file: OutputFileSummary) => {
-      if (currentKey.current !== key || !cache.valid(rootKey)) return;
+      if (!canOperate()) return;
       void input.bridge
         ?.request({ method: 'outputs.save', generation: input.generation, target: target(file) })
         .catch(() => operationHandlers.current.onError?.('另存失败，请重试'));
     },
     onReveal: async (file: OutputFileSummary) => {
-      if (currentKey.current !== key || !cache.valid(rootKey)) return;
+      if (!canOperate()) return;
       try {
         await input.bridge?.request({
           method: 'outputs.reveal',
@@ -358,29 +403,27 @@ export function useNativeOutputFiles(input: {
           target: target(file),
         });
       } catch {
-        if (currentKey.current === key && cache.valid(rootKey))
-          operationHandlers.current.onError?.('无法在资源管理器中显示文件，请重试');
+        if (canOperate()) operationHandlers.current.onError?.('无法在资源管理器中显示文件，请重试');
       }
     },
     onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => {
-      if (currentKey.current !== key || !cache.valid(rootKey)) return;
+      if (!canOperate()) return;
       void operationHandlers.current
         .onEdit(file, context)
         .catch(() => operationHandlers.current.onError?.('无法附加文件，请重试'));
     },
   };
-  const readable = !!(
-    input.bridge &&
-    input.storeId &&
-    input.sessionId &&
-    input.available !== false
-  );
   const cachedWindow = (window: string) =>
     cache.valid(rootKey) ? cache.peek<Versioned<FilePage>>(`window/${window}`)?.value : undefined;
   const hasCards = (window: string) => !!cachedWindow(window)?.items.length;
-  const turnOutputFacts = (sessionId: string | undefined, turnId: string, child = false) => {
-    const runId = nativeOutputRunId(turnId, input.storeId, sessionId);
+  const turnOutputFacts = (
+    sessionId: string | undefined,
+    turnId: string,
+    childOpening?: NativeOpeningOutputs,
+  ) => {
+    const runId = nativeOutputRunId(turnId, displayStoreId, sessionId ?? displaySessionId);
     if (!runId) return [];
+    const child = sessionId !== undefined && sessionId !== displaySessionId;
     const related = child
       ? sources.filter((source) => source.sessionId === sessionId && source.runId === runId)
       : (sourcesByParent.get(runId) ?? []).map(({ source }) => source);
@@ -391,6 +434,7 @@ export function useNativeOutputFiles(input: {
       readable,
       !child && input.readBaselineOutputs === true,
       sourcesChecked,
+      child ? validOpening(childOpening, sessionId) : opening,
       fileRevision(sessionId, runId),
       JSON.stringify(
         related.map((source) => [
@@ -404,7 +448,7 @@ export function useNativeOutputFiles(input: {
   return {
     turnOutputFacts,
     // Without related child sources, all ordinary turns share these output invalidations.
-    plainTurnFacts: sources.length
+    plainTurnFacts: sourcesByParent.size
       ? undefined
       : [
           cache,
@@ -412,6 +456,7 @@ export function useNativeOutputFiles(input: {
           readable,
           input.readBaselineOutputs === true,
           sourcesChecked,
+          opening,
           displayRoot?.filesRevision ?? input.revision,
           JSON.stringify(displayRoot?.files),
         ],
@@ -530,11 +575,12 @@ export function useNativeOutputFiles(input: {
       request.value.target.storeId === input.storeId &&
       (request.value.target.sessionId === input.sessionId ||
         (!('handleId' in request.value.target) &&
-          sources.some(
-            (source) =>
-              source.sessionId === request.value.target.sessionId &&
-              source.runId === request.ownerRunId,
-          )))
+          ((request.rootKey === rootKey && observedSources === undefined) ||
+            sources.some(
+              (source) =>
+                source.sessionId === request.value.target.sessionId &&
+                source.runId === request.ownerRunId,
+            ))))
         ? request.value
         : undefined,
     references: <NativeOutputReferences />,
@@ -550,30 +596,34 @@ export function useNativeOutputFiles(input: {
       </OutputReferenceReaders>
     ),
     renderTurnOutputs: ({ turnId }: { turnId: string }) => {
-      const runId = nativeOutputRunId(turnId, input.storeId, input.sessionId);
+      const runId = nativeOutputRunId(turnId, displayStoreId, displaySessionId);
       if (!runId) return null;
       const childSources = sourcesByParent.get(runId) ?? [];
       const windows = [
-        outputWindowKey(rootKey, input.sessionId, runId),
+        outputWindowKey(rootKey, displaySessionId, runId),
         ...childSources.map(({ source, key }) =>
           outputWindowKey(rootKey, source.sessionId, source.runId, key),
         ),
       ];
       return (
         <TurnOutputSlot
-          key={`${key}/${turnId}`}
+          key={`${displayKey}/${turnId}`}
           readable={readable}
           readBaselineOutputs={input.readBaselineOutputs}
-          hasCards={() => windows.some(hasCards)}
-          ready={(checked) =>
-            sourcesChecked && windows.every((window) => checked.has(window) || cachedWindow(window))
+          hasCards={() =>
+            windows.some(hasCards) ||
+            (opening?.pages.some((page) => page.turnRunId === runId && page.items.length > 0) ??
+              false)
           }
         >
           <OutputFileReader
             {...input}
             {...reader}
+            sessionId={displaySessionId}
             runId={runId}
-            fileRevision={fileRevision(input.sessionId, runId)}
+            opening={opening}
+            openingPage={openingPages.get(openingPageKey(displaySessionId, runId))}
+            fileRevision={fileRevision(displaySessionId, runId)}
             actions={actions}
           />
           {childSources.map(({ source, key }) => (
@@ -584,6 +634,8 @@ export function useNativeOutputFiles(input: {
               sessionId={source.sessionId}
               runId={source.runId}
               sourceKey={key}
+              opening={opening}
+              openingPage={openingPages.get(openingPageKey(source.sessionId, source.runId))}
               fileRevision={fileRevision(source.sessionId, source.runId)}
               sourceLabel={`来自子 Agent · ${source.name} · ${input.turnLabel(source.runId)}`}
               actions={actions}
@@ -592,29 +644,38 @@ export function useNativeOutputFiles(input: {
         </TurnOutputSlot>
       );
     },
-    renderChildTurnOutputs: (sessionId: string, { turnId }: { turnId: string }) => {
-      const runId = nativeOutputRunId(turnId, input.storeId, sessionId);
+    renderChildTurnOutputs: (
+      sessionId: string,
+      { turnId }: { turnId: string },
+      childOpening?: NativeOpeningOutputs,
+    ) => {
+      const runId = nativeOutputRunId(turnId, displayStoreId, sessionId);
       if (!runId) return null;
       const source = sources.find(
         (source) => source.sessionId === sessionId && source.runId === runId,
       );
-      if (!source && sourcesChecked) return null;
+      const opening = validOpening(childOpening, sessionId);
+      const openingPage = opening?.pages.find(
+        (page) => page.sessionId === sessionId && page.runId === runId,
+      );
+      if (!source && !openingPage && sourcesChecked) return null;
       const sourceKey = source && nativeOutputSourceKey(source);
       const window = outputWindowKey(rootKey, sessionId, runId, sourceKey);
       return (
         <TurnOutputSlot
-          key={`${key}/${sessionId}/${runId}`}
+          key={`${displayKey}/${sessionId}/${runId}`}
           readable={readable}
-          hasCards={() => !!source && hasCards(window)}
-          ready={(checked) => sourcesChecked && (checked.has(window) || !!cachedWindow(window))}
+          hasCards={() => (openingPage?.items.length ?? 0) > 0 || (!!source && hasCards(window))}
         >
-          {source && (
+          {(source || openingPage) && (
             <OutputFileReader
               {...input}
               {...reader}
               sessionId={sessionId}
               runId={runId}
               sourceKey={sourceKey}
+              opening={opening}
+              openingPage={openingPage}
               fileRevision={fileRevision(sessionId, runId)}
               actions={actions}
             />
@@ -663,37 +724,23 @@ export function useNativeOutputFiles(input: {
 const turnObservers = new WeakMap<Element, IntersectionObserver>();
 const turnReaders = new WeakMap<Element, (nearby: boolean) => void>();
 const TurnOutputReadContext = createContext<boolean | undefined>(undefined);
-const TurnOutputCheckContext = createContext<((window: string) => void) | undefined>(undefined);
 
 function TurnOutputSlot({
   children,
   readable,
   readBaselineOutputs = false,
   hasCards,
-  ready,
 }: {
   children: ReactNode;
   readable: boolean;
   readBaselineOutputs?: boolean;
   hasCards: () => boolean;
-  ready: (checked: ReadonlySet<string>) => boolean;
 }) {
   const turn = useContext(ConversationTurnElementContext);
   // Undefined until the first visit. Afterwards retain the cards while new reads follow visibility.
   const [nearby, setNearby] = useState<boolean>();
   const conversationActive = useConversationReadActive();
   const readActive = readable && (conversationActive || readBaselineOutputs);
-  const release = useContext(InitialTurnOutputPresentationContext);
-  const releaseRef = useRef(release);
-  releaseRef.current = release;
-  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
-  const markChecked = useCallback((window: string) => {
-    setChecked((previous) => (previous.has(window) ? previous : new Set([...previous, window])));
-  }, []);
-  const pending = !!release && readActive && !ready(checked);
-  useLayoutEffect(() => {
-    if (!pending) release?.();
-  }, [pending, release]);
   useEffect(() => {
     if (!readActive) return;
     const target = turn?.current;
@@ -715,7 +762,6 @@ function TurnOutputSlot({
     }
     turnReaders.set(target, (visible) => {
       setNearby((previous) => (visible || previous !== undefined ? visible : undefined));
-      if (!visible) releaseRef.current?.();
     });
     observer.observe(target);
     return () => {
@@ -723,20 +769,11 @@ function TurnOutputSlot({
       turnReaders.delete(target);
     };
   }, [readActive, turn]);
-  // Keep the original reply mounted so releasing it preserves the reading geometry and identity.
-  return (
-    <>
-      {pending && <span hidden data-turn-outputs-pending="" />}
-      {(nearby !== undefined || hasCards()) && (
-        <TurnOutputReadContext value={readActive && nearby === true}>
-          <TurnOutputCheckContext value={pending ? markChecked : undefined}>
-            {children}
-          </TurnOutputCheckContext>
-        </TurnOutputReadContext>
-      )}
-    </>
-  );
+  return nearby !== undefined || hasCards() ? (
+    <TurnOutputReadContext value={readActive && nearby === true}>{children}</TurnOutputReadContext>
+  ) : null;
 }
+const openingPageKey = (sessionId?: string, runId?: string) => JSON.stringify([sessionId, runId]);
 function outputWindowKey(rootKey: string, sessionId?: string, runId?: string, sourceKey?: string) {
   return JSON.stringify([rootKey, sessionId, runId, sourceKey]);
 }
@@ -772,15 +809,14 @@ type OutputReaderInput = {
   runId?: string;
   sourceKey?: string;
   sourceLabel?: string;
+  opening?: NativeOpeningOutputs;
+  openingPage?: NativeOpeningOutputs['pages'][number];
   onState?: (state: OutputReadState) => void;
   actions: Omit<OutputFilesProps, 'items'>;
 };
 function OutputFileReader(input: OutputReaderInput) {
   const active = useConversationReadActive();
   const readActive = useContext(TurnOutputReadContext) ?? active;
-  const markChecked = useContext(TurnOutputCheckContext);
-  const reportChecked = useRef(markChecked);
-  reportChecked.current = markChecked;
   const readScopeValid = () => input.cache.valid(input.rootKey);
   const scopeValid = useSyncExternalStore(input.cache.subscribe, readScopeValid, readScopeValid);
   const windowKey = outputWindowKey(input.rootKey, input.sessionId, input.runId, input.sourceKey);
@@ -789,20 +825,51 @@ function OutputFileReader(input: OutputReaderInput) {
     key: windowKey,
     cache: input.cache,
     page: input.cache.peek<Versioned<FilePage>>(cacheKey)?.value,
+    revoked: false,
   }));
+  const current = saved.cache === input.cache && saved.key === windowKey ? saved : undefined;
+  const opening = useMemo<FilePage | undefined>(
+    () =>
+      input.opening && input.openingPage
+        ? {
+            items: input.openingPage.items,
+            nextCursor: input.openingPage.nextCursor,
+            revision: input.opening.snapshotCursor,
+          }
+        : undefined,
+    [input.opening, input.openingPage],
+  );
   const page =
-    !scopeValid || input.available === false
+    !scopeValid || input.available === false || current?.revoked
       ? undefined
-      : saved.cache === input.cache && saved.key === windowKey
-        ? saved.page
-        : input.cache.peek<Versioned<FilePage>>(cacheKey)?.value;
+      : (current?.page ?? input.cache.peek<Versioned<FilePage>>(cacheKey)?.value ?? opening);
   const setPage = useCallback(
-    (page: FilePage | undefined) => savePage({ key: windowKey, cache: input.cache, page }),
+    (page: FilePage | undefined, revoked = false) =>
+      savePage({ key: windowKey, cache: input.cache, page, revoked }),
     [windowKey, input.cache],
   );
+  const seedRevision = input.opening?.fileRevision;
   useLayoutEffect(() => {
-    if (page && saved.key === windowKey) markChecked?.(windowKey);
-  }, [markChecked, page, saved.key, windowKey]);
+    if (
+      opening &&
+      scopeValid &&
+      input.available !== false &&
+      !current?.revoked &&
+      seedRevision !== undefined &&
+      seedRevision >= input.fileRevision &&
+      !input.cache.peek(cacheKey)
+    )
+      input.cache.set(cacheKey, { revision: input.fileRevision, value: opening });
+  }, [
+    opening,
+    scopeValid,
+    input.available,
+    input.fileRevision,
+    input.cache,
+    cacheKey,
+    seedRevision,
+    current?.revoked,
+  ]);
   const pageRef = useRef(page);
   pageRef.current = page;
   const [loading, setLoading] = useState(false);
@@ -948,9 +1015,8 @@ function OutputFileReader(input: OutputReaderInput) {
         const revoked = outputReadRevoked(error);
         if (revoked) {
           input.cache.delete(cacheKey);
-          setPage(undefined);
+          setPage(undefined, true);
         }
-        reportChecked.current?.(windowKey);
         const retryCursor = scrollPaging && !revoked ? readCursor : undefined;
         retryContinuation = retryCursor !== undefined;
         retry = setTimeout(

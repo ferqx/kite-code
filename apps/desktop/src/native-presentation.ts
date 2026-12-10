@@ -318,9 +318,24 @@ export function nativeReasoningSource(message: Message): string | undefined {
   return message.firstOutput === 'reasoning' ? message.sourceIds[0] : undefined;
 }
 
+const preparedHistoryMessages = new WeakMap<Message, DesktopMessage>();
+
+export function rememberDesktopHistoryMessages(
+  messages: readonly Message[],
+  projected: readonly DesktopMessage[],
+) {
+  const originals = new Map(messages.map((message) => [message.id, message]));
+  for (const row of projected) {
+    const message = originals.get(row.id);
+    if (message) preparedHistoryMessages.set(message, row);
+  }
+}
+
 export function desktopMessages(messages: readonly Message[]): DesktopMessage[] {
   const visible = messages.filter((message) => message.compression?.status !== 'running');
   return visible.map((message) => {
+    const prepared = preparedHistoryMessages.get(message);
+    if (prepared) return prepared;
     const agentMessage = message.agentMessage;
     if (agentMessage)
       return {

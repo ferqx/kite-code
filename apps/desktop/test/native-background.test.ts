@@ -15,10 +15,14 @@ import { decodeNativeRequest } from '../electron/native-ipc';
 import { readNativeBackground, readNativeBackgroundChild } from '../src/native-background';
 import type { NativeBridge } from '../src/native-bridge';
 import { readNativeJobOutput, readNativeShellCommand } from '../src/native-job-output';
+import { readNativeModelOutput } from '../src/native-model-output';
 import { backgroundItem, backgroundShellItem } from './background-item.fixture';
 import { memoryPrivateData } from './private-data.fixture';
 
-function fixture(items: BackgroundExecutionItem[]) {
+function fixture(
+  items: BackgroundExecutionItem[],
+  openingOutputs?: ConstructorParameters<typeof NativeBackground>[3],
+) {
   const calls: string[] = [],
     sourceRequests: boolean[] = [],
     current = { generation: 1, storeId: 'store', subjectId: 'user' },
@@ -102,15 +106,20 @@ function fixture(items: BackgroundExecutionItem[]) {
       return { id: commandId, status: 'applied' } as Command;
     },
   });
-  const environment = new NativeBackground(port, () => ({ ...current, ...selected }), {
-    prepare: async (item, commandId) => {
-      calls.push(`PREPARE ${item.execution.id}/${commandId}`);
+  const environment = new NativeBackground(
+    port,
+    () => ({ ...current, ...selected }),
+    {
+      prepare: async (item, commandId) => {
+        calls.push(`PREPARE ${item.execution.id}/${commandId}`);
+      },
+      submit: async (commandId) => {
+        calls.push(`POST ${commandId}`);
+        return { id: commandId, status: 'applied' } as Command;
+      },
     },
-    submit: async (commandId) => {
-      calls.push(`POST ${commandId}`);
-      return { id: commandId, status: 'applied' } as Command;
-    },
-  });
+    openingOutputs,
+  );
   const bridge: NativeBridge = {
     watch: () => () => undefined,
     request: async (request) => {
@@ -150,6 +159,13 @@ function fixture(items: BackgroundExecutionItem[]) {
           return null;
         case 'background.child.text':
           return owner.childText(request.handle, request.offset);
+        case 'background.child.model.open':
+          return owner.childModelOpen(request.handle, request.readId);
+        case 'background.child.model.read':
+          return owner.childModelRead(request);
+        case 'background.child.model.close':
+          owner.childModelClose(request.readId);
+          return null;
         case 'background.child.image.open':
           return owner.childImageOpen(request.handle, request.readId, request.index);
         case 'background.child.image.read':
@@ -1137,10 +1153,13 @@ test('child body handles are typed, lazy and bound to the original child selecti
   }
 });
 
-test('selected live child accepts a newer verified active Model prefix without declaring the message complete', async () => {
+test.each([
+  false,
+  true,
+])('selected live child accepts a newer verified active Model prefix (deferred: %s)', async (deferred) => {
   const item = backgroundItem(1, true),
     f = fixture([item]);
-  const content = 'updated 中文🙂 prefix';
+  const content = 'old, now updated 中文🙂 prefix';
   const output = { complete: false, content, reasoning: '', toolCalls: [] };
   const snapshot: ModelOutputSnapshot = {
     storeId: 'store',
@@ -1186,7 +1205,12 @@ test('selected live child accepts a newer verified active Model prefix without d
       },
     },
   ];
-  f.port.getModelOutput = async () => snapshot;
+  f.port.getSessionState = f.port.getView as AgentClient['getSessionState'];
+  let fetched = 0;
+  f.port.getModelOutput = async () => {
+    fetched++;
+    return snapshot;
+  };
   try {
     const directory = await f.environment.open('live-directory');
     f.environment.close(directory.readId);
@@ -1199,11 +1223,34 @@ test('selected live child accepts a newer verified active Model prefix without d
       signal: new AbortController().signal,
       isCurrent: () => true,
       environment: { rootSessionId: 'root', viewSelection: 1 },
+      deferredBodies: deferred ? true : undefined,
     });
-    expect(body.messages[0]!.content).toBe(content);
     expect(body.messages[0]!.status).toBe('incomplete');
-    expect(body.messages[0]!.outputBody!.contentBytes).toBe(snapshot.contentBytes);
-    expect(body.modelOutputs[0]!.snapshot.output.complete).toBe(false);
+    if (deferred) {
+      expect(fetched).toBe(0);
+      expect(body.messages[0]!.content).toBe('old');
+      const request = {
+        bridge: f.bridge,
+        generation: 1,
+        expectedStoreId: 'store',
+        sessionId: 'child',
+        executionId: 'child-model',
+        childHandle: body.presentation!.modelHandles![0]!.handle,
+        signal: new AbortController().signal,
+        isCurrent: () => true,
+      };
+      expect(await readNativeModelOutput(request)).toEqual(snapshot);
+      expect(fetched).toBe(1);
+      f.selected.viewSelection++;
+      await expect(readNativeModelOutput(request)).rejects.toMatchObject({
+        code: 'background_observation_changed',
+      });
+      expect(fetched).toBe(1);
+    } else {
+      expect(body.messages[0]!.content).toBe(content);
+      expect(body.messages[0]!.outputBody!.contentBytes).toBe(snapshot.contentBytes);
+      expect(body.modelOutputs[0]!.snapshot.output.complete).toBe(false);
+    }
     const fixed = await f.main.open('fixed-directory');
     f.main.close(fixed.readId);
     await expect(
@@ -1257,9 +1304,11 @@ test('child IPC cursor and recent preview stay environment-only and mutually exc
     expect(() => decodeNativeRequest(invalid)).toThrow('invalid_native_request');
 });
 
-function pendingChildDirectoryFixture() {
+function pendingChildDirectoryFixture(
+  openingOutputs?: ConstructorParameters<typeof NativeBackground>[3],
+) {
   const item = backgroundItem(1, true),
-    f = fixture([item]);
+    f = fixture([item], openingOutputs);
   const rows = [
     {
       id: 'child-original',
@@ -1334,8 +1383,31 @@ function pendingChildDirectoryFixture() {
   };
 }
 
-test('selected child recent messages use exact lightweight state and never grant full-body access', async () => {
-  const f = pendingChildDirectoryFixture();
+test.each([
+  'legacy',
+  'complete output window',
+  'scoped output window',
+  'foreign output window',
+])('selected child recent messages stay scoped before full history (%s)', async (mode) => {
+  const window = mode !== 'legacy';
+  const complete = mode === 'complete output window';
+  const f = pendingChildDirectoryFixture((page, item) => ({
+    storeId: page.storeId,
+    rootSessionId: item.rootSession.id,
+    sessionId: page.session.id,
+    snapshotCursor: page.snapshotCursor,
+    epoch: 1,
+    fileRevision: 1,
+    rootRevision: 1,
+    pages: [
+      {
+        sessionId: mode === 'foreign output window' ? 'other-child' : page.session.id,
+        turnRunId: item.childRun!.id,
+        runId: item.childRun!.id,
+        items: [],
+      },
+    ],
+  }));
   f.port.serverInfo!.capabilities.push('session_state', 'message_changes');
   const tail: Message = {
     ...f.rows[1]!,
@@ -1372,15 +1444,41 @@ test('selected child recent messages use exact lightweight state and never grant
     toolCallId: tool.toolCallId,
     result: { outcome: 'succeeded', content: tool.content },
   };
+  const recentInput = { ...f.rows[0]!, id: 'new-saved-user', seq: '211' };
   f.port.getSessionState = async (id) => {
     f.calls.push(`GET child-state ${id}`);
     return {
       storeId: 'store',
       session: { ...f.item.childSession!, nextSeq: '211' },
+      snapshotCursor: '9',
       runs: [f.item.childRun!],
       executions: [execution],
     } as never;
   };
+  if (window) {
+    f.port.serverInfo!.capabilities.push('conversation_window');
+    f.port.readConversationWindow = async (id, query) => {
+      expect(id).toBe('child');
+      expect(query).toMatchObject({
+        storeId: 'store',
+        parentSessionId: 'root',
+        childDispatchId: f.item.execution.id,
+        upperSeq: '211',
+      });
+      return {
+        storeId: 'store',
+        session: { ...f.item.childSession!, nextSeq: '211' },
+        snapshotCursor: '10',
+        highWaterSeq: '211',
+        nextBeforeSeq: complete ? null : '209',
+        messages: [...(complete ? [f.rows[0]!] : []), tool, { ...tail, seq: '210' }, recentInput],
+        runs: [f.item.childRun!],
+        tools: [{ messageId: tool.id, execution }],
+        models: [],
+        reviews: [],
+      };
+    };
+  }
   f.port.listMessages = async (id, options) => {
     expect(id).toBe('child');
     expect(options).toMatchObject({ upperSeq: '210', previews: true });
@@ -1400,27 +1498,186 @@ test('selected child recent messages use exact lightweight state and never grant
       bridge: f.bridge,
       generation: 1,
       storeId: 'store',
-      observationId: directory.observationId,
-      item: f.item,
+      ...(window
+        ? { exact: { executionId: f.item.execution.id, childSessionId: 'child' } }
+        : { observationId: directory.observationId, item: f.item }),
       signal: new AbortController().signal,
       isCurrent: () => true,
       environment: { rootSessionId: 'root', viewSelection: 1 },
       preview: true,
     });
-    expect(detail.messages).toEqual([f.rows[0]!, tool]);
+    expect(detail.messages).toEqual(
+      window
+        ? [...(complete ? [f.rows[0]!] : []), tool, { ...tail, seq: '210' }, recentInput]
+        : [f.rows[0]!, tool],
+    );
     expect(detail.preview).toBe(true);
-    expect(detail.upperSeq).toBe('210');
+    expect(detail.beforeSeq).toBe(complete ? null : window ? '209' : undefined);
+    expect(detail.historyStart).toBe(complete ? 'included' : 'unconfirmed');
+    expect(detail.upperSeq).toBe(window ? '211' : '210');
+    expect(detail.historyCursor).toBe(window ? '9' : undefined);
     expect(detail.control).toBeUndefined();
     expect(detail.presentation).toMatchObject({
       tools: [{ messageId: tool.id, executionId: execution.id, status: 'succeeded' }],
     });
     expect(detail.presentation?.fileTargets).toBeUndefined();
-    expect(detail.presentation?.textHandles).toBeUndefined();
+    expect(detail.presentation?.window).toBe(window ? true : undefined);
+    if (mode === 'scoped output window' || complete)
+      expect(detail.presentation?.openingOutputs?.pages).toEqual([
+        {
+          sessionId: 'child',
+          turnRunId: f.item.childRun!.id,
+          runId: f.item.childRun!.id,
+          items: [],
+        },
+      ]);
+    else expect(detail.presentation?.openingOutputs).toBeUndefined();
+    expect(detail.presentation?.textHandles).toEqual(window ? [] : undefined);
     expect(detail.modelOutputs).toEqual([]);
     expect(f.calls.filter((call) => call === 'GET child-state child')).toHaveLength(1);
     expect(f.calls).not.toContain('GET execution parent-tool');
     expect(f.calls).not.toContain(`GET execution ${execution.id}`);
     expect(f.calls).not.toContain('GET child-view child');
+  } finally {
+    f.environment.release();
+    f.main.release();
+  }
+});
+
+test('an exact child window waits for paired Service identity even when its directory arrives first', async () => {
+  const f = pendingChildDirectoryFixture();
+  f.port.serverInfo!.capabilities.push('session_state', 'conversation_window');
+  const identity = Promise.withResolvers<never>();
+  f.port.verifyConnection = () => identity.promise;
+  f.port.readConversationWindow = async () => {
+    throw Error('unexpected_window');
+  };
+  try {
+    const result = f.environment.childOpen({
+      executionId: f.item.execution.id,
+      target: { rootSessionId: 'root', viewSelection: 1, childSessionId: 'child' },
+      readId: 'identity-before-window',
+      preview: true,
+    });
+    expect(f.calls).toContain(`GET exact ${f.item.execution.id}`);
+    identity.reject(Error('connection_identity_mismatch'));
+    await expect(result).rejects.toThrow('connection_identity_mismatch');
+  } finally {
+    f.environment.release();
+    f.main.release();
+  }
+});
+
+test.each([
+  'before',
+  'during',
+] as const)('an observed child admits its exact first Run when it starts %s the detail read', async (timing) => {
+  const f = pendingChildDirectoryFixture();
+  const observed = { ...f.item, childRun: null };
+  f.port.listAllBackgroundExecutions = async () => [observed];
+  let reads = 0;
+  f.port.listBackgroundExecutions = async () => ({
+    storeId: 'store',
+    highWaterSeq: '1',
+    upperSeq: '1',
+    nextAfterSeq: null,
+    snapshotCursor: '1',
+    items: [timing === 'during' && ++reads === 1 ? observed : f.item],
+  });
+  try {
+    const directory = await f.environment.open('before-child-start');
+    const detail = await readNativeBackgroundChild({
+      bridge: f.bridge,
+      generation: 1,
+      storeId: 'store',
+      observationId: directory.observationId,
+      item: observed,
+      signal: new AbortController().signal,
+      isCurrent: () => true,
+      environment: { rootSessionId: 'root', viewSelection: 1 },
+    });
+    expect(detail.item.childRun?.id).toBe(f.item.childRun!.id);
+    expect(detail.messages).toEqual(f.rows);
+  } finally {
+    f.environment.release();
+    f.main.release();
+  }
+});
+
+test('child changes cover same-sequence edits and removals without reading its full history', async () => {
+  const f = pendingChildDirectoryFixture();
+  f.port.serverInfo!.capabilities.push('session_state', 'message_changes');
+  const session = f.item.childSession!;
+  const revised = { ...f.rows[1]!, content: 'New prefix in the original row' };
+  const calls: string[] = [];
+  f.port.getSessionState = async (id) => {
+    expect(id).toBe(session.id);
+    return {
+      storeId: 'store',
+      session,
+      snapshotCursor: '12',
+      runs: [f.item.childRun!],
+      executions: [],
+    } as never;
+  };
+  f.port.listMessageChanges = async (id, input) => {
+    expect(id).toBe(session.id);
+    expect(input).toMatchObject({
+      storeId: 'store',
+      afterCursor: '8',
+      upperCursor: '12',
+      upperSeq: session.nextSeq,
+    });
+    calls.push(input.afterSeq!);
+    const first = input.afterSeq === '0';
+    return {
+      storeId: 'store',
+      sessionId: session.id,
+      afterCursor: '8',
+      upperCursor: '12',
+      nextCursor: '11',
+      highWaterSeq: session.nextSeq,
+      messages: first ? [revised] : [],
+      removedIds: first ? [] : ['withdrawn'],
+      nextAfterSeq: first ? revised.seq : null,
+    };
+  };
+  f.port.listMessages = async () => {
+    throw Error('unexpected_full_history');
+  };
+  f.port.getExecution = async () => {
+    throw Error('unexpected_old_execution');
+  };
+  try {
+    const directory = await f.environment.open('child-cursor');
+    const changed = await readNativeBackgroundChild({
+      bridge: f.bridge,
+      generation: 1,
+      storeId: 'store',
+      observationId: directory.observationId,
+      item: f.item,
+      previous: {
+        item: f.item,
+        session,
+        upperSeq: session.nextSeq,
+        historyCursor: '8',
+        messages: f.rows,
+        modelOutputs: [],
+      },
+      changes: true,
+      signal: new AbortController().signal,
+      isCurrent: () => true,
+      environment: { rootSessionId: 'root', viewSelection: 1 },
+    });
+    expect(changed.messages).toEqual([revised]);
+    expect(changed.historyCursor).toBe('11');
+    expect(changed.changes).toEqual({
+      afterCursor: '8',
+      upperCursor: '12',
+      removedIds: ['withdrawn'],
+    });
+    expect(changed.control).toBeUndefined();
+    expect(calls).toEqual(['0', revised.seq]);
   } finally {
     f.environment.release();
     f.main.release();

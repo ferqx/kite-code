@@ -283,6 +283,19 @@ export function readOutputFileIndex(
   limit: number,
 ) {
   if (!hasOutputRecords(db, sessionId)) return [];
+  return (
+    indexedOutputFiles(db, sessionId, prefix, beforeKey, limit) ??
+    projectOutputDeliveries(db, sessionId, prefix, beforeKey, limit)
+  );
+}
+
+function indexedOutputFiles(
+  db: SqliteOperations,
+  sessionId: string,
+  prefix: string,
+  beforeKey: string | undefined,
+  limit: number,
+) {
   const saved = head(db, sessionId);
   const sourceCursor = String(
     db.row(
@@ -292,8 +305,7 @@ export function readOutputFileIndex(
   );
   // A previous binary can still write this Store schema. Its original events
   // invalidate the saved projection instead of allowing stale indexed reads.
-  if (!saved || saved.sourceCursor !== sourceCursor)
-    return projectOutputDeliveries(db, sessionId, prefix, beforeKey, limit);
+  if (!saved || saved.sourceCursor !== sourceCursor) return;
   const indexedPrefix = `${indexPrefix}${prefix}`;
   return db.rows(
     `SELECT d.key,d.json FROM extension_record i
@@ -308,4 +320,15 @@ export function readOutputFileIndex(
     beforeKey ? `${indexPrefix}${beforeKey}` : `${indexedPrefix}\uffff`,
     limit,
   );
+}
+
+/** The optional opening projection never rebuilds a stale index on the read path. */
+export function readIndexedOutputHead(
+  db: SqliteOperations,
+  sessionId: string,
+  prefix: string,
+  limit: number,
+) {
+  if (!hasOutputRecords(db, sessionId)) return [];
+  return indexedOutputFiles(db, sessionId, prefix, undefined, limit);
 }

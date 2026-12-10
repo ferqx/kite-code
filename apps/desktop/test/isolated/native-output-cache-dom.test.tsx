@@ -244,7 +244,18 @@ test('shared output views refresh only affected windows and retire revoked or re
     expect(latest!.request).toBeUndefined();
     await settle();
     expect(calls).toHaveLength(beforeReturn);
+    const retainedCards = [...cards()];
     freeze = false;
+    await render('a', 1, 'a');
+    expect(cards()).toHaveLength(retainedCards.length);
+    expect(retainedCards.every((card, index) => card === cards()[index])).toBe(true);
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-turn] [aria-label="预览 user-a-child-old.txt"]')!
+        .click(),
+    );
+    expect(latest!.request).toBeUndefined();
+    expect(calls).toHaveLength(beforeReturn);
     await render('a');
     expect(cards()).toHaveLength(3);
     expect(document.body.textContent).not.toContain('读取中');

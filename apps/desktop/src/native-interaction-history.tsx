@@ -26,6 +26,7 @@ export function NativeInteractionHistory({
   historyEpoch,
   planReview,
   fallback,
+  verifiedReview,
   carriedPlanDocument,
 }: {
   bridge: NativeBridge;
@@ -40,6 +41,7 @@ export function NativeInteractionHistory({
     settled?: boolean;
   };
   fallback?: ReactNode;
+  verifiedReview?: Interaction;
   carriedPlanDocument?: {
     cardId: string;
     request: Interaction['request'];
@@ -109,7 +111,8 @@ export function NativeInteractionHistory({
   }>({ identity, loading: true });
   const facts = view.identity === identity ? view : undefined;
   const holdInitialPresentation = useContext(InitialConversationPresentationContext);
-  const preparingPlan = !!reviewExecutionId && planReadable && (facts?.loading ?? true);
+  const preparingPlan =
+    !!reviewExecutionId && planReadable && !verifiedReview && (facts?.loading ?? true);
   useLayoutEffect(
     () => (preparingPlan ? holdInitialPresentation?.() : undefined),
     [holdInitialPresentation, preparingPlan],
@@ -261,7 +264,8 @@ export function NativeInteractionHistory({
       facts?.cards ??
       (planDisplayIdentity && view.planDisplayIdentity === planDisplayIdentity
         ? view.cards?.filter((card) => card.state !== 'pending')
-        : undefined);
+        : undefined) ??
+      (verifiedReview ? [verifiedReview] : undefined);
     return (
       <section
         aria-label="原计划审阅"

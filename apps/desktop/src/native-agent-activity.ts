@@ -2,7 +2,7 @@ import type { BackgroundExecutionItem, Execution, Message } from '@kite-ai/clien
 import type { ToolActivity } from '@kite-ai/ui/desktop';
 import type { ComponentProps } from 'react';
 import type { NativeSelection } from './native-bridge';
-import { verifiedNativeAgentControl } from './native-tool-messages';
+import { nativeToolPresentationKey, verifiedNativeAgentControl } from './native-tool-messages';
 import {
   type NativeToolMessageFact,
   nativeAgentDispatchIds,
@@ -195,5 +195,26 @@ export function nativeAgentActivityForTool(
       (agentControl.kind !== 'follow_up' || agentControl.mode !== 'new_turn' || isOriginalSource)
     );
   });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** A directory binding can prove a live spawn before its durable tool receipt arrives. */
+export function nativeAgentActivityForSpawn(
+  activities: readonly NativeAgentActivity[],
+  presentationKey: string | undefined,
+): NativeAgentActivity | undefined {
+  if (!presentationKey) return;
+  const matches = activities.filter(
+    (activity) =>
+      activity.started &&
+      activity.sourceTool.definitionId === 'task.spawn' &&
+      activity.childAgent.workStatus !== 'planned' &&
+      nativeToolPresentationKey(
+        activity.storeId,
+        activity.parentSessionId,
+        activity.parentRunId,
+        activity.sourceTool.id,
+      ) === presentationKey,
+  );
   return matches.length === 1 ? matches[0] : undefined;
 }

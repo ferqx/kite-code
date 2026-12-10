@@ -73,11 +73,16 @@ import { inputImageCount } from './input-images-bridge';
 import { editableUserMessage, messageEditWorkBlock } from './message-edit';
 import { forkReplySource } from './message-fork';
 import {
+  nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
   nativeAgentWaitRemaining,
   nativeLiveAgentWaitDispatchIds,
 } from './native-agent-activity';
-import { nativeAgentCreationBatches, projectNativeAgentGroups } from './native-agent-groups';
+import {
+  NativeAgentCreationHistory,
+  nativeAgentCreationBatches,
+  projectNativeAgentGroups,
+} from './native-agent-groups';
 import { NativeApproval, nativeApplicationApprovalPurpose } from './native-approval';
 import { NativeApprovalFeedback } from './native-approval-feedback';
 import { NativeApprovalGroup } from './native-approval-group';
@@ -128,7 +133,7 @@ import {
   NativeDirectorySessionDialog,
 } from './native-directory-session-dialog';
 import { NativeDisplayCache } from './native-display-cache';
-import { useNativeEnvironment } from './native-environment';
+import { nativeChildReadingAvailable, useNativeEnvironment } from './native-environment';
 import { useNativeErrorFeedback, useNativeFeedback } from './native-error-feedback';
 import { nativeExecutionObservation } from './native-execution-observation';
 import { NativeExtensions } from './native-extensions';
@@ -277,6 +282,7 @@ import {
 import { isCommittedPlainDraftClear, reconciledNoteRevision } from './note-draft-revision';
 import { outputDraftLabel, outputDraftUri } from './output-files-bridge';
 import { promptTextForSend } from './prompt-text';
+import type { NativeToolMessageFact } from './tool-messages-bridge';
 import { cleanupNativeTrajectoryCaches } from './trajectory-bridge';
 import { useNativePermissionChange } from './use-native-permission-change';
 import type { NativeWorkspaceGitStatus } from './workspace-changes-bridge';
@@ -419,7 +425,8 @@ type CachedComposer = NativeModelDisplay & {
   active: boolean;
   stopping: boolean;
   waitingForAskUser: boolean;
-  waitingForPlanReview: boolean;
+  available: boolean;
+  promptHidden: boolean;
   sendLabel: string;
   queueItems?: NonNullable<NonNullable<SessionPageProps['composer']>['queue']>['items'];
   cacheMetrics?: NonNullable<SessionPageProps['composer']>['cacheMetrics'];
@@ -430,6 +437,8 @@ type CachedComposer = NativeModelDisplay & {
     status: NativeWorkspaceGitStatus;
   };
 };
+
+const pendingModelDisplay: NativeModelDisplay = {};
 
 type SidebarDirectoryTarget = {
   generation: number;
@@ -906,11 +915,18 @@ function NativeDesktopContent({
     !!state?.pendingAttachmentDrafts && !!newWorkspace,
   );
   const movedWorktreeDrafts = useRef(new Set<string>());
-  const [publishedMessages, setMessages] = useState<Message[]>([]);
+  const [historyState, setHistoryState] = useState<HistoryState>({
+    messages: [],
+    phase: 'loading',
+    observation: 'pending',
+  });
+  const historyObservation = historyState.observation;
   // The retained target owns its DOM during handoff. With no selected reader,
   // deriving tools, costs and transcript rows from the departing session is wasted work.
   const messages =
-    frame.pendingSessionId && frame.preview && !state?.selection ? emptyHistory : publishedMessages;
+    frame.pendingSessionId && frame.preview && !state?.selection
+      ? emptyHistory
+      : historyState.messages;
   const executionTabSequence = useRef(0);
   const beginChildReading = useRef<((sessionId: string, executionId: string) => void) | undefined>(
     undefined,
@@ -943,21 +959,9 @@ function NativeDesktopContent({
   useEffect(() => {
     if (globalThis.indexedDB) void cleanupNativeTrajectoryCaches().catch(() => {});
   }, []);
-  const [historyState, setHistoryState] = useState<HistoryState>({
-    messages: [],
-    phase: 'loading',
-    baselineReady: false,
-  });
   const history = useRef<NativeHistory | undefined>(undefined);
   if (bridge && !history.current)
-    history.current = new NativeHistory(
-      bridge,
-      (value) => {
-        setMessages(value.messages);
-        setHistoryState(value);
-      },
-      true,
-    );
+    history.current = new NativeHistory(bridge, setHistoryState, true);
   const [savedDrafts, setSavedDrafts] = useState<{
     drafts: Omit<NativeDraft, 'content'>[];
     nextId: string | null;
@@ -1510,8 +1514,7 @@ function NativeDesktopContent({
     selected.current = undefined;
     viewIntent.current++;
     selectionRead.current = undefined;
-    history.current?.close();
-    setMessages([]);
+    history.current?.clearReading();
     setFrame((previous) => ({
       ...previous,
       models: undefined,
@@ -1641,18 +1644,35 @@ function NativeDesktopContent({
             },
           };
         }
+        const retainedSelection = previous?.selection;
         if (
           !value.selection &&
-          selecting &&
-          previous?.selection &&
+          retainedSelection &&
           previous.generation === value.generation &&
-          (!value.directory || value.directory.storeId === previous.selection.storeId)
+          (!value.directory || value.directory.storeId === retainedSelection.storeId) &&
+          (selecting ||
+            (selected.current === retainedSelection.session.id &&
+              !value.backgroundUnavailable &&
+              !value.callerUnavailable &&
+              (!value.directory ||
+                (!value.directory.unavailable &&
+                  value.directory.sessions.some(
+                    (session) => session.id === retainedSelection.session.id && !session.deletedAt,
+                  )))))
         )
+          // Main can return a directory-only state while the selected view is being
+          // refreshed. Preserve its display and wait for a current observation to write.
           return {
             ...previousFrame,
             state: {
               ...value,
-              selection: { ...previous.selection, viewLoading: true },
+              selection: {
+                ...retainedSelection,
+                viewLoading: true,
+                permissionUnavailable: true,
+                permissions: undefined,
+                permissionModeFacts: undefined,
+              },
             },
           };
         const sameReading =
@@ -1896,15 +1916,8 @@ function NativeDesktopContent({
     if (keepPage === 'scheduled') scheduledOpenPage.current = { page: pageIntent.current, nonce };
     selected.current = sessionId;
     coveredHistoryNotice.current = undefined;
-    history.current?.close();
     // Revoke actions now; any retained target display remains presentation only.
-    setHistoryState((previous) => ({
-      ...previous,
-      phase: 'loading',
-      baselineReady: false,
-      recentReady: undefined,
-      error: undefined,
-    }));
+    history.current?.pause();
     setModelInputTarget(undefined);
     setGrantFacts(undefined);
     // Keep the target presentation immediate, but finish the old owner's local
@@ -1990,22 +2003,20 @@ function NativeDesktopContent({
       preservedHistoryScope: preserveHistory ? nativeHistoryScope(state) : undefined,
     };
     selectionRead.current = original;
+    const retainedPresentation =
+      !preparing &&
+      state?.selection?.session.id !== sessionId &&
+      directory &&
+      !directory.unavailable &&
+      composerSnapshots.current.get(imageScope(directory.storeId, sessionId)) &&
+      directory.sessions.some(
+        (session) => session.id === sessionId && !session.deletedAt && !session.parentSessionId,
+      )
+        ? afterNativePresentation(window)
+        : undefined;
     let preparedDraft: { value: NativeResult } | { error: unknown } | undefined;
     let preparedView: { draft: string; models?: NativePreparedModels } | undefined;
     try {
-      if (
-        !preparing &&
-        state?.selection?.session.id !== sessionId &&
-        !directory?.unavailable &&
-        directory &&
-        composerSnapshots.current.get(imageScope(directory.storeId, sessionId)) &&
-        directory?.sessions.some(
-          (session) => session.id === sessionId && !session.deletedAt && !session.parentSessionId,
-        )
-      ) {
-        await afterNativePresentation(window);
-        if (!isCurrentRead(current, epoch, nonce)) return;
-      }
       // Attach already activates a restored selection in this new generation.
       // Rebuild its readers without creating a second selection/reconciliation.
       let value: NativeResult =
@@ -2018,6 +2029,8 @@ function NativeDesktopContent({
             activationId: nonce,
           }),
         ));
+      // Verify the target while its retained tree resumes, then adopt the fresh view.
+      if (retainedPresentation) await retainedPresentation;
       if (!isCurrentRead(current, epoch, nonce)) return;
       if (value && 'generation' in value && value.selection?.session.id === sessionId) {
         const targetSelection = value.selection;
@@ -2258,6 +2271,7 @@ function NativeDesktopContent({
           await completeFirstSelection(firstRef.current, current, epoch, nonce);
       }
     } catch (cause) {
+      if (retainedPresentation) await retainedPresentation;
       if (!isCurrentRead(current, epoch, nonce)) return;
       setFailedReads((previous) => ({
         ...previous,
@@ -3023,9 +3037,10 @@ function NativeDesktopContent({
         selected.current === inputSession,
     });
   }, [bridge, inputStore, inputSession, inputEnabled, inputGeneration, inputView]);
+  const readableHistoryWindow = historyObservation === 'recent' && !!historyState.window;
   const savedHistorySelection =
     historyState.phase === 'loading' &&
-    (historyState.baselineReady || historyState.recentReady) &&
+    historyObservation !== 'pending' &&
     state?.selection?.canReadHistoryPreviews &&
     state.selection.session.id === selected.current &&
     !state.selection.viewLoading &&
@@ -3035,7 +3050,8 @@ function NativeDesktopContent({
     !utilityView
       ? state.selection
       : undefined;
-  const baselineHistorySelection = historyState.baselineReady ? savedHistorySelection : undefined;
+  const canReadSavedOutputs =
+    !!savedHistorySelection && (historyObservation === 'baseline' || readableHistoryWindow);
   const childParent = JSON.stringify([selection?.storeId, selection?.session.id]);
   const pauseParentHistoryMetadata =
     !!selection?.canReadHistoryPreviews &&
@@ -3052,7 +3068,8 @@ function NativeDesktopContent({
     historyEpoch: state?.historyEpoch ?? 0,
     pendingReading,
     display: state?.outputFilesDisplay,
-    readBaselineOutputs: !!baselineHistorySelection,
+    openingOutputs: historyState.window?.openingOutputs,
+    readBaselineOutputs: canReadSavedOutputs,
     available:
       !state?.backgroundUnavailable &&
       !(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
@@ -3329,6 +3346,7 @@ function NativeDesktopContent({
     observationRevision: selection?.viewGeneration ?? 0,
     executions: executionRecords,
     finishedShellJobs: executionObservation?.finishedShellJobs,
+    window: historyState.window,
   });
   const shellCommands = useMemo(
     () => nativeBackgroundShellCommands(toolMessages.entries),
@@ -3370,14 +3388,14 @@ function NativeDesktopContent({
         state?.selection?.permissionUnavailable ||
         state?.backgroundUnavailable
       ),
+    connectionInterrupted: !!state?.backgroundUnavailable,
     paused:
       selectionHandoff ||
       settingsOpen ||
       (!environmentVisible &&
         !!state?.selection?.canReadHistoryPreviews &&
         historyState.phase === 'loading' &&
-        !historyState.baselineReady &&
-        !historyState.recentReady),
+        historyObservation === 'pending'),
     executionUnconfirmed,
     controlUnavailable: !!(
       executionUnconfirmed ||
@@ -3449,7 +3467,11 @@ function NativeDesktopContent({
     const reader = childReader.current;
     if (!childScope || !childSessionId || !childReadAvailable) return;
     const child = reader.child;
-    if (child?.sessionId !== childSessionId || child.executionId !== childExecutionId)
+    if (
+      child?.displayOnly ||
+      child?.sessionId !== childSessionId ||
+      child.executionId !== childExecutionId
+    )
       reader.openChild(childSessionId, childExecutionId);
   }, [childScope, childReadAvailable, childSessionId, childExecutionId]);
   const displayMessages = useMemo(
@@ -3623,6 +3645,7 @@ function NativeDesktopContent({
   );
   const runMessages = useNativeRuns({
     executionRuns,
+    windowRuns: historyState.window?.runs,
     bridge,
     generation: state?.generation ?? generation.current,
     selection: readingParent ? (savedHistorySelection ?? selection) : undefined,
@@ -3960,6 +3983,13 @@ function NativeDesktopContent({
         ])
       : undefined;
   const [usagePresentation, setUsagePresentation] = useState<string>();
+  const onOpeningNeedsHistory = useCallback(
+    (needed: boolean) => {
+      if (usagePresentationScope)
+        history.current?.setOpeningNeedsHistory(usagePresentationScope, needed);
+    },
+    [usagePresentationScope],
+  );
   const onConversationPresented = useCallback(() => {
     if (!usagePresentationScope) return;
     let current = true;
@@ -4010,10 +4040,7 @@ function NativeDesktopContent({
     messages,
     historyComplete: historyState.phase === 'complete',
     pauseReads:
-      pauseUsageReads ||
-      (historyState.phase === 'loading' &&
-        !historyState.recentReady &&
-        !historyState.baselineReady),
+      pauseUsageReads || (historyState.phase === 'loading' && historyObservation === 'pending'),
     suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
     modelRevision: settingsRevision,
     modelId: selectedModelId,
@@ -4206,7 +4233,8 @@ function NativeDesktopContent({
   // The selector can capture a choice once the original history is readable.
   const permissionHistoryReady =
     historyState.phase === 'complete' ||
-    (historyState.phase === 'loading' && historyState.baselineReady);
+    (historyState.phase === 'loading' &&
+      (historyObservation === 'baseline' || readableHistoryWindow));
   const permissionReadReady =
     permissionHistoryReady &&
     state?.selection?.session.id === selected.current &&
@@ -5094,7 +5122,7 @@ function NativeDesktopContent({
       viewIntent.current++;
       contextIntent.current++;
       selected.current = undefined;
-      setMessages([]);
+      history.current?.clearReading();
       setDraft('');
       setPreparing(true);
       setPrimaryUtility(undefined);
@@ -7240,17 +7268,13 @@ function NativeDesktopContent({
   useLayoutEffect(() => {
     if (!state || !selection || selected.current !== selection.session.id || frame.pendingSessionId)
       return;
-    if (!canCompose || sessionUnavailable || historyState.phase === 'unavailable') {
+    if (sessionUnavailable || historyState.phase === 'unavailable') {
       composerSnapshots.current.delete(imageScope(selection.storeId, selection.session.id));
       return;
     }
-    if (historyState.phase !== 'complete' || selection.viewLoading) return;
+    if (!permissionHistoryReady || selection.viewLoading) return;
     const display =
       resolvedChoice?.identity === choiceIdentity ? resolvedChoice.display : undefined;
-    if (!display) {
-      composerSnapshots.current.delete(imageScope(selection.storeId, selection.session.id));
-      return;
-    }
     composerSnapshots.current.set(imageScope(selection.storeId, selection.session.id), {
       sourceId: composerSource.current!.id,
       storeId: selection.storeId,
@@ -7262,7 +7286,8 @@ function NativeDesktopContent({
       active: !!activeInputRun && !executionUnconfirmed,
       stopping: activeInputRun?.status === 'cancelling',
       waitingForAskUser,
-      waitingForPlanReview,
+      available: canCompose,
+      promptHidden: waitingForPlanReview || hasPendingRootInteraction,
       sendLabel: currentSendLabel,
       queueItems: inputQueue.queue?.items,
       cacheMetrics: cacheMetrics.metrics,
@@ -7280,8 +7305,10 @@ function NativeDesktopContent({
     state,
     selection,
     canCompose,
+    hasPendingRootInteraction,
     composerPermission,
     sessionUnavailable,
+    permissionHistoryReady,
     historyState.phase,
     frame.pendingSessionId,
     resolvedChoice,
@@ -8072,16 +8099,38 @@ function NativeDesktopContent({
   const pendingReplyId =
     visibleFirstPreparation?.commandId ?? pendingFirstReply ?? pendingOrdinaryReply;
   const toolPresentation = useRef(new NativeToolPresentation());
+  const creationHistory = useRef(new NativeAgentCreationHistory());
   const creationBatches = useMemo(
     () =>
       selection
-        ? nativeAgentCreationBatches(
-            executionRecords ?? [],
-            selection.storeId,
-            selection.session.id,
+        ? creationHistory.current.retain(
+            JSON.stringify([
+              state?.generation,
+              selection.storeId,
+              selection.session.id,
+              selection.session.contextSelectionId,
+              state?.historyEpoch,
+            ]),
+            nativeAgentCreationBatches(
+              [
+                ...new Map(
+                  [...(historyState.window?.executions ?? []), ...(executionRecords ?? [])].map(
+                    (execution) => [execution.id, execution],
+                  ),
+                ).values(),
+              ],
+              selection.storeId,
+              selection.session.id,
+            ),
           )
         : [],
-    [executionRecords, selection],
+    [
+      executionRecords,
+      historyState.window?.executions,
+      selection,
+      state?.generation,
+      state?.historyEpoch,
+    ],
   );
   const creationKeys = useMemo(
     () =>
@@ -8262,7 +8311,11 @@ function NativeDesktopContent({
             },
             toolMessages.pendingMessageIds,
             creationKeys,
-            { showPendingReceipts: !!savedToolSelection?.canReadHistoryPreviews },
+            {
+              showPendingReceipts:
+                !!savedToolSelection?.canReadHistoryPreviews &&
+                !savedToolSelection.canReadConversationWindow,
+            },
           );
     // Older saved inputs may identify their command only through the exact
     // local Run and sourceIds. Keep that proven alias across later refreshes.
@@ -8476,6 +8529,7 @@ function NativeDesktopContent({
     toolMessages.entries,
     toolMessages.pendingMessageIds,
     savedToolSelection?.canReadHistoryPreviews,
+    savedToolSelection?.canReadConversationWindow,
     creationKeys,
     liveTools,
     pendingInputModels,
@@ -8502,28 +8556,20 @@ function NativeDesktopContent({
     editCommandId,
     editedTailIds,
   ]);
-  const pendingTraceToolTurns = toolMessages.loading ? new Set<string>() : undefined;
-  let waitingForVisibleSavedTools = false;
-  if (pendingTraceToolTurns) {
-    const shown = new Set(
-      messageModels.flatMap((row) =>
-        !toolMessages.pendingMessageIds.has(row.id) || toolPresentation.current.retainedFact(row)
-          ? [row.presentationKey ?? row.id]
-          : [],
-      ),
+  const pendingTraceToolTurns = toolPresentation.current.pendingTurns(
+    transcript.messages,
+    messageModels,
+    toolMessages.pendingMessageIds,
+  );
+  const waitingForVisibleSavedTools =
+    !!pendingTraceToolTurns?.size &&
+    transcript.messages.some(
+      ({ turnId, turnTerminalStatus }) =>
+        turnId &&
+        turnTerminalStatus &&
+        turnTerminalStatus !== 'completed' &&
+        pendingTraceToolTurns.has(turnId),
     );
-    const openTerminalTurns = new Set(
-      transcript.messages.flatMap(({ turnId, turnTerminalStatus }) =>
-        turnId && turnTerminalStatus && turnTerminalStatus !== 'completed' ? [turnId] : [],
-      ),
-    );
-    for (const { id, turnId, presentationKey } of transcript.messages) {
-      if (!turnId || !toolMessages.pendingMessageIds.has(id) || shown.has(presentationKey ?? id))
-        continue;
-      pendingTraceToolTurns.add(turnId);
-      if (openTerminalTurns.has(turnId)) waitingForVisibleSavedTools = true;
-    }
-  }
   const messagesById = useMemo(() => {
     const values = new Map(displayMessages.map((message) => [message.id, message]));
     if (pendingEdit && !savedEdit) values.set(pendingEdit.message.id, pendingEdit.message);
@@ -8547,17 +8593,23 @@ function NativeDesktopContent({
     }
     return targets;
   }, [liveTools, messageModels]);
+  const childActivityForTool = useCallback(
+    (row: DesktopMessage, fact: NativeToolMessageFact | undefined) => {
+      const message = messagesById.get(row.id);
+      return (
+        (row.toolName === 'spawn_agent' && !message?.originMessage
+          ? nativeAgentActivityForSpawn(environment.agentActivities, row.presentationKey)
+          : undefined) ?? nativeAgentActivityForTool(environment.agentActivities, message, fact)
+      );
+    },
+    [environment.agentActivities, messagesById],
+  );
   const agentGroups = useMemo(() => {
     const factFor = (row: DesktopMessage) =>
       toolFactsById.get(row.id) ?? toolPresentation.current.retainedFact(row);
     return projectNativeAgentGroups(messageModels, {
       factFor,
-      activityFor: (row) =>
-        nativeAgentActivityForTool(
-          environment.agentActivities,
-          messagesById.get(row.id),
-          factFor(row),
-        ),
+      activityFor: (row) => childActivityForTool(row, factFor(row)),
       messageFor: (row) => messagesById.get(row.id),
       liveWaitTargets: liveAgentWaits,
       batches: creationBatches,
@@ -8565,7 +8617,7 @@ function NativeDesktopContent({
     });
   }, [
     creationBatches,
-    environment.agentActivities,
+    childActivityForTool,
     executionUnconfirmed,
     liveAgentWaits,
     messageModels,
@@ -8600,7 +8652,7 @@ function NativeDesktopContent({
     forkOrigin &&
     selected.current === selection?.session.id &&
     !preparing &&
-    (forkAfter !== undefined || historyState.baselineReady)
+    (forkAfter !== undefined || historyObservation === 'baseline')
       ? {
           afterMessageId: forkAfter ?? null,
           sourceUnavailable: !!forkSourceDirectory && !forkSource,
@@ -8679,7 +8731,7 @@ function NativeDesktopContent({
     !directory?.unavailable;
   const waitingForRecentToolRows =
     !!savedHistorySelection &&
-    historyState.recentReady &&
+    historyObservation === 'recent' &&
     latestReadableTurn !== undefined &&
     pendingTraceToolTurns?.has(latestReadableTurn);
   const historyIncludesPlanReview = useMemo(
@@ -10113,7 +10165,12 @@ function NativeDesktopContent({
     const message = messagesById.get(model.id);
     const firstPending = firstVisible && !firstSaved && model.id === firstSubmission.commandId;
     const openable = messageReadAvailable;
-    if (message?.deferredText && (model.shell || model.toolName === 'shell_execute')) return null;
+    if (
+      message?.deferredText &&
+      (model.shell || model.toolName === 'shell_execute') &&
+      !toolFactsById.get(model.id)?.deferredReceipt
+    )
+      return null;
     const toolOutput = message?.role === 'tool';
     const currentToolRead = toolOutput && !!savedHistorySelection;
     const deferredText =
@@ -10252,6 +10309,18 @@ function NativeDesktopContent({
           ])}
           message={message}
           storeId={selection.storeId}
+          readVerifiedLiveWindow={
+            !settingsOpen &&
+            !selection.viewLoading &&
+            !selection.permissionUnavailable &&
+            !state.backgroundUnavailable &&
+            !directory?.unavailable &&
+            !message.originMessage &&
+            message.role === 'assistant' &&
+            message.status === 'incomplete' &&
+            historyObservation === 'recent' &&
+            historyState.window?.messages.includes(message) === true
+          }
           searchReader={
             !message.originMessage && message.role === 'assistant'
               ? searchReader(
@@ -10395,6 +10464,14 @@ function NativeDesktopContent({
               selection={selection}
               historyEpoch={state.historyEpoch ?? 0}
               planReview={{ executionId, runId, sessionId, storeId, settled: plan.settled }}
+              verifiedReview={historyState.window?.reviews.find(
+                (card) =>
+                  card.executionId === executionId &&
+                  card.runId === runId &&
+                  card.sessionId === sessionId &&
+                  card.originStoreId === storeId &&
+                  card.state !== 'pending',
+              )}
               carriedPlanDocument={carried}
               fallback={
                 previous ? (
@@ -10470,7 +10547,11 @@ function NativeDesktopContent({
           !!message &&
           !!selection &&
           !!state &&
-          !(message.deferredText && (model.shell || model.toolName === 'shell_execute'))
+          !(
+            message.deferredText &&
+            (model.shell || model.toolName === 'shell_execute') &&
+            !toolFactsById.get(model.id)?.deferredReceipt
+          )
         );
       },
       renderSearch: (model, executionId, live) => {
@@ -10500,16 +10581,17 @@ function NativeDesktopContent({
       },
       hasDeferredText: (model) => !!messagesById.get(model.id)?.deferredText,
       agentProps: (model, fact) => {
-        const activity = nativeAgentActivityForTool(
-          environment.agentActivities,
-          messagesById.get(model.id),
-          fact,
-        );
+        const activity = childActivityForTool(model, fact);
         return {
           childAgent: activity?.childAgent,
           childDispatchId: activity?.executionId,
           childDetail:
-            activity && childNavigationAvailable && toolFactsById.has(model.id)
+            activity &&
+            childNavigationAvailable &&
+            (toolFactsById.has(model.id) ||
+              (model.toolName === 'spawn_agent' &&
+                nativeAgentActivityForSpawn(environment.agentActivities, model.presentationKey) ===
+                  activity))
               ? {
                   label: activity.childAgent.name,
                   onOpen: () =>
@@ -10912,6 +10994,11 @@ function NativeDesktopContent({
     (!!pendingReading ||
       (displayedSelection?.storeId === directory.storeId &&
         !displayedSelection.session.parentSessionId));
+  const composerPreviewTarget =
+    cachedComposer ?? (restoreInteractiveConversation ? pendingReading : undefined);
+  const composerPreviewScope =
+    composerPreviewTarget &&
+    imageScope(composerPreviewTarget.storeId, composerPreviewTarget.sessionId);
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
@@ -11043,9 +11130,10 @@ function NativeDesktopContent({
         !toolMessages.error &&
         !fileTargets.error &&
         ((historyIncludesPlanReview &&
+          !historyState.window &&
           (historyState.phase === 'loading' || runMessages.loading || toolMessages.loading)) ||
           (historyState.phase === 'loading'
-            ? !historyState.baselineReady && !historyState.recentReady
+            ? historyObservation === 'pending'
             : !selection.canReadHistoryPreviews &&
               ((canCompose &&
                 !waitingForPlanReview &&
@@ -11055,15 +11143,22 @@ function NativeDesktopContent({
                 toolMessages.loading ||
                 fileTargets.loading)))
       }
-      partialHistory={!!historyState.recentReady && !historyState.baselineReady}
+      historyStart={displayedSelection ? historyState.historyStart : undefined}
+      openingInputIds={displayedSelection ? historyState.window?.openingInputIds : undefined}
+      earlierHistoryPending={
+        !!displayedSelection && historyState.phase === 'loading' && historyObservation === 'recent'
+      }
+      onOpeningNeedsHistory={onOpeningNeedsHistory}
       synchronizePresentation={!preparing && !frame.preparation && !(firstVisible && !firstSaved)}
       onConversationPresented={onConversationPresented}
       initialPresentationHoldMs={
-        waitingForFirstReplyBody || waitingForFirstToolRows
-          ? 250
-          : waitingForRecentToolRows
-            ? 120
-            : undefined
+        historyState.window
+          ? undefined
+          : waitingForFirstReplyBody || waitingForFirstToolRows
+            ? 250
+            : waitingForRecentToolRows
+              ? 120
+              : undefined
       }
       retainedPresentation={
         !!cachedComposer || (!!pendingReading && restoreInteractiveConversation)
@@ -11486,7 +11581,7 @@ function NativeDesktopContent({
             return undefined;
           const detail = environment.childForTab(sessionId, executionId);
           if (!detail?.facts) return undefined;
-          return !settingsOpen && childReadAvailable && !detail.loading && !detail.facts.preview;
+          return !settingsOpen && childReadAvailable && nativeChildReadingAvailable(detail);
         },
       }}
       renderChildSession={({ sessionId, executionId, onTitleChange }) => (
@@ -11506,9 +11601,8 @@ function NativeDesktopContent({
               : undefined
           }
           onReportFocused={completeChildReportFocus}
-          onRetry={environment.refreshChild}
+          onOpeningNeedsHistory={environment.setChildOpeningNeedsHistory}
           executionUnconfirmed={executionUnconfirmed}
-          observationUnavailable={environment.childObservationUnavailable}
           readActive={
             !settingsOpen &&
             childReadAvailable &&
@@ -11518,8 +11612,12 @@ function NativeDesktopContent({
           }
           onTitleChange={onTitleChange}
           readingCache={childReadings.current}
-          renderTurnOutputs={(turn) => outputFiles.renderChildTurnOutputs(sessionId, turn)}
-          turnOutputFacts={(turnId) => outputFiles.turnOutputFacts(sessionId, turnId, true)}
+          renderTurnOutputs={(turn, opening) =>
+            outputFiles.renderChildTurnOutputs(sessionId, turn, opening)
+          }
+          turnOutputFacts={(turnId, opening) =>
+            outputFiles.turnOutputFacts(sessionId, turnId, opening)
+          }
           writeClipboardText={window.kiteNative?.writeClipboardText}
         />
       )}
@@ -11929,7 +12027,9 @@ function NativeDesktopContent({
         )
       }
       interaction={
-        !preparing && (hasPendingInteraction || pendingPlanReviews.size > 0) ? (
+        !preparing &&
+        !selectionHandoff &&
+        (hasPendingInteraction || pendingPlanReviews.size > 0) ? (
           <>
             {hasPendingInteraction && interactionCards}
             {hasPendingRootInteraction &&
@@ -11958,15 +12058,16 @@ function NativeDesktopContent({
           </>
         ) : undefined
       }
-      interactionHidesPrompt={!!hasPendingRootInteraction}
+      interactionHidesPrompt={!!hasPendingRootInteraction && !selectionHandoff}
       composer={
-        cachedComposer && !worktreeInSession
+        composerPreviewScope && !worktreeInSession && cachedComposer?.available !== false
           ? {
-              scopeKey: imageScope(cachedComposer.storeId, cachedComposer.sessionId),
+              scopeKey: composerPreviewScope,
               draft: visibleComposerDraft(
-                imageScope(cachedComposer.storeId, cachedComposer.sessionId),
-                draftCache.current.get(imageScope(cachedComposer.storeId, cachedComposer.sessionId))
-                  ?.content ?? cachedComposer.draft,
+                composerPreviewScope,
+                draftCache.current.get(composerPreviewScope)?.content ??
+                  cachedComposer?.draft ??
+                  '',
               ),
               showPromptReferences: true,
               onChange: () => {},
@@ -11974,15 +12075,15 @@ function NativeDesktopContent({
               onCancel: () => {},
               inputLabel: '当前会话私有草稿',
               inputPlaceholder: '输入新的想法',
-              promptHidden: cachedComposer.waitingForPlanReview,
+              promptHidden: cachedComposer?.promptHidden,
               onFileReferences: () => [],
               onFilesSelected: () => {},
               onImageFiles: () => {},
-              active: cachedComposer.active,
-              sendLabel: cachedComposer.sendLabel,
+              active: cachedComposer?.active ?? false,
+              sendLabel: cachedComposer?.sendLabel,
               // Revalidating a cached page must not look like a queue edit to the composer.
               queueFocusKey,
-              queue: cachedComposer.queueItems
+              queue: cachedComposer?.queueItems
                 ? {
                     items: cachedComposer.queueItems,
                     disabled: true,
@@ -11992,12 +12093,8 @@ function NativeDesktopContent({
                     onSteer: () => {},
                   }
                 : undefined,
-              contextHasInput:
-                browserNotes.get(imageScope(cachedComposer.storeId, cachedComposer.sessionId))
-                  .length > 0,
-              ...visibleComposerAttachments(
-                imageScope(cachedComposer.storeId, cachedComposer.sessionId),
-              ),
+              contextHasInput: browserNotes.get(composerPreviewScope).length > 0,
+              ...visibleComposerAttachments(composerPreviewScope),
               onRemoveFile: () => {},
               onRemoveImage: () => {},
               context: (
@@ -12014,37 +12111,32 @@ function NativeDesktopContent({
                 >
                   <BrowserAnnotationCards
                     owner={browserNotes}
-                    scope={imageScope(cachedComposer.storeId, cachedComposer.sessionId)}
+                    scope={composerPreviewScope}
                     error={
-                      noteSaveError.key ===
-                      imageScope(cachedComposer.storeId, cachedComposer.sessionId)
-                        ? noteSaveError.message
-                        : undefined
+                      noteSaveError.key === composerPreviewScope ? noteSaveError.message : undefined
                     }
                   />
                 </div>
               ),
-              cacheMetrics: cachedComposer.cacheMetrics,
-              contextUsage: displayedContextUsage,
-              contextUsageLoading,
-              metricsLoading: !cachedComposer.cacheMetrics && !cachedComposer.contextUsage,
-              stopping: cachedComposer.stopping,
-              preferStop: cachedComposer.waitingForAskUser,
+              cacheMetrics: cachedComposer?.cacheMetrics,
+              contextUsage: cachedComposer?.contextUsage,
+              contextUsageLoading: !!cachedComposer && contextUsageLoading,
+              metricsLoading: !cachedComposer?.cacheMetrics && !cachedComposer?.contextUsage,
+              stopping: cachedComposer?.stopping ?? false,
+              preferStop: cachedComposer?.waitingForAskUser,
               disabled: false,
               readOnly: true,
               sessionLoading: true,
               readGate: { send: true, permission: true, cancel: true },
-              permission: cachedComposer.permission,
-              planActive: planModes.current.has(
-                imageScope(cachedComposer.storeId, cachedComposer.sessionId),
-              ),
-              onPermissionChange: cachedComposer.permission ? () => {} : undefined,
+              permission: cachedComposer?.permission,
+              planActive: planModes.current.has(composerPreviewScope),
+              onPermissionChange: cachedComposer?.permission ? () => {} : undefined,
               options: (
                 <>
                   <NativeModelPicker
                     bridge={bridge}
                     generation={state?.generation ?? 0}
-                    preview={cachedComposer}
+                    preview={cachedComposer ?? pendingModelDisplay}
                     value={{}}
                     onChange={() => {}}
                     onReady={() => {}}
@@ -12164,7 +12256,7 @@ function NativeDesktopContent({
                   />
                 ),
               }
-            : canCompose && selection && state
+            : !selectionHandoff && canCompose && selection && state
               ? {
                   draftSource: {
                     subscribe: subscribeEditor,

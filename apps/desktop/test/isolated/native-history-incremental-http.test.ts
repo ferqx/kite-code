@@ -304,6 +304,35 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
     const identities = (messages: { id: string; seq: string; content: string; status: string }[]) =>
       messages.map(({ id, seq, content, status }) => ({ id, seq, content, status }));
     expect(identities(reader!.state.messages)).toEqual(identities(await runtime.listMessages('s')));
+    const probe = await connect();
+    const selected = await probe.getSessionState('s');
+    const originalInput = reader!.state.messages.find((message) => message.role === 'user')!;
+    const query = {
+      storeId,
+      contextSelectionId: selected.session.contextSelectionId,
+      upperSeq: selected.session.nextSeq,
+      limit: 1,
+    };
+    const recent = await probe.readConversationWindow('s', query);
+    expect(recent.messages.map(({ id }) => id)).toEqual([original.id]);
+    expect(recent.nextBeforeSeq).toBe(original.seq);
+    expect(recent.openingInputs).toMatchObject([
+      { id: originalInput.id, seq: originalInput.seq, content: originalInput.content },
+    ]);
+    const latest = await probe.readConversationWindow('s', {
+      storeId,
+      contextSelectionId: selected.session.contextSelectionId,
+      limit: 1,
+    });
+    expect(latest.highWaterSeq).toBe(latest.session.nextSeq);
+    expect(latest.openingInputs).toEqual(recent.openingInputs);
+    expect(latest.nextBeforeSeq).toBe(recent.nextBeforeSeq);
+    const earlier = await probe.readConversationWindow('s', {
+      ...query,
+      beforeSeq: recent.nextBeforeSeq!,
+    });
+    expect(earlier.messages.map(({ id }) => id)).toEqual([originalInput.id]);
+    expect(earlier.openingInputs).toBeUndefined();
     expect(requests.some(({ path }) => path === '/v1/sessions/s/state')).toBe(true);
     expect(requests.some(({ path }) => path === '/v1/sessions/s/view')).toBe(false);
     expect(modelCalls).toBe(1);
@@ -345,6 +374,16 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
     expect(copied).toEqual([
       '# stream（分支）\n\n## 用户\n\noriginal input\n\n## 助手\n\nfirst saved chunk while away then second saved chunk\n',
     ]);
+    const forked = await probe.getSessionState(fork.submission.newSessionId!);
+    const inherited = await probe.readConversationWindow(forked.session.id, {
+      storeId,
+      contextSelectionId: forked.session.contextSelectionId,
+      upperSeq: forked.session.nextSeq,
+      limit: 1,
+    });
+    expect(inherited.openingInputs).toMatchObject([
+      { sessionId: forked.session.id, originMessage: { messageId: originalInput.id } },
+    ]);
     expect(caller!.state().selection?.session.id).toBe('other');
     expect(modelCalls).toBe(1);
   } finally {
@@ -381,16 +420,21 @@ test('real SQLite and Native HTTP reads a continuous long history and opens a le
   await store.close();
   const db = new Database(join(profile.dataRoot, profile.profile, 'core.db'));
   const legacy = `${'长🙂\n'.repeat(720_000)}complete original tail`;
+  const denseHistoryText = '会话正文 '.repeat(3_400);
   db.transaction(() => {
     const insert = db.query(
       "INSERT INTO message(id,session_id,seq,role,status,source_json) VALUES(?,'long',?,'user','complete',?)",
     );
-    for (let index = 2; index <= 5002; index++)
+    for (let index = 2; index <= 5002; index++) {
+      const content = index === 5001 ? legacy : `message ${index}`;
       insert.run(
         `saved-${index}`,
         index,
-        JSON.stringify({ content: index === 5001 ? legacy : `message ${index}` }),
+        JSON.stringify({
+          content: index >= 4955 && index <= 5000 ? `${content}\n${denseHistoryText}` : content,
+        }),
       );
+    }
     db.query("UPDATE session SET next_seq=5002 WHERE id='long'").run();
   })();
   db.close();
@@ -440,12 +484,13 @@ test('real SQLite and Native HTTP reads a continuous long history and opens a le
     if (!state || !('generation' in state) || !state.selection) throw Error('Expected selection');
     const selection = state.selection;
     expect(selection.canReadHistoryPreviews).toBe(true);
-    const requested: string[] = [];
+    expect(selection.canReadConversationWindow).toBe(true);
+    const requested: { window?: true; beforeSeq?: string }[] = [];
     reader = new NativeHistory(
       {
         request(request) {
           if (request.method === 'messages') {
-            requested.push(request.afterSeq!);
+            requested.push({ window: request.window, beforeSeq: request.beforeSeq });
             expect(request.previews).toBe(true);
           }
           return caller!.invoke(request);
@@ -456,11 +501,51 @@ test('real SQLite and Native HTTP reads a continuous long history and opens a le
     );
     reader.select(1, selection, state.historyEpoch);
     await until(() => reader!.state.phase === 'complete');
+    await until(() => caller!.state().selection?.viewLoading !== true);
     expect(reader.state.messages).toHaveLength(5_001);
     expect(reader.state.messages[0]?.id).toBe('saved-2');
     expect(reader.state.messages.at(-1)?.id).toBe('saved-5002');
-    expect(requested.slice(0, 2)).toEqual(['4954', '0']);
-    expect(serviceReads.filter((afterSeq) => afterSeq === '4954')).toHaveLength(1);
+    expect(requested.slice(0, 2)).toEqual([
+      { window: true, beforeSeq: undefined },
+      { window: true, beforeSeq: '4979' },
+    ]);
+    const windowQuery = {
+      storeId,
+      contextSelectionId: selection.session.contextSelectionId,
+      upperSeq: '5002',
+    };
+    const exact = await client.readConversationWindow('long', {
+      ...windowQuery,
+      upperSeq: '25',
+      limit: 24,
+    });
+    expect(exact.messages).toHaveLength(24);
+    expect(exact.messages[0]?.seq).toBe('2');
+    expect(exact.nextBeforeSeq).toBeNull();
+    const withEarlier = await client.readConversationWindow('long', {
+      ...windowQuery,
+      upperSeq: '26',
+      limit: 24,
+    });
+    expect(withEarlier.messages).toHaveLength(24);
+    expect(withEarlier.messages[0]?.seq).toBe('3');
+    expect(withEarlier.nextBeforeSeq).toBe('3');
+    const recent = await client.readConversationWindow('long', { ...windowQuery, limit: 24 });
+    expect(recent.messages.map(({ seq }) => seq)).toEqual(
+      Array.from({ length: 24 }, (_, index) => String(4979 + index)),
+    );
+    expect(Buffer.byteLength(JSON.stringify(recent))).toBeGreaterThan(768 * 1024);
+    const wider = await client.readConversationWindow('long', { ...windowQuery, limit: 48 });
+    expect(wider.messages.length).toBeGreaterThan(24);
+    expect(wider.messages.length).toBeLessThan(48);
+    expect(wider.nextBeforeSeq).toBe(wider.messages[0]!.seq);
+    const earlier = await client.readConversationWindow('long', {
+      ...windowQuery,
+      beforeSeq: wider.nextBeforeSeq!,
+      limit: 48,
+    });
+    expect(BigInt(earlier.messages.at(-1)!.seq) + 1n).toBe(BigInt(wider.messages[0]!.seq));
+    expect(serviceReads).toEqual([]);
     expect(requested.length).toBeGreaterThan(25);
     const large = reader.state.messages.find((message) => message.id === 'saved-5001')!;
     expect(large.deferredText).toEqual({

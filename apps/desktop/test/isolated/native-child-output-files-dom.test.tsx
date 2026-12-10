@@ -4,7 +4,7 @@ import { ConversationActivityContext } from '@kite-ai/ui/desktop';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native-bridge';
-import type { NativeOutputSource } from '../../src/output-files-bridge';
+import type { NativeOpeningOutputs, NativeOutputSource } from '../../src/output-files-bridge';
 
 test('parent and child reference lists preserve source identity through late results and read recovery', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
@@ -135,15 +135,46 @@ test('parent and child reference lists preserve source identity through late res
   } as NativeBridge;
   const turn = (session: string, run: string) =>
     JSON.stringify(['native-run', 'store', session, run]);
+  const childOpening: NativeOpeningOutputs = {
+    storeId: 'store',
+    rootSessionId: 'parent',
+    sessionId: 'child-a',
+    snapshotCursor: '1',
+    epoch: 0,
+    rootRevision: 1,
+    fileRevision: 1,
+    pages: [
+      {
+        sessionId: 'child-a',
+        turnRunId: 'a1',
+        runId: 'a1',
+        items: [file('child-a', 'a1', 'seed', '首屏.txt')],
+      },
+    ],
+  };
+  const parentOpening: NativeOpeningOutputs = {
+    ...childOpening,
+    sessionId: 'parent',
+    pages: [
+      { sessionId: 'parent', turnRunId: 'parent1', runId: 'parent1', items: [] },
+      {
+        ...childOpening.pages[0]!,
+        turnRunId: 'parent1',
+        child: { carrierExecutionId: 'ca1', name: '制表' },
+      },
+    ],
+  };
   let latest: ReturnType<typeof useNativeOutputFiles>;
   function Harness({
     session = 'parent',
     revision = 1,
     childActive = true,
+    openingRevision,
   }: {
     session?: string;
     revision?: number;
     childActive?: boolean;
+    openingRevision?: number;
   }) {
     const outputs = useNativeOutputFiles({
       bridge,
@@ -151,6 +182,25 @@ test('parent and child reference lists preserve source identity through late res
       storeId: 'store',
       sessionId: session,
       revision,
+      ...(openingRevision === undefined
+        ? {}
+        : {
+            display: {
+              storeId: 'store',
+              subjectId: 'subject',
+              epoch: 0,
+              roots: [
+                {
+                  sessionId: 'parent',
+                  revision: openingRevision,
+                  sourcesRevision: 1,
+                  filesRevision: 1,
+                  files: [],
+                },
+              ],
+            },
+            openingOutputs: parentOpening,
+          }),
       onEdit: async () => {},
       turnLabel: (id) => `轮次 ${id}`,
     });
@@ -167,7 +217,11 @@ test('parent and child reference lists preserve source identity through late res
         </section>
         <ConversationActivityContext value={{ readActive: childActive, resume: 0 }}>
           <section data-testid="child">
-            {outputs.renderChildTurnOutputs('child-a', { turnId: turn('child-a', 'a1') })}
+            {outputs.renderChildTurnOutputs(
+              'child-a',
+              { turnId: turn('child-a', 'a1') },
+              openingRevision === undefined ? undefined : childOpening,
+            )}
           </section>
         </ConversationActivityContext>
       </>,
@@ -191,6 +245,25 @@ test('parent and child reference lists preserve source identity through late res
   const second = () => document.querySelector('[data-testid="second"]')!;
   const referencePanel = () => document.querySelector('[data-testid="reference-panel"]')!;
   try {
+    sourceFailure = true;
+    await render({ openingRevision: 1 });
+    expect(first().textContent).toContain('首屏.txt');
+    expect(first().textContent).toContain('来自子 Agent · 制表');
+    expect(second().textContent).not.toContain('首屏.txt');
+    expect(document.querySelector('[data-testid="child"]')?.textContent).toContain('首屏.txt');
+    expect(calls.some((call) => call.method === 'outputs.query' && call.runId === 'parent1')).toBe(
+      false,
+    );
+    await act(async () =>
+      first().querySelector<HTMLButtonElement>('[aria-label="预览 首屏.txt"]')!.click(),
+    );
+    expect(latest!.request?.target.sessionId).toBe('child-a');
+    // A newer proof scope invalidates both opening projections and the open target.
+    await render({ openingRevision: 2 });
+    expect(first().textContent).not.toContain('首屏.txt');
+    expect(document.querySelector('[data-testid="child"]')?.textContent).not.toContain('首屏.txt');
+    expect(latest!.request).toBeUndefined();
+    sourceFailure = false;
     await render({});
     expect(first().querySelectorAll('.output-file-card')).toHaveLength(2);
     expect(second().querySelectorAll('.output-file-card')).toHaveLength(1);

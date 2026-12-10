@@ -4863,6 +4863,104 @@
         }
       }
     },
+    "/v1/sessions/{id}/conversation-window": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "storeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "contextSelectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "upperSeq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            }
+          },
+          {
+            "name": "beforeSeq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 48
+            }
+          },
+          {
+            "name": "childDispatchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "parentSessionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed public facts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationWindow"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/sessions/{id}/view": {
       "get": {
         "parameters": [
@@ -28390,6 +28488,7 @@
                 "session_directory_activity",
                 "history",
                 "message_changes",
+                "conversation_window",
                 "context",
                 "execution_output",
                 "model_inputs",
@@ -33737,6 +33836,1577 @@
           "removedIds"
         ],
         "additionalProperties": false
+      },
+      "ConversationWindowQuery": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "storeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "contextSelectionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "upperSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "beforeSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 48
+          },
+          "childDispatchId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "parentSessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": ["storeId", "contextSelectionId"],
+        "additionalProperties": false
+      },
+      "ConversationWindow": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "storeId": {
+            "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+          },
+          "session": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "workspaceId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "parentSessionId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rootSessionId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "title": {
+                "type": "string"
+              },
+              "controlRevision": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+              },
+              "contextSelectionId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "nextSeq": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+              },
+              "deletedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "historyPurgedAt": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "workspaceId",
+              "parentSessionId",
+              "title",
+              "controlRevision",
+              "contextSelectionId",
+              "nextSeq",
+              "deletedAt"
+            ],
+            "additionalProperties": false
+          },
+          "snapshotCursor": {
+            "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+          },
+          "highWaterSeq": {
+            "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+          },
+          "nextBeforeSeq": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "messages": {
+            "maxItems": 48,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationWindow/$defs/__schema2"
+            }
+          },
+          "openingInputs": {
+            "maxItems": 48,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationWindow/$defs/__schema2"
+            }
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "sessionId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "originCommandId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "originStoreId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "compressionReset": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "transcriptExcluded": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "carrierExecutionId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "agentContinuationOf": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "conversationTurnId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "rootWorkCommandId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "rootWorkSeq": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "running",
+                    "waiting_interaction",
+                    "waiting_execution",
+                    "cancelling",
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "interrupted"
+                  ]
+                },
+                "isActive": {
+                  "type": "boolean"
+                },
+                "configuration": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema5"
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "finishedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "sessionId",
+                "originCommandId",
+                "originStoreId",
+                "status",
+                "isActive",
+                "createdAt",
+                "finishedAt",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationWindow/$defs/__schema6"
+            }
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "originStoreId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "sessionId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "runId": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "executionId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "presentationSessionId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "ancestry": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  }
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["approval", "question", "plan_review"]
+                },
+                "definitionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "definitionVersion": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "inputDigest": {
+                  "type": "string"
+                },
+                "policyRevision": {
+                  "type": "string"
+                },
+                "requiredRefs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "extensionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "definitionVersion": {
+                        "type": "string"
+                      },
+                      "requirementId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "revision": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                      },
+                      "phase": {
+                        "type": "string",
+                        "enum": ["dispatch", "completion", "both"]
+                      },
+                      "sessionId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "runId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "executionId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "attempt": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "recordKey": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "extensionId",
+                      "definitionVersion",
+                      "requirementId",
+                      "revision",
+                      "phase",
+                      "sessionId",
+                      "runId",
+                      "recordKey"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "request": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema5"
+                },
+                "answer": {
+                  "anyOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "approval"
+                                },
+                                "decision": {
+                                  "type": "string",
+                                  "const": "approve"
+                                },
+                                "optionId": {
+                                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                                }
+                              },
+                              "required": ["kind", "decision", "optionId"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "approval"
+                                },
+                                "decision": {
+                                  "type": "string",
+                                  "const": "deny"
+                                }
+                              },
+                              "required": ["kind", "decision"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "question"
+                            },
+                            "answers": {
+                              "$ref": "#/components/schemas/ConversationWindow/$defs/__schema5"
+                            }
+                          },
+                          "required": ["kind", "answers"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "plan_review"
+                            },
+                            "decision": {
+                              "type": "string",
+                              "enum": ["approve", "deny", "revise"]
+                            },
+                            "feedback": {
+                              "type": "string",
+                              "maxLength": 8192
+                            },
+                            "asUserMessage": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": ["kind", "decision"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "revision": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                },
+                "acceptedDecisionRevision": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": ["pending", "answered", "cancelled"]
+                }
+              },
+              "required": [
+                "id",
+                "originStoreId",
+                "sessionId",
+                "runId",
+                "executionId",
+                "attempt",
+                "presentationSessionId",
+                "ancestry",
+                "kind",
+                "definitionId",
+                "definitionVersion",
+                "inputDigest",
+                "policyRevision",
+                "requiredRefs",
+                "request",
+                "answer",
+                "revision",
+                "acceptedDecisionRevision",
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "outputs": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationWindow/$defs/__schema9"
+            }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "messageId": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                },
+                "execution": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema6"
+                },
+                "deferred": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": ["messageId", "execution"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "storeId",
+          "session",
+          "snapshotCursor",
+          "highWaterSeq",
+          "nextBeforeSeq",
+          "messages",
+          "runs",
+          "models",
+          "reviews",
+          "tools"
+        ],
+        "additionalProperties": false,
+        "$defs": {
+          "__schema0": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "__schema1": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "__schema2": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "sessionId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "runId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "seq": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["complete", "incomplete"]
+              },
+              "role": {
+                "type": "string",
+                "enum": ["system", "user", "assistant", "tool"]
+              },
+              "content": {
+                "type": "string"
+              },
+              "firstOutput": {
+                "type": "string",
+                "enum": ["content", "reasoning", "tool_calls"]
+              },
+              "inlineReasoningBytes": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+              },
+              "images": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "reference": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                        },
+                        "storeId": {
+                          "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                        },
+                        "sessionId": {
+                          "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                        },
+                        "subjectId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "scope": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "session"
+                            },
+                            "id": {
+                              "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                            }
+                          },
+                          "required": ["kind", "id"],
+                          "additionalProperties": false
+                        },
+                        "hash": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "size": {
+                          "type": "string",
+                          "maxLength": 8,
+                          "pattern": "^(0|[1-9][0-9]*)$",
+                          "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                        },
+                        "mediaType": {
+                          "type": "string",
+                          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "storeId",
+                        "sessionId",
+                        "subjectId",
+                        "scope",
+                        "hash",
+                        "size",
+                        "mediaType"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["name", "reference"],
+                  "additionalProperties": false
+                }
+              },
+              "files": {
+                "maxItems": 128,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema3"
+                }
+              },
+              "humanInput": {
+                "type": "object",
+                "properties": {
+                  "inputCommandId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "publicCommandId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "duplicateOfMessageId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  }
+                },
+                "required": ["inputCommandId"],
+                "additionalProperties": false
+              },
+              "compression": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "trigger": {
+                    "type": "string",
+                    "enum": ["manual", "automatic"]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": ["running", "completed", "failed", "cancelled", "unpublished"]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,80}$"
+                  },
+                  "accounting": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "type": "string",
+                        "const": "local-context-estimate-v1"
+                      },
+                      "beforeTokens": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema4"
+                      },
+                      "afterTokens": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema4"
+                      }
+                    },
+                    "required": ["basis", "beforeTokens", "afterTokens"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["id", "trigger", "status"],
+                "additionalProperties": false
+              },
+              "agentMessage": {
+                "type": "object",
+                "properties": {
+                  "messageId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "sourceSessionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "sourceExecutionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "contentComplete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "messageId",
+                  "sourceSessionId",
+                  "sourceExecutionId",
+                  "name",
+                  "contentComplete"
+                ],
+                "additionalProperties": false
+              },
+              "agentResult": {
+                "type": "object",
+                "properties": {
+                  "sourceId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "executionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "resultRevision": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                  },
+                  "childSessionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "childRunId": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "parentRunId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "conversationTurnId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": ["succeeded", "failed", "cancelled", "outcome_unknown"]
+                  },
+                  "contentComplete": {
+                    "type": "boolean"
+                  },
+                  "completionBatch": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "executionId": {
+                          "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                        },
+                        "childSessionId": {
+                          "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": ["succeeded", "failed", "cancelled", "outcome_unknown"]
+                        }
+                      },
+                      "required": ["executionId", "childSessionId", "name", "outcome"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "sourceId",
+                  "executionId",
+                  "resultRevision",
+                  "childSessionId",
+                  "childRunId",
+                  "name",
+                  "outcome",
+                  "contentComplete"
+                ],
+                "additionalProperties": false
+              },
+              "originMessage": {
+                "type": "object",
+                "properties": {
+                  "storeId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "sessionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "messageId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "runId": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "completedReply": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "turnTiming": {
+                    "type": "object",
+                    "properties": {
+                      "startedAtMs": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "finishedAtMs": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": ["startedAtMs", "finishedAtMs"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["storeId", "sessionId", "messageId", "runId"],
+                "additionalProperties": false
+              },
+              "contentFormat": {
+                "type": "string",
+                "const": "unsupported"
+              },
+              "deferredText": {
+                "type": "object",
+                "properties": {
+                  "bytes": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": ["bytes", "sha256"],
+                "additionalProperties": false
+              },
+              "outputBody": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "model_output"
+                  },
+                  "executionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  },
+                  "contentBytes": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                  },
+                  "reasoningBytes": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                  },
+                  "toolCallCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "readAvailability": {
+                    "type": "string",
+                    "const": "unsupported"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "executionId",
+                  "complete",
+                  "contentBytes",
+                  "reasoningBytes",
+                  "toolCallCount"
+                ],
+                "additionalProperties": false
+              },
+              "toolCalls": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "arguments": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "name", "arguments"],
+                  "additionalProperties": false
+                }
+              },
+              "toolCallId": {
+                "type": "string"
+              },
+              "sourceIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "originCommandId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "contextSelectionId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "inputKind": {
+                "type": "string",
+                "enum": ["input.steer", "input.follow_up", "result.include", "interaction.answer"]
+              }
+            },
+            "required": ["id", "sessionId", "runId", "seq", "status", "role", "content"],
+            "additionalProperties": false
+          },
+          "__schema3": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "uri": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192,
+                "pattern": "^file:\\/\\/.*"
+              },
+              "reference": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^input-file-[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "storeId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "sessionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "subjectId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "scope": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "session"
+                      },
+                      "id": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      }
+                    },
+                    "required": ["kind", "id"],
+                    "additionalProperties": false
+                  },
+                  "hash": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "size": {
+                    "type": "string",
+                    "maxLength": 16,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                  },
+                  "mediaType": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "id",
+                  "storeId",
+                  "sessionId",
+                  "subjectId",
+                  "scope",
+                  "hash",
+                  "size",
+                  "mediaType"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": ["name", "uri"],
+            "additionalProperties": false
+          },
+          "__schema4": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "__schema5": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema5"
+                }
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema5"
+                }
+              }
+            ]
+          },
+          "__schema6": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "authorization": {
+                "type": "object",
+                "properties": {
+                  "dispatched": {
+                    "type": "boolean"
+                  },
+                  "policy": {
+                    "type": "object",
+                    "properties": {
+                      "evidenceId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "enum": ["reused_approval", "parent_review", "timeout_continue"]
+                      },
+                      "sourceExecutionId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "checkExecutionId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "requestedScope": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema7"
+                      },
+                      "effectiveScope": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema7"
+                      }
+                    },
+                    "required": ["evidenceId", "reason"],
+                    "additionalProperties": false
+                  },
+                  "check": {
+                    "type": "object",
+                    "properties": {
+                      "executionId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "status": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema8"
+                      },
+                      "decision": {
+                        "type": "string",
+                        "enum": ["approve_once", "reject", "ask_user", "unavailable"]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "maxLength": 8192
+                      },
+                      "requireApproval": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["executionId", "status", "decision", "reason", "requireApproval"],
+                    "additionalProperties": false
+                  },
+                  "human": {
+                    "type": "object",
+                    "properties": {
+                      "interactionId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": ["pending", "answered", "cancelled"]
+                      },
+                      "revision": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                      },
+                      "acceptedDecisionRevision": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "accepted": {
+                        "type": "boolean"
+                      },
+                      "decision": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": ["approve", "deny"]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "optionId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                      },
+                      "optionKind": {
+                        "type": "string",
+                        "enum": ["once", "scope"]
+                      },
+                      "presentation": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "details": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": ["label", "details"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "interactionId",
+                      "state",
+                      "revision",
+                      "acceptedDecisionRevision",
+                      "accepted",
+                      "decision"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["dispatched"],
+                "additionalProperties": false
+              },
+              "originStoreId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "rootWorkCommandId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "rootWorkSeq": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+              },
+              "modelRetry": {
+                "type": "object",
+                "properties": {
+                  "previousExecutionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "attempt": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 9007199254740991
+                  },
+                  "maxAttempts": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": ["provider_unavailable", "connection_failed", "stream_incomplete"]
+                  }
+                },
+                "required": ["previousExecutionId", "attempt", "maxAttempts", "reason"],
+                "additionalProperties": false
+              },
+              "childSessionId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "parentExecutionId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "cancelWithParent": {
+                "type": "boolean"
+              },
+              "toolCallId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "toolInput": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema5"
+              },
+              "sessionId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "runId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["model", "tool", "job"]
+              },
+              "definitionId": {
+                "type": "string"
+              },
+              "definitionVersion": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema8"
+              },
+              "result": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema5"
+              },
+              "resultRevision": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema1"
+              },
+              "cancelRequestedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "delivery": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["pending", "consumed", "suppressed"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "deliveryReason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "sessionId",
+              "runId",
+              "kind",
+              "definitionId",
+              "definitionVersion",
+              "status",
+              "result",
+              "resultRevision",
+              "cancelRequestedAt"
+            ],
+            "additionalProperties": false
+          },
+          "__schema7": {
+            "type": "object",
+            "properties": {
+              "filesystem": {
+                "type": "string",
+                "enum": ["workspace_write", "full_access"]
+              },
+              "network": {
+                "type": "string",
+                "enum": ["none", "internet"]
+              }
+            },
+            "required": ["filesystem", "network"],
+            "additionalProperties": false
+          },
+          "__schema8": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "dispatching",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "outcome_unknown"
+            ]
+          },
+          "__schema9": {
+            "type": "object",
+            "properties": {
+              "turnRunId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "sessionId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "runId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+              },
+              "child": {
+                "type": "object",
+                "properties": {
+                  "carrierExecutionId": {
+                    "$ref": "#/components/schemas/ConversationWindow/$defs/__schema0"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "required": ["carrierExecutionId", "name"],
+                "additionalProperties": false
+              },
+              "items": {
+                "maxItems": 6,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ConversationWindow/$defs/__schema10"
+                }
+              },
+              "nextCursor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": ["turnRunId", "sessionId", "runId", "items"],
+            "additionalProperties": false
+          },
+          "__schema10": {
+            "type": "object",
+            "properties": {
+              "storeId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema11"
+              },
+              "sessionId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema11"
+              },
+              "fileId": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "locator": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "delivery"
+                      },
+                      "key": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema12"
+                      }
+                    },
+                    "required": ["kind", "key"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "legacy-operation"
+                      },
+                      "executionId": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema11"
+                      }
+                    },
+                    "required": ["kind", "executionId"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "legacy-inherited"
+                      },
+                      "key": {
+                        "$ref": "#/components/schemas/ConversationWindow/$defs/__schema12"
+                      }
+                    },
+                    "required": ["kind", "key"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "ownerRunId": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema11"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "mediaType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "size": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,19})$"
+              },
+              "publishedAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                  },
+                  {
+                    "type": "string",
+                    "const": ""
+                  }
+                ]
+              },
+              "pathKey": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema13"
+              },
+              "contentHash": {
+                "$ref": "#/components/schemas/ConversationWindow/$defs/__schema13"
+              }
+            },
+            "required": [
+              "storeId",
+              "sessionId",
+              "fileId",
+              "locator",
+              "ownerRunId",
+              "name",
+              "mediaType",
+              "size",
+              "publishedAt"
+            ],
+            "additionalProperties": false
+          },
+          "__schema11": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "__schema12": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "__schema13": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
       },
       "SessionView": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

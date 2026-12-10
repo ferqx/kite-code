@@ -23,8 +23,12 @@ export interface ModelOutputMessageProps {
   readonly suspended?: boolean;
   /** Ordinary messages load their verified body without a separate preview/reader UI. */
   readonly autoRead?: boolean;
+  /** Delay automatic hydration until the host's message row enters its viewport. */
+  readonly autoReadVisible?: boolean;
   /** Host opt-in to a read-only retry after an automatic body read fails. */
   readonly autoReadRetry?: boolean;
+  /** Keep automatic body-read failures out of the message and retry while it is readable. */
+  readonly backgroundReadRecovery?: boolean;
   /** Exact execution/owning Run observation only requests a fresh read; it proves no output. */
   readonly terminalObserved?: boolean;
   /** Paused retained display cannot read or publish current copy content. */
@@ -49,6 +53,7 @@ export interface ModelOutputMessageProps {
 }
 const terminalOutput = (status: ModelOutputSnapshot['status'] | undefined) =>
   status !== undefined && !['planned', 'dispatching', 'running'].includes(status);
+const backgroundReadDelays = [250, 500, 1000, 2000];
 
 /** A bounded view may omit the Model; its exact owning Run can still trigger revalidation. */
 export function modelOutputTerminalObserved(
@@ -135,7 +140,9 @@ export function ModelOutputMessage({
   storeId,
   suspended = false,
   autoRead = false,
+  autoReadVisible = true,
   autoReadRetry = false,
+  backgroundReadRecovery = false,
   terminalObserved = false,
   readActive = true,
   showReasoning = false,
@@ -176,10 +183,11 @@ export function ModelOutputMessage({
   callbacks.current = { onRead, onContent, onClose };
   const request = useRef<AbortController | undefined>(undefined),
     generation = useRef(0);
+  const failedAttempts = useRef(0);
   const terminalRefresh = useRef<{ identity: string; pending: boolean } | undefined>(undefined);
   const [loaded, setLoaded] = useState<{ identity: string; snapshot: ModelOutputSnapshot }>();
   const [loading, setLoading] = useState(false),
-    [error, setError] = useState<string>();
+    [error, setError] = useState<{ retryable: boolean }>();
   const admittedSnapshot = useMemo(() => {
     if (!verifiedSnapshot || !body || body.readAvailability === 'unsupported') return undefined;
     try {
@@ -207,6 +215,7 @@ export function ModelOutputMessage({
     generation.current++;
     request.current?.abort();
     request.current = undefined;
+    failedAttempts.current = 0;
     const previous = installed.current;
     installed.current = { identity, suspended, verifiedSnapshot };
     if (
@@ -264,7 +273,7 @@ export function ModelOutputMessage({
       origin &&
       (origin.runId === null || (origin.storeId !== storeId && !canReadRestoredOrigin))
     ) {
-      setError('model_output_identity_conflict');
+      setError({ retryable: false });
       return;
     }
     const controller = new AbortController(),
@@ -283,6 +292,7 @@ export function ModelOutputMessage({
       controller.signal.throwIfAborted();
       if (version !== generation.current || current.current !== started) return;
       validateSnapshot(snapshot, message, storeId, canReadRestoredOrigin);
+      failedAttempts.current = 0;
       setLoaded({ identity: started, snapshot });
       accepted = true;
     } catch (cause) {
@@ -290,8 +300,17 @@ export function ModelOutputMessage({
         version === generation.current &&
         current.current === started &&
         !controller.signal.aborted
-      )
-        setError(cause instanceof ClientError ? cause.code : 'model_output_unavailable');
+      ) {
+        setError({
+          retryable: !(
+            cause instanceof ClientError &&
+            (cause.status === 401 ||
+              cause.status === 403 ||
+              cause.code === 'model_output_identity_conflict' ||
+              cause.code === 'model_output_identity_mismatch')
+          ),
+        });
+      }
     } finally {
       if (version === generation.current && current.current === started) {
         if (!accepted) {
@@ -312,16 +331,21 @@ export function ModelOutputMessage({
     identity,
   ]);
   const canRead = !!onRead;
+  const recoverSilently = autoRead && backgroundReadRecovery;
   useEffect(() => {
     if (
-      autoRead &&
+      !autoRead ||
+      !autoReadVisible ||
+      !body ||
+      body.readAvailability === 'unsupported' ||
+      !canRead ||
+      !readActive ||
+      suspended
+    )
+      return;
+    if (
       terminalObserved &&
-      body &&
       !body.complete &&
-      body.readAvailability !== 'unsupported' &&
-      canRead &&
-      readActive &&
-      !suspended &&
       !admittedSnapshot &&
       !terminalOutput(full?.status) &&
       terminalRefresh.current?.identity !== identity
@@ -334,9 +358,28 @@ export function ModelOutputMessage({
       void read().finally(() => {
         refresh.pending = false;
       });
-    } else if (autoRead && !full && !error) void read();
+      return;
+    }
+    if (!error) {
+      if (!full) void read();
+      return;
+    }
+    if (
+      !recoverSilently ||
+      !error.retryable ||
+      (full && (!terminalObserved || terminalOutput(full.status)))
+    )
+      return;
+    const delay = backgroundReadDelays[failedAttempts.current];
+    if (delay === undefined) return;
+    const retry = setTimeout(() => {
+      failedAttempts.current++;
+      void read();
+    }, delay);
+    return () => clearTimeout(retry);
   }, [
     autoRead,
+    autoReadVisible,
     terminalObserved,
     body,
     canRead,
@@ -346,6 +389,7 @@ export function ModelOutputMessage({
     full,
     identity,
     error,
+    recoverSilently,
     read,
   ]);
   const render = (content: string) =>
@@ -398,9 +442,9 @@ export function ModelOutputMessage({
           收起完整回复
         </Button>
       )}
-      {!onRead && !full && <p>暂时无法查看完整回复</p>}
+      {!recoverSilently && !onRead && !full && <p>暂时无法查看完整回复</p>}
       {body.readAvailability === 'unsupported' && <p>暂不支持此内容格式，已保留回复预览</p>}
-      {error && (
+      {error && !recoverSilently && (
         <div role="alert">
           <p>{autoRead && !autoReadRetry ? '完整回复读取失败。' : '完整回复读取失败，请重试。'}</p>
           {autoRead && autoReadRetry && (

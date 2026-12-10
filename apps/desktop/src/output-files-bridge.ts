@@ -1,5 +1,6 @@
 import type {
   AgentClient,
+  ConversationWindow,
   OutputFileSummary,
   OutputFilesPage,
   OutputFileTarget,
@@ -37,6 +38,16 @@ export function outputLibraryImageMediaType(file: Pick<OutputFileSummary, 'name'
 }
 
 export type NativeOutputFileVersion = { sessionId: string; runId?: string; revision: number };
+export type NativeOpeningOutputs = {
+  storeId: string;
+  rootSessionId: string;
+  sessionId: string;
+  snapshotCursor: string;
+  epoch: number;
+  rootRevision: number;
+  fileRevision: number;
+  pages: NonNullable<ConversationWindow['outputs']>;
+};
 /** Live observation versions for display reuse only, never a read or operation grant. */
 export type NativeOutputDisplayState = {
   storeId: string;

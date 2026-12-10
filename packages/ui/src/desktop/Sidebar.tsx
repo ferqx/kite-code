@@ -85,6 +85,11 @@ export function sessionTime(value?: string) {
       });
 }
 
+function SessionTooltipTime({ updatedAt }: { updatedAt?: string }) {
+  const time = sessionTime(updatedAt);
+  return time ? <span>{time}</span> : null;
+}
+
 function synchronizeSessionSpinner(node: HTMLSpanElement | null) {
   for (const animation of node?.getAnimations?.() ?? []) {
     if (
@@ -622,7 +627,7 @@ const SessionRow = memo(function SessionRow({
       <TooltipContent className="kite-client directory-tooltip" side="right" sideOffset={8}>
         <strong>{session.displayName}</strong>
         {session.hasCreatedWorktree && <span>已创建 Git 工作树</span>}
-        {sessionTime(session.updatedAt) && <span>{sessionTime(session.updatedAt)}</span>}
+        <SessionTooltipTime updatedAt={session.updatedAt} />
       </TooltipContent>
     </Tooltip>
   );

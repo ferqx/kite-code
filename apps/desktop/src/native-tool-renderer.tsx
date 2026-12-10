@@ -294,30 +294,59 @@ export function renderNativeToolGroup(
   };
   const childOperation = (model: DesktopMessage) =>
     model.toolName === 'spawn_agent' || model.toolName === 'follow_up_agent';
+  const waitingForSpawn = (model: DesktopMessage) =>
+    model.toolName === 'spawn_agent' &&
+    !model.approval &&
+    (!model.settled ||
+      (model.status === undefined && model.executionUnconfirmed) ||
+      (model.status === 'completed' && !factFor(model)) ||
+      (model.turnId !== undefined &&
+        model.turnId === options.activeTurn &&
+        factFor(model)?.status === 'succeeded'));
   const savedChildWork = (model: DesktopMessage) => {
-    if (!childOperation(model) || model.status !== 'completed') return;
+    if (!childOperation(model) || model.approval) return;
     const fact = factFor(model);
+    const props = options.agentProps?.(model, fact);
+    const agent = props?.childAgent;
+    if (
+      model.toolName === 'spawn_agent' &&
+      agent &&
+      agent.workStatus !== 'planned' &&
+      (!fact || fact.status === 'succeeded')
+    )
+      return {
+        key: keyOf(model),
+        dispatchId: props?.childDispatchId ?? fact?.agentSpawnDispatchId,
+        identity: agent.identity,
+        name: agent.name,
+        knownName: true,
+        status: agent.workStatus,
+        onOpen: props?.childDetail?.onOpen,
+      };
+    if (model.status !== 'completed') return;
     if (fact?.definitionVersion !== '1' || fact.status !== 'succeeded') return;
     const followUpTool = model.toolName === 'follow_up_agent';
     if (fact.definitionId !== (followUpTool ? 'task.follow_up' : 'task.spawn')) return;
     const control = verifiedNativeAgentControl(fact);
     const followUp = control?.kind === 'follow_up' ? control : undefined;
     if (followUp?.mode === 'steer') return;
-    const props = options.agentProps?.(model, fact);
-    const agent = props?.childAgent;
     if (followUpTool && !followUp && !agent) return;
     const started =
       fact.agentSpawnState === 'running' ||
       (followUp?.mode === 'new_turn' && followUp.state === 'running');
     const liveStart = started && model.turnId !== undefined && model.turnId === options.activeTurn;
     const name = agent?.name ?? followUp?.name ?? fact.agentSpawnName;
+    if (waitingForSpawn(model) && (!liveStart || !name)) return;
     return {
       key: keyOf(model),
       dispatchId: props?.childDispatchId ?? followUp?.dispatchId ?? fact.agentSpawnDispatchId,
       identity: agent?.identity,
       name: name ?? '子 Agent',
       knownName: name !== undefined,
-      status: agent?.workStatus ?? (liveStart ? ('running' as const) : undefined),
+      status:
+        liveStart && (!agent?.workStatus || (!followUpTool && agent.workStatus === 'planned'))
+          ? ('running' as const)
+          : agent?.workStatus,
       fallbackLabel: started ? '已启动' : followUpTool ? '已提交' : undefined,
       onOpen: props?.childDetail?.onOpen,
     };
@@ -325,18 +354,13 @@ export function renderNativeToolGroup(
   const agentTool = (model: DesktopMessage) => {
     const child = savedChildWork(model);
     if (child) return <ChildAgentCreationLine creations={[child]} />;
+    if (waitingForSpawn(model)) return null;
     const props = agentProps(model);
     const key = keyOf(model);
     return (
       <ToolActivity
         {...props}
         inTrace={controls.inTrace}
-        childAgent={
-          model.toolName === 'spawn_agent'
-            ? (props?.childAgent ??
-              (model.status === 'completed' ? { name: '子 Agent' } : undefined))
-            : undefined
-        }
         childIconIdentity={controlIdentity(model)}
         aggregate={false}
         messages={[model]}
@@ -407,15 +431,20 @@ export function renderNativeToolGroup(
         ...step,
         creation: child?.knownName && {
           ...child,
-          status: step.kind === 'child' ? step.status : child.status,
+          status:
+            step.kind === 'child' && (step.status !== 'planned' || child.status !== 'running')
+              ? step.status
+              : child.status,
         },
       };
     });
+    const creations = steps.flatMap((step) =>
+      step.kind !== 'wait' && step.creation ? [step.creation] : [],
+    );
+    if (!creations.length && creationGroup.members.every(waitingForSpawn)) return null;
     return (
       <ChildAgentCreationLine
-        creations={steps.flatMap((step) =>
-          step.kind !== 'wait' && step.creation ? [step.creation] : [],
-        )}
+        creations={creations}
         group={{
           count: creationGroup.expected,
           created: creationGroup.succeeded,

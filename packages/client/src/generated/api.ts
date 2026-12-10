@@ -4459,6 +4459,7 @@ export type BrowserInfo = {
     | 'session_directory_activity'
     | 'history'
     | 'message_changes'
+    | 'conversation_window'
     | 'context'
     | 'execution_output'
     | 'model_inputs'
@@ -5376,6 +5377,327 @@ export type MessageChangesPage = {
     inputKind?: 'input.steer' | 'input.follow_up' | 'result.include' | 'interaction.answer';
   }>;
   removedIds: Array<string>;
+};
+export type ConversationWindowQuery = {
+  storeId: string;
+  contextSelectionId: string;
+  upperSeq?: string;
+  beforeSeq?: string;
+  limit?: number;
+  childDispatchId?: string;
+  parentSessionId?: string;
+};
+type ConversationWindow___schema0 = string;
+type ConversationWindow___schema1 = string;
+type ConversationWindow___schema2 = {
+  id: ConversationWindow___schema0;
+  createdAt?: number;
+  sessionId: ConversationWindow___schema0;
+  runId: ConversationWindow___schema0 | null;
+  seq: ConversationWindow___schema1;
+  status: 'complete' | 'incomplete';
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  firstOutput?: 'content' | 'reasoning' | 'tool_calls';
+  inlineReasoningBytes?: ConversationWindow___schema1;
+  images?: Array<{
+    name: string;
+    reference: {
+      id: ConversationWindow___schema0;
+      storeId: ConversationWindow___schema0;
+      sessionId: ConversationWindow___schema0;
+      subjectId: string;
+      scope: { kind: 'session'; id: ConversationWindow___schema0 };
+      hash: string;
+      size: ConversationWindow___schema1;
+      mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+    };
+  }>;
+  files?: Array<ConversationWindow___schema3>;
+  humanInput?: {
+    inputCommandId: ConversationWindow___schema0;
+    publicCommandId?: ConversationWindow___schema0;
+    duplicateOfMessageId?: ConversationWindow___schema0;
+  };
+  compression?: {
+    id: ConversationWindow___schema0;
+    trigger: 'manual' | 'automatic';
+    status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unpublished';
+    reason?: string;
+    accounting?: {
+      basis: 'local-context-estimate-v1';
+      beforeTokens: ConversationWindow___schema4;
+      afterTokens: ConversationWindow___schema4;
+    };
+  };
+  agentMessage?: {
+    messageId: ConversationWindow___schema0;
+    sourceSessionId: ConversationWindow___schema0;
+    sourceExecutionId: ConversationWindow___schema0;
+    name: string;
+    contentComplete: boolean;
+  };
+  agentResult?: {
+    sourceId: ConversationWindow___schema0;
+    executionId: ConversationWindow___schema0;
+    resultRevision: ConversationWindow___schema1;
+    childSessionId: ConversationWindow___schema0;
+    childRunId: ConversationWindow___schema0 | null;
+    parentRunId?: ConversationWindow___schema0;
+    conversationTurnId?: ConversationWindow___schema0;
+    name: string;
+    outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    contentComplete: boolean;
+    completionBatch?: Array<{
+      executionId: ConversationWindow___schema0;
+      childSessionId: ConversationWindow___schema0;
+      name: string;
+      outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    }>;
+  };
+  originMessage?: {
+    storeId: ConversationWindow___schema0;
+    sessionId: ConversationWindow___schema0;
+    messageId: ConversationWindow___schema0;
+    runId: ConversationWindow___schema0 | null;
+    completedReply?: true;
+    turnTiming?: { startedAtMs: number; finishedAtMs: number };
+  };
+  contentFormat?: 'unsupported';
+  deferredText?: { bytes: ConversationWindow___schema1; sha256: string };
+  outputBody?: {
+    kind: 'model_output';
+    executionId: ConversationWindow___schema0;
+    complete: boolean;
+    contentBytes: ConversationWindow___schema1;
+    reasoningBytes: ConversationWindow___schema1;
+    toolCallCount: number;
+    readAvailability?: 'unsupported';
+  };
+  toolCalls?: Array<{ id: ConversationWindow___schema0; name: string; arguments: string }>;
+  toolCallId?: string;
+  sourceIds?: Array<string>;
+  originCommandId?: ConversationWindow___schema0;
+  contextSelectionId?: ConversationWindow___schema0;
+  inputKind?: 'input.steer' | 'input.follow_up' | 'result.include' | 'interaction.answer';
+};
+type ConversationWindow___schema3 = {
+  name: string;
+  uri: string;
+  reference?: {
+    id: string;
+    storeId: ConversationWindow___schema0;
+    sessionId: ConversationWindow___schema0;
+    subjectId: string;
+    scope: { kind: 'session'; id: ConversationWindow___schema0 };
+    hash: string;
+    size: ConversationWindow___schema1;
+    mediaType: string;
+  };
+};
+type ConversationWindow___schema4 = number;
+type ConversationWindow___schema5 =
+  | string
+  | number
+  | boolean
+  | null
+  | Array<ConversationWindow___schema5>
+  | { [key: string]: ConversationWindow___schema5 };
+type ConversationWindow___schema6 = {
+  id: ConversationWindow___schema0;
+  authorization?: {
+    dispatched: boolean;
+    policy?: {
+      evidenceId: ConversationWindow___schema0;
+      reason: 'reused_approval' | 'parent_review' | 'timeout_continue';
+      sourceExecutionId?: ConversationWindow___schema0;
+      checkExecutionId?: ConversationWindow___schema0;
+      requestedScope?: ConversationWindow___schema7;
+      effectiveScope?: ConversationWindow___schema7;
+    };
+    check?: {
+      executionId: ConversationWindow___schema0;
+      status: ConversationWindow___schema8;
+      decision: 'approve_once' | 'reject' | 'ask_user' | 'unavailable';
+      reason: string;
+      requireApproval: boolean;
+    };
+    human?: {
+      interactionId: ConversationWindow___schema0;
+      state: 'pending' | 'answered' | 'cancelled';
+      revision: ConversationWindow___schema1;
+      acceptedDecisionRevision: ConversationWindow___schema1 | null;
+      accepted: boolean;
+      decision: ('approve' | 'deny') | null;
+      optionId?: ConversationWindow___schema0;
+      optionKind?: 'once' | 'scope';
+      presentation?: { label: string; details: Array<string> };
+    };
+  };
+  originStoreId?: ConversationWindow___schema0;
+  rootWorkCommandId?: ConversationWindow___schema0;
+  rootWorkSeq?: ConversationWindow___schema1;
+  modelRetry?: {
+    previousExecutionId: ConversationWindow___schema0;
+    attempt: number;
+    maxAttempts: number | null;
+    reason: 'provider_unavailable' | 'connection_failed' | 'stream_incomplete';
+  };
+  childSessionId?: ConversationWindow___schema0 | null;
+  parentExecutionId?: ConversationWindow___schema0 | null;
+  cancelWithParent?: boolean;
+  toolCallId?: string;
+  toolInput?: ConversationWindow___schema5;
+  sessionId: ConversationWindow___schema0;
+  runId: ConversationWindow___schema0 | null;
+  kind: 'model' | 'tool' | 'job';
+  definitionId: string;
+  definitionVersion: string;
+  status: ConversationWindow___schema8;
+  result: ConversationWindow___schema5;
+  resultRevision: ConversationWindow___schema1;
+  cancelRequestedAt: number | null;
+  delivery?: ('pending' | 'consumed' | 'suppressed') | null;
+  deliveryReason?: string | null;
+};
+type ConversationWindow___schema7 = {
+  filesystem: 'workspace_write' | 'full_access';
+  network: 'none' | 'internet';
+};
+type ConversationWindow___schema8 =
+  | 'planned'
+  | 'dispatching'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'outcome_unknown';
+type ConversationWindow___schema9 = {
+  turnRunId: ConversationWindow___schema0;
+  sessionId: ConversationWindow___schema0;
+  runId: ConversationWindow___schema0;
+  child?: { carrierExecutionId: ConversationWindow___schema0; name: string };
+  items: Array<ConversationWindow___schema10>;
+  nextCursor?: string;
+};
+type ConversationWindow___schema10 = {
+  storeId: ConversationWindow___schema11;
+  sessionId: ConversationWindow___schema11;
+  fileId: string;
+  locator:
+    | { kind: 'delivery'; key: ConversationWindow___schema12 }
+    | { kind: 'legacy-operation'; executionId: ConversationWindow___schema11 }
+    | { kind: 'legacy-inherited'; key: ConversationWindow___schema12 };
+  ownerRunId: ConversationWindow___schema11;
+  name: string;
+  mediaType: string;
+  size: string;
+  publishedAt: string | '';
+  pathKey?: ConversationWindow___schema13;
+  contentHash?: ConversationWindow___schema13;
+};
+type ConversationWindow___schema11 = string;
+type ConversationWindow___schema12 = string;
+type ConversationWindow___schema13 = string;
+export type ConversationWindow = {
+  storeId: ConversationWindow___schema0;
+  session: {
+    id: ConversationWindow___schema0;
+    workspaceId: ConversationWindow___schema0;
+    parentSessionId: ConversationWindow___schema0 | null;
+    rootSessionId?: ConversationWindow___schema0;
+    title: string;
+    controlRevision: ConversationWindow___schema1;
+    contextSelectionId: ConversationWindow___schema0;
+    nextSeq: ConversationWindow___schema1;
+    deletedAt: number | null;
+    historyPurgedAt?: number;
+  };
+  snapshotCursor: ConversationWindow___schema1;
+  highWaterSeq: ConversationWindow___schema1;
+  nextBeforeSeq: ConversationWindow___schema1 | null;
+  messages: Array<ConversationWindow___schema2>;
+  openingInputs?: Array<ConversationWindow___schema2>;
+  runs: Array<{
+    id: ConversationWindow___schema0;
+    sessionId: ConversationWindow___schema0;
+    originCommandId: ConversationWindow___schema0;
+    originStoreId: ConversationWindow___schema0;
+    compressionReset?: true;
+    transcriptExcluded?: true;
+    carrierExecutionId?: ConversationWindow___schema0;
+    agentContinuationOf?: ConversationWindow___schema0;
+    conversationTurnId?: ConversationWindow___schema0;
+    rootWorkCommandId?: ConversationWindow___schema0;
+    rootWorkSeq?: ConversationWindow___schema1;
+    status:
+      | 'running'
+      | 'waiting_interaction'
+      | 'waiting_execution'
+      | 'cancelling'
+      | 'completed'
+      | 'failed'
+      | 'cancelled'
+      | 'interrupted';
+    isActive: boolean;
+    configuration?: ConversationWindow___schema5;
+    createdAt: number;
+    finishedAt: number | null;
+    reason: string | null;
+  }>;
+  models: Array<ConversationWindow___schema6>;
+  reviews: Array<{
+    id: ConversationWindow___schema0;
+    originStoreId: ConversationWindow___schema0;
+    sessionId: ConversationWindow___schema0;
+    runId: ConversationWindow___schema0 | null;
+    executionId: ConversationWindow___schema0;
+    attempt: number;
+    presentationSessionId: ConversationWindow___schema0;
+    ancestry: Array<ConversationWindow___schema0>;
+    kind: 'approval' | 'question' | 'plan_review';
+    definitionId: string;
+    definitionVersion: string;
+    inputDigest: string;
+    policyRevision: string;
+    requiredRefs: Array<{
+      extensionId: string;
+      definitionVersion: string;
+      requirementId: string;
+      revision: ConversationWindow___schema1;
+      phase: 'dispatch' | 'completion' | 'both';
+      sessionId: ConversationWindow___schema0;
+      runId: ConversationWindow___schema0;
+      executionId?: ConversationWindow___schema0;
+      attempt?: number;
+      recordKey: string;
+    }>;
+    request: ConversationWindow___schema5;
+    answer:
+      | (
+          | (
+              | { kind: 'approval'; decision: 'approve'; optionId: ConversationWindow___schema0 }
+              | { kind: 'approval'; decision: 'deny' }
+            )
+          | { kind: 'question'; answers: ConversationWindow___schema5 }
+          | {
+              kind: 'plan_review';
+              decision: 'approve' | 'deny' | 'revise';
+              feedback?: string;
+              asUserMessage?: true;
+            }
+        )
+      | null;
+    revision: ConversationWindow___schema1;
+    acceptedDecisionRevision: ConversationWindow___schema1 | null;
+    state: 'pending' | 'answered' | 'cancelled';
+  }>;
+  outputs?: Array<ConversationWindow___schema9>;
+  tools: Array<{
+    messageId: ConversationWindow___schema0;
+    execution: ConversationWindow___schema6;
+    deferred?: true;
+  }>;
 };
 type SessionView___schema0 =
   | string

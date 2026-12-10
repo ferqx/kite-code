@@ -1,21 +1,54 @@
-import type { Message } from '@kite-ai/client';
-import type { NativeBridge, NativeHistoryChange, NativeSelection } from './native-bridge';
-import { NativeHistoryCache } from './native-history-cache';
+import type { Interaction, Message } from '@kite-ai/client';
+import {
+  type NativeBridge,
+  type NativeHistoryChange,
+  type NativeSelection,
+  recentConversationWindowRows,
+  recentHistoryAfterSeq,
+} from './native-bridge';
+import { NativeHistoryCache, type NativeHistoryReading } from './native-history-cache';
+import {
+  mergeNativeHistoryRows,
+  mergeNativeHistoryWindow,
+  nativeHistoryPositions,
+  nativeHistoryStart,
+  nativeHistoryUserInput,
+  readNativeHistoryChangeBatch,
+  shouldPresentEarlierHistory,
+} from './native-history-pages';
+import {
+  prepareNativeHistoryOpening,
+  prepareNativeHistoryPage,
+  warmNativeHistoryWorker,
+} from './native-history-preparation';
 import { afterNativePresentation } from './native-presentation-frame';
 import { nativeReadDeadline } from './native-read-deadline';
+import type {
+  NativeRunFact,
+  NativeToolExecution,
+  NativeToolMessageFact,
+} from './tool-messages-bridge';
 
-export type HistoryState = {
-  messages: Message[];
+export type NativeHistoryWindow = {
+  messages: readonly Message[];
+  openingInputIds?: ReadonlySet<string>;
+  runs: NativeRunFact[];
+  tools: NativeToolMessageFact[];
+  executions: NativeToolExecution[];
+  reviews: Interaction[];
+  openingOutputs?: import('./output-files-bridge').NativeOpeningOutputs;
+};
+
+export type HistoryState = NativeHistoryReading & {
   phase: 'loading' | 'complete' | 'unavailable';
-  /** The fixed snapshot is readable while newer durable changes are still arriving. */
-  baselineReady: boolean;
-  /** A recent, read-only suffix is visible while the full baseline is assembled. */
-  recentReady?: boolean;
+  /** What the current selection has verified, independent of displayed history. */
+  observation: 'pending' | 'recent' | 'baseline';
+  window?: NativeHistoryWindow;
   highWaterSeq?: string;
   cursor?: string;
   error?: string;
 };
-type HistoryTarget = { upperSeq: string; cursor?: string; baselineCursor?: string };
+type HistoryTarget = { upperSeq: string; cursor?: string; baselineCursor?: string; live?: boolean };
 type HistoryScope = {
   generation: number;
   storeId: string;
@@ -24,12 +57,8 @@ type HistoryScope = {
   epoch: number;
   contextSelectionId?: string;
   previews?: boolean;
+  window?: boolean;
 };
-
-export function recentHistoryAfterSeq(upperSeq: string) {
-  const upper = BigInt(upperSeq);
-  return upper > 320n ? String(upper - 48n) : undefined;
-}
 
 function isHistoryChange(scope: HistoryScope | undefined, notice: NativeHistoryChange) {
   return (
@@ -43,16 +72,22 @@ function isHistoryChange(scope: HistoryScope | undefined, notice: NativeHistoryC
 /** Full baselines seal placement; subsequent reads cover durable changes, including same-seq edits. */
 export class NativeHistory {
   private scope?: HistoryScope;
-  private run?: { readId: string; canceled: boolean; target: HistoryTarget };
+  private run?: {
+    readId: string;
+    canceled: boolean;
+    target: HistoryTarget;
+    prepare: AbortController;
+  };
   private wanted?: HistoryTarget;
   private baseline?: HistoryTarget;
   private notice?: NativeHistoryChange;
   private pendingNotice?: NativeHistoryChange;
   private cursor?: string;
   private revision?: number;
-  private baselineReady = false;
-  private recentReady = false;
-  private messages: Message[] = [];
+  private observation: HistoryState['observation'] = 'pending';
+  private openingNeedsHistory = false;
+  private window?: NativeHistoryWindow;
+  private reading: NativeHistoryReading = { messages: [] };
   private positions = new Map<string, number>();
   private readonly inlineReasoningVersions = new WeakMap<Message, string>();
   private readonly checkpoints = new WeakMap<
@@ -61,7 +96,7 @@ export class NativeHistory {
   >();
   private cached = new NativeHistoryCache();
   private disposed = false;
-  state: HistoryState = { messages: [], phase: 'loading', baselineReady: false };
+  state: HistoryState = { ...this.reading, phase: 'loading', observation: 'pending' };
   private bridge: NativeBridge;
   private changed: (value: HistoryState) => void;
   private readonly presentRecent: boolean;
@@ -69,37 +104,60 @@ export class NativeHistory {
     this.bridge = bridge;
     this.changed = changed;
     this.presentRecent = presentRecent;
+    if (presentRecent) warmNativeHistoryWorker();
   }
   private publish(phase: HistoryState['phase'], highWaterSeq?: string, error?: string) {
     // A whole applied cursor is reusable even while newer batches keep the page loading.
     const checkpointReady =
       phase === 'complete' || (phase === 'loading' && this.cursor !== undefined && !error);
-    if (checkpointReady && this.baselineReady && this.scope && highWaterSeq)
-      this.checkpoints.set(this.messages, {
+    if (
+      this.scope &&
+      highWaterSeq &&
+      ((checkpointReady && this.observation === 'baseline') ||
+        (phase === 'loading' && this.observation === 'recent' && !error))
+    )
+      this.checkpoints.set(this.reading.messages, {
         scope: this.scope,
         cursor: this.cursor,
         upperSeq: highWaterSeq,
       });
-    else if (phase === 'unavailable') this.checkpoints.delete(this.messages);
+    else if (phase === 'unavailable') this.checkpoints.delete(this.reading.messages);
     this.state = {
-      messages: this.messages,
+      ...this.reading,
       phase,
-      baselineReady: this.baselineReady,
-      ...(this.recentReady ? { recentReady: true } : {}),
+      observation: this.observation,
+      ...(this.window ? { window: this.window } : {}),
       highWaterSeq,
       cursor: this.cursor,
       error,
     };
     this.changed(this.state);
   }
+  setOpeningNeedsHistory(identity: string, needed: boolean) {
+    const scope = this.scope;
+    if (
+      scope &&
+      identity ===
+        JSON.stringify([
+          scope.generation,
+          scope.storeId,
+          scope.sessionId,
+          scope.selection,
+          scope.epoch,
+        ])
+    )
+      this.openingNeedsHistory = needed;
+  }
   close() {
     // Returning to an unchanged selection still requires a fresh reading after a pause.
     this.revision = undefined;
     this.cursor = undefined;
-    this.baselineReady = false;
-    this.recentReady = false;
+    this.observation = 'pending';
+    this.openingNeedsHistory = false;
+    this.window = undefined;
     if (this.run && this.scope) {
       this.run.canceled = true;
+      this.run.prepare.abort();
       void this.bridge
         .request({
           method: 'messages.close',
@@ -117,18 +175,22 @@ export class NativeHistory {
   /** Confirmed scope removal: release its cached data as well as its current read. */
   evictStore(storeId: string) {
     this.cached.evictStore(storeId);
-    if (this.scope?.storeId === storeId) this.reset();
+    if (this.scope?.storeId === storeId) this.clearReading();
   }
-  private reset() {
+  pause() {
+    this.close();
+    this.publish('loading', this.state.highWaterSeq);
+  }
+  clearReading() {
     this.close();
     this.scope = undefined;
     this.revision = undefined;
-    this.install([]);
+    this.install({ messages: [] });
     this.publish('loading');
   }
   clear() {
     this.cached.clear();
-    this.reset();
+    this.clearReading();
   }
   /** Permanent owner teardown must not publish into an unmounted renderer. */
   dispose() {
@@ -144,16 +206,16 @@ export class NativeHistory {
     this.close();
     this.pendingNotice = pending;
     if (previous) {
-      this.cached.save(previous.storeId, previous.sessionId, this.state.messages);
-      const preview = this.cached.take(previous.storeId, sessionId) ?? [];
+      this.cached.save(previous.storeId, previous.sessionId, this.reading);
+      const preview = this.cached.take(previous.storeId, sessionId) ?? { messages: [] };
       this.install(preview);
       this.scope = {
         ...previous,
         sessionId,
         selection: -1,
-        contextSelectionId: this.checkpoints.get(preview)?.scope.contextSelectionId,
+        contextSelectionId: this.checkpoints.get(preview.messages)?.scope.contextSelectionId,
       };
-    } else this.install([]);
+    } else this.install({ messages: [] });
     this.publish('loading');
   }
   select(generation: number, selection: NativeSelection, epoch = 0) {
@@ -166,6 +228,7 @@ export class NativeHistory {
       epoch,
       contextSelectionId: selection.session.contextSelectionId,
       ...(selection.canReadHistoryPreviews === true ? { previews: true } : {}),
+      ...(selection.canReadConversationWindow === true ? { window: true } : {}),
     };
     const sameScope = JSON.stringify(scope) === JSON.stringify(this.scope);
     const notice =
@@ -178,6 +241,10 @@ export class NativeHistory {
       upperSeq: selection.session.nextSeq,
       cursor: selection.historyTargetCursor ?? selection.historyCursor,
       baselineCursor: selection.historyCursor,
+      live: selection.runs?.some(
+        (run) =>
+          run.isActive && run.sessionId === scope.sessionId && run.originStoreId === scope.storeId,
+      ),
     };
     const target =
       notice && baseline.cursor !== undefined && BigInt(notice.cursor) > BigInt(baseline.cursor)
@@ -210,14 +277,15 @@ export class NativeHistory {
       // The new loading state still requires a full scan before actions resume.
       if (!sameObservation) this.cached.clear();
       else if (!sameReading && previous.sessionId !== scope.sessionId)
-        this.cached.save(previous.storeId, previous.sessionId, this.state.messages);
+        this.cached.save(previous.storeId, previous.sessionId, this.reading);
       if (!sameReading) {
         const stored = this.cached.take(scope.storeId, scope.sessionId);
         this.install(
           stored &&
-            this.checkpoints.get(stored)?.scope.contextSelectionId === scope.contextSelectionId
+            this.checkpoints.get(stored.messages)?.scope.contextSelectionId ===
+              scope.contextSelectionId
             ? stored
-            : [],
+            : { messages: [] },
         );
       }
       this.scope = scope;
@@ -266,7 +334,12 @@ export class NativeHistory {
     const scope = this.scope,
       target = this.wanted,
       upperSeq = target.upperSeq,
-      run = { readId: crypto.randomUUID(), canceled: false, target };
+      run = {
+        readId: crypto.randomUUID(),
+        canceled: false,
+        target,
+        prepare: new AbortController(),
+      };
     this.wanted = undefined;
     const incremental =
       this.cursor !== undefined &&
@@ -289,29 +362,34 @@ export class NativeHistory {
         await this.readChanges(scope, run, target as { upperSeq: string; cursor: string });
         return;
       }
-      const saved = this.checkpoints.get(this.messages);
+      const checkpoint = this.checkpoints.get(this.reading.messages);
+      const saved =
+        checkpoint &&
+        checkpoint.scope.generation === scope.generation &&
+        checkpoint.scope.storeId === scope.storeId &&
+        checkpoint.scope.sessionId === scope.sessionId &&
+        checkpoint.scope.contextSelectionId === scope.contextSelectionId &&
+        checkpoint.scope.epoch === scope.epoch &&
+        checkpoint.scope.previews === scope.previews &&
+        BigInt(checkpoint.upperSeq) <= BigInt(upperSeq)
+          ? checkpoint
+          : undefined;
       const resume =
-        saved &&
-        saved.scope.generation === scope.generation &&
-        saved.scope.storeId === scope.storeId &&
-        saved.scope.sessionId === scope.sessionId &&
-        saved.scope.contextSelectionId === scope.contextSelectionId &&
-        saved.scope.epoch === scope.epoch &&
-        saved.scope.previews === scope.previews &&
-        saved.cursor &&
+        saved?.cursor &&
         target.baselineCursor &&
-        BigInt(saved.cursor) <= BigInt(target.baselineCursor) &&
-        BigInt(saved.upperSeq) <= BigInt(upperSeq)
+        BigInt(saved.cursor) <= BigInt(target.baselineCursor)
           ? { afterCursor: saved.cursor, upperCursor: target.baselineCursor }
           : undefined;
+      const cold = !this.reading.messages.length;
+      // A saved cursor may no longer be eligible in Main after the selection
+      // changes. Restore the current live tail before any full scan fallback.
+      const readWindow = this.presentRecent && scope.window && (cold || target.live);
       const recentAfterSeq =
-        this.presentRecent && scope.previews && !this.messages.length
-          ? recentHistoryAfterSeq(upperSeq)
-          : undefined;
-      if (recentAfterSeq) {
+        this.presentRecent && scope.previews && cold ? recentHistoryAfterSeq(upperSeq) : undefined;
+      if (readWindow || recentAfterSeq) {
         // Sequence slots are shared with commands. This bounded suffix may be
         // sparse, so the same fixed high-water baseline still follows it.
-        const lower = BigInt(recentAfterSeq);
+        const lower = BigInt(readWindow ? '0' : recentAfterSeq!);
         const recent = await nativeReadDeadline(
           this.bridge.request({
             method: 'messages',
@@ -319,10 +397,11 @@ export class NativeHistory {
             sessionId: scope.sessionId,
             expectedStoreId: scope.storeId,
             readId: run.readId,
-            afterSeq: recentAfterSeq,
             upperSeq,
-            limit: 200,
             previews: true,
+            ...(readWindow
+              ? { window: true, limit: recentConversationWindowRows }
+              : { afterSeq: recentAfterSeq, limit: 200 }),
           }),
         ).catch(() => undefined);
         if (run.canceled || this.scope !== scope) return;
@@ -332,6 +411,7 @@ export class NativeHistory {
           recent.highWaterSeq === upperSeq &&
           recent.nextAfterSeq === null &&
           !recent.changes &&
+          (!readWindow || recent.window) &&
           recent.messages.some((message) => message.role === 'assistant' || message.role === 'user')
         ) {
           const ids = new Set<string>();
@@ -348,11 +428,162 @@ export class NativeHistory {
             last = seq;
             ids.add(message.id);
           }
-          this.install(recent.messages.map((message) => this.retain(message, run.readId)));
-          this.recentReady = true;
-          this.publish('loading', upperSeq);
-          if (typeof window !== 'undefined') await afterNativePresentation(window);
-          if (run.canceled || this.scope !== scope) return;
+          const latestPage = recent.messages.map((message) => this.retain(message, run.readId));
+          const openingInputs =
+            recent.window?.openingInputs?.map((message) => this.retain(message, run.readId)) ?? [];
+          const latest = openingInputs.length ? [...openingInputs, ...latestPage] : latestPage;
+          const before = recent.window?.nextBeforeSeq;
+          const { messages, positions } = mergeNativeHistoryWindow(
+            this.reading.messages,
+            latest,
+            this.positions,
+          );
+          this.install(
+            {
+              messages,
+              historyStart: nativeHistoryStart(
+                before,
+                this.reading.historyStart === 'included' ? saved?.upperSeq : undefined,
+              ),
+            },
+            positions,
+          );
+          if (recent.window) {
+            const prepared = prepareNativeHistoryOpening(latest, run.prepare.signal, cold);
+            if (prepared) await prepared;
+            if (run.canceled || this.scope !== scope) return;
+          }
+          if (recent.window)
+            this.window = {
+              messages: latest,
+              openingInputIds: openingInputs.length
+                ? new Set(openingInputs.map(({ id }) => id))
+                : undefined,
+              runs: recent.window.runs,
+              tools: recent.window.tools,
+              executions: recent.window.executions,
+              reviews: recent.window.reviews,
+              openingOutputs: recent.window.openingOutputs,
+            };
+          // A complete first window can seal its baseline without displaying a provisional tail.
+          if (before !== null || resume) {
+            this.observation = 'recent';
+            this.publish('loading', upperSeq);
+            // On a cold window, older pages can establish the initial scroll range.
+            if (typeof window !== 'undefined' && (!readWindow || resume || !cold))
+              await afterNativePresentation(window);
+            if (run.canceled || this.scope !== scope) return;
+          }
+          if (recent.window && this.window && !resume) {
+            let beforeSeq = recent.window.nextBeforeSeq;
+            const pages = [latestPage];
+            const runs = new Map(this.window.runs.map((fact) => [fact.id, fact]));
+            const tools = new Map(this.window.tools.map((fact) => [fact.messageId, fact]));
+            const executions = new Map(this.window.executions.map((fact) => [fact.id, fact]));
+            const reviews = new Map(this.window.reviews.map((fact) => [fact.id, fact]));
+            const openingOutputs = this.window.openingOutputs;
+            const windowFacts = (
+              messages: Message[],
+              supplemental: Message[] = [],
+            ): NativeHistoryWindow => ({
+              messages,
+              openingInputIds: supplemental.length
+                ? new Set(supplemental.map(({ id }) => id))
+                : undefined,
+              runs: [...runs.values()].sort((left, right) => left.createdAt - right.createdAt),
+              tools: [...tools.values()],
+              executions: [...executions.values()],
+              reviews: [...reviews.values()],
+              openingOutputs,
+            });
+            let hasOpeningInput = this.reading.messages.some(nativeHistoryUserInput);
+            let snapshot = BigInt(recent.window.snapshotCursor);
+            while (beforeSeq !== null) {
+              const older = await nativeReadDeadline(
+                this.bridge.request({
+                  method: 'messages',
+                  generation: scope.generation,
+                  sessionId: scope.sessionId,
+                  expectedStoreId: scope.storeId,
+                  readId: run.readId,
+                  upperSeq,
+                  beforeSeq,
+                  previews: true,
+                  window: true,
+                }),
+              ).catch(() => undefined);
+              if (run.canceled || this.scope !== scope) return;
+              if (
+                !older ||
+                !('messages' in older) ||
+                !older.window ||
+                older.highWaterSeq !== upperSeq ||
+                BigInt(older.window.snapshotCursor) < snapshot
+              )
+                break;
+              let last = 0n;
+              for (const message of older.messages) {
+                const seq = BigInt(message.seq);
+                if (
+                  message.sessionId !== scope.sessionId ||
+                  ids.has(message.id) ||
+                  seq <= last ||
+                  seq >= BigInt(beforeSeq)
+                )
+                  throw Error('history_page_sequence_mismatch');
+                last = seq;
+                ids.add(message.id);
+              }
+              const next = older.window.nextBeforeSeq;
+              if (
+                next !== null &&
+                (next !== older.messages[0]?.seq || BigInt(next) >= BigInt(beforeSeq))
+              )
+                throw Error('history_page_cursor_mismatch');
+              for (const fact of older.window.runs) runs.set(fact.id, fact);
+              for (const fact of older.window.tools) tools.set(fact.messageId, fact);
+              for (const fact of older.window.executions) executions.set(fact.id, fact);
+              for (const fact of older.window.reviews) reviews.set(fact.id, fact);
+              const retained = older.messages.map((message) => this.retain(message, run.readId));
+              await prepareNativeHistoryPage(retained, run.prepare.signal);
+              if (run.canceled || this.scope !== scope) return;
+              pages.push(retained);
+              snapshot = BigInt(older.window.snapshotCursor);
+              beforeSeq = next;
+              if (
+                beforeSeq !== null &&
+                shouldPresentEarlierHistory(
+                  retained,
+                  beforeSeq,
+                  this.openingNeedsHistory,
+                  hasOpeningInput,
+                )
+              ) {
+                // While the viewport needs rows, publish newly verified prose before EOF.
+                // A recovered original input can join an already readable tail.
+                hasOpeningInput ||= retained.some(nativeHistoryUserInput);
+                const supplemental = openingInputs.filter(({ id }) => !ids.has(id));
+                const reading = [...supplemental, ...pages.slice().reverse().flat()];
+                const { messages, positions } = mergeNativeHistoryWindow(
+                  this.reading.messages,
+                  reading,
+                  this.positions,
+                );
+                this.install({ ...this.reading, messages }, positions);
+                this.window = windowFacts(reading, supplemental);
+                this.publish('loading', upperSeq);
+              }
+            }
+            if (beforeSeq === null) {
+              this.install({ messages: pages.reverse().flat(), historyStart: 'included' });
+              this.window = windowFacts(this.reading.messages);
+              this.observation = 'baseline';
+              this.cursor = target.baselineCursor;
+              if (target.cursor !== this.cursor) this.wanted ??= target;
+              this.publish(this.wanted ? 'loading' : 'complete', upperSeq);
+              return;
+            }
+          }
         }
       }
       for (;;) {
@@ -404,7 +635,9 @@ export class NativeHistory {
           )
             throw Error('history_page_identity_mismatch');
           this.applyChanges(page.messages, removed, delta.nextCursor);
-          this.baselineReady = true;
+          if (this.reading.historyStart !== 'included')
+            this.reading = { ...this.reading, historyStart: 'included' };
+          this.observation = 'baseline';
           this.cursor = delta.nextCursor;
           if (target.cursor !== this.cursor) this.wanted ??= target;
           this.publish(this.wanted ? 'loading' : 'complete', upperSeq);
@@ -420,9 +653,11 @@ export class NativeHistory {
         afterSeq = page.nextAfterSeq;
       }
       // EOF proves the complete reading, including removal or replacement of older records.
-      this.install([...scanned.values()].map((message) => this.retain(message, run.readId)));
-      this.baselineReady = true;
-      this.recentReady = false;
+      this.install({
+        messages: [...scanned.values()].map((message) => this.retain(message, run.readId)),
+        historyStart: 'included',
+      });
+      this.observation = 'baseline';
       this.cursor = target.baselineCursor;
       if (target.cursor !== target.baselineCursor) this.wanted ??= target;
       this.publish(this.wanted ? 'loading' : 'complete', upperSeq);
@@ -435,15 +670,18 @@ export class NativeHistory {
             (error as Error).message === 'cursor_expired')
         ) {
           // The retained reading stays visible; only a full baseline may resume coverage.
-          this.baselineReady = false;
+          this.observation = 'pending';
           this.wanted ??= target;
           this.publish('loading', this.state.highWaterSeq);
           return;
         }
         // A failed scan proves only its legal prefix; retain the last reading beyond it.
         // Failed recalibration must not replace a newer, already visible version.
+        const retainedSequences = new Set(this.reading.messages.map((message) => message.seq));
         this.applyChanges(
-          [...scanned.values()].filter((message) => !this.positions.has(message.id)),
+          [...scanned.values()].filter(
+            (message) => !this.positions.has(message.id) && !retainedSequences.has(message.seq),
+          ),
           new Set(),
         );
         const code = (error as { code?: string })?.code ?? (error as Error)?.message;
@@ -460,12 +698,15 @@ export class NativeHistory {
       ? this.inlineReasoningVersions.get(message)
       : `bytes:${message.inlineReasoningBytes}`;
   }
-  private install(messages: Message[]) {
-    this.messages = messages;
-    this.positions = new Map(messages.map((message, index) => [message.id, index]));
+  private install(
+    reading: NativeHistoryReading,
+    positions = nativeHistoryPositions(reading.messages),
+  ) {
+    this.reading = reading;
+    this.positions = positions;
   }
   private retain(message: Message, revision: string, previous?: Message): Message {
-    previous ??= this.messages[this.positions.get(message.id) ?? -1];
+    previous ??= this.reading.messages[this.positions.get(message.id) ?? -1];
     if (previous === message) return message;
     const retained =
       previous && JSON.stringify(previous) === JSON.stringify(message) ? previous : message;
@@ -481,36 +722,16 @@ export class NativeHistory {
     return retained;
   }
   private applyChanges(updates: Iterable<Message>, removed: Set<string>, revision?: string) {
-    let next = this.messages;
-    const inserted: Message[] = [];
-    for (const update of updates) {
-      const position = this.positions.get(update.id) ?? -1;
-      const previous = this.messages[position];
-      const message = revision ? this.retain(update, revision, previous) : update;
-      if (!previous) inserted.push(message);
-      else if (previous.seq !== message.seq) {
-        removed.add(message.id);
-        inserted.push(message);
-      } else if (message !== previous) {
-        if (next === this.messages) next = next.slice();
-        next[position] = message;
-      }
-    }
-    const tail = next.at(-1);
-    if (removed.size || (tail && inserted.length && BigInt(inserted[0]!.seq) <= BigInt(tail.seq))) {
-      this.install(
-        next
-          .filter((message) => !removed.has(message.id))
-          .concat(inserted)
-          .sort((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : 1)),
-      );
-      return;
-    }
-    // The delta pages already prove the order of new tail rows. A same-sequence
-    // revision leaves the index intact and an empty delta can reuse the array.
-    for (const [offset, message] of inserted.entries())
-      this.positions.set(message.id, next.length + offset);
-    this.messages = inserted.length ? next.concat(inserted) : next;
+    const next = mergeNativeHistoryRows(
+      this.reading.messages,
+      updates,
+      removed,
+      this.positions,
+      revision ? (update, previous) => this.retain(update, revision, previous) : undefined,
+    );
+    if (next.messages !== this.reading.messages)
+      this.reading = { ...this.reading, messages: next.messages };
+    this.positions = next.positions;
   }
   private async readChanges(
     scope: NonNullable<NativeHistory['scope']>,
@@ -523,74 +744,38 @@ export class NativeHistory {
     }
     while (this.cursor !== target.cursor) {
       const afterCursor = this.cursor!;
-      const updates = new Map<string, Message>(),
-        removed = new Set<string>();
-      let afterSeq = '0',
-        nextCursor: string | undefined,
-        upperSeq: string | undefined;
-      for (;;) {
-        const page = await nativeReadDeadline(
-          this.bridge.request({
-            method: 'messages',
-            generation: scope.generation,
-            sessionId: scope.sessionId,
-            expectedStoreId: scope.storeId,
-            readId: run.readId,
-            upperSeq,
-            afterSeq,
-            limit: 200,
-            changes: { afterCursor, upperCursor: target.cursor },
-          }),
-        );
-        if (run.canceled || this.scope !== scope) return;
-        if (
-          !page ||
-          !('messages' in page) ||
-          (upperSeq !== undefined && page.highWaterSeq !== upperSeq) ||
-          !page.changes ||
-          page.changes.afterCursor !== afterCursor ||
-          page.changes.upperCursor !== target.cursor ||
-          BigInt(page.changes.nextCursor) <= BigInt(afterCursor) ||
-          BigInt(page.changes.nextCursor) > BigInt(target.cursor) ||
-          (nextCursor !== undefined && nextCursor !== page.changes.nextCursor)
-        )
-          throw Error('history_page_identity_mismatch');
-        nextCursor = page.changes.nextCursor;
-        upperSeq = page.highWaterSeq;
-        let last = BigInt(afterSeq);
-        for (const message of page.messages) {
-          if (
-            message.sessionId !== scope.sessionId ||
-            updates.has(message.id) ||
-            removed.has(message.id) ||
-            BigInt(message.seq) <= last ||
-            BigInt(message.seq) > BigInt(upperSeq)
-          )
-            throw Error('history_page_sequence_mismatch');
-          last = BigInt(message.seq);
-          updates.set(message.id, message);
-        }
-        for (const id of page.changes.removedIds) {
-          if (updates.has(id) || removed.has(id)) throw Error('history_page_identity_mismatch');
-          removed.add(id);
-        }
-        if (page.nextAfterSeq === null) break;
-        if (
-          BigInt(page.nextAfterSeq) <= BigInt(afterSeq) ||
-          BigInt(page.nextAfterSeq) < last ||
-          BigInt(page.nextAfterSeq) > BigInt(upperSeq)
-        )
-          throw Error('history_page_cursor_mismatch');
-        afterSeq = page.nextAfterSeq;
-      }
+      const batch = await readNativeHistoryChangeBatch({
+        sessionId: scope.sessionId,
+        afterCursor,
+        upperCursor: target.cursor,
+        readPage: async (afterSeq, upperSeq) => {
+          const page = await nativeReadDeadline(
+            this.bridge.request({
+              method: 'messages',
+              generation: scope.generation,
+              sessionId: scope.sessionId,
+              expectedStoreId: scope.storeId,
+              readId: run.readId,
+              upperSeq,
+              afterSeq,
+              limit: 200,
+              changes: { afterCursor, upperCursor: target.cursor },
+            }),
+          );
+          if (run.canceled || this.scope !== scope) return;
+          if (!page || !('messages' in page)) throw Error('history_page_identity_mismatch');
+          return page;
+        },
+      });
+      if (!batch || run.canceled || this.scope !== scope) return;
       // Commit one covered cursor batch atomically. Failed/late pages never delete old rows.
-      this.applyChanges(updates.values(), removed, nextCursor!);
-      this.cursor = nextCursor;
+      this.applyChanges(batch.updates.values(), batch.removed, batch.nextCursor);
+      this.cursor = batch.nextCursor;
       this.publish(
         this.state.phase !== 'complete' && (this.cursor !== target.cursor || this.wanted)
           ? 'loading'
           : 'complete',
-        upperSeq,
+        batch.upperSeq,
       );
     }
   }

@@ -2427,10 +2427,14 @@ async function verifyCompression() {
         const metadata = column.querySelector('.agent-turn-final .message-meta')!;
         const compression = column.querySelector('.context-compacted')!;
         const line = compression.querySelector('.conversation-trace-line')!.getBoundingClientRect();
+        const inputRow = column
+          .querySelector('[data-message-id="original-input"]')!
+          .closest('.conversation-entry')!;
         return {
           before: line.top - metadata.getBoundingClientRect().bottom,
           after: compression.getBoundingClientRect().bottom - line.bottom,
           measuredRows: column.hasAttribute('data-measure-rows'),
+          inputRowHeight: inputRow.getBoundingClientRect().height,
         };
       });
     };
@@ -2445,6 +2449,8 @@ async function verifyCompression() {
     await page.screenshot({ path: path.join(artifact, 'cold-compression-failure.png') });
     assert.equal(shortSpacing.measuredRows, false);
     assert.equal(longSpacing.measuredRows, true);
+    assert.ok(shortSpacing.inputRowHeight > 0);
+    assert.equal(shortSpacing.inputRowHeight, longSpacing.inputRowHeight);
     const layouts = [shortSpacing, longSpacing];
     assert.ok(
       layouts.every(({ before, after }) => before > 0 && Math.abs(before - after) < 0.1),

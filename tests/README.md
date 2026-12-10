@@ -54,6 +54,30 @@ macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolate
 
 [桌面权限切换回归](../apps/desktop/test/isolated/permission-switch-browser.test.ts)由默认 `bun run test` 和 Required unit 收集。沿相同生产构建夹具，在深浅主题和窄宽窗口连续采帧，核对原按钮与焦点、正文与草稿、上下文数值和展开状态，以及冲突后的成功重选。另由[主进程回归](../apps/desktop/test/native-permissions.test.ts)核对普通本地切换成功后的额外权限和会话读取均为零。定向执行 `bun test apps/desktop/test/isolated/permission-switch-browser.test.ts`。
 
+会话窗口变更复用[真实 HTTP 历史](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)、[子详情接管](../apps/desktop/test/native-background.test.ts)和[视口与锚点](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)回归。HTTP 场景核对从近期页向前覆盖 5,001 条历史，以原游标恢复断开的事件流，并按分块还原长正文。子详情场景覆盖旧轻量页和批量页，核对预览的原派发、工具事实及控制准入。实窗与所有测试的验证范围见 [Desktop owner](../apps/desktop/README.md#大会话首次构建)。
+
+[会话读取回归](../apps/desktop/test/native-history.test.ts)悬置较早的分页，核对回切和读取代次变化时当前正文与原用户行持续存在。[子详情接管](../apps/desktop/test/native-background.test.ts)覆盖最新用户消息晚于目录、原派发的首个 Run 以及分批同序号变更。[子详情渲染回归](../apps/desktop/test/isolated/native-environment-child-recovery-dom.test.tsx)冻结完整读者，核对连续游标更新、原用户行、较早读取迟到及游标过期后的恢复。[工具行回归](../apps/desktop/test/isolated/native-tool-messages-dom.test.tsx)核对已开始的子 Agent 直接显示名称和工作状态，保存回执接管后保留同一按钮及焦点。
+
+[活动工具回归](../apps/desktop/test/isolated/native-live-tool-aggregation-dom.test.tsx)错开子 Agent 受理和工具回执，核对首个子 Agent 行的名称与状态，以及两侧工具行、展开与运行标记。 [过程呈现回归](../packages/ui/test/isolated/desktop-conversation-presentation.test.tsx)分批补入分支轮次开头和工具事实，核对最初打开过程时正文可读、组形态一次出现以及已读工具的节点原位保留。
+
+停止轮次的首屏复现使用先到的回复后缀和后到的原用户行。[会话读取回归](../apps/desktop/test/native-history.test.ts)核对用户行及其轮次在较早分页完成前接管，[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)核对无需滚动即可挂载气泡，原有回复行保持身份。
+
+[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)检查普通桌面历史在首次上滚前后总高度一致，新消息追加后按实际高度增长。超长历史切换挂载范围保持已测总高度，改变宽度后保留原阅读位置及离屏估算。较早轮次的输出附件增加行高时，后续消息的阅读锚点保持。[输出附件逐帧回归](../apps/desktop/test/native-history-presentation-browser-runner.fixture.ts)核对延迟文件卡随首屏出现、跟随末尾及手动阅读时保留已有文件卡的位置。[会话呈现回归](../apps/desktop/test/isolated/native-history-presentation-dom.test.tsx)覆盖原模型已不可用时缓存正文与正确草稿一同恢复，缓存回切在点击时发起对应会话的确认，以及迟到回包期间的输入节点与准入。
+
+短近期页补入已保存行和输出附件从独立读取接管时，[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)在 ResizeObserver 回调前检查视口已贴底。[文件缓存回归](../apps/desktop/test/isolated/native-output-cache-dom.test.tsx)在选择确认前核对同一已读文件节点与禁止操作。[会话壳回归](../apps/desktop/test/isolated/native-session-shell-dom.test.tsx)核对未确认权限的禁用入口和真实失败后的恢复。
+
+[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)核对跨页但放得下的历史从顶部显示，内容放不下时从自然滚动范围末尾揭示，在补页后保留消息位置。放大到全部内容可见时，所有消息保持从顶部排版。[会话读取回归](../apps/desktop/test/native-history.test.ts)核对完整首窗可直接发布，以及等待实际布局时先交付够用的较早正文。[真实 HTTP 历史](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对恰好填满一页时只有实际存在旧记录才产生续页游标。[过程呈现回归](../packages/ui/test/isolated/desktop-conversation-presentation.test.tsx)核对文件卡补入时保留历史回复及原流式回复节点。[子产物回归](../apps/desktop/test/isolated/native-child-output-files-dom.test.tsx)核对首屏父子来源、已核实空页及展示资格撤销。[真实 HTTP 回归](../apps/service/test/isolated/output-files.test.ts)核对首批原文件元数据按主体返回，文件字节按需读取。实际首帧和文件正文的 Windows 结果见[桌面实测](../apps/desktop/README.md#大会话首次构建)。
+
+[桌面对话交互浏览器回归](../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)核对历史越过行量测阈值时原消息行高一致。回复操作栏回归在深浅主题下对比流式正文、正文已到及最终已确认三阶段的预留高度，核对实际控件只在确认后出现。
+
+[真实 HTTP 历史](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对当前水位、跨页开场输入在主会话和封存分支上的原身份及连续页游标。[桌面历史](../apps/desktop/test/native-history.test.ts)核对首窗输入和其连续历史页合并时保留原消息身份。[子全文回归](../apps/desktop/test/native-background.test.ts)核对正文按行读取及选中范围撤销。[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)检查带开场输入的短首窗在补页期间保持阅读锚点。
+
+[跨页轮次首窗回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)先卸载一个空载视口和一个尚未显示的短窗口，核对它们均没有写入可回切的阅读状态。连续页覆盖原始输入时，原工具控件随正文进入同一可读视口。[工具顺序回归](../apps/desktop/test/native-tool-messages.test.ts)核对先读较新的工具回执再补较早页时，整组按持久记录排列，缓存恢复得到同一顺序。
+
+[子详情恢复](../apps/desktop/test/isolated/native-environment-child-recovery-dom.test.tsx)核对首次读取失败及重复刷新失败时，原子详情自动恢复且保留已读的原消息节点。未核实的空历史与读取反馈均不插入消息区。[正文恢复](../packages/ui/test/model-output.test.tsx)核对自动重试期间预览保持可读、消息区域不插入错误或重试控件，未核实的全文不能复制。
+
+[会话读取回归](../apps/desktop/test/native-history.test.ts)覆盖缓存完整前缀与新尾页相接及存在缺口的判断，并检查回切恢复覆盖证据时当前读取仍待确认。[子详情回归](../apps/desktop/test/native-background.test.ts)区分到达会话起点的近期窗口、仍需续页的窗口和旧版预览。[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)同时验证历史覆盖和后台等待可以独立变化，且原消息在补页前后保持同一节点及位置。
+
 [侧栏回归](../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)由默认 `bun run test` 和 Required unit 收集，在独立进程中以 `NODE_ENV=production` 构建实际 Native 页面及生产 CSS。它沿[既有浏览器夹具](../apps/desktop/test/session-shell-browser-runner.fixture.ts)的 `--sidebar-actions` 分支检查深浅主题的标题按钮常驻与样式一致、发送逐帧显隐、添加空间等待与取消、DOM 保留、键盘／菜单及触屏；也检查右侧分隔线在指针出窗、窗口失焦、拖拽取消和再次悬停时的颜色，并检查左右分隔线在双击后保留侧栏打开状态和拖拽设置的宽度。按钮最高优先级透明度的变异也不能使父容器中的隐藏操作显现。没有浏览器时测试失败，不静默跳过。
 
 本机可使用已安装的 Google Chrome；安装了当前锁定 Playwright 配套 Chromium 时自动优先使用它。Required unit 使用 `bun apps/desktop/node_modules/playwright/cli.js install --with-deps chromium` 准备配套浏览器，通过固定的 `PLAYWRIGHT_BROWSERS_PATH` 供安装与隔离 HOME 下的测试共同读取。定向命令为 `bun test apps/desktop/test/isolated/sidebar-actions-browser.test.ts`；纯 DOM 测试继续核原事件、菜单和节点合同，不替代此处的真实 CSS 绘制断言。该夹具使用隔离 bridge，不调用模型、原生目录选择器或用户数据，也不代表完整安装窗口资格。

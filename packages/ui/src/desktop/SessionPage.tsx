@@ -31,6 +31,7 @@ import {
 } from './components/ui/resizable';
 import { NativeScrollbars } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
+import type { ConversationHistoryStart } from './conversation-window';
 import { FileChanges } from './FileChanges';
 import { WebLinkContext } from './MessageContent';
 import {
@@ -392,11 +393,14 @@ export interface SessionPageProps {
   renderToolActivity?: (messages: readonly Message[], state: ToolActivityState) => ReactNode;
   traceTurns?: boolean;
   pendingTraceToolTurns?: React.ComponentProps<typeof Conversation>['pendingTraceToolTurns'];
+  openingInputIds?: ReadonlySet<string>;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
   /** Host-confirmed current Turn; omitted when the message source has no Turn identity. */
   turnActivity?: TurnActivity;
   loading: boolean;
-  partialHistory?: boolean;
+  historyStart?: ConversationHistoryStart;
+  earlierHistoryPending?: boolean;
+  onOpeningNeedsHistory?: (needed: boolean) => void;
   /** Cold history waits for its initial grouping without pausing an existing reading. */
   initialPresentationPending?: boolean;
   /** Briefly hold the first reveal while mounted readers finish, without interrupting their work. */
@@ -1775,16 +1779,18 @@ function SessionPageContent({
     const height = headerElement.current?.getBoundingClientRect().height ?? 0;
     const footer = historyVisible ? footerElement.current : null;
     const footerBounds = footer?.getBoundingClientRect();
+    const composer = alignSummaryToComposer ? composerInFooter(footer) : undefined;
+    // Capture all geometry before writing the styles consumed by the message viewport.
+    const composerTop = composer?.getBoundingClientRect().top;
     if (!showSessionHeader || headerInWindow || height > 0)
       panel.style.setProperty('--session-header-height', `${height}px`);
     else panel.style.removeProperty('--session-header-height');
     panel.style.setProperty('--conversation-footer-height', `${footerBounds?.height ?? 0}px`);
-    const composer = alignSummaryToComposer ? composerInFooter(footer) : undefined;
-    if (composer && footerBounds) {
+    if (composerTop !== undefined && footerBounds) {
       // The footer ends at the bottom of the session view in both layouts.
       panel.style.setProperty(
         '--conversation-composer-top-inset',
-        `${footerBounds.bottom - composer.getBoundingClientRect().top}px`,
+        `${footerBounds.bottom - composerTop}px`,
       );
     } else {
       panel.style.removeProperty('--conversation-composer-top-inset');
@@ -1820,6 +1826,7 @@ function SessionPageContent({
       renderToolActivity={props.renderToolActivity}
       traceTurns={props.traceTurns}
       pendingTraceToolTurns={props.pendingTraceToolTurns}
+      openingInputIds={props.openingInputIds}
       renderReasoning={props.renderReasoning}
       turnActivity={props.turnActivity}
       preserveReadingAnchor={keepAlive}
@@ -1827,7 +1834,9 @@ function SessionPageContent({
       restoreViewport={showViewportPreview}
       messageNavigation
       loading={props.loading}
-      partialHistory={props.partialHistory}
+      historyStart={props.historyStart}
+      earlierHistoryPending={props.earlierHistoryPending}
+      onOpeningNeedsHistory={props.onOpeningNeedsHistory}
       initialPresentationPending={props.initialPresentationPending}
       onPresentationReady={
         props.synchronizePresentation ? () => finishPresentation(presentationIdentity) : undefined

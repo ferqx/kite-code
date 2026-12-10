@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { act, type ComponentProps, useContext } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ConversationActivityContext,
@@ -399,6 +399,141 @@ test('a new trace step preserves the focused details of the open original tool',
     expect(f.dom.window.document.activeElement).toBe(original);
     expect(original.getAttribute('aria-expanded')).toBe('true');
     expect(f.host.querySelector('[data-tool="later"]')?.textContent).toBe('Later output');
+    const disclosure = f.host.querySelector('.conversation-trace > .conversation-trace-trigger');
+    expect(disclosure).not.toBeNull();
+    await f.render({ messages: [first] });
+    expect(f.host.querySelector('.conversation-trace > .conversation-trace-trigger')).toBe(
+      disclosure,
+    );
+    expect(f.host.querySelector('[data-tool="first"]')).toBe(original);
+    expect(f.dom.window.document.activeElement).toBe(original);
+  } finally {
+    await f.close();
+  }
+});
+
+test('completed run timing waits for its own input or visible history', async () => {
+  const oldRun = { turnId: 'older-run', settled: true };
+  const input: Message = { ...oldRun, id: 'older-input', role: 'user', text: '原任务' };
+  const reply: Message = {
+    ...oldRun,
+    id: 'older-reply',
+    role: 'assistant',
+    text: '原回复',
+    finalReply: true,
+  };
+  const latest: Message = {
+    id: 'latest-reply',
+    turnId: 'latest-run',
+    role: 'assistant',
+    text: '最新回复',
+    settled: true,
+    finalReply: true,
+  };
+  const tail: Message[] = [
+    latest,
+    { ...oldRun, id: 'older-hidden', role: 'assistant', presentation: 'hidden', text: '' },
+    {
+      ...oldRun,
+      id: 'older-timing',
+      role: 'system',
+      systemKind: 'turn_timing',
+      text: '',
+      turnStartedAtMs: 1000,
+      turnFinishedAtMs: 12000,
+    },
+    {
+      ...oldRun,
+      id: 'older-terminal',
+      role: 'system',
+      systemKind: 'turn_terminal',
+      turnTerminalStatus: 'completed',
+      text: '',
+    },
+  ];
+  const f = await fixture(tail, false);
+  try {
+    await f.render({
+      traceTurns: true,
+      windowHistory: true,
+      preserveReadingAnchor: true,
+      historyEntryFacts: () => [],
+      renderTurnOutputs: ({ turnId }) =>
+        turnId === oldRun.turnId ? <div data-saved-output>已保存文件</div> : null,
+    });
+    const latestReply = f.host.querySelector('[data-message-id="latest-reply"]');
+    expect(latestReply).not.toBeNull();
+    expect(f.host.textContent).not.toContain('用时 11 秒');
+    expect(f.host.querySelectorAll('.conversation-trace-turn')).toHaveLength(1);
+    expect(f.host.querySelectorAll('[data-saved-output]')).toHaveLength(1);
+
+    await f.render({ messages: [input, ...tail] });
+    expect(f.host.textContent).toMatch(/原任务.*用时 11 秒.*最新回复/s);
+
+    await f.render({ messages: [input, reply, ...tail] });
+    expect(f.host.textContent).toMatch(/原任务.*用时 11 秒.*原回复.*最新回复/s);
+    expect(f.host.querySelector('[data-message-id="latest-reply"]') === latestReply).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an opened historical process publishes all tool shapes together after its structure is known', async () => {
+  const turn = { turnId: 'copied-turn', sealedTurn: true as const, settled: true };
+  const read: Message = { ...turn, id: 'read', role: 'tool', toolName: 'read_file', text: '' };
+  const spawn: Message = {
+    ...turn,
+    id: 'spawn',
+    role: 'tool',
+    toolName: 'spawn_agent',
+    presentation: 'standalone',
+    text: '',
+  };
+  const reply: Message = {
+    ...turn,
+    id: 'reply',
+    role: 'assistant',
+    finalReply: true,
+    text: '已读正文',
+  };
+  const user: Message = { ...turn, id: 'user', role: 'user', text: '原输入' };
+  const timing: Message = {
+    ...turn,
+    id: 'timing',
+    role: 'system',
+    systemKind: 'turn_timing',
+    turnStartedAtMs: 1000,
+    turnFinishedAtMs: 3000,
+    text: '',
+  };
+  const f = await fixture([read, reply, timing], false);
+  try {
+    await f.render({
+      traceTurns: true,
+      windowHistory: true,
+      historyStart: 'unconfirmed',
+      preserveReadingAnchor: true,
+      renderToolActivity: ([tool]) => <span data-tool-shape={tool!.id} />,
+    });
+    const disclosure = f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
+    await act(async () => disclosure.click());
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.textContent).toContain('已读正文');
+    expect(f.host.querySelectorAll('[data-tool-shape]')).toHaveLength(0);
+
+    await f.render({
+      messages: [user, read, spawn, reply, timing],
+      historyStart: 'included',
+      pendingTraceToolTurns: new Set([turn.turnId]),
+    });
+    expect(f.host.querySelectorAll('[data-tool-shape]')).toHaveLength(0);
+    await f.render({ pendingTraceToolTurns: undefined });
+    const rows = [...f.host.querySelectorAll('[data-tool-shape]')];
+    expect(rows.map((node) => node.getAttribute('data-tool-shape'))).toEqual(['read', 'spawn']);
+    expect(f.host.querySelector('button.agent-turn-summary')).toBe(disclosure);
+
+    await f.render({ pendingTraceToolTurns: new Set([turn.turnId]) });
+    expect([...f.host.querySelectorAll('[data-tool-shape]')]).toEqual(rows);
   } finally {
     await f.close();
   }
@@ -628,7 +763,7 @@ test.each([
   }
 });
 
-test('only replies from the first saved snapshot can wait for outputs', async () => {
+test('late outputs keep the historical reply and the settling live reply mounted', async () => {
   const reply: Message = {
     id: 'live',
     presentationKey: 'reply',
@@ -645,35 +780,58 @@ test('only replies from the first saved snapshot can wait for outputs', async ()
     settled: true,
     finalReply: true,
   };
-  const view = await fixture([history, reply], false);
-  const { InitialTurnOutputPresentationContext } = await import('../../src/desktop/Conversation');
-  function OutputGate() {
-    const release = useContext(InitialTurnOutputPresentationContext);
-    return <span data-output-gate={release ? 'waiting' : 'open'} />;
-  }
+  const historicalTurn: Message[] = [
+    {
+      ...history,
+      id: 'history-tool',
+      role: 'tool',
+      toolName: 'read_file',
+      finalReply: undefined,
+      text: 'A file was read.',
+    },
+    {
+      ...history,
+      id: 'history-timing',
+      role: 'system',
+      systemKind: 'turn_timing',
+      finalReply: undefined,
+      turnStartedAtMs: 1000,
+      turnFinishedAtMs: 3000,
+      text: '',
+    },
+    history,
+  ];
+  const view = await fixture([...historicalTurn, reply], false);
   try {
     await view.render({
       traceTurns: true,
       turnActivity: { turnId: 'run', status: 'running' },
-      renderTurnOutputs: () => <OutputGate />,
+      renderTurnOutputs: () => null,
     });
     const live = view.host.querySelector('[data-message-id="live"]');
     expect(live?.textContent).toContain('Live reply');
+    const historicalReply = view.host.querySelector('[data-message-id="history"]');
+    expect(historicalReply?.textContent).toContain('Historical reply');
     expect(
-      view.host.querySelector('[data-message-id="history"] [data-output-gate="waiting"]'),
+      historicalReply
+        ?.closest('.conversation-trace-turn')
+        ?.querySelector(':scope > .agent-turn-summary-row > button[aria-expanded="false"]'),
     ).not.toBeNull();
     const saved = { ...reply, id: 'saved', settled: true, finalReply: true };
     await view.render({
-      messages: [history, saved, { ...saved, id: 'new', presentationKey: 'new', turnId: 'new' }],
+      messages: [
+        ...historicalTurn,
+        saved,
+        { ...saved, id: 'new', presentationKey: 'new', turnId: 'new' },
+      ],
       turnActivity: { turnId: 'run', status: 'completed' },
+      renderTurnOutputs: ({ turnId }) => <span data-output={turnId}>Saved output</span>,
     });
     expect(view.host.querySelector('[data-message-id="saved"]')).toBe(live);
-    expect(live?.querySelector('[data-output-gate]')?.getAttribute('data-output-gate')).toBe(
-      'open',
-    );
-    expect(
-      view.host.querySelector('[data-message-id="new"] [data-output-gate="open"]'),
-    ).not.toBeNull();
+    expect(view.host.querySelector('[data-message-id="history"]')).toBe(historicalReply);
+    expect(live?.querySelector('[data-output="run"]')).not.toBeNull();
+    expect(historicalReply?.querySelector('[data-output="history"]')).not.toBeNull();
+    expect(view.host.querySelector('[data-message-id="new"] [data-output="new"]')).not.toBeNull();
   } finally {
     await view.close();
   }

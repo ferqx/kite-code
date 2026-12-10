@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import Ajv2020 from 'ajv/dist/2020';
 import standalone from 'ajv/dist/standalone';
@@ -58,7 +58,10 @@ function type(schema: Schema, root: string): string {
 const schemas = Object.fromEntries(
   Object.entries(apiSchemas).map(([name, value]) => [
     name,
-    z.toJSONSchema(value, name.startsWith('Trajectory') ? { reused: 'ref' } : {}),
+    z.toJSONSchema(
+      value,
+      name.startsWith('Trajectory') || name === 'ConversationWindow' ? { reused: 'ref' } : {},
+    ),
   ]),
 ) as Record<string, Schema>;
 // Schema selection only; all actual validation rules still come from the Service schema.
@@ -333,6 +336,10 @@ registerValidators('request', ['OutputLibraryQuery']);
 requestNames.push('OutputLibraryQuery');
 registerValidators('response', ['OutputLibraryRemoval']);
 responseNames.push('OutputLibraryRemoval');
+registerValidators('response', ['ConversationWindow']);
+responseNames.push('ConversationWindow');
+registerValidators('request', ['ConversationWindowQuery']);
+requestNames.push('ConversationWindowQuery');
 // Bundle only AJV's static runtime helpers; no AJV compiler or Function/eval enters the Client.
 const validatorTemp = mkdtempSync(resolve('packages/client/.validator-build-'));
 let validatorSource: string;
@@ -463,28 +470,44 @@ const outputs = {
   'packages/client/src/generated/validators.d.ts': `// Generated from apps/service/src/http/schema.\n${validatorDeclarations}\n`,
   'apps/service/generated/openapi.json': `${JSON.stringify({ openapi: '3.1.0', info: { title: 'Kite Agent API', version: '1.0.0' }, paths, components: { schemas: Object.fromEntries(Object.entries(schemas).map(([name, schema]) => [name, openApiReferences(schema, name)])) } }, null, 2)}\n`,
 };
-for (const [path, source] of Object.entries(outputs)) {
-  // The generated validator exceeds normal scan limits; format its stdin under the same JS rules.
-  const formatPath =
-    path === 'packages/client/src/generated/validators.js' ? 'http-schema-validators.js' : path;
-  const formatted = Bun.spawnSync(
-    [
-      './node_modules/.bin/biome',
-      'format',
-      `--files-max-size=${Math.max(1048576, Buffer.byteLength(source) + 1)}`,
-      `--stdin-file-path=${formatPath}`,
-    ],
-    { stdin: new TextEncoder().encode(source), stdout: 'pipe', stderr: 'pipe' },
-  );
-  if (formatted.exitCode !== 0) throw new Error(formatted.stderr.toString());
-  const content = formatted.stdout.toString();
-  if (!content.trim()) throw new Error(`Generated API output is empty: ${path}`);
-  const destination = resolve(path);
-  if (process.argv.includes('--check')) {
-    if (readFileSync(destination, 'utf8') !== content)
-      throw new Error(`Generated API drift: ${path}`);
-  } else {
-    mkdirSync(dirname(destination), { recursive: true });
-    writeFileSync(destination, content);
+const formatDirectory = mkdtempSync(resolve('packages/client/.validator-format-'));
+try {
+  for (const [path, source] of Object.entries(outputs)) {
+    // The checked-in validator is excluded from Biome. Format a temporary file
+    // to keep its multi-megabyte contents out of the Windows subprocess pipe.
+    const formatPath = join(
+      formatDirectory,
+      path === 'packages/client/src/generated/validators.js'
+        ? 'http-schema-validators.js'
+        : basename(path),
+    );
+    try {
+      writeFileSync(formatPath, source);
+      const formatted = Bun.spawnSync(
+        [
+          './node_modules/.bin/biome',
+          'format',
+          '--write',
+          `--files-max-size=${Math.max(1048576, Buffer.byteLength(source) + 1)}`,
+          formatPath,
+        ],
+        { stdout: 'pipe', stderr: 'pipe' },
+      );
+      if (formatted.exitCode !== 0) throw new Error(formatted.stderr.toString());
+      const content = readFileSync(formatPath, 'utf8');
+      if (!content.trim()) throw new Error(`Generated API output is empty: ${path}`);
+      const destination = resolve(path);
+      if (process.argv.includes('--check')) {
+        if (readFileSync(destination, 'utf8') !== content)
+          throw new Error(`Generated API drift: ${path}`);
+      } else {
+        mkdirSync(dirname(destination), { recursive: true });
+        writeFileSync(destination, content);
+      }
+    } finally {
+      rmSync(formatPath, { force: true });
+    }
   }
+} finally {
+  rmdirSync(formatDirectory);
 }

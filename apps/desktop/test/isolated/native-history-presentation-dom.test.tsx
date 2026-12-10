@@ -49,6 +49,8 @@ function fixture(
     missingTools?: boolean;
     lateChild?: boolean;
     historyCatchup?: boolean;
+    unavailableModel?: boolean;
+    drafts?: Readonly<Record<string, string>>;
     recentTail?: boolean;
     permissionDuringCatchup?: boolean;
     openMessageFile?: () => Promise<NativeResult>;
@@ -105,6 +107,7 @@ function fixture(
   const historyReads: (() => void)[] = [];
   let historyTarget = 1;
   let releaseSelection: (() => void) | undefined;
+  let omitSelectionFromNextState = false;
   let failHistory = false;
   let connectionUnavailable = false;
   let holdMessages = false,
@@ -355,8 +358,13 @@ function fixture(
           );
         }
         case 'attach':
-        case 'state':
           return state();
+        case 'state': {
+          const value = state();
+          if (!omitSelectionFromNextState) return value;
+          omitSelectionFromNextState = false;
+          return { ...value, selection: undefined };
+        }
         case 'permission.mode': {
           expect(request.observationId).toBe(permissionRevision + 1);
           currentPermission = request.mode;
@@ -506,7 +514,7 @@ function fixture(
             workspaceId: 'w',
             rootSessionId: selected,
             revision: 1,
-            content: '',
+            content: options.drafts?.[selected] ?? '',
           };
         case 'conversation.branch':
           return {
@@ -526,6 +534,9 @@ function fixture(
             storeId: 'store',
             canWrite: false,
             defaultModelId: null,
+            ...(options.unavailableModel && selected === 'root'
+              ? { selectedModelId: 'removed-model' }
+              : {}),
             errors: [],
             models: [],
           };
@@ -695,7 +706,7 @@ function fixture(
       act(async () => {
         for (const release of pendingChildren.splice(0)) release();
       }),
-    async select(title: string) {
+    async select(title: string, beforePaint?: () => void) {
       await flushCacheCosts();
       await act(async () => {
         const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -703,6 +714,10 @@ function fixture(
         );
         expect(button).toBeDefined();
         button!.click();
+        if (beforePaint) {
+          await new Promise<number>((resolve) => dom.window.requestAnimationFrame(resolve));
+          beforePaint();
+        }
         await nextDesktopPresentation(dom);
       });
     },
@@ -726,6 +741,13 @@ function fixture(
       holdSelection = true;
     },
     releaseSelection: () => act(async () => releaseSelection?.()),
+    async publishDirectoryOnlyState() {
+      omitSelectionFromNextState = true;
+      await act(async () => {
+        for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
+      });
+      await until(() => !omitSelectionFromNextState);
+    },
     async stream(text: string) {
       releaseMessages = undefined;
       await act(async () => {
@@ -837,7 +859,7 @@ test('message file failures use the current conversation Toast and retire old fi
         viewSelection: expect.any(Number),
         messageId: 'final',
         path: 'missing.txt',
-        editor: 'vscode',
+        editor: 'auto',
       },
     ]);
     await act(async () => finish.shift()!(Error('file_editor_target_unavailable')));
@@ -866,7 +888,7 @@ test('message file failures use the current conversation Toast and retire old fi
         Object.assign(Error('fixture editor error'), { code: 'file_editor_open_failed' }),
       ),
     );
-    expect(toast()?.textContent).toContain('无法打开文件，请确认所选编辑器已安装。');
+    expect(toast()?.textContent).toContain('所选应用未能打开文件，请检查应用或在常规设置中更换。');
     expect(f.host.querySelector('.native-file-preview')).toBeNull();
     expect(opens()).toHaveLength(3);
   } finally {
@@ -1776,6 +1798,67 @@ test('cached history restores original nodes and local controls while the select
     expect(f.host.querySelector('.conversation-viewport')).toBe(viewport);
     expect(f.host.querySelector('.agent-turn-final')).toBe(reply);
     expect(f.host.textContent).not.toContain('Other ready');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a cached conversation with an unavailable model restores its own composer in the same commit', async () => {
+  const f = fixture(false, false, false, {
+    unavailableModel: true,
+    permissionDuringCatchup: true,
+    drafts: { root: 'Original unsent draft', other: 'Other unsent draft' },
+  });
+  try {
+    const prompt = () => f.host.querySelector<HTMLTextAreaElement>('.composer .prompt-editor');
+    await f.render();
+    await f.release('runs');
+    await f.release('tools');
+    await f.until(() => !!f.host.querySelector('.agent-turn-final') && !prompt()?.readOnly);
+    const targetViewport = f.host.querySelector('.conversation-viewport');
+    const permissionLabel = f.host.querySelector('[data-permission-trigger]')!.textContent;
+    expect(prompt()?.value).toBe('Original unsent draft');
+
+    await f.select('Other session');
+    await f.until(() => prompt()?.value === 'Other unsent draft');
+    f.holdNextSelection();
+    const beforeSelection = f.requests.length;
+    await f.select('Original', () => {
+      expect(f.requests.slice(beforeSelection)).toContainEqual(
+        expect.objectContaining({ method: 'select', sessionId: 'root' }),
+      );
+    });
+
+    expect(f.host.querySelector('.conversation-viewport')).toBe(targetViewport);
+    expect(f.host.querySelector('.conversation-loading')).toBeNull();
+    const targetEditor = prompt();
+    expect(targetEditor?.value).toBe('Original unsent draft');
+    expect(targetEditor?.readOnly).toBe(true);
+    const permission = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]');
+    expect(permission?.textContent).toBe(permissionLabel);
+    expect(permission?.getAttribute('aria-busy')).toBeNull();
+    expect(permission?.getAttribute('data-read-gated')).toBe('true');
+    expect(
+      f.host.querySelector<HTMLButtonElement>('.composer button[type="submit"]')?.disabled,
+    ).toBe(true);
+
+    await f.releaseSelection();
+    await f.until(() => f.pending('runs') > 0 && f.pending('tools') > 0);
+    expect(prompt()).toBe(targetEditor);
+    await f.release('runs');
+    await f.release('tools');
+    await f.until(() => prompt()?.readOnly === false);
+    expect(prompt()).toBe(targetEditor);
+    expect(targetEditor?.value).toBe('Original unsent draft');
+
+    await f.publishDirectoryOnlyState();
+    expect(f.host.querySelector('.session-row[aria-current="page"]')?.textContent).toBe('Original');
+    expect(f.host.querySelector('.conversation-viewport')).toBe(targetViewport);
+    expect(prompt()).toBe(targetEditor);
+    expect(targetEditor?.value).toBe('Original unsent draft');
+    expect(
+      f.host.querySelector<HTMLButtonElement>('.composer button[type="submit"]')?.disabled,
+    ).toBe(true);
   } finally {
     await f.close();
   }

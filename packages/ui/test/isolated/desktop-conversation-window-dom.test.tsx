@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
-import { act, type ComponentProps } from 'react';
+import { act, type ComponentProps, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
   Conversation as ConversationType,
   ReadingState,
 } from '../../src/desktop/Conversation';
+import { OutputFiles } from '../../src/desktop/OutputFiles';
 import type { Message } from '../../src/desktop/types';
 
 type Props = ComponentProps<typeof ConversationType>;
@@ -60,7 +61,8 @@ async function fixture(count = 220, holdAnimationFrames = false) {
   }
   const host = dom.window.document.getElementById('root')!;
   const rows = () => [...host.querySelectorAll<HTMLElement>('[data-conversation-entry-key]')];
-  const rowHeight = () => 30;
+  const rowHeight = (row: Element) =>
+    row.querySelector('[data-fixture-outputs], .turn-output-files') ? 85.25 : 30;
   let viewportHeight = 100;
   let viewportWidth = 800;
   if (holdAnimationFrames) {
@@ -71,7 +73,7 @@ async function fixture(count = 220, holdAnimationFrames = false) {
   const occupied = (row: Element) =>
     (row.getAttribute('aria-hidden') === 'true' &&
       Number.parseFloat((row as HTMLElement).style.height)) ||
-    rowHeight();
+    rowHeight(row);
   const isViewport = (node: HTMLElement) => node.classList.contains('conversation-viewport');
   const scrollPositions = new WeakMap<HTMLElement, number>();
   Object.defineProperties(dom.window.HTMLElement.prototype, {
@@ -88,6 +90,20 @@ async function fixture(count = 220, holdAnimationFrames = false) {
       },
     },
     clientWidth: { configurable: true, get: () => viewportWidth },
+    offsetTop: {
+      configurable: true,
+      get() {
+        const all = directRows();
+        const index = all.indexOf(this);
+        return index < 0 ? 0 : all.slice(0, index).reduce((size, row) => size + occupied(row), 0);
+      },
+    },
+    offsetHeight: {
+      configurable: true,
+      get() {
+        return directRows().includes(this) ? occupied(this) : 0;
+      },
+    },
     scrollHeight: {
       configurable: true,
       get() {
@@ -120,7 +136,7 @@ async function fixture(count = 220, holdAnimationFrames = false) {
         : this.classList.contains('reading-column')
           ? -(viewport?.scrollTop ?? 0)
           : 0;
-    const height = isViewport(this) ? viewportHeight : index >= 0 ? rowHeight() : 0;
+    const height = isViewport(this) ? viewportHeight : index >= 0 ? rowHeight(this) : 0;
     return {
       x: 0,
       y: top,
@@ -327,6 +343,41 @@ test('scrolling overflowing message markers keeps the transcript and highlight i
   }
 });
 
+test('a staged stopped Turn mounts its saved input when history expands without a scroll', async () => {
+  const f = await fixture(0);
+  const tail: Message[] = Array.from({ length: 6 }, (_, index) => ({
+    id: `a-${index}`,
+    role: 'assistant',
+    text: `Saved segment ${index}.`,
+    settled: true,
+  }));
+  const input: Message = {
+    id: 'stopped-input',
+    role: 'user',
+    settled: true,
+    text: 'Original input.',
+  };
+  try {
+    f.setViewportHeight(250);
+    await f.render({
+      messages: tail,
+      traceTurns: true,
+      windowHistory: true,
+      historyStart: 'unconfirmed',
+    });
+    const existing = f.host.querySelector('article[data-message-id="a-5"]');
+    expect(existing).not.toBeNull();
+    expect(f.viewport().scrollTop).toBe(0);
+    await f.render({ messages: [...messages(35), input, ...tail], historyStart: 'included' });
+    expect(f.row(input.id)?.textContent).toContain(input.text);
+    expect(f.row(input.id)!.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(f.viewport().scrollTop).toBeGreaterThan(0);
+    expect(f.host.querySelector('article[data-message-id="a-5"]')).toBe(existing);
+  } finally {
+    await f.close();
+  }
+});
+
 test('the complete timeline keeps its visible anchor through an update and a reopen', async () => {
   const f = await fixture(140);
   try {
@@ -472,6 +523,400 @@ test('an in-progress return stages the saved rows and immediately follows its fr
     });
     expect(f.host.textContent).toContain('streamed after return');
     expect(f.rows().length).toBeLessThan(30);
+  } finally {
+    await f.close();
+  }
+});
+
+test('ordinary desktop history reserves all read row heights before the first wheel', async () => {
+  const f = await fixture(60);
+  try {
+    await f.render({ windowHistory: true });
+    const viewport = f.viewport();
+    const total = viewport.scrollHeight;
+    expect(f.row('u-0')).toBeDefined();
+    expect(total).toBe(60 * 30);
+
+    await act(async () =>
+      viewport.dispatchEvent(new f.dom.window.WheelEvent('wheel', { deltaY: -450, bubbles: true })),
+    );
+    await f.scroll(viewport.scrollTop - 450);
+    const anchor = f.row('u-41')!;
+    const offset = anchor.getBoundingClientRect().top;
+    expect(viewport.scrollHeight).toBe(total);
+
+    await f.render({ messages: messages(61) });
+    expect(viewport.scrollHeight).toBe(total + 30);
+    expect(anchor.getBoundingClientRect().top).toBe(offset);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a measured desktop window preserves total height while mounting different rows', async () => {
+  const count = 220;
+  const history = messages(count);
+  const f = await fixture(count);
+  try {
+    await f.reopen(
+      {
+        top: count * 30 - 100,
+        follow: true,
+        expanded: {},
+        rowLayout: {
+          width: 800,
+          viewportHeight: 100,
+          columnTop: 0,
+          pixelRatio: f.dom.window.devicePixelRatio,
+          keys: history.map(({ id }) => id),
+          offsets: history.map((_, index) => index * 30),
+          heights: history.map(() => 30),
+          rowEnd: count * 30,
+        },
+      },
+      { windowHistory: true },
+    );
+    const total = f.viewport().scrollHeight;
+    expect(total).toBe(count * 30);
+    for (const top of [3000, 0, total]) {
+      await f.scroll(top);
+      expect(f.viewport().scrollHeight).toBe(total);
+      expect(f.rows().length).toBeLessThan(30);
+    }
+    await f.scroll(3010);
+    const anchor = f.row('u-100');
+    expect(anchor?.getBoundingClientRect().top).toBe(-10);
+    f.setViewportWidth(700);
+    await act(async () => f.resize());
+    expect(f.viewport().scrollHeight).toBe(total);
+    expect(anchor?.getBoundingClientRect().top).toBe(-10);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the active viewport sheds rows in both directions and still selects the complete history', async () => {
+  const f = await fixture(220);
+  try {
+    await f.render({
+      windowHistory: true,
+      forkDivider: { afterMessageId: 'u-120' },
+    });
+    expect(f.row('u-219')).toBeTruthy();
+    expect(f.row('u-0')).toBeUndefined();
+    expect(f.rows().length).toBeLessThan(30);
+    await f.scroll(0);
+    expect(f.row('u-0')).toBeTruthy();
+    expect(f.row('u-219')).toBeUndefined();
+    expect(f.rows().length).toBeLessThan(30);
+    await f.scroll(f.viewport().scrollHeight);
+    expect(f.row('u-219')).toBeTruthy();
+    expect(f.row('u-0')).toBeUndefined();
+    const allText = await f.selectAll();
+    expect(allText).toContain('History #0 marker.');
+    expect(allText).toContain('History #219 marker.');
+    expect(f.host.querySelector('[data-fork-divider]')).toBeTruthy();
+    f.dom.window.document.getSelection()!.removeAllRanges();
+    await f.scroll(0);
+    expect(f.row('u-0')).toBeTruthy();
+    expect(f.row('u-219')).toBeUndefined();
+    expect(f.rows().length).toBeLessThan(30);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a cold suffix opens at the scroll end once it fills the viewport, before the final prepend', async () => {
+  const f = await fixture(10, true);
+  const history = messages(10);
+  try {
+    await f.render({
+      messages: history.slice(-3),
+      windowHistory: true,
+      historyStart: 'unconfirmed',
+      earlierHistoryPending: true,
+    });
+    const viewport = f.viewport();
+    const tail = f.row('u-9');
+    expect(viewport.scrollTop).toBe(0);
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(true);
+    expect(tail?.getBoundingClientRect().bottom).toBe(90);
+    await f.render({ messages: history.slice(-7) });
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(viewport.scrollTop).toBe(110);
+    expect(f.row('u-9')).toBe(tail);
+    expect(f.row('u-9')?.getBoundingClientRect().bottom).toBe(100);
+    await f.render({ messages: history, historyStart: 'included', earlierHistoryPending: false });
+    expect(viewport.scrollTop).toBe(200);
+    expect(f.row('u-9')).toBe(tail);
+    expect(f.row('u-9')?.getBoundingClientRect().bottom).toBe(100);
+
+    await f.unmount();
+    await f.reopen();
+    expect(f.viewport().hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(f.row('u-9')?.getBoundingClientRect().bottom).toBe(100);
+
+    await f.render({ messages: messages(11) });
+    expect(f.viewport().scrollTop).toBe(230);
+    expect(f.row('u-10')?.getBoundingClientRect().bottom).toBe(100);
+
+    await f.reopen({ top: 0, follow: false, expanded: {} });
+    expect(f.viewport().hasAttribute('data-opening-layout-pending')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a complete first page starts at its natural top on open and return', async () => {
+  const f = await fixture(1, true);
+  try {
+    await f.render({ windowHistory: true, historyStart: 'included', retainedPresentation: true });
+    expect(f.row('u-0')?.getBoundingClientRect().top).toBe(0);
+    await f.unmount();
+    await f.reopen();
+    expect(f.row('u-0')?.getBoundingClientRect().top).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a paginated history that fits opens from the top when its final prepend arrives', async () => {
+  const f = await fixture(3, true);
+  const history = messages(3);
+  try {
+    await f.render({
+      messages: history.slice(-1),
+      windowHistory: true,
+      historyStart: 'unconfirmed',
+      earlierHistoryPending: true,
+      retainedPresentation: true,
+    });
+    const tail = f.row('u-2');
+    expect(f.viewport().hasAttribute('data-opening-layout-pending')).toBe(true);
+    expect(tail?.getBoundingClientRect().bottom).toBe(30);
+    await f.render({ messages: history, historyStart: 'included', earlierHistoryPending: false });
+    expect(f.row('u-2')).toBe(tail);
+    expect(f.viewport().hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(f.row('u-0')?.getBoundingClientRect().top).toBe(0);
+    expect(tail?.getBoundingClientRect().bottom).toBe(90);
+    await f.unmount();
+    await f.reopen();
+    expect(f.row('u-0')?.getBoundingClientRect().top).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a short opening with a verified input paints before the gap and keeps its anchor as history grows', async () => {
+  const f = await fixture(7, true);
+  const history = messages(7);
+  try {
+    await f.render({
+      messages: [history[1]!, history[6]!],
+      openingInputIds: new Set(['u-1']),
+      windowHistory: true,
+      historyStart: 'unconfirmed',
+      earlierHistoryPending: true,
+    });
+    const viewport = f.viewport();
+    const input = f.row('u-1');
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(input?.getBoundingClientRect().top).toBe(0);
+    await f.render({
+      messages: history,
+      openingInputIds: undefined,
+      historyStart: 'included',
+      earlierHistoryPending: false,
+    });
+    expect(f.row('u-1')).toBe(input);
+    expect(viewport.scrollTop).toBe(30);
+    expect(input?.getBoundingClientRect().top).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an input projected across a gap reveals its tools and prose together when the pages reach it', async () => {
+  const f = await fixture(3, true);
+  const input: Message = {
+    id: 'input',
+    role: 'user',
+    turnId: 'run',
+    text: 'Original input',
+    settled: true,
+  };
+  const tool: Message = {
+    id: 'tool',
+    role: 'tool',
+    turnId: 'run',
+    toolName: 'files.read',
+    presentation: 'exploration',
+    text: 'Saved tool result',
+    status: 'completed',
+    settled: true,
+  };
+  const prose: Message = {
+    id: 'prose',
+    role: 'assistant',
+    turnId: 'run',
+    text: 'Saved prose before the tools',
+    settled: true,
+  };
+  const terminal: Message = {
+    id: 'terminal',
+    role: 'system',
+    turnId: 'run',
+    text: '',
+    settled: true,
+    systemKind: 'turn_terminal',
+    turnTerminalStatus: 'cancelled',
+  };
+  const needs: boolean[] = [];
+  try {
+    await f.render({ messages: [], loading: true, windowHistory: true });
+    await f.unmount();
+    expect(f.saved).toBeUndefined();
+    await f.reopen(undefined, {
+      messages: [input, tool, terminal],
+      loading: false,
+      openingInputIds: new Set([input.id]),
+      traceTurns: true,
+      windowHistory: true,
+      historyStart: 'unconfirmed',
+      earlierHistoryPending: true,
+      onOpeningNeedsHistory: (value) => needs.push(value),
+      renderToolActivity: (group) => (
+        <button type="button" data-saved-tool={group[0]?.id}>
+          {group[0]?.text}
+        </button>
+      ),
+    });
+    expect(f.viewport().hasAttribute('data-opening-layout-pending')).toBe(true);
+    expect(needs.at(-1)).toBe(true);
+    await f.unmount();
+    expect(f.saved).toBeUndefined();
+    await f.reopen();
+    await f.render({ messages: [input, prose, tool, terminal] });
+    const viewport = f.viewport();
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(true);
+    expect(needs.at(-1)).toBe(true);
+    await f.render({ openingInputIds: undefined });
+    expect(viewport.hasAttribute('data-opening-layout-pending')).toBe(false);
+    expect(viewport.querySelector('[data-message-id="prose"]')?.textContent).toContain(prose.text);
+    expect(viewport.querySelector('[data-saved-tool="tool"]')?.textContent).toBe(tool.text);
+    expect(needs.at(-1)).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a larger viewport starts at the top once the whole conversation fits', async () => {
+  const f = await fixture(4, true);
+  try {
+    await f.render({ windowHistory: true, historyStart: 'included' });
+    const first = f.row('u-0');
+    expect(f.viewport().scrollTop).toBe(20);
+    f.setViewportHeight(160);
+    await act(async () => f.resize());
+    expect(f.viewport().scrollTop).toBe(0);
+    expect(f.row('u-0')).toBe(first);
+    expect(first?.getBoundingClientRect().top).toBe(0);
+    expect(f.row('u-3')?.getBoundingClientRect().bottom).toBe(120);
+  } finally {
+    await f.close();
+  }
+});
+
+test('output cards and the following viewport commit together before ResizeObserver', async () => {
+  const f = await fixture(9, true);
+  const history = [
+    ...messages(9),
+    {
+      id: 'reply',
+      role: 'assistant' as const,
+      turnId: 'completed-run',
+      settled: true,
+      finalReply: true,
+      text: 'Saved reply.',
+    },
+  ];
+  let showFiles: () => void = () => {};
+  function LateOutputs() {
+    const [ready, setReady] = useState(false);
+    useLayoutEffect(() => {
+      showFiles = () => setReady(true);
+    }, []);
+    return (
+      <OutputFiles
+        onOpen={() => {}}
+        onSave={() => {}}
+        items={
+          ready
+            ? [
+                {
+                  storeId: 'store',
+                  sessionId: 'session',
+                  ownerRunId: 'completed-run',
+                  fileId: 'output',
+                  locator: { kind: 'delivery', key: 'delivery/output' },
+                  name: 'Output.txt',
+                  mediaType: 'text/plain',
+                  size: '5',
+                  publishedAt: '',
+                },
+              ]
+            : []
+        }
+      />
+    );
+  }
+  try {
+    await f.render({
+      messages: history,
+      traceTurns: true,
+      windowHistory: true,
+      renderTurnOutputs: () => <LateOutputs />,
+    });
+    const viewport = f.viewport();
+    const before = viewport.scrollTop;
+    await act(async () => showFiles());
+    expect(viewport.querySelector('.output-file-card')).not.toBeNull();
+    expect(viewport.scrollTop - before).toBe(55.25);
+    expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('late output attachments reserve their fractional height and keep the reader on the next message', async () => {
+  const f = await fixture();
+  const history = messages(220);
+  history.splice(210, 0, {
+    id: 'reply-with-outputs',
+    role: 'assistant',
+    turnId: 'completed-output-run',
+    settled: true,
+    finalReply: true,
+    text: 'The output will appear below this reply.',
+  });
+  try {
+    await f.render({ messages: history, traceTurns: true, windowHistory: true });
+    const viewport = f.viewport();
+    await f.scroll(viewport.scrollTop - 230);
+    const anchor = f.row('u-211')!;
+    expect(anchor).toBeDefined();
+    await f.scroll(viewport.scrollTop + anchor.getBoundingClientRect().top + 7);
+    expect(anchor.getBoundingClientRect().top).toBe(-7);
+    const previousHeight = viewport.scrollHeight;
+    await f.render({
+      renderTurnOutputs: ({ turnId }) =>
+        turnId === 'completed-output-run' ? <div data-fixture-outputs="">Output files</div> : null,
+    });
+    await act(async () => f.resize());
+    expect(viewport.querySelector('[data-fixture-outputs]')).not.toBeNull();
+    expect(f.row('u-211')).toBe(anchor);
+    expect(anchor.getBoundingClientRect().top).toBe(-7);
+    expect(viewport.scrollHeight - previousHeight).toBe(55.25);
   } finally {
     await f.close();
   }

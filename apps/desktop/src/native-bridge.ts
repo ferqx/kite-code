@@ -163,6 +163,12 @@ export type NativeAnswerMetadata = {
 };
 
 export const nativeChannel = 'kite:native:request';
+export const recentConversationWindowRows = 24;
+
+export function recentHistoryAfterSeq(upperSeq: string) {
+  const upper = BigInt(upperSeq);
+  return upper > 320n ? String(upper - 48n) : undefined;
+}
 export const nativeEventChannel = 'kite:native:changed';
 export const nativeThemeChannel = 'kite:native:theme';
 export const nativeClipboardChannel = 'kite:native:clipboard';
@@ -280,6 +286,7 @@ export type NativeSelection = {
   readonly canReadModelOutput: boolean;
   readonly canReadWebSearchEvidence?: boolean;
   readonly canReadHistoryPreviews?: boolean;
+  readonly canReadConversationWindow?: boolean;
   readonly canReadModelInput?: boolean;
   readonly canReadTrajectory?: boolean;
   readonly canReadPermissionGrants?: boolean;
@@ -1278,6 +1285,8 @@ export type NativeRequest =
       upperSeq?: string;
       limit?: number;
       previews?: true;
+      window?: true;
+      beforeSeq?: string;
       /** First page may reconcile a cached reading against the newly admitted View. */
       resume?: { afterCursor: string; upperCursor: string };
       changes?: { afterCursor: string; upperCursor: string };
@@ -1456,6 +1465,16 @@ export type NativeResult =
       messages: Message[];
       nextAfterSeq: string | null;
       highWaterSeq: string;
+      window?: {
+        snapshotCursor: string;
+        nextBeforeSeq: string | null;
+        openingInputs?: Message[];
+        openingOutputs?: import('./output-files-bridge').NativeOpeningOutputs;
+        runs: import('./tool-messages-bridge').NativeRunFact[];
+        tools: import('./tool-messages-bridge').NativeToolMessageFact[];
+        executions: import('./tool-messages-bridge').NativeToolExecution[];
+        reviews: import('@kite-ai/client').Interaction[];
+      };
       changes?: {
         afterCursor: string;
         upperCursor: string;

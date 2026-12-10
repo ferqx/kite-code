@@ -26,7 +26,6 @@ export { ChildAgentCreationLine, ChildAgentOperationGroup } from './ChildAgentCr
 export {
   Conversation,
   ConversationTurnElementContext,
-  InitialTurnOutputPresentationContext,
 } from './Conversation';
 export { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
 export {
@@ -117,6 +116,7 @@ export {
   TooltipProvider,
   TooltipTrigger,
 } from './components/ui/tooltip';
+export type { ConversationHistoryStart } from './conversation-window';
 export { DockSectionHeading } from './DockSectionHeading';
 export { DesktopDiagnosticsProvider, useDesktopDiagnostics } from './diagnostics';
 export { CommittedErrorFeedback, ErrorFeedbackContext, useErrorFeedback } from './error-feedback';

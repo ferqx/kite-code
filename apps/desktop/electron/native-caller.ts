@@ -8,6 +8,7 @@ import {
   type AgentClient,
   type AppliedCursor,
   ClientError,
+  type ConversationWindow,
   type CreateWorkspaceRequest,
   type InputFileReference,
   interactionAttachment,
@@ -46,10 +47,10 @@ import type {
   NativeSessionSubmission,
   NativeState,
 } from '../src/native-bridge';
+import { recentConversationWindowRows, recentHistoryAfterSeq } from '../src/native-bridge';
 import type { NativeBrowserRestoreScope } from '../src/native-browser-bridge';
 import { NativeDisplayCache } from '../src/native-display-cache';
 import { nativeHasUnsettledWork } from '../src/native-execution-observation';
-import { recentHistoryAfterSeq } from '../src/native-history';
 import { previousSessionEffort } from '../src/native-model-preference-bridge';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
 import {
@@ -88,6 +89,7 @@ import {
 import { NativeConfiguration } from './configuration';
 import { NativeContext } from './context';
 import { NativeConversation } from './conversation';
+import { nativeConversationWindow, verifyNativeConversationWindow } from './conversation-window';
 import {
   type DesktopFileApplicationHost,
   DesktopFileApplications,
@@ -329,6 +331,7 @@ export class NativeCaller {
     selection: number;
     epoch: number;
     abort: AbortController;
+    opening?: { promise: Promise<DesktopSnapshot>; resolve(snapshot: DesktopSnapshot): void };
     prepared?: {
       storeId: string;
       sessionId: string;
@@ -337,9 +340,11 @@ export class NativeCaller {
       upperSeq: string;
       afterSeq: string;
       abort: AbortController;
-      messages: Promise<Message[] | undefined>;
+      messages?: Promise<Message[] | undefined>;
+      window?: Promise<ConversationWindow | undefined>;
     };
   };
+  private openingHistory?: { selection: number; epoch: number; snapshot: DesktopSnapshot };
   private historyEpoch = 0;
   private historyHead?: {
     sessionId: string;
@@ -358,6 +363,7 @@ export class NativeCaller {
         abort: AbortController;
         effectiveLimit?: number;
         baseline?: HistoryBaselineRead;
+        window?: { cursor: string; beforeSeq: string | null; rows: Message[][] };
       }
     | undefined;
   private inputDirectory: { readId: string; abort: AbortController } | undefined;
@@ -458,9 +464,10 @@ export class NativeCaller {
       readContextOnSelect: false,
       readActiveCommandOnSelect: true,
       lightweightSessionState: true,
-      onOriginalSelectionView: (view) => this.prepareRecentHistory(view),
+      onOriginalSelectionView: (view, generation) => this.prepareRecentHistory(view, generation),
       onSnapshot: (snapshot) => {
         if (snapshot.sessionId === this.selected) {
+          this.openingHistory = undefined;
           if (
             this.lastView?.selection === this.selection &&
             this.lastView.snapshot.view.session.contextSelectionId !==
@@ -593,6 +600,10 @@ export class NativeCaller {
           this.callerJournal?.rejectUndispatched(commandId, verify);
         },
       },
+      (window, item) =>
+        this.selected === item.rootSession.id && !this.permissionUnavailable
+          ? this.outputDisplayVersions.opening(item.rootSession.id, window, item)
+          : undefined,
     );
     this.outputSources = new NativeOutputSources(client, () => {
       const info = this.client.serverInfo;
@@ -1273,6 +1284,9 @@ export class NativeCaller {
         selection: this.selection,
         epoch: this.historyEpoch,
         abort: new AbortController(),
+        ...(this.client.serverInfo.capabilities.includes('conversation_window')
+          ? { opening: Promise.withResolvers<DesktopSnapshot>() }
+          : {}),
       };
     }
     // Share the original activation outcome, including a lost reply or failure.
@@ -1287,7 +1301,7 @@ export class NativeCaller {
     this.recentHistory = undefined;
   }
 
-  private prepareRecentHistory(view: SessionView) {
+  private prepareRecentHistory(view: SessionView, originalGeneration?: number) {
     const read = this.recentHistory;
     const session = view.session;
     if (
@@ -1301,6 +1315,7 @@ export class NativeCaller {
     )
       return;
     const afterSeq = recentHistoryAfterSeq(session.nextSeq);
+    const window = this.client.serverInfo?.capabilities.includes('conversation_window');
     const key = JSON.stringify([
       this.generation,
       view.storeId,
@@ -1309,7 +1324,13 @@ export class NativeCaller {
       this.historyEpoch,
       true,
     ]);
-    if (!afterSeq || this.historyResume.has(key)) return;
+    const liveWindow =
+      window &&
+      view.runs.some(
+        (run) => run.isActive && run.sessionId === session.id && run.originStoreId === view.storeId,
+      );
+    const canResume = this.historyResume.has(key);
+    if ((!afterSeq && !window) || (canResume && !liveWindow)) return;
     const previous = read.prepared;
     if (
       previous?.cursor === view.snapshotCursor &&
@@ -1319,6 +1340,7 @@ export class NativeCaller {
       return;
     previous?.abort.abort();
     const abort = new AbortController();
+    const signal = AbortSignal.any([read.abort.signal, abort.signal, AbortSignal.timeout(8_000)]);
     // Adoption still requires the renderer's ordinary selection at this exact View.
     read.prepared = {
       storeId: view.storeId,
@@ -1326,18 +1348,75 @@ export class NativeCaller {
       cursor: view.snapshotCursor,
       contextSelectionId: session.contextSelectionId,
       upperSeq: session.nextSeq,
-      afterSeq,
+      afterSeq: afterSeq ?? '0',
       abort,
-      messages: this.client
-        .listMessages(session.id, {
-          afterSeq,
-          upperSeq: session.nextSeq,
-          limit: 200,
-          previews: true,
-          signal: AbortSignal.any([read.abort.signal, abort.signal, AbortSignal.timeout(8_000)]),
-        })
-        .catch(() => undefined),
+      ...(window
+        ? {
+            window: this.client
+              .readConversationWindow(
+                session.id,
+                {
+                  storeId: view.storeId,
+                  contextSelectionId: session.contextSelectionId,
+                  upperSeq: session.nextSeq,
+                  limit: recentConversationWindowRows,
+                },
+                { signal },
+              )
+              .catch(() => undefined),
+          }
+        : {
+            messages: this.client
+              .listMessages(session.id, {
+                afterSeq,
+                upperSeq: session.nextSeq,
+                limit: 200,
+                previews: true,
+                signal,
+              })
+              .catch(() => undefined),
+          }),
     };
+    const pending = read.prepared;
+    if (!canResume && read.opening && originalGeneration !== undefined && pending.window) {
+      void pending.window.then((window) => {
+        if (
+          !window?.messages.some(
+            (message) =>
+              (message.role === 'assistant' || message.role === 'user') &&
+              message.content.length > 0,
+          ) ||
+          read !== this.recentHistory ||
+          pending !== read.prepared ||
+          read.abort.signal.aborted ||
+          this.observationUnavailable ||
+          this.selected !== session.id ||
+          this.selection !== read.selection ||
+          this.historyEpoch !== read.epoch ||
+          this.controller.snapshot?.sessionId === session.id
+        )
+          return;
+        const snapshot: DesktopSnapshot = {
+          sessionId: session.id,
+          generation: originalGeneration,
+          view,
+          publicViews: [],
+          interactions: [],
+          interactionsAfterId: null,
+        };
+        this.openingHistory = { selection: read.selection, epoch: read.epoch, snapshot };
+        read.opening?.resolve(snapshot);
+      });
+    }
+  }
+  private openingSnapshot() {
+    const opening = this.openingHistory;
+    return !this.observationUnavailable &&
+      opening?.selection === this.selection &&
+      opening.epoch === this.historyEpoch &&
+      opening.snapshot.sessionId === this.selected
+      ? opening.snapshot
+      : undefined;
   }
   private prepareWorkspaceBranch(
     generation: number,
@@ -2679,7 +2758,11 @@ export class NativeCaller {
     };
   }
   state(): NativeState {
-    const { snapshot, unavailable, viewLoading } = this.observedSelection();
+    const observedSelection = this.observedSelection();
+    const opening = !observedSelection.snapshot ? this.openingSnapshot() : undefined;
+    const snapshot = observedSelection.snapshot ?? opening;
+    const unavailable = observedSelection.unavailable || !!opening;
+    const viewLoading = observedSelection.viewLoading || !!opening;
     const workspaceGit = this.workspaceChanges.selectedOverview();
     const selection =
       snapshot && this.selected === snapshot.sessionId
@@ -2696,6 +2779,8 @@ export class NativeCaller {
             canReadHistoryPreviews:
               this.client.serverInfo!.capabilities.includes('session_state') &&
               this.client.serverInfo!.capabilities.includes('message_changes'),
+            canReadConversationWindow:
+              this.client.serverInfo!.capabilities.includes('conversation_window'),
             canReadModelInput: this.client.serverInfo!.capabilities.includes('model_inputs'),
             canReadTrajectory: this.client.serverInfo!.capabilities.includes('trajectory'),
             canReadPermissionGrants:
@@ -3350,9 +3435,14 @@ export class NativeCaller {
     const localDraftRequest =
       request.method === 'draft.read' ||
       (request.method === 'draft.write' && !request.outputFiles?.length);
+    const openingDraft =
+      request.method === 'draft.read' && request.sessionId === this.selected
+        ? this.openingSnapshot()
+        : undefined;
     if (request.method === 'draft.read' || request.method === 'draft.write')
       this.assertDraftAssociationLive(request.sessionId);
     if (
+      !openingDraft &&
       !(localDraftRequest && this.retainedLocalDraftView(request.sessionId)) &&
       !request.method.startsWith('background.') &&
       !request.method.startsWith('interactionHistory.') &&
@@ -4196,6 +4286,16 @@ export class NativeCaller {
       case 'background.child.text':
         result = await background.childText(request.handle, request.offset);
         break;
+      case 'background.child.model.open':
+        result = await background.childModelOpen(request.handle, request.readId);
+        break;
+      case 'background.child.model.read':
+        result = background.childModelRead(request);
+        break;
+      case 'background.child.model.close':
+        background.childModelClose(request.readId);
+        result = null;
+        break;
       case 'background.child.image.open':
         result = await background.childImageOpen(request.handle, request.readId, request.index);
         break;
@@ -4904,11 +5004,11 @@ export class NativeCaller {
         }
         this.releaseReads(false, true);
         this.lastView = undefined;
+        this.openingHistory = undefined;
         this.contextWorkspace = undefined;
         this.resetModelRetryHistory();
         this.selection++;
         this.selected = request.sessionId;
-        void this.conversation.worktrees?.readHistory(request.sessionId);
         this.activation =
           request.activationId === undefined
             ? undefined
@@ -4923,6 +5023,14 @@ export class NativeCaller {
           .then(() => {
             if (this.selected === request.sessionId && this.selection === view) {
               this.permissionUnavailable = false;
+              const snapshot = this.controller.snapshot;
+              if (snapshot?.sessionId === request.sessionId)
+                this.contextWorkspace = {
+                  sessionId: request.sessionId,
+                  selection: view,
+                  workspaceId: snapshot.view.session.workspaceId,
+                };
+              void this.conversation.worktrees?.readHistory(request.sessionId);
               branchPreparation = this.prepareWorkspaceBranch(generation, request.sessionId, view);
             }
           })
@@ -4931,13 +5039,29 @@ export class NativeCaller {
               this.permissionUnavailable = true;
             throw error;
           });
-        this.refreshing = reading;
-        try {
-          await reading;
-        } finally {
+        const complete = reading.finally(() => {
           if (this.refreshing === reading) this.refreshing = undefined;
           if (this.refreshRequested && this.observer) this.scheduleRefresh(this.observer.signal);
+        });
+        this.refreshing = reading;
+        const opening = this.recentHistory?.opening;
+        if (opening) {
+          const first = await Promise.race([complete.then(() => undefined), opening.promise]);
+          this.assertGeneration(generation);
+          if (this.selected !== request.sessionId || view !== this.selection)
+            throw new ClientError('native_selection_changed');
+          if (first && this.openingSnapshot() === first) {
+            const publishOpeningSettlement = () => {
+              if (this.selected !== request.sessionId || this.selection !== view) return;
+              this.openingHistory = undefined;
+              this.changed();
+            };
+            void complete.then(publishOpeningSettlement, publishOpeningSettlement);
+            result = this.state();
+            break;
+          }
         }
+        await complete;
         const canPresent =
           this.client.serverInfo?.capabilities.includes('session_state') &&
           this.controller.snapshot?.sessionId === request.sessionId &&
@@ -5192,7 +5316,9 @@ export class NativeCaller {
             : this.lastView?.selection === this.selection &&
                 this.lastView.snapshot.sessionId === request.sessionId
               ? this.lastView.snapshot
-              : undefined;
+              : request.window
+                ? this.openingSnapshot()
+                : undefined;
         if (!snapshot || this.selected !== request.sessionId)
           throw new ClientError('native_selection_changed');
         if (request.expectedStoreId && request.expectedStoreId !== snapshot.view.storeId)
@@ -5232,6 +5358,105 @@ export class NativeCaller {
           };
         }
         const reading = this.messageRead!;
+        if (request.window) {
+          if (!this.client.serverInfo?.capabilities.includes('conversation_window'))
+            throw new ClientError('capability_unavailable');
+          const prepared = this.recentHistory;
+          const prefetched = prepared?.prepared;
+          const session = snapshot.view.session;
+          const signal = reading.abort.signal;
+          const fromSelection =
+            !request.beforeSeq &&
+            request.limit === recentConversationWindowRows &&
+            prefetched?.window &&
+            prepared?.selection === selection &&
+            prepared.epoch === historyEpoch &&
+            prefetched.storeId === snapshot.view.storeId &&
+            prefetched.sessionId === session.id &&
+            prefetched.contextSelectionId === session.contextSelectionId &&
+            prefetched.upperSeq === upperSeq
+              ? await prefetched.window
+              : undefined;
+          signal.throwIfAborted();
+          const window =
+            fromSelection &&
+            BigInt(fromSelection.snapshotCursor) >= BigInt(snapshot.view.snapshotCursor)
+              ? fromSelection
+              : await this.client.readConversationWindow(
+                  session.id,
+                  {
+                    storeId: snapshot.view.storeId,
+                    contextSelectionId: session.contextSelectionId,
+                    upperSeq,
+                    ...(request.beforeSeq ? { beforeSeq: request.beforeSeq } : {}),
+                    ...(request.limit ? { limit: request.limit } : {}),
+                  },
+                  { signal },
+                );
+          signal.throwIfAborted();
+          if (
+            this.messageRead !== reading ||
+            this.selected !== session.id ||
+            this.selection !== selection ||
+            this.historyEpoch !== historyEpoch
+          )
+            throw new ClientError('native_selection_changed');
+          verifyNativeConversationWindow(
+            window,
+            session,
+            snapshot.view.storeId,
+            snapshot.view.snapshotCursor,
+          );
+          if (prepared && prepared === this.recentHistory) this.closeRecentHistory();
+          const presentation = nativeConversationWindow(window);
+          const rows = window.messages.map((message) => structuredClone(message));
+          for (const message of rows) this.observedMessages.set(message.id, message);
+          for (const input of window.openingInputs ?? [])
+            this.observedMessages.set(input.id, input);
+          if (request.beforeSeq === undefined)
+            reading.window = {
+              cursor: snapshot.view.snapshotCursor,
+              beforeSeq: window.nextBeforeSeq,
+              rows: [rows],
+            };
+          else if (reading.window?.beforeSeq === request.beforeSeq) {
+            reading.window.rows.push(rows);
+            reading.window.beforeSeq = window.nextBeforeSeq;
+          } else reading.window = undefined;
+          if (reading.window?.beforeSeq === null) {
+            const all = reading.window.rows.reverse().flat();
+            this.observedMessages = new Map(all.map((row) => [row.id, row]));
+            if (!this.permissionUnavailable && !this.observationUnavailable) {
+              const key = JSON.stringify([
+                this.generation,
+                snapshot.view.storeId,
+                session.workspaceId,
+                session.id,
+                historyEpoch,
+                true,
+              ]);
+              this.historyResume.complete(key, reading.window.cursor, upperSeq, all);
+            }
+            this.startModelRetryHistoryAfterPage(snapshot.view);
+            reading.window = undefined;
+          }
+          result = {
+            messages: window.messages,
+            highWaterSeq: upperSeq,
+            nextAfterSeq: null,
+            window: {
+              snapshotCursor: window.snapshotCursor,
+              nextBeforeSeq: window.nextBeforeSeq,
+              openingInputs: window.openingInputs,
+              ...presentation,
+              openingOutputs:
+                this.permissionUnavailable || this.observationUnavailable
+                  ? undefined
+                  : this.outputDisplayVersions.opening(session.id, window),
+            },
+          };
+          break;
+        }
         const previews = request.changes
           ? this.client.serverInfo?.capabilities.includes('session_state') === true
           : !!request.previews;
@@ -6022,9 +6247,9 @@ export class NativeCaller {
         }
         this.assertDraftAssociationLive(request.sessionId);
         const originalSelection = this.selection;
-        const retained = localDraftRequest
-          ? this.retainedLocalDraftView(request.sessionId)
-          : undefined;
+        const retained =
+          openingDraft ??
+          (localDraftRequest ? this.retainedLocalDraftView(request.sessionId) : undefined);
         const snapshot = retained ?? this.writableScope(request.sessionId);
         if (
           request.workspaceId !== undefined &&

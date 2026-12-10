@@ -392,18 +392,30 @@ export async function verifyReplyMetadata(browser: Browser, url: URL) {
       await replyPage.evaluate(() => window.promptSendFixture.stream('新回复'));
       const reply = replyPage.locator('[data-message-id="reply-1"]');
       await reply.hover();
+      const spaceAfterContent = () =>
+        reply.evaluate((message) => {
+          const content =
+            message.querySelector(':scope > .turn-output-files') ??
+            message.querySelector('.typeset-chat')!;
+          const wrapper = message.closest('.agent-turn-body')!.getBoundingClientRect();
+          return wrapper.bottom - content.getBoundingClientRect().bottom;
+        });
+      const liveSpace = await spaceAfterContent();
       await replyPage.evaluate(() => window.promptSendFixture.stream('', true));
       await replyPage.waitForFunction(() => {
         const reply = document.querySelector('[data-message-id="reply-1"]');
         return reply && !reply.classList.contains('responding');
       });
       assert.equal(await reply.locator('.message-meta').count(), 0);
+      assert.ok(Math.abs((await spaceAfterContent()) - liveSpace) < 0.1);
       await replyPage.evaluate(() => window.promptSendFixture.finishStream());
       const metadata = reply.locator('.message-meta[data-default-visible]');
       await metadata.waitFor();
       await replyPage.mouse.move(0, 0);
       assert.equal(await metadata.evaluate((row) => getComputedStyle(row).opacity), '1');
       assert.equal(await metadata.locator('.message-copy').count(), 1);
+      assert.equal((await metadata.boundingBox())?.height, 28);
+      assert.ok(Math.abs((await spaceAfterContent()) - liveSpace) < 0.1);
       replyMetadataCases++;
     } finally {
       await replyPage.close();

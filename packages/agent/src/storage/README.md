@@ -68,6 +68,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 [真实Store回归](../../test/isolated/storage/message-changes.test.ts)核5001条后同seq更新、重放、新reader、依赖分页、无可见行的全局事件及失效；[输入接管](../../test/isolated/storage/human-work-control.test.ts)核旧处理记录在业务消息保存后沿增量取得准确替换证明。桌面基线、原子合并与恢复归[Native owner](../../../../apps/desktop/README.md)。
 
+桌面会话页在同一只读事务内核对选定上下文与消息上界。该事务查询不超过页容量加一的公共消息位置，以确定确有更早记录。只物化本页正文，按页内原来源 ID 批量读取 Run、Tool、Model 创建批次和已结算计划审阅。子详情还核对该派发记录、子会话、父会话和根工作区的关系。完整工具收据超限时只带可核实的身份和状态，详细内容沿原消息或执行读取。页内事实对应返回的 Store 快照游标。分页互不持锁，完整覆盖依旧由持久变更读取保证。[Store 入口](port.ts)
+
 全库扫描只投影游标、事件类型、会话和对象身份。另一会话的正文更新可以推进当前会话的覆盖游标，在这一批没有当前会话正文或展示依赖变更时立即返回空候选页。旧游标、历史回收和依赖变化仍沿同一读取规则核对。
 
 ## 消息首次记录时间
@@ -261,6 +263,10 @@ Run 的可选 `carrierExecutionId` 只来自原 Command、准确 child/report �
 Workspace 沿用原 profile 范围，核对 expectedStoreId；现有 Workspace 没有主体创建字段，不从 Session 推造所有权，合法空 Workspace 仍可列出。Session 仅列 root、未请求删除的记录，先核当前 Store 准入，再核对真实 `session.create` Command 的宿主主体；恢复保留的旧创建出处不要求等于当前 Store，并在 SQL 分页前执行 workspace 过滤。child 入口保持 Task/父视图的独立权限，不因目录分页扩大。旧 `listWorkspaces/listSessions` 是明确当前页内部接口，不能用它们的默认 100 项证明目录已经读完。
 
 [资料空间存储查询](sqlite/output-collection.ts)从主体的根会话沿原 carrier 查找可读的产物来源，扫描既有 delivery、兼容文本交付和 Fork 只读来源，按发布时间及稳定记录键分页。每会话输出索引的版本折叠面向会话摘要，资料空间保留仍登记的历史交付。目录移除在既有 `extension_record` 内以独立命名空间记录，按当前主体、原会话及交付记录键寻址。只在首个成功事务发出目录变化事件，查询在分页前过滤移除项。会话交付、原件引用及 Fork 来源仍沿原读取路径。
+
+[会话首屏文件投影](sqlite/conversation-outputs.ts)在消息窗口的原读事务内按 Run 读取现有交付索引。采纳文件元数据前核对主体、原来源和存储引用。折叠后的父子来源沿后台目录的原派发及 Run 校验。迟到或过期的派生索引留给独立读取，首屏查询无需重建它。兼容的旧文件沿同一文本交付及分页逻辑读取。
+
+首窗也在原读事务内按已返回轮次批量取得开场用户消息。沿当前公开历史范围核对受理命令、Run、子派发执行或封存来源。兼容旧 `child.start` 记录时，由输入的原执行来源及持久的父子归属核实关联。首窗可在该事务确定会话上界，补入的开场消息仍使用原物理位置和 ID。 [SQLite 窗口投影](sqlite/agent-result-display.ts)
 
 Session 每项附有限 `activity`：准确 active Run 优先、否则 latest Run 的 ID/status/isActive/是否仍有必需结果，未取消且越过停止边界的 accepted run.start/follow-up、同主体当前 Store 的 pending presentation Interaction 数量。没有 Run 不伪造完成，排队不替换尚活动的 Run。时间来自原 Session 最新 `message.updated` 或 `session.forked` 事件的私人 `kite.session-log@1.occurredAt`；旧／未知／损坏／非整数时间明确 null，不用读取时钟、Run 开始时间或其他会话时间填补。只读取有限字段，不公开原事件 payload、Run config 或输入。没有新增表／列、baseline checksum、Store major 或维护资产，冷读取不写事件。日志封存理由仍归[原决定](../../../../.agents/notes/implemented/architecture/2026-10-03-bounded-session-log-observation.md)，目录取舍见[本决定](../../../../.agents/notes/implemented/architecture/2026-10-08-session-directory-activity-observation.md)。
 

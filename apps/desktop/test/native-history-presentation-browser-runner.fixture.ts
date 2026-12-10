@@ -463,12 +463,12 @@ try {
         .filter({ hasText: 'REPLY-b-1' });
       await page.waitForFunction(() => window.historyPresentationFixture.pending().outputs === 1);
       await page.waitForFunction(() => {
-        const pending = window.outputFrames.find(
-          (frame) => frame.phase === 'slow' && frame.pending,
+        const readable = window.outputFrames.find(
+          (frame) => frame.phase === 'slow' && frame.visible && frame.files.length === 0,
         );
-        return pending && performance.now() - pending.time >= 220;
+        return readable && performance.now() - readable.time >= 220;
       });
-      assert.equal(await second.isVisible(), false);
+      assert.equal(await second.isVisible(), true);
       assert.equal(await second.locator('.output-file-card').count(), 0);
       await page.screenshot({ path: path.join(artifact, `outputs-${theme}-slow.png`) });
       await page.evaluate(() => window.historyPresentationFixture.release('outputs'));
@@ -581,14 +581,12 @@ try {
       const slow = frames.filter((frame) => frame.phase === 'slow');
       const warm = frames.filter((frame) => frame.phase === 'warm');
       const live = frames.filter((frame) => frame.phase === 'live');
-      assert.ok(cold.some((frame) => frame.pending && !frame.visible));
-      assert.deepEqual(cold.find((frame) => frame.visible)?.files, ['Output-a.pptx']);
+      assert.ok(cold.length > 0 && cold.every((frame) => frame.visible && !frame.pending));
+      assert.deepEqual(cold.at(-1)?.files, ['Output-a.pptx']);
       assert.deepEqual(warm[0]?.files, ['Output-a.pptx']);
       assert.ok(warm[0]?.visible);
-      const firstSlowReply = slow.findIndex((frame) => frame.visible);
-      assert.ok(firstSlowReply > 0);
-      assert.ok(slow.slice(firstSlowReply).every((frame) => frame.visible));
-      assert.deepEqual(slow[firstSlowReply]?.files, ['Output-b.pptx']);
+      assert.ok(slow.length > 0 && slow.every((frame) => frame.visible && !frame.pending));
+      assert.deepEqual(slow[0]?.files, []);
       assert.deepEqual(slow.at(-1)?.files, ['Output-b.pptx']);
       assert.ok(Math.abs(slow.at(-1)!.bottom) <= 1);
       assert.equal(new Set(slow.map((frame) => frame.node)).size, 1);
@@ -640,8 +638,8 @@ try {
       );
       assert.equal(
         await second.isVisible(),
-        false,
-        'a saved reply must wait for its files during history catchup',
+        true,
+        'a saved reply remains readable during history and file catchup',
       );
       assert.equal(
         await page.evaluate(() => window.historyPresentationFixture.pending().outputs),
@@ -664,15 +662,10 @@ try {
       const catchupFrames = await page.evaluate(() =>
         window.outputFrames.filter(({ phase }) => phase === 'slow'),
       );
-      const firstCatchupReply = catchupFrames.findIndex(({ visible }) => visible);
-      assert.ok(firstCatchupReply > 0);
-      const visibleCatchup = catchupFrames.slice(firstCatchupReply);
-      assert.ok(visibleCatchup.every(({ visible }) => visible));
-      assert.deepEqual(
-        visibleCatchup.map(({ files }) => files),
-        visibleCatchup.map(() => ['Output-b.pptx']),
-      );
-      assert.ok(Math.abs(catchupFrames.at(-1)!.bottom) <= 1, JSON.stringify(visibleCatchup));
+      assert.ok(catchupFrames.every(({ visible, pending }) => visible && !pending));
+      assert.deepEqual(catchupFrames[0]?.files, []);
+      assert.deepEqual(catchupFrames.at(-1)?.files, ['Output-b.pptx']);
+      assert.ok(Math.abs(catchupFrames.at(-1)!.bottom) <= 1, JSON.stringify(catchupFrames));
       assert.equal(new Set(catchupFrames.map(({ node }) => node)).size, 1);
       const catchupRequests = await page.evaluate(() =>
         window.historyPresentationFixture.events.filter(

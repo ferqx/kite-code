@@ -73,6 +73,7 @@ export function useNativeRuns({
   observationRevision,
   suspended = false,
   executionRuns,
+  windowRuns,
 }: {
   bridge?: NativeBridge;
   generation: number;
@@ -83,6 +84,7 @@ export function useNativeRuns({
   suspended?: boolean;
   /** Independently observed bounded execution facts; never enables the body reader. */
   executionRuns?: NativeSelection['runs'];
+  windowRuns?: readonly NativeRunFact[];
 }) {
   const storeId = selection?.storeId,
     sessionId = selection?.session.id,
@@ -117,8 +119,13 @@ export function useNativeRuns({
   );
   const [retryRevision, setRetryRevision] = useState(0);
   const observed = useMemo(
-    () => new Map((JSON.parse(view) as NativeRunFact[]).map((run) => [run.id, run])),
-    [view],
+    () =>
+      new Map(
+        [...(windowRuns ?? []), ...(JSON.parse(view) as NativeRunFact[])]
+          .filter((run) => run.sessionId === sessionId && run.originStoreId === storeId)
+          .map((run) => [run.id, run]),
+      ),
+    [view, windowRuns, sessionId, storeId],
   );
   const cache = useRef({
     scope,

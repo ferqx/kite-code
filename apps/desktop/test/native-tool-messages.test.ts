@@ -1290,6 +1290,38 @@ test('a saved settled tool keeps its row through unrelated updates and accepts e
   expect(project({ ...saved }, [fact], { ...owner, key: 'different-store' })).not.toBe(first);
 });
 
+test('prepended historical tool receipts keep persisted order across a cold open and a cached return', () => {
+  const presentation = new NativeToolPresentation();
+  const first = {
+    messageId: 'saved-read',
+    executionId: 'read',
+    definitionId: 'files.read',
+    definitionVersion: '5',
+    resultRevision: '1',
+    status: 'succeeded' as const,
+  };
+  const later = {
+    ...first,
+    messageId: 'saved-command',
+    executionId: 'command',
+    definitionId: 'shell.execute',
+    definitionVersion: '1',
+  };
+  const messages = [first, later].map((receipt) => ({
+    ...desktopToolMessage(receipt, receipt.messageId, ''),
+    turnId: 'run',
+    presentationKey: receipt.executionId,
+  }));
+  const known = [first, later];
+  const ids = (rows: typeof messages, facts = known) =>
+    presentation.project('session', rows, facts, []).map(({ id }) => id);
+  expect(ids(messages.slice(1), [later])).toEqual([later.messageId]);
+  const complete = [first.messageId, later.messageId];
+  expect(ids(messages)).toEqual(complete);
+  presentation.project('another-session', [], [], []);
+  expect(ids(messages)).toEqual(complete);
+});
+
 test('settled tool snapshots are charged at the active update, not on prose or navigation', () => {
   const presentation = new NativeToolPresentation();
   let estimated = 0;

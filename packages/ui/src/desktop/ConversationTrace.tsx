@@ -1,6 +1,6 @@
 import { ArrowDown01Icon, BulbIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, type ReactNode, useEffect, useId, useRef } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { NativeButton } from './components/ui/button';
 import {
   Trace,
@@ -160,7 +160,13 @@ export function ConversationTrace({
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
 }) {
   const first = steps[0];
-  const grouped = steps.length > 1;
+  // Late reads can temporarily hide a step. Once this segment has a group
+  // disclosure it owns that disclosure until the segment itself is retired.
+  const committedGroup = useRef(false);
+  const grouped = steps.length > 1 || committedGroup.current;
+  useLayoutEffect(() => {
+    if (steps.length > 1) committedGroup.current = true;
+  }, [steps.length]);
   const singleTool = !grouped && first?.role === 'tool' ? first : undefined;
   const completedTitle =
     summarizeTools && singleTool ? completedToolSummary(singleTool) : undefined;

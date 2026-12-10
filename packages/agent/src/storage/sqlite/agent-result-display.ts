@@ -413,17 +413,95 @@ export function readPublicMessages(
   ids?: string[],
   newestFirst = false,
 ): MessageRecord[] {
-  const rows = db.rows(
-    ...publicMessagePositions(db, sessionId, afterSeq, upperSeq, limit, ids, newestFirst),
+  return projectPublicMessages(
+    db,
+    sessionId,
+    db.rows(...publicMessagePositions(db, sessionId, afterSeq, upperSeq, limit, ids, newestFirst)),
   );
+}
+
+export function readPublicMessageWindow(
+  db: SqliteOperations,
+  sessionId: string,
+  upperSeq: string,
+  limit: number,
+) {
+  const positions = db.rows(
+    ...publicMessagePositions(db, sessionId, '0', upperSeq, limit + 1, undefined, true),
+  );
+  const hasEarlier = positions.length > limit;
+  if (hasEarlier) positions.pop();
+  return { messages: projectPublicMessages(db, sessionId, positions), hasEarlier };
+}
+
+/** Use the originating applied input for each represented Run, including sealed copies. */
+export function readConversationOpeningInputs(
+  db: SqliteOperations,
+  sessionId: string,
+  upperSeq: string,
+  messages: readonly MessageRecord[],
+): MessageRecord[] {
+  if (!messages.length) return [];
+  const visible = conversationHistoryWhere(db, sessionId, 'stored.seq');
+  return db.messageRecords(
+    db.rows(
+      `WITH represented AS (
+        SELECT DISTINCT coalesce(source.run_id, visible.run_id) AS run_id
+        FROM message visible LEFT JOIN message source ON source.id=visible.fork_source_message_id
+        WHERE visible.session_id=? AND visible.id IN (${messages.map(() => '?').join(',')})
+      ), openings AS (
+        SELECT stored.*, row_number() OVER (PARTITION BY turn.id ORDER BY stored.seq) AS position
+        FROM message stored
+        LEFT JOIN message source ON source.id=stored.fork_source_message_id AND source.role='user'
+        JOIN run turn ON turn.id=coalesce(source.run_id, stored.run_id)
+          AND turn.session_id=coalesce(source.session_id, stored.session_id)
+        JOIN represented ON represented.run_id=turn.id
+        JOIN command input ON input.id=turn.origin_command_id AND input.session_id=turn.session_id
+          AND input.origin_store_id=turn.origin_store_id AND input.status='applied'
+          AND input.root_work_command_id=turn.root_work_command_id AND input.root_work_seq=turn.root_work_seq
+        WHERE stored.session_id=? AND stored.seq<=? AND stored.role='user' AND stored.status='complete'
+          AND coalesce(source.seq, stored.seq)>input.seq AND ${visible.sql}
+          AND json_extract(stored.source_json,'$.sourceIds[0]')=input.id
+          AND ((input.kind IN ('run.start','input.follow_up')
+              AND json_extract(stored.source_json,'$.originCommandId')=input.id
+              AND json_array_length(stored.source_json,'$.sourceIds')=1)
+            OR (input.kind='child.start' AND json_array_length(stored.source_json,'$.sourceIds')=2
+              AND EXISTS (
+                SELECT 1 FROM execution carrier JOIN session child ON child.id=turn.session_id
+                WHERE carrier.id=json_extract(stored.source_json,'$.sourceIds[1]')
+                  AND carrier.kind='job' AND input.id='child-start-'||carrier.id
+                  AND (input.agent_carrier_execution_id IS NULL OR input.agent_carrier_execution_id=carrier.id)
+                  AND carrier.child_session_id=child.id AND carrier.session_id=child.parent_id
+                  AND carrier.root_session_id=child.root_id AND carrier.origin_store_id=turn.origin_store_id
+                  AND carrier.root_work_command_id=turn.root_work_command_id AND carrier.root_work_seq=turn.root_work_seq
+              )))
+      ) SELECT * FROM openings WHERE position=1 ORDER BY seq`,
+      sessionId,
+      ...messages.map(({ id }) => id),
+      sessionId,
+      upperSeq,
+      ...visible.args,
+    ),
+  );
+}
+
+function projectPublicMessages(
+  db: SqliteOperations,
+  sessionId: string,
+  rows: ReturnType<SqliteOperations['rows']>,
+): MessageRecord[] {
+  const messageIds = rows.filter((row) => row.display_kind === 'message').map((row) => row.id!);
   const messages = new Map(
-    db
-      .messageRecords(
-        rows
-          .filter((row) => row.display_kind === 'message')
-          .map((row) => db.row('SELECT * FROM message WHERE id=?', row.id!)!),
-      )
-      .map((message) => [message.id, message] as const),
+    messageIds.length
+      ? db
+          .messageRecords(
+            db.rows(
+              `SELECT * FROM message WHERE id IN (${messageIds.map(() => '?').join(',')})`,
+              ...messageIds,
+            ),
+          )
+          .map((message) => [message.id, message] as const)
+      : [],
   );
   return rows.map((row) => {
     if (row.display_kind === 'message') return messages.get(String(row.id))!;

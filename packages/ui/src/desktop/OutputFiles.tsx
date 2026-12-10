@@ -1,6 +1,15 @@
 import { ArrowRight01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { NativeButton } from './components/ui/button';
 import { ButtonGroup } from './components/ui/button-group';
 import {
@@ -187,7 +196,17 @@ function FileRow({
     </li>
   );
 }
+export const ConversationOutputLayoutContext = createContext<(() => void) | undefined>(undefined);
+
 export function OutputFiles({ items, ...actions }: OutputFilesProps) {
+  const synchronizeScroll = useContext(ConversationOutputLayoutContext);
+  const previousCount = useRef(0);
+  const count = items.length;
+  useLayoutEffect(() => {
+    if (previousCount.current === count) return;
+    previousCount.current = count;
+    synchronizeScroll?.();
+  }, [count, synchronizeScroll]);
   if (!items.length) return null;
   const repeated = duplicateNames(items);
   return (

@@ -887,8 +887,11 @@ test('routine recalibration retains the approval mode, while an actual permissio
     expect(f.requests.filter((request) => request.method === 'background.stop')).toHaveLength(0);
     await f.refresh(true);
     await f.until(() => !!f.host.querySelector('[data-permission-trigger]'));
-    expect(f.query('[data-permission-trigger]').textContent).toBe('审核方式');
-    expect(f.query('[data-permission-trigger]').getAttribute('aria-busy')).toBe('true');
+    const unconfirmedPermission = f.query<HTMLButtonElement>('[data-permission-trigger]');
+    expect(unconfirmedPermission.textContent).toBe('审核方式');
+    expect(unconfirmedPermission.disabled).toBe(true);
+    expect(unconfirmedPermission.getAttribute('aria-busy')).toBeNull();
+    expect(unconfirmedPermission.querySelector('[data-slot="spinner"]')).toBeNull();
     await f.fail(false);
     await f.ready('a');
     expect(f.query('[data-permission-trigger]').textContent).toBe('自动审核');

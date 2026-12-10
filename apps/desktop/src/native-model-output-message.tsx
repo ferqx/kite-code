@@ -7,7 +7,7 @@ import {
   type WebSearchDisplay,
   WebSearchSources,
 } from '@kite-ai/ui/desktop';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNativeDiagnostics } from './native-diagnostics';
 import { nativePreparedMarkdown } from './native-markdown';
 
@@ -24,17 +24,42 @@ export function NativeModelOutputMessage({
   openFile,
   fileRootUri,
   autoRead = true,
+  prioritizeViewport = false,
+  readVerifiedLiveWindow = false,
   searchReader,
   ...props
 }: ModelOutputMessageProps & {
   openFile?: (path: string, line?: number) => void;
   searchReader?: NativeSearchReader;
   fileRootUri?: string;
+  readVerifiedLiveWindow?: boolean;
+  prioritizeViewport?: boolean;
 }) {
   const evidence = useNativeSearchEvidence(searchReader);
   const diagnostics = useNativeDiagnostics();
-  const readActive = useConversationReadActive();
+  const admitted = useConversationReadActive();
   const retention = useConversationResourceRetention();
+  const readActive = admitted || (readVerifiedLiveWindow && !retention?.isPaused());
+  const marker = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!prioritizeViewport) return;
+    const row = marker.current?.closest('.message');
+    const observer = row?.ownerDocument.defaultView?.IntersectionObserver;
+    if (!row || !observer) {
+      setVisible(true);
+      return;
+    }
+    const watch = new observer(
+      (entries) =>
+        setVisible(
+          entries.some((entry) => entry.isIntersecting && entry.intersectionRect.height > 0),
+        ),
+      { root: row.closest('.conversation-viewport') },
+    );
+    watch.observe(row);
+    return () => watch.disconnect();
+  }, [prioritizeViewport]);
   const current = useRef({ readActive, onContent: props.onContent });
   current.current = { readActive, onContent: props.onContent };
   const resource = useRef<{ release: () => void; unregister: () => void } | undefined>(undefined);
@@ -90,9 +115,12 @@ export function NativeModelOutputMessage({
   );
   return (
     <>
+      {prioritizeViewport && <span hidden ref={marker} />}
       <RetainedModelOutput
         {...props}
         autoRead={autoRead}
+        autoReadVisible={!prioritizeViewport || visible}
+        backgroundReadRecovery
         renderText={
           props.message.contentFormat === 'unsupported'
             ? undefined

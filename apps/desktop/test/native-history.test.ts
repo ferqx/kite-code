@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { Message } from '@kite-ai/client';
 import type { NativeBridge, NativeSelection } from '../src/native-bridge';
 import { type HistoryState, NativeHistory } from '../src/native-history';
+import { nativeHistoryStart } from '../src/native-history-pages';
 
 const selection = (id = 's', upper = '5001') =>
   ({
@@ -26,6 +27,197 @@ function until(predicate: () => boolean) {
     poll();
   });
 }
+
+test('a recent window confirms the start only at EOF or when it meets a complete prefix', () => {
+  expect(nativeHistoryStart(null)).toBe('included');
+  expect(nativeHistoryStart('41', '40')).toBe('included');
+  expect(nativeHistoryStart('42', '40')).toBe('unconfirmed');
+  expect(nativeHistoryStart('41')).toBe('unconfirmed');
+  expect(nativeHistoryStart(undefined, '40')).toBe('unconfirmed');
+});
+
+test('a live cache return presents current rows before a failed cursor resume finishes scanning', async () => {
+  const older: Message = {
+    id: 'original',
+    sessionId: 's',
+    seq: '1',
+    role: 'user',
+    status: 'complete',
+    runId: 'run',
+    content: 'Earlier saved input',
+  };
+  const reply: Message = {
+    ...older,
+    id: 'reply',
+    seq: '2',
+    role: 'assistant',
+    status: 'incomplete',
+    content: 'Cached reply',
+  };
+  const updated = { ...reply, content: 'Current streamed reply' };
+  const rebasedReply = { ...reply, content: 'Reply after the reading epoch changed' };
+  const finishScan = Promise.withResolvers<void>();
+  const finishOlderWindow = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  let returning = false;
+  let rebasing = false;
+  const live = (view: number) =>
+    ({
+      ...incrementalSelection(view),
+      viewSelection: view,
+      canReadHistoryPreviews: true,
+      canReadConversationWindow: true,
+      runs: [
+        {
+          id: 'run',
+          sessionId: 's',
+          originStoreId: 'store',
+          originCommandId: 'start',
+          status: 'running',
+          isActive: true,
+          createdAt: 1,
+          finishedAt: null,
+          reason: null,
+        },
+      ],
+    }) as NativeSelection;
+  const window = (messages: Message[], nextBeforeSeq: string | null) => ({
+    messages,
+    highWaterSeq: '2',
+    nextAfterSeq: null,
+    window: {
+      snapshotCursor: returning ? '2' : '1',
+      nextBeforeSeq,
+      runs: [],
+      tools: [],
+      executions: [],
+      reviews: [],
+    },
+  });
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method === 'messages.close') return null;
+        if (request.method !== 'messages') throw Error('unexpected_request');
+        if (request.sessionId !== 's')
+          return { messages: [], highWaterSeq: '0', nextAfterSeq: null };
+        if (request.window) {
+          if (returning) requests.push('recent window');
+          if (request.beforeSeq && rebasing) await finishOlderWindow.promise;
+          return request.beforeSeq
+            ? window([older], null)
+            : window([rebasing ? rebasedReply : returning ? updated : reply], '2');
+        }
+        requests.push(request.resume ? 'cursor resume' : 'full scan');
+        await finishScan.promise;
+        return { messages: [older, updated], highWaterSeq: '2', nextAfterSeq: null };
+      },
+    } as NativeBridge,
+    () => {},
+    true,
+  );
+  try {
+    reader.select(1, live(1));
+    await until(() => reader.state.phase === 'complete');
+    const savedInput = reader.state.messages[0];
+    reader.preview('other');
+    reader.select(1, { ...selection('other', '0'), viewSelection: 2 });
+    await until(() => reader.state.phase === 'complete');
+    returning = true;
+    reader.preview('s');
+    expect(reader.state).toMatchObject({ historyStart: 'included', observation: 'pending' });
+    reader.select(1, live(3));
+    await until(() => requests.length === 2);
+    expect(requests).toEqual(['recent window', 'cursor resume']);
+    expect(reader.state.phase).toBe('loading');
+    expect(reader.state).toMatchObject({ historyStart: 'included', observation: 'recent' });
+    expect(reader.state.messages).toEqual([older, updated]);
+    expect(reader.state.messages[0]).toBe(savedInput);
+    finishScan.resolve();
+    await until(() => reader.state.phase === 'complete');
+    expect(reader.state.messages).toEqual([older, updated]);
+    expect(reader.state.observation).toBe('baseline');
+
+    rebasing = true;
+    reader.select(1, live(3), 1);
+    await until(() => reader.state.observation === 'recent');
+    expect(reader.state.historyStart).toBe('unconfirmed');
+    expect(reader.state.messages).toEqual([older, rebasedReply]);
+    expect(reader.state.messages[0]).toBe(savedInput);
+    finishOlderWindow.resolve();
+    await until(() => reader.state.phase === 'complete');
+    expect(reader.state.messages).toEqual([older, rebasedReply]);
+  } finally {
+    finishScan.resolve();
+    finishOlderWindow.resolve();
+    reader.dispose();
+  }
+});
+
+test('a complete first window publishes the saved exchange as a baseline on its first readable update', async () => {
+  const messages: Message[] = [
+    {
+      id: 'input',
+      sessionId: 's',
+      seq: '1',
+      runId: 'run',
+      role: 'user',
+      status: 'complete',
+      content: 'Input',
+    },
+    {
+      id: 'reply',
+      sessionId: 's',
+      seq: '2',
+      runId: 'run',
+      role: 'assistant',
+      status: 'complete',
+      content: 'Reply',
+    },
+  ];
+  const shown: HistoryState[] = [];
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method === 'messages.close') return null;
+        if (request.method !== 'messages' || !request.window || request.beforeSeq !== undefined)
+          throw Error('unexpected_request');
+        return {
+          messages,
+          highWaterSeq: '2',
+          nextAfterSeq: null,
+          window: {
+            snapshotCursor: '2',
+            nextBeforeSeq: null,
+            runs: [],
+            tools: [],
+            executions: [],
+            reviews: [],
+          },
+        };
+      },
+    } as NativeBridge,
+    (state) => {
+      if (state.messages.length) shown.push(state);
+    },
+    true,
+  );
+  try {
+    reader.select(1, { ...incrementalSelection(2), canReadConversationWindow: true });
+    await until(() => reader.state.phase === 'complete');
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatchObject({
+      phase: 'complete',
+      observation: 'baseline',
+      historyStart: 'included',
+      cursor: '2',
+      messages,
+      window: { messages },
+    });
+  } finally {
+    reader.dispose();
+  }
+});
 
 test('a cold long selection can show recent verified rows before its baseline without granting a checkpoint', async () => {
   const tail: Message = {
@@ -60,23 +252,174 @@ test('a cold long selection can show recent verified rows before its baseline wi
   );
   try {
     reader.select(1, { ...selection(), historyCursor: '2', canReadHistoryPreviews: true });
-    await until(() => reader.state.recentReady === true);
+    await until(() => reader.state.observation === 'recent');
     expect(reader.state).toMatchObject({
       phase: 'loading',
-      baselineReady: false,
+      observation: 'recent',
+      historyStart: 'unconfirmed',
       cursor: undefined,
       messages: [tail],
     });
     const displayed = reader.state.messages[0];
     baseline.resolve();
     await until(() => reader.state.phase === 'complete');
-    expect(reader.state.recentReady).toBeUndefined();
+    expect(reader.state).toMatchObject({ historyStart: 'included', observation: 'baseline' });
     expect(reader.state.cursor).toBe('2');
     expect(reader.state.messages).toEqual([older, tail]);
     expect(reader.state.messages[1]).toBe(displayed);
     expect(positions).toEqual(['4953', '0']);
   } finally {
     baseline.resolve();
+    reader.dispose();
+  }
+});
+
+test.each([
+  false,
+  true,
+])('a verified user input joins the current Turn before unrelated older windows finish (in first window: %s)', async (supplemented) => {
+  const tail: Message = {
+    id: 'reply',
+    sessionId: 's',
+    seq: '120',
+    role: 'assistant',
+    status: 'complete',
+    runId: 'long-run',
+    content: 'Saved reply',
+  };
+  const input: Message = { ...tail, id: 'input', seq: '62', role: 'user', content: 'Saved input' };
+  const earlier: Message = { ...input, id: 'older', seq: '5', runId: 'older-run' };
+  const finishEarlier = Promise.withResolvers<void>();
+  const releaseInputPage = Promise.withResolvers<void>();
+  const ranges: (string | undefined)[] = [];
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method === 'messages.close') return null;
+        if (request.method !== 'messages' || !request.window) throw Error('unexpected_request');
+        ranges.push(request.beforeSeq);
+        if (request.beforeSeq === '120') await releaseInputPage.promise;
+        if (request.beforeSeq === '62') await finishEarlier.promise;
+        const [message, nextBeforeSeq] =
+          request.beforeSeq === '62'
+            ? ([earlier, null] as const)
+            : request.beforeSeq === '120'
+              ? ([input, '62'] as const)
+              : ([tail, '120'] as const);
+        return {
+          messages: [structuredClone(message)],
+          highWaterSeq: '120',
+          nextAfterSeq: null,
+          window: {
+            snapshotCursor: '2',
+            nextBeforeSeq,
+            openingInputs:
+              supplemented && request.beforeSeq === undefined
+                ? [structuredClone(input)]
+                : undefined,
+            runs: [],
+            tools: [],
+            executions: [],
+            reviews: [],
+          },
+        };
+      },
+    } as NativeBridge,
+    () => {},
+    true,
+  );
+  try {
+    reader.select(1, { ...incrementalSelection(2, '120'), canReadConversationWindow: true });
+    await until(() => ranges.length === 2);
+    expect(reader.state.messages.map(({ id }) => id)).toEqual(
+      supplemented ? ['input', 'reply'] : ['reply'],
+    );
+    expect(reader.state.window?.openingInputIds?.has(input.id) ?? false).toBe(supplemented);
+    const firstInput = reader.state.messages.find(({ id }) => id === input.id);
+    releaseInputPage.resolve();
+    await until(() => ranges.length === 3);
+    expect(reader.state).toMatchObject({
+      phase: 'loading',
+      observation: 'recent',
+      historyStart: 'unconfirmed',
+      messages: [input, tail],
+      window: { messages: [input, tail] },
+    });
+    const displayed = reader.state.messages[0];
+    if (supplemented) expect(displayed).toBe(firstInput);
+    finishEarlier.resolve();
+    await until(() => reader.state.phase === 'complete');
+    expect(reader.state.messages).toEqual([earlier, input, tail]);
+    expect(reader.state.messages[1]).toBe(displayed);
+    expect(reader.state.window?.openingInputIds).toBeUndefined();
+  } finally {
+    releaseInputPage.resolve();
+    finishEarlier.resolve();
+    reader.dispose();
+  }
+});
+
+test('a viewport waiting on layout receives an earlier reply before the fixed baseline is complete', async () => {
+  const reply: Message = {
+    id: 'reply',
+    sessionId: 's',
+    seq: '120',
+    runId: 'latest-run',
+    role: 'assistant',
+    status: 'complete',
+    content: 'Latest reply',
+  };
+  const input: Message = { ...reply, id: 'input', seq: '110', role: 'user' };
+  const earlier = { ...reply, id: 'earlier', seq: '62', runId: 'earlier-run' };
+  const first = { ...input, id: 'first', seq: '5', runId: 'earlier-run' };
+  const finish = Promise.withResolvers<void>();
+  const reader = new NativeHistory(
+    {
+      async request(request) {
+        if (request.method === 'messages.close') return null;
+        if (request.method !== 'messages' || !request.window) throw Error('unexpected_request');
+        if (request.beforeSeq === '62') await finish.promise;
+        const messages =
+          request.beforeSeq === '62'
+            ? [first]
+            : request.beforeSeq === '110'
+              ? [earlier]
+              : [input, reply];
+        return {
+          messages,
+          highWaterSeq: '120',
+          nextAfterSeq: null,
+          window: {
+            snapshotCursor: '2',
+            nextBeforeSeq: request.beforeSeq === '62' ? null : messages[0]!.seq,
+            runs: [],
+            tools: [],
+            executions: [],
+            reviews: [],
+          },
+        };
+      },
+    } as NativeBridge,
+    (state) => {
+      if (state.observation === 'recent')
+        reader.setOpeningNeedsHistory(JSON.stringify([1, 'store', 's', 1, 0]), true);
+    },
+    true,
+  );
+  try {
+    reader.select(1, { ...incrementalSelection(2, '120'), canReadConversationWindow: true });
+    await until(() => reader.state.messages[0]?.id === earlier.id);
+    expect(reader.state).toMatchObject({
+      messages: [earlier, input, reply],
+      observation: 'recent',
+      historyStart: 'unconfirmed',
+    });
+    const displayed = reader.state.messages[0];
+    finish.resolve();
+    await until(() => reader.state.phase === 'complete');
+    expect(reader.state.messages[1]).toBe(displayed);
+  } finally {
+    finish.resolve();
     reader.dispose();
   }
 });
@@ -1110,7 +1453,7 @@ test('a live session can resume from the last applied cursor after leaving befor
     });
     releases.get('12')!();
     await until(() => releases.has('13'));
-    expect(reader.state).toMatchObject({ phase: 'loading', baselineReady: true, cursor: '12' });
+    expect(reader.state).toMatchObject({ phase: 'loading', observation: 'baseline', cursor: '12' });
     const publishedTail = reader.state.messages.at(-1);
     expect(publishedTail?.content).toBe('tail through 12');
 
@@ -1179,7 +1522,7 @@ test('Native fixed-high-water EOF publishes saved messages while queued same-sco
       releases[revision - 1]!();
       await until(() => requests.length === revision + 1);
       expect(reader.state.phase).toBe('loading');
-      expect(reader.state.baselineReady).toBe(true);
+      expect(reader.state.observation).toBe('baseline');
       expect(reader.state.messages[0]?.content).toBe(`same-seq body revision ${revision}`);
     }
     releases[3]!();

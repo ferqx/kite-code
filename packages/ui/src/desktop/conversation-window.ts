@@ -5,6 +5,9 @@ const readingEntries = new WeakMap<HTMLElement, WeakRef<HTMLElement>>();
 export const STAGED_HISTORY_MIN_ROWS = 240;
 const STAGED_HISTORY_MAX_ROWS = 4_096;
 
+/** Whether the displayed range is confirmed back to the start of the transcript. */
+export type ConversationHistoryStart = 'included' | 'unconfirmed';
+
 /** Already displayed geometry is a presentation hint and carries no read authority. */
 export type ConversationRowLayout = {
   width: number;
@@ -16,6 +19,23 @@ export type ConversationRowLayout = {
   heights: readonly number[];
   rowEnd: number;
 };
+
+export function estimateConversationRowLayout(
+  keys: readonly string[],
+  geometry: Pick<ConversationRowLayout, 'width' | 'viewportHeight' | 'columnTop' | 'pixelRatio'>,
+  measured: ReadonlyMap<string, number>,
+): ConversationRowLayout {
+  const offsets: number[] = [];
+  const heights: number[] = [];
+  let rowEnd = 0;
+  for (const key of keys) {
+    const height = measured.get(key) ?? 144;
+    offsets.push(rowEnd);
+    heights.push(height);
+    rowEnd += height;
+  }
+  return { ...geometry, keys, offsets, heights, rowEnd };
+}
 
 export function measureConversationRowLayout(
   viewport: HTMLElement,
@@ -61,7 +81,11 @@ export function measureConversationRowLayout(
   };
 }
 
-export function conversationRowRange(layout: ConversationRowLayout, scrollTop: number) {
+export function conversationRowRange(
+  layout: ConversationRowLayout,
+  scrollTop: number,
+  scrollAhead: -1 | 0 | 1 = 0,
+) {
   const { offsets, viewportHeight, columnTop } = layout;
   const search = (position: number) => {
     let start = 0;
@@ -75,8 +99,8 @@ export function conversationRowRange(layout: ConversationRowLayout, scrollTop: n
   };
   const top = scrollTop - columnTop;
   return {
-    from: Math.max(0, search(top - viewportHeight) - 1),
-    to: Math.min(offsets.length, search(top + 2 * viewportHeight) + 1),
+    from: Math.max(0, search(top - (scrollAhead === -1 ? 2 : 1) * viewportHeight) - 1),
+    to: Math.min(offsets.length, search(top + (scrollAhead === 1 ? 3 : 2) * viewportHeight) + 1),
   };
 }
 

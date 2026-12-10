@@ -1,6 +1,7 @@
 import type { Message } from '@kite-ai/client';
 import type { Message as DesktopMessage } from '@kite-ai/ui/desktop';
 import type { NativeAgentActivity } from './native-agent-activity';
+import { NativeDisplayCache, sameNativeDisplayValue } from './native-display-cache';
 import { nativeToolPresentationKey, verifiedNativeAgentControl } from './native-tool-messages';
 import type { NativeToolExecution, NativeToolMessageFact } from './tool-messages-bridge';
 
@@ -27,6 +28,30 @@ type CreationGroup = {
   waits: Wait[];
 };
 type OperationGroup = { id: string; members: DesktopMessage[]; pending: boolean };
+
+/** Model batch evidence can outlive the bounded execution View that first proved it. */
+export class NativeAgentCreationHistory {
+  private readonly scopes = new NativeDisplayCache<readonly CreationBatch[]>();
+
+  retain(scope: string, current: readonly CreationBatch[]) {
+    const previous = this.scopes.get(scope) ?? [];
+    if (!current.length) return previous;
+    const all = new Map(previous.map((batch) => [batch.id, batch]));
+    for (const batch of current) {
+      const saved = all.get(batch.id);
+      if (saved?.turnId === batch.turnId && saved.toolKeys.length === batch.toolKeys.length) {
+        all.set(batch.id, {
+          ...batch,
+          toolKeys: batch.toolKeys.map((key, index) => key ?? saved.toolKeys[index]),
+        });
+      } else all.set(batch.id, batch);
+    }
+    const batches = [...all.values()];
+    if (sameNativeDisplayValue(previous, batches)) return previous;
+    this.scopes.set(scope, batches);
+    return batches;
+  }
+}
 
 const agentOperations = new Set([
   'spawn_agent',
@@ -271,7 +296,7 @@ export function projectNativeAgentGroups(
       operations.push({ index, row });
       continue;
     }
-    if (invisibleBoundary(row)) continue;
+    if (invisibleBoundary(row) || row.tracePending) continue;
     endOperations();
   }
   endOperations();

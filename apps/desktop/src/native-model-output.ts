@@ -11,15 +11,17 @@ export type NativeModelBodyRead = {
   sessionId: string;
   viewSessionId?: string;
   messageId?: string;
+  childHandle?: string;
   executionId: string;
   signal: AbortSignal;
   isCurrent: () => boolean;
 };
 type NativeModelBodyKind = 'modelOutput' | 'modelInput';
-const bodyReadQueues = new WeakMap<NativeBridge, Map<NativeModelBodyKind, Promise<void>>>();
+type BodyReadRoute = NativeModelBodyKind | 'background.child.model';
+const bodyReadQueues = new WeakMap<NativeBridge, Map<BodyReadRoute, Promise<void>>>();
 
 /** Match Main's single body lease without retaining completed snapshots in the queue. */
-async function acquireBodyRead(input: NativeModelBodyRead, kind: NativeModelBodyKind) {
+async function acquireBodyRead(input: NativeModelBodyRead, kind: BodyReadRoute) {
   input.signal.throwIfAborted();
   let queue = bodyReadQueues.get(input.bridge);
   if (!queue) {
@@ -100,10 +102,20 @@ export async function readNativeModelBody<
     if (!input.isCurrent()) throw new ClientError(code('model_output_view_changed'));
   };
   check();
-  const release = await acquireBodyRead(input, kind);
+  const transport = input.childHandle ? 'background.child.model' : kind;
+  const release = await acquireBodyRead(input, transport);
   const close = () =>
     input.bridge
-      .request({ method: `${kind}.close`, generation: input.generation, readId })
+      .request(
+        input.childHandle
+          ? {
+              method: 'background.child.model.close',
+              generation: input.generation,
+              readId,
+              surface: 'environment',
+            }
+          : { method: `${kind}.close`, generation: input.generation, readId },
+      )
       .catch(() => {});
   const abort = () => {
     void close();
@@ -111,15 +123,25 @@ export async function readNativeModelBody<
   input.signal.addEventListener('abort', abort, { once: true });
   try {
     check();
-    const raw = await input.bridge.request({
-      method: `${kind}.open`,
-      generation: input.generation,
-      readId,
-      expectedStoreId: input.expectedStoreId,
-      sessionId: input.viewSessionId ?? input.sessionId,
-      executionId: input.executionId,
-      ...(kind === 'modelOutput' && input.messageId ? { messageId: input.messageId } : {}),
-    });
+    const raw = await input.bridge.request(
+      input.childHandle
+        ? {
+            method: 'background.child.model.open',
+            generation: input.generation,
+            readId,
+            handle: input.childHandle,
+            surface: 'environment',
+          }
+        : {
+            method: `${kind}.open`,
+            generation: input.generation,
+            readId,
+            expectedStoreId: input.expectedStoreId,
+            sessionId: input.viewSessionId ?? input.sessionId,
+            executionId: input.executionId,
+            ...(kind === 'modelOutput' && input.messageId ? { messageId: input.messageId } : {}),
+          },
+    );
     check();
     if (!raw || !('readId' in raw) || raw.kind !== `${kind}.opened`)
       throw new ClientError(code('model_output_metadata_invalid'));
@@ -142,13 +164,24 @@ export async function readNativeModelBody<
       readId,
       kind: `${kind}.chunk`,
       read: (offset, limit) =>
-        input.bridge.request({
-          method: `${kind}.read`,
-          generation: input.generation,
-          readId,
-          offset,
-          limit,
-        }),
+        input.bridge.request(
+          input.childHandle
+            ? {
+                method: 'background.child.model.read',
+                generation: input.generation,
+                readId,
+                offset,
+                limit,
+                surface: 'environment',
+              }
+            : {
+                method: `${kind}.read`,
+                generation: input.generation,
+                readId,
+                offset,
+                limit,
+              },
+        ),
       check,
       invalid: () => new ClientError(code('model_output_chunk_invalid')),
     });

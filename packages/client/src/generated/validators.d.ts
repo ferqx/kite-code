@@ -214,6 +214,8 @@ export declare function request_WebSearchTestRequest(value: unknown): boolean;
 export declare function response_OutputLibraryPage(value: unknown): boolean;
 export declare function request_OutputLibraryQuery(value: unknown): boolean;
 export declare function response_OutputLibraryRemoval(value: unknown): boolean;
+export declare function response_ConversationWindow(value: unknown): boolean;
+export declare function request_ConversationWindowQuery(value: unknown): boolean;
 export declare const responseValidators: {
   TraceRemoteDeliveryStatus: (value: unknown) => boolean;
   TraceInstallResult: (value: unknown) => boolean;
@@ -319,6 +321,7 @@ export declare const responseValidators: {
   WebSearchSettingsView: (value: unknown) => boolean;
   OutputLibraryPage: (value: unknown) => boolean;
   OutputLibraryRemoval: (value: unknown) => boolean;
+  ConversationWindow: (value: unknown) => boolean;
 };
 export declare const requestValidators: {
   OutputPdfPageRequest: (value: unknown) => boolean;
@@ -431,4 +434,5 @@ export declare const requestValidators: {
   WebSearchSettingsRequest: (value: unknown) => boolean;
   WebSearchTestRequest: (value: unknown) => boolean;
   OutputLibraryQuery: (value: unknown) => boolean;
+  ConversationWindowQuery: (value: unknown) => boolean;
 };

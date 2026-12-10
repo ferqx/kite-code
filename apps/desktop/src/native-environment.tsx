@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { NativeBackgroundChild } from './background-bridge';
+import { type NativeBackgroundChild, nativeChildSteeringSource } from './background-bridge';
 import { type NativeAgentActivity, nativeAgentActivities } from './native-agent-activity';
 import { readNativeBackground, readNativeBackgroundChild } from './native-background';
 import type {
@@ -21,11 +21,23 @@ import type {
 import { useNativeDiagnostics } from './native-diagnostics';
 import { sameNativeDisplayValue } from './native-display-cache';
 import { estimateNativeSnapshotBytes } from './native-history-cache';
+import {
+  mergeNativeHistoryRows,
+  mergeNativeHistoryWindow,
+  nativeHistoryStart,
+  nativeHistoryUserInput,
+  shouldPresentEarlierHistory,
+} from './native-history-pages';
+import {
+  prepareNativeHistoryOpening,
+  prepareNativeHistoryPage,
+} from './native-history-preparation';
 import { readNativeShellCommand } from './native-job-output';
 import { NativeMarkdownOwner } from './native-markdown';
 import { afterNativePresentation } from './native-presentation-frame';
 import { NativeSessionRecovery } from './native-session-recovery';
 import { NativeShellDetail } from './native-shell-detail';
+import { sameToolReceipt } from './native-tool-messages';
 
 type Display = {
   rows: BackgroundExecutionSummary[];
@@ -64,12 +76,25 @@ type Child = {
   executionId?: string;
   title?: string;
   loading: boolean;
+  displayOnly?: true;
   facts?: NativeBackgroundChild;
   observedAt?: number;
   error?: string;
 };
 
 type ObservedChild = { scope: string; facts: NativeBackgroundChild; observedAt: number };
+
+export function nativeChildReadingAvailable(child: Child | undefined) {
+  const facts = child?.facts;
+  return !!(
+    facts &&
+    !child?.displayOnly &&
+    !child?.error &&
+    (facts.historyCursor !== undefined ||
+      facts.presentation?.window ||
+      (!facts.preview && !child?.loading))
+  );
+}
 
 /** Retain verified display identity across directory reads with the same content. */
 function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgroundChild) {
@@ -97,8 +122,36 @@ function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgr
   const sameMessages =
     messages.length === previous.messages.length &&
     messages.every((message, index) => message === previous.messages[index]);
+  let presentation = next.presentation;
+  if (presentation && previous.presentation) {
+    const byId = new Map(messages.map((message) => [message.id, message]));
+    const tools = new Map(presentation.tools.map((tool) => [tool.messageId, tool]));
+    const unchanged = new Set<string>();
+    for (const fact of previous.presentation.tools) {
+      const message = byId.get(fact.messageId);
+      const original = previousMessages.get(fact.messageId);
+      if (!original || !message || !sameToolReceipt(original, message)) continue;
+      unchanged.add(fact.executionId);
+      if (!tools.has(fact.messageId)) tools.set(fact.messageId, fact);
+    }
+    const reviews =
+      presentation.reviews ??
+      previous.presentation.reviews?.filter((review) => unchanged.has(review.executionId));
+    const openingOutputs = presentation.openingOutputs ?? previous.presentation.openingOutputs;
+    if (
+      tools.size !== presentation.tools.length ||
+      reviews !== presentation.reviews ||
+      openingOutputs !== presentation.openingOutputs
+    )
+      presentation = { ...presentation, tools: [...tools.values()], reviews, openingOutputs };
+  }
   if (sameOutputs && sameMessages) {
-    const { modelOutputs: _outputs, messages: _messages, afterSeq: _afterSeq, ...display } = next;
+    const {
+      modelOutputs: _outputs,
+      messages: _messages,
+      afterSeq: _afterSeq,
+      ...display
+    } = { ...next, presentation };
     const {
       modelOutputs: _priorOutputs,
       messages: _priorMessages,
@@ -109,8 +162,179 @@ function retainChildDisplay(next: NativeBackgroundChild, previous?: NativeBackgr
   }
   return {
     ...next,
+    presentation,
     messages: sameMessages ? previous.messages : messages,
     modelOutputs: sameOutputs ? previous.modelOutputs : modelOutputs,
+  };
+}
+
+function advanceChildPreview(next: NativeBackgroundChild, previous?: NativeBackgroundChild) {
+  if (!previous || previous.session.contextSelectionId !== next.session.contextSelectionId)
+    return next;
+  if (BigInt(next.upperSeq) < BigInt(previous.upperSeq)) return previous;
+  return retainChildDisplay(
+    {
+      ...next,
+      historyStart: nativeHistoryStart(
+        next.beforeSeq,
+        previous.historyStart === 'included' ? previous.upperSeq : undefined,
+      ),
+      messages: mergeNativeHistoryWindow(previous.messages, next.messages).messages,
+    },
+    previous,
+  );
+}
+
+function prependChildPages(
+  current: NativeBackgroundChild,
+  pages: readonly NativeBackgroundChild[],
+  removed: ReadonlySet<string>,
+) {
+  const beforeSeq = pages.at(-1)!.beforeSeq;
+  const ordered = [...pages].reverse();
+  const earlier = ordered.map(({ presentation }) => presentation!);
+  const existing = new Map(current.messages.map((message) => [message.seq, message]));
+  const incoming: NativeBackgroundChild['messages'] = [];
+  const verifiedIds = new Set<string>();
+  for (const { messages } of ordered) {
+    for (const message of messages) {
+      if (removed.has(message.id)) continue;
+      const displayed = existing.get(message.seq);
+      if (!displayed) incoming.push(message);
+      if (!displayed || sameNativeDisplayValue(displayed, message)) verifiedIds.add(message.id);
+    }
+  }
+  const remaining = current.openingInputs?.filter(
+    (message) => beforeSeq != null && BigInt(message.seq) < BigInt(beforeSeq),
+  );
+  const original = current.presentation!;
+  const merge = <Row,>(older: Row[], latest: Row[], key: (row: Row) => string) => [
+    ...new Map([...older, ...latest].map((row) => [key(row), row] as const)).values(),
+  ];
+  const belongs = ({ messageId }: { messageId: string }) => verifiedIds.has(messageId);
+  return {
+    ...current,
+    beforeSeq,
+    historyStart: nativeHistoryStart(beforeSeq),
+    openingInputs: remaining?.length ? remaining : undefined,
+    // The merge keeps the published rows. Later presentation facts win by identity below.
+    messages: mergeNativeHistoryRows(current.messages, incoming, new Set()).messages,
+    presentation: {
+      ...original,
+      runs: merge(
+        earlier.flatMap(({ runs }) => runs),
+        original.runs,
+        ({ id }) => id,
+      ),
+      executions: merge(
+        earlier.flatMap(({ executions }) => executions),
+        original.executions,
+        ({ id }) => id,
+      ),
+      tools: merge(
+        earlier.flatMap(({ tools }) => tools.filter(belongs)),
+        original.tools,
+        ({ messageId }) => messageId,
+      ),
+      reviews: merge(
+        earlier.flatMap(({ reviews }) => reviews ?? []),
+        original.reviews ?? [],
+        ({ id }) => id,
+      ),
+      textHandles: merge(
+        earlier.flatMap(({ textHandles }) => textHandles?.filter(belongs) ?? []),
+        original.textHandles ?? [],
+        ({ messageId }) => messageId,
+      ),
+      imageHandles: merge(
+        earlier.flatMap(({ imageHandles }) => imageHandles?.filter(belongs) ?? []),
+        original.imageHandles ?? [],
+        ({ messageId }) => messageId,
+      ),
+      steering: merge(
+        earlier.flatMap(({ steering }) => steering?.filter(belongs) ?? []),
+        original.steering ?? [],
+        ({ messageId }) => messageId,
+      ),
+      modelHandles: merge(
+        earlier.flatMap(({ modelHandles }) => modelHandles?.filter(belongs) ?? []),
+        original.modelHandles ?? [],
+        ({ messageId }) => messageId,
+      ),
+    },
+  };
+}
+
+/** Apply one durable child batch without retiring its earlier history or presentation. */
+function mergeChildMessages(
+  baseline: NativeBackgroundChild,
+  latest: NativeBackgroundChild,
+  updates: NativeBackgroundChild['messages'],
+  removedIds: readonly string[],
+) {
+  const removed = new Set(removedIds);
+  const { messages } = mergeNativeHistoryRows(baseline.messages, updates, removed);
+  const messagesById = new Map(messages.map((message) => [message.id, message]));
+  const outputs = new Map(baseline.modelOutputs.map((entry) => [entry.messageId, entry]));
+  const affected = new Set(removed);
+  for (const id of removedIds) {
+    outputs.delete(id);
+  }
+  for (const message of updates) {
+    affected.add(message.id);
+    outputs.delete(message.id);
+  }
+  for (const entry of latest.modelOutputs)
+    if (affected.has(entry.messageId) && messagesById.has(entry.messageId))
+      outputs.set(entry.messageId, entry);
+  const presentation = baseline.presentation;
+  const previousMessages = new Map(baseline.messages.map((message) => [message.id, message]));
+  const unchangedReceipt = (id: string) => {
+    const before = previousMessages.get(id),
+      after = messagesById.get(id);
+    return !!before && !!after && sameToolReceipt(before, after);
+  };
+  const tools = presentation?.tools.filter(({ messageId }) => unchangedReceipt(messageId)) ?? [];
+  return {
+    ...baseline,
+    upperSeq: latest.upperSeq,
+    historyCursor: latest.historyCursor,
+    session: latest.session,
+    messages,
+    openingInputs: baseline.openingInputs?.filter(({ id }) => !removed.has(id)),
+    modelOutputs: [...outputs.values()],
+    presentation: {
+      ...presentation,
+      tools,
+      runs: [
+        ...new Map(
+          [...(presentation?.runs ?? []), ...(latest.presentation?.runs ?? [])].map(
+            (run) => [run.id, run] as const,
+          ),
+        ).values(),
+      ],
+      executions: presentation?.executions ?? [],
+      reviews: presentation?.reviews?.filter((review) =>
+        tools.some((tool) => tool.executionId === review.executionId),
+      ),
+      textHandles: presentation?.textHandles?.filter(({ messageId }) =>
+        unchangedReceipt(messageId),
+      ),
+      modelHandles: [
+        ...new Map(
+          [
+            ...(presentation?.modelHandles?.filter(({ messageId }) => !affected.has(messageId)) ??
+              []),
+            ...(latest.presentation?.modelHandles ?? []),
+          ].map((entry) => [entry.messageId, entry] as const),
+        ).values(),
+      ],
+      imageHandles: presentation?.imageHandles?.filter(({ messageId }) => !affected.has(messageId)),
+      fileTargets: presentation?.fileTargets?.filter(({ messageId }) =>
+        unchangedReceipt(messageId),
+      ),
+      steering: presentation?.steering?.filter(({ messageId }) => unchangedReceipt(messageId)),
+    },
   };
 }
 
@@ -120,6 +344,27 @@ const safeError = (cause: unknown) => {
     ? code
     : 'environment_unavailable';
 };
+
+type BackgroundChildRead = Parameters<typeof readNativeBackgroundChild>[0];
+
+async function readEnvironmentChild(
+  request: Omit<BackgroundChildRead, 'item' | 'observationId' | 'exact' | 'environment'> & {
+    environment: NonNullable<BackgroundChildRead['environment']>;
+  },
+  exact: NonNullable<BackgroundChildRead['exact']>,
+  observed?: { item: BackgroundExecutionItem; observationId: number },
+) {
+  if (observed) {
+    try {
+      return await readNativeBackgroundChild({ ...request, ...observed });
+    } catch (cause) {
+      // Main may have replaced the directory before this Renderer observed it.
+      if (!request.isCurrent() || safeError(cause) !== 'background_observation_changed')
+        throw cause;
+    }
+  }
+  return readNativeBackgroundChild({ ...request, exact });
+}
 
 function childRunStopping(item: BackgroundExecutionItem) {
   return item.childRun?.status === 'cancelling' || item.childRun?.status === 'cancelled';
@@ -267,6 +512,7 @@ export function useNativeEnvironment({
   revision,
   historyEpoch = 0,
   unavailable,
+  connectionInterrupted = false,
   controlUnavailable = false,
   executionUnconfirmed = false,
   paused = false,
@@ -288,6 +534,7 @@ export function useNativeEnvironment({
   revision: number;
   historyEpoch?: number;
   unavailable: boolean;
+  connectionInterrupted?: boolean;
   controlUnavailable?: boolean;
   /** The root execution lock was observed released or could not be verified. Reads stay available. */
   executionUnconfirmed?: boolean;
@@ -321,6 +568,9 @@ export function useNativeEnvironment({
     rootSessionId && viewSelection
       ? JSON.stringify([generation, historyEpoch, storeId, rootSessionId, viewSelection])
       : undefined;
+  const childDisplayOwner = scope
+    ? JSON.stringify([generation, storeId, rootSessionId, viewSelection])
+    : undefined;
   const cacheKey = rootSessionId
     ? JSON.stringify([generation, historyEpoch, storeId, rootSessionId])
     : undefined;
@@ -347,6 +597,12 @@ export function useNativeEnvironment({
     [child, setChild] = useState<Child>(),
     [stopping, setStopping] = useState<string>(),
     [stopNotice, setStopNotice] = useState('');
+  const lastDisplayedChild = useRef<
+    { owner: string; child: Child; interrupted: boolean } | undefined
+  >(undefined);
+  const lastDisplayedAgents = useRef<{ owner: string; agents: NativeAgentActivity[] } | undefined>(
+    undefined,
+  );
   const pausedObservation = useRef<
     { view: typeof rawView; read: typeof pendingRead.current } | undefined
   >(undefined);
@@ -370,12 +626,18 @@ export function useNativeEnvironment({
     running: boolean;
     queued: boolean;
     full: boolean;
+    openingNeedsHistory: boolean;
     directoryFacts?: Facts;
     queuedDirectoryFacts?: Facts;
     facts?: NativeBackgroundChild;
     observedAt?: number;
     cached?: ObservedChild;
     markdown?: NativeMarkdownOwner;
+    changesRunning?: boolean;
+    changesStarted?: boolean;
+    changesQueued?: boolean;
+    changesBlocked?: string;
+    removedDuringRead?: Set<string>;
   };
   const childJob = useRef<ChildJob | undefined>(undefined);
   // Explicit navigation is synchronous; stale passive effects cannot reopen a departed child.
@@ -646,59 +908,155 @@ export function useNativeEnvironment({
             bridge,
             generation,
             storeId,
-            ...(item && facts
-              ? { observationId: facts.observationId, item }
-              : { exact: { executionId: job.executionId, childSessionId: job.sessionId } }),
             signal: job.abort.signal,
             isCurrent: () =>
               readable.current && live.current === job.scope && childJob.current === job,
             environment: { rootSessionId, viewSelection },
           };
-          if (!job.facts && root?.canReadHistoryPreviews) {
-            const recent = await readNativeBackgroundChild({
-              ...childRequest,
-              preview: true,
-            }).catch(() => undefined);
+          const target = { executionId: job.executionId, childSessionId: job.sessionId };
+          const observed = item && facts ? { observationId: facts.observationId, item } : undefined;
+          const deferredBodies =
+            root?.canReadConversationWindow && root.canReadModelOutput ? true : undefined;
+          const removedDuringRead = new Set<string>();
+          job.removedDuringRead = removedDuringRead;
+          const refreshPreview =
+            root?.canReadConversationWindow === true &&
+            job.facts?.preview &&
+            job.facts.historyCursor === undefined &&
+            job.facts.presentation?.runs.some((run) => run.isActive);
+          if ((!job.facts || refreshPreview) && root?.canReadHistoryPreviews) {
+            const recent = await readEnvironmentChild(
+              { ...childRequest, preview: true, deferredBodies },
+              target,
+              observed,
+            ).catch(() => undefined);
             job.abort.signal.throwIfAborted();
             if (!childRequest.isCurrent()) return;
             if (
-              recent?.messages.some(
-                (message) =>
-                  (message.role === 'assistant' || message.role === 'user') &&
-                  message.content.trim(),
-              )
+              recent &&
+              (recent.openingInputs?.length ||
+                recent.messages.some(
+                  (message) =>
+                    (message.role === 'assistant' || message.role === 'user') &&
+                    message.content.trim(),
+                ))
             ) {
-              job.facts = recent;
-              job.observedAt = Date.now();
-              rememberChild(job, recent, job.observedAt);
-              setChild({
-                scope: job.scope,
-                sessionId: job.sessionId,
-                executionId: job.executionId,
-                title: recent.session.title,
-                loading: true,
-                facts: recent,
-                observedAt: job.observedAt,
-              });
-              await afterNativePresentation(window);
-              if (!childRequest.isCurrent()) return;
+              const preview = recent.openingInputs?.length
+                ? { ...recent, messages: [...recent.openingInputs, ...recent.messages] }
+                : recent;
+              const reading = advanceChildPreview(preview, job.facts);
+              if (reading !== job.facts) {
+                const prepared = prepareNativeHistoryOpening(preview.messages, job.abort.signal);
+                if (prepared) await prepared;
+                if (!childRequest.isCurrent()) return;
+                job.facts = reading;
+                job.observedAt = Date.now();
+                rememberChild(job, reading, job.observedAt);
+                setChild({
+                  scope: job.scope,
+                  sessionId: job.sessionId,
+                  executionId: job.executionId,
+                  title: reading.session.title,
+                  loading: true,
+                  facts: reading,
+                  observedAt: job.observedAt,
+                });
+                if (!recent.presentation?.window || !full) await afterNativePresentation(window);
+                if (!childRequest.isCurrent()) return;
+              }
+              if (
+                deferredBodies &&
+                recent.presentation?.window &&
+                !job.changesStarted &&
+                job.facts?.historyCursor !== undefined
+              )
+                void runChildChanges(job);
+              let beforeSeq = job.facts?.historyStart === 'unconfirmed' ? recent.beforeSeq : null;
+              let snapshot = recent.historyCursor;
+              let hasOpeningInput = job.facts?.messages.some(nativeHistoryUserInput) ?? false;
+              const earlierPages: NativeBackgroundChild[] = [];
+              while (deferredBodies && beforeSeq && job.facts?.presentation?.window) {
+                const page = await readEnvironmentChild(
+                  {
+                    ...childRequest,
+                    preview: true,
+                    deferredBodies,
+                    earlier: {
+                      beforeSeq,
+                      upperSeq: recent.upperSeq,
+                      contextSelectionId: recent.session.contextSelectionId,
+                    },
+                  },
+                  target,
+                  observed,
+                ).catch(() => undefined);
+                if (!childRequest.isCurrent()) return;
+                if (
+                  !page ||
+                  page.beforeSeq === undefined ||
+                  page.historyCursor === undefined ||
+                  (snapshot !== undefined && BigInt(page.historyCursor) < BigInt(snapshot))
+                )
+                  break;
+                beforeSeq = page.beforeSeq;
+                snapshot = page.historyCursor;
+                const publish = shouldPresentEarlierHistory(
+                  page.messages,
+                  beforeSeq,
+                  job.openingNeedsHistory,
+                  hasOpeningInput,
+                );
+                const prepared = prepareNativeHistoryOpening(
+                  page.messages,
+                  job.abort.signal,
+                  publish && job.openingNeedsHistory,
+                );
+                if (prepared) await prepared;
+                if (!childRequest.isCurrent()) return;
+                const previous = job.facts;
+                if (
+                  !previous ||
+                  previous.session.contextSelectionId !== page.session.contextSelectionId
+                )
+                  break;
+                earlierPages.push(page);
+                if (!publish) continue;
+                hasOpeningInput ||= page.messages.some(nativeHistoryUserInput);
+                // Staged pages add their rows and corresponding tool facts in the same commit.
+                const reading = prependChildPages(previous, earlierPages, removedDuringRead);
+                earlierPages.length = 0;
+                job.facts = reading;
+                rememberChild(job, reading, job.observedAt ?? Date.now());
+                setChild((current) =>
+                  current?.scope === job.scope && job.facts === reading
+                    ? { ...current, facts: reading }
+                    : current,
+                );
+              }
             }
           }
           const previousDisplay = job.facts;
-          const verified = await readNativeBackgroundChild({
-            ...childRequest,
-            incremental: !full,
-            previous: !full ? previousDisplay : undefined,
-          });
+          if (!job.changesStarted && previousDisplay?.historyCursor !== undefined)
+            void runChildChanges(job);
+          const verified = await readEnvironmentChild(
+            {
+              ...childRequest,
+              incremental: !full,
+              previous: !full ? previousDisplay : undefined,
+              deferredBodies,
+            },
+            target,
+            observed,
+          );
           const observedAt = Date.now();
           job.title = verified.session.title;
-          const result = retainChildDisplay(verified, previousDisplay);
           const owner =
-            result.modelOutputs !== previousDisplay?.modelOutputs
+            verified.modelOutputs !== previousDisplay?.modelOutputs
               ? new NativeMarkdownOwner(job.abort.signal)
               : undefined;
           try {
-            if (owner) for (const entry of result.modelOutputs) await owner.prepare(entry.snapshot);
+            if (owner)
+              for (const entry of verified.modelOutputs) await owner.prepare(entry.snapshot);
             job.abort.signal.throwIfAborted();
           } catch (cause) {
             owner?.dispose();
@@ -717,17 +1075,36 @@ export function useNativeEnvironment({
             job.markdown?.dispose();
             job.markdown = owner;
           }
+          job.removedDuringRead = undefined;
+          const currentDisplay = job.facts;
+          let reading = verified;
+          if (
+            currentDisplay?.historyCursor !== undefined &&
+            verified.historyCursor !== undefined &&
+            BigInt(currentDisplay.historyCursor) > BigInt(verified.historyCursor) &&
+            currentDisplay.session.contextSelectionId === verified.session.contextSelectionId
+          ) {
+            const previousById = new Map(previousDisplay?.messages.map((row) => [row.id, row]));
+            const updated = currentDisplay.messages.filter(
+              (message) => previousById.get(message.id) !== message,
+            );
+            reading = mergeChildMessages(verified, currentDisplay, updated, [...removedDuringRead]);
+          }
+          const result = retainChildDisplay(reading, currentDisplay);
+          const unblocked = job.changesBlocked !== undefined;
+          job.changesBlocked = undefined;
           job.facts = result;
           job.observedAt = observedAt;
           job.cached = undefined;
           if (full || result !== previousDisplay) rememberChild(job, result, observedAt);
           startTransition(() =>
             setChild((current) => {
+              const facts = job.facts;
               if (
                 live.current !== job.scope ||
                 childJob.current !== job ||
-                job.facts !== result ||
-                (current?.facts === result &&
+                (current &&
+                  current.facts === facts &&
                   current.title === job.title &&
                   !current.loading &&
                   !current.error)
@@ -739,12 +1116,14 @@ export function useNativeEnvironment({
                 executionId: job.executionId,
                 title: job.title,
                 loading: false,
-                facts: result,
-                observedAt,
+                facts,
+                observedAt: job.observedAt,
               };
             }),
           );
+          if (unblocked) void runChildChanges(job);
         } catch (cause) {
+          job.removedDuringRead = undefined;
           // The next revision revalidates the whole history after a failed read.
           job.full = true;
           if (
@@ -767,6 +1146,109 @@ export function useNativeEnvironment({
       }
     } finally {
       job.running = false;
+    }
+  }
+  async function runChildChanges(job: ChildJob) {
+    job.changesQueued = true;
+    const isCurrent = () =>
+      readable.current &&
+      !job.abort.signal.aborted &&
+      live.current === job.scope &&
+      childJob.current === job;
+    if (
+      job.changesRunning ||
+      !root?.canReadHistoryPreviews ||
+      !bridge ||
+      !storeId ||
+      !rootSessionId ||
+      !viewSelection ||
+      !job.executionId ||
+      !isCurrent()
+    )
+      return;
+    const { executionId, sessionId } = job;
+    job.changesRunning = true;
+    try {
+      while (job.changesQueued && isCurrent()) {
+        const previous = job.facts;
+        if (previous?.historyCursor === undefined || previous.historyCursor === job.changesBlocked)
+          return;
+        job.changesStarted = true;
+        job.changesQueued = false;
+        const context = {
+          bridge,
+          generation,
+          storeId,
+          previous,
+          changes: true as const,
+          deferredBodies:
+            root.canReadConversationWindow && root.canReadModelOutput ? (true as const) : undefined,
+          signal: job.abort.signal,
+          isCurrent,
+          environment: { rootSessionId, viewSelection },
+        };
+        const observed = latest.current?.scope === job.scope ? latest.current.facts : undefined;
+        const item = observed?.items.find(
+          (entry) =>
+            entry.execution.id === executionId && entry.execution.childSessionId === sessionId,
+        );
+        try {
+          const delta = await readEnvironmentChild(
+            context,
+            { executionId, childSessionId: sessionId },
+            item && observed ? { item, observationId: observed.observationId } : undefined,
+          );
+          if (!isCurrent()) return;
+          void prepareNativeHistoryPage(delta.messages, job.abort.signal);
+          const nextCursor = delta.historyCursor!;
+          if (delta.changes!.upperCursor !== nextCursor) job.changesQueued = true;
+          const current = job.facts;
+          if (
+            current?.historyCursor === undefined ||
+            current.session.contextSelectionId !== delta.session.contextSelectionId ||
+            BigInt(nextCursor) <= BigInt(current.historyCursor)
+          )
+            continue;
+          const removedIds = delta.changes!.removedIds;
+          const reading = retainChildDisplay(
+            mergeChildMessages(current, delta, delta.messages, removedIds),
+            current,
+          );
+          for (const id of removedIds) job.removedDuringRead?.add(id);
+          for (const message of delta.messages) job.removedDuringRead?.delete(message.id);
+          const observedAt = Date.now();
+          job.facts = reading;
+          job.observedAt = observedAt;
+          rememberChild(job, reading, observedAt);
+          setChild((displayed) =>
+            isCurrent() && job.facts === reading && displayed?.scope === job.scope
+              ? { ...displayed, facts: reading, observedAt }
+              : displayed,
+          );
+          if (
+            delta.messages.some(
+              (row) =>
+                row.role === 'tool' ||
+                row.deferredText ||
+                row.images?.length ||
+                row.files?.length ||
+                nativeChildSteeringSource(row),
+            )
+          ) {
+            job.queued = true;
+            void runChild(job);
+          }
+        } catch {
+          if (!isCurrent() || job.facts?.historyCursor !== previous.historyCursor) continue;
+          job.changesBlocked = previous.historyCursor;
+          job.full = true;
+          job.queued = true;
+          void runChild(job);
+          return;
+        }
+      }
+    } finally {
+      job.changesRunning = false;
     }
   }
   function openChild(sessionId: string, executionId?: string) {
@@ -828,7 +1310,10 @@ export function useNativeEnvironment({
       queued: true,
       // The same live selection can continue its previously verified stable prefix.
       full: !root?.canReadHistoryPreviews || retained?.scope !== scope,
+      openingNeedsHistory: !retained,
       cached: retained,
+      facts: retained?.facts,
+      observedAt: retained?.observedAt,
     };
     childJob.current = job;
     setChild({
@@ -848,7 +1333,7 @@ export function useNativeEnvironment({
     childJob.current = undefined;
     setChild(undefined);
   }
-  function retryChild(target: Child, refreshDirectory = false) {
+  function retryChild(target: Child) {
     const navigation = childNavigation.current;
     if (
       target.loading ||
@@ -861,13 +1346,6 @@ export function useNativeEnvironment({
       return;
     const job = childJob.current;
     if (job?.running) return;
-    if (
-      refreshDirectory &&
-      latest.current?.scope === target.scope &&
-      latest.current.error &&
-      !pendingRead.current
-    )
-      setRefresh((value) => value + 1);
     if (
       job &&
       job.scope === navigation.scope &&
@@ -1099,7 +1577,42 @@ export function useNativeEnvironment({
     }
   }
 
-  const visibleChild = child?.scope === scope ? child : undefined;
+  const scopedChild = child?.scope === scope ? child : undefined;
+  useLayoutEffect(() => {
+    if (childDisplayOwner && !unavailable && scopedChild?.facts)
+      lastDisplayedChild.current = {
+        owner: childDisplayOwner,
+        child: scopedChild,
+        interrupted: false,
+      };
+    else if (lastDisplayedChild.current?.owner !== childDisplayOwner)
+      lastDisplayedChild.current = undefined;
+    else if (connectionInterrupted && lastDisplayedChild.current)
+      lastDisplayedChild.current.interrupted = true;
+    if (childDisplayOwner && !unavailable && current?.display)
+      lastDisplayedAgents.current = { owner: childDisplayOwner, agents: current.display.agents };
+    else if (lastDisplayedAgents.current?.owner !== childDisplayOwner)
+      lastDisplayedAgents.current = undefined;
+  }, [childDisplayOwner, connectionInterrupted, current?.display, unavailable, scopedChild]);
+  // A transport interruption retires the read epoch. Its already displayed
+  // child may stay readable under the same root selection while IO is paused.
+  const interruptedChild =
+    scope &&
+    lastDisplayedChild.current &&
+    lastDisplayedChild.current.owner === childDisplayOwner &&
+    (connectionInterrupted || lastDisplayedChild.current.interrupted) &&
+    (!scopedChild ||
+      (scopedChild.sessionId === lastDisplayedChild.current.child.sessionId &&
+        scopedChild.executionId === lastDisplayedChild.current.child.executionId))
+      ? {
+          ...lastDisplayedChild.current.child,
+          scope,
+          displayOnly: true as const,
+          loading: !connectionInterrupted && !scopedChild?.error,
+          error: connectionInterrupted ? 'environment_unavailable' : scopedChild?.error,
+        }
+      : undefined;
+  const visibleChild = scopedChild?.facts ? scopedChild : (interruptedChild ?? scopedChild);
   useEffect(() => {
     const work = new Map<string, () => unknown | Promise<unknown>>();
     if (scope && !paused && !unavailable && document.visibilityState !== 'hidden') {
@@ -1142,8 +1655,12 @@ export function useNativeEnvironment({
         notice.historyEpoch !== historyEpoch
       )
         return;
-      job.queued = true;
-      void runChild(job);
+      if (root?.canReadHistoryPreviews && job.facts?.historyCursor !== undefined)
+        void runChildChanges(job);
+      else {
+        job.queued = true;
+        void runChild(job);
+      }
     },
     childForTab: (sessionId: string, executionId?: string): Child | undefined => {
       if (
@@ -1165,7 +1682,23 @@ export function useNativeEnvironment({
           }
         : undefined;
     },
-    agentActivities: display?.agents ?? [],
+    setChildOpeningNeedsHistory: (sessionId: string, executionId: string, needed: boolean) => {
+      const job = childJob.current;
+      if (
+        job &&
+        job.scope === scope &&
+        job.sessionId === sessionId &&
+        job.executionId === executionId
+      )
+        job.openingNeedsHistory = needed;
+    },
+    agentActivities:
+      display?.agents ??
+      ((connectionInterrupted || interruptedChild) &&
+      lastDisplayedAgents.current?.owner === childDisplayOwner
+        ? lastDisplayedAgents.current?.agents
+        : undefined) ??
+      [],
     childAgentIconSlots: display?.childAgentIconSlots ?? emptyChildAgentIconSlots,
     approvalOwners:
       !busy && !stale
@@ -1205,9 +1738,6 @@ export function useNativeEnvironment({
       )
         return;
       closeChild();
-    },
-    refreshChild: () => {
-      if (visibleChild) retryChild(visibleChild, true);
     },
     hasCard: !!(scope || previewKey),
     renderShell: (executionId: string, onTitleChange: (title: string) => void) => {

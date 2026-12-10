@@ -7,6 +7,7 @@ import type {
   Session,
   SessionView,
 } from '@kite-ai/client';
+import type { ConversationHistoryStart } from '@kite-ai/ui/desktop';
 import type { NativeFileChange } from './file-changes-bridge';
 import type { NativeJobOutputPage } from './job-output-bridge';
 import type {
@@ -92,7 +93,10 @@ export type NativeBackgroundRequest = (
   | ({
       method: 'background.child.open';
       cursor?: { afterSeq: string; contextSelectionId: string };
+      changes?: { afterCursor: string; contextSelectionId: string };
       preview?: true;
+      earlier?: { beforeSeq: string; upperSeq: string; contextSelectionId: string };
+      deferredBodies?: true;
       generation: number;
       executionId: string;
       readId: string;
@@ -122,6 +126,15 @@ export type NativeBackgroundRequest = (
     }
   | { method: 'background.child.file.close'; generation: number; readId: string }
   | { method: 'background.child.text'; generation: number; handle: string; offset: string }
+  | { method: 'background.child.model.open'; generation: number; handle: string; readId: string }
+  | {
+      method: 'background.child.model.read';
+      generation: number;
+      readId: string;
+      offset: number;
+      limit: number;
+    }
+  | { method: 'background.child.model.close'; generation: number; readId: string }
   | {
       method: 'background.child.image.open';
       generation: number;
@@ -148,9 +161,16 @@ export type NativeBackgroundPage = {
 };
 export type NativeBackgroundChild = {
   preview?: true;
+  /** Continuation of a verified preview window, or null at the start. */
+  beforeSeq?: string | null;
+  /** Display coverage after assembling the confirmed pages or merging the original rows. */
+  historyStart?: ConversationHistoryStart;
   /** Verified conversation presentation, separate from the exact carrier's control observations. */
   presentation?: {
     unavailable?: true;
+    window?: true;
+    openingOutputs?: import('./output-files-bridge').NativeOpeningOutputs;
+    reviews?: import('@kite-ai/client').Interaction[];
     runs: NativeRunFact[];
     tools: NativeToolMessageFact[];
     /** Original live Shell inputs only; never Tool receipts or control authority. */
@@ -159,6 +179,7 @@ export type NativeBackgroundChild = {
     executions: NativeToolExecution[];
     fileTargets?: NativeFileChange[];
     textHandles?: { messageId: string; handle: string }[];
+    modelHandles?: { messageId: string; handle: string }[];
     imageHandles?: { messageId: string; handle: string }[];
     /** Verified child-run steering source; original stored text remains untouched. */
     steering?: { messageId: string; dispatchId: string }[];
@@ -192,9 +213,13 @@ export type NativeBackgroundChild = {
   item: BackgroundExecutionItem;
   session: Session;
   upperSeq: string;
+  /** Store change cursor observed with this child reading. */
+  historyCursor?: string;
+  changes?: { afterCursor: string; upperCursor: string; removedIds: string[] };
   /** Present only for the incremental environment consumer; earlier rows remain verified. */
   afterSeq?: string;
   messages: Message[];
+  openingInputs?: Message[];
   modelOutputs: { messageId: string; snapshot: ModelOutputSnapshot }[];
 };
 export type NativeBackgroundChildOpen = {

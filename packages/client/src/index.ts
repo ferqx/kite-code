@@ -400,6 +400,7 @@ export class AgentClient {
         headers: {
           authorization: `Bearer ${options.token ?? this.token}`,
           accept: 'application/json',
+          ...(shape === 'ConversationWindow' ? { 'x-kite-conversation-output-files': '1' } : {}),
           ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
           ...(options.rawBody === undefined ? {} : { 'content-type': 'application/octet-stream' }),
         },
@@ -3738,6 +3739,186 @@ export class AgentClient {
       'SessionHistoryEntries',
       options,
     );
+  }
+  async readConversationWindow(
+    sessionId: string,
+    input: import('./generated/api').ConversationWindowQuery,
+    options: { signal?: AbortSignal } = {},
+  ) {
+    this.requireCapability('conversation_window');
+    const generation = this.connectionGeneration;
+    const query = structuredClone(input);
+    validateRequest('ConversationWindowQuery', query);
+    if (query.beforeSeq !== undefined && query.upperSeq === undefined)
+      throw new ClientError('conversation_window_changed');
+    if (this.lastServer?.storeId !== query.storeId)
+      throw new ClientError('store_identity_mismatch');
+    const params = new URLSearchParams(
+      Object.entries(query)
+        .filter(([, value]) => value !== undefined)
+        .map(([name, value]) => [name, String(value)]),
+    );
+    const page = await this.fetchJSON(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/conversation-window?${params}`,
+      'ConversationWindow',
+      options,
+    );
+    if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
+    if (
+      page.storeId !== query.storeId ||
+      page.session.id !== sessionId ||
+      page.session.deletedAt !== null ||
+      page.session.contextSelectionId !== query.contextSelectionId ||
+      page.session.parentSessionId !== (query.parentSessionId ?? null) ||
+      page.highWaterSeq !== (query.upperSeq ?? page.session.nextSeq) ||
+      BigInt(page.highWaterSeq) > BigInt(page.session.nextSeq) ||
+      page.messages.length > (query.limit ?? 48) ||
+      (page.nextBeforeSeq !== null && page.nextBeforeSeq !== page.messages[0]?.seq)
+    )
+      throw new ClientError('conversation_window_changed');
+    const messages = new Map<string, (typeof page.messages)[number]>();
+    let last = 0n;
+    for (const message of page.messages) {
+      const seq = BigInt(message.seq);
+      if (
+        messages.has(message.id) ||
+        message.sessionId !== sessionId ||
+        seq <= last ||
+        seq > BigInt(page.highWaterSeq) ||
+        (query.beforeSeq !== undefined && seq >= BigInt(query.beforeSeq))
+      )
+        throw new ClientError('conversation_window_changed');
+      last = seq;
+      messages.set(message.id, message);
+    }
+    if (page.openingInputs?.length) {
+      if (query.beforeSeq !== undefined || page.nextBeforeSeq === null)
+        throw new ClientError('conversation_window_changed');
+      type WindowMessage = (typeof page.messages)[number];
+      const runKey = ({ runId, originMessage }: WindowMessage) => {
+        const originalRun = originMessage ? originMessage.runId : runId;
+        return (
+          originalRun &&
+          JSON.stringify([
+            originMessage?.storeId ?? page.storeId,
+            originMessage?.sessionId ?? sessionId,
+            originalRun,
+          ])
+        );
+      };
+      const represented = new Set(page.messages.map(runKey));
+      const openingRuns = new Set<string>();
+      let previous = 0n;
+      for (const input of page.openingInputs) {
+        const seq = BigInt(input.seq);
+        const run = runKey(input);
+        if (
+          input.sessionId !== sessionId ||
+          input.role !== 'user' ||
+          input.status !== 'complete' ||
+          input.agentMessage ||
+          input.agentResult ||
+          input.contentFormat === 'unsupported' ||
+          (input.inputKind && input.inputKind !== 'input.follow_up') ||
+          messages.has(input.id) ||
+          seq <= previous ||
+          seq >= BigInt(page.nextBeforeSeq) ||
+          !run ||
+          !represented.has(run) ||
+          openingRuns.has(run)
+        )
+          throw new ClientError('conversation_window_changed');
+        openingRuns.add(run);
+        previous = seq;
+      }
+    }
+    const toolMessages = new Set<string>();
+    const reviewSources = new Map<string, string>();
+    const runSources = new Map(
+      page.messages.flatMap((message) =>
+        message.runId ? [[message.runId, [page.storeId, sessionId]] as const] : [],
+      ),
+    );
+    for (const { messageId, execution } of page.tools) {
+      const message = messages.get(messageId);
+      const origin = message?.originMessage;
+      const storeId = origin?.storeId ?? page.storeId;
+      const sourceSession = origin?.sessionId ?? sessionId;
+      if (
+        toolMessages.has(messageId) ||
+        message?.role !== 'tool' ||
+        message.status !== 'complete' ||
+        message.sourceIds?.length !== 1 ||
+        execution.kind !== 'tool' ||
+        execution.id !== message.sourceIds[0] ||
+        execution.originStoreId !== storeId ||
+        execution.sessionId !== sourceSession ||
+        execution.runId !== (origin ? origin.runId : message.runId)
+      )
+        throw new ClientError('conversation_window_changed');
+      toolMessages.add(messageId);
+      if (execution.runId) runSources.set(execution.runId, [storeId, sourceSession]);
+      if (
+        !origin &&
+        execution.runId &&
+        execution.definitionId === 'planning.review' &&
+        execution.definitionVersion === '1'
+      )
+        reviewSources.set(execution.id, execution.runId);
+    }
+    for (const run of page.runs) {
+      const source = runSources.get(run.id);
+      if (!source || source[0] !== run.originStoreId || source[1] !== run.sessionId)
+        throw new ClientError('conversation_window_changed');
+      runSources.delete(run.id);
+    }
+    const localRuns = new Set(
+      page.runs.filter(({ sessionId: owner }) => owner === sessionId).map(({ id }) => id),
+    );
+    for (const model of page.models)
+      if (
+        model.kind !== 'model' ||
+        model.status !== 'succeeded' ||
+        model.originStoreId !== page.storeId ||
+        model.sessionId !== sessionId ||
+        !model.runId ||
+        !localRuns.has(model.runId)
+      )
+        throw new ClientError('conversation_window_changed');
+    for (const review of page.reviews)
+      if (
+        review.kind !== 'plan_review' ||
+        review.definitionId !== 'planning.review' ||
+        review.definitionVersion !== '1' ||
+        review.originStoreId !== page.storeId ||
+        review.sessionId !== sessionId ||
+        review.state === 'pending' ||
+        !review.runId ||
+        reviewSources.get(review.executionId) !== review.runId
+      )
+        throw new ClientError('conversation_window_changed');
+    const sources = new Set<string>();
+    for (const output of page.outputs ?? []) {
+      const key = JSON.stringify([output.sessionId, output.runId]);
+      if (
+        !localRuns.has(output.turnRunId) ||
+        sources.has(key) ||
+        (output.sessionId === sessionId
+          ? output.child !== undefined || output.runId !== output.turnRunId
+          : output.child === undefined || query.parentSessionId !== undefined) ||
+        output.items.some(
+          (file) =>
+            file.storeId !== page.storeId ||
+            file.sessionId !== output.sessionId ||
+            file.ownerRunId !== output.runId,
+        )
+      ) {
+        delete page.outputs;
+        break;
+      }
+      sources.add(key);
+    }
+    return page;
   }
   async listMessageChanges(
     sessionId: string,

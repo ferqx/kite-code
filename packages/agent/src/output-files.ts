@@ -53,6 +53,15 @@ export interface OutputFilesPage {
   nextCursor?: string;
   nextCollectionCursor?: string;
 }
+/** A verified first page for one source of a Run in the conversation window. */
+export interface ConversationOutputPage {
+  turnRunId: string;
+  sessionId: string;
+  runId: string;
+  child?: { carrierExecutionId: string; name: string };
+  items: OutputFileSummary[];
+  nextCursor?: string;
+}
 export interface OutputFileRecord {
   fileId: string;
   collectionId: string | null;

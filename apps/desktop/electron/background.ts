@@ -4,6 +4,7 @@ import {
   type BackgroundExecutionItem,
   ClientError,
   type Command,
+  type ConversationWindow,
   type Message,
 } from '@kite-ai/client';
 import {
@@ -18,6 +19,9 @@ import {
 } from '../src/background-bridge';
 import type { NativeFileChangeDetail } from '../src/file-changes-bridge';
 import type { NativeJobOutputScope } from '../src/job-output-bridge';
+import { recentConversationWindowRows } from '../src/native-bridge';
+import { readNativeHistoryChangeBatch } from '../src/native-history-pages';
+import type { NativeOpeningOutputs } from '../src/output-files-bridge';
 import {
   type NativeToolMessageFact,
   nativeExecutionWindowLimit,
@@ -26,6 +30,7 @@ import {
   nativeToolMessagePageBytes,
   presentableRun,
 } from '../src/tool-messages-bridge';
+import { nativeConversationWindow, verifyNativeConversationWindow } from './conversation-window';
 import {
   nativeFileOperationMetadata,
   nativeFileReceiptDetail,
@@ -33,6 +38,7 @@ import {
 } from './file-changes';
 import { NativeInputImageReads } from './input-image-reads';
 import { NativeJobOutputReads } from './job-output-reads';
+import { NativeModelOutputReads } from './model-output-reads';
 import { mergeNativeModelRetryHistory, readNativeModelRetryHistory } from './model-retry-history';
 import {
   nativeLiveShellInputFact,
@@ -65,6 +71,10 @@ type DetailRead = {
   offset: number;
 };
 type Detail = DetailRead & { item: BackgroundExecutionItem };
+type ChildWindows = {
+  key: string;
+  pages: ConversationWindow[];
+};
 type ChildReceipt = {
   lease: Pick<Detail, 'scope' | 'item' | 'observationId'>;
   childId: string;
@@ -73,8 +83,7 @@ type ChildReceipt = {
   seq: string;
   hash: string;
   revision?: string;
-  kind: 'file' | 'text' | 'image';
-};
+} & ({ kind: 'file' | 'text' | 'image' } | { kind: 'model'; message: Message });
 const childHistoryReaders = 8;
 const decimal = (value: string) => {
   if (!/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
@@ -173,8 +182,10 @@ export class NativeBackground {
   private readonly outputs = new Map<string, Detail>();
   private readonly shellCommands = new Map<string, AbortController>();
   private readonly children = new Map<string, DetailRead>();
+  private childWindows: ChildWindows | undefined;
   private readonly childReceipts = new Map<string, ChildReceipt>();
   private readonly childTextReads = new Set<AbortController>();
+  private childModel: { lease: Detail; reader: NativeModelOutputReads } | undefined;
   private readonly childImageReads = new Map<
     string,
     { lease: Detail; reader?: NativeInputImageReads }
@@ -183,6 +194,10 @@ export class NativeBackground {
   private readonly output: NativeJobOutputReads;
   private readonly client: AgentClient;
   private readonly current: () => Scope | undefined;
+  private readonly openingOutputs?: (
+    window: ConversationWindow,
+    item: BackgroundExecutionItem,
+  ) => NativeOpeningOutputs | undefined;
   private readonly cancellation: {
     prepare(
       item: BackgroundExecutionItem,
@@ -196,10 +211,12 @@ export class NativeBackground {
     client: AgentClient,
     current: () => Scope | undefined,
     cancellation: NativeBackground['cancellation'],
+    openingOutputs?: NativeBackground['openingOutputs'],
   ) {
     this.client = client;
     this.current = current;
     this.cancellation = cancellation;
+    this.openingOutputs = openingOutputs;
     this.output = new NativeJobOutputReads(client, (executionId, readId) => {
       const lease = this.outputs.get(readId);
       if (!lease || lease.item.execution.id !== executionId || !this.valid(lease)) return;
@@ -368,21 +385,30 @@ export class NativeBackground {
       offset: 0,
     };
   }
-  private async readExact(lease: DetailRead, executionId: string) {
+  private async readExact(lease: DetailRead, executionId: string, windowPreview = false) {
     this.check(lease);
-    await this.client.verifyConnection({ signal: lease.abort.signal });
-    this.check(lease);
-    const page = await this.client.listBackgroundExecutions(
-      {
-        storeId: lease.scope.storeId,
-        executionId,
-        limit: 1,
-        ...(lease.scope.rootSessionId
-          ? { rootSessionId: lease.scope.rootSessionId, includeSourceTool: true }
-          : {}),
-      },
-      { signal: lease.abort.signal },
-    );
+    const signal = lease.abort.signal;
+    const verify = this.client.verifyConnection({ signal });
+    const read = () =>
+      this.client.listBackgroundExecutions(
+        {
+          storeId: lease.scope.storeId,
+          executionId,
+          limit: 1,
+          ...(lease.scope.rootSessionId
+            ? { rootSessionId: lease.scope.rootSessionId, includeSourceTool: true }
+            : {}),
+        },
+        { signal },
+      );
+    // Both checks must pass before an authenticated window can be read. The
+    // passive projection can overlap the same connection's identity check.
+    const page = windowPreview
+      ? (await Promise.all([read(), verify]))[0]
+      : await verify.then(() => {
+          this.check(lease);
+          return read();
+        });
     this.check(lease);
     const item = page.items[0];
     if (
@@ -411,6 +437,25 @@ export class NativeBackground {
     )
       throw new ClientError('background_stop_unavailable');
     return item;
+  }
+  private async freshChild(lease: Detail) {
+    const item = await this.readExact(lease, lease.item.execution.id);
+    const original = backgroundIdentity(lease.item);
+    if (backgroundIdentity(item) === original) return item;
+    const run = item.childRun;
+    // The first Run can be attached while an already observed carrier starts.
+    // Only passive detail reads may advance from no Run to that exact Run.
+    if (
+      !lease.item.childRun &&
+      run?.sessionId === item.childSession?.id &&
+      run?.originCommandId === `child-start-${item.execution.id}` &&
+      run.originStoreId === item.execution.originStoreId &&
+      run.rootWorkCommandId === item.execution.rootWorkCommandId &&
+      run.rootWorkSeq === item.execution.rootWorkSeq &&
+      backgroundIdentity({ ...item, childRun: null }) === original
+    )
+      return item;
+    throw new ClientError('background_identity_mismatch');
   }
   async stop(
     observationId: number,
@@ -591,7 +636,10 @@ export class NativeBackground {
     executionId: string;
     readId: string;
     cursor?: { afterSeq: string; contextSelectionId: string };
+    changes?: { afterCursor: string; contextSelectionId: string };
     preview?: true;
+    earlier?: { beforeSeq: string; upperSeq: string; contextSelectionId: string };
+    deferredBodies?: true;
   }): Promise<NativeBackgroundChildOpen> {
     if (this.children.has(input.readId)) throw new ClientError('background_read_busy');
     const observed =
@@ -616,23 +664,46 @@ export class NativeBackground {
     };
     this.children.set(open.readId, open);
     try {
+      const { changes } = input;
+      const lightweight = this.client.serverInfo?.capabilities.includes('session_state');
+      const canReadChanges =
+        lightweight && this.client.serverInfo?.capabilities.includes('message_changes');
+      if (changes && (!scope.rootSessionId || !canReadChanges || input.cursor || input.preview))
+        throw new ClientError('background_child_unavailable');
+      const canReadWindow =
+        scope.rootSessionId &&
+        !changes &&
+        this.client.serverInfo?.capabilities.includes('conversation_window') === true;
+      if (input.earlier && (!input.preview || !canReadWindow))
+        throw new ClientError('background_child_unavailable');
+      const deferredBodies =
+        !!scope.rootSessionId &&
+        input.deferredBodies === true &&
+        this.client.serverInfo?.capabilities.includes('model_outputs') === true;
+      const passive = (input.preview === true && canReadWindow) || !!changes;
       const item = observed
-        ? await this.fresh(observed)
-        : await this.readExact(open, input.executionId);
+        ? passive
+          ? observed.item
+          : await this.freshChild(observed)
+        : await this.readExact(open, input.executionId, passive);
       const lease: Detail = { ...open, item };
       const childId = item.execution.childSessionId;
       if (!childId || !item.childSession || (target && childId !== target.childSessionId))
         throw new ClientError('background_child_unavailable');
-      const lightweight = this.client.serverInfo?.capabilities.includes('session_state');
       const preview = input.preview === true;
       if (preview && (!lease.scope.rootSessionId || !lightweight || input.cursor))
         throw new ClientError('background_child_unavailable');
+      const latestWindow =
+        preview &&
+        !input.earlier &&
+        canReadWindow &&
+        this.client.serverInfo?.capabilities.includes('conversation_window_latest') === true;
       const signal = lease.abort.signal,
         parents: Awaited<ReturnType<AgentClient['getExecution']>>[] = [],
         seen = new Set<string>([item.execution.id]);
       // The passive preview uses the exact, authorized directory binding. Full
       // detail also verifies the parent executions used by its control facts.
-      let parentId = preview ? null : item.execution.parentExecutionId;
+      let parentId = preview || changes ? null : item.execution.parentExecutionId;
       while (parentId) {
         if (seen.has(parentId)) throw new ClientError('background_child_binding_changed');
         seen.add(parentId);
@@ -647,11 +718,12 @@ export class NativeBackground {
         parents.push(parent);
         parentId = parent.parentExecutionId ?? null;
       }
-      const view = preview
-        ? undefined
-        : await (lightweight
-            ? this.client.getSessionState(childId, { signal })
-            : this.client.getView(childId, { signal, includeMessages: false }));
+      const view =
+        preview && (!canReadWindow || input.earlier || latestWindow)
+          ? undefined
+          : await (lightweight
+              ? this.client.getSessionState(childId, { signal })
+              : this.client.getView(childId, { signal, includeMessages: false }));
       const session = view?.session ?? item.childSession;
       const valid = (candidate: typeof session) =>
         candidate.id === childId &&
@@ -661,8 +733,16 @@ export class NativeBackground {
         candidate.deletedAt === null;
       if (!valid(session) || (view && view.storeId !== lease.scope.storeId))
         throw new ClientError('background_child_binding_changed');
-      const upperSeq = session.nextSeq,
-        messages: NativeBackgroundChild['messages'] = [],
+      if (input.earlier && input.earlier.contextSelectionId !== session.contextSelectionId)
+        throw new ClientError('background_child_binding_changed');
+      if (
+        changes &&
+        (item.execution.originStoreId !== scope.storeId ||
+          session.contextSelectionId !== changes.contextSelectionId)
+      )
+        throw new ClientError('cursor_expired');
+      let upperSeq = input.earlier?.upperSeq ?? session.nextSeq;
+      const messages: NativeBackgroundChild['messages'] = [],
         modelOutputs: NativeBackgroundChild['modelOutputs'] = [],
         ids = new Set<string>();
       const baseSeq =
@@ -672,6 +752,59 @@ export class NativeBackground {
         decimal(input.cursor.afterSeq) <= decimal(upperSeq)
           ? input.cursor.afterSeq
           : '0';
+      const readWindow = async (beforeSeq?: string, minimumCursor = view?.snapshotCursor) => {
+        const window = await this.client.readConversationWindow(
+          childId,
+          {
+            storeId: lease.scope.storeId,
+            contextSelectionId: session.contextSelectionId,
+            ...(!latestWindow ? { upperSeq } : {}),
+            childDispatchId: item.execution.id,
+            parentSessionId: item.session.id,
+            ...(beforeSeq ? { beforeSeq } : { limit: recentConversationWindowRows }),
+          },
+          { signal },
+        );
+        this.check(lease);
+        return verifyNativeConversationWindow(window, session, lease.scope.storeId, minimumCursor);
+      };
+      const cacheKey = (water: string) =>
+        JSON.stringify([scope, childId, item.execution.id, session.contextSelectionId, water]);
+      const chainKey = canReadWindow && deferredBodies ? cacheKey(upperSeq) : undefined;
+      const chain =
+        chainKey !== undefined && this.childWindows?.key === chainKey
+          ? this.childWindows
+          : undefined;
+      const first = chain?.pages[0];
+      // Reuse a contiguous chain only at the same or newer snapshot than this read's authorization view.
+      const reuse =
+        !preview &&
+        baseSeq === '0' &&
+        first &&
+        chain?.pages.at(-1)?.nextBeforeSeq === null &&
+        BigInt(first.snapshotCursor) >= BigInt(view?.snapshotCursor ?? '0')
+          ? chain.pages
+          : undefined;
+      if (!preview && chain) this.childWindows = undefined;
+      const window =
+        canReadWindow && baseSeq === '0'
+          ? (reuse?.[0] ?? (await readWindow(input.earlier?.beforeSeq)))
+          : undefined;
+      if (latestWindow && window) upperSeq = window.highWaterSeq;
+      if (preview && window && chainKey) {
+        if (!input.earlier) this.childWindows = { key: cacheKey(upperSeq), pages: [window] };
+        else if (chain && this.childWindows === chain) {
+          const last = chain.pages.at(-1)!;
+          if (
+            last.nextBeforeSeq !== input.earlier.beforeSeq ||
+            chain.pages.length >= 16 ||
+            BigInt(window.snapshotCursor) < BigInt(last.snapshotCursor)
+          )
+            this.childWindows = undefined;
+          else chain.pages.push(window);
+        }
+      }
+      const openingInputs = preview ? window?.openingInputs : undefined;
       const readOutput = async (message: Message) => {
         if (!message.outputBody) throw new ClientError('background_child_history_mismatch');
         const sourceSession = message.originMessage?.sessionId ?? childId,
@@ -733,15 +866,49 @@ export class NativeBackground {
           throw new ClientError('background_child_history_mismatch');
         return { messageId: message.id, snapshot };
       };
+      const readOutputs = async (page: Message[]) => {
+        if (deferredBodies) return;
+        const readable = page.filter(
+          (message) =>
+            message.outputBody &&
+            message.outputBody.readAvailability !== 'unsupported' &&
+            message.contentFormat !== 'unsupported',
+        );
+        for (let offset = 0; offset < readable.length; offset += childHistoryReaders)
+          modelOutputs.push(
+            ...(await Promise.all(
+              readable.slice(offset, offset + childHistoryReaders).map(readOutput),
+            )),
+          );
+      };
+      const changePage = changes
+        ? await this.readChildChanges(
+            lease,
+            childId,
+            upperSeq,
+            changes.afterCursor,
+            view!.snapshotCursor,
+          )
+        : undefined;
       let afterSeq = baseSeq;
-      if (preview) {
-        const recent = await this.client.listMessages(childId, {
-          signal,
-          upperSeq,
-          limit: 24,
-          newestFirst: true,
-          previews: true,
-        });
+      const windowRuns = new Map<string, NonNullable<typeof window>['runs'][number]>();
+      const windowExecutions = new Map<
+        string,
+        NonNullable<typeof window>['tools'][number]['execution']
+      >();
+      if (changePage) {
+        messages.push(...changePage.messages);
+        await readOutputs(messages);
+      } else if (preview) {
+        const recent = window
+          ? window.messages.slice().reverse()
+          : await this.client.listMessages(childId, {
+              signal,
+              upperSeq,
+              limit: recentConversationWindowRows,
+              newestFirst: true,
+              previews: true,
+            });
         this.check(lease);
         let previous = decimal(upperSeq) + 1n;
         for (const message of recent) {
@@ -757,6 +924,7 @@ export class NativeBackground {
             .reverse()
             .filter(
               (message) =>
+                window !== undefined ||
                 message.role !== 'assistant' ||
                 !message.outputBody?.complete ||
                 decimal(message.outputBody.contentBytes) <=
@@ -764,6 +932,8 @@ export class NativeBackground {
             ),
         );
         if (
+          !input.earlier &&
+          !openingInputs?.length &&
           !messages.some(
             (message) =>
               (message.role === 'user' || message.role === 'assistant') && message.content.trim(),
@@ -792,6 +962,24 @@ export class NativeBackground {
           )
             messages.unshift(assignment);
         }
+      } else if (window) {
+        const pages = reuse ?? [window];
+        let current = window;
+        while (!reuse && current.nextBeforeSeq !== null) {
+          current = await readWindow(current.nextBeforeSeq, current.snapshotCursor);
+          pages.push(current);
+        }
+        for (const page of pages.reverse()) {
+          for (const message of page.messages) {
+            if (ids.has(message.id)) throw new ClientError('background_child_history_mismatch');
+            ids.add(message.id);
+            messages.push(message);
+          }
+          for (const run of page.runs) windowRuns.set(run.id, run);
+          for (const { execution, deferred } of page.tools)
+            if (!deferred) windowExecutions.set(execution.id, execution);
+        }
+        await readOutputs(messages);
       } else {
         for (;;) {
           this.check(lease);
@@ -819,24 +1007,18 @@ export class NativeBackground {
             ids.add(message.id);
             afterSeq = message.seq;
           }
-          const readable = page.filter(
-            (message) =>
-              message.outputBody &&
-              message.outputBody.readAvailability !== 'unsupported' &&
-              message.contentFormat !== 'unsupported',
-          );
-          for (let i = 0; i < readable.length; i += childHistoryReaders) {
-            const batch = await Promise.all(
-              readable.slice(i, i + childHistoryReaders).map(readOutput),
-            );
-            modelOutputs.push(...batch);
-          }
+          await readOutputs(page);
           if (page.length < 200) break;
         }
       }
-      const final = await (preview
-        ? this.client.getSessionState(childId, { signal })
-        : this.client.getView(childId, { signal, includeMessages: false }));
+      const final =
+        changes && view
+          ? view
+          : preview && window
+            ? { ...window, executions: [] }
+            : await (preview
+                ? this.client.getSessionState(childId, { signal })
+                : this.client.getView(childId, { signal, includeMessages: false }));
       this.check(lease);
       if (
         final.storeId !== lease.scope.storeId ||
@@ -845,8 +1027,86 @@ export class NativeBackground {
         decimal(final.session.nextSeq) < decimal(upperSeq)
       )
         throw new ClientError('background_child_binding_changed');
+      const childReceipt = (message: Message, kind: 'text' | 'image', hash: string) => ({
+        messageId: message.id,
+        handle: this.childReceiptHandle({
+          lease: { scope: lease.scope, item, observationId: lease.observationId },
+          childId,
+          selection: session.contextSelectionId,
+          messageId: message.id,
+          seq: message.seq,
+          hash,
+          kind,
+        }),
+      });
+      const childImage = (message: Message) =>
+        childReceipt(
+          message,
+          'image',
+          createHash('sha256').update(JSON.stringify(message)).digest('hex'),
+        );
+      const steeringSource = (
+        message: Message,
+        run: NonNullable<typeof window>['runs'][number] | undefined,
+      ) => {
+        const id = nativeChildSteeringSource(message);
+        const carrier = run?.carrierExecutionId;
+        if (
+          !id ||
+          !carrier ||
+          run.sessionId !== childId ||
+          run.originStoreId !== lease.scope.storeId ||
+          run.originCommandId !== `child-start-${carrier}`
+        )
+          return undefined;
+        const body = nativeChildSteeringEnvelope(message.content, carrier, item.session.id);
+        const exact = body
+          ? id ===
+            nativeAgentSteeringInputId(lease.scope.storeId, item.session.id, body.sourceExecutionId)
+          : message.deferredText &&
+            message.content.startsWith(
+              `{"carrierExecutionId":${JSON.stringify(carrier)},"content":"`,
+            );
+        return exact ? { messageId: message.id, dispatchId: carrier } : undefined;
+      };
       let presentation: NativeBackgroundChild['presentation'];
-      if (preview) {
+      if (changePage) {
+        presentation = {
+          runs: final.runs
+            .filter((run) => presentableRun(run, scope.storeId, childId))
+            .map(nativeRunFact),
+          tools: [],
+          executions: [],
+        };
+      } else if (preview && window) {
+        const rows = [...(openingInputs ?? []), ...messages];
+        const runs = new Map(window.runs.map((run) => [run.id, run]));
+        const steering = rows.flatMap((message) => {
+          const source = steeringSource(message, runs.get(message.runId ?? ''));
+          return source ? [source] : [];
+        });
+        presentation = {
+          ...nativeConversationWindow(window),
+          window: true,
+          textHandles: rows.flatMap((message) =>
+            message.deferredText
+              ? [childReceipt(message, 'text', message.deferredText.sha256)]
+              : [],
+          ),
+          ...(deferredBodies
+            ? {
+                imageHandles: rows
+                  .filter(
+                    ({ role, status, images }) =>
+                      role === 'user' && status === 'complete' && images?.length,
+                  )
+                  .map(childImage),
+                ...(steering.length ? { steering } : {}),
+              }
+            : {}),
+          openingOutputs: this.openingOutputs?.(window, item),
+        };
+      } else if (preview) {
         const receiptRuns = new Map(
           final.runs
             .filter((run) => presentableRun(run, lease.scope.storeId, childId))
@@ -895,10 +1155,11 @@ export class NativeBackground {
             .map((execution) => nativeToolExecution(execution, receiptRuns.get(execution.runId!))),
         };
       }
-      if (lease.scope.rootSessionId && !preview) {
-        const receiptRuns = new Map(final.runs.map((run) => [run.id, run]));
+      if (lease.scope.rootSessionId && !preview && !changePage) {
+        const receiptRuns = new Map(windowRuns);
+        for (const run of final.runs) receiptRuns.set(run.id, run);
         const runs = new Map(
-          final.runs
+          [...receiptRuns.values()]
             .filter((run) => presentableRun(run, lease.scope.storeId, childId))
             .map((run) => [run.id, nativeRunFact(run)]),
         );
@@ -907,50 +1168,18 @@ export class NativeBackground {
           NonNullable<NativeBackgroundChild['presentation']>['fileTargets']
         > = [];
         const textHandles = messages.flatMap((message) =>
-          message.deferredText
-            ? [
-                {
-                  messageId: message.id,
-                  handle: this.childReceiptHandle({
-                    lease: {
-                      scope: lease.scope,
-                      item: lease.item,
-                      observationId: lease.observationId,
-                    },
-                    childId,
-                    selection: session.contextSelectionId,
-                    messageId: message.id,
-                    seq: message.seq,
-                    hash: message.deferredText.sha256,
-                    kind: 'text',
-                  }),
-                },
-              ]
-            : [],
+          message.deferredText ? [childReceipt(message, 'text', message.deferredText.sha256)] : [],
         );
         const imageHandles: { messageId: string; handle: string }[] = [];
         const steering: NonNullable<
           NonNullable<NativeBackgroundChild['presentation']>['steering']
         > = [];
-        const imageHandle = (message: Message) =>
-          imageHandles.push({
-            messageId: message.id,
-            handle: this.childReceiptHandle({
-              lease: { scope: lease.scope, item: lease.item, observationId: lease.observationId },
-              childId,
-              selection: session.contextSelectionId,
-              messageId: message.id,
-              seq: message.seq,
-              hash: createHash('sha256').update(JSON.stringify(message)).digest('hex'),
-              kind: 'image',
-            }),
-          });
+        const imageHandle = (message: Message) => imageHandles.push(childImage(message));
         let commandBytes = 0;
         let unavailable: true | undefined;
         try {
-          const viewExecutions = new Map(
-            final.executions.map((execution) => [execution.id, execution]),
-          );
+          const viewExecutions = new Map(windowExecutions);
+          for (const execution of final.executions) viewExecutions.set(execution.id, execution);
           const runIds = new Set(
             messages.flatMap((message) =>
               !message.originMessage && message.runId && !runs.has(message.runId)
@@ -988,30 +1217,8 @@ export class NativeBackground {
             );
             this.check(lease);
             for (const [index, message] of batch.entries()) {
-              const steerId = nativeChildSteeringSource(message);
-              const run = steerId ? receiptRuns.get(message.runId ?? '') : undefined;
-              const carrier = run?.carrierExecutionId;
-              if (
-                steerId &&
-                carrier &&
-                run?.sessionId === childId &&
-                run.originStoreId === lease.scope.storeId &&
-                run.originCommandId === `child-start-${carrier}`
-              ) {
-                const body = nativeChildSteeringEnvelope(message.content, carrier, item.session.id);
-                const exact = body
-                  ? steerId ===
-                    nativeAgentSteeringInputId(
-                      lease.scope.storeId,
-                      item.session.id,
-                      body.sourceExecutionId,
-                    )
-                  : message.deferredText &&
-                    message.content.startsWith(
-                      `{"carrierExecutionId":${JSON.stringify(carrier)},"content":"`,
-                    );
-                if (exact) steering.push({ messageId: message.id, dispatchId: carrier });
-              }
+              const source = steeringSource(message, receiptRuns.get(message.runId ?? ''));
+              if (source) steering.push(source);
               if (
                 message.role === 'user' &&
                 message.status === 'complete' &&
@@ -1122,7 +1329,7 @@ export class NativeBackground {
           );
           liveTools.push(fact);
         }
-        const compression = final.compressionProgress;
+        const compression = 'compressionProgress' in final ? final.compressionProgress : undefined;
         const compressing = compression && runs.get(compression.runId);
         const modelHistory =
           final.executions.length >= nativeExecutionWindowLimit &&
@@ -1171,6 +1378,35 @@ export class NativeBackground {
           ],
         };
       }
+      if (deferredBodies && presentation) {
+        presentation.modelHandles = messages.flatMap((message) => {
+          const body = message.outputBody;
+          const runId = message.originMessage ? message.originMessage.runId : message.runId;
+          if (
+            !body ||
+            !runId ||
+            message.role !== 'assistant' ||
+            body.readAvailability === 'unsupported' ||
+            message.contentFormat === 'unsupported'
+          )
+            return [];
+          return [
+            {
+              messageId: message.id,
+              handle: this.childReceiptHandle({
+                lease: { scope: lease.scope, item, observationId: lease.observationId },
+                childId,
+                selection: session.contextSelectionId,
+                messageId: message.id,
+                seq: message.seq,
+                hash: createHash('sha256').update(JSON.stringify(message)).digest('hex'),
+                kind: 'model',
+                message,
+              }),
+            },
+          ];
+        });
+      }
       for (const original of parents) {
         const fresh = await this.client.getExecution(original.id, { signal });
         this.check(lease);
@@ -1183,7 +1419,7 @@ export class NativeBackground {
         )
           throw new ClientError('background_child_binding_changed');
       }
-      const confirmed = await this.fresh(lease);
+      const confirmed = (preview && window) || changePage ? item : await this.freshChild(lease);
       if (
         preview &&
         (confirmed.childSession?.contextSelectionId !== session.contextSelectionId ||
@@ -1200,9 +1436,9 @@ export class NativeBackground {
       );
       const controlIds = new Set(controlRuns.map((run) => run.id));
       const body: NativeBackgroundChild = {
-        ...(preview ? { preview: true } : {}),
+        ...(preview ? { preview: true, beforeSeq: window?.nextBeforeSeq } : {}),
         ...(presentation ? { presentation } : {}),
-        ...(!preview
+        ...(!preview && !changePage
           ? {
               control: {
                 runs: controlRuns.map(
@@ -1262,11 +1498,28 @@ export class NativeBackground {
               },
             }
           : {}),
-        item,
-        session,
+        item: confirmed,
+        session: window?.session ?? session,
         upperSeq,
+        historyCursor:
+          changePage?.nextCursor ??
+          (canReadChanges
+            ? (((input.deferredBodies || latestWindow) && preview
+                ? window?.snapshotCursor
+                : undefined) ?? view?.snapshotCursor)
+            : undefined),
+        ...(changePage && changes
+          ? {
+              changes: {
+                afterCursor: changes.afterCursor,
+                upperCursor: changePage.upperCursor,
+                removedIds: changePage.removedIds,
+              },
+            }
+          : {}),
         ...(input.cursor ? { afterSeq: baseSeq } : {}),
         messages,
+        ...(openingInputs?.length ? { openingInputs } : {}),
         modelOutputs,
       };
       const bytes = new TextEncoder().encode(JSON.stringify(body));
@@ -1287,7 +1540,7 @@ export class NativeBackground {
           ? { rootSessionId: lease.scope.rootSessionId, viewSelection: lease.scope.viewSelection }
           : {}),
         childSessionId: childId,
-        childRunId: item.childRun?.id ?? null,
+        childRunId: confirmed.childRun?.id ?? null,
         wireBytes: String(bytes.length),
         wireHash: createHash('sha256').update(bytes).digest('hex'),
       };
@@ -1295,6 +1548,48 @@ export class NativeBackground {
       this.childClose(input.readId);
       throw error;
     }
+  }
+  private async readChildChanges(
+    lease: Detail,
+    childId: string,
+    upperSeq: string,
+    afterCursor: string,
+    upperCursor: string | undefined,
+  ) {
+    if (upperCursor === undefined || decimal(afterCursor) > decimal(upperCursor))
+      throw new ClientError('cursor_expired');
+    if (afterCursor === upperCursor)
+      return { messages: [], removedIds: [], nextCursor: afterCursor, upperCursor };
+    const batch = await readNativeHistoryChangeBatch({
+      sessionId: childId,
+      afterCursor,
+      upperCursor,
+      upperSeq,
+      readPage: async (afterSeq, highWaterSeq) => {
+        const page = await this.client.listMessageChanges(
+          childId,
+          {
+            storeId: lease.scope.storeId,
+            afterCursor,
+            upperCursor,
+            upperSeq: highWaterSeq,
+            afterSeq,
+            previews: 'true',
+            limit: 96,
+          },
+          { signal: lease.abort.signal },
+        );
+        this.check(lease);
+        return { ...page, changes: page };
+      },
+    });
+    if (!batch) throw new ClientError('background_child_history_mismatch');
+    return {
+      messages: [...batch.updates.values()],
+      removedIds: [...batch.removed],
+      nextCursor: batch.nextCursor,
+      upperCursor,
+    };
   }
   childRead(input: { readId: string; offset: number; limit: number }): NativeBackgroundChildChunk {
     const lease = this.children.get(input.readId);
@@ -1516,10 +1811,82 @@ export class NativeBackground {
       this.childTextReads.delete(lease.abort);
     }
   }
+  async childModelOpen(handle: string, readId: string) {
+    const entry = this.childReceipts.get(handle);
+    if (entry?.kind !== 'model') throw new ClientError('background_child_model_unavailable');
+    if (this.childModel) throw new ClientError('model_output_read_busy');
+    const scope = entry.lease.scope;
+    if (!scope.viewSelection) throw new ClientError('background_child_unavailable');
+    const lease = { ...entry.lease, readId, offset: 0, abort: new AbortController() };
+    const reader = new NativeModelOutputReads(this.client, () =>
+      this.valid(lease) && this.childModel?.lease === lease
+        ? {
+            generation: scope.generation,
+            selection: scope.viewSelection!,
+            storeId: scope.storeId,
+            sessionId: entry.childId,
+          }
+        : undefined,
+    );
+    this.childModel = { lease, reader };
+    try {
+      await this.freshChild(lease);
+      const { session, storeId } = await this.client.getSessionState(entry.childId, {
+        signal: lease.abort.signal,
+      });
+      this.check(lease);
+      if (
+        storeId !== scope.storeId ||
+        session.id !== entry.childId ||
+        session.deletedAt !== null ||
+        session.contextSelectionId !== entry.selection ||
+        session.parentSessionId !== lease.item.session.id ||
+        session.rootSessionId !== lease.item.rootSession.id ||
+        session.workspaceId !== lease.item.session.workspaceId
+      )
+        throw new ClientError('background_child_binding_changed');
+      const { message } = entry;
+      const origin = message.originMessage;
+      const runId = origin ? origin.runId : message.runId;
+      if (!message.outputBody || !runId) throw new ClientError('model_output_identity_mismatch');
+      return await reader.open(
+        {
+          readId,
+          expectedStoreId: scope.storeId,
+          sessionId: entry.childId,
+          executionId: message.outputBody.executionId,
+        },
+        {
+          sessionId: origin?.sessionId ?? entry.childId,
+          runId,
+          rootSessionId: lease.item.rootSession.id,
+          originStoreId: origin?.storeId,
+          body: message.outputBody,
+          livePreview: !origin && !message.toolCalls?.length ? message.content : undefined,
+        },
+      );
+    } catch (error) {
+      this.childModelClose(readId);
+      throw error;
+    }
+  }
+  childModelRead(input: { readId: string; offset: number; limit: number }) {
+    if (this.childModel?.lease.readId !== input.readId)
+      throw new ClientError('background_child_model_unavailable');
+    return this.childModel.reader.read(input);
+  }
+  childModelClose(readId: string) {
+    const model = this.childModel;
+    if (model?.lease.readId !== readId) return;
+    this.childModel = undefined;
+    model.lease.abort.abort();
+    model.reader.release();
+  }
   release() {
     this.observed = undefined;
     this.previousChildObservation = undefined;
     this.knownSessions = undefined;
+    this.childWindows = undefined;
     if (this.directory) this.close(this.directory.readId);
     for (const id of this.outputs.keys()) this.outputClose(id);
     for (const id of this.shellCommands.keys()) this.closeShellCommand(id);
@@ -1527,6 +1894,7 @@ export class NativeBackground {
     for (const id of this.childFileReads.keys()) this.childFileClose(id);
     for (const id of this.childImageReads.keys()) this.childImageClose(id);
     for (const abort of this.childTextReads) abort.abort();
+    if (this.childModel) this.childModelClose(this.childModel.lease.readId);
     this.childReceipts.clear();
   }
 }

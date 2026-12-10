@@ -241,6 +241,14 @@ async function verifyOutputFiles(
         [],
       );
       expect((await client.listOutputLibrary({ storeId })).items).toEqual([]);
+      const session = (await store.getSession('s'))!;
+      const history = await client.readConversationWindow('s', {
+        storeId,
+        contextSelectionId: session.contextSelectionId,
+        upperSeq: session.nextSeq,
+      });
+      expect(history.outputs).toHaveLength(1);
+      expect(history.outputs?.[0]).toMatchObject({ sessionId: 's', items: [] });
       return;
     }
     expect(
@@ -256,6 +264,36 @@ async function verifyOutputFiles(
     }
     expect(page.items).toHaveLength(1);
     const target = page.items[0]!;
+    const session = await store.getSession('s');
+    const historyQuery = {
+      storeId,
+      contextSelectionId: session!.contextSelectionId,
+      upperSeq: session!.nextSeq,
+    };
+    const history = await client.readConversationWindow('s', historyQuery);
+    const head = history.outputs?.find((entry) => entry.runId === target.ownerRunId);
+    expect(head?.sessionId).toBe('s');
+    expect(head?.turnRunId).toBe(target.ownerRunId);
+    expect(head?.items).toMatchObject([target]);
+    expect(readArtifactStream).not.toHaveBeenCalled();
+    const legacyClient = await fetch(
+      `${service.endpoint}/v1/sessions/s/conversation-window?${new URLSearchParams(historyQuery)}`,
+      { headers: { authorization: `Bearer ${service.bootstrap.token}` } },
+    );
+    expect(legacyClient.ok).toBe(true);
+    expect((await legacyClient.json()).outputs).toBeUndefined();
+    expect(
+      (
+        await store.readConversationWindow({
+          expectedStoreId: storeId,
+          sessionId: 's',
+          contextSelectionId: historyQuery.contextSelectionId,
+          upperSeq: historyQuery.upperSeq,
+          limit: 24,
+          outputSubjectId: 'other-subject',
+        })
+      ).outputs,
+    ).toEqual([]);
     expect(target.mediaType).toBe(source.storedType);
     const category = source.storedType.startsWith('image/') ? 'images' : 'documents';
     expect(await client.listOutputLibrary({ storeId, search: 'OFFICE', category })).toEqual({

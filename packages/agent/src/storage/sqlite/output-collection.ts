@@ -18,7 +18,7 @@ import { artifactReferenceInTransaction, assertArtifactSessionScope } from './ar
 import { actualRoot } from './execution-group-safety';
 import { forkSourceProjection } from './fork-readonly-sources';
 import type { SqliteOperations } from './operations';
-import { outputProducerRun, readOutputFileIndex } from './output-file-index';
+import { outputProducerRun, readIndexedOutputHead, readOutputFileIndex } from './output-file-index';
 
 const namespace = 'builtin.files';
 const libraryNamespace = 'builtin.output-library';
@@ -392,6 +392,108 @@ function resolveOutputRecord(
   return record;
 }
 
+function deliverySummary(
+  db: SqliteOperations,
+  input: OutputFilesQuery,
+  key: string,
+  record: OutputFileRecord,
+): OutputFileSummary {
+  return {
+    storeId: input.expectedStoreId,
+    sessionId: input.sessionId,
+    fileId: record.fileId,
+    locator: { kind: 'delivery', key },
+    ownerRunId: record.sourceRunId,
+    name: record.name,
+    mediaType: record.mediaType,
+    size: record.size,
+    publishedAt: record.publishedAt,
+    ...outputDisplayKeys(db, input, record),
+  };
+}
+
+function appendLegacyRunOutputs(
+  db: SqliteOperations,
+  input: OutputFilesQuery & { runId: string },
+  prefix: string,
+  after: string,
+  limit: number,
+  items: OutputFileSummary[],
+) {
+  const executions = db.rows(
+    "SELECT e.id FROM execution e WHERE e.session_id=? AND e.run_id=? AND e.id>? AND e.kind='tool' AND e.state='succeeded' AND e.adapter_id IN('files.write','files.edit') ORDER BY e.id LIMIT 51",
+    input.sessionId,
+    input.runId,
+    after,
+  );
+  const cursor = (id: string) => `legacy-run/${input.runId}/${id}`;
+  let last = after;
+  for (const execution of executions.slice(0, 50)) {
+    if (items.length >= limit) return cursor(last);
+    last = String(execution.id);
+    const record = legacyOutput(db, input, last);
+    if (
+      !record ||
+      get(db, input.sessionId, `${prefix}${record.sourceExecutionId}/${record.fileId}`) ||
+      items.some((item) => item.fileId === record.fileId)
+    )
+      continue;
+    items.push({
+      ...deliverySummary(db, input, '', record),
+      locator: { kind: 'legacy-operation', executionId: last },
+    });
+  }
+  if (executions.length > 50) return cursor(last);
+  return undefined;
+}
+
+/** File metadata in the caller's transaction. Collection controls and bytes use their own routes. */
+export function readOpeningOutputPage(
+  db: SqliteOperations,
+  input: OutputScope & { runId: string },
+  limit: number,
+): Pick<OutputFilesPage, 'items' | 'nextCursor'> | undefined {
+  scope(db, input);
+  const run = db.row(
+    'SELECT c.seq FROM run r JOIN command c ON c.id=r.origin_command_id AND c.session_id=r.session_id AND c.origin_store_id=r.origin_store_id WHERE r.id=? AND r.session_id=? AND c.subject_id=?',
+    input.runId,
+    input.sessionId,
+    input.subjectId,
+  );
+  if (!run) return;
+  const prefix = `delivery/${seq(String(run.seq))}/`;
+  const rows = readIndexedOutputHead(db, input.sessionId, prefix, limit + 1);
+  if (!rows) return;
+  const query = { ...input, includePathKey: true, includeContentHash: true };
+  const items: OutputFileSummary[] = [];
+  for (const row of rows.slice(0, limit)) {
+    const key = String(row.key);
+    const { fileId } = JSON.parse(String(row.json)) as OutputFileRecord;
+    const record = resolveOutputRecord(db, {
+      ...input,
+      target: {
+        storeId: input.expectedStoreId,
+        sessionId: input.sessionId,
+        fileId,
+        locator: { kind: 'delivery', key },
+      },
+    });
+    if (record.sourceRunId !== input.runId) return;
+    items.push(deliverySummary(db, query, key, record));
+  }
+  let nextCursor = rows.length > limit ? String(rows[limit - 1]!.key) : undefined;
+  if (
+    !nextCursor &&
+    db.row(
+      "SELECT 1 FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key>='output-operation/' AND key<'output-operation0' LIMIT 1",
+      namespace,
+      input.sessionId,
+    )
+  )
+    nextCursor = appendLegacyRunOutputs(db, query, prefix, '', limit, items);
+  return { items, ...(nextCursor ? { nextCursor } : {}) };
+}
+
 export function outputCollectionOperation(
   db: SqliteOperations,
   method: string,
@@ -754,58 +856,20 @@ export function outputCollectionOperation(
         legacyPage || legacyRunPage
           ? []
           : readOutputFileIndex(db, input.sessionId, prefix, input.beforeKey, limit + 1);
-      const items = rows.slice(0, limit).map((row) => {
-        const r = JSON.parse(String(row.json)) as OutputFileRecord;
-        return {
-          storeId: input.expectedStoreId,
-          sessionId: input.sessionId,
-          fileId: r.fileId,
-          locator: { kind: 'delivery' as const, key: String(row.key) },
-          ownerRunId: r.sourceRunId,
-          name: r.name,
-          mediaType: r.mediaType,
-          size: r.size,
-          publishedAt: r.publishedAt,
-          ...outputDisplayKeys(db, input, r),
-        } satisfies OutputFileSummary;
-      });
+      const items = rows
+        .slice(0, limit)
+        .map((row) => deliverySummary(db, input, String(row.key), JSON.parse(String(row.json))));
       let nextCursor = rows.length > limit ? String(rows[limit - 1]!.key) : undefined;
       if (input.runId && !nextCursor) {
         const after = legacyRunPage ? input.beforeKey!.slice(runLegacyPrefix.length) : '';
-        const executions = db.rows(
-          "SELECT e.id FROM execution e WHERE e.session_id=? AND e.run_id=? AND e.id>? AND e.kind='tool' AND e.state='succeeded' AND e.adapter_id IN('files.write','files.edit') ORDER BY e.id LIMIT 51",
-          input.sessionId,
-          input.runId,
+        nextCursor = appendLegacyRunOutputs(
+          db,
+          { ...input, runId: input.runId },
+          prefix,
           after,
+          limit,
+          items,
         );
-        let last = after;
-        for (const execution of executions.slice(0, 50)) {
-          if (items.length >= limit) {
-            nextCursor = `${runLegacyPrefix}${last}`;
-            break;
-          }
-          last = String(execution.id);
-          const r = legacyOutput(db, input, last);
-          if (
-            !r ||
-            get(db, input.sessionId, `${prefix}${r.sourceExecutionId}/${r.fileId}`) ||
-            items.some((item) => item.fileId === r.fileId)
-          )
-            continue;
-          (items as OutputFileSummary[]).push({
-            storeId: input.expectedStoreId,
-            sessionId: input.sessionId,
-            fileId: r.fileId,
-            locator: { kind: 'legacy-operation', executionId: last },
-            ...outputDisplayKeys(db, input, r),
-            ownerRunId: r.sourceRunId,
-            name: r.name,
-            mediaType: r.mediaType,
-            size: r.size,
-            publishedAt: r.publishedAt,
-          });
-        }
-        if (!nextCursor && executions.length > 50) nextCursor = `${runLegacyPrefix}${last}`;
       }
       if (!input.runId && !nextCursor) {
         const after = legacyPage ? input.beforeKey!.slice('legacy/'.length) : '';

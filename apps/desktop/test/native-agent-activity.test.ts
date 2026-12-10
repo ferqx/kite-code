@@ -2,11 +2,13 @@ import { expect, test } from 'bun:test';
 import type { Execution, Message } from '@kite-ai/client';
 import {
   nativeAgentActivities,
+  nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
   nativeAgentWaitRemaining,
   nativeLiveAgentWaitDispatchIds,
 } from '../src/native-agent-activity';
 import type { NativeSelection } from '../src/native-bridge';
+import { nativeToolPresentationKey } from '../src/native-tool-messages';
 import type { NativeToolMessageFact } from '../src/tool-messages-bridge';
 import { backgroundItem } from './background-item.fixture';
 
@@ -130,6 +132,26 @@ test('a confirmed parent wait projects two exact carriers and counts down in the
   expect(nativeAgentWaitRemaining(selection, turnId)).toBeUndefined();
   expect(nativeAgentWaitRemaining(defaultSelection, turnId)).toBeUndefined();
   expect(nativeAgentWaitRemaining(selection, 'other-turn')).toBeUndefined();
+});
+
+test('the first work label needs a started carrier of the same Store, parent, Run and Tool', () => {
+  const { item } = fixture();
+  const key = nativeToolPresentationKey('store', 'root', 'parent-run', 'spawn');
+  const activities = () => nativeAgentActivities([item], 'store', 'root');
+  const run = item.childRun;
+  item.childRun = null;
+  expect(nativeAgentActivityForSpawn(activities(), key)).toBeUndefined();
+  item.childRun = run;
+  expect(nativeAgentActivityForSpawn(activities(), key)?.childAgent.workStatus).toBe('running');
+  for (const wrongKey of [
+    nativeToolPresentationKey('foreign', 'root', 'parent-run', 'spawn'),
+    nativeToolPresentationKey('store', 'other', 'parent-run', 'spawn'),
+    nativeToolPresentationKey('store', 'root', 'later-run', 'spawn'),
+    nativeToolPresentationKey('store', 'root', 'parent-run', 'other-spawn'),
+  ])
+    expect(nativeAgentActivityForSpawn(activities(), wrongKey)).toBeUndefined();
+  item.execution.status = 'planned';
+  expect(nativeAgentActivityForSpawn(activities(), key)).toBeUndefined();
 });
 
 test('successful spawn history keeps its identity while reflecting the original carrier status', () => {

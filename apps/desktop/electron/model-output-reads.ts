@@ -56,6 +56,7 @@ export class NativeModelOutputReads<K extends 'modelOutput' | 'modelInput' = 'mo
     source?: {
       sessionId: string;
       runId: string;
+      rootSessionId?: string;
       originStoreId?: string;
       body?: NonNullable<Message['outputBody']>;
       inlineMessage?: Pick<Message, 'status' | 'content'>;
@@ -150,6 +151,7 @@ export class NativeModelOutputReads<K extends 'modelOutput' | 'modelInput' = 'mo
         if (
           !('output' in snapshot) ||
           snapshot.runId !== source.runId ||
+          (source.rootSessionId !== undefined && snapshot.rootSessionId !== source.rootSessionId) ||
           (!exactBody && !advancedBody && !inlineBody)
         )
           throw new ClientError('model_output_identity_mismatch');

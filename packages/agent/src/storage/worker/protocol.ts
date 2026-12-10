@@ -162,6 +162,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'persistModelPartial',
   'listMessages',
   'listMessageChanges',
+  'readConversationWindow',
   'getView',
   'getSessionState',
   'listSessionHistoryEntries',
