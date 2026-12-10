@@ -884,7 +884,7 @@ export function callContextSelection(
       )
         throw new AgentError('invalid_context_cursor');
       let compression =
-        method === 'getExpandedContext'
+        method === 'getExpandedContext' || (method === 'getModelContext' && input.ignoreCompression)
           ? undefined
           : activeCompression(db, input.sessionId, selection.id, upper);
       if (
@@ -952,11 +952,15 @@ export function callContextSelection(
         messageLimit + 1,
       );
       const sourceRows = db.rows(
-        `SELECT * FROM context_snapshot WHERE session_id=? AND kind='result_ref' AND COALESCE(json_extract(request_json,'$.pendingInput'),0)=0 AND id>? AND seq<=? AND ${sf.sql} AND seq>${compression ? BigInt(compression.coveredThroughSeq) : 0n} ORDER BY id LIMIT ?`,
+        `SELECT * FROM context_snapshot WHERE session_id=? AND kind='result_ref' AND COALESCE(json_extract(request_json,'$.pendingInput'),0)=0 AND id>? AND seq<=? AND ${sf.sql} AND seq>? ORDER BY id LIMIT ?`,
         input.sessionId,
         input.afterSourceId ?? '',
         upper,
         ...sf.args,
+        input.afterSourceSeq !== undefined &&
+          decimal(input.afterSourceSeq) > BigInt(compression?.coveredThroughSeq ?? '0')
+          ? input.afterSourceSeq
+          : (compression?.coveredThroughSeq ?? '0'),
         sourceLimit + 1,
       );
       const messages: ReturnType<SqliteOperations['message']>[] = [];

@@ -99,6 +99,16 @@ export interface TurnContextProjection extends ContextTokenProjection {
   usableInputTokens?: number;
   utilization?: number;
 }
+export interface TurnContextFrontier {
+  contextSelectionId: string;
+  highWaterSeq: string;
+  snapshotCursor: string;
+  compressionId: string | null;
+}
+export interface ExpandedTurnContextSeed {
+  frontier: TurnContextFrontier;
+  tokens: number | null;
+}
 export interface TurnContextEstimate extends TurnContextProjection {
   cumulativeUsage: import('../token-usage').RecordedTokenUsage;
   /** Present when a Fork projects a read-only original turn instead of its own saved turn. */
@@ -1000,6 +1010,22 @@ export interface Store {
     sessionId: string;
   }): Promise<import('../token-usage').RecordedTokenUsage>;
   getTurnContextModel(input: { expectedStoreId: string; runId: string }): Promise<string | null>;
+  readTurnContextFrontier(
+    input: WriteContext & {
+      sessionId: string;
+      subjectId: string;
+      previous?: TurnContextFrontier;
+      unchanged?: true;
+      expanded?: true;
+    },
+  ): Promise<
+    | (TurnContextFrontier & {
+        cumulativeUsage?: TurnContextEstimate['cumulativeUsage'];
+        hasAddedHistory: boolean;
+        expandedSeed?: ExpandedTurnContextSeed;
+      })
+    | null
+  >;
   readSavedTurnContext(input: {
     expectedStoreId: string;
     sessionId: string;
@@ -1165,6 +1191,8 @@ export interface Store {
       inputHandoffCommandId?: string;
       stoppedModelOutput?: import('./recovery-history').StoppedModelProof;
       turnContext?: TurnContextProjection;
+      expandedTurnContext?: TurnContextProjection;
+      expandedTurnContextUnsupported?: true;
       requirements: RequirementEvaluation[];
     },
   ): Promise<RunRecord>;
@@ -1487,6 +1515,8 @@ export interface Store {
     input: Parameters<Store['getSelectedContext']>[0] & {
       retainedInputRunIds?: readonly string[];
       boundRetainedInputs?: true;
+      afterSourceSeq?: string;
+      ignoreCompression?: true;
     },
   ): Promise<
     SelectedContextPage & {

@@ -34,7 +34,11 @@ import { canonicalJson, semanticDigest } from '../json';
 import { canRetryRejectedImageRequest } from '../model-attempt';
 import { bodyReference } from '../model-body';
 import { type ModelOutputReference, ModelOutputWriter } from '../model-output';
-import { captureModelRequestMetadata, modelMetadataJson } from '../model-snapshot';
+import {
+  captureModelRequestMetadata,
+  type ModelRequestMetadata,
+  modelMetadataJson,
+} from '../model-snapshot';
 import { createModelToolSurface, modelToolArgumentError } from '../model-tools';
 import { grantDigest } from '../permission-grants';
 import type { AuthorizationCheckBinding } from '../runtime';
@@ -212,6 +216,11 @@ export interface RequirementRegistrationTransition {
   readonly after: readonly RequirementRef[];
 }
 export interface ExecutionScope {
+  observeContextInput?: (
+    request: ModelRequest,
+    metadata: ModelRequestMetadata,
+  ) => void | Promise<void>;
+  observeContextSettlement?: (execution: ExecutionRecord) => void;
   imageWindow?: ImageWindowScope;
   imageAvailabilityProjection?: true;
   imageAvailabilityRoute?: string;
@@ -1322,14 +1331,18 @@ export class UnifiedExecution {
     if (!planned && this.options.sealSource) source = await this.options.sealSource(scope, source);
     let execution = planned;
     if (!planned) {
-      const capturedMetadata = modelMetadataJson(
-        await captureModelRequestMetadata(
-          scope,
-          model,
-          request,
-          surface.changed ? surface.request : undefined,
-        ),
+      const metadata = await captureModelRequestMetadata(
+        scope,
+        model,
+        request,
+        surface.changed ? surface.request : undefined,
       );
+      try {
+        await scope.observeContextInput?.(request, metadata);
+      } catch {
+        // Accounting is a projection of the input. It cannot decide whether the Model runs.
+      }
+      const capturedMetadata = modelMetadataJson(metadata);
       const modelMetadata = this.options.sealModelMetadata
         ? await this.options.sealModelMetadata(scope, capturedMetadata, request, input)
         : capturedMetadata;
@@ -1780,6 +1793,11 @@ export class UnifiedExecution {
     }
   }
   private modelSettled(scope: ExecutionScope, execution: ExecutionRecord): void {
+    try {
+      scope.observeContextSettlement?.(execution);
+    } catch {
+      // A committed result cannot be downgraded by non-authoritative observation.
+    }
     try {
       this.options.onModelSettled?.(scope, execution);
     } catch {

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Json, ModelMessage, ModelRequest, ModelTool } from '@kite-ai/ai';
 import { skillCatalogueSourceIds } from './context';
 import { canonicalJson } from './json';
+import type { TurnContextProjection } from './storage/port';
 
 type CountTokenChunk = (text: string) => number;
 let tokenizer: CountTokenChunk | undefined;
@@ -170,6 +171,7 @@ export function estimateContextBreakdown(
   countChunk?: CountTokenChunk,
   skillResultIds?: ReadonlySet<string>,
   runtimeState?: ModelMessage,
+  messageTokens?: (message: ModelMessage) => number,
 ) {
   type Group = 'mcpTools' | 'systemTools' | 'systemPrompt' | 'skills' | 'messages' | 'projectFiles';
   const groups: Record<Group, { messages: ModelMessage[]; tools: ModelTool[] }> = {
@@ -238,8 +240,15 @@ export function estimateContextBreakdown(
     groups[group].tools.push(tool);
     if (group === 'mcpTools') mcpToolNames.push(tool.id);
   }
-  const count = (group: keyof typeof groups) =>
-    estimateModelContext(groups[group], undefined, undefined, countChunk).estimate.totalInputTokens;
+  const count = (group: keyof typeof groups) => {
+    const { messages, tools } = groups[group];
+    return messageTokens
+      ? messages.reduce((sum, message) => sum + messageTokens(message), 0) +
+          estimateModelContext({ messages: [], tools }, undefined, undefined, countChunk).estimate
+            .totalInputTokens
+      : estimateModelContext(groups[group], undefined, undefined, countChunk).estimate
+          .totalInputTokens;
+  };
   return {
     mcpTools: count('mcpTools'),
     systemTools: count('systemTools'),
@@ -252,6 +261,100 @@ export function estimateContextBreakdown(
     mcpToolNames: mcpToolNames.slice(0, 100),
     projectFileCount: projectFiles.size,
     projectFileNames: [...projectFiles].slice(0, 100),
+  };
+}
+
+/** Carry numeric contributions across the requests in one Loop. Only the current window
+ * and the preceding window can own message records. Exact replacements are recounted. */
+export function createTurnMessageCounter(countChunk: CountTokenChunk) {
+  type Entry = { content: string; calls: string | undefined; total: number };
+  let previous = new Map<string, Entry>();
+  let current = new Map<string, Entry>();
+  return {
+    beginRequest() {
+      previous = current;
+      current = new Map();
+    },
+    count(message: ModelMessage) {
+      const key = message.sourceIds?.length
+        ? JSON.stringify([message.role, message.sourceIds, message.toolCallId])
+        : undefined;
+      const candidate = key === undefined ? undefined : (current.get(key) ?? previous.get(key));
+      const calls = JSON.stringify(message.toolCalls);
+      const total =
+        candidate && candidate.content === message.content && candidate.calls === calls
+          ? candidate.total
+          : estimateModelContext(
+              { messages: [message], tools: [] },
+              undefined,
+              undefined,
+              countChunk,
+            ).estimate.totalInputTokens;
+      if (key !== undefined) current.set(key, { content: message.content, calls, total });
+      return total;
+    },
+  };
+}
+
+export function contextBreakdownTotal(breakdown: ReturnType<typeof estimateContextBreakdown>) {
+  return (
+    breakdown.mcpTools +
+    breakdown.systemTools +
+    breakdown.systemPrompt +
+    breakdown.skills +
+    breakdown.messages +
+    breakdown.projectFiles +
+    breakdown.other
+  );
+}
+
+/** A verified suffix contributes only its message costs. The request's fixed sources and tools
+ * keep their original counts until the next assembled model request replaces them. */
+export function extendTurnContext(
+  projection: TurnContextProjection,
+  messages: readonly ModelMessage[],
+  skillResultIds?: ReadonlySet<string>,
+  countChunk?: CountTokenChunk,
+  messageTokens?: (message: ModelMessage) => number,
+): TurnContextProjection {
+  if (!messages.length) return projection;
+  const suffix = estimateContextBreakdown(
+    { messages, tools: [] },
+    new Set(),
+    [],
+    '',
+    false,
+    countChunk,
+    skillResultIds,
+    undefined,
+    messageTokens,
+  );
+  const added = contextBreakdownTotal(suffix);
+  const baseline = projection.breakdown;
+  const breakdown = baseline && {
+    ...baseline,
+    systemPrompt: baseline.systemPrompt + suffix.systemPrompt,
+    skills: baseline.skills + suffix.skills,
+    messages: baseline.messages + suffix.messages,
+  };
+  const total = projection.totalInputTokens + added;
+  if (!Number.isSafeInteger(total) && breakdown) {
+    const { baselineExecutionId: _execution, modelBindingDigest: _binding, ...local } = projection;
+    const tokens = contextBreakdownTotal(breakdown);
+    return {
+      ...local,
+      source: 'local_estimate',
+      measuredInputTokens: 0,
+      estimatedInputTokens: tokens,
+      totalInputTokens: tokens,
+      breakdown,
+    };
+  }
+  return {
+    ...projection,
+    estimatedInputTokens: projection.estimatedInputTokens + added,
+    totalInputTokens: total,
+    ...(breakdown ? { breakdown } : {}),
   };
 }
 const positive = (value: unknown): value is number =>

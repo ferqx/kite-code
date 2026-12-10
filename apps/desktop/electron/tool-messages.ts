@@ -4,6 +4,7 @@ import {
   type Execution,
   type Message,
   type Run,
+  type SessionView,
 } from '@kite-ai/client';
 import { NativeDisplayCache } from '../src/native-display-cache';
 import {
@@ -292,6 +293,8 @@ export class NativeToolMessages {
       )
         throw new ClientError('native_selection_changed');
       if (before && !before.snapshotCursor) return page;
+      if (before?.stoppedContext)
+        return await this.stoppedContextUsage(lease, page, before, before.stoppedContext);
       const tail =
         before &&
         (await this.client.listMessages(scope.sessionId, {
@@ -458,6 +461,65 @@ export class NativeToolMessages {
     } finally {
       this.close(input.readId);
     }
+  }
+  private async stoppedContextUsage(
+    lease: Lease,
+    page: NativeContextUsagePage,
+    before: SessionView,
+    stopped: NonNullable<SessionView['stoppedContext']>,
+  ): Promise<NativeContextUsagePage> {
+    const { scope, abort } = lease;
+    const { runId, executionId } = stopped;
+    if (!executionId) return page;
+    const options = { signal: abort.signal };
+    const estimate = await this.client.getContextEstimate(
+      scope.sessionId,
+      {
+        storeId: scope.storeId,
+        executionId,
+        atTurnEnd: 'true',
+        includeBreakdown: 'true',
+        includeModelBinding: 'true',
+      },
+      options,
+    );
+    this.check(lease);
+    const view = await this.client.getSessionState(scope.sessionId, options);
+    await this.client.verifyConnection(options);
+    this.check(lease);
+    if (
+      view.storeId !== scope.storeId ||
+      view.session.id !== scope.sessionId ||
+      view.session.workspaceId !== scope.workspaceId ||
+      view.session.deletedAt !== null ||
+      before.session.nextSeq !== view.session.nextSeq ||
+      before.session.contextSelectionId !== view.session.contextSelectionId ||
+      before.snapshotCursor !== view.snapshotCursor ||
+      view.stoppedContext?.runId !== runId ||
+      view.stoppedContext.executionId !== executionId ||
+      estimate.storeId !== scope.storeId ||
+      estimate.sessionId !== scope.sessionId ||
+      estimate.runId !== runId ||
+      estimate.modelInputExecutionId !== executionId ||
+      estimate.contextSelectionId !== view.session.contextSelectionId ||
+      BigInt(estimate.snapshotCursor) > BigInt(view.snapshotCursor)
+    )
+      throw new ClientError('context_selection_changed');
+    const revision = { upperSeq: view.session.nextSeq, snapshotCursor: view.snapshotCursor };
+    return {
+      ...page,
+      revision,
+      latest: { ...revision, messageKey: `stopped:${executionId}` },
+      context: {
+        modelId: estimate.modelId,
+        contextSelectionId: estimate.contextSelectionId,
+        totalInputTokens: estimate.totalInputTokens,
+        ...(estimate.source === 'reported_baseline' ? { reportedBaseline: true } : {}),
+        modelBindingDigest: estimate.modelBindingDigest,
+        breakdown: estimate.breakdown,
+        contextWindowTokens: estimate.contextWindowTokens,
+      },
+    };
   }
   async usage(
     input: Extract<NativeToolMessageRequest, { method: 'toolMessages.usage' }>,

@@ -416,6 +416,62 @@ test('a new session fills the existing summary rows after its first saved reply'
   }
 });
 
+test('a stopped Model with no assistant reply updates the existing context ring from the settled Run', async () => {
+  const f = fixture();
+  const original = message('s', '4000');
+  const selection: NativeSelection = {
+    ...selected(),
+    session: { ...selected().session, nextSeq: '4000' },
+    historyCursor: '42',
+  };
+  const stopped: NativeSelection = {
+    ...selection,
+    session: { ...selection.session, nextSeq: '4004' },
+    historyCursor: '45',
+    stoppedContext: { runId: 'stopped-run', executionId: 'stopped-model' },
+  };
+  const requests: Request[] = [];
+  const settled = Promise.withResolvers<void>();
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      if (request.messageIds.length) return page(request, 's', 22000, 64000);
+      await settled.promise;
+      return {
+        ...page(request, 's', 24000, 64000),
+        latest: { upperSeq: '4004', snapshotCursor: '45', messageKey: 'stopped:stopped-model' },
+      };
+    },
+  } as NativeBridge;
+  const render = (current: NativeSelection) =>
+    act(async () =>
+      f.root.render(
+        <Harness bridge={bridge} selection={current} messages={[original]} showSummary />,
+      ),
+    );
+  const meter = () => f.host.querySelector('.session-summary-overview meter');
+  try {
+    await render(selection);
+    const ring = f.host.querySelector('.composer-context-usage')!;
+    expect(meter()?.getAttribute('value')).toBe('22000');
+    await render({ ...stopped, historyCursor: '42', historyTargetCursor: '45' });
+    expect(requests.map(({ messageIds }) => messageIds)).toEqual([[original.id]]);
+    expect(meter()?.getAttribute('value')).toBe('22000');
+    await render(stopped);
+    expect(requests.map(({ messageIds }) => messageIds)).toEqual([[original.id], []]);
+    expect(meter()?.getAttribute('value')).toBe('22000');
+    await act(async () => settled.resolve());
+    expect(meter()?.getAttribute('value')).toBe('24000');
+    expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
+    await render(stopped);
+    expect(requests).toHaveLength(2);
+  } finally {
+    settled.resolve();
+    await f.close();
+  }
+});
+
 test('a verified recent reply populates context before a long history finishes without estimating twice', async () => {
   const f = fixture();
   const original = message('s', '400');

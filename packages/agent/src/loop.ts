@@ -57,6 +57,7 @@ export interface LoopContext {
   getTools(): readonly ModelTool[];
   executeModel(request: ModelRequest, stepId: string): Promise<ModelResponse>;
   prepareToolCalls?(calls: readonly ToolCall[]): Promise<void>;
+  observeToolBatch?(): Promise<void>;
   beginToolBatch?(
     calls: readonly ToolCall[],
     signal: AbortSignal,
@@ -178,6 +179,7 @@ export async function defaultLoop(context: LoopContext): Promise<void> {
       context.signal.removeEventListener('abort', abort);
       admission?.finish();
     }
+    await context.observeToolBatch?.();
     if (failed) {
       const failures = [
         ...new Set(

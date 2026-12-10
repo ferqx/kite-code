@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createArtifactStore } from '../../../src/artifacts';
+import { estimateModelContext } from '../../../src/context-estimate';
 import type { OperationRef, ToolDefinition } from '../../../src/extensions';
 import type { ExtensionHost } from '../../../src/extensions/host';
 import { createRuntime } from '../../../src/runtime';
@@ -255,6 +256,22 @@ for (const phase of [
         ],
         ['done', 'ALREADY COMPLETED'],
       ]);
+      const appended = messages.filter(
+        (message) => message.role === 'tool' || !!message.toolCalls?.length,
+      );
+      const added = estimateModelContext({ messages: appended, tools: [] }).estimate
+        .totalInputTokens;
+      expect(
+        await runtime.readContextEstimate({
+          ...identity,
+          executionId: model.requests[0]!.requestId,
+          atTurnEnd: true,
+        }),
+      ).toMatchObject({
+        measuredInputTokens: 1,
+        estimatedInputTokens: added,
+        totalInputTokens: 1 + added,
+      });
     } finally {
       release.resolve();
       await runtime.close();

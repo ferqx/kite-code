@@ -259,15 +259,27 @@ test('Fork seals only complete turns at the cut and stays identical across entry
       expectedContextSelectionId: full.selection.id,
       boundary: { messageId: nestedReply.id, seq: nestedReply.seq },
     });
-    const afterRewind = await store
+    const afterRewind = await store.readSavedTurnContext({
+      expectedStoreId: storeId,
+      sessionId: 'full',
+      subjectId: 'owner',
+      executionId: inheritedExecutionId,
+    });
+    expect(afterRewind).toMatchObject({
+      contextSelectionId: rewind.selection.id,
+      totalInputTokens: inheritedEstimate!.totalInputTokens,
+      breakdown: inheritedEstimate!.breakdown,
+      origin: { ...inheritedEstimate!.origin, cutSeq: nestedReply.seq },
+    });
+    const excludedEstimate = await store
       .readSavedTurnContext({
         expectedStoreId: storeId,
         sessionId: 'full',
         subjectId: 'owner',
-        executionId: inheritedExecutionId,
+        executionId: secondReply.sourceIds![0]!,
       })
-      .catch((error: { code?: string }) => error);
-    expect(afterRewind).toMatchObject({ code: 'context_estimate_unavailable' });
+      .catch((error: { code?: string }) => ({ code: error.code }));
+    expect(excludedEstimate).toEqual({ code: 'context_estimate_unavailable' });
     const firstSource = sources('full').sources[0]!;
     // Simulate a later terminal observation on the original Run after the parent's cut.
     const laterTerminal = String(BigInt((await store.getMetadata()).lastChangeCursor) + 1n);

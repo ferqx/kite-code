@@ -202,15 +202,6 @@ export function useNativeContextUsage({
         : undefined,
     [upperSeq, snapshotCursor, targetCursor],
   );
-  // Short transcripts usually complete in one read. A long cold history can use a
-  // bounded recent page while the full transcript loads independently.
-  const target =
-    !historyComplete &&
-    selection?.canReadHistoryPreviews &&
-    revision &&
-    BigInt(revision.upperSeq) > 200n
-      ? revision
-      : messageTarget;
   const readable =
     !suspended &&
     !!selection &&
@@ -223,6 +214,19 @@ export function useNativeContextUsage({
     (!snapshotCursor || BigInt(executionObservation.observedCursor) >= BigInt(snapshotCursor))
       ? executionObservation
       : undefined;
+  const stopped =
+    latestObservation?.phase === 'fresh'
+      ? latestObservation.stoppedContext
+      : selection?.stoppedContext;
+  // A cancelled Model may have no complete assistant message. Read the settled
+  // Run at this revision before considering message-based forecasts for other Runs.
+  const useLatest =
+    stopped ||
+    (!historyComplete &&
+      selection?.canReadHistoryPreviews &&
+      revision &&
+      BigInt(revision.upperSeq) > 200n);
+  const target = useLatest ? revision : messageTarget;
   let latestReset: NativeSelection['runs'][number] | undefined;
   for (const runs of [selection?.runs, latestObservation?.runs]) {
     for (const run of runs ?? []) {
@@ -526,7 +530,8 @@ export function useNativeContextUsage({
     (!historyComplete && sameRevision(compatible?.revision, revision));
   // A new activation owns the next read, but an estimate retained for this
   // exact Store, Session, context, model revision and reset remains readable.
-  const showEstimate = hasExactEstimate || (!!compatible && (!!target || !historyComplete));
+  const showEstimate =
+    hasExactEstimate || (!!compatible && (!!target || !!stopped || !historyComplete));
   const waitingForEvidence =
     observation?.cache === cache &&
     observation.basis === basis &&

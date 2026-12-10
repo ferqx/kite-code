@@ -1786,6 +1786,8 @@ export const SessionViewSchema = z.object({
   messages: z.array(schemas.Message),
   snapshotCursor: sequence,
   storeId: id,
+  /** Verified by the lightweight state View for its current cancelled Run. */
+  stoppedContext: z.strictObject({ runId: id, executionId: id.optional() }).optional(),
   compressionContextUsage: z
     .strictObject({
       modelId: id,

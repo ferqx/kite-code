@@ -12,7 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime } from '@kite-ai/agent';
+import { createRuntime, estimateModelContext } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { Permissions, ToolDefinition } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -1727,6 +1727,31 @@ for (const action of [
           '用户停止了上一轮，此工具未执行',
         ]);
         expect(JSON.stringify(input.at(-1))).toContain('Use the stopped turn as context');
+        const execution = (await f.store.listExecutions('s')).find(
+          (record) => record.runId === originalRun?.id && record.kind === 'model',
+        )!;
+        const anchor = { ...session, executionId: execution.id };
+        const { output } = await f.runtime.readModelOutput(anchor);
+        const added = estimateModelContext({
+          tools: [],
+          messages: [
+            {
+              role: 'assistant',
+              content: output.content,
+              toolCalls: output.toolCalls,
+            },
+            ...outputs.map((item) => ({
+              role: 'tool' as const,
+              toolCallId: String(item.call_id),
+              content: String(item.output),
+            })),
+          ],
+        }).estimate.totalInputTokens;
+        expect(await f.runtime.readContextEstimate({ ...anchor, atTurnEnd: true })).toMatchObject({
+          measuredInputTokens: 10,
+          estimatedInputTokens: added,
+          totalInputTokens: 10 + added,
+        });
       }
     } finally {
       allowPlanning.release();

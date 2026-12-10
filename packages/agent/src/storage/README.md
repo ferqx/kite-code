@@ -216,7 +216,7 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 累计实际用量不通过有限 `getView` 求和。`getSessionTokenUsage` 只读准确当前 Store／Session 原 Model 终态的 usage 叶子，每个原 Execution 计一次，包含已经收到统计的失败、取消与摘要；继承和其他会话的消费不纳入。未知字段由统计覆盖数表达，不补零或混入本地估算。聚合与完整 205 次调用的验证见[上下文统计 owner](../context-estimate.README.md)。
 
-[回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份。旧库可继续只读，写模式迁移保留原有历史与有效恢复证明。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md)
+[回合统计](sqlite/turn-context-estimates.ts)以 Run 与原 Model Execution 持久保存估算。追加统计的读事务核对选区、压缩点和已计入前缀的变化，随后读取原上界之后的完整消息与已纳入结果。SQLite 在 `run.finished` 事务中封存已有投影、可核实的展开分项、消息切点、游标和累计用量。Rewind 复用前再次核选区覆盖范围和原节点。展开统计可以从同选区的最近已完成节点增长，身份与游标仍需核实。节点证据随已有 estimate JSON 保存。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md) · [记录迁移](migrations/0008-turn-context-estimates.sql)
 
 `getView` 在同一短只读事务读取原 Session、Store、通知水位与显示投影。Run 选取该 Session 最近200个分配身份，加全部 `is_active=1`；Execution 选取最近200个身份，加全部 `planned/dispatching/running/outcome_unknown` 原事实。两组身份分别去重后按原 rowid 顺序返回，历史数量不能隐藏当前 Run、较早的运行中 Job 或未知结果。未知结果即使另有核实证明，也不在此查询中改写原状态；显示不授予恢复或取消权限。
 

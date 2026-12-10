@@ -24,11 +24,15 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 
 ## 回合结算
 
-普通 Run 的完成、失败或取消结算沿最后一个已派发且有可核实终态的业务 Model 生成统计。摘要、图像观察和独立内部 Model 不充当该回合的锚点。预先计算的投影随终态事务封存，事务再次核对原身份、选区及计算期间有无相关历史变更。缺少所需证据或同时发生了相关变更时，原回合照常结算。回合估算是展示数据，实际模型用量仍由原 Execution 保有。 [SQLite 记录与迁移](storage/README.md) [设计取舍](../../../.agents/notes/implemented/bug-fix/2026-12-08-save-turn-context-estimates.md)
+普通 Run 从 Loop 已组装的业务 Model 请求建立一次投影，沿用相同消息的计数。模型和工具批次结算后重新核对选区、压缩点和原游标，只读取统计上界之后新增的消息及结果来源。已测量的原输入仍可核实时，新增内容计入本地估算。摘要、图像观察和独立内部 Model 保留各自统计。正常完成、失败或取消从已有投影封存最后一个已派发业务 Model 的统计。终态事务核对身份、选区与历史变化，并补入同一事务新增的未派发工具回执。无法核实的投影保持不可用，原 Run 照常结算。实际用量沿原 Execution 保存。 [Loop 计数](turn-context-accounting.ts) · [SQLite 记录](storage/README.md) · [设计取舍](../../../.agents/notes/implemented/architecture/2026-12-10-incremental-turn-context.md)
 
-默认查询先核当前 Store、会话主体与原 Execution。当前窗口还对应同一选区和历史时，返回保存的分项和总量及最新观察游标。后续有新增 Model 用量时，当前查询另取完整累计值。新消息、压缩、重置、显式纳入和回退会使保存值退出当前预测，实时投影仍可沿原证据重建。旧回合默认使用实时投影。指定 `atTurnEnd=true` 时，仅返回该原 Execution 所属回合保存的游标、选区及结算统计。后续操作不改写这份历史统计，缺少时返回 `context_estimate_unavailable`。
+默认查询先核当前 Store、会话主体与原 Execution。当前窗口仍匹配时，返回 Loop 的当前投影或保存的节点统计、最新游标及累计用量。Rewind 可复用相同消息与结果范围的已保存节点。自动压缩沿用本轮已经读入的文本和可核实的普通工具结果计数，手动压缩后的新任务可复用先前同选区保存的展开计数。压缩后将展开视图的本地分项与实际压缩视图分别保存，后续轮次从已核实的节点增加后缀。回退取消原压缩时使用展开值，已压缩的 `atTurnEnd=true` 仍读取原值。旧回合与缺少等价呈现证据的结果，包括某些自定义工具格式或图片，沿原证据只读重建。缺少可核证据时返回 `context_estimate_unavailable`。
 
-所有入口的 Fork 分支对**完整继承轮次**的已保存结算直接返回只读值。`TurnContextEstimate.origin` 标出实际来源 Store／Session／Run／Execution 和切点。默认查询只有在切点最终回复缺少保存值时，才沿初始选区、原 Model Execution 和封存轮次上界做只读投影。`atTurnEnd=true` 只读保存值。投影采用原请求的来源、容量与实测基线，历史范围取分支切点。分支 rewind、selection 变化或所需来源证据不可用时，继承统计返回 `context_estimate_unavailable`。`highWaterSeq`、selection 和 `cumulativeUsage` 仍是分支本地值。投影结束再次核对分支证据。原模型输入的直接读取仍按原 Session 准入。
+统计只增加完整消息与已纳入结果。普通命令、取消回执和待接纳的后继输入只推进序号。统计读取期间发生的新消息最多补读一次后缀，已计入内容失效时撤下当前投影。停止事务补写的工具回执与模型读取使用同一拒绝及失败呈现，以保存实际进入上下文的统计。已发现缺少展开证据的前缀会记录这一事实，后续轮次沿同一前缀跳过重复探查。
+
+进程在最后一个 Model 响应落盘后崩溃时，冷恢复可直接续用该响应。若原轮次仍以这个 Model 结算且进程内统计已丢失，恢复从封存请求和当前历史补建一次，再由原终态事务核实并保存。旧压缩记录缺少可复用的展开统计时，业务请求沿已压缩窗口派发。展开统计的全历史重建留给需要它的只读查询。
+
+所有入口的 Fork 分支对**完整继承轮次**的已保存结算直接返回只读值。`TurnContextEstimate.origin` 标出实际来源 Store／Session／Run／Execution 和切点。分支回退到同一份已封存的统计节点时，复用该节点，回退排除的轮次不提供当前统计。默认查询在切点最终回复缺少保存值时，沿初始选区、原 Model Execution 和封存轮次上界做只读投影。`atTurnEnd=true` 读取保存值。投影采用原请求的来源、容量与实测基线，历史范围取分支切点。证据不可用时返回 `context_estimate_unavailable`。`highWaterSeq`、selection 和 `cumulativeUsage` 是分支本地值。投影结束再次核对分支证据。原模型输入的直接读取仍按原 Session 准入。
 
 后台结果接续可以在界面归入原对话回合，同时拥有独立 Run。接续回复使用自己结算时保存的统计，原回复仍可查询其先前的统计。 [冷恢复接续回归](../test/isolated/business/task/collaboration-cold-report.test.ts)
 
@@ -43,6 +47,12 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 [纯投影与累计反例](../test/context/context-projection.test.ts)核插入、来源／历史／工具／模型失效、零、缺失和溢出；[真实 Core、SQLite、HTTP 与冷只读](../../../apps/service/test/isolated/context-token-estimate.test.ts)核实测改变压缩决策、零防止旧全量估算误触发、未知模型、缺失统计、三种数值及 205 次真实本地模型调用超过有限 View 后的完整累计。付费 Provider 与其他平台资格不由这些夹具推导。
 
 同一回归覆盖多回合各自的统计、失败和停止时已收到的用量、重连后采用同回合最后的请求、运行中缺少结算值、主体隔离、回退使当前值更新及旧值保持。冷读和会话改名后的夹具拒绝任何原模型输入读取，以验证复用路径确实跳过重建。
+
+[4,000 条消息的定向回归](../../../apps/service/test/isolated/context-token-estimate.test.ts)通过真实桌面取消请求、主进程统计读取、HTTP 和 SQLite 核对模型响应、工具结果、正常回合终态、停止回合终态以及 Fork 与 Rewind 节点的计数。断言这些统计路径不重新读取全历史或原模型封存输入，并将保存分项和总量与独立重算对照。Windows 上以受控模型独立运行三次，从桌面开始准备取消到模型收到信号为 68–95 ms，到原轮次写入终态为 142–188 ms，终态后桌面读取统计为 12–18 ms。三次均读到 24,000 tokens，与独立重算的总量和分项一致。
+
+同一文件验证纯文本与未经转换的普通工具结果跨压缩后的展开统计，包括从已保存节点继续增量、原会话与分支回退和独立重算。后缀读取竞态用例在读取回复后提交另一条选中消息，验证两段连续范围内各计一次。停止时没有派发的工具、前后两种审批顺序以及原批次的真实 SDK 回执分别由[执行回归](../test/isolated/execution/stopped-tools.test.ts)与 [Responses 回归](../../../apps/service/test/isolated/responses-loop.test.ts)核实。
+
+[进程崩溃恢复回归](../test/isolated/recovery/run-resume-runtime.test.ts)验证响应已落盘时恢复原 Run，按原 Model ID 读取结算统计。 [长历史与旧压缩回归](../../../apps/service/test/isolated/context-token-estimate.test.ts)覆盖桌面读取实际停止的轮次、读操作计数和旧压缩记录的首次派发顺序。
 
 [技能统计回归](../../../apps/service/test/isolated/skill-compression-window.test.ts)逐步核对读取保存、正文转入来源、参考资料保留在工具结果、重复和失败读取，以及关闭后使用原数据重算。[桌面摘要交接回归](../../../apps/desktop/test/isolated/native-context-usage-dom.test.tsx)核对等待、迟到和恢复期间同一「技能」行的数值更新。
 

@@ -49,8 +49,10 @@ import {
 import {
   type ContextTokenBaseline,
   createContextObservationCounter,
+  createTurnMessageCounter,
   estimateContextBreakdown,
   estimateModelContext,
+  extendTurnContext,
   frozenModelInputLimit,
   frozenTokenModel,
   frozenTokenModelBinding,
@@ -236,6 +238,7 @@ import type {
   ReadAuthorizationCheckInput,
   Store,
   TurnContextEstimate,
+  TurnContextFrontier,
   TurnContextProjection,
 } from './storage/port';
 import { isStorageTransactionUnconfirmed } from './storage/transaction-state';
@@ -267,7 +270,11 @@ import {
   type ToolBehaviorBinding,
   type TrustedToolBehavior,
 } from './tool-behavior';
-import { failureOutcomeExplanation, toolFailurePresentation } from './tool-failure-presentation';
+import {
+  failureOutcomeExplanation,
+  recordedToolFailurePresentation,
+  toolFailurePresentation,
+} from './tool-failure-presentation';
 import { toolImages } from './tool-images';
 import { childToolEvidence } from './tool-observations';
 import { modelTrajectoryDisplay, sealedModelTrajectoryDisplay } from './trajectory/display';
@@ -278,6 +285,14 @@ import {
   interactionEvidence,
   toolResultEvidence,
 } from './trajectory/evidence-projection';
+import {
+  applyTurnContextUsage,
+  expandedTurnContext,
+  plainTurnHistory,
+  prepareTurnContext,
+  savedChildCapacity,
+  turnContextAt,
+} from './turn-context-accounting';
 import {
   readWebSearchEvidence,
   type WebSearchEvidenceBlock,
@@ -557,6 +572,9 @@ interface RunHistorySnapshot extends CompressionHistory {
   skillReceiptCursor?: SkillReceiptCursor;
   executionRoot?: Json;
   agentInterrupts?: Map<string, ExecutionRecord>;
+  contextFrontier?: TurnContextFrontier;
+  skillResultText?: Map<string, string>;
+  plainToolResults?: Set<string>;
 }
 
 type RunBinding = {
@@ -761,6 +779,10 @@ export type RuntimeShutdownResult =
 export class AgentRuntime {
   private readonly lifecycleObservers = new LifecycleObservers();
   private readonly countContextObservationChunk = createContextObservationCounter();
+  private readonly liveTurnContexts = new Map<
+    string,
+    { projection: TurnContextProjection; frontier: TurnContextFrontier; subjectId: string }
+  >();
   readonly supportsSelectedSkills: boolean;
   readonly supportsInputImages: boolean;
   readonly supportsInputFiles: boolean;
@@ -4955,6 +4977,29 @@ export class AgentRuntime {
       return includeBreakdown && breakdown ? { ...usage, breakdown } : usage;
     }
     if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
+    const live = this.liveTurnContexts.get(scope.executionId);
+    if (
+      live?.projection.storeId === scope.expectedStoreId &&
+      live.projection.sessionId === scope.sessionId &&
+      live.subjectId === scope.subjectId
+    ) {
+      const frontier = await this.options.store.readTurnContextFrontier({
+        ...scope,
+        previous: live.frontier,
+        unchanged: true,
+      });
+      if (frontier?.cumulativeUsage) {
+        signal?.throwIfAborted();
+        const { breakdown, ...usage } = live.projection;
+        return {
+          ...usage,
+          highWaterSeq: frontier.highWaterSeq,
+          snapshotCursor: frontier.snapshotCursor,
+          cumulativeUsage: frontier.cumulativeUsage,
+          ...(includeBreakdown && breakdown ? { breakdown } : {}),
+        };
+      }
+    }
     const fork = await this.options.store.readForkContextSource(scope);
     const projection = await this.projectContextEstimate(
       { ...scope, includeBreakdown, signal },
@@ -5003,31 +5048,6 @@ export class AgentRuntime {
           }
         : {}),
     };
-  }
-  private async captureTurnContext(
-    run: RunRecord,
-    command: CommandRecord,
-    signal?: AbortSignal,
-  ): Promise<TurnContextProjection | undefined> {
-    if (this.closing || signal?.aborted) return;
-    try {
-      const executionId = await this.options.store.getTurnContextModel({
-        expectedStoreId: run.originStoreId,
-        runId: run.id,
-      });
-      if (!executionId) return;
-      return await this.projectContextEstimate({
-        expectedStoreId: run.originStoreId,
-        sessionId: run.sessionId,
-        subjectId: command.subjectId,
-        executionId,
-        includeBreakdown: true,
-        signal,
-      });
-    } catch {
-      // Missing observation evidence must not replace the original Run outcome.
-      return undefined;
-    }
   }
   private async projectContextEstimate(
     input: Parameters<Store['getModelInputSnapshot']>[0] & {
@@ -5181,15 +5201,7 @@ export class AgentRuntime {
     const split = firstHistory < 0 ? saved.request.messages.length : firstHistory;
     const lastMessage = saved.request.messages.at(-1);
     // The sealed business request appends this source-less kernel message after all history and sources.
-    const childCapacity =
-      sourceIds.has(childAgentNamingSourceId) &&
-      lastMessage?.role === 'user' &&
-      Object.keys(lastMessage).length === 2 &&
-      /^<runtime-state source="runtime\.kernel">\n(?:Child Agent concurrency limit: [1-9]\d*\. Available slots: \d+\. Starting a new child Run requires a slot\.|Child Agent creation is unavailable because (?:maxSubagents must be a positive integer|the global configuration could not be read)\.)\n<\/runtime-state>$/u.test(
-        lastMessage.content,
-      )
-        ? lastMessage
-        : undefined;
+    const childCapacity = savedChildCapacity(lastMessage, sourceIds);
     const childDeadline = isChildDeadlineMessage(lastMessage, run.id, run.deadlineAt)
       ? lastMessage
       : undefined;
@@ -9940,6 +9952,169 @@ export class AgentRuntime {
       run.configuration.toolDispatchOrder === 'model';
     let { release: releaseBinding } = this.retainRunBinding(run.id, binding);
     const release = this.trackLive(command, owner, controller, run.id);
+    let turnContext: TurnContextProjection | undefined;
+    let expandedContext: TurnContextProjection | undefined;
+    let turnContextFrontier: TurnContextFrontier | undefined;
+    let turnContextDefinitions: ReadonlyMap<string, ToolDefinition> = this.tools;
+    let turnContextShellLimit: number | undefined;
+    let publishedContextId: string | undefined;
+    const turnMessageTokens = createTurnMessageCounter(this.countContextObservationChunk);
+    const expandedMessageTokens = createTurnMessageCounter(this.countContextObservationChunk);
+    let expandedHistory: { frontier: TurnContextFrontier; tokens: number } | undefined;
+    let expandedHistoryUnsupported = false;
+    const contextTarget = {
+      expectedStoreId: run.originStoreId,
+      sessionId: run.sessionId,
+      subjectId: command.subjectId,
+    };
+    const countExpandedHistory = async (
+      point: TurnContextFrontier,
+      definitions: ReadonlyMap<string, ToolDefinition>,
+    ) => {
+      if (expandedHistoryUnsupported) return undefined;
+      const frontier = { ...point, compressionId: null };
+      const target = { ...contextTarget, expanded: true as const };
+      const previous =
+        expandedHistory ?? (await this.options.store.readTurnContextFrontier(target))?.expandedSeed;
+      const reusable =
+        previous &&
+        BigInt(previous.frontier.highWaterSeq) <= BigInt(frontier.highWaterSeq) &&
+        (await this.options.store.readTurnContextFrontier({
+          ...target,
+          previous: previous.frontier,
+        }));
+      // Older compression checkpoints may have no expanded seed. Keep their
+      // reconstruction in the read-only forecast path, off Model dispatch.
+      if (!reusable || !previous) return undefined;
+      if (previous.tokens === null) {
+        expandedHistoryUnsupported = true;
+        return undefined;
+      }
+      if (previous.frontier.highWaterSeq === frontier.highWaterSeq) return previous.tokens;
+      const images = new Map<string, LocalImageSource>();
+      const plainToolResults = new Set<string>();
+      const history = await this.modelMessages(
+        run.sessionId,
+        run.originStoreId,
+        controller.signal,
+        command.subjectId,
+        false,
+        frontier.highWaterSeq,
+        run,
+        undefined,
+        undefined,
+        definitions,
+        { recordedTools: new Map(), plainToolResults },
+        undefined,
+        images,
+        undefined,
+        undefined,
+        previous.frontier,
+        true,
+      );
+      if (images.size || !plainTurnHistory(history, plainToolResults)) {
+        expandedHistoryUnsupported = true;
+        return undefined;
+      }
+      if (!(await this.options.store.readTurnContextFrontier({ ...target, previous: frontier })))
+        return undefined;
+      const tokens =
+        previous.tokens +
+        estimateModelContext(
+          { messages: modelToolMessages(history), tools: [] },
+          undefined,
+          undefined,
+          this.countContextObservationChunk,
+        ).estimate.totalInputTokens;
+      expandedHistory = { frontier, tokens };
+      return tokens;
+    };
+    const updateTurnContext = async () => {
+      const previous = turnContextFrontier;
+      const projection = turnContext;
+      if (!projection || !previous || this.closing) return;
+      if (publishedContextId) this.liveTurnContexts.delete(publishedContextId);
+      const target = contextTarget;
+      try {
+        let observed = previous;
+        let updated = projection;
+        let updatedExpanded = expandedContext;
+        // One catch-up absorbs a commit that raced the suffix read. Ongoing
+        // history churn cannot keep execution settlement waiting for display data.
+        for (let read = 0; read < 2; read++) {
+          const frontier = await this.options.store.readTurnContextFrontier({
+            ...target,
+            previous: observed,
+          });
+          if (!frontier) break;
+          let confirmed = frontier;
+          if (frontier.hasAddedHistory) {
+            const skillResultIds = new Set<string>();
+            const plainToolResults = updatedExpanded ? new Set<string>() : undefined;
+            const imageSources = new Map<string, LocalImageSource>();
+            const tail = await this.modelMessages(
+              run.sessionId,
+              run.originStoreId,
+              undefined,
+              command.subjectId,
+              false,
+              frontier.highWaterSeq,
+              run,
+              undefined,
+              undefined,
+              turnContextDefinitions,
+              { recordedTools: new Map(), skillResultIds, plainToolResults },
+              turnContextShellLimit,
+              imageSources,
+              undefined,
+              undefined,
+              observed,
+            );
+            if (imageSources.size) break;
+            const verified = await this.options.store.readTurnContextFrontier({
+              ...target,
+              previous: frontier,
+            });
+            if (!verified) continue;
+            updated = extendTurnContext(
+              updated,
+              modelToolMessages(tail),
+              skillResultIds,
+              this.countContextObservationChunk,
+              turnMessageTokens.count,
+            );
+            if (updatedExpanded) {
+              updatedExpanded = plainTurnHistory(tail, plainToolResults)
+                ? extendTurnContext(
+                    updatedExpanded,
+                    modelToolMessages(tail),
+                    undefined,
+                    this.countContextObservationChunk,
+                  )
+                : undefined;
+              if (!updatedExpanded) expandedHistoryUnsupported = true;
+            }
+            observed = frontier;
+            if (verified.hasAddedHistory) continue;
+            confirmed = verified;
+          }
+          turnContextFrontier = confirmed;
+          turnContext = turnContextAt(updated, confirmed);
+          expandedContext = updatedExpanded && turnContextAt(updatedExpanded, confirmed);
+          publishedContextId = turnContext.modelInputExecutionId;
+          this.liveTurnContexts.set(publishedContextId, {
+            projection: turnContext,
+            frontier: confirmed,
+            subjectId: command.subjectId,
+          });
+          return;
+        }
+      } catch {
+        // An unverified estimate must not affect execution or cleanup.
+      }
+      turnContext = undefined;
+      expandedContext = undefined;
+    };
     let completionLifecycleDispatched = false;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     let expiry: Promise<void> | undefined;
@@ -10921,6 +11096,20 @@ export class AgentRuntime {
             Buffer.byteLength(canonicalJson(prepared.snapshot)) > 32768
           )
             throw new AgentError('compression_configuration_invalid');
+          const point = historySnapshot.contextFrontier;
+          if (trigger === 'automatic' && point?.compressionId === null && !localImages.size) {
+            if (plainTurnHistory(selectedHistory, historySnapshot.plainToolResults))
+              expandedHistory = {
+                frontier: point,
+                tokens: estimateModelContext(
+                  { messages: modelToolMessages(selectedHistory), tools: [] },
+                  undefined,
+                  undefined,
+                  this.countContextObservationChunk,
+                ).estimate.totalInputTokens,
+              };
+            else expandedHistoryUnsupported = true;
+          }
           const historyToSummarize = conversation.filter((_, index) => !inTail(index));
           const { messages: summaryHistory, archiveDirectory } = await archiveImagesForCompression(
             this.options.store,
@@ -11214,6 +11403,8 @@ export class AgentRuntime {
           skillReceiptCursor,
           executionRoot: (scope.bindings.executionRoot ?? null) as unknown as Json,
           ...(!compressionOnly && upperSeq === undefined ? { agentInterrupts: new Map() } : {}),
+          ...(!compressionOnly ? { skillResultText: new Map<string, string>() } : {}),
+          ...(!compressionOnly ? { plainToolResults: new Set<string>() } : {}),
         };
         selectedHistory = await this.modelMessages(
           run.sessionId,
@@ -11369,6 +11560,7 @@ export class AgentRuntime {
       let recoveredModelRetry = resumed?.modelRetry;
       let recoveredOverflow = resumed?.overflow;
       const recoveredResponse = resumed?.loop?.kind === 'response' ? resumed.loop : undefined;
+      let restoreRecoveredContext = recoveredResponse?.response.executionId;
       const unsentSummary = resumed?.interruptedCompression?.unsentSummaryExecutionId;
       if (unsentSummary) {
         controller.signal.throwIfAborted();
@@ -11424,6 +11616,7 @@ export class AgentRuntime {
           );
         },
         getTools: modelTools,
+        observeToolBatch: updateTurnContext,
         prepareToolCalls: registerToolRequests,
         beginToolBatch: (calls, signal, cancel) => {
           toolBatchActive = true;
@@ -11723,18 +11916,120 @@ export class AgentRuntime {
               let stepForAttempt = executionStep;
               for (;;) {
                 actual = requestForAttempt;
+                let preparedContext: TurnContextProjection | undefined;
+                let preparedExpanded: TurnContextProjection | undefined;
+                let transientInputRemoved = false;
+                const frontier = historySnapshot.contextFrontier;
+                const accounting: Pick<
+                  ExecutionScope,
+                  'observeContextInput' | 'observeContextSettlement'
+                > =
+                  !window || window.kind === 'business'
+                    ? {
+                        observeContextInput: async (prepared, metadata) => {
+                          if (!frontier || frontier.contextSelectionId !== run.contextSelectionId)
+                            return;
+                          const messages =
+                            lengthSourceId &&
+                            prepared.messages.at(-1)?.sourceIds?.[0] === lengthSourceId
+                              ? prepared.messages.slice(0, -1)
+                              : prepared.messages;
+                          transientInputRemoved = messages !== prepared.messages;
+                          preparedContext = prepareTurnContext(
+                            prepared,
+                            metadata,
+                            run,
+                            session.workspaceId,
+                            frontier,
+                            messages,
+                            historySnapshot.skillResultText,
+                            turnMessageTokens,
+                            this.countContextObservationChunk,
+                          );
+                          if (!frontier.compressionId) {
+                            if (
+                              !localImages.size &&
+                              plainTurnHistory(selectedHistory, historySnapshot.plainToolResults)
+                            )
+                              preparedExpanded = preparedContext;
+                            else expandedHistoryUnsupported = true;
+                            return;
+                          }
+                          const historyTokens = await countExpandedHistory(
+                            frontier,
+                            dispatch.bindings?.tools ?? this.tools,
+                          );
+                          if (historyTokens === undefined) return;
+                          const sources = new Set(metadata.context.sources.map(({ id }) => id));
+                          const tail = messages.at(-1);
+                          const fixed = messages.filter(
+                            (message) =>
+                              (message.sourceIds?.length &&
+                                message.sourceIds.every((id) => sources.has(id))) ||
+                              (tail === message &&
+                                (savedChildCapacity(tail, sources) ||
+                                  isChildDeadlineMessage(tail, run.id, run.deadlineAt))),
+                          );
+                          preparedExpanded = expandedTurnContext(
+                            prepareTurnContext(
+                              prepared,
+                              metadata,
+                              run,
+                              session.workspaceId,
+                              frontier,
+                              fixed,
+                              undefined,
+                              expandedMessageTokens,
+                              this.countContextObservationChunk,
+                            ),
+                            historyTokens,
+                          );
+                        },
+                        observeContextSettlement: (execution) => {
+                          if (
+                            !frontier ||
+                            !preparedContext ||
+                            execution.id !== preparedContext.modelInputExecutionId ||
+                            !execution.modelDispatched
+                          )
+                            return;
+                          turnContext = applyTurnContextUsage(
+                            preparedContext,
+                            execution,
+                            run.configuration,
+                            transientInputRemoved,
+                          );
+                          turnContextFrontier = frontier;
+                          expandedContext = preparedExpanded;
+                          turnContextDefinitions = dispatch.bindings?.tools ?? this.tools;
+                          turnContextShellLimit = frozenModelInputLimit(
+                            run.configuration,
+                            execution.definitionId,
+                          );
+                        },
+                      }
+                    : {};
                 try {
-                  return await this.execution.model(
-                    {
-                      ...dispatch,
-                      ...(retry ? { modelRetry: retry } : {}),
-                      continuation: await continuationState(),
-                    },
-                    model!,
-                    requestForAttempt,
-                    stepForAttempt,
-                    planned,
-                  );
+                  return await this.execution
+                    .model(
+                      {
+                        ...dispatch,
+                        ...accounting,
+                        ...(retry ? { modelRetry: retry } : {}),
+                        continuation: await continuationState(),
+                      },
+                      model!,
+                      requestForAttempt,
+                      stepForAttempt,
+                      planned,
+                    )
+                    .finally(async () => {
+                      if (
+                        preparedContext &&
+                        turnContext?.modelInputExecutionId === actual.requestId
+                      )
+                        await updateTurnContext();
+                    });
                 } catch (error) {
                   if (!window || overflowRecovery || !ModelAttemptError.isInstance(error))
                     throw error;
@@ -12775,8 +13070,27 @@ export class AgentRuntime {
               controller.signal.throwIfAborted();
             }
             try {
-              const turnContext = await this.captureTurnContext(run, command, controller.signal);
               controller.signal.throwIfAborted();
+              if (!turnContext && restoreRecoveredContext) {
+                const executionId = restoreRecoveredContext;
+                restoreRecoveredContext = undefined;
+                // The recovered response bypasses executeModel and its observation hook.
+                // Rebuild once from verified durable facts if it is still the final Model.
+                if (
+                  executionId ===
+                  (await this.options.store
+                    .getTurnContextModel({ expectedStoreId: run.originStoreId, runId: run.id })
+                    .catch(() => null))
+                ) {
+                  turnContext = await this.projectContextEstimate({
+                    ...contextTarget,
+                    executionId,
+                    includeBreakdown: true,
+                    signal: controller.signal,
+                  }).catch(() => undefined);
+                }
+                controller.signal.throwIfAborted();
+              }
               await this.options.store.finishRun({
                 expectedStoreId: command.originStoreId,
                 owner,
@@ -12784,6 +13098,8 @@ export class AgentRuntime {
                 status: 'completed',
                 requirements: evaluations,
                 ...(turnContext ? { turnContext } : {}),
+                ...(expandedContext ? { expandedTurnContext: expandedContext } : {}),
+                ...(expandedHistoryUnsupported ? { expandedTurnContextUnsupported: true } : {}),
               });
               break complete;
             } catch (error) {
@@ -13138,11 +13454,12 @@ export class AgentRuntime {
           runId: run.id,
         });
         try {
-          const turnContext = await this.captureTurnContext(run, command);
           await this.options.store.finishRun({
             ...finish,
             stoppedModelOutput,
             ...(turnContext ? { turnContext } : {}),
+            ...(expandedContext ? { expandedTurnContext: expandedContext } : {}),
+            ...(expandedHistoryUnsupported ? { expandedTurnContextUnsupported: true } : {}),
           });
           break;
         } catch (error) {
@@ -13174,6 +13491,7 @@ export class AgentRuntime {
           // Observation cannot replace the original execution failure.
         }
       }
+      if (publishedContextId) this.liveTurnContexts.delete(publishedContextId);
       release();
       await releaseBinding().catch((error) => {
         if (resumed) this.runResumeCleanupFailed = true;
@@ -14589,33 +14907,8 @@ export class AgentRuntime {
           if (presented) return presented;
         }
       }
-      if (execution.kind === 'tool' && execution.status === result.outcome) {
-        const details =
-          result.details && typeof result.details === 'object' && !Array.isArray(result.details)
-            ? result.details
-            : undefined;
-        const failure = toolFailurePresentation({
-          result,
-          notDispatched: execution.authorization?.dispatched === false,
-          humanDenied:
-            execution.authorization?.human?.state === 'answered' &&
-            execution.authorization.human.decision === 'deny',
-          ...(execution.authorization?.check?.status === 'succeeded' &&
-          execution.authorization.check.decision === 'reject' &&
-          execution.authorization.check.reason === details?.reason
-            ? { reviewRejection: execution.authorization.check.reason }
-            : {}),
-          ...(execution.authorization?.dispatched === false && typeof details?.reason === 'string'
-            ? { reason: details.reason }
-            : {}),
-          builtinFiles:
-            owner === 'builtin.files' &&
-            ((execution.definitionId === 'files.write' && execution.definitionVersion === '3') ||
-              (execution.definitionId === 'files.edit' && execution.definitionVersion === '2')),
-          ...(body === undefined ? {} : { body }),
-        });
-        if (failure) return failure;
-      }
+      const failure = recordedToolFailurePresentation(execution, result, owner, body);
+      if (failure) return failure;
       if (
         execution.kind !== 'tool' ||
         execution.status !== 'succeeded' ||
@@ -14645,20 +14938,33 @@ export class AgentRuntime {
     subjectId?: string,
     expanded = false,
     fixedUpperSeq?: string,
-    resultWork?: Pick<RunRecord, 'id' | 'rootWorkCommandId' | 'rootWorkSeq' | 'originCommandId'>,
+    resultWork?: Pick<RunRecord, 'id' | 'rootWorkCommandId' | 'rootWorkSeq' | 'originCommandId'> &
+      Partial<Pick<RunRecord, 'configuration'>>,
     retainedInputMessages?: ModelMessage[],
     compressionSummaryMessages?: ModelMessage[],
     definitions: ReadonlyMap<string, ToolDefinition> = this.tools,
     observation?: {
       recordedTools: ReadonlyMap<string, ModelMessage>;
       skillResultIds?: Set<string>;
+      plainToolResults?: Set<string>;
     },
     shellTokenLimit?: number,
     localImages?: Map<string, LocalImageSource>,
     imageGuidance?: ImageObservationGuidance,
     historySnapshot?: RunHistorySnapshot,
+    deltaFrom?: TurnContextFrontier,
+    ignoreCompression?: true,
   ): Promise<ModelMessage[]> {
     const storeId = expectedStoreId ?? (await this.options.store.getMetadata()).storeId;
+    const plainToolVersions = new Map(
+      (
+        resultWork?.configuration as {
+          tools?: { id: string; version: string; resultPresentationVersion?: string }[];
+        } | null
+      )?.tools
+        ?.filter(({ resultPresentationVersion }) => !resultPresentationVersion)
+        .map(({ id, version }) => [id, version]),
+    );
     const retainedInputRunIds = resultWork ? [resultWork.id] : [];
     if (resultWork && !expanded) {
       const command = await this.options.store.getCommand(resultWork.originCommandId);
@@ -14680,7 +14986,7 @@ export class AgentRuntime {
     const historyRuns = new Map<string, RunRecord | null>();
     const historyCommands = new Map<string, CommandRecord | null>();
     let localImageBytes = 0;
-    let afterSeq = '0';
+    let afterSeq = deltaFrom?.highWaterSeq ?? '0';
     let afterSourceId = '';
     let contextSelectionId: string | undefined;
     let upperSeq: string | undefined = fixedUpperSeq;
@@ -14699,6 +15005,8 @@ export class AgentRuntime {
         sessionId,
         afterSeq,
         afterSourceId,
+        ...(deltaFrom ? { afterSourceSeq: deltaFrom.highWaterSeq } : {}),
+        ...(ignoreCompression ? { ignoreCompression } : {}),
         ...(contextSelectionId === undefined ? {} : { contextSelectionId }),
         ...(upperSeq === undefined ? {} : { upperSeq }),
         ...(!expanded
@@ -14713,10 +15021,17 @@ export class AgentRuntime {
       });
       contextSelectionId ??= page.selection.id;
       upperSeq ??= page.highWaterSeq;
+      if (historySnapshot && !historySnapshot.contextFrontier)
+        historySnapshot.contextFrontier = {
+          contextSelectionId,
+          highWaterSeq: upperSeq,
+          snapshotCursor: page.snapshotCursor,
+          compressionId: page.compression?.id ?? null,
+        };
       for (const id of page.verifiedInputMessageIds ?? page.retainedInputMessageIds ?? [])
         verifiedInputIds.add(id);
       for (const id of page.retainedInputMessageIds ?? []) retainedInputIds.add(id);
-      if (page.compression && !result.has(page.compression.id)) {
+      if (!deltaFrom && page.compression && !result.has(page.compression.id)) {
         compressionThroughSeq = page.compression.coveredThroughSeq;
         boundedCheckpoint = page.compression.inputHighWaterSeq !== undefined;
         if (!subjectId) throw new AgentError('compression_scope_denied');
@@ -15180,6 +15495,22 @@ export class AgentRuntime {
                       shellTokenLimit,
                     )) ?? content;
                 if (
+                  (observation?.plainToolResults || historySnapshot?.plainToolResults) &&
+                  execution.status === 'succeeded' &&
+                  execution.authorization?.dispatched &&
+                  value.outcome === 'succeeded' &&
+                  content === message.content &&
+                  execution.definitionId !== 'skills.load' &&
+                  execution.definitionId !== 'skills.resource' &&
+                  plainToolVersions.get(execution.definitionId) === execution.definitionVersion &&
+                  definitions.get(execution.definitionId)?.version ===
+                    execution.definitionVersion &&
+                  !definitions.get(execution.definitionId)?.formatModelResult
+                ) {
+                  observation?.plainToolResults?.add(id);
+                  historySnapshot?.plainToolResults?.add(id);
+                }
+                if (
                   !origin &&
                   !sealed &&
                   execution.runId === resultWork?.id &&
@@ -15192,7 +15523,7 @@ export class AgentRuntime {
               // A sealed result may be a notice because the full text moved into a source.
               // Count only the actual knowledge text here, using the original Tool binding.
               if (
-                observation?.skillResultIds &&
+                (observation?.skillResultIds || historySnapshot?.skillResultText) &&
                 linkedResult &&
                 (execution.definitionId === 'skills.load' ||
                   execution.definitionId === 'skills.resource') &&
@@ -15205,8 +15536,10 @@ export class AgentRuntime {
                 (value.details as { alreadyLoaded?: boolean } | undefined)?.alreadyLoaded !==
                   true &&
                 (await readExecutionToolOwner(this.options.store, execution)) === 'builtin.skills'
-              )
-                observation.skillResultIds.add(id);
+              ) {
+                observation?.skillResultIds?.add(id);
+                historySnapshot?.skillResultText?.set(id, content);
+              }
             }
           }
         }

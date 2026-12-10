@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { ModelMessage } from '@kite-ai/ai';
 import { canonicalJson } from '../../json';
+import { recordedToolFailurePresentation } from '../../tool-failure-presentation';
 import { coveredFileEdit, fileEditBatchSeal } from '../file-edit-batch';
 import type { CancelCommandInput, CancelWorkInput } from '../port';
 import type { StoppedModelProof } from '../recovery-history';
@@ -102,6 +104,7 @@ export function recordStoppedTools(
   expectedStoreId: string,
   batch: StoppedModelProof,
   recoveryCommandId?: string,
+  observeReceipt?: (message: ModelMessage | null) => void,
 ) {
   const callIds = new Set(batch.calls.map(({ id }) => id));
   const model = db.row(
@@ -267,12 +270,26 @@ export function recordStoppedTools(
         stoppedAt,
         canonicalJson(result),
       );
-    db.appendMessage(
-      batch.sessionId,
-      batch.runId,
-      { content: result.content, toolCallId: call.id, sourceIds: [id] },
-      'tool',
-    );
+    const message = { content: result.content, toolCallId: call.id, sourceIds: [id] };
+    db.appendMessage(batch.sessionId, batch.runId, message, 'tool');
+    if (observeReceipt) {
+      try {
+        const recorded =
+          result.content === USER_STOPPED_UNDISPATCHED_TOOL
+            ? undefined
+            : db.row('SELECT * FROM execution WHERE id=?', id);
+        observeReceipt({
+          ...message,
+          role: 'tool',
+          content:
+            (recorded && recordedToolFailurePresentation(db.execution(recorded), result)) ??
+            message.content,
+        });
+      } catch {
+        // The durable receipt remains authoritative if its display projection cannot be read.
+        observeReceipt(null);
+      }
+    }
     if (tool?.state !== 'cancelled' || result.outcome === 'failed') {
       db.event(batch.sessionId, id, 'execution.finished');
       db.run(

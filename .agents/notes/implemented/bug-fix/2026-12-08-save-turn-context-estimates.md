@@ -10,6 +10,8 @@ Status: implemented
 
 使用原有投影算法核实回合末尾的普通模型请求，在同一个 Run 终态事务中封存统计。保存值绑定原 Store、会话、Run、Model Execution 和所选上下文。当前选区内新增或更新消息、压缩、重置、纳入结果及执行恢复会使当前查询撤回保存值并实时估算。指定结算时点的查询仍读原值。已有的封存输入和来源核验继续负责实时估算及旧记录重建。 [封存输入的原决定](2026-11-09-context-estimate-sealed-input-consistency.md) [当前实现](../../../../packages/agent/src/context-estimate.README.md)
 
+结算时封存和原身份核验继续生效。计算时点及节点复用由[Loop 增量统计](../architecture/2026-12-10-incremental-turn-context.md)更新。
+
 ## Alternatives considered
 
 - 继续使用进程内计数缓存。它能节省同一进程的重复分词，冷重开仍需展开历史，旧回合也没有可读取的结算记录。

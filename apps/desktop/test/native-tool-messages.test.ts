@@ -3594,6 +3594,58 @@ test('a context forecast can use the latest saved reply without waiting for the 
   await expect(read()).rejects.toMatchObject({ code: 'context_selection_changed' });
 });
 
+test('a stopped context with missing or superseded evidence never falls back to scanning a reply', async () => {
+  const f = fixture();
+  const session = {
+    id: 's',
+    workspaceId: 'w',
+    contextSelectionId: 'selected',
+    deletedAt: null,
+    nextSeq: '4000',
+  };
+  let executionId: string | undefined;
+  let cursor = '43';
+  const reads: string[] = [];
+  Object.assign(f.client, {
+    getSessionState: async () => ({
+      storeId: 'store',
+      session,
+      snapshotCursor: cursor,
+      stoppedContext: { runId: 'stopped', executionId },
+    }),
+    listMessages: async () => {
+      throw Error('the stopped context must not look for an old reply');
+    },
+    getContextEstimate: async (_: string, query: { executionId: string; atTurnEnd?: 'true' }) => {
+      expect(query.atTurnEnd).toBe('true');
+      reads.push(query.executionId);
+      cursor = '44';
+      return {
+        storeId: 'store',
+        sessionId: 's',
+        runId: 'stopped',
+        modelInputExecutionId: query.executionId,
+        contextSelectionId: 'selected',
+        snapshotCursor: '43',
+      };
+    },
+  });
+  const read = () =>
+    f.manager.contextUsage({
+      method: 'toolMessages.contextUsage',
+      generation: 1,
+      viewSelection: 2,
+      historyEpoch: 0,
+      readId: 'latest-stopped-context',
+      messageIds: [],
+    });
+  expect((await read()).context).toBeUndefined();
+  expect(reads).toEqual([]);
+  executionId = 'final-model';
+  await expect(read()).rejects.toMatchObject({ code: 'context_selection_changed' });
+  expect(reads).toEqual(['final-model']);
+});
+
 test('context forecasts reject changed selections, departed reads, foreign receipts and invented counts', async () => {
   const f = fixture();
   const message: Message = {

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { extendTurnContext } from '../../context-estimate';
 import { isImageObservation } from '../../execution/image-window';
 import { canonicalJson } from '../../json';
 import { bodyReference } from '../../model-body';
@@ -265,9 +266,12 @@ import {
 import { recordTrajectoryFact, type VerificationTrajectoryFact } from './trajectory-facts';
 import { openTrajectory, readTrajectoryBinding, readTrajectoryEvents } from './trajectory-reader';
 import {
+  contextChanged,
   readForkContextSource,
   readSavedTurnContext,
+  readTurnContextFrontier,
   saveTurnContext,
+  stoppedContextExecution,
   turnContextModel,
 } from './turn-context-estimates';
 import {
@@ -3062,6 +3066,11 @@ export class SqliteOperations {
         return this.sessionTokenUsage(input.expectedStoreId, input.sessionId);
       case 'getTurnContextModel':
         return turnContextModel(this, args[0] as Parameters<Store['getTurnContextModel']>[0]);
+      case 'readTurnContextFrontier':
+        return readTurnContextFrontier(
+          this,
+          args[0] as Parameters<Store['readTurnContextFrontier']>[0],
+        );
       case 'readSavedTurnContext':
         return readSavedTurnContext(this, args[0] as Parameters<Store['readSavedTurnContext']>[0]);
       case 'readForkContextSource':
@@ -3501,8 +3510,25 @@ export class SqliteOperations {
             snapshotCursor: meta.lastChangeCursor,
             storeId: meta.storeId,
           };
+          const latestRun = lightweight
+            ? value.runs
+                .filter((run) => run.contextSelectionId === value.session.contextSelectionId)
+                .at(-1)
+            : undefined;
+          const stoppedContext =
+            latestRun?.status === 'cancelled' && latestRun.originStoreId === meta.storeId
+              ? {
+                  runId: latestRun.id,
+                  executionId: stoppedContextExecution(
+                    this,
+                    id,
+                    latestRun.id,
+                    latestRun.contextSelectionId,
+                  ),
+                }
+              : undefined;
           this.db.run('COMMIT');
-          return value;
+          return stoppedContext ? { ...value, stoppedContext } : value;
         } catch (error) {
           return this.rollback(error);
         }
@@ -3722,12 +3748,39 @@ export class SqliteOperations {
       return this.runRecord(run);
     }
     const userStopped = status === 'cancelled' && userStopCommand(this, input.runId);
+    let turnContext = input.turnContext;
+    let expandedTurnContext = input.expandedTurnContext;
     if (status === 'cancelled' && run.cancel_requested) {
       const history = stoppedModelHistory(this, input.runId);
       if (history) {
         if (!matchesStoppedModelProof(history, input.stoppedModelOutput))
           throw new AgentError('recovery_tool_history_changed');
-        recordStoppedTools(this, input.expectedStoreId, input.stoppedModelOutput);
+        const receipts: import('@kite-ai/ai').ModelMessage[] = [];
+        if (turnContext && contextChanged(this, turnContext.sessionId, turnContext.snapshotCursor))
+          turnContext = undefined;
+        recordStoppedTools(
+          this,
+          input.expectedStoreId,
+          input.stoppedModelOutput,
+          undefined,
+          turnContext
+            ? (message) => {
+                if (message) receipts.push(message);
+                else turnContext = undefined;
+              }
+            : undefined,
+        );
+        if (turnContext && receipts.length) {
+          expandedTurnContext = undefined;
+          turnContext = extendTurnContext(turnContext, receipts);
+          turnContext = {
+            ...turnContext,
+            snapshotCursor: this.metadata().lastChangeCursor,
+            ...(turnContext.usableInputTokens
+              ? { utilization: turnContext.totalInputTokens / turnContext.usableInputTokens }
+              : {}),
+          };
+        }
       }
     }
     if (input.status === 'completed') {
@@ -3765,9 +3818,15 @@ export class SqliteOperations {
       input.runId,
     );
     this.event(String(run.session_id), String(input.runId), 'run.finished');
-    const turnContext = input.turnContext;
     if (turnContext && turnContext.contextSelectionId === run.context_selection_id)
-      saveTurnContext(this, input.expectedStoreId, input.runId, turnContext);
+      saveTurnContext(
+        this,
+        input.expectedStoreId,
+        input.runId,
+        turnContext,
+        expandedTurnContext,
+        input.expandedTurnContextUnsupported,
+      );
     return this.runRecord(this.row('SELECT * FROM run WHERE id=?', input.runId)!);
   }
   /** Shared by ordinary and provisional creation. Callers own the write transaction. */

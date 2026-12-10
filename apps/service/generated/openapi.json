@@ -35004,6 +35004,25 @@
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
           },
+          "stoppedContext": {
+            "type": "object",
+            "properties": {
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "executionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "required": ["runId"],
+            "additionalProperties": false
+          },
           "compressionContextUsage": {
             "type": "object",
             "properties": {

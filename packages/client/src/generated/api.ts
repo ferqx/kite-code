@@ -5615,6 +5615,7 @@ export type SessionView = {
   }>;
   snapshotCursor: string;
   storeId: string;
+  stoppedContext?: { runId: string; executionId?: string };
   compressionContextUsage?: {
     modelId: string;
     contextSelectionId: string;

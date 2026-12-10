@@ -129,7 +129,9 @@ Windows daemon 的可信装配可借用本进程已经完成准入的原 live ar
 
 Model 用量通过 [AI 中立事件](../../packages/ai/src/index.ts)的独立 `usage` 快照交接，完整 finish 与工具派发仍分别核实。[Agent Execution](../../packages/agent/src/execution/index.ts)在成功、失败、取消结果中保留已收输入／输出、缓存、推理、原服务端总数及 `usage.raw`；只保存响应中的用量叶子，不复制 headers、凭据或其他原响应。未收到、无效或旧记录未保存的测量保持未知，原始明细不生成授权或执行成功。TUI 同原请求优先显示实测输入，缺失才用本地估算；完整 Model 输入身份与冻结容量仍独立核实，累计统计不代替当前上下文。既有 JSON result 承载新增可选字段，SQL baseline 与公开 HTTP schema 保持。当前接口、限制和实测范围归 [AI](../../packages/ai/README.md)、[Agent](../../packages/agent/README.md)和 [CLI Host](../../apps/cli/README.md)。 Native 可在长历史分页期间从固定上界的近期消息核实原模型回复。只有原执行、选定上下文和持久游标一致的只读估算才进入摘要与圆环。Core 可复用本地分块计数，公开统计字段保持。
 
-普通 Run 的上下文估算在结算时绑定原业务 Model、选区与会话，并随终态事务保存。Service 观察按原 Model 输入主体和身份准入。相同窗口可读取数字和有界名称，历史或选择变化后重新走封存来源核验。回合统计不会参与执行准入、授权、重试或恢复派发。 [Core 统计边界](../../packages/agent/src/context-estimate.README.md#回合结算)
+普通 Run 的上下文估算随 Loop 更新。Runtime 沿已组装的业务模型请求、已核实的历史前缀和后续增量统计，终态事务封存结果及原节点。可核实的展开分项独立于压缩视图保存，后续扩展和 Rewind 沿对应范围取值。Service 按原 Model 输入主体和身份准入。统计只用于观察和展示。 [Core 统计边界](../../packages/agent/src/context-estimate.README.md#回合结算)
+
+缺少旧展开种子时，业务模型按压缩窗口继续派发。冷恢复重用已持久化的最终响应时，缺失的统计可沿原证据补建后再结算。桌面读取停止后的估算使用轻量 Session 状态核实的当前 Run 快照和既有 `atTurnEnd` 读取，不依赖最近一条完整助手消息。 [Service 读取边界](../../apps/service/README.md#上下文统计观察)
 
 Fork 在建立新根时初始化自己的权限模式，消息入口还可保存初始模型选择。切点内完整轮次授予分支只读资格，祖先证据沿用已封存的游标上界。旧快照仅在原回执、选择、消息复制和游标可核实时投影继承历史。旧审批事实可以阅读，审批回答、可复用授权和执行准入继续使用实际根的记录。分支的上下文估算验证原切点，实际累计用量独立查询。轨迹的来源核验覆盖首页与分页，桌面和导出包保留各页发现的证据缺口。[Core Fork 边界](../../packages/agent/src/storage/sqlite/context/README.md) · [Desktop owner](../../apps/desktop/README.md#native-会话管理与分支)
 
@@ -594,7 +596,7 @@ Native MCP 的 renderer通过固定IPC提交有限参数，Main固定真实观�
 
 Core 分离累计实际用量、最近请求实际输入与下一请求上下文预测。新增只读 Store usage 聚合只取本 Store／Session 原 Model 终态，覆盖缺失保留未知，读取不写入；不受有限 View 截断。跨包 `CompressionInput` 传实际工具及经 scope／路由核验的测量基线；纯投影在原输入被改写、移除或换工具时全量回退。已测输入与新增估算不会伪装成新的 Provider 统计或派发资格。Service、Client 与 TUI 的只读预测保准确原请求和 selection/upper，不捕获新来源、不初始化模型。完整接口与验证归[Core owner](../../packages/agent/src/context-estimate.README.md)。Core复用原模型请求中已经封存的工具正文，并核对既有Store／Session／Run、调用、消息来源及不可变终态结果；不新增metadata字段，不改变统计数据结构，不重新执行工具或调用现在的格式器。主／子Agent及Run／step工具共用该通用路径，新增工具无需登记。相同事实在运行中、结束后和重启后保持同一统计口径；确实缺少原请求或来源冲突时才不可估算。
 
-Native普通输入区可经已有Tool Message read lease读取该预测的有限数值，入口为 toolMessages.contextUsage：只接一个当前已观察的完整原助手Message ID，核Store／Session／Run／Model、正文和当前context selection，响应只含模型及输入／窗口数字；切换、历史重置或退出取消所属读取，不开放测试Context正文面板或任何写权限。圆环按当前输入估算除以完整窗口绘制，不使用缓存命中率、累计输入或API的可用输入预算比例；模型切换和未知容量不能继承旧窗口。Main与Renderer边界及验证归[Native owner](../../apps/desktop/README.md#输入区上下文占用)。
+Native 普通输入区可经已有 Tool Message 读取租约查询该预测的有限数值。`toolMessages.contextUsage` 接受一个当前已观察的完整原助手 Message ID 或空列表，后者让 Main 从当前会话的状态快照或有界历史定位原请求。响应只含核实范围内的模型、输入／窗口数字及统计分项。切换、历史重置或退出取消所属读取。圆环按当前输入估算除以完整窗口绘制。模型切换后窗口按当前模型配置核实。 [Native owner](../../apps/desktop/README.md#输入区上下文占用)
 
 ## Desktop 本地定时任务
 

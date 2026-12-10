@@ -713,6 +713,7 @@ export type SessionStateExecution = Pick<
 export type SessionState = Omit<SessionView, 'runs' | 'executions'> & {
   runs: Omit<RunRecord, 'requirements'>[];
   executions: SessionStateExecution[];
+  stoppedContext?: { runId: string; executionId?: string };
 };
 export type SessionHistoryEntry = {
   id: string;

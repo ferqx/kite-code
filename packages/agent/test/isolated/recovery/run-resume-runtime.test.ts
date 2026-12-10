@@ -467,6 +467,28 @@ for (const mode of [
         expect(childCapacityReads).toBe(0);
       }
       const after = (await store.getView('s')).executions;
+      if (mode === 'completion') {
+        const execution = original.find(
+          ({ kind, status }) => kind === 'model' && status === 'succeeded',
+        )!;
+        const query = {
+          expectedStoreId: ready.expectedStoreId,
+          sessionId: 's',
+          subjectId: 'owner',
+          executionId: execution.id,
+          includeBreakdown: true,
+        };
+        const saved = await runtime.readContextEstimate({ ...query, atTurnEnd: true });
+        expect(saved).toMatchObject({
+          runId: ready.runId,
+          modelInputExecutionId: execution.id,
+          totalInputTokens: 6,
+          source: 'reported_baseline',
+          measuredInputTokens: 1,
+          estimatedInputTokens: 5,
+          breakdown: { messages: 10 },
+        });
+      }
       if (mode === 'retry_tool_planned') {
         const [failedModel, successfulModel] = original.filter(({ kind }) => kind === 'model');
         expect(failedModel?.status).toBe('failed');
