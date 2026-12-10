@@ -1260,6 +1260,12 @@ Cookie导入仍未实现，也没有假可用菜单。本轮未读取、解密�
 
 ## 原文件变更面板与编辑器
 
+常规设置的[文件打开位置选择器](src/native-file-application-settings.tsx)通过 Native 设置浮层读取有界的应用信息。Main 的 [应用发现](electron/desktop-application-discovery.ts)使用 macOS 的系统应用查询及标准应用目录中的源码编辑声明，Windows 使用 Shell 为源码及项目配置类型推荐的关联。候选以应用身份去重，macOS 从应用包图标资源生成缩略图，Windows 使用系统图标。缺失图标时由菜单提供通用图标。菜单打开期间保留可见候选和焦点，下次展开时采用更新的候选。 [产品行为](../../docs/handbook/clients/desktop/README.md#默认文件打开位置)
+
+[Native 文件打开](electron/desktop-file-applications.ts)由 Caller 所属的进程管理器运行平台助手。设置只收发应用 ID、名称和有界 PNG。Main 依据本机发现结果解析应用，启动前再次检查应用身份、原文件范围和发送窗口。系统默认应用沿用预览的文件类型限制。按指定应用打开文件、文件管理器定位及终端目录交接使用各自的系统入口。 [设置 DOM 回归](test/isolated/native-original-entries-dom.test.tsx) · [文件打开回归](test/native-file-changes.test.ts) · [候选范围取舍](../../.agents/notes/implemented/feature/2026-12-10-desktop-file-application-discovery.md)
+
+2026-12-10，macOS arm64 和 Electron 44.3.0 的隔离窗口核对了真实候选、系统图标、当前选项的勾、键盘导航、Esc 后的焦点、切换选择以及关闭再打开设置。首次 19 项的菜单中，长列表可在菜单内滚动。收窄后的本机列表为 7 项，6 个应用各显示独立图标。隔离 macOS 应用通过同一打开入口实际收到包含空格和中文的文件路径。Windows 的发现和启动路径尚缺实机验证。
+
 「比较基准」的分支子菜单由 [WorkspaceComparisonMenu](src/native-workspace-changes.tsx) 提供。分支列表复用[选择弹层内侧滚动区](../../packages/ui/src/desktop/selection-popup.css)，菜单的宽高同时受窗口可用空间约束。
 
 2026-11-09，按用户确认的参考图规则，变更标签在原可拖动分栏内采用紧凑编辑器与右侧目录树，不新增窗口或执行权。独立打开时默认按可用宽度的 62% 准备宽度，最多 960px。手动拖动最多可达 85%，重新打开保留手动宽度。窄栏改为上下布局，文件树仍可访问。目录树可筛选、折叠和键盘导航。初版每页固定50个节点，后续改为单棵滚动树，保留最多1000条文件元数据、2048个目录节点与24层目录的展示预算；超出目录／深度预算时保留全部已准入文件，以剩余相对路径简化展示并提示，不改变不透明观察ID。每次只保留选中文件正文；选中、过滤排除、关闭和scope变化撤旧reader，迟到结果不能替代新正文。刷新或侧栏重开后，只在当前会话与重新核准的同一执行仓库内按同路径恢复选择意图，每次用新列表获得的观察 ID 读取。隐藏期间不保留旧读取；布局选择可跨同视图文件与刷新保留；筛选值跨同 scope 的文件失效通知、窗口聚焦和消息更新保留，刷新后不再匹配的选择立即关闭。不同scope重置，不缓存多份正文。
@@ -4386,13 +4392,15 @@ PDF 请求输入打开时保留原页和归一化选区坐标。窗口尺寸改�
 
 选中会话的 run.started／run.finished 事件递增文件列表观察 revision，以同步运行中与终态产物投影。文件列表刷新时按已加载窗口重读同一存储 revision 的连续页，再原子替换，不将旧尾页拼回而复活已替代产物；分页期间 revision 改变时重新读取，途中失败保留旧快照。每轮产物查询失败不插入提示，空列表不挂载占位；主动整理操作的实际失败仍在原位置反馈。「输出」列表读取失败时保留仍可核实的文件，并在后台重读。renderer 不按名称、时间合并，服务保留的并发或不同路径产物均照实展示；点击始终绑定该卡准确 fileId，已有打开的历史快照不暗中换成新文件。
 
-右侧文件预览不重复展示标签内的文件名。交付、本机原路径、上传附件共用「打开」动作菜单。打开按钮复用共享胶囊控件，与相邻文件操作同高。菜单借用可信原生浮层，在隔离预览之上使用共享 DropdownMenu，正文区域保持原位。Main 预取固定应用的系统图标，将有大小上限的 PNG 交给菜单浮层。菜单的每行使用固定宽度的图标位，应用图标不可用时显示通用图标。打开时使用当时已取得的图标，菜单内的文字与焦点位置保持稳定。 [图标读取](electron/preview-application-icons.ts)Main 对精确 Output target 或原上传/本机 handle 再准入。交付和上传的外部打开及定位只交付原版本的下载目录副本。本机路径操作使用原授权文件，正文大小预算在渲染读取边界执行，「另存为」流式写入宿主选定的不同文件。GitHub 操作从本机跟踪提交核对文件与远程地址后生成固定的 HTTPS 链接，无 Git 网络请求。系统默认应用沿用现有文件类型白名单。 [桌面动作实现](electron/file-preview-actions.ts) · [图标读取](electron/preview-application-icons.ts) · [工具栏实现](src/native-preview-file-actions.tsx) · [桌面产品手册](../../docs/handbook/clients/desktop/README.md#办公文件基础操作) · [窗口回归](test/isolated/office-readonly-host.test.ts) · [取舍](../../.agents/notes/implemented/feature/2026-11-30-file-preview-open-actions.md)
+右侧文件预览不重复展示标签内的文件名。交付、本机原路径、上传附件共用「打开」动作菜单。打开按钮复用共享胶囊控件，与相邻文件操作同高。菜单借用可信原生浮层，在隔离预览之上使用共享 DropdownMenu，正文区域保持原位。Main 对精确 Output target 或原上传／本机 handle 再准入，按已核验的扩展名查询系统关联，将应用 ID、名称和有限尺寸的 PNG 一次交给菜单浮层。macOS 由 Launch Services 查询带同一扩展名的临时空文件，Windows 由 Shell 枚举关联并筛选可核验的本机桌面程序。查询不读取文件正文或创建下载副本，切换文件时丢弃旧菜单结果。菜单每行使用固定宽度的图标位，图标不可用时展示通用图标。 [系统关联](electron/desktop-application-discovery.ts) · [图标读取](electron/preview-application-icons.ts)
+
+交付和上传的外部打开及定位只交付原版本的下载目录副本。本机路径操作使用原授权文件，正文大小预算在渲染读取边界执行，「另存为」流式写入宿主选定的不同文件。GitHub 操作从本机跟踪提交核对文件与远程地址后生成固定的 HTTPS 链接，无 Git 网络请求。系统默认应用沿用现有文件类型白名单。 [桌面动作实现](electron/file-preview-actions.ts) · [图标读取](electron/preview-application-icons.ts) · [工具栏实现](src/native-preview-file-actions.tsx) · [桌面产品手册](../../docs/handbook/clients/desktop/README.md#办公文件基础操作) · [窗口回归](test/isolated/office-readonly-host.test.ts) · [取舍](../../.agents/notes/implemented/feature/2026-11-30-file-preview-open-actions.md)
 
 2026-11-30 Windows x64／Electron 44.3 隔离窗口用真实键鼠输入核对 Office iframe 上的菜单、Esc 归焦和正文几何，以及二进制错误页的鼠标定位、忙碌时抑制重复、失败反馈与 320px 窄窗重试。系统交接在窗口测试中使用受控回执。Main 回归核对原路径变化时拒绝交接、原产物字节校验、大本机文件另存以及同源文件保护。 全量 Office 窗口用例的主题切换在本机返回 `iframe_theme_not_applied`，以修改前的 HEAD 源码重新构建隔离夹具也复现了该失败。Windows 拒绝创建符号链接（`EPERM`），相关既有用例未完成。 本轮按钮与图标调整另在 Windows 实窗核对胶囊圆角、按钮等高、原生终端 PNG 解码、图标缺失时的对齐及 320px 下的鼠标选择和 Esc 归焦。本机 API 探测读取到 VS Code、Antigravity、终端和 WSL 的图标。
 
 普通交付文件与 Office／PDF 使用同一宿主工具栏：沿现有主题 token 分组显示缩放和文件操作，另存为独立显示圆形按钮。原路径遵守现有权限。工具栏位于正文视口外。办公文件的 shadcn 缩放选项在宿主 DOM 中浮于 iframe 上方，开合保持正文尺寸与阅读位置。原生图片视图的缩放菜单继续经可信透明浮层显示。宿主按当前预览身份提交缩放，办公修改输入使用独立可信视图，几何由原观察器测量。交付图片的宿主工具栏合并显示缩放与文件操作。图片隔离视图仍依据同一套适宽、原始比例、缩放范围及高清区域请求渲染；宿主只通过现有预览控制通道传入已验证的图片缩放动作，不把另存和继续修改权限下放给图片文档。独立冷构建Electron组件布局回归覆盖DOCX/XLSX/PPTX/PDF各240、280、320、480、640像素，核边界、内容无覆盖、缩放不改变按钮几何、键盘保存及PPT放映；此合成组件证据不代替全客户端正文预览。 macOS arm64／Electron 44.3 的独立桌面窗口另以浅深色、实际 240／300／550px 和交付／只读夹具检查当时的控件、文档视口和平台下拉触发；此轮不验证生产服务权限变更、真实模型或 Windows 发布资格。
 
-文件「打开」菜单目前只推荐 VS Code。Main 通过同一动作白名单校验本机文件与交付文件的打开请求。应用图标按 VS Code、终端及 Windows 的 WSL 读取。 [动作白名单](src/file-preview-actions.ts) · [IPC 回归](test/local-preview-ipc.test.ts)
+Main 复核所选应用仍属于当前扩展名的关联结果及同一应用安装，检查文件授权后再启动。安装包和脚本不通过动态关联启动。2026-12-10，macOS 真机查询核对了 PDF、Word、Excel 和 PNG 的不同候选及图标。隔离 Electron 实窗使用受控应用交接，从 Excel 切到 Word，核对不同菜单、键盘操作、Esc 归焦、正文位置和精确目标的打开请求。Windows 系统关联路径尚缺实机证据。 [动作白名单](src/file-preview-actions.ts) · [IPC 回归](test/local-preview-ipc.test.ts) · [窗口回归](test/isolated/office-readonly-host.test.ts)
 
 文件「打开」和缩放面板的主题、圆角与选项高度来自共享 UI。可信浮层与设置使用同一份样式，文件菜单单独指定宽度和应用图标位。设置的「管理模型」也复用面板外观，列表继续在搜索框下独立滚动。 [共享 UI](../../packages/ui/README.md#选择器浮层) · [窗口回归](test/isolated/office-readonly-host.test.ts)
 

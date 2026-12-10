@@ -24,7 +24,7 @@ import {
   type DesktopSnapshot,
   permissionChangeAffectsView,
 } from '../src/controller';
-import type { DesktopEditor } from '../src/file-changes-bridge';
+import { type DesktopEditor, isDesktopApplicationId } from '../src/file-changes-bridge';
 import type { FilePreviewCopyAction } from '../src/file-preview-actions';
 import {
   DesktopInput,
@@ -88,6 +88,10 @@ import {
 import { NativeConfiguration } from './configuration';
 import { NativeContext } from './context';
 import { NativeConversation } from './conversation';
+import {
+  type DesktopFileApplicationHost,
+  DesktopFileApplications,
+} from './desktop-file-applications';
 import { type EditorHandoff, openEditor } from './editor';
 import { NativeExtensions } from './extensions';
 import { NativeFileChanges } from './file-changes';
@@ -386,6 +390,7 @@ export class NativeCaller {
   private officeEditor?: NativeOfficeEditor;
   private initialAdmission: (() => boolean) | undefined;
   private readonly processes: NativeProcessOwner;
+  private readonly fileApplications: DesktopFileApplications;
   private readonly nextGeneration: () => number;
   private readonly setUserSkillEnabled?: (input: {
     expectedStoreId: string;
@@ -427,6 +432,7 @@ export class NativeCaller {
     this.nextGeneration = nextGeneration;
     this.initialSelectionHint = initialSelectionHint;
     this.processes = processes;
+    this.fileApplications = new DesktopFileApplications(processes);
     this.client = client;
     this.emit = emit;
     this.privateData = privateData;
@@ -3193,7 +3199,7 @@ export class NativeCaller {
     return value;
   }
   async openEditor(
-    editor: DesktopEditor,
+    editor: 'vscode' | 'zed' | 'textedit',
     target: string,
     line?: number,
     handoff?: EditorHandoff,
@@ -3201,9 +3207,30 @@ export class NativeCaller {
     if (this.closed) throw new ClientError('native_draining');
     await openEditor(editor, target, this.processes, line, handoff);
   }
+  async listFileApplications(generation: number, host: DesktopFileApplicationHost) {
+    this.assertGeneration(generation);
+    const result = await this.fileApplications.list(host);
+    this.assertGeneration(generation);
+    return result;
+  }
+  openFileApplication(
+    editor: DesktopEditor,
+    target: string,
+    line: number | undefined,
+    host: DesktopFileApplicationHost,
+    check: () => void,
+  ) {
+    if (this.closed) throw new ClientError('native_draining');
+    return this.fileApplications.open(editor, target, line, host, check);
+  }
   async openChangedFile(
     request: Extract<NativeRequest, { method: 'fileChanges.open' }>,
-    perform: (editor: DesktopEditor, target: string) => Promise<void>,
+    perform: (
+      editor: DesktopEditor,
+      target: string,
+      line: undefined,
+      check: () => void,
+    ) => Promise<void>,
   ) {
     await this.drainRefresh();
     this.assertGeneration(request.generation);
@@ -3213,7 +3240,12 @@ export class NativeCaller {
   }
   async openMessageFile(
     request: Extract<NativeRequest, { method: 'messageFile.open' }>,
-    perform: (editor: DesktopEditor, target: string, line?: number) => Promise<void>,
+    perform: (
+      editor: DesktopEditor,
+      target: string,
+      line: number | undefined,
+      check: () => void,
+    ) => Promise<void>,
   ) {
     await this.drainRefresh();
     this.messagePreviewScope(request.generation, request);
@@ -3686,9 +3718,11 @@ export class NativeCaller {
       case 'outputs.reveal':
       case 'outputs.openInApp':
       case 'outputs.openWith':
+      case 'outputs.openApplications':
       case 'localPreview.open':
       case 'localPreview.release':
       case 'localPreview.check':
+      case 'localPreview.openApplications':
       case 'localPreview.action':
       case 'localPreview.interaction':
       case 'localPreview.request.result':
@@ -4635,6 +4669,8 @@ export class NativeCaller {
       case 'settings.general.shell.read':
       case 'settings.general.shell.save':
         throw new ClientError('desktop_shell_settings_unavailable');
+      case 'settings.general.fileApplications.read':
+        throw new ClientError('file_applications_unavailable');
       case 'settings.general.worktree.read':
       case 'settings.general.worktree.pick':
       case 'settings.general.worktree.save':
@@ -6540,6 +6576,11 @@ export class NativeCaller {
           if (action === 'default' && !canOpenOutputInApp(name)) {
             throw Error('output_open_in_app_unsupported');
           }
+          if (isDesktopApplicationId(action)) {
+            await this.checkPreviewApplication(action, name);
+            this.outputTargetCheck(request.generation, request.target)();
+            checkSender();
+          }
           destination = await createOutputCopyPath(host.downloadsDirectory(), name);
           return destination;
         },
@@ -6560,7 +6601,16 @@ export class NativeCaller {
     host: PreviewFileHost,
     check: () => void,
   ) {
+    if (isDesktopApplicationId(action))
+      return this.fileApplications.openForPreview(action, path, check);
     return openPreviewFile(action, path, host, this.processes, check);
+  }
+  listPreviewApplications(name: string, host: Pick<DesktopFileApplicationHost, 'icon'>) {
+    return this.fileApplications.listForPreview(name, host);
+  }
+  async checkPreviewApplication(action: FilePreviewCopyAction, name: string) {
+    if (isDesktopApplicationId(action))
+      await this.fileApplications.previewApplication(name, action);
   }
   githubPreviewUrl(path: string) {
     return this.workspaceChanges.githubUrl(path);

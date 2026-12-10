@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, rename, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { FilePreviewCopyAction } from '../src/file-preview-actions';
+import type { BuiltInFilePreviewAction } from '../src/file-preview-actions';
 import { launchDesktopProcess, openEditor } from './editor';
 import type { LocalFilePreview } from './local-file-preview';
 import type { NativeProcessOwner } from './native-processes';
@@ -18,7 +18,7 @@ export type PreviewFileHost = {
 };
 
 export async function openPreviewFile(
-  action: FilePreviewCopyAction,
+  action: BuiltInFilePreviewAction,
   path: string,
   host: PreviewFileHost,
   processes: NativeProcessOwner,

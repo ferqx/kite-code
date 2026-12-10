@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import type { AgentClient, Execution, Json, Message } from '@kite-ai/client';
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import { directoryLink } from '../../../tests/fixtures/test-filesystem';
+import { DesktopFileApplications } from '../electron/desktop-file-applications';
 import { editorFileTarget, openEditor } from '../electron/editor';
 import { NativeFileChanges, nativeFileReceiptFacts } from '../electron/file-changes';
 import { openPreviewFile, type PreviewFileHost } from '../electron/file-preview-actions';
@@ -455,17 +456,17 @@ test('finite editor IPC confines receipt and clicked Markdown targets and rechec
   const caller = {
     async openChangedFile(
       _request: unknown,
-      perform: (editor: 'vscode', target: string) => Promise<void>,
+      perform: Parameters<NativeCaller['openChangedFile']>[1],
     ) {
       if (replace) contents.mainFrame = { url: frame.url };
-      await perform('vscode', '/qualified/file');
+      await perform('vscode', '/qualified/file', undefined, () => {});
     },
     async openMessageFile(
       request: typeof clicked,
-      perform: (editor: 'vscode', target: string, line?: number) => Promise<void>,
+      perform: Parameters<NativeCaller['openMessageFile']>[1],
     ) {
       if (replace) contents.mainFrame = { url: frame.url };
-      await perform('vscode', '/qualified/file', request.line);
+      await perform('vscode', '/qualified/file', request.line, () => {});
     },
   } as unknown as NativeCaller;
   const remove = registerNativeIpc({
@@ -501,6 +502,131 @@ test('finite editor IPC confines receipt and clicked Markdown targets and rechec
     remove();
   }
 });
+
+test.skipIf(process.platform !== 'darwin')(
+  'installed file applications keep identities private and recheck the app and file scope before handoff',
+  async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-file-applications-')));
+    const editorPath = join(directory, 'Local Editor.app');
+    const terminalPath = join(directory, 'Local Terminal.app');
+    const target = join(directory, 'space 雪.txt');
+    mkdirSync(editorPath);
+    mkdirSync(terminalPath);
+    writeFileSync(target, 'text');
+    const launches: Array<{ command: string; args: readonly string[] }> = [];
+    const owner = new NativeProcessOwner((command, args) => {
+      launches.push({ command, args });
+      const child = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => child.emit('close', 0));
+      return child;
+    });
+    const catalog = new DesktopFileApplications(owner, async () => [
+      { identity: 'local.editor', path: editorPath, label: 'Local Editor' },
+      { identity: 'local.editor', path: editorPath, label: 'Duplicate' },
+      { identity: 'com.googlecode.iterm2', path: terminalPath, label: 'Local Terminal' },
+      { identity: 'local.missing', path: join(directory, 'Missing.app'), label: 'Missing' },
+    ]);
+    const host = {
+      icon: async () => undefined,
+      reveal: () => {},
+      openPath: async () => '',
+    };
+    try {
+      const result = await catalog.list(host);
+      expect(JSON.stringify(result)).not.toContain(directory);
+      expect(result.preferred).toBe('system-default');
+      expect(result.applications.map(({ label }) => label)).toEqual([
+        '系统默认应用',
+        'Finder',
+        'Local Editor',
+        'iTerm2',
+      ]);
+      const editor = result.applications.find(({ label }) => label === 'Local Editor')!.id;
+      const terminal = result.applications.find(({ label }) => label === 'iTerm2')!.id;
+      const check = () => {};
+      await expect(
+        catalog.open('app:00000000000000000000000000000000', target, undefined, host, check),
+      ).rejects.toThrow('file_application_unavailable');
+      await expect(
+        catalog.open('system-default', join(directory, 'program.command'), undefined, host, check),
+      ).rejects.toThrow('file_application_target_unsupported');
+      await expect(
+        catalog.open(editor, target, undefined, host, () => {
+          throw Error('stale_file_scope');
+        }),
+      ).rejects.toThrow('stale_file_scope');
+      expect(launches).toEqual([]);
+      await catalog.open(editor, target, undefined, host, check);
+      await catalog.open(terminal, target, undefined, host, check);
+      expect(launches).toEqual([
+        { command: '/usr/bin/open', args: ['-a', editorPath, '--', target] },
+        { command: '/usr/bin/open', args: ['-a', terminalPath, '--', directory] },
+      ]);
+      renameSync(editorPath, join(directory, 'Removed.app'));
+      mkdirSync(editorPath);
+      await expect(catalog.open(editor, target, undefined, host, check)).rejects.toThrow(
+        'file_application_unavailable',
+      );
+      expect(launches).toHaveLength(2);
+    } finally {
+      await owner.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'preview app associations use the exact file extension before external handoff',
+  async () => {
+    const f = fixture();
+    const reader = join(f.root, 'PDF App.app');
+    const spreadsheet = join(f.root, 'Spreadsheet App.app');
+    mkdirSync(reader);
+    mkdirSync(spreadsheet);
+    const pdf = join(f.root, 'report 雪.PDF');
+    const workbook = join(f.root, 'report.xlsx');
+    writeFileSync(pdf, '%PDF-1.4');
+    writeFileSync(workbook, 'workbook');
+    const lookups: Array<string | undefined> = [];
+    const launches: string[][] = [];
+    const owner = new NativeProcessOwner((_command, args) => {
+      launches.push([...args]);
+      const child = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => child.emit('close', 0));
+      return child;
+    });
+    const catalog = new DesktopFileApplications(owner, async (_processes, extension) => {
+      lookups.push(extension);
+      if (extension === 'pdf') return [{ identity: 'pdf.app', label: 'PDF App', path: reader }];
+      if (extension === 'xlsx')
+        return [{ identity: 'sheet.app', label: 'Spreadsheet App', path: spreadsheet }];
+      return [];
+    });
+    const host = { icon: async () => undefined };
+    try {
+      const pdfApps = (await catalog.listForPreview(pdf, host))!;
+      const excelApps = (await catalog.listForPreview(workbook, host))!;
+      expect(pdfApps.map(({ label }) => label)).toEqual(['PDF App']);
+      expect(excelApps.map(({ label }) => label)).toEqual(['Spreadsheet App']);
+      expect(JSON.stringify([pdfApps, excelApps])).not.toContain(f.root);
+      expect(await catalog.listForPreview('installer.exe', host)).toBeUndefined();
+      const pdfId = pdfApps[0]!.id;
+      await expect(catalog.openForPreview(pdfId, workbook, () => {})).rejects.toThrow(
+        'preview_application_unavailable',
+      );
+      await expect(catalog.openForPreview(pdfId, 'installer.exe', () => {})).rejects.toThrow(
+        'output_open_in_app_unsupported',
+      );
+      expect(launches).toEqual([]);
+      await catalog.openForPreview(pdfId, pdf, () => {});
+      expect(lookups).toEqual(['pdf', 'xlsx']);
+      expect(launches).toEqual([['-a', reader, '--', pdf]]);
+    } finally {
+      await owner.close();
+      f.close();
+    }
+  },
+);
 
 test.skipIf(process.platform !== 'win32')(
   'Windows asks Explorer to open VS Code on every click including after a failed handoff',

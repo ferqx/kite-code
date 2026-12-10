@@ -291,7 +291,7 @@ test('actual Native page retains window actions and connects Windows menus to th
     await act(async () => dom.window.document.documentElement.dispatchEvent(outsidePointer));
     expect(outsidePointer.defaultPrevented).toBe(true);
     expect(dom.window.document.querySelector('.desktop-settings-dialog')).not.toBeNull();
-    const editor = settings.querySelector<HTMLButtonElement>('[aria-label="默认编辑器"]')!;
+    const editor = settings.querySelector<HTMLButtonElement>('[aria-label="默认文件打开位置"]')!;
     await act(async () =>
       editor.dispatchEvent(
         new dom.window.KeyboardEvent('keydown', {

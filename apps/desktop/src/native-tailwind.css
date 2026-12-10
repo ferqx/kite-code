@@ -295,6 +295,67 @@ html[data-platform="macos"][data-theme="dark"] .kite-client.shell {
 .kite-client .settings-row [data-slot="select-trigger"] {
   min-width: 130px;
 }
+.kite-client .settings-file-application-trigger {
+  max-inline-size: min(15rem, 45%);
+}
+
+.kite-client .settings-file-application-menu {
+  min-inline-size: min(14rem, var(--selection-available-width, 100vi));
+  max-block-size: min(21rem, var(--selection-available-height, 100vb));
+}
+
+.settings-file-application {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-file-application > :last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-file-application img,
+.settings-file-application-icon {
+  inline-size: 18px;
+  block-size: 18px;
+  flex: none;
+}
+
+.settings-file-application-icon {
+  position: relative;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+}
+
+.settings-file-application-icon::before {
+  position: absolute;
+  inset: 4px 0 auto;
+  border-block-start: 1px solid currentColor;
+  content: "";
+}
+
+.settings-file-application-icon-system {
+  border: 0;
+  background: linear-gradient(145deg, #637ff0, #3d50bf);
+  color: #fff;
+}
+
+.settings-file-application-icon-system::before {
+  inset: 4px auto auto 4px;
+  inline-size: 4px;
+  block-size: 4px;
+  border: 0;
+  border-radius: 1px;
+  background: currentColor;
+  box-shadow:
+    6px 0 currentColor,
+    0 6px currentColor,
+    6px 6px currentColor;
+}
 .kite-client .desktop-settings .settings-worktree-row {
   flex-direction: column;
   align-items: stretch;

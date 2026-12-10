@@ -11,13 +11,14 @@ import {
   type Run,
   type Workspace,
 } from '@kite-ai/client';
-import type {
-  DesktopEditor,
-  NativeFileChange,
-  NativeFileChangeDetail,
-  NativeFileChangePage,
-  NativeFileChangeScope,
-  NativeFileTargetPage,
+import {
+  type DesktopEditor,
+  isDesktopEditor,
+  type NativeFileChange,
+  type NativeFileChangeDetail,
+  type NativeFileChangePage,
+  type NativeFileChangeScope,
+  type NativeFileTargetPage,
 } from '../src/file-changes-bridge';
 import { editorFileTarget, messageFileTarget } from './editor';
 
@@ -573,10 +574,14 @@ export class NativeFileChanges {
   async open(
     changeId: string,
     editor: DesktopEditor,
-    perform: (editor: DesktopEditor, path: string) => Promise<void>,
+    perform: (
+      editor: DesktopEditor,
+      path: string,
+      line: undefined,
+      check: () => void,
+    ) => Promise<void>,
   ) {
-    if (!['vscode', 'zed', 'textedit'].includes(editor))
-      throw new ClientError('invalid_native_request');
+    if (!isDesktopEditor(editor)) throw new ClientError('invalid_native_request');
     const entry = this.entry(changeId),
       lease = this.begin(randomUUID(), entry.scope);
     try {
@@ -612,7 +617,7 @@ export class NativeFileChanges {
       )
         throw new ClientError('file_editor_target_unavailable');
       this.check(lease);
-      await perform(editor, target);
+      await perform(editor, target, undefined, () => this.checkOpenTarget(lease, root, target));
     } finally {
       this.close(lease.readId);
     }
@@ -627,7 +632,12 @@ export class NativeFileChanges {
       viewSelection: number;
       historyEpoch: number;
     },
-    perform: (editor: DesktopEditor, path: string, line?: number) => Promise<void>,
+    perform: (
+      editor: DesktopEditor,
+      path: string,
+      line: number | undefined,
+      check: () => void,
+    ) => Promise<void>,
   ) {
     const scope = this.current();
     if (
@@ -643,8 +653,7 @@ export class NativeFileChanges {
       message.contentFormat === 'unsupported'
     )
       throw new ClientError('file_change_message_unavailable');
-    if (!['vscode', 'zed', 'textedit'].includes(input.editor))
-      throw new ClientError('invalid_native_request');
+    if (!isDesktopEditor(input.editor)) throw new ClientError('invalid_native_request');
     const lease = this.begin(randomUUID(), scope);
     try {
       await this.client.verifyConnection({ signal: lease.abort.signal });
@@ -693,9 +702,27 @@ export class NativeFileChanges {
       )
         throw new ClientError('file_editor_target_unavailable');
       this.check(lease);
-      await perform(input.editor, target, input.line);
+      await perform(input.editor, target, input.line, () =>
+        this.checkOpenTarget(lease, root, target),
+      );
     } finally {
       this.close(lease.readId);
+    }
+  }
+  private checkOpenTarget(lease: Lease, root: Root, target: string) {
+    this.check(lease);
+    try {
+      const current = statSync(root.path, { bigint: true });
+      if (
+        realpathSync.native(root.path) !== root.path ||
+        String(current.dev) !== root.device ||
+        String(current.ino) !== root.inode ||
+        realpathSync.native(target) !== target ||
+        !statSync(target).isFile()
+      )
+        throw Error('file_editor_target_unavailable');
+    } catch {
+      throw new ClientError('file_editor_target_unavailable');
     }
   }
   close(readId: string) {

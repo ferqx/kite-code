@@ -105,6 +105,9 @@ void app
     let actionMenuTheme: 'dark' | 'light' = 'dark';
     let releaseAction: (success: boolean) => void;
     let actions = 0;
+    const sheetApp = 'app:11111111111111111111111111111111';
+    const wordApp = 'app:22222222222222222222222222222222';
+    const associatedHandoffs: string[][] = [];
     const bytes = await readFile(join(root, 'fixture.xlsx'));
     const notes = await readFile(join(root, 'fixture.docx'));
     const pdfSource = Buffer.from('%PDF-1.4\n% view fixture');
@@ -117,6 +120,10 @@ void app
       })
       .toPNG()
       .toString('base64');
+    const appIcon = `data:image/png;base64,${nativeImage
+      .createFromBitmap(Buffer.alloc(16 * 16 * 4, 255), { width: 16, height: 16 })
+      .toPNG()
+      .toString('base64')}`;
     const binary = Buffer.from([0, 1, 2, 255]);
     const original = (id: string) =>
       id === 'notes' ? notes : id === 'pdf' ? pdfSource : id === 'binary' ? binary : bytes;
@@ -191,7 +198,23 @@ void app
               return null;
             case 'outputs.info':
               return { kind: 'outputs.info', file: info(request.target.fileId) };
+            case 'outputs.openApplications':
+              return {
+                kind: 'preview.applications',
+                applications:
+                  request.target.fileId === 'binary'
+                    ? undefined
+                    : [
+                        request.target.fileId === 'notes'
+                          ? { id: wordApp, label: '文档应用', icon: appIcon }
+                          : { id: sheetApp, label: '表格应用', icon: appIcon },
+                      ],
+              };
             case 'outputs.openWith': {
+              if (request.action === wordApp) {
+                associatedHandoffs.push([request.target.fileId, request.action]);
+                return null;
+              }
               assert.deepEqual(
                 [request.generation, request.target.fileId, request.action],
                 [1, 'binary', 'reveal'],
@@ -385,7 +408,9 @@ void app
               ) {
                 assert.equal(request.messageId, 'reply');
                 assert.equal(request.path, 'reply-sales.bin');
-                await perform('vscode', replyPath);
+                await perform('vscode', replyPath, undefined, () =>
+                  assertGeneration(request.generation),
+                );
               },
               uploadedFilePreview(request: Parameters<NativeCaller['uploadedFilePreview']>[0]) {
                 assert.equal(request.referenceId, attachment.reference.id);
@@ -670,7 +695,7 @@ void app
             Boolean,
           );
         };
-        const openWithKeyboard = async () => {
+        const openWithKeyboard = async (label = '表格应用') => {
           await focusRoot();
           await onHost(`document.querySelector('${openButton}').focus()`);
           key('Down');
@@ -682,7 +707,7 @@ void app
                     'document.activeElement?.textContent',
                   )
                 : null,
-            (focused) => focused === 'VS Code',
+            (focused) => focused === label,
           );
         };
         const beforeMenu = await frameBounds();
@@ -719,12 +744,20 @@ void app
           })`),
           (items) =>
             items.some(
-              (item: { label: string; loaded: number }) => item.label === '终端' && item.loaded > 0,
+              (item: { label: string; loaded: number }) =>
+                item.label === '表格应用' && item.loaded > 0,
             ),
         );
         assert.deepEqual(
           icons.map((item: { label: string }) => item.label),
-          ['VS Code', '系统默认应用', '终端', 'WSL', '打开所在文件夹', '另存为…'],
+          [
+            '表格应用',
+            '系统默认应用',
+            '终端',
+            ...(process.platform === 'win32' ? ['WSL'] : []),
+            '打开所在文件夹',
+            '另存为…',
+          ],
         );
         assert.ok(
           icons.every(
@@ -773,6 +806,30 @@ void app
         assert.equal(actions, 0);
         checks.push('file-open-menu-overlay-cancel-and-focus');
 
+        if (process.argv.includes('--preview-associations')) {
+          await click('#word');
+          await until(
+            () =>
+              onHost('document.querySelector(".native-file-preview")?.getAttribute("aria-label")'),
+            (label) => label === '预览 notes.docx',
+          );
+          await openWithKeyboard('文档应用');
+          const wordOptions = await menuView!.webContents.executeJavaScript(
+            '[...document.querySelectorAll("[role=menuitem]")].map(item => item.textContent)',
+          );
+          assert.ok(wordOptions.includes('文档应用'));
+          assert.ok(!wordOptions.includes('表格应用'));
+          key('Enter', menuView!.webContents);
+          await menuExpanded(false);
+          await until(
+            async () => associatedHandoffs.length,
+            (count) => count === 1,
+          );
+          assert.deepEqual(associatedHandoffs, [['notes', wordApp]]);
+          checks.push('file-open-applications-are-bound-to-the-current-file-type');
+          passed = true;
+          return;
+        }
         await onHost("document.querySelector('.client-content-frame').style.width = '320px'");
         await until(frameBounds, (bounds) => bounds.width === 320);
         const excel = doc()!;

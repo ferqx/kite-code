@@ -61,6 +61,19 @@ function FilePreview(props: Props) {
     bridge && file
       ? {
           disabled: typeof status === 'object' && status.sourceUnavailable,
+          listApplications: async () => {
+            const result = await bridge.request({
+              method: 'outputs.openApplications',
+              generation: props.generation,
+              target: props.target,
+            });
+            return result &&
+              'kind' in result &&
+              result.kind === 'preview.applications' &&
+              'applications' in result
+              ? result.applications
+              : undefined;
+          },
           onAction: async (action) => {
             if (action === 'save') return props.onSave(file);
             if (action === 'github') return;

@@ -5,7 +5,11 @@ import type {
   OutputFileTarget,
   OutputLibraryPage,
 } from '@kite-ai/client';
-import type { FilePreviewAction, FilePreviewCopyAction } from './file-preview-actions';
+import type {
+  FilePreviewAction,
+  FilePreviewCopyAction,
+  PreviewAssociatedApplication,
+} from './file-preview-actions';
 import type { ImageZoomControl, ImageZoomState } from './image-zoom';
 import type { InputRequest } from './input';
 import { isNativeImageDisplayMediaType } from './native-image-display-bridge';
@@ -172,7 +176,11 @@ export type NativeOutputRequest =
       previewId: string;
       bounds: { x: number; y: number; width: number; height: number };
     }
-  | { method: 'localPreview.release' | 'localPreview.check'; generation: number; handleId: string }
+  | {
+      method: 'localPreview.release' | 'localPreview.check' | 'localPreview.openApplications';
+      generation: number;
+      handleId: string;
+    }
   | {
       method: 'localPreview.action';
       generation: number;
@@ -238,7 +246,12 @@ export type NativeOutputRequest =
       limit?: number;
     }
   | {
-      method: 'outputs.save' | 'outputs.reveal' | 'outputs.openInApp' | 'outputs.info';
+      method:
+        | 'outputs.save'
+        | 'outputs.reveal'
+        | 'outputs.openInApp'
+        | 'outputs.openApplications'
+        | 'outputs.info';
       generation: number;
       target: OutputFileTarget;
     }
@@ -271,6 +284,7 @@ export type NativeOutputRequest =
       context?: OfficeEditContext;
     };
 export type NativeOutputResult =
+  | { kind: 'preview.applications'; applications?: PreviewAssociatedApplication[] }
   | { kind: 'outputs.library'; page: OutputLibraryPage }
   | { kind: 'outputs.library.thumbnail'; src: string }
   | { kind: 'outputs.library.removed'; removed: boolean }

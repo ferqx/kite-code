@@ -17,6 +17,7 @@ import type {
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import type { NativeDisplayCache } from './native-display-cache';
 import { useNativeFileTargets } from './native-file-targets';
+import { humanReadableOperationError } from './native-message';
 import { nativeReadDeadline } from './native-read-deadline';
 
 function ChangeDetail({
@@ -144,10 +145,12 @@ function ChangeDetail({
         editor,
       });
     } catch (cause) {
+      const code = (cause as { code?: string }).code ?? (cause as Error).message;
       setError(
-        (cause as { code?: string }).code === 'file_editor_open_failed' ||
-          (cause as Error).message === 'file_editor_open_failed'
-          ? '无法打开文件，请确认所选编辑器已安装。'
+        code === 'file_editor_open_failed' ||
+          code === 'file_application_unavailable' ||
+          code === 'file_application_target_unsupported'
+          ? humanReadableOperationError(code)
           : '无法打开文件，请确认文件仍在当前项目中并重新读取记录。',
       );
     } finally {

@@ -964,7 +964,7 @@ function NativeDesktopContent({
   const [originalDraft, setOriginalDraft] = useState<NativeDraft>();
   const [grantFacts, setGrantFacts] = useState<NativeGrantFacts>();
   const [queueFocusKey, setQueueFocusKey] = useState(0);
-  const [editor, setEditor] = useState<DesktopEditor>('vscode');
+  const [editor, setEditor] = useState<DesktopEditor>('auto');
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [, choiceChanged] = useState(0);
   const modelChoices = useRef(new Map<string, NativeModelChoice>());

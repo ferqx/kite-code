@@ -295,6 +295,19 @@ export function NativeLocalFilePreview({
     ? {
         original: !target.uploaded,
         disabled: typeof status === 'object' && status.sourceUnavailable,
+        listApplications: async () => {
+          const result = await bridge.request({
+            method: 'localPreview.openApplications',
+            generation,
+            handleId: target.handleId,
+          });
+          return result &&
+            'kind' in result &&
+            result.kind === 'preview.applications' &&
+            'applications' in result
+            ? result.applications
+            : undefined;
+        },
         onAction: (action) =>
           bridge.request({
             method: 'localPreview.action',

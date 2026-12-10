@@ -14,8 +14,12 @@ import {
 } from '@kite-ai/trajectory';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { composeBrowserDraft, readBrowserAnnotations } from '../src/browser-annotation-content';
-import type { DesktopEditor } from '../src/file-changes-bridge';
-import { type FilePreviewCopyAction, filePreviewCopyActions } from '../src/file-preview-actions';
+import {
+  type DesktopEditor,
+  isDesktopApplicationId,
+  isDesktopEditor,
+} from '../src/file-changes-bridge';
+import { isFilePreviewCopyAction } from '../src/file-preview-actions';
 import { type ImageZoomControl, validateImageZoom } from '../src/image-zoom';
 import { inputImageCount } from '../src/input-images-bridge';
 import {
@@ -66,6 +70,7 @@ import {
   isSkillMarketplaceUninstallSelection,
 } from '../src/skill-marketplace-contract';
 import { WORKSPACE_HISTORY_LIMIT, WORKSPACE_HISTORY_PAGE } from '../src/workspace-changes-bridge';
+import type { DesktopFileApplicationHost } from './desktop-file-applications';
 import {
   operateUploadedPreviewCopy,
   type PreviewFileHost,
@@ -94,6 +99,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'localPreview.release': ['handleId'],
   'localPreview.check': ['handleId'],
   'localPreview.action': ['handleId', 'action'],
+  'localPreview.openApplications': ['handleId'],
   'localPreview.interaction': ['handleId', 'previewId', 'consumeRequest'],
   'localPreview.request.result': ['handleId', 'previewId', 'requestId', 'outcome'],
   'localPreview.submit': ['handleId', 'previewId', 'requestId', 'sessionId', 'intent'],
@@ -122,6 +128,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'outputs.reveal': ['target'],
   'outputs.openInApp': ['target'],
   'outputs.openWith': ['target', 'action'],
+  'outputs.openApplications': ['target'],
   'outputs.info': ['target'],
   'outputs.preview.open': ['target', 'bounds', 'previewId'],
   'outputs.preview.frame.ready': ['previewId'],
@@ -282,6 +289,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'interactions.next': ['viewGeneration', 'afterId'],
   'interactions.close': ['viewGeneration'],
   'settings.general.shell.read': [],
+  'settings.general.fileApplications.read': [],
   'settings.general.shell.save': ['preference'],
   'settings.general.worktree.read': [],
   'settings.general.worktree.pick': [],
@@ -564,6 +572,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       'outputs.reveal',
       'outputs.openInApp',
       'outputs.openWith',
+      'outputs.openApplications',
       'outputs.info',
       'outputs.library.thumbnail',
       'outputs.library.save',
@@ -577,7 +586,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (
     (method === 'outputs.openWith' || method === 'localPreview.action') &&
-    !filePreviewCopyActions.includes(input.action as FilePreviewCopyAction) &&
+    !isFilePreviewCopyAction(input.action) &&
     !(method === 'localPreview.action' && (input.action === 'save' || input.action === 'github'))
   )
     throw Error('invalid_native_request');
@@ -1463,7 +1472,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (
     (method === 'fileChanges.open' || method === 'messageFile.open') &&
-    !['vscode', 'zed', 'textedit'].includes(String(input.editor))
+    !isDesktopEditor(input.editor)
   )
     throw Error('invalid_native_request');
   if (
@@ -2249,6 +2258,7 @@ export function registerNativeIpc(options: {
   confirmWorkspaceRemoval?: (label: string) => Promise<boolean>;
   confirmProviderRemoval?: (summary: { label: string; modelCount: number }) => Promise<boolean>;
   openEditor?: (editor: DesktopEditor, path: string, line?: number) => Promise<void>;
+  fileApplications?: DesktopFileApplicationHost;
   openEditorUrl?: (url: string) => Promise<void>;
   previewFiles?: PreviewFileHost;
   vscodeExecutable?: () => Promise<string>;
@@ -2427,6 +2437,21 @@ export function registerNativeIpc(options: {
         if (!file) throw Error('local_preview_released');
         file.check();
         value = null;
+      } else if (request.method === 'localPreview.openApplications') {
+        if (!options.fileApplications) throw Error('file_applications_unavailable');
+        caller.checkOutputGeneration(request.generation);
+        const file = localFiles.get(request.handleId);
+        if (!file) throw Error('local_preview_released');
+        await file.verifyAccess();
+        checkSender();
+        const applications = await caller.listPreviewApplications(
+          file.name,
+          options.fileApplications,
+        );
+        checkSender();
+        caller.checkOutputGeneration(request.generation);
+        file.check();
+        value = { kind: 'preview.applications', applications };
       } else if (request.method === 'localPreview.action') {
         const host = options.previewFiles;
         if (!host) throw Error('native_host_operation_unavailable');
@@ -2451,6 +2476,13 @@ export function registerNativeIpc(options: {
         } else {
           if (action === 'default' && !canOpenOutputInApp(file.name))
             throw Error('output_open_in_app_unsupported');
+          if (isDesktopApplicationId(action)) {
+            await file.verifyAccess();
+            check();
+            await caller.checkPreviewApplication(action, file.name);
+            check();
+            file.check();
+          }
           const perform = (path: string) =>
             caller.openPreviewApplication(action, path, host, () => {
               check();
@@ -2768,6 +2800,19 @@ export function registerNativeIpc(options: {
         caller.checkOutputGeneration(request.generation);
         preview?.bounds(request.previewId, request.bounds);
         value = null;
+      } else if (request.method === 'outputs.openApplications') {
+        if (!options.fileApplications) throw Error('file_applications_unavailable');
+        const file = await caller.admitOutputTarget(request.generation, request.target);
+        const check = caller.outputTargetCheck(request.generation, request.target);
+        checkSender();
+        check();
+        const applications = await caller.listPreviewApplications(
+          file.summary.name,
+          options.fileApplications,
+        );
+        checkSender();
+        check();
+        value = { kind: 'preview.applications', applications };
       } else if (
         request.method === 'outputs.reveal' ||
         request.method === 'outputs.openInApp' ||
@@ -2806,6 +2851,10 @@ export function registerNativeIpc(options: {
           },
           checkSender,
         );
+      } else if (request.method === 'settings.general.fileApplications.read') {
+        if (!options.fileApplications) throw Error('file_applications_unavailable');
+        value = await caller.listFileApplications(request.generation, options.fileApplications);
+        checkSender();
       } else if (
         request.method === 'settings.general.shell.read' ||
         request.method === 'settings.general.shell.save'
@@ -2877,14 +2926,34 @@ export function registerNativeIpc(options: {
       } else if (request.method === 'fileChanges.open' || request.method === 'messageFile.open') {
         const openInEditor = request.method === 'fileChanges.open' || request.line !== undefined;
         const vscodeExecutable =
-          openInEditor && request.editor === 'vscode' && options.vscodeExecutable
+          !options.fileApplications &&
+          openInEditor &&
+          request.editor === 'vscode' &&
+          options.vscodeExecutable
             ? await options.vscodeExecutable().catch(() => undefined)
             : undefined;
-        const perform = async (editor: DesktopEditor, target: string, line?: number) => {
-          assertNativeSender(event, options.window(), options.rendererUrl);
+        const perform = async (
+          editor: DesktopEditor,
+          target: string,
+          line: number | undefined,
+          checkTarget: () => void,
+        ) => {
+          const check = () => {
+            checkSender();
+            checkTarget();
+          };
           try {
+            check();
             if (options.openEditor) await options.openEditor(editor, target, line);
-            else
+            else if (options.fileApplications)
+              await caller.openFileApplication(
+                editor,
+                target,
+                line,
+                options.fileApplications,
+                check,
+              );
+            else if (editor === 'vscode' || editor === 'zed' || editor === 'textedit')
               await caller.openEditor(
                 editor,
                 target,
@@ -2893,7 +2962,15 @@ export function registerNativeIpc(options: {
                   ? { openUrl: options.openEditorUrl, vscodeExecutable }
                   : undefined,
               );
-          } catch {
+            else throw Error('file_application_unavailable');
+          } catch (error) {
+            check();
+            if (
+              error instanceof Error &&
+              (error.message === 'file_application_unavailable' ||
+                error.message === 'file_application_target_unsupported')
+            )
+              throw error;
             throw Error('file_editor_open_failed');
           }
         };

@@ -1,11 +1,11 @@
 import { DropdownMenuItem, DropdownMenuSeparator } from '@kite-ai/ui/desktop';
 import { Fragment } from 'react';
-import type { FilePreviewAction } from './file-preview-actions';
+import type { BuiltInFilePreviewAction } from './file-preview-actions';
 import type { PreviewApplicationIcons, PreviewMenuOption } from './native-preview-menu-bridge';
 import './native-preview-open-menu.css';
 
 const terminalGlyph = 'M4 5h16v14H4zM7 9l3 3-3 3m6 0h4';
-const glyphs: Record<FilePreviewAction, string> = {
+const glyphs: Record<BuiltInFilePreviewAction | 'github' | 'save', string> = {
   vscode: 'm8 8-4 4 4 4m8-8 4 4-4 4m-3-9-2 10',
   default: 'M4 5h16v14H4zM4 9h16',
   terminal: terminalGlyph,
@@ -24,13 +24,14 @@ export function NativePreviewActionItems({
   applicationIcons?: PreviewApplicationIcons;
   onSelect(value: string): void;
 }) {
-  return options.map(({ value, label, disabled }) => {
+  return options.map(({ value, label, disabled, icon: associatedIcon }) => {
     const icon =
-      applicationIcons && Object.hasOwn(applicationIcons, value)
+      associatedIcon ??
+      (applicationIcons && Object.hasOwn(applicationIcons, value)
         ? applicationIcons[value as keyof PreviewApplicationIcons]
-        : undefined;
+        : undefined);
     const glyph = Object.hasOwn(glyphs, value)
-      ? glyphs[value as FilePreviewAction]
+      ? glyphs[value as keyof typeof glyphs]
       : glyphs.default;
     return (
       <Fragment key={value}>
@@ -53,7 +54,7 @@ export function NativePreviewActionItems({
               </svg>
             )}
           </span>
-          <span>{label}</span>
+          <span className="native-preview-open-item-label">{label}</span>
         </DropdownMenuItem>
       </Fragment>
     );

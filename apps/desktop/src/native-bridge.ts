@@ -51,6 +51,7 @@ import type {
 } from './controller';
 import type { NativeExtensionsRequest, NativeExtensionsResult } from './extensions-bridge';
 import type {
+  DesktopFileApplications,
   NativeFileChangeDetail,
   NativeFileChangePage,
   NativeFileChangeRequest,
@@ -937,6 +938,7 @@ export type NativeRequest =
     }
   | { method: 'interactions.close'; generation: number; viewGeneration: number }
   | { method: 'settings.general.shell.read'; generation: number }
+  | { method: 'settings.general.fileApplications.read'; generation: number }
   | { method: 'settings.general.worktree.read'; generation: number }
   | { method: 'settings.general.worktree.pick'; generation: number }
   | { method: 'settings.general.worktree.save'; generation: number; directory: string | null }
@@ -1426,6 +1428,7 @@ export type NativeResult =
   | NativeRecoverySubmission
   | NativeModelSettingsFacts
   | NativeShellSettingsFacts
+  | DesktopFileApplications
   | NativeWorktreeSettingsFacts
   | { kind: 'settings.general.worktree.picked'; directoryPath: string }
   | NativeProviderSettingsFacts

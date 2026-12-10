@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { decodeNativeRequest } from '../electron/native-ipc';
 
-test('file actions accept a fixed intent and exact source identity', () => {
+test('file actions accept a built-in intent or opaque associated app and exact source identity', () => {
   const local = {
     method: 'localPreview.action',
     generation: 1,
@@ -21,16 +21,36 @@ test('file actions accept a fixed intent and exact source identity', () => {
   } as const;
   expect(decodeNativeRequest(local)).toEqual(local);
   expect(decodeNativeRequest(output)).toEqual(output);
+  const associated = 'app:0123456789abcdef0123456789abcdef';
+  expect(decodeNativeRequest({ ...local, action: associated })).toEqual({
+    ...local,
+    action: associated,
+  });
+  expect(decodeNativeRequest({ ...output, action: associated })).toEqual({
+    ...output,
+    action: associated,
+  });
   for (const invalid of [
     { ...local, path: '/private/file' },
     { ...local, action: 'launch' },
     { ...local, action: 'antigravity' },
+    { ...local, action: 'app:/Applications/Preview.app' },
     { ...local, destination: '/private/file' },
     { ...output, action: 'github' },
     { ...output, action: 'antigravity' },
     { ...output, executable: 'code.exe' },
   ])
     expect(() => decodeNativeRequest(invalid)).toThrow('invalid_native_request');
+  const listRequests = [
+    { method: 'localPreview.openApplications', generation: 1, handleId: local.handleId },
+    { method: 'outputs.openApplications', generation: 1, target: output.target },
+  ] as const;
+  for (const request of listRequests) {
+    expect(decodeNativeRequest(request)).toEqual(request);
+    expect(() => decodeNativeRequest({ ...request, extension: 'pdf' })).toThrow(
+      'invalid_native_request',
+    );
+  }
 });
 
 test('local preview IPC accepts only opaque handle and bounded rectangle, never path/output authority', () => {

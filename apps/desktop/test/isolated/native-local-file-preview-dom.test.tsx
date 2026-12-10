@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native-bridge';
+import type { PreviewMenu } from '../../src/native-preview-menu-bridge';
 
 test('local preview keeps the Open menu on unsupported files; hide retires the view', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
@@ -38,6 +39,20 @@ test('local preview keeps the Open menu on unsupported files; hide retires the v
   const { NativeLocalFilePreview } = await import('../../src/native-local-file-preview');
   const root = createRoot(document.getElementById('root')!);
   const requests: NativeRequest[] = [];
+  const menus: PreviewMenu[] = [];
+  const appId = 'app:0123456789abcdef0123456789abcdef';
+  const associations = {
+    kind: 'preview.applications',
+    applications: [{ id: appId, label: 'PDF 应用' }],
+  } as const;
+  const pendingAssociations = Promise.withResolvers<NativeResult>();
+  window.kitePreviewMenu = {
+    async open(menu) {
+      menus.push(menu);
+      return appId;
+    },
+    close() {},
+  };
   let failure: string | undefined;
   let hold = false;
   let checkFailed = false;
@@ -47,6 +62,11 @@ test('local preview keeps the Open menu on unsupported files; hide retires the v
       requests.push(request);
       if (request.method === 'localPreview.check' && checkFailed)
         throw Error('local_preview_changed');
+      if (request.method === 'localPreview.openApplications') {
+        return request.handleId === 'handle'
+          ? pendingAssociations.promise
+          : { ...associations, applications: [...associations.applications] };
+      }
       if (request.method === 'localPreview.open') {
         if (hold)
           return new Promise((done) => {
@@ -100,7 +120,22 @@ test('local preview keeps the Open menu on unsupported files; hide retires the v
     expect(document.querySelector('[aria-label="另存为"]')).toBeNull();
     expect(document.querySelector('[aria-label="打开文件"]')).not.toBeNull();
     expect(requests.filter((r) => r.method === 'localPreview.open')).toHaveLength(1);
+    const openMenu = () =>
+      act(async () =>
+        document.querySelector<HTMLButtonElement>('[aria-label="打开文件"]')!.click(),
+      );
+    await openMenu();
+    expect(document.querySelector('[aria-label="打开文件"]')?.getAttribute('aria-busy')).toBe(
+      'true',
+    );
     await act(async () => root.render(null));
+    await act(async () =>
+      pendingAssociations.resolve({
+        ...associations,
+        applications: [...associations.applications],
+      }),
+    );
+    expect(menus).toEqual([]);
     expect(requests.filter((r) => r.method === 'outputs.preview.close')).toHaveLength(1);
     expect(requests.some((r) => r.method === 'localPreview.release')).toBe(false);
     await act(async () =>
@@ -114,6 +149,13 @@ test('local preview keeps the Open menu on unsupported files; hide retires the v
     );
     expect(toolbar()?.getAttribute('title')).toBe('上传文件。PDF 只读预览。');
     expect(toolbar()?.getAttribute('aria-description')).toBe('PDF 只读预览。');
+    await openMenu();
+    expect(menus).toHaveLength(1);
+    expect(menus[0]!.options.map(({ label }) => label)).toContain('PDF 应用');
+    expect(menus[0]!.options.map(({ label }) => label)).not.toContain('VS Code');
+    expect(requests.filter((request) => request.method === 'localPreview.action')).toEqual([
+      { method: 'localPreview.action', generation: 1, handleId: 'uploaded', action: appId },
+    ]);
     await act(async () => root.render(null));
     checkFailed = true;
     await show();

@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { DesktopEditor } from '../src/file-changes-bridge';
 import type { NativeProcessOwner } from './native-processes';
 import { openFromWindowsDesktop, windowsDesktopUrlLimit } from './windows-desktop-shell';
 
@@ -88,7 +87,7 @@ export async function launchDesktopProcess(executable: string, args: string[], c
 }
 
 export async function openEditor(
-  editor: DesktopEditor,
+  editor: 'vscode' | 'zed' | 'textedit',
   target: string,
   processes: NativeProcessOwner,
   line?: number,

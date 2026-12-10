@@ -1,4 +1,46 @@
-export type DesktopEditor = 'vscode' | 'zed' | 'textedit';
+export type DesktopApplicationId = `app:${string}`;
+
+export function isDesktopApplicationId(value: unknown): value is DesktopApplicationId {
+  return typeof value === 'string' && /^app:[a-f0-9]{32}$/u.test(value);
+}
+
+export type DesktopEditor =
+  | 'auto'
+  | 'vscode'
+  | 'zed'
+  | 'textedit'
+  | 'system-default'
+  | 'file-manager'
+  | 'terminal'
+  | 'wsl'
+  | DesktopApplicationId;
+
+export function isDesktopEditor(value: unknown): value is DesktopEditor {
+  return (
+    value === 'auto' ||
+    value === 'vscode' ||
+    value === 'zed' ||
+    value === 'textedit' ||
+    value === 'system-default' ||
+    value === 'file-manager' ||
+    value === 'terminal' ||
+    value === 'wsl' ||
+    isDesktopApplicationId(value)
+  );
+}
+
+export type DesktopFileApplication = {
+  id: Exclude<DesktopEditor, 'auto'>;
+  label: string;
+  icon?: string;
+};
+
+export type DesktopFileApplications = {
+  kind: 'settings.general.fileApplications';
+  applications: DesktopFileApplication[];
+  preferred: DesktopFileApplication['id'];
+  incomplete: boolean;
+};
 export type NativeFileChangeScope = {
   generation: number;
   viewSelection: number;

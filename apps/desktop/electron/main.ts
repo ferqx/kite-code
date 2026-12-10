@@ -91,7 +91,7 @@ import {
 import { spawnNodePairedChild } from './node-process';
 import { ignoreOfficePreviewMenuShortcut } from './office-preview-zoom';
 import { registerOutputPreviewScheme } from './output-preview';
-import { readPreviewApplicationIcons } from './preview-application-icons';
+import { desktopApplicationIcon, readPreviewApplicationIcons } from './preview-application-icons';
 import { openPrivateData, type PrivateData } from './private-data';
 import { acquireDesktopProfileAccess, type DesktopProfileAccess } from './profile-access';
 import { ensureDesktopProfilePermissions } from './profile-permissions';
@@ -1442,6 +1442,13 @@ function createDesktopRoot(
       },
       openEditorUrl: openDesktopExternal,
       previewFiles,
+      fileApplications: {
+        icon: desktopApplicationIcon,
+        reveal: previewFiles.showItemInFolder,
+        openPath: openDesktopPath,
+        openExternal: openDesktopExternal,
+        vscodeExecutable: previewFiles.vscodeExecutable,
+      },
       desktopWorktreeSettings(host, directory) {
         if (
           host !== currentCaller() ||

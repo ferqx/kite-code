@@ -1,4 +1,4 @@
-import type { DesktopEditor } from './file-changes-bridge';
+import { type DesktopEditor, isDesktopEditor } from './file-changes-bridge';
 import type { NativeUserMcpSubmission } from './mcp-bridge';
 import type {
   NativeModelSettingsSubmission,
@@ -116,6 +116,7 @@ declare global {
 
 const methodNames = [
   'state',
+  'settings.general.fileApplications.read',
   'settings.general.shell.read',
   'settings.general.shell.save',
   'settings.general.worktree.read',
@@ -181,6 +182,7 @@ const releaseMethods: ReadonlySet<string> = new Set([
   'settings.skills.document.close',
 ]);
 const resultKinds: ReadonlySet<string> = new Set([
+  'settings.general.fileApplications',
   'settings.general.shell',
   'settings.general.worktree',
   'settings.general.worktree.picked',
@@ -220,7 +222,6 @@ const keys = (v: Record<string, unknown>, allowed: readonly string[]) =>
 const count = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 4096;
-const editor = (v: unknown) => v === 'vscode' || v === 'zed' || v === 'textedit';
 const theme = (v: unknown) => v === 'dark' || v === 'light' || v === 'system';
 export const nativeSettingsId = (v: unknown): v is string =>
   typeof v === 'string' && /^[a-z0-9-]{1,128}$/u.test(v);
@@ -406,7 +407,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
     typeof v.canReadWebSearch === 'boolean' &&
     typeof v.windowsShell === 'boolean' &&
     (v.canConfigureWorktrees === undefined || typeof v.canConfigureWorktrees === 'boolean') &&
-    editor(v.editor) &&
+    isDesktopEditor(v.editor) &&
     theme(v.appearance) &&
     (v.theme === 'light' || v.theme === 'dark') &&
     submissions(v.userMcpSubmissions, v.storeId, 'settings.userMcp.submission') &&
@@ -423,7 +424,9 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
     text(value.method) &&
     methods.has(value.method) &&
     count(value.generation) &&
-    ((value.method !== 'state' && value.method !== 'settings.general.worktree.pick') ||
+    ((value.method !== 'state' &&
+      value.method !== 'settings.general.worktree.pick' &&
+      value.method !== 'settings.general.fileApplications.read') ||
       keys(value, ['method', 'generation'])) &&
     (!value.method.startsWith('settings.plugins.') || isNativePluginRequest(value))
   );
@@ -443,7 +446,7 @@ export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
         scopeId(v.scope.expectedStoreId) &&
         scopeId(v.scope.workspaceId) &&
         scopeId(v.scope.sessionId)) ||
-      (keys(v, ['type', 'editor']) && v.type === 'editor' && editor(v.editor)) ||
+      (keys(v, ['type', 'editor']) && v.type === 'editor' && isDesktopEditor(v.editor)) ||
       (keys(v, ['type', 'theme']) && v.type === 'theme' && theme(v.theme)))
   );
 }
@@ -511,6 +514,7 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v.value)) return false;
   return typeof v.value.kind === 'string'
     ? resultKinds.has(v.value.kind) &&
+        (v.value.kind !== 'settings.general.fileApplications' || fileApplicationsReply(v.value)) &&
         (v.value.kind !== 'settings.general.worktree.picked' ||
           (keys(v.value, ['kind', 'directoryPath']) && text(v.value.directoryPath))) &&
         (v.value.kind !== 'settings.plugins.mcp' ||
@@ -530,4 +534,30 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
             isNativePluginPythonPreparation(v.value.python))) &&
         (v.value.kind !== 'settings.userMcp.submission' || isMcpDisplaySubmission(v.value))
     : recovery(v.value);
+}
+
+function fileApplicationsReply(value: Record<string, unknown>) {
+  return (
+    keys(value, ['kind', 'applications', 'preferred', 'incomplete']) &&
+    typeof value.incomplete === 'boolean' &&
+    Array.isArray(value.applications) &&
+    value.applications.length <= 516 &&
+    value.applications.every(
+      (app) =>
+        record(app) &&
+        keys(app, ['id', 'label', 'icon']) &&
+        isDesktopEditor(app.id) &&
+        app.id !== 'auto' &&
+        typeof app.label === 'string' &&
+        app.label.length > 0 &&
+        app.label.length <= 160 &&
+        (app.icon === undefined ||
+          (typeof app.icon === 'string' &&
+            app.icon.length <= 11000 &&
+            /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/u.test(app.icon))),
+    ) &&
+    value.applications.some((app) => app.id === 'system-default') &&
+    value.applications.some((app) => app.id === value.preferred) &&
+    new Set(value.applications.map((app) => app.id)).size === value.applications.length
+  );
 }

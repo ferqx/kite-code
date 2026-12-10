@@ -1351,7 +1351,7 @@ test('a permanently unverified mixed tool preserves its verified sibling file ac
     expect(f.host.textContent).not.toContain('PERMANENTLY_UNVERIFIED_ORIGINAL');
     await act(async () => file.click());
     expect(f.requests.filter((request) => request.method === 'fileChanges.open')).toEqual([
-      { method: 'fileChanges.open', generation: 1, changeId: 'verified-output', editor: 'vscode' },
+      { method: 'fileChanges.open', generation: 1, changeId: 'verified-output', editor: 'auto' },
     ]);
   } finally {
     await f.close();
@@ -1447,7 +1447,7 @@ for (const unavailable of [false, true]) {
               method: 'fileChanges.open',
               generation: 1,
               changeId: 'change-receipt',
-              editor: 'vscode',
+              editor: 'auto',
             },
           ]);
         } else {

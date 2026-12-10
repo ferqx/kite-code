@@ -50,6 +50,35 @@ test('worktree directory browse accepts only a picker request and a selected fol
   expect(isNativeSettingsReply({ ok: true, value: { ...picked, directoryPath: 5 } })).toBe(false);
 });
 
+test('the application catalogue relays only opaque app identifiers and display data', () => {
+  const request = { method: 'settings.general.fileApplications.read', generation: 12 };
+  const app = { id: 'app:0123456789abcdef0123456789abcdef', label: 'Editor' };
+  const result = {
+    kind: 'settings.general.fileApplications',
+    applications: [{ id: 'system-default', label: '系统默认应用' }, app],
+    preferred: app.id,
+    incomplete: false,
+  };
+  expect(isNativeSettingsRequest(request)).toBe(true);
+  expect(isNativeSettingsRequest({ ...request, path: '/path/to/editor' })).toBe(false);
+  expect(isNativeSettingsReply({ ok: true, value: result })).toBe(true);
+  expect(isNativeSettingsReply({ ok: true, value: { ...result, applications: [app, app] } })).toBe(
+    false,
+  );
+  expect(
+    isNativeSettingsReply({
+      ok: true,
+      value: { ...result, applications: [...result.applications, { ...app, path: '/app' }] },
+    }),
+  ).toBe(false);
+  expect(
+    isNativeSettingsReply({
+      ok: true,
+      value: { ...result, applications: [...result.applications, { ...app, icon: 'file:///app' }] },
+    }),
+  ).toBe(false);
+});
+
 test('the settings overlay admits only scoped plugin state and rollback requests', () => {
   const scope = {
     generation: 12,

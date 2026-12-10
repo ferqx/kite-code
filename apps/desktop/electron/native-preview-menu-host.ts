@@ -1,4 +1,5 @@
 import type { IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
+import { isDesktopApplicationId } from '../src/file-changes-bridge';
 import {
   type PreviewApplicationIcons,
   type PreviewMenu,
@@ -36,18 +37,26 @@ function isPreviewMenu(value: unknown): value is PreviewMenu {
     Number(anchor.height) > 0 &&
     Array.isArray(options) &&
     options.length > 0 &&
-    options.length <= 12 &&
+    options.length <= (selected === undefined ? 54 : 12) &&
     options.every((option: unknown) => {
       if (!nativeModalRecord(option)) return false;
       const keys = Object.keys(option).sort().join(',');
       return (
-        (keys === 'label,value' || keys === 'disabled,label,value') &&
+        (keys === 'label,value' ||
+          keys === 'disabled,label,value' ||
+          (keys === 'icon,label,value' &&
+            selected === undefined &&
+            isDesktopApplicationId(option.value) &&
+            typeof option.icon === 'string' &&
+            option.icon.length <= 11000 &&
+            /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/u.test(option.icon))) &&
         typeof option.value === 'string' &&
         option.value.length > 0 &&
-        option.value.length <= 32 &&
+        (option.value.length <= 32 ||
+          (selected === undefined && isDesktopApplicationId(option.value))) &&
         typeof option.label === 'string' &&
         option.label.length > 0 &&
-        option.label.length <= 64 &&
+        option.label.length <= (isDesktopApplicationId(option.value) ? 160 : 64) &&
         (option.disabled === undefined || typeof option.disabled === 'boolean')
       );
     }) &&

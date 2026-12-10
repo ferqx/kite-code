@@ -8,7 +8,11 @@ export function humanReadableOperationError(code: string | undefined, operation?
     case 'file_editor_target_unavailable':
       return '无法打开文件，请确认文件仍存在且可读取。';
     case 'file_editor_open_failed':
-      return '无法打开文件，请确认所选编辑器已安装。';
+      return '所选应用未能打开文件，请检查应用或在常规设置中更换。';
+    case 'file_application_unavailable':
+      return '所选应用已不可用，请在常规设置中重新选择。';
+    case 'file_application_target_unsupported':
+      return '所选方式无法打开此文件类型，请在常规设置中更换打开方式。';
     case 'workspace_folder_unavailable':
       return '无法打开文件夹，请确认当前目录仍存在且可访问。';
     case 'workspace_folder_open_failed':

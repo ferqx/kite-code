@@ -42,18 +42,23 @@ async function wordWithFootnote() {
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-/** Real Windows Chromium, without CUA, no-sandbox, user profile or document conversion. */
-test.skipIf(process.platform !== 'win32').each([
+/** Real Chromium, with an isolated profile and simulated external application handoff. */
+const windowsCases = [
   ['readonly host stays outside the real preview and preserves narrow selection binding', 'host'],
   [
     'file preview Open menu preserves the native view and recovers after an open failure',
     'actions',
   ],
   ['Excel reply and upload previews submit their exact selection', 'sources'],
-] as const)(
+] as const;
+const cases: readonly (readonly [string, 'host' | 'actions' | 'sources' | 'associations'])[] =
+  process.platform === 'darwin'
+    ? [['preview Open menu changes associated apps when switching file types', 'associations']]
+    : windowsCases;
+test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin').each(cases)(
   '%s',
   async (_name, mode) => {
-    const previewActions = mode === 'actions';
+    const previewActions = mode === 'actions' || mode === 'associations';
     const selectionSources = mode === 'sources';
     const root = temporaryDirectory('kite-office-readonly-host-');
     let passed = false;
@@ -168,6 +173,7 @@ test.skipIf(process.platform !== 'win32').each([
           join(root, 'fixture.cjs'),
           root,
           ...(previewActions ? ['--preview-actions'] : []),
+          ...(mode === 'associations' ? ['--preview-associations'] : []),
           ...(selectionSources ? ['--selection-sources'] : []),
         ],
         {
@@ -250,6 +256,15 @@ test.skipIf(process.platform !== 'win32').each([
         expect(receipt.checks).toEqual([
           'reply-path-excel-selection-cancel-submit-and-revocation',
           'uploaded-excel-selection-preserves-the-exact-attachment',
+        ]);
+        passed = true;
+        return;
+      }
+      if (mode === 'associations') {
+        expect(receipt.checks).toEqual([
+          'file-open-pill-and-native-application-icons',
+          'file-open-menu-overlay-cancel-and-focus',
+          'file-open-applications-are-bound-to-the-current-file-type',
         ]);
         passed = true;
         return;

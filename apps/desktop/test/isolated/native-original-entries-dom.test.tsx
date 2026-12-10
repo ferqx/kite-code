@@ -183,48 +183,74 @@ test('General keeps the Windows Shell choice through failed preparation and upda
   }
 });
 
-test('General displays file preferences without reading model configuration', async () => {
+test('General shows detected applications with icons and selects a detected target by keyboard', async () => {
   const f = fixture();
   const requests: NativeRequest[] = [];
   const editors: string[] = [];
+  const discovered = 'app:0123456789abcdef0123456789abcdef';
+  const icon = 'data:image/png;base64,AA==';
+  const systemIcon = '.settings-file-application-icon-system';
   const bridge = {
     watch: () => () => {},
     async request(request: NativeRequest) {
       requests.push(request);
+      if (request.method === 'settings.general.fileApplications.read')
+        return {
+          kind: 'settings.general.fileApplications' as const,
+          applications: [
+            { id: 'system-default' as const, label: '系统默认应用' },
+            { id: 'vscode' as const, label: 'VS Code', icon },
+            { id: discovered, label: '另一个编辑器', icon },
+          ],
+          preferred: 'vscode' as const,
+          incomplete: false,
+        };
       return null;
     },
   } satisfies NativeBridge;
-  try {
-    await act(async () =>
+  const render = (editor: 'auto' | 'system-default') =>
+    act(async () =>
       f.root.render(
         <NativeGeneralSettings
           bridge={bridge}
           generation={1}
-          editor="vscode"
+          editor={editor}
           onEditorChange={(value) => editors.push(value)}
         />,
       ),
     );
+  try {
+    await render('auto');
     expect(f.host.textContent).toContain('默认文件打开位置');
     expect(f.host.textContent).not.toContain('模型');
     expect(f.host.querySelectorAll('.settings-row')).toHaveLength(1);
-    const editor = f.host.querySelector('[role="combobox"][aria-label="默认编辑器"]')!;
+    const editor = f.host.querySelector('[role="combobox"][aria-label="默认文件打开位置"]')!;
+    expect(editor.textContent).toBe('VS Code');
+    expect(editor.querySelector('img')?.getAttribute('src')).toBe(icon);
     await act(async () => {
       editor.dispatchEvent(
         new f.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
       );
     });
     await act(async () => {
-      const choice = [
-        ...f.dom.window.document.querySelectorAll<HTMLElement>('[role="option"]'),
-      ].find((option) => option.textContent === 'Zed');
+      const options = [...f.dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')];
+      const fallback = options.find((option) => option.textContent === '系统默认应用');
+      expect(fallback?.querySelector(systemIcon)?.getAttribute('aria-hidden')).toBe('true');
+      const choice = options.find((option) => option.textContent === '另一个编辑器');
       expect(choice).toBeDefined();
       choice!.dispatchEvent(
         new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
       );
     });
-    expect(editors).toEqual(['zed']);
-    expect(requests).toEqual([]);
+    expect(editors).toEqual([discovered]);
+    expect(requests.map(({ method }) => method)).toEqual([
+      'settings.general.fileApplications.read',
+      'settings.general.fileApplications.read',
+    ]);
+    await render('system-default');
+    expect(editor.textContent).toBe('系统默认应用');
+    expect(editor.querySelector(systemIcon)).not.toBeNull();
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   } finally {
     await f.close();
   }
