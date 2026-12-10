@@ -24,6 +24,7 @@ async function withConversationRoot(
   const globals = {
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -1389,6 +1390,7 @@ test('interleaved steers and collapsible Agent mail retain their sequence throug
   const keys = [
     'window',
     'document',
+    'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
     'requestAnimationFrame',
@@ -1400,6 +1402,7 @@ test('interleaved steers and collapsible Agent mail retain their sequence throug
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -2021,6 +2024,7 @@ test('reasoning keeps its own disclosure through streaming, tool updates, reconn
   const keys = [
     'window',
     'document',
+    'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
     'requestAnimationFrame',
@@ -2032,6 +2036,7 @@ test('reasoning keeps its own disclosure through streaming, tool updates, reconn
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -2782,6 +2787,7 @@ test('single MCP and Skill traces keep their tool title until the trace ends', a
   const keys = [
     'window',
     'document',
+    'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
     'requestAnimationFrame',
@@ -2793,6 +2799,7 @@ test('single MCP and Skill traces keep their tool title until the trace ends', a
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),

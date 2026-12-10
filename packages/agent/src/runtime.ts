@@ -221,8 +221,8 @@ import {
 import { autoCheckOptions } from './permissions/auto-check';
 import { intersectPermissionPolicies } from './permissions/inheritance';
 import { sealWorktreeDecision } from './permissions/worktree-authorization';
-import { formatShellResult } from './shell-result-presentation';
 import { childDeadlineMessage, isChildDeadlineMessage } from './run-budget-context';
+import { formatShellResult } from './shell-result-presentation';
 import { readSourceRequestJournal, sourceRequestJournalNode } from './source-request-journal';
 import type { InputFileImport } from './storage/input-file-imports';
 import type {

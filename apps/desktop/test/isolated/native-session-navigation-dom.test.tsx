@@ -1618,7 +1618,11 @@ test('ordinary history and View refreshes retain actual active Run timer while r
       expect(status.querySelector('[role="status"]')).toBe(label);
       expect(f.host.querySelector('[aria-label="当前会话后台状态"]') === null).toBe(true);
       expect(f.host.querySelector('[data-permission-trigger]')).toBe(permission);
-      expect((permission as HTMLButtonElement).disabled).toBe(true);
+      // A transient refresh permits choosing a mode, but cannot submit a write
+      // until Main confirms the current observation. The permission-switch
+      // browser fixture covers choosing a mode across that handoff.
+      expect((permission as HTMLButtonElement).disabled).toBe(false);
+      expect(f.requests.some(({ method }) => method === 'permission.mode')).toBe(false);
       expect(f.host.querySelector('.composer textarea.prompt-editor')).toBe(input);
       await f.refreshing(false);
       expect(status?.textContent).toMatch(/^进行中(?: \d+ 秒)?$/);

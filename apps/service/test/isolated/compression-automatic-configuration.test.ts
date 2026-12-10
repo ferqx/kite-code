@@ -205,7 +205,10 @@ for (const rejectSummary of [false, true])
         'Do not restart an operation to recover its result',
       );
       expect(continuationContract.content).toContain(
-        'A read, accepted request, terminal Run, or child report alone does not establish the requested outcome',
+        'Verify completion against the requested outcome',
+      );
+      expect(continuationContract.content).toContain(
+        'An accepted request, terminal Run, or child report alone does not establish the outcome',
       );
       expect(
         summaryInput.request.messages.filter((message) =>
