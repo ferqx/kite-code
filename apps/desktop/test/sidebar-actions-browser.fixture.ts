@@ -2,6 +2,21 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { type Browser, expect, type Locator, type Page } from 'playwright/test';
 import type {} from './session-shell-browser.fixture';
+import { measureControlAlignment } from './session-shell-geometry.fixture';
+
+async function expectNavigationAlignment(buttons: Locator) {
+  const rows = await measureControlAlignment(buttons);
+  assert.ok(rows.length > 0);
+  const baselineOffset = rows[0]!.baselineOffset;
+  for (const row of rows) {
+    assert.equal(row.icons.length, 1, `${row.label} icon count`);
+    assert.equal(row.icons[0]!.width, 14, `${row.label} icon size`);
+    assert.ok(Math.abs(row.icons[0]!.offset) < 0.1, `${row.label} icon center`);
+    assert.ok(Math.abs(row.labelOffset) < 0.1, `${row.label} label center`);
+    assert.ok(Math.abs(row.baselineOffset - baselineOffset) < 0.02, `${row.label} label baseline`);
+  }
+  return rows.map(({ label }) => label);
+}
 
 export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPage'>, url: string) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 750 } });
@@ -868,6 +883,7 @@ export async function verifyPageNavigation(
       await expect(returnToTasks).toHaveAttribute('data-slot', 'button');
       await expect(returnToTasks).toHaveAttribute('data-variant', 'ghost');
       await expect(returnToTasks).toHaveCSS('padding-inline-start', '10px');
+      await expectNavigationAlignment(returnToTasks);
       await returnToTasks.press('Enter');
       await expect(details).toHaveCount(0);
       await expect(task).toBeFocused();
@@ -3128,36 +3144,16 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
           const { height, paddingInlineStart, fontSize, fontWeight } = getComputedStyle(node);
           return { height, paddingInlineStart, fontSize, fontWeight };
         });
-      const expectCenteredNavigation = async (actions: Locator) => {
-        const rows = await actions.evaluateAll((buttons) => {
-          const center = (node: Element) => {
-            const { top, height } = node.getBoundingClientRect();
-            return top + height / 2;
-          };
-          return buttons.map((button) => {
-            const icon = button.querySelector('svg')!;
-            const label = button.querySelector('span')!;
-            return {
-              label: label.textContent,
-              iconWidth: icon.getBoundingClientRect().width,
-              iconOffset: center(icon) - center(button),
-              labelOffset: center(label) - center(button),
-            };
-          });
-        });
-        assert.ok(rows.length > 0);
-        for (const { label, iconWidth, iconOffset, labelOffset } of rows) {
-          assert.equal(iconWidth, 14, `${label} icon size`);
-          assert.ok(Math.abs(iconOffset) < 0.1, `${label} icon offset: ${iconOffset}px`);
-          assert.ok(Math.abs(labelOffset) < 0.1, `${label} label offset: ${labelOffset}px`);
-        }
-      };
       const primaryRow = await rowStyle(tasks);
       const primaryHeading = await headingStyle(projectHeading);
       assert.deepEqual(await rowStyle(page.locator('.space-row').first()), primaryRow);
-      await expectCenteredNavigation(
-        page.locator('.primary-navigation .sidebar-navigation-action'),
-      );
+      const primaryActions = page.locator('.primary-navigation .sidebar-navigation-row');
+      assert.deepEqual(await expectNavigationAlignment(primaryActions), [
+        '新对话',
+        '资料空间',
+        '定时任务',
+        '插件',
+      ]);
       await page.getByRole('button', { name: '打开设置', exact: true }).click();
       const settingsLabels = page.locator(
         '.native-settings-rail-heading, .native-settings-rail nav button > span',
@@ -3171,7 +3167,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expectNavigationColor(settingsLabels);
       await expectNavigationColor(settingsHeadings, headingColor);
       const settingsActions = page.locator('.native-settings-rail .sidebar-navigation-action');
-      await expectCenteredNavigation(settingsActions);
+      await expectNavigationAlignment(settingsActions);
       await page.locator('html').evaluate((node) => {
         node.dataset.platform = 'windows';
       });
@@ -3180,7 +3176,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
         .getByRole('dialog', { name: '设置', exact: true })
         .evaluate((node) => node.getBoundingClientRect().top * window.devicePixelRatio);
       assert.ok(Math.abs(dialogPixelTop - Math.round(dialogPixelTop)) < 0.01);
-      await expectCenteredNavigation(settingsActions);
+      await expectNavigationAlignment(settingsActions);
       assert.deepEqual(await rowStyle(appearanceCategory), primaryRow);
       assert.deepEqual(
         await headingStyle(
@@ -3221,7 +3217,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expectNavigationBackground(appearanceCategory, selectedSettingsBackground);
       await expectNavigationColor(settingsLabels);
       await expectNavigationColor(settingsHeadings, headingColor);
-      await expectCenteredNavigation(settingsActions);
+      await expectNavigationAlignment(settingsActions);
       await page.getByRole('button', { name: '关闭设置', exact: true }).click();
       await expect(draft).toHaveValue('Draft A');
       const windowsBackdrops = await verifyWindowsBackdropLayout(page, url);

@@ -1,13 +1,21 @@
 import {
+  Button,
   Input,
+  NativeButton,
+  PillSelectTrigger,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SettingsNavigationIcon,
   Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger,
   Textarea,
 } from '@kite-ai/ui/desktop';
+import type { CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NativeDesktop } from '../src/native';
 import type { NativeWindowMenuAction, NativeWindowMenuBridge } from '../src/native-menu-bridge';
@@ -441,6 +449,56 @@ root.render(
             disabled={state === 'disabled'}
           />
         </fieldset>
+      ))}
+      {[
+        ['项目设置', '项目配置与偏好设置中的完整项目名称'],
+        ['Settings', 'Typography with long names and descending glyphs'],
+      ].map(([label, longLabel]) => (
+        <div
+          key={label}
+          data-control-alignment-row
+          style={
+            {
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12,
+              '--select-font-size': '14px',
+              '--select-line-height': '20px',
+            } as CSSProperties
+          }
+        >
+          <Button data-measure-control>
+            <SettingsNavigationIcon name="general" />
+            {label}
+          </Button>
+          <NativeButton className="button" data-measure-control>
+            {label}
+          </NativeButton>
+          <Select defaultValue="initial">
+            <SelectTrigger data-measure-control style={{ width: 124 }}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="initial">{longLabel}</SelectItem>
+              <SelectItem value="other">{label}</SelectItem>
+            </SelectContent>
+          </Select>
+          <PillSelectTrigger
+            data-measure-control
+            leading={<SettingsNavigationIcon name="general" />}
+            style={{ width: 124 }}
+          >
+            {longLabel}
+          </PillSelectTrigger>
+          <Tabs defaultValue="initial">
+            <TabsList>
+              <TabsTrigger data-measure-control value="initial">
+                {label}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
       ))}
       <fieldset aria-label="公共开关组件" style={{ display: 'flex', gap: 24, padding: 16 }}>
         <legend>Switch</legend>

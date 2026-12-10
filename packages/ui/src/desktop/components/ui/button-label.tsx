@@ -8,9 +8,7 @@ export function ButtonLabel({
   className?: string;
 }) {
   return (
-    <span className={className ? `button-label ${className}` : 'button-label'}>
-      <span className="button-label-text">{children}</span>
-    </span>
+    <span className={className ? `button-label ${className}` : 'button-label'}>{children}</span>
   );
 }
 

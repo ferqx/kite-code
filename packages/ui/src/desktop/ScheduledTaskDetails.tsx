@@ -32,7 +32,7 @@ export function ScheduledTaskDetails({
     >
       <section className="scheduled-detail utility-page-content" aria-labelledby={headingId}>
         <ShadcnButton variant="ghost" size="sm" onClick={onBack}>
-          <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
+          <HugeiconsIcon icon={ArrowLeft01Icon} data-icon="inline-start" aria-hidden="true" />
           返回定时任务
         </ShadcnButton>
         <header className="scheduled-detail-header">

@@ -1,7 +1,36 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import type { Browser, Page } from 'playwright';
+import type { Browser, Locator, Page } from 'playwright';
 import type {} from './session-shell-browser.fixture';
+
+export function measureControlAlignment(controls: Locator) {
+  return controls.evaluateAll(async (nodes) => {
+    await document.fonts.ready;
+    const center = ({ top, height }: DOMRect) => top + height / 2;
+    return nodes.map((control) => {
+      const label =
+        control.querySelector(':scope > .button-label') ?? control.querySelector(':scope > span')!;
+      const marker = document.createElement('i');
+      // The bottom of a zero-height inline block sits at the text baseline.
+      marker.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      label.append(marker);
+      const baseline = marker.getBoundingClientRect().bottom;
+      marker.remove();
+      const controlCenter = center(control.getBoundingClientRect());
+      return {
+        label: label.textContent,
+        baseline,
+        baselineOffset: baseline - controlCenter,
+        labelOffset: center(label.getBoundingClientRect()) - controlCenter,
+        truncated: label.scrollWidth > label.clientWidth,
+        icons: [...control.querySelectorAll('svg')].map((icon) => {
+          const rect = icon.getBoundingClientRect();
+          return { width: rect.width, offset: center(rect) - controlCenter };
+        }),
+      };
+    });
+  });
+}
 
 async function openPluginMcpAdd(page: import('playwright').Page) {
   await page
@@ -1332,6 +1361,30 @@ export async function verifyFormControlStyles(browser: Browser, url: string, art
       assert.equal(await page.getByLabel('normal-select').innerText(), '选项 B');
       await page.getByLabel('normal-input').fill('更新后的内容');
       assert.equal(await page.getByLabel('normal-input').inputValue(), '更新后的内容');
+      const alignmentRows = await page.locator('[data-control-alignment-row]').all();
+      assert.equal(alignmentRows.length, 2);
+      for (const row of alignmentRows) {
+        const controls = await measureControlAlignment(row.locator('[data-measure-control]'));
+        assert.equal(controls.length, 5);
+        const baseline = controls[0]!.baseline;
+        for (const control of controls) {
+          assert.ok(Math.abs(control.baseline - baseline) < 0.1, `${control.label} baseline`);
+          assert.ok(Math.abs(control.labelOffset) < 0.1, `${control.label} label center`);
+          for (const icon of control.icons) {
+            assert.equal(icon.width, 14, `${control.label} icon size`);
+            assert.ok(Math.abs(icon.offset) < 0.1, `${control.label} icon center`);
+          }
+        }
+        assert.deepEqual(
+          controls.map(({ truncated }) => truncated),
+          [false, false, true, true, false],
+        );
+        const select = row.getByRole('combobox');
+        await select.press('Enter');
+        await page.getByRole('option', { name: controls[0]!.label!, exact: true }).click();
+        const [selected] = await measureControlAlignment(select);
+        assert.ok(selected && !selected.truncated && Math.abs(selected.baseline - baseline) < 0.1);
+      }
       await page.screenshot({ path: path.join(artifact, `form-components-${theme}.png`) });
       assert.deepEqual(errors, []);
       const result = { formControls: true, theme, states, focused, errors };
