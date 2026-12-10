@@ -9,6 +9,7 @@ import { desktopContentSecurityPolicy } from '../electron/development';
 import type { NativeCaller } from '../electron/native-caller';
 import { registerNativeIpc } from '../electron/native-ipc';
 import { createNativePreviewMenuHost } from '../electron/native-preview-menu-host';
+import { NativeProcessOwner } from '../electron/native-processes';
 import { createNativeRootWindow } from '../electron/native-root-window';
 import { nativeWindowMenuTemplate } from '../electron/native-window-menu';
 import { ignoreOfficePreviewMenuShortcut } from '../electron/office-preview-zoom';
@@ -88,6 +89,7 @@ void app
     primary.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     primary.webContents.on('will-navigate', (event) => event.preventDefault());
     const preview = new NativeOutputPreview();
+    const iconProcesses = new NativeProcessOwner();
     const checks: string[] = [];
     const captures: string[] = [];
     const captureUnavailable: unknown[] = [];
@@ -311,7 +313,7 @@ void app
           },
           theme: () => actionMenuTheme,
           higherModalActive: () => false,
-          applicationIcons: readPreviewApplicationIcons(),
+          applicationIcons: readPreviewApplicationIcons(iconProcesses),
         });
       await window.loadFile(join(root, 'host.html'));
       window.setContentSize(1100, 780);
@@ -740,12 +742,16 @@ void app
             const image = icon.querySelector('img');
             return { label: label.textContent, icon: icon.getBoundingClientRect().width,
               start: label.getBoundingClientRect().left, loaded: image?.naturalWidth ?? 0,
-              fallback: !!icon.querySelector('svg'), decorative: icon.getAttribute('aria-hidden') };
+              src: image?.getAttribute('src'),
+              system: !!icon.querySelector('.native-system-default-app-icon'),
+              decorative: icon.getAttribute('aria-hidden') };
           })`),
           (items) =>
-            items.some(
-              (item: { label: string; loaded: number }) =>
-                item.label === '表格应用' && item.loaded > 0,
+            ['表格应用', '终端', '打开所在文件夹'].every((label) =>
+              items.some(
+                (item: { label: string; loaded: number }) =>
+                  item.label === label && item.loaded > 0,
+              ),
             ),
         );
         assert.deepEqual(
@@ -769,9 +775,20 @@ void app
         );
         assert.ok(
           icons.some(
-            (item: { label: string; fallback: boolean }) =>
-              item.label === '系统默认应用' && item.fallback,
+            (item: { label: string; system: boolean }) =>
+              item.label === '系统默认应用' && item.system,
           ),
+        );
+        assert.notEqual(
+          icons.find((item: { label: string }) => item.label === '终端')?.src,
+          icons.find((item: { label: string }) => item.label === '打开所在文件夹')?.src,
+        );
+        assert.deepEqual(
+          await menuView!.webContents.executeJavaScript(
+            `[...document.querySelectorAll('[role="separator"]')].map(separator =>
+              [separator.previousElementSibling?.textContent, separator.nextElementSibling?.textContent])`,
+          ),
+          [['系统默认应用', '终端']],
         );
         assert.equal(
           await menuView!.webContents.executeJavaScript('document.documentElement.dataset.theme'),
@@ -1774,6 +1791,7 @@ void app
       preview.close();
       if (!window.isDestroyed()) window.destroy();
       stopNativeIpc?.();
+      await iconProcesses.close();
       await pause();
       const viewsDestroyed = webContents.getAllWebContents().length === 0;
       await writeFile(

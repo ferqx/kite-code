@@ -35,6 +35,7 @@ const macDiscovery = `
 ObjC.import('AppKit');
 function run(args) {
   const associatedPath = args[0] === 'association' ? args[1] : undefined;
+  const previewUtilities = args[0] === 'preview-utilities';
   const extensions = associatedPath ? [] : args;
   const fm = $.NSFileManager.defaultManager;
   const workspace = $.NSWorkspace.sharedWorkspace;
@@ -67,15 +68,19 @@ function run(args) {
   }
   const identities = ['com.microsoft.VSCode', 'dev.zed.Zed', 'com.apple.TextEdit', 'com.apple.finder',
     'com.apple.Terminal', 'com.googlecode.iterm2', 'com.apple.dt.Xcode'];
+  const finderPath = '/System/Library/CoreServices/Finder.app';
   if (associatedPath) {
     addUrls(workspace.URLsForApplicationsToOpenURL($.NSURL.fileURLWithPath(associatedPath)));
+  } else if (previewUtilities) {
+    paths.add(finderPath);
+    paths.add('/System/Applications/Utilities/Terminal.app');
   } else {
     for (const id of identities) {
       const url = workspace.URLForApplicationWithBundleIdentifier(id);
       const path = ObjC.unwrap(url.path);
       if (path) paths.add(path);
     }
-    paths.add('/System/Library/CoreServices/Finder.app');
+    paths.add(finderPath);
     const locations = ['/Applications', '/Applications/Utilities', '/System/Applications',
       '/System/Applications/Utilities', ObjC.unwrap($.NSHomeDirectory()) + '/Applications'];
     for (const location of locations) {
@@ -267,4 +272,14 @@ export async function discoverDesktopFileApplications(
     );
   }
   return [];
+}
+
+export function readMacPreviewUtilityApplications(processes: NativeProcessOwner) {
+  return readDiscoveryOutput(processes, '/usr/bin/osascript', [
+    '-l',
+    'JavaScript',
+    '-e',
+    macDiscovery,
+    'preview-utilities',
+  ]);
 }

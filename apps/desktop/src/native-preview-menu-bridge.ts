@@ -5,7 +5,9 @@ export const previewMenuStateChannel = 'kite:native:preview-menu-state';
 export const previewMenuEventChannel = 'kite:native:preview-menu-event';
 
 export type PreviewMenuOption = { value: string; label: string; disabled?: boolean; icon?: string };
-export type PreviewApplicationIcons = Partial<Record<'vscode' | 'terminal' | 'wsl', string>>;
+export type PreviewApplicationIcons = Partial<
+  Record<'vscode' | 'terminal' | 'wsl' | 'reveal', string>
+>;
 export type PreviewMenu = {
   id: string;
   anchor: { x: number; y: number; width: number; height: number };

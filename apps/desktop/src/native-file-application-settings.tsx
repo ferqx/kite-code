@@ -78,7 +78,7 @@ export function NativeFileApplicationSettings({
           <span
             className={
               id === 'system-default'
-                ? 'settings-file-application-icon settings-file-application-icon-system'
+                ? 'native-system-default-app-icon'
                 : 'settings-file-application-icon'
             }
             aria-hidden="true"

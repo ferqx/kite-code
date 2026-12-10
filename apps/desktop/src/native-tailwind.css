@@ -338,23 +338,30 @@ html[data-platform="macos"][data-theme="dark"] .kite-client.shell {
   content: "";
 }
 
-.settings-file-application-icon-system {
-  border: 0;
+.native-system-default-app-icon {
+  display: inline-block;
+  position: relative;
+  inline-size: var(--native-system-default-app-icon-size, 18px);
+  block-size: var(--native-system-default-app-icon-size, 18px);
+  flex: none;
+  border-radius: 4px;
   background: linear-gradient(145deg, #637ff0, #3d50bf);
   color: #fff;
 }
 
-.settings-file-application-icon-system::before {
-  inset: 4px auto auto 4px;
+.native-system-default-app-icon::before {
+  position: absolute;
+  inset: 50% auto auto 50%;
   inline-size: 4px;
   block-size: 4px;
-  border: 0;
+  translate: -5px -5px;
   border-radius: 1px;
   background: currentColor;
   box-shadow:
     6px 0 currentColor,
     0 6px currentColor,
     6px 6px currentColor;
+  content: "";
 }
 .kite-client .desktop-settings .settings-worktree-row {
   flex-direction: column;

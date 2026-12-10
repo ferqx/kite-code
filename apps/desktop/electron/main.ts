@@ -187,18 +187,18 @@ const windowsAsset =
     : undefined);
 app.setName('kite-native');
 if (process.platform === 'win32') app.setAppUserModelId('dev.kite-code.native');
-const windowsApplicationHelpers =
-  process.platform === 'win32' ? new NativeProcessOwner() : undefined;
+const desktopApplicationHelpers = new NativeProcessOwner();
+let previewApplicationIcons: ReturnType<typeof readPreviewApplicationIcons> | undefined;
 async function openDesktopExternal(url: string): Promise<void> {
-  if (!windowsApplicationHelpers) return shell.openExternal(url);
+  if (process.platform !== 'win32') return shell.openExternal(url);
   // Preserve the Windows external URL limit, including for already-validated browser links.
   if (url.length > windowsDesktopUrlLimit) throw Error('windows_desktop_open_failed');
-  await openFromWindowsDesktop(windowsApplicationHelpers, url);
+  await openFromWindowsDesktop(desktopApplicationHelpers, url);
 }
 async function openDesktopPath(path: string): Promise<string> {
-  if (!windowsApplicationHelpers) return shell.openPath(path);
+  if (process.platform !== 'win32') return shell.openPath(path);
   try {
-    await openFromWindowsDesktop(windowsApplicationHelpers, path);
+    await openFromWindowsDesktop(desktopApplicationHelpers, path);
     return '';
   } catch {
     return 'windows_desktop_open_failed';
@@ -687,7 +687,7 @@ function stopNativeProcess(code = 0): void {
 function finishNativeProcess(code = 0): void {
   if (exitAllowed || stoppingNativeProcess) return;
   const deadlineAbort = new AbortController();
-  const desktopOpenHelpersClosed = windowsApplicationHelpers?.close();
+  const desktopOpenHelpersClosed = desktopApplicationHelpers.close();
   // Start the hard deadline at the request, before presentation retirement.
   const settlement = settleDesktopQuit({
     signal: deadlineAbort.signal,
@@ -1140,6 +1140,7 @@ function createDesktopRoot(
     });
     if (!secondary) settingsOwner = settings;
     rootSettings.set(window, settings);
+    previewApplicationIcons ??= readPreviewApplicationIcons(desktopApplicationHelpers);
     createNativePreviewMenuHost({
       window,
       ipcMain: modalIpc.ipc,
@@ -1147,7 +1148,7 @@ function createDesktopRoot(
       url: new URL('preview-menu.html', rendererUrl).href,
       theme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
       createView: () => createModalView('preview-menu'),
-      applicationIcons: readPreviewApplicationIcons(),
+      applicationIcons: previewApplicationIcons,
       higherModalActive: () =>
         globalDialog.active() ||
         imageGallery.active() ||

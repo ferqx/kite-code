@@ -4392,7 +4392,7 @@ PDF 请求输入打开时保留原页和归一化选区坐标。窗口尺寸改�
 
 选中会话的 run.started／run.finished 事件递增文件列表观察 revision，以同步运行中与终态产物投影。文件列表刷新时按已加载窗口重读同一存储 revision 的连续页，再原子替换，不将旧尾页拼回而复活已替代产物；分页期间 revision 改变时重新读取，途中失败保留旧快照。每轮产物查询失败不插入提示，空列表不挂载占位；主动整理操作的实际失败仍在原位置反馈。「输出」列表读取失败时保留仍可核实的文件，并在后台重读。renderer 不按名称、时间合并，服务保留的并发或不同路径产物均照实展示；点击始终绑定该卡准确 fileId，已有打开的历史快照不暗中换成新文件。
 
-右侧文件预览不重复展示标签内的文件名。交付、本机原路径、上传附件共用「打开」动作菜单。打开按钮复用共享胶囊控件，与相邻文件操作同高。菜单借用可信原生浮层，在隔离预览之上使用共享 DropdownMenu，正文区域保持原位。Main 对精确 Output target 或原上传／本机 handle 再准入，按已核验的扩展名查询系统关联，将应用 ID、名称和有限尺寸的 PNG 一次交给菜单浮层。macOS 由 Launch Services 查询带同一扩展名的临时空文件，Windows 由 Shell 枚举关联并筛选可核验的本机桌面程序。查询不读取文件正文或创建下载副本，切换文件时丢弃旧菜单结果。菜单每行使用固定宽度的图标位，图标不可用时展示通用图标。 [系统关联](electron/desktop-application-discovery.ts) · [图标读取](electron/preview-application-icons.ts)
+右侧文件预览不重复展示标签内的文件名。交付、本机原路径、上传附件共用「打开」动作菜单。打开按钮复用共享胶囊控件，与相邻文件操作同高。菜单借用可信原生浮层，在隔离预览之上使用共享 DropdownMenu，正文区域保持原位。Main 对精确 Output target 或原上传／本机 handle 再准入，按已核验的扩展名查询系统关联，将应用 ID、名称和有限尺寸的 PNG 一次交给菜单浮层。macOS 由 Launch Services 查询带同一扩展名的临时空文件，Windows 由 Shell 枚举关联并筛选可核验的本机桌面程序。查询不读取文件正文或创建下载副本，切换文件时丢弃旧菜单结果。菜单每行使用固定宽度的图标位。系统默认应用与常规设置共用图标，分隔线将打开方式与终端、打开所在文件夹和另存等文件操作分组。Main 预取终端和文件管理器的系统图标，图标不可用时展示对应的通用图标。 [系统关联](electron/desktop-application-discovery.ts) · [图标读取](electron/preview-application-icons.ts)
 
 交付和上传的外部打开及定位只交付原版本的下载目录副本。本机路径操作使用原授权文件，正文大小预算在渲染读取边界执行，「另存为」流式写入宿主选定的不同文件。GitHub 操作从本机跟踪提交核对文件与远程地址后生成固定的 HTTPS 链接，无 Git 网络请求。系统默认应用沿用现有文件类型白名单。 [桌面动作实现](electron/file-preview-actions.ts) · [图标读取](electron/preview-application-icons.ts) · [工具栏实现](src/native-preview-file-actions.tsx) · [桌面产品手册](../../docs/handbook/clients/desktop/README.md#办公文件基础操作) · [窗口回归](test/isolated/office-readonly-host.test.ts) · [取舍](../../.agents/notes/implemented/feature/2026-11-30-file-preview-open-actions.md)
 

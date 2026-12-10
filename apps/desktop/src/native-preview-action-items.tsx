@@ -35,10 +35,12 @@ export function NativePreviewActionItems({
       : glyphs.default;
     return (
       <Fragment key={value}>
-        {value === 'reveal' && <DropdownMenuSeparator />}
+        {value === 'terminal' && <DropdownMenuSeparator />}
         <DropdownMenuItem disabled={disabled} onSelect={() => onSelect(value)}>
-          <span className="native-preview-open-item-icon" aria-hidden="true">
-            {icon ? (
+          <span className="native-preview-open-item-icon" data-action={value} aria-hidden="true">
+            {value === 'default' ? (
+              <span className="native-system-default-app-icon" />
+            ) : icon ? (
               <img alt="" src={icon} width="16" height="16" />
             ) : (
               <svg

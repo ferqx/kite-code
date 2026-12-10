@@ -189,7 +189,7 @@ test('General shows detected applications with icons and selects a detected targ
   const editors: string[] = [];
   const discovered = 'app:0123456789abcdef0123456789abcdef';
   const icon = 'data:image/png;base64,AA==';
-  const systemIcon = '.settings-file-application-icon-system';
+  const systemIcon = '.native-system-default-app-icon';
   const bridge = {
     watch: () => () => {},
     async request(request: NativeRequest) {

@@ -2,6 +2,8 @@ import { stat } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { app, type NativeImage } from 'electron';
 import type { PreviewApplicationIcons } from '../src/native-preview-menu-bridge';
+import { readMacPreviewUtilityApplications } from './desktop-application-discovery';
+import type { NativeProcessOwner } from './native-processes';
 
 function iconData(image: NativeImage | undefined) {
   if (!image || image.isEmpty()) return;
@@ -41,21 +43,34 @@ async function vscodeIcon() {
 }
 
 /** Resolve only fixed applications. The menu receives bounded PNGs and no local paths. */
-export async function readPreviewApplicationIcons(): Promise<PreviewApplicationIcons> {
+export async function readPreviewApplicationIcons(
+  processes: NativeProcessOwner,
+): Promise<PreviewApplicationIcons> {
   const systemRoot = process.env.SystemRoot ?? '';
   const win32 = process.platform === 'win32' && isAbsolute(systemRoot);
-  const [vscode, terminal, wsl] = await Promise.all([
+  const [vscode, terminal, wsl, reveal, utilities] = await Promise.all([
     vscodeIcon().catch(() => undefined),
     win32
       ? desktopApplicationIcon(join(systemRoot, 'System32', 'cmd.exe')).catch(() => undefined)
-      : process.platform === 'darwin'
-        ? desktopApplicationIcon('/System/Applications/Utilities/Terminal.app').catch(
-            () => undefined,
-          )
-        : undefined,
+      : undefined,
     win32
       ? desktopApplicationIcon(join(systemRoot, 'System32', 'wsl.exe')).catch(() => undefined)
       : undefined,
+    win32
+      ? desktopApplicationIcon(join(systemRoot, 'explorer.exe')).catch(() => undefined)
+      : undefined,
+    process.platform === 'darwin'
+      ? readMacPreviewUtilityApplications(processes).catch(() => [])
+      : [],
   ]);
-  return { vscode, terminal, wsl };
+  return {
+    vscode,
+    terminal:
+      terminal ??
+      utilities.find(({ identity }) => identity.toLowerCase() === 'com.apple.terminal')?.icon,
+    wsl,
+    reveal:
+      reveal ??
+      utilities.find(({ identity }) => identity.toLowerCase() === 'com.apple.finder')?.icon,
+  };
 }
