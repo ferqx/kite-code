@@ -110,6 +110,12 @@ function toolFailureTitle(message: Message): string | undefined {
 
 function toolTitle(message: Message): string {
   if (message.failureTitle && confirmedToolFailure(message)) return message.failureTitle;
+  if (
+    message.toolName === 'edit_file' &&
+    message.status === 'completed' &&
+    message.fileEditBatchAppliedMember
+  )
+    return '已编辑';
   const label = toolActionTitle(message);
   if (
     message.toolName === 'web_search' &&

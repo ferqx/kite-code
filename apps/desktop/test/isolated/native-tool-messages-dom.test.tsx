@@ -4082,12 +4082,12 @@ test('reconciled unknown tool receipts require the original call and exact saved
   ).toMatchObject({ status: 'outcome_unknown', executionId: execution.id });
 });
 
-test('persisted same-file batch companions are neutral without masking real failures', async () => {
+test('persisted same-file batch companions show the verified outcome without a second dispatch', async () => {
   const leaderId = 'approved-batch-leader';
   const input = { path: 'shared.ts', find: 'old', replace: 'new' };
   const fact = (
     id: string,
-    status: 'failed' | 'outcome_unknown',
+    status: 'succeeded' | 'failed' | 'outcome_unknown',
     body: string,
     details: Record<string, string>,
     authorization?: Execution['authorization'],
@@ -4150,6 +4150,23 @@ test('persisted same-file batch companions are neutral without masking real fail
   expect(
     fact('conflict', 'failed', 'Conflict', { ...denial, code: 'file_baseline_conflict' }).status,
   ).toBe('failed');
+  const { code: _code, ...applied } = denial;
+  const edits = [
+    fact(leaderId, 'succeeded', 'Original leader receipt', {}, { dispatched: true }),
+    ...['edit-2', 'edit-3'].map((id) =>
+      fact(id, 'succeeded', 'Original companion receipt', applied, { dispatched: false }),
+    ),
+  ];
+  expect(edits.slice(1).map((row) => row.dispatchCommitted)).toEqual([false, false]);
+  expect(
+    fact(
+      'wrong-leader',
+      'succeeded',
+      'Original receipt',
+      { ...applied, leaderExecutionId: 'wrong-leader' },
+      { dispatched: false },
+    ).fileEditBatchAppliedMember,
+  ).toBeUndefined();
 
   const leader = fact(
     leaderId,
@@ -4192,6 +4209,26 @@ test('persisted same-file batch companions are neutral without masking real fail
     ]);
     expect(f.host.querySelector('[data-status="error"], [aria-label="工具异常详情"]')).toBeNull();
     expect(f.host.textContent).not.toMatch(/未执行|Original companion receipt/);
+    await act(async () =>
+      f.root.render(
+        <>
+          {edits.map((row) => (
+            <ToolActivity
+              key={row.id}
+              messages={[row]}
+              onToggle={() => {}}
+              renderChildren={() => null}
+              inTrace
+            />
+          ))}
+        </>,
+      ),
+    );
+    expect(
+      [...f.host.querySelectorAll('.tool-edit-heading .tool-label')].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(['已编辑', '已编辑', '已编辑']);
   } finally {
     await f.close();
   }

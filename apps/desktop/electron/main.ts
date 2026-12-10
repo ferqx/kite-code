@@ -69,6 +69,7 @@ import {
 import { createNativeMarketplace } from './native-marketplace';
 import { createNativeModalIpc } from './native-modal-ipc';
 import { createNativePreviewMenuHost } from './native-preview-menu-host';
+import { NativeProcessOwner } from './native-processes';
 import {
   createNativeRootWindow,
   type NativeRootWindow,
@@ -105,6 +106,7 @@ import { NativeTrajectoryFiles } from './trajectory-files';
 import { createTrajectoryOfflineWindow } from './trajectory-offline-window';
 import { loadWindowsAccess } from './windows-access';
 import { registerWindowsDesktopInstance } from './windows-desktop-instance';
+import { openFromWindowsDesktop, windowsDesktopUrlLimit } from './windows-desktop-shell';
 import {
   acquireWindowsNativeCandidate,
   parseWindowsNativeHandoff,
@@ -185,6 +187,23 @@ const windowsAsset =
     : undefined);
 app.setName('kite-native');
 if (process.platform === 'win32') app.setAppUserModelId('dev.kite-code.native');
+const windowsApplicationHelpers =
+  process.platform === 'win32' ? new NativeProcessOwner() : undefined;
+async function openDesktopExternal(url: string): Promise<void> {
+  if (!windowsApplicationHelpers) return shell.openExternal(url);
+  // Preserve the Windows external URL limit, including for already-validated browser links.
+  if (url.length > windowsDesktopUrlLimit) throw Error('windows_desktop_open_failed');
+  await openFromWindowsDesktop(windowsApplicationHelpers, url);
+}
+async function openDesktopPath(path: string): Promise<string> {
+  if (!windowsApplicationHelpers) return shell.openPath(path);
+  try {
+    await openFromWindowsDesktop(windowsApplicationHelpers, path);
+    return '';
+  } catch {
+    return 'windows_desktop_open_failed';
+  }
+}
 let window: NativeRootWindow | undefined, caller: NativeCaller | undefined;
 type SessionWindowTarget = Readonly<{ storeId: string; sessionId: string }>;
 type ExtraSessionWindow = {
@@ -668,6 +687,7 @@ function stopNativeProcess(code = 0): void {
 function finishNativeProcess(code = 0): void {
   if (exitAllowed || stoppingNativeProcess) return;
   const deadlineAbort = new AbortController();
+  const desktopOpenHelpersClosed = windowsApplicationHelpers?.close();
   // Start the hard deadline at the request, before presentation retirement.
   const settlement = settleDesktopQuit({
     signal: deadlineAbort.signal,
@@ -675,7 +695,7 @@ function finishNativeProcess(code = 0): void {
       if (exitAllowed) return;
       await developmentReload?.catch(() => {});
       if (exitAllowed) return;
-      await Promise.all([disposeImageDisplay(), closeNativeResources()]);
+      await Promise.all([disposeImageDisplay(), closeNativeResources(), desktopOpenHelpersClosed]);
     },
   });
   setQuitting();
@@ -1110,7 +1130,7 @@ function createDesktopRoot(
       theme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
       createView: () => createModalView('settings'),
       openRepository: (url) => {
-        void shell.openExternal(url).catch(() => {
+        void openDesktopExternal(url).catch(() => {
           if (window && !window.isDestroyed())
             dialog.showErrorBox('无法打开链接', '无法打开浏览器，请检查系统默认浏览器设置后重试。');
         });
@@ -1250,7 +1270,7 @@ function createDesktopRoot(
         secondary?.closed();
       }
     });
-    registerNativeExternalLinks(window, rendererUrl);
+    registerNativeExternalLinks(window, rendererUrl, openDesktopExternal);
     window.webContents.on('will-attach-webview', (event) => event.preventDefault());
     window.webContents.on('will-navigate', (event, url) => {
       if (url.split('#')[0] !== rendererUrl) event.preventDefault();
@@ -1382,8 +1402,8 @@ function createDesktopRoot(
     const previewFiles = {
       downloadsDirectory: () => app.getPath('downloads'),
       showItemInFolder: (path: string) => shell.showItemInFolder(path),
-      openPath: (path: string) => shell.openPath(path),
-      openExternal: (url: string) => shell.openExternal(url),
+      openPath: openDesktopPath,
+      openExternal: openDesktopExternal,
       async vscodeExecutable() {
         return (await app.getApplicationInfoForProtocol('vscode://')).path;
       },
@@ -1420,7 +1440,7 @@ function createDesktopRoot(
         )
           throw Error('native_draining');
       },
-      openEditorUrl: (url) => shell.openExternal(url),
+      openEditorUrl: openDesktopExternal,
       previewFiles,
       desktopWorktreeSettings(host, directory) {
         if (

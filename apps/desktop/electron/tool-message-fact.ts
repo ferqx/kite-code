@@ -951,18 +951,15 @@ export function nativeToolMessageFact({
   )
     call = undefined;
   const details = object(result.details);
-  // This structured receipt is written by the Store's atomic batch settlement for
-  // companion calls. Never infer a denial from result text or assign a second approval.
-  const fileEditBatchRejectedMember =
+  // Companion calls have their own receipt for the one atomic publication.
+  const fileEditBatchMember =
     execution.definitionId === 'files.edit' &&
     execution.definitionVersion === '2' &&
-    execution.status === 'failed' &&
     execution.authorization?.dispatched !== true &&
     !execution.authorization?.human &&
     typeof execution.toolCallId === 'string' &&
     execution.toolCallId === message.toolCallId &&
     details?.kind === 'file_edit_batch@1' &&
-    details.code === 'approval_denied' &&
     typeof details.leaderExecutionId === 'string' &&
     details.leaderExecutionId !== '' &&
     details.leaderExecutionId !== execution.id &&
@@ -1446,7 +1443,12 @@ export function nativeToolMessageFact({
     ...(result.modelImages !== undefined ? { images: nativeToolImages(execution) } : {}),
     ...reinspection,
     ...(decisionRefresh ? { decisionRefresh } : {}),
-    ...(fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
+    ...(fileEditBatchMember && execution.status === 'succeeded' && details.code === undefined
+      ? { fileEditBatchAppliedMember: true }
+      : {}),
+    ...(fileEditBatchMember && execution.status === 'failed' && details.code === 'approval_denied'
+      ? { fileEditBatchRejectedMember: true }
+      : {}),
     ...(mcpLogin ? { mcpLogin } : {}),
     ...(mcpLoginFailure ? { mcpLoginFailure } : {}),
     ...(fileMissing ? { fileMissing: true } : {}),

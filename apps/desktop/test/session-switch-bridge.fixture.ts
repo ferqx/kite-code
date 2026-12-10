@@ -120,6 +120,7 @@ export function sessionSwitchBridge(
       id: string;
       status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
       isActive: boolean;
+      sortAt?: number;
     }
   >(
     sessions.map((session) => [
@@ -927,8 +928,9 @@ export function sessionSwitchBridge(
       sessionId: string,
       status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted',
       id = `run-${sessionId}`,
+      sortAt?: number,
     ) {
-      turns.set(sessionId, { id, status, isActive: status === 'running' });
+      turns.set(sessionId, { id, status, isActive: status === 'running', sortAt });
       revision++;
       send();
     },

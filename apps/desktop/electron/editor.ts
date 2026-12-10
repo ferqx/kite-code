@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path
 import { pathToFileURL } from 'node:url';
 import type { DesktopEditor } from '../src/file-changes-bridge';
 import type { NativeProcessOwner } from './native-processes';
+import { openFromWindowsDesktop, windowsDesktopUrlLimit } from './windows-desktop-shell';
 
 function checkFilePath(supplied: string) {
   if (
@@ -62,7 +63,6 @@ export function messageFileTarget(workspace: string, supplied: string): string {
 export type EditorHandoff = {
   openUrl(url: string): Promise<void>;
   vscodeExecutable?: string;
-  launchExternal?: typeof launchDesktopProcess;
 };
 
 function vscodeFileUrl(target: string, line?: number): string {
@@ -96,27 +96,22 @@ export async function openEditor(
 ): Promise<void> {
   if (process.platform === 'win32' && editor === 'vscode') {
     const registered = handoff?.vscodeExecutable;
-    if (
-      !handoff ||
-      !registered ||
-      !isAbsolute(registered) ||
-      basename(registered).toLowerCase() !== 'code.exe'
-    )
+    if (!registered || !isAbsolute(registered) || basename(registered).toLowerCase() !== 'code.exe')
       throw Error('文件编辑器不可用。');
     const executable = realpathSync.native(registered);
     if (basename(executable).toLowerCase() !== 'code.exe' || !statSync(executable).isFile())
       throw Error('文件编辑器不可用。');
     const url = vscodeFileUrl(target, line);
     // Windows external protocol handoffs are limited to 2,081 URL characters.
-    if (url.length <= 2081) {
-      await handoff.openUrl(url);
+    if (url.length <= windowsDesktopUrlLimit) {
+      await openFromWindowsDesktop(processes, url);
     } else {
       // An encoded file path can exceed the URL limit while its argv still fits.
-      const args =
+      const argumentsLine =
         line === undefined
-          ? ['--reuse-window', '--', target]
-          : ['--reuse-window', '--goto', '--', `${target}:${line}:1`];
-      await (handoff.launchExternal ?? launchDesktopProcess)(executable, args, dirname(executable));
+          ? `--reuse-window -- "${target}"`
+          : `--reuse-window --goto -- "${target}:${line}:1"`;
+      await openFromWindowsDesktop(processes, executable, argumentsLine, dirname(executable));
     }
     return;
   }

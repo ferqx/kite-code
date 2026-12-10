@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, rename, rm, rmdir } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { FilePreviewCopyAction } from '../src/file-preview-actions';
 import { launchDesktopProcess, openEditor } from './editor';
 import type { LocalFilePreview } from './local-file-preview';
 import type { NativeProcessOwner } from './native-processes';
 import { canOpenOutputInApp, createOutputCopyPath } from './output-files';
 import type { NativeUploadedFilePreview } from './uploaded-file-preview';
+import { openFromWindowsDesktop, windowsSystemDirectory } from './windows-desktop-shell';
 
 export type PreviewFileHost = {
   downloadsDirectory(): string;
@@ -44,9 +45,7 @@ export async function openPreviewFile(
         vscodeExecutable,
       });
     } else if (process.platform === 'win32') {
-      const systemRoot = process.env.SystemRoot ?? '';
-      if (!isAbsolute(systemRoot)) throw Error('preview_application_unavailable');
-      const system = join(systemRoot, 'System32');
+      const system = windowsSystemDirectory();
       if (action === 'wsl') {
         const distro = processes.start(
           join(system, 'reg.exe'),
@@ -66,34 +65,12 @@ export async function openPreviewFile(
         if ((await distro.result) !== 0) throw Error('preview_application_unavailable');
       }
       check();
-      // Start a visible system console. A detached Electron child with ignored stdio
-      // cannot supply an interactive console on Windows.
-      const argumentsList = action === 'wsl' ? '' : " -ArgumentList '/d'";
-      const command = processes.start(
-        join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `$ErrorActionPreference = 'Stop'; Start-Process -FilePath $env:KITE_PREVIEW_TERMINAL -WorkingDirectory $env:KITE_PREVIEW_DIRECTORY${argumentsList}`,
-        ],
-        {
-          cwd: system,
-          env: {
-            ...process.env,
-            KITE_PREVIEW_TERMINAL: join(system, action === 'wsl' ? 'wsl.exe' : 'cmd.exe'),
-            KITE_PREVIEW_DIRECTORY: directory,
-          },
-          windowsHide: true,
-          stdio: 'ignore',
-        },
-        {
-          timeoutMs: 10_000,
-          timeoutError: 'preview_application_unavailable',
-          launchError: 'preview_application_unavailable',
-        },
+      await openFromWindowsDesktop(
+        processes,
+        join(system, action === 'wsl' ? 'wsl.exe' : 'cmd.exe'),
+        action === 'wsl' ? '' : '/d',
+        directory,
       );
-      if ((await command.result) !== 0) throw Error('preview_application_unavailable');
     } else if (action === 'terminal' && process.platform === 'darwin') {
       const command = processes.start(
         '/usr/bin/open',

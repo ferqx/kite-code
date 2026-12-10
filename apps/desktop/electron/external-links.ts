@@ -1,8 +1,12 @@
-import { dialog, shell } from 'electron';
+import { dialog } from 'electron';
 import type { NativeRootWindow } from './native-root-window';
 
 /** Hand web links to the OS without allowing a new privileged app window. */
-export function registerNativeExternalLinks(window: NativeRootWindow, rendererUrl: string): void {
+export function registerNativeExternalLinks(
+  window: NativeRootWindow,
+  rendererUrl: string,
+  openExternal: (url: string) => Promise<void>,
+): void {
   const current = () =>
     !window.isDestroyed() && window.webContents.mainFrame.url.split('#')[0] === rendererUrl;
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -16,7 +20,7 @@ export function registerNativeExternalLinks(window: NativeRootWindow, rendererUr
     if (!target.hostname || target.username || target.password) return { action: 'deny' };
     setImmediate(() => {
       if (!current()) return;
-      void shell.openExternal(target.href).catch(() => {
+      void openExternal(target.href).catch(() => {
         if (current())
           dialog.showErrorBox('无法打开链接', '无法打开浏览器，请检查系统默认浏览器设置后重试。');
       });

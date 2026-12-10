@@ -14,11 +14,15 @@ Status: implemented
 
 原 Git 十五秒 deadline、stdout／stderr 各1 MiB、严格 UTF-8、分支身份／保护根／活动任务／脏文件守卫保持；editor 原十秒及准确当前项目普通文件、封闭 editor 枚举、原 frame 门禁保持。timeout、启动错误或输出超限保首次 failure，实际 close 才结算；kill false／throw 仍等待，不伪造清理成功或用迟到 exit0覆盖失败。直接 ChildProcess handle 自身绑定真实启动，不按数值 PID发现或清理任意进程。
 
-范围仅为 Main 直接拥有的 Git 与 `/usr/bin/open` launcher。系统交接的编辑器应用属于 external，不由名称扫描或强杀；该边界不构成任意 Git 后代、全部 Runtime census、Bun counters 或 RSS 稳定性资格。当前实现／验证归 [Native owner](../../../../apps/desktop/README.md#原窗口关闭与退出收尾)，准确执行归[本轮进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10native-普通用户操作的所属-helper-收尾)。
+范围仅为 Main 直接拥有的 Git 和编辑器交接 helper。系统交接的编辑器应用属于 external，不由名称扫描或强杀；该边界不构成任意 Git 后代、全部 Runtime census、Bun counters 或 RSS 稳定性资格。当前实现／验证归 [Native owner](../../../../apps/desktop/README.md#原窗口关闭与退出收尾)，准确执行归[本轮进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10native-普通用户操作的所属-helper-收尾)。
 
 2026-10-12 补充：Main 在开始退出及取消退出时沿原固定 channel 发闭合生命周期通知。renderer 用私有 epoch 撤销旧状态、全局目录、选择和草稿读取的展示归属，暂停自动刷新；取消后沿同一 generation 恢复读取和原草稿。正在选择时的暂空输入不覆盖原缓存。资源仍由原 Caller 和 Main 顺序收束，通知没有提前 detach／close 或新业务 authority；已提交 mutation 的未知结果不纳入只读失效。
 
 2026-12-01 补充：[桌面 Git Worker](../architecture/2026-11-09-visible-workspace-diff-refresh.md) 持有 Git 的原生进程句柄和工作区监听。编辑器 launcher 沿用 Main 所属的进程 owner。Caller 关闭同时等待 Worker 退出和 Main helper 收束，以上实际 close、首次错误与外部应用边界继续适用。
+
+2026-12-10 补充 Windows VS Code 交接。当前 Explorer 桌面负责启动编辑器，Kite 只负责限时的交接 helper。普通 URI 和超长路径走同一进程边界。原来源校验、VS Code 的窗口选择及文件确认继续适用。 [Desktop owner](../../../../apps/desktop/README.md#原消息文件路径与常规摘要)
+
+系统默认应用、浏览器、工作区文件夹和终端后续复用同一 Windows 交接。终端接收原文件目录，系统外链与默认应用由 Main 收束交接 helper。会话拥有的编辑器与终端 helper 沿 Caller 生命周期收束。 [共享 Windows 交接](../../../../apps/desktop/electron/windows-desktop-shell.ts)
 
 ## Alternatives considered
 
@@ -26,6 +30,7 @@ Status: implemented
 - 仅等待 Conversation sending：准备页只读 probe 与文件 opener 不属于该提交，不能覆盖完整原入口；使用同一个 Caller owner，并保读取的 scope 撤销。
 - 按 PID／应用名发现并终止外部编辑器：超出 Main 直接所有权，且可能触及用户已有应用；只使用原可信 ChildProcess handle。
 - 把每类 helper 建成新公共 Job／收据／长期测试窗口：这些是 Main 内部用户操作，现有 Caller、Node close 与原退出 settlement 已能承载；未新增公共协议或持久格式。
+- 继续由 Kite 直接交接 Windows 文件协议时，冷启动实测把 `Code.exe` 留在 Kite 的进程树中，还向编辑器传递了 Kite 的启动环境。改由 Explorer 接手可让编辑器使用桌面会话的环境和生命周期。
 
 - 按 `native_draining` 统一吞所有错误：会掩盖当前真实故障或已提交写入的未知回执；只撤销 Main 已明确退出所失效的读取展示归属，当前错误继续报告。
 

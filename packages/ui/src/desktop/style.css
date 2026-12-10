@@ -2383,7 +2383,7 @@ body {
   padding-inline-end: 4px;
   background: transparent;
 }
-.kite-client .session-heading:hover .session-unread-dot {
+.kite-client .session-heading:hover .session-row > :is(.session-unread-dot, [data-slot="spinner"]) {
   display: none;
 }
 .kite-client .space-heading .sidebar-actions {

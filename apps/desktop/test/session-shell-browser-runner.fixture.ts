@@ -132,6 +132,7 @@ declare global {
     permissionSwitch: {
       release(success: boolean): void;
       readback(): void;
+      advancePermissionRevision(): void;
       confirm(accepted: boolean): void;
       awaitingConfirmation(): boolean;
       finishTrace(): ReturnType<Window['permissionSwitch']['sample']>[];
@@ -747,6 +748,10 @@ try {
               modeRefreshing = false;
               fixture.notifyPermissions();
             },
+            advancePermissionRevision: () => {
+              projectedRevision++;
+              observation = observation! + 1;
+            },
             awaitingConfirmation: () => !!confirm,
             confirm: (accepted) => {
               const complete = confirm;
@@ -928,6 +933,47 @@ try {
           assert.equal(frame.messages, beforePermission.messages);
           assert.equal(frame.value, '权限切换草稿 雪🙂');
           assert.deepEqual(frame.unrelatedReads, []);
+        }
+        if (permissionSwitchOnly) {
+          const selectedMode = async (busy: boolean, attempts: number) => {
+            await page.waitForFunction(
+              ({ busy, attempts }) => {
+                const frame = window.permissionSwitch.sample();
+                return (
+                  frame.label === '工作区内修改' &&
+                  frame.busy === busy &&
+                  frame.attempts === attempts
+                );
+              },
+              { busy, attempts },
+            );
+            const frame = await page.evaluate(() => window.permissionSwitch.sample());
+            assert(frame.same && frame.permissionVisible && !frame.disabled);
+            assert.equal(frame.value, '权限切换草稿 雪🙂');
+          };
+          // Main keeps the same session visible while an execution event refreshes its View.
+          await page.evaluate(() => window.sessionShellFixture.refresh(true));
+          await permission.and(page.locator('[aria-busy="true"]')).waitFor();
+          await permission.click({ timeout: 2000 });
+          await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
+          await selectedMode(true, 3);
+          await page.evaluate(() => window.sessionShellFixture.refresh(false));
+          await selectedMode(true, 4);
+          await page.evaluate(() => window.permissionSwitch.release(true));
+          await selectedMode(false, 4);
+          assert.equal(await editor.inputValue(), '权限切换草稿 雪🙂');
+
+          await page.evaluate(() => window.sessionShellFixture.refresh(true));
+          await permission.and(page.locator('[aria-busy="true"]')).waitFor();
+          await permission.click({ timeout: 2000 });
+          await page.getByRole('menuitemradio', { name: /自动审核/ }).click();
+          await page.waitForFunction(() => window.permissionSwitch.sample().label === '自动审核');
+          await page.evaluate(() => {
+            window.permissionSwitch.advancePermissionRevision();
+            window.sessionShellFixture.refresh(false);
+          });
+          await selectedMode(false, 4);
+          await page.getByText('权限状态已变化，请按最新模式重新选择。', { exact: true }).waitFor();
         }
         await editor.fill('');
         await page.locator('.composer-context-usage').hover();

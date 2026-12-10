@@ -2182,6 +2182,32 @@ async function rowActionColors(action: Locator) {
   });
 }
 
+async function verifySpinnerAfterReorder(page: Page, url: string) {
+  await page.goto(`${url}?turn-notifications=1`);
+  const rows = page.locator('.session-row');
+  const running = page.locator('.session-row [aria-label="会话运行中"]');
+  await rows.first().waitFor();
+  await page.evaluate(() => {
+    window.sessionShellFixture.setTurn('a', 'running', 'run-a', 1000);
+    window.sessionShellFixture.setTurn('b', 'completed');
+  });
+  await expect(running).toHaveCount(1);
+  const before = await running.elementHandle();
+  await page.evaluate(() => window.sessionShellFixture.setTurn('b', 'running', 'later-b', 2000));
+  await expect(rows.first()).toHaveAttribute('aria-label', 'Session B');
+  await expect(running).toHaveCount(2);
+  assert.equal(await before?.evaluate((node) => node.isConnected), true);
+  const frames = await running.evaluateAll(async (nodes) => {
+    const result = [];
+    for (let frame = 0; frame < 6; frame++) {
+      await new Promise(requestAnimationFrame);
+      result.push(nodes.map((node) => node.getAnimations()[0]?.currentTime));
+    }
+    return result;
+  });
+  assert.ok(frames.every(([first, second]) => typeof first === 'number' && first === second));
+}
+
 async function verifySessionRowLoading(page: Page) {
   const row = page.locator('.session-row[aria-label="Session B"]');
   const spinner = row.locator('[data-slot="spinner"][aria-label="会话运行中"]');
@@ -2205,6 +2231,11 @@ async function verifySessionRowLoading(page: Page) {
     assert.ok(times.every(({ time }) => time === times[0]?.time));
   };
   await verifySharedPhase();
+  await page.evaluate(() => window.sessionShellFixture.setTurn('b', 'completed'));
+  await spinner.waitFor({ state: 'detached' });
+  await page.evaluate(() => window.sessionShellFixture.setTurn('b', 'running', 'later-b'));
+  await spinner.waitFor();
+  await verifySharedPhase();
   assert.ok(
     await row.evaluate((node) => node.clientWidth === node.parentElement!.clientWidth),
     'the session button fills the whole row',
@@ -2214,18 +2245,26 @@ async function verifySessionRowLoading(page: Page) {
   await expect(spinner).toHaveCSS('width', '14px');
   await expect(spinner).toHaveCSS('animation-name', 'loading-ring-rotate');
   const bounds = await title.boundingBox();
+  assert.ok(bounds);
   const position = await loadingPosition();
-  const sample = async (phase: string) => {
-    const loading = await spinner.isVisible();
-    assert.equal(loading, true, phase);
-    assert.deepEqual(await loadingPosition(), position, phase);
-    assert.deepEqual(await title.boundingBox(), bounds, phase);
+  const sample = async (phase: string, loading = true) => {
+    if (loading) {
+      await expect(spinner).toBeVisible();
+      assert.deepEqual(await loadingPosition(), position, phase);
+      assert.deepEqual(await title.boundingBox(), bounds, phase);
+    } else {
+      await expect(spinner).toHaveCSS('display', 'none');
+      const hovered = await title.boundingBox();
+      assert.ok(hovered);
+      assert.deepEqual(hovered, { ...bounds, width: hovered.width }, phase);
+      assert.ok(hovered.width > bounds.width, 'the hidden indicator releases its space');
+    }
     assert.equal(await row.getAttribute('aria-description'), '正在工作', phase);
     return { phase, loading };
   };
   const phases = [await sample('idle')];
   await row.hover();
-  phases.push(await sample('hovered'));
+  phases.push(await sample('hovered', false));
   assert.equal(
     await page.locator('.session-row[aria-label="Session A"] [data-slot="spinner"]').isVisible(),
     true,
@@ -2622,6 +2661,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
     const errors: string[] = [];
     page.on('pageerror', (cause) => errors.push(cause.message));
     try {
+      await verifySpinnerAfterReorder(page, url);
       await page.goto(`${url}?worktree-navigation=1&manage-sessions=1`);
       await page.waitForFunction(() => {
         const model = document.querySelector<HTMLButtonElement>('[data-model-trigger]');

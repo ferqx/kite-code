@@ -643,6 +643,7 @@ export function desktopToolMessage(
       | 'ask'
       | 'authorization'
       | 'decisionRefresh'
+      | 'fileEditBatchAppliedMember'
       | 'fileEditBatchRejectedMember'
       | 'mcpLogin'
       | 'mcpLoginFailure'
@@ -758,6 +759,7 @@ export function desktopToolMessage(
     ...(webFetchBatch ? { webFetchBatch } : {}),
     ...(mcpSearchTool && fact.mcpSearch ? { mcpSearch: fact.mcpSearch } : {}),
     settled: !['planned', 'dispatching', 'running'].includes(fact.status),
+    ...(fact.fileEditBatchAppliedMember ? { fileEditBatchAppliedMember: true } : {}),
     ...(fact.fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
     ...desktopToolPresentation(fact),
     ...(fact.status === 'failed' && !shell && !verifiedNativeAgentUnstartedSpawn(fact)

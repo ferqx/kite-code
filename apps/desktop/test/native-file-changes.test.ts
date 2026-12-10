@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import {
   mkdirSync,
   mkdtempSync,
@@ -19,9 +21,11 @@ import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import { directoryLink } from '../../../tests/fixtures/test-filesystem';
 import { editorFileTarget, openEditor } from '../electron/editor';
 import { NativeFileChanges, nativeFileReceiptFacts } from '../electron/file-changes';
+import { openPreviewFile, type PreviewFileHost } from '../electron/file-preview-actions';
 import type { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest, registerNativeIpc } from '../electron/native-ipc';
 import { NativeProcessOwner } from '../electron/native-processes';
+import { openFromWindowsDesktop } from '../electron/windows-desktop-shell';
 import type { NativeFileChangeScope } from '../src/file-changes-bridge';
 import { type NativeReply, nativeChannel } from '../src/native-bridge';
 import { nativePreviewLayoutChannel } from '../src/native-preview-layout-bridge';
@@ -499,42 +503,63 @@ test('finite editor IPC confines receipt and clicked Markdown targets and rechec
 });
 
 test.skipIf(process.platform !== 'win32')(
-  'Windows delegates VS Code URLs and uses the verified editor for paths over the URL limit',
+  'Windows asks Explorer to open VS Code on every click including after a failed handoff',
   async () => {
     const directory = mkdtempSync(join(tmpdir(), 'kite-vscode-handoff-'));
     const registered = join(directory, 'Code.exe');
     const target = 'D:\\repo\\space #%雪.ts';
-    const opened: string[] = [];
-    const launched: { executable: string; args: string[]; cwd: string }[] = [];
+    const launched: { file?: string; argumentsLine?: string; directory?: string }[] = [];
     const longTarget = join('D:/repo', '雪'.repeat(235) + '.ts');
     writeFileSync(registered, 'This fixture is not an executable.');
-    const processes = new NativeProcessOwner(() => {
-      throw new Error('unexpected owned editor process');
+    let exitCode = 0;
+    const processes = new NativeProcessOwner((executable, args, options) => {
+      expect(executable).toBe(
+        join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      );
+      expect(options.windowsHide).toBe(true);
+      expect(args.at(-1)).toContain('$shell.Windows().Item([uint32]8)');
+      expect(args.at(-1)).toContain('$desktop.Document.Application.ShellExecute(');
+      launched.push({
+        file: options.env?.KITE_DESKTOP_OPEN_FILE,
+        argumentsLine: options.env?.KITE_DESKTOP_OPEN_ARGS,
+        directory: options.env?.KITE_DESKTOP_OPEN_DIRECTORY,
+      });
+      const child = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => child.emit('close', exitCode));
+      return child;
     });
     const handoff = {
       vscodeExecutable: registered,
-      async openUrl(url: string) {
-        opened.push(url);
-      },
-      async launchExternal(executable: string, args: string[], cwd: string) {
-        launched.push({ executable, args, cwd });
+      async openUrl() {
+        throw Error('unexpected direct protocol handoff');
       },
     };
     try {
       await openEditor('vscode', target, processes, undefined, handoff);
       await openEditor('vscode', target, processes, 94, handoff);
+      exitCode = 1;
+      await expect(openEditor('vscode', target, processes, 94, handoff)).rejects.toThrow(
+        'windows_desktop_open_failed',
+      );
+      exitCode = 0;
+      await openEditor('vscode', target, processes, 94, handoff);
       await openEditor('vscode', longTarget, processes, undefined, handoff);
       await openEditor('vscode', longTarget, processes, 94, handoff);
+      const url = 'vscode://file/D:/repo/space%20%23%25%E9%9B%AA.ts';
       expect(launched).toEqual([
+        { file: url, argumentsLine: '', directory: '' },
+        { file: `${url}:94:1`, argumentsLine: '', directory: '' },
+        { file: `${url}:94:1`, argumentsLine: '', directory: '' },
+        { file: `${url}:94:1`, argumentsLine: '', directory: '' },
         {
-          executable: realpathSync.native(registered),
-          args: ['--reuse-window', '--', longTarget],
-          cwd: realpathSync.native(directory),
+          file: realpathSync.native(registered),
+          argumentsLine: `--reuse-window -- "${longTarget}"`,
+          directory: realpathSync.native(directory),
         },
         {
-          executable: realpathSync.native(registered),
-          args: ['--reuse-window', '--goto', '--', `${longTarget}:94:1`],
-          cwd: realpathSync.native(directory),
+          file: realpathSync.native(registered),
+          argumentsLine: `--reuse-window --goto -- "${longTarget}:94:1"`,
+          directory: realpathSync.native(directory),
         },
       ]);
       await expect(
@@ -543,14 +568,96 @@ test.skipIf(process.platform !== 'win32')(
           vscodeExecutable: join(directory, 'Other.exe'),
         }),
       ).rejects.toThrow('文件编辑器不可用');
-      expect(opened).toEqual([
-        'vscode://file/D:/repo/space%20%23%25%E9%9B%AA.ts',
-        'vscode://file/D:/repo/space%20%23%25%E9%9B%AA.ts:94:1',
-      ]);
+      expect(launched).toHaveLength(6);
     } finally {
       rmSync(registered);
       rmdirSync(directory);
     }
+  },
+);
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows desktop handoff reports a missing local path before asking Explorer to open it',
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'kite-missing-desktop-target-'));
+    let stderr = '';
+    const processes = new NativeProcessOwner((executable, args, options) => {
+      const child = spawn(executable, [...args], {
+        ...options,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr += chunk;
+      });
+      return child;
+    });
+    try {
+      await expect(
+        openFromWindowsDesktop(processes, join(directory, '[missing].txt')),
+      ).rejects.toThrow('windows_desktop_open_failed');
+      expect(stderr).toContain('Windows desktop target unavailable');
+    } finally {
+      await processes.close();
+      rmdirSync(directory);
+    }
+  },
+  15_000,
+);
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows preview terminals start in the verified file directory through Explorer',
+  async () => {
+    const system = join(process.env.SystemRoot!, 'System32');
+    const directory = 'D:\\project with spaces';
+    const file = join(directory, 'readme.txt');
+    const launched: (string | undefined)[][] = [];
+    let defaultDistro = false;
+    let rejectScope = false;
+    const processes = new NativeProcessOwner((executable, args, options) => {
+      const registry = executable === join(system, 'reg.exe');
+      if (registry) {
+        expect(args.slice(-2)).toEqual(['/v', 'DefaultDistribution']);
+      } else {
+        expect(executable).toBe(join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+        expect(args.at(-1)).toContain('$desktop.Document.Application.ShellExecute(');
+        launched.push([
+          options.env?.KITE_DESKTOP_OPEN_FILE,
+          options.env?.KITE_DESKTOP_OPEN_ARGS,
+          options.env?.KITE_DESKTOP_OPEN_DIRECTORY,
+        ]);
+      }
+      const child = new EventEmitter() as ChildProcess;
+      queueMicrotask(() => child.emit('close', registry && !defaultDistro ? 1 : 0));
+      return child;
+    });
+    const unused = () => {
+      throw Error('unexpected preview host action');
+    };
+    const host: PreviewFileHost = {
+      downloadsDirectory: unused,
+      openExternal: unused,
+      openPath: unused,
+      showItemInFolder: unused,
+      vscodeExecutable: unused,
+    };
+    const check = () => {
+      if (rejectScope) throw Error('stale_preview');
+    };
+    await openPreviewFile('terminal', file, host, processes, check);
+    await expect(openPreviewFile('wsl', file, host, processes, check)).rejects.toThrow(
+      'preview_application_unavailable',
+    );
+    defaultDistro = true;
+    const stale = openPreviewFile('wsl', file, host, processes, check);
+    rejectScope = true;
+    await expect(stale).rejects.toThrow('stale_preview');
+    rejectScope = false;
+    await openPreviewFile('wsl', file, host, processes, check);
+    expect(launched).toEqual([
+      [join(system, 'cmd.exe'), '/d', directory],
+      [join(system, 'wsl.exe'), '', directory],
+    ]);
+    await processes.close();
   },
 );
 

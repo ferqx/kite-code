@@ -14,6 +14,7 @@ import type { WebContents } from 'electron';
 import { createBrowserGrantRequestId } from '../../../service/src/desktop-browser-authorization';
 import type { BrowserGrantScope, NativeBrowserPageHost } from '../../electron/browser-page-host';
 import type { DevelopmentServiceReload } from '../../electron/development';
+import type { PreviewFileHost } from '../../electron/file-preview-actions';
 import { createNativeCallerGenerationOwner, NativeCaller } from '../../electron/native-caller';
 import { assertNativeSender } from '../../electron/native-ipc';
 import type { ScheduledTaskClock, ScheduledTaskRunner } from '../../electron/scheduled-task-runner';
@@ -100,6 +101,8 @@ async function mainFixture(
     errors: unknown[] = [];
   const dialogs: unknown[][] = [];
   const externalUrls: string[] = [];
+  const desktopTargets: string[] = [];
+  let previewFileHost: PreviewFileHost | undefined;
   let rejectExternalOpen = false;
   const presentationFailures = new Set<string>();
   let windowOpenHandler!: Parameters<WebContents['setWindowOpenHandler']>[0];
@@ -328,6 +331,11 @@ async function mainFixture(
       nativeTheme: Object.assign(new EventEmitter(), { shouldUseDarkColors: false }),
       Tray: FixtureTray,
     },
+    async openFromWindowsDesktop(_owner: unknown, target: string) {
+      desktopTargets.push(target);
+      if (/^https?:\/\//.test(target)) externalUrls.push(target);
+      if (rejectExternalOpen) throw Error('fixture_desktop_open_failed');
+    },
     selectProfile: () => ({
       dataRoot: root,
       profile: 'profile',
@@ -358,7 +366,9 @@ async function mainFixture(
       caller: typeof open;
       assertRequestAllowed?: (request: NativeRequest) => void;
       confirmWorkspaceRemoval: typeof confirmWorkspaceRemoval;
+      previewFiles: PreviewFileHost;
     }) => {
+      previewFileHost = options.previewFiles;
       requestGate = options.assertRequestAllowed;
       open = options.caller;
       confirmWorkspaceRemoval = options.confirmWorkspaceRemoval;
@@ -593,6 +603,8 @@ async function mainFixture(
     './private-data': exports(['openPrivateData']),
     './profile-access': exports(['acquireDesktopProfileAccess']),
     './windows-access': exports(['loadWindowsAccess']),
+    './windows-desktop-shell':
+      exports(['openFromWindowsDesktop']) + '\nexport const windowsDesktopUrlLimit = 2081;',
     './protected-path': exports(['canonicalProtectedPath']),
     './native-ipc':
       exports(['registerNativeIpc', 'assertNativeSender']) +
@@ -815,6 +827,8 @@ async function mainFixture(
     errors,
     dialogs,
     externalUrls,
+    desktopTargets,
+    openPath: (path: string) => previewFileHost!.openPath(path),
     failPresentation: (failure: string) => presentationFailures.add(failure),
     rejectExternalOpen: (reject: boolean) => {
       rejectExternalOpen = reject;
@@ -950,6 +964,15 @@ test('Main opens only web links from its current renderer and keeps app navigati
       'https://example.com/retry',
       'https://example.com/retry',
     ]);
+    if (process.platform === 'win32') {
+      expect(fixture.desktopTargets).toEqual(fixture.externalUrls);
+      const path = 'D:\\project\\document.docx';
+      fixture.rejectExternalOpen(true);
+      expect(await fixture.openPath(path)).toBe('windows_desktop_open_failed');
+      fixture.rejectExternalOpen(false);
+      expect(await fixture.openPath(path)).toBe('');
+      expect(fixture.desktopTargets.slice(-2)).toEqual([path, path]);
+    }
     fixture.openWindow('https://example.com/closed');
     fixture.destroyWindow();
     await drain();

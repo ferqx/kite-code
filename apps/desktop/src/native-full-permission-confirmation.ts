@@ -1,7 +1,9 @@
+import type { PermissionModeState } from '@kite-ai/client';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { NativeWindowBridge } from './native-bridge';
 
 let confirmationSequence = 0;
+type PermissionMode = PermissionModeState['mode'];
 
 type FullPermissionConfirmation = (options: {
   language: 'zh' | 'en';
@@ -38,17 +40,22 @@ export async function confirmNativeFullPermission(
   }
 }
 
-/** A session confirmation survives changes to the composer and its read gates. */
-export function useNativeSessionFullPermission(options: {
+/** Keep the user's choice through a refresh of the same session and permission revision. */
+export function useNativeSessionPermissionChoice(options: {
   confirm: FullPermissionConfirmation;
   scope: string | undefined;
   revision: string | undefined;
+  eligible: boolean;
   ready: boolean;
   unavailable: boolean;
-  apply(): void;
+  apply(mode: PermissionMode): void;
   onError(reason: 'dialog' | 'observation'): void;
 }) {
-  const { confirm, scope, revision, ready, unavailable, apply, onError } = options;
+  const { confirm, scope, revision, eligible, ready, unavailable, apply, onError } = options;
+  const observed = useRef<{ scope: string; revision: string } | undefined>(undefined);
+  const expectedRevision =
+    revision ?? (observed.current?.scope === scope ? observed.current?.revision : undefined);
+  const canChoose = eligible && !unavailable && !!scope && expectedRevision !== undefined;
   const active = useRef<
     | {
         scope: string;
@@ -58,7 +65,7 @@ export function useNativeSessionFullPermission(options: {
       }
     | undefined
   >(undefined);
-  const [phase, setPhase] = useState<'confirming' | 'confirmed'>();
+  const [phase, setPhase] = useState<'confirming' | PermissionMode>();
   function clear() {
     const previous = active.current;
     active.current = undefined;
@@ -73,29 +80,46 @@ export function useNativeSessionFullPermission(options: {
     [],
   );
   useLayoutEffect(() => {
+    if (!scope || unavailable) observed.current = undefined;
+    else if (revision !== undefined) observed.current = { scope, revision };
     const request = active.current;
     if (!request) return;
     if (request.scope !== scope || request.confirm !== confirm) {
       clear();
     } else if (unavailable || (revision !== undefined && request.revision !== revision)) {
       clear();
-      if (phase === 'confirmed') onError('observation');
-    } else if (phase === 'confirmed' && ready) {
+      if (phase && phase !== 'confirming') onError('observation');
+    } else if (phase && phase !== 'confirming' && ready) {
       clear();
-      apply();
+      apply(phase);
     }
   });
+  function begin() {
+    if (active.current || !canChoose || !scope || expectedRevision === undefined) return;
+    const request = {
+      scope,
+      revision: expectedRevision,
+      confirm,
+      controller: new AbortController(),
+    };
+    active.current = request;
+    return request;
+  }
   return {
-    pending: phase !== undefined,
+    canChoose,
+    pendingMode: phase === 'confirming' ? undefined : phase,
+    choose(mode: Exclude<PermissionMode, 'full'>) {
+      if (begin()) setPhase(mode);
+    },
+    pending: phase === 'confirming',
     async open(language: 'zh' | 'en') {
-      if (active.current || !ready || !scope || revision === undefined) return;
-      const request = { scope, revision, confirm, controller: new AbortController() };
-      active.current = request;
+      const request = begin();
+      if (!request) return;
       setPhase('confirming');
       try {
         const accepted = await confirm({ language, signal: request.controller.signal });
         if (active.current !== request) return;
-        if (accepted) setPhase('confirmed');
+        if (accepted) setPhase('full');
         else clear();
       } catch {
         if (active.current !== request) return;

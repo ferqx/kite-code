@@ -71,7 +71,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 [SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让首发行在正文准备期间取得唯一导航高亮，同时显示宿主提供的会话标题。宿主提供 `SessionSummary.pendingFirstSend` 时，侧栏展开所属项目并将临时行放在顶部，导航和管理动作在正式目录接管后才可用。两阶段用同一 Session ID 保留原行。正文的 `selected`、输入节点和操作准入继续由原链路控制。首次目录与回执的过程验证见[Desktop owner](../../apps/desktop/README.md#执行观察与操作准入)。
 
-宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。可见运行中的会话行通过同一个文档动画时间轴同步转圈，重新显示的转圈接回同一相位。减少动效设置沿原样式。
+宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。可见运行中的会话行通过同一个文档动画时间轴同步转圈。重新显示和列表重排触发的动画启动都接回同一相位。减少动效设置沿原样式。 [侧栏浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)
 
 [Conversation](src/desktop/Conversation.tsx) 允许宿主在首轮尚无 Run 时显示本地准备状态，使用同一原提交的展示键过渡到核实后的 Run。状态行位于所属轮次，接收宿主的模型派发事实，正文和已有过程按原顺序显示。自动打开的实时过程直接使用完整高度，用户手动展开已结束的过程时仍播放过渡。若完成的 Run 仍对应尚未更新的流式正文，已显示的过程和正文保留至最终消息接管，轮次完成状态即时生效。业务事实和实窗验证见 [Desktop owner](../../apps/desktop/README.md#markdown-与附件输入)。
 
@@ -85,7 +85,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 `ToolActivity` 为宿主已核实的 `view_images` 结果显示图像图标、「已查看 N 张图像」与 120px 圆角缩略图。标题按钮独立控制详情，多图自动换行。计数来自准确成功回执的展示字段。[Conversation](src/desktop/Conversation.tsx) 在轮次过程内原消息位置独立渲染该工具，思维链在该行前后分段。实时轮次默认展开工具卡，已呈现的工具卡在轮次结算时保持开合。历史工具卡默认收起，原阅读状态中的手动开合优先。轮次或工具详情收起时，宿主同步暂停图片读取，退出动画仍保留已显示画面。行身份沿原调用的 presentationKey 保持，运行行由持久回执接管。验证覆盖[轮次切换](test/desktop-reasoning-turns.test.tsx)和[工具回执](test/isolated/desktop-tool-aggregation.test.tsx)。缩略图的读取资格与生命周期归 [Desktop owner](../../apps/desktop/README.md#markdown-与附件输入)。
 
-[Sidebar](src/desktop/Sidebar.tsx)接受宿主确认的 `SessionSummary.hasUnreadTurn`，在会话行右侧显示使用 `--muted-foreground` 的 8px 实心灰色圆点，并补充“有新结束的回复”无障碍描述。圆点默认占据行尾位置，鼠标悬停会话行时隐藏，移开后恢复。运行图标持续显示。待输入提示沿用原状态。提醒不增加行高、不执行读取或业务操作，已读与持久化由[Native owner](../../apps/desktop/README.md#native-项目会话目录)负责；Web 未提供该标记时保持原目录行为。
+[Sidebar](src/desktop/Sidebar.tsx)接受宿主确认的 `SessionSummary.hasUnreadTurn`，在会话行右侧显示使用 `--muted-foreground` 的 8px 实心灰色圆点，并补充“有新结束的回复”无障碍描述。鼠标悬停会话行时，行尾的加载指示和未读圆点隐藏并让出位置，移开后按当前状态恢复。待输入提示沿用原状态。提醒不增加行高、不执行读取或业务操作，已读与持久化由[Native owner](../../apps/desktop/README.md#native-项目会话目录)负责；Web 未提供该标记时保持原目录行为。
 
 同一会话行接受宿主确认的 `SessionSummary.hasCreatedWorktree`，在右侧显示14px Git 分支图标，并在无障碍描述与原悬浮提示中说明“已创建 Git 工作树”；它与运行中、待输入及未读标记并存。UI 不自行检查目录或读取工具正文，字段缺失时不显示；[Sidebar 回归](test/isolated/desktop-sidebar-render.test.tsx)核对标记接管、原节点保留与状态共存。历史事实及持久读取由[Native owner](../../apps/desktop/README.md#native-项目会话目录)和其上游负责。
 
@@ -177,9 +177,9 @@ Desktop入口导出现有[Popover](src/desktop/components/ui/popover.tsx)的 Roo
 
 [Sidebar](src/desktop/Sidebar.tsx) 的「项目」标题旁常驻搜索会话和添加项目入口，两个入口共用 `ghost`／`icon-sm` 公共按钮。目录选择等待及其他写入期间，添加按钮原位常显并沿用原禁用条件。项目行的新对话和更多由独立的 `.sidebar-actions` 容器负责显隐，操作区在行尾留 4px。父容器隐藏时，子按钮样式或选择器优先级变化均不会使其显现。项目操作在行内聚焦时显示。右键项目行可在指针位置打开同一个更多菜单。项目行的操作图标默认使用次级文字色，仅指针下的按钮使用前景色。键盘聚焦沿用焦点提示。禁用沿用公共按钮的透明度。父容器保留布局与键盘访问，禁用和业务串行门禁仍由原按钮及宿主执行。[默认浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)构建生产 CSS 并通过原 Native 处理函数覆盖标题按钮常驻与样式一致、目录选择等待／取消、发送等待／未知回执恢复、逐帧显隐、DOM 身份、Tab、菜单和触屏；同时强制将按钮设为 `opacity:.65!important`，验证父层仍能保持隐藏。它进入默认测试和 Required unit；[测试准备](../../tests/README.md#侧栏显隐浏览器回归)说明浏览器依赖。
 
-键盘聚焦会话行时，焦点框沿整行内缘显示。会话菜单打开期间继续显示运行状态，无障碍描述随会话状态更新。默认浏览器回归覆盖深浅主题的会话行悬停、菜单开关、焦点回归与运行状态。
+键盘聚焦会话行时，焦点框沿整行内缘显示。鼠标移开会话行后，即使会话菜单仍打开，行尾也会按当前状态恢复。无障碍描述随会话状态更新。默认浏览器回归覆盖深浅主题的会话行悬停、菜单开关、焦点回归与运行状态。
 
-Native 以宿主投影启用 [Sidebar](src/desktop/Sidebar.tsx) 的同级置顶、分区和项目组。三组共用折叠标题，箭头紧跟标题。悬停、按下和聚焦时背景透明，键盘焦点以轮廓标示。各组及单个项目的会话列表复用同一高度过渡，系统启用减少动态效果时直接切换。收起时立即禁用内容交互并保留节点。项目栏收起时标题旁的操作仍可用，展开后恢复先前的项目收展状态。会话行采用同一个展示组件，置顶优先于分区归属，组织组消费已经核实的完整目录，项目继续按未分组的会话做分页展示。会话行尾的图钉是独立于会话导航的按钮，与右键菜单共用置顶操作。两种图钉在行悬停或获得键盘焦点时显示，隐藏时退出行内布局。未置顶使用空心图钉，已置顶使用实心图钉。置顶分组内的未读圆点也在悬停时让出行尾。等待宿主确认时禁用图钉，失败后恢复可用。右键和 Shift+F10 共用 Radix 菜单。分区选项、创建分支和复制为 Markdown 直接在同一层展示，现有分区使用单选标记。菜单定位采用会话行范围，关闭后焦点回到会话行。行移动后用会话身份恢复操作焦点，前一菜单的异步关闭不会夺走后一菜单的焦点。目录及持久化归 [Desktop owner](../../apps/desktop/README.md#native-会话管理与分支)。共享行为由[侧栏 DOM 回归](test/isolated/desktop-sidebar-render.test.tsx)与[生产 CSS 浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)覆盖。
+Native 以宿主投影启用 [Sidebar](src/desktop/Sidebar.tsx) 的同级置顶、分区和项目组。三组共用折叠标题，箭头紧跟标题。悬停、按下和聚焦时背景透明，键盘焦点以轮廓标示。各组及单个项目的会话列表复用同一高度过渡，系统启用减少动态效果时直接切换。收起时立即禁用内容交互并保留节点。项目栏收起时标题旁的操作仍可用，展开后恢复先前的项目收展状态。会话行采用同一个展示组件，置顶优先于分区归属，组织组消费已经核实的完整目录，项目继续按未分组的会话做分页展示。会话行尾的图钉是独立于会话导航的按钮，与右键菜单共用置顶操作。两种图钉在行悬停或获得键盘焦点时显示，隐藏时退出行内布局。未置顶使用空心图钉，已置顶使用实心图钉。置顶分组沿用相同的行尾悬停行为。等待宿主确认时禁用图钉，失败后恢复可用。右键和 Shift+F10 共用 Radix 菜单。分区选项、创建分支和复制为 Markdown 直接在同一层展示，现有分区使用单选标记。菜单定位采用会话行范围，关闭后焦点回到会话行。行移动后用会话身份恢复操作焦点，前一菜单的异步关闭不会夺走后一菜单的焦点。目录及持久化归 [Desktop owner](../../apps/desktop/README.md#native-会话管理与分支)。共享行为由[侧栏 DOM 回归](test/isolated/desktop-sidebar-render.test.tsx)与[生产 CSS 浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)覆盖。
 
 自定义分区标题在鼠标悬停或键盘聚焦时显示「…」，触屏常显。右键分区标题可在指针位置打开同一个更多菜单，标题点击继续控制收展。分区收起时仍可管理，批量已读的可用状态按会话归属计算，并纳入另行显示的置顶会话。改名以稳定的分区 ID 更新内容并保留收展状态，移除按确认后的宿主投影解除归属。
 

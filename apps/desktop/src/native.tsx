@@ -137,7 +137,7 @@ import { NativeFileRecoveryPanel } from './native-file-recovery';
 import { useNativeFileTargets } from './native-file-targets';
 import {
   confirmNativeFullPermission,
-  useNativeSessionFullPermission,
+  useNativeSessionPermissionChoice,
 } from './native-full-permission-confirmation';
 import { type HistoryState, NativeHistory } from './native-history';
 import { NativeImageGalleryProvider } from './native-image-gallery';
@@ -517,9 +517,9 @@ function NativeDesktopContent({
       confirmNativeFullPermission(bridge, options),
     [bridge],
   );
-  const changeCurrentPermission = useNativePermissionChange(
-    (mode) => void switchPermissionMode(mode),
-  );
+  const changeCurrentPermission = useNativePermissionChange((mode) => {
+    if (mode !== 'full') permissionRequest.choose(mode);
+  });
   const permissionWriting = useRef(false);
   const [permissionChoice, setPermissionChoice] = useState<{
     scope: string;
@@ -4190,8 +4190,8 @@ function NativeDesktopContent({
       );
     return receipt;
   }
-  // Permission writes use Main's current control observation. Once this history
-  // baseline is readable, unrelated message deltas need not delay the selector.
+  // A background refresh can temporarily withdraw the writable observation.
+  // The selector can capture a choice once the original history is readable.
   const permissionHistoryReady =
     historyState.phase === 'complete' ||
     (historyState.phase === 'loading' && historyState.baselineReady);
@@ -4205,10 +4205,12 @@ function NativeDesktopContent({
     !permissionChanging &&
     !hasUnresolvedPermission &&
     !sessionUnavailable;
-  const fullPermissionRequest = useNativeSessionFullPermission({
+  const permissionRequest = useNativeSessionPermissionChoice({
     confirm: confirmFullPermission,
     scope:
+      permissionScope &&
       displayedSelection &&
+      displayedSelection.session.id === selected.current &&
       !displayedSelection.session.parentSessionId &&
       displayedSelection.session.deletedAt === null &&
       !settingsOpen
@@ -4223,19 +4225,14 @@ function NativeDesktopContent({
           selection?.permissions?.trust.revision,
         ])
       : undefined,
-    ready:
-      permissionSwitchReady &&
-      !pending &&
-      !inputQueue.busy &&
-      !permissionWriting.current &&
-      !!composerPermission &&
-      composerPermission !== 'full',
+    eligible: permissionHistoryReady && !pending && !permissionChanging && !hasUnresolvedPermission,
+    ready: permissionSwitchReady && !pending && !writing.current && !permissionWriting.current,
     unavailable:
       !!sessionUnavailable ||
       (!selection?.viewLoading && !permissionFacts) ||
       hasUnresolvedPermission ||
       historyState.phase === 'unavailable',
-    apply: () => void switchPermissionMode('full'),
+    apply: (mode) => void switchPermissionMode(mode),
     onError: (reason) =>
       showOperationMessage(
         reason === 'dialog' ? '权限确认未完成，请重试。' : '权限状态已变化，请按最新模式重新选择。',
@@ -7283,7 +7280,9 @@ function NativeDesktopContent({
     selection && composerSnapshots.current.get(imageScope(selection.storeId, selection.session.id));
   const hasPermissionDisplay = retainedComposer?.sourceId === composerSource.current.id;
   const displayedPermission =
-    (!sessionUnavailable ? pendingPermissionChoice?.mode : undefined) ??
+    (!sessionUnavailable
+      ? (permissionRequest.pendingMode ?? pendingPermissionChoice?.mode)
+      : undefined) ??
     composerPermission ??
     (!sessionUnavailable && selection?.viewLoading && hasPermissionDisplay
       ? retainedComposer?.permission
@@ -12254,7 +12253,7 @@ function NativeDesktopContent({
                       (!nextModelReady && !localWorktreeExit) ||
                       historyState.phase !== 'complete' ||
                       !!selection.viewLoading,
-                    permission: !permissionReadReady,
+                    permission: !permissionHistoryReady,
                     cancel: historyState.phase !== 'complete' || !!selection.viewLoading,
                   },
                   sessionLoading,
@@ -12265,14 +12264,10 @@ function NativeDesktopContent({
                   permissionWhenPromptHidden:
                     !waitingForPlanReview && hasPendingRootBusinessInteraction,
                   permission: displayedPermission,
-                  fullPermissionRequest,
+                  fullPermissionRequest: permissionRequest,
                   permissionDisabled:
-                    pending ||
-                    !!sessionUnavailable ||
-                    !composerPermission ||
-                    permissionChanging ||
-                    hasUnresolvedPermission,
-                  permissionPending: permissionChanging,
+                    pending || !!sessionUnavailable || !permissionRequest.canChoose,
+                  permissionPending: permissionChanging || !!permissionRequest.pendingMode,
                   onPermissionChange:
                     displayedPermission || (selection.viewLoading && !hasPermissionDisplay)
                       ? changeCurrentPermission

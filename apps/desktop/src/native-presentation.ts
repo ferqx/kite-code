@@ -21,7 +21,7 @@ function desktopSessionSummary(
       : undefined;
   if (session.activity) {
     const { run, queued, pendingInteractions, updatedAt } = session.activity;
-    const sidebarTime = run?.isActive ? (run.sortAt ?? updatedAt) : updatedAt;
+    const sidebarTime = run?.isActive ? (run.sortAt ?? null) : updatedAt;
     const idleStatus = compressionActive ? 'running' : queued ? 'queued' : (run?.status ?? 'idle');
     const unconfirmed =
       session.activity.executionOwner === 'unheld' || session.activity.executionOwner === 'unknown';

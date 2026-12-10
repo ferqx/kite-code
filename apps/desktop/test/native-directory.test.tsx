@@ -213,15 +213,17 @@ test('retained Sidebar sorts real global activity, pages 5 then 10, distinguishe
                 id: 'waiting-parent',
                 status: 'waiting_execution',
                 isActive: true,
+                sortAt: base + index * 1000,
               }
             : index === 16
               ? {
                   id: 'human-wait',
                   status: 'waiting_interaction',
                   isActive: true,
+                  sortAt: base + index * 1000,
                 }
               : index === 14
-                ? { id: 'running', status: 'running', isActive: true }
+                ? { id: 'running', status: 'running', isActive: true, sortAt: base + index * 1000 }
                 : null,
       },
     })),
@@ -487,14 +489,19 @@ test('sidebar sorts published sessions by persisted time on refresh and cold ope
   }
 });
 
-test('active sessions keep the opening message time until the Run settles', () => {
+test('concurrent sessions keep their opening message order until each Run settles', () => {
   const { directory } = projectionFixture();
   const session = directory.sessions[0]!;
   const other = {
     ...session,
     id: 'other',
     title: 'Other',
-    activity: { updatedAt: 2000, run: null, queued: false, pendingInteractions: 0 },
+    activity: {
+      updatedAt: 2000,
+      run: { id: 'other-run', status: 'running' as const, isActive: true, sortAt: 2000 },
+      queued: false,
+      pendingInteractions: 0,
+    },
   };
   const running = {
     ...session,
@@ -505,21 +512,40 @@ test('active sessions keep the opening message time until the Run settles', () =
       pendingInteractions: 0,
     },
   };
-  const directoryWith = (active: typeof running) => ({ ...directory, sessions: [active, other] });
+  const directoryWith = (active: NativeDirectory['sessions'][number], second = other) => ({
+    ...directory,
+    sessions: [active, second],
+  });
   const projection = new NativeDirectoryProjection();
   const first = projection.project(directoryWith(running));
   const updated = { ...running, activity: { ...running.activity, updatedAt: 4000 } };
   const refreshing = projection.project(directoryWith(updated));
-  const cold = new NativeDirectoryProjection().project(directoryWith(updated));
+  const otherUpdated = { ...other, activity: { ...other.activity, updatedAt: 5000 } };
+  expect(projection.project(directoryWith(updated, otherUpdated))).toBe(first);
+  const cold = new NativeDirectoryProjection().project(directoryWith(updated, otherUpdated));
   expect(refreshing).toBe(first);
   const settled = {
     ...updated,
     activity: { ...updated.activity, run: { ...updated.activity.run, isActive: false } },
   };
+  const otherSettled = {
+    ...otherUpdated,
+    activity: { ...otherUpdated.activity, run: { ...otherUpdated.activity.run, isActive: false } },
+  };
+  const missingTime = {
+    ...updated,
+    activity: { ...updated.activity, run: { ...updated.activity.run, sortAt: undefined } },
+  };
+  const legacy = projection.project(directoryWith(missingTime, otherUpdated));
+  expect(
+    legacy[0]?.sessions.find((item) => item.sessionId === session.id)?.updatedAt,
+  ).toBeUndefined();
   for (const [list, expected] of [
     [refreshing, ['Other', session.title]],
     [cold, ['Other', session.title]],
-    [projection.project(directoryWith(settled)), [session.title, 'Other']],
+    [legacy, ['Other', session.title]],
+    [projection.project(directoryWith(settled, otherUpdated)), [session.title, 'Other']],
+    [projection.project(directoryWith(settled, otherSettled)), ['Other', session.title]],
   ] as const) {
     const dom = new JSDOM(
       renderToStaticMarkup(

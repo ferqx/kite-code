@@ -556,6 +556,8 @@ accepted 后若原 Command 最终被权威拒绝，且完整冻结历史与 Run 
 
 [系统外链入口](electron/external-links.ts)仍处理未接入会话浏览面板的 renderer 新窗口请求。Main 只将不带凭据的 HTTP／HTTPS 地址交给系统默认浏览器，并拒绝创建应用窗口。延期投递前重核窗口与 renderer，拒绝本地文件、自定义协议和无效地址。浏览器启动失败显示“无法打开链接”。[Main 回归](test/isolated/native-main-scheduling-lifecycle.test.ts)核接线、地址拒绝、页面变化／关闭与失败重试。
 
+Windows 的系统浏览器外链、默认应用及工作区目录共用[桌面交接](electron/windows-desktop-shell.ts)。设置与文件预览的 GitHub 链接也经过该入口。Main 在退出时收束交接助手，Explorer 启动各外部应用。打开所在文件夹时，Electron 通过文件管理器定位原文件并保留选中项。 [Electron Windows 文件管理器实现](https://github.com/electron/electron/blob/v44.3.0/shell/common/platform_util_win.cc#L251-L294)
+
 2026-11-02，Windows x64／Bun1.4.3／Electron44.3.0，`840f71b31`加本次链接修复：`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-main-scheduling-lifecycle.test.ts`为33项／388断言通过；`bun test --parallel=1 --max-concurrency=1 ./apps/desktop/test/isolated/native-browser.test.ts`为1项及实际窗口断言通过，Desktop typecheck、定向Biome、边界、测试归属及文档检查通过。隔离夹具另启用真实系统打开，在可见回复上实际点击 Excalidraw，Main准确交出原GitHub地址，系统Chrome出现对应项目标题；全过程记录原聊天仅一条回复、相同页面地址和滚动位置，无脚本错误。Computer Use随后因无法可靠识别浏览器当前URL而停止，浏览器页面截图未完成核验；自动回归中的系统打开端口为替身，真实点击仅覆盖本机隔离组件窗口，不代表完整安装包或其他平台资格。生产renderer诊断常量保持关闭，未调用模型。本机原始证据已缺失。
 
 用户消息的图片和普通文件通过 `SessionPage.renderMessageAttachments` 从正文气泡中分离，由 [NativeUserImages](src/native-user-images.tsx) 接入[共享 Attachment 列表](../../packages/ui/src/desktop/MessageAttachments.tsx)，沿原文件后图片的顺序显示，超宽时横向滚动；正文、时间和复制归原消息。首次发送及已有会话发送冻结附件名称作为占位，接管前不再将图片数量写进正文，也不借用已被草稿释放的 blob URL；历史确认后由原图片 reader／缩略图缓存显示预览。原输入身份、图片暂存、文件引用、读取与失败重试不变。空正文且没有需显示的真实格式／读取状态时不创建正文内容。产品尺寸和操作归[桌面手册](../../docs/handbook/clients/desktop/README.md#提示词与附件)。
@@ -1270,6 +1272,8 @@ Cookie导入仍未实现，也没有假可用菜单。本轮未读取、解密�
 
 对于成功的 `files.edit`／`files.edit_path`，Main 从已验证的有界预览提取 `diffCounts` 随文件元数据发送。文件名及增删数位于展开后的卡片头部，差异正文仍由展开按需读取。单栏卡片复用共享差异模型和复制控件。统计范围仅为原回执留存的行，旧记录缺少可识别预览时省略数字。
 
+同一文件原子编辑批次的每个已成功成员按各自的结构化回执显示「已编辑」。批次差异从首条实际写入的回执展开。[回执展示回归](test/isolated/native-tool-messages-dom.test.tsx)覆盖成功成员、失败、拒绝和未知结果。
+
 2026-11-16，macOS arm64／Bun1.4.4：在远端 `d3fb53db4` 上验证本次文件工具展示改动。[隔离 Electron 夹具](test/file-ui-electron-runner.fixture.ts)使用生产组件与编译 CSS、模拟 Bridge，在实际 BrowserWindow 中逐步检查 write/edit 的运行、完成、失败、懒读、复制、文件打开回调、双向滚动、折叠缓存、不可读预览与重试、窄窗口，另核对短内容的最终配色。原浏览器夹具的读取取消、缓存、历史版本和工作区切换回归通过，真实文件预览集成6项通过；这不是完整安装版或真实模型端到端验收。Native receipt DOM 中三项缓存图标和两项历史汇总文案失败在独立干净 `d3fb53db4` 基线复现，本次保留这些原断言，未将其计为通过。本机原始证据已缺失。
 
 Windows Chrome 157 的[隔离浏览器夹具](test/file-diff-browser-runner.fixture.ts)用生产组件验证了 21 个检查点。展开前已有 `+396 -1`，差异到达后高度由 0 增至约 384 px。验证还覆盖单栏原行号、复制原预览、收起后复用、失败重试和右栏双栏／统一切换。真实编辑器进程和原用户会话未在本次夹具中打开。
@@ -1314,7 +1318,13 @@ Windows 本机使用生产组件和受控读取验证：Electron 44.3.0 的短�
 
 ## 原消息文件路径与常规摘要
 
-Markdown 文件引用复用 `messageFile.open`，可选正整数行号独立于路径传递。Windows Main 通过系统关联查找 VS Code，然后在原来源、工作区、普通文件和 frame 校验通过后，将编码后的 `vscode://file` URI 和可选行号交由系统注册关联处理。超过 Windows URL 长度上限的目标沿已核实的编辑器可执行文件及独立参数打开。VS Code 管理窗口复用、退出后重开和本地文件 URI 的打开确认。macOS 的 VS Code 行号定位使用固定 `vscode://file` 入口，其余编辑器继续打开文件。[文件回归](test/native-file-changes.test.ts)覆盖可选行号校验、编辑器关联交接、放行前 frame 复核，以及正文链接和工具回执各自的路径校验。[浏览器夹具](test/markdown-content-browser-runner.fixture.ts)覆盖流式闭合、深浅主题、窄列换行、悬停／焦点提示、激活和缓存返回。文件 URI 格式见 [VS Code 文档](https://code.visualstudio.com/docs/configure/command-line#_opening-vs-code-with-urls)。
+Markdown 文件引用复用 `messageFile.open`，可选正整数行号独立于路径传递。Windows Main 通过系统关联查找 VS Code，并校验原来源、工作区、普通文件和 frame。每次点击由有界的 PowerShell helper 请求当前 Explorer 桌面执行 `ShellExecute`。普通路径交接编码后的 `vscode://file` URI 和可选行号，超过 URL 长度上限时交接已核实的编辑器和独立文件参数。Explorer 启动编辑器，Kite 只持有 helper 的进程句柄。VS Code 管理窗口复用、退出后重开和本地文件 URI 确认。macOS 的 VS Code 行号定位使用固定 `vscode://file` 入口，其余编辑器继续打开文件。[文件回归](test/native-file-changes.test.ts)覆盖可选行号校验、编辑器关联交接、放行前 frame 复核、重复打开和失败后重试，以及正文链接和工具回执各自的路径校验。[浏览器夹具](test/markdown-content-browser-runner.fixture.ts)覆盖流式闭合、深浅主题、窄列换行、悬停／焦点提示、激活和缓存返回。文件 URI 格式见 [VS Code 文档](https://code.visualstudio.com/docs/configure/command-line#_opening-vs-code-with-urls)。
+
+Windows 交接使用 Shell Windows 集合的桌面类型和该桌面的应用对象。helper 在交接前复核本地启动目标和指定的工作目录。目标缺失、helper 超时或启动失败沿原文件打开错误反馈，下次点击发起新的交接。成功回执表示已将请求交给 Explorer，外部应用负责后续打开。 [Windows 桌面项选择](https://learn.microsoft.com/en-us/windows/win32/api/exdisp/nf-exdisp-ishellwindows-item) · [Explorer 进程交接](https://devblogs.microsoft.com/oldnewthing/20131118-00/?p=2643%2F)
+
+2026-12-10，Windows x64、Electron 44.3.0、Bun 1.4.4 隔离开发窗口使用真实 VS Code。改动前从冷启动观察到 `Code.exe` 的直接父进程为 Kite。改动后点击带行号链接，测试窗口显示该文件第 3 行。关闭整个测试窗口后点击原链接，文件再次定位到第 3 行。两次打开的 `Code.exe` 均由 `explorer.exe` 启动。超长路径和交接失败后的重试由文件回归覆盖，窗口结果适用于本机开发构建。
+
+同日将文件预览终端和 WSL 接到同一交接，使用目标文件所在目录，WSL 在交接前核对默认发行版。隔离 Electron 探针对照确认，记事本的启动进程从 Electron 的子进程改为由 Explorer 创建。改动后由 Explorer 启动的 Excel 显示了测试工作簿，Chrome 收到回环链接，命令提示符和 WSL 均从指定目录执行。Main 和文件回归分别覆盖错误后的重试、无默认发行版和迟到作用域失效。
 
 2026-11-30，macOS arm64／Electron 44.3 的[源码外候选窗口](test/isolated/native-bundle.test.ts)在首次运行和冷开后均先点击缺失文件，关闭 Toast，再点击项目外带中文及空格的图片链接。实际预览视图完成解码，文件名为 `.jpg` 的 PNG 保持原显示名称。原消息节点继续保留，关闭标签后预览退出，两次读取均未增加模型请求。路径夹具另核项目内外绝对及相对路径、符号链接、私有目录拒绝和失效会话。同一套件之后的独立启动诊断步骤等待「保存诊断」超时，整套用例未通过。
 
@@ -1888,6 +1898,8 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 ## 原会话输入区权限与停止
 
 已有会话的完全访问确认归[会话确认 owner](src/native-full-permission-confirmation.ts)。工具和审批引起的同会话读取、权限快照暂缺或输入区替换期间，原生确认由同一请求持有。用户确认后等原会话的观察可写，再以新 observationId 提交一次原权限命令。切换会话、连接代次失效、实际读取失败或权限版本变化会退休旧确认。Main 继续负责原生浮层、焦点和权限命令准入。[桌面过程回归](test/isolated/native-new-conversation-dom.test.tsx)扣住原读取，依次投递工具更新和审批，核对原确认、草稿、取消以及新观察接管后的单次提交，并验证权限冲突时可以重选。
+
+已核实会话的权限菜单在同范围后台刷新期间仍接收选择。[会话权限选择](src/native-full-permission-confirmation.ts)保留原会话和权限版本，等同范围的新读取可写后提交一次。权限版本变化或原会话失效会撤下待提交的选择，Main 继续独立核准可写状态。[权限浏览器回归](test/isolated/permission-switch-browser.test.ts)覆盖刷新期间打开菜单、选择模式、草稿保留和恢复后的单次提交。
 
 2026-12-07 Windows x64 隔离 Electron 使用实际浮层和模拟会话数据。连续采样覆盖工具刷新和审批卡在弹框后出现的过程，原弹框保留默认焦点。Esc 关闭后焦点回到主界面，审批卡、草稿和原权限保留。重新打开并在刷新中点确认，刷新完成前零提交，恢复后以新观察单次提交。该次验证范围为窗口交互及命令发起。
 

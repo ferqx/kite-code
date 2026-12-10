@@ -87,7 +87,11 @@ export function sessionTime(value?: string) {
 
 function synchronizeSessionSpinner(node: HTMLSpanElement | null) {
   for (const animation of node?.getAnimations?.() ?? []) {
-    if ('animationName' in animation && animation.animationName === 'loading-ring-rotate')
+    if (
+      'animationName' in animation &&
+      animation.animationName === 'loading-ring-rotate' &&
+      animation.startTime !== 0
+    )
       animation.startTime = 0;
   }
 }
@@ -476,6 +480,11 @@ const SessionRow = memo(function SessionRow({
             ) : runBusy || worktreeLabel || session.pendingFirstSend ? (
               <Spinner
                 ref={synchronizeSessionSpinner}
+                onAnimationStart={(event) => {
+                  // Moving a retained row can restart its CSS animation without remounting it.
+                  if (event.animationName === 'loading-ring-rotate')
+                    synchronizeSessionSpinner(event.currentTarget);
+                }}
                 aria-label={
                   session.pendingFirstSend
                     ? '正在准备首条消息'

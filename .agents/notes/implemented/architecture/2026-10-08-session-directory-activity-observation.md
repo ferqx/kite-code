@@ -18,7 +18,7 @@ Status: implemented
 
 持久 `isActive/running` 只证明原 Run 尚未结算，不能证明原执行者仍在。2026-10-21 补充活动 Run 的可选 `executionOwner`：SQL 页返回后只读观察原 root 的既有系统排他锁，held／unheld／unknown 与原状态分开。Native 在 unheld／unknown 时保留历史并提示待核实，停止正常转圈。观察不创建锁文件、不修改数据库；没有恢复或清理权限。原同事务 activity 和时间事实保持，新增锁观察不声称同一事务快照。
 
-2026-12-09 补充 Desktop 运行期间的排序。`activity.run.sortAt` 取同一 Run 与原命令的发起消息时间，旧记录可用已保存的 Run 开始时间。侧栏运行期间沿用该值，结算后沿用 `activity.updatedAt`。普通消息仍推进 `activity.updatedAt`，搜索与其他客户端可继续使用它。两个时间在同一原目录快照只读投影。
+2026-12-09 补充 Desktop 运行期间的排序。`activity.run.sortAt` 取同一 Run 与原命令的发起消息时间，旧记录可用已保存的 Run 开始时间。侧栏运行期间沿用该值，缺少两种时间时保持未知，结算后沿用 `activity.updatedAt`。普通消息仍推进 `activity.updatedAt`，搜索与其他客户端可继续使用它。两个时间在同一原目录快照只读投影。
 
 正式 Native 复用原 Sidebar 的排序、时间格式与提示，不复制展示组件。Main 的全局目录读取与选中 view 分别持有生命周期，SSE ready/change 合并触发 GET；断线/reset/读取失败保上次事实并撤去当前活动标记，迟到读取按 attach／Store／epoch 拒绝。切换会话不停止原任务，detach 只停止所属读取。
 
@@ -34,6 +34,7 @@ Status: implemented
 
 - 继续把旧 `isActive` 当作执行者存活：原进程退出而终态未保存时会无限转圈；追加独立、可未知的原锁观察，保留未结算事实。
 - 读取时自动结算／恢复原 Run：锁释放不能证明外部资源和副作用已收尾；不让展示观察取得写权限。
+- 缺少运行开始时间时曾考虑沿用最新消息时间。工具和回复写入会重新改变运行中会话的位置，保留未知排序时间可让刷新和重开都得到一致的顺序。
 
 ## Consequences
 

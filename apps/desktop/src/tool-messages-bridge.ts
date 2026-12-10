@@ -109,6 +109,8 @@ export type NativeToolMessageFact = Pick<
   mcpLogin?: 'authenticated' | 'later' | 'denied' | 'failed' | 'cancelled' | 'unknown';
   mcpLoginFailure?: string;
   mcpSearch?: NonNullable<import('@kite-ai/ui/desktop').Message['mcpSearch']>;
+  /** Store-settled member covered by a successful atomic file edit. */
+  fileEditBatchAppliedMember?: true;
   /** Store-settled member covered by a rejected batch, not its own approval. */
   fileEditBatchRejectedMember?: true;
   /** Core-confirmed pre-dispatch freshness rejection; the original Execution remains failed. */

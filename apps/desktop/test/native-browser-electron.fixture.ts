@@ -176,13 +176,11 @@ void app.whenReady().then(async () => {
     },
     addressHistory: nativeBrowserHistory(join(app.getPath('userData'), 'browser-history')),
   });
-  registerNativeExternalLinks(window, `${origin}/`);
   const externalUrls: string[] = [];
-  const openExternal = shell.openExternal.bind(shell);
-  shell.openExternal = async (url, options) => {
+  registerNativeExternalLinks(window, `${origin}/`, async (url) => {
     externalUrls.push(url);
-    if (globalThis.browserTabsHostFixture.forwardExternal) await openExternal(url, options);
-  };
+    if (globalThis.browserTabsHostFixture.forwardExternal) await shell.openExternal(url);
+  });
   const rootView = getNativeRootView(window);
   if (!rootView || rootView.webContents !== window.webContents)
     throw Error('fixture_exact_root_view_missing');
