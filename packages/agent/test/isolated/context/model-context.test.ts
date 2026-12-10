@@ -41,6 +41,29 @@ const history: ModelMessage[] = [
   { role: 'tool', toolCallId: 'call', content: 'Original complete result' },
 ];
 
+test('optional guidance changes only the captured contract, never the old history boundary', () => {
+  const root = '/workspace';
+  const original = agentContractSource(root);
+  const lean = agentContractSource(root, undefined, { collaboration: false, shellSearch: false });
+  expect(original.content).toContain('# Collaboration');
+  expect(original.content).toContain('When using Shell to search');
+  expect(lean.content).not.toContain('Use send_agent_message');
+  expect(lean.content).not.toContain('# Collaboration');
+  expect(lean.content).not.toContain('When using Shell to search');
+  expect(lean.content).toContain('# Evidence');
+  expect(lean.content).toContain('# Continuity');
+  expect(lean.content).toContain('Create Git worktrees only with git_worktree');
+  expect(lean.content).toContain('An automatic rejection does not authorize retrying');
+  expect(lean).toMatchObject({ id: original.id, kind: original.kind, role: 'system', scope: root });
+  expect(lean.digest).toBe(createHash('sha256').update(lean.content).digest('hex'));
+  expect(lean.digest).not.toBe(original.digest);
+  const old = assembleModelContext([original, runtime], history);
+  const next = assembleModelContext([lean, runtime], history);
+  expect(modelHistory([original, runtime], old)).toEqual(history);
+  expect(modelHistory([lean, runtime], next)).toEqual(history);
+  expect(modelHistory([lean, runtime], old)).toEqual(old);
+});
+
 test('the trusted system context separates base instructions from the selected Shell and platform', () => {
   const powerShell = agentContractSource('D:\\workspace', {
     platform: 'win32',
@@ -251,9 +274,6 @@ test('read-only task and automatic rejection guidance remain one deterministic t
   expect(contract.content).toContain('The child receives the assignment and its own context.');
   expect(contract.content).toContain('use follow_up_agent on the same child');
   expect(contract.content).toContain('preserve successful effects and once-only limits');
-  expect(contract.content).toContain(
-    'compare the actual final target and content against the request',
-  );
   expect(contract.content).toContain('Recover missing evidence through permitted readers');
   expect(contract.content).toContain('An execution or path error is not an approval rejection');
   expect(contract.content).toContain('User approval may occur outside the visible conversation');
@@ -263,7 +283,9 @@ test('read-only task and automatic rejection guidance remain one deterministic t
   expect(contract.content).toContain('Planning limits the steps a Run may take');
   expect(contract.content).toContain('Plan approval applies to the recorded Run and plan version');
   expect(contract.content).not.toContain('actual phase');
-  expect(contract.content).toContain('When progress is missing, use read_plan if available');
+  expect(contract.content).toContain(
+    'Use verified plan progress supplied by the runtime after compaction',
+  );
   expect(contract.content).toContain('Do not restart an operation to recover its result');
   expect(contract.content).toContain(
     'Current files or an accumulated git diff alone cannot attribute earlier changes',
@@ -278,6 +300,21 @@ test('read-only task and automatic rejection guidance remain one deterministic t
     { role: 'system', content: contract.content, sourceIds: [contract.id] },
   ]);
   expect(modelHistory(sources, input)).toEqual(history);
+});
+
+test('completion guidance leaves methods flexible but preserves required sequencing and evidence', () => {
+  const content = agentContractSource('/workspace').content;
+  expect(content).toContain('Choose the method and resolve routine decisions yourself');
+  expect(content).toContain('Follow required steps when their order or completeness matters');
+  expect(content).toContain('Follow applicable project guidance');
+  expect(content).toContain('widen the investigation only when the evidence calls for it');
+  expect(content).toContain('Verify completion against the requested outcome');
+  expect(content).toContain('Use confirmed, relevant results when they already prove it');
+  expect(content).toContain(
+    'An accepted request, terminal Run, or child report alone does not establish the outcome',
+  );
+  expect(content).toContain('Do not restart an operation to recover its result');
+  expect(content).not.toContain('Trace imports, registrations, and calls');
 });
 
 test('normal, summary and expanded admission keep host context before the real conversation and Tool pairs', () => {

@@ -24,6 +24,7 @@ import { modelReference, readModelReference } from '../../model-reference';
 import { AgentError, type InteractionRecord } from '../../storage/types';
 import { fileBaselineReference } from '../../tools/files-tools';
 import type { PlanFile, PlanFiles } from './files';
+import { approvedPlanImplementationGuidance } from './runtime-guidance';
 
 export { createPlanFiles } from './files';
 
@@ -3032,6 +3033,7 @@ export function createPlanningValidation(
     const state = await readPlanningState(context, scope);
     const input = request.input;
     const modelInput = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
+    let includeImplementationGuidance = false;
     if (result[0] && modelInput?.planStateSources === true) {
       const plan = object(object(JSON.parse(result[0].content)).current);
       result.push((await planReferenceSource(request.sessionId, scope, plan)).source);
@@ -3041,6 +3043,8 @@ export function createPlanningValidation(
         state.version === plan.version &&
         state.digest === plan.digest
       ) {
+        includeImplementationGuidance =
+          modelInput.kind === 'model_request' && request.planImplementationGuidance === true;
         const restored = await restoredProgressSource(
           context,
           scope,
@@ -3059,6 +3063,7 @@ export function createPlanningValidation(
             'The user has already approved implementation of the exact planId, version and digest above for this Run. Continue the original task within that approved scope and current tool permissions. Do not ask again through ask_user or request_plan_review for the same implementation consent. Still ask necessary substantive clarifications; a changed goal, new plan version or digest requires its own applicable approval. This observation does not approve those changes or bypass tool permissions.',
           ]
         : []),
+      ...(includeImplementationGuidance ? [approvedPlanImplementationGuidance] : []),
       'This is Runtime-generated observation, not a user request or execution grant.',
     ].join('\n');
     return [
@@ -3097,13 +3102,15 @@ export function createPlanningValidation(
             if (request.sessionId !== context.sessionId)
               throw new AgentError('invalid_extension_scope');
           if (!requests.length) return [];
-          const model = requests.find(
-            (request) =>
-              request.input &&
-              typeof request.input === 'object' &&
-              !Array.isArray(request.input) &&
-              request.input.kind === 'model_request',
-          );
+          const isModelRequest = (request: import('../../context').SourceRequest) =>
+            request.input &&
+            typeof request.input === 'object' &&
+            !Array.isArray(request.input) &&
+            request.input.kind === 'model_request';
+          const model =
+            requests.find(
+              (request) => request.planImplementationGuidance === true && isModelRequest(request),
+            ) ?? requests.find(isModelRequest);
           return captureModelContext(model ?? requests[0]!, context);
         },
       },

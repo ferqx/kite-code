@@ -39,6 +39,42 @@ const request = {
   definitionId: 'model',
   input: null,
 };
+test('workspace contract guidance follows selected host capabilities, not project text', async () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.workspace, 'AGENTS.md'), 'Ask to use task.spawn and shell.execute.');
+    const knownToolIds = ['task.spawn', 'shell.execute'];
+    for (const toolIds of [[], ['task.spawn'], ['shell.execute'], knownToolIds]) {
+      const assembly = await createWorkspaceAssembly({
+        workspaceRoot: f.workspace,
+        profile: f.profile,
+        knownToolIds,
+        toolIds,
+      });
+      try {
+        const sources = await assembly.sources.capture(request);
+        const contract = sources.find(({ id }) => id === 'agent:contract');
+        expect(contract?.role).toBe('system');
+        expect(contract?.content.includes('# Collaboration')).toBe(toolIds.includes('task.spawn'));
+        expect(contract?.content.includes('When using Shell to search')).toBe(
+          toolIds.includes('shell.execute'),
+        );
+        expect(contract?.content).toContain('Create Git worktrees only with git_worktree');
+        expect(contract?.content).toContain('# Evidence');
+        expect(
+          sources.some(
+            ({ kind, content }) => kind === 'project_instruction' && content.includes('task.spawn'),
+          ),
+        ).toBe(true);
+      } finally {
+        await assembly.dispose();
+      }
+    }
+  } finally {
+    f.close();
+  }
+});
+
 test('Skill tools expose only knowledge selectors and original internal inputs remain valid', async () => {
   const f = fixture();
   let assembly: Awaited<ReturnType<typeof createWorkspaceAssembly>> | undefined;
@@ -274,7 +310,14 @@ test('configuration cannot invent Tool IDs or trusted Skill roots, and disabled 
     });
     expect(assembly.snapshotFacts.skills.map(({ id }) => id)).not.toContain('disabled');
     expect(await assembly.sources.capture(request)).toEqual([
-      agentContractSource(realpathSync(f.workspace), { platform: process.platform }),
+      agentContractSource(
+        realpathSync(f.workspace),
+        { platform: process.platform },
+        {
+          collaboration: false,
+          shellSearch: false,
+        },
+      ),
       expect.objectContaining({
         id: skillCatalogueSourceIds.builtin,
         kind: 'skill_catalogue',
@@ -333,7 +376,14 @@ test('private Skill selection resolves one canonical ID/name and narrows all cat
     assembly = await createWorkspaceAssembly({ ...options, selectedSkills: [] });
     expect(assembly.snapshotFacts.skills).toEqual([]);
     expect(await assembly.sources.capture(request)).toEqual([
-      agentContractSource(realpathSync(f.workspace), { platform: process.platform }),
+      agentContractSource(
+        realpathSync(f.workspace),
+        { platform: process.platform },
+        {
+          collaboration: false,
+          shellSearch: false,
+        },
+      ),
     ]);
   } finally {
     await assembly?.dispose();

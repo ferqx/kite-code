@@ -313,6 +313,20 @@ test('approved plan compaction restores exact progress for the next decision wit
       request.messages.some((message) => message.sourceIds?.includes(id));
     expect(summaryRequests).toHaveLength(1);
     expect(runRequests).toHaveLength(10);
+    const implementationGuidance = (request: ModelRequest) =>
+      request.messages.filter(({ content }) =>
+        content.includes('Before implementing a step, use update_plan_progress'),
+      );
+    expect(implementationGuidance(runRequests[0]!)).toEqual([]);
+    expect(implementationGuidance(runRequests[1]!)).toEqual([]);
+    for (const request of [runRequests[2]!, runRequests[6]!]) {
+      const guidance = implementationGuidance(request);
+      expect(guidance).toHaveLength(1);
+      expect(guidance[0]).toMatchObject({
+        role: 'user',
+        sourceIds: [`builtin.planning:runtime:${runId}`],
+      });
+    }
     expect(
       runRequests.every((request) => request.tools?.every(({ id }) => id !== 'read_plan')),
     ).toBe(true);

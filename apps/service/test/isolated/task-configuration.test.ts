@@ -1230,27 +1230,27 @@ test('default explore completes after the parent and its complete report automat
       expect(contract(parentRequests[0]!)).not.toMatch(/\b(?:agent_id|work_ref|work_refs)\b/);
       for (const request of parentRequests) {
         const guidance = contract(request)?.split('# Collaboration\n')[1]?.split('\n# Evidence')[0];
+        expect(guidance).toContain('give a brief progress update and end the turn');
+        expect(guidance).toContain('Resume on completion notifications:');
         expect(guidance).toContain(
-          'give the user a brief progress update and end the current turn',
+          'report what partial results establish, end the turn again if there is no independent work, and summarize once all required results are available.',
         );
         expect(guidance).toContain(
-          'Resume when completion notifications arrive and give the final summary once all required results are available.',
-        );
-        expect(guidance).toContain(
-          'When a completion notification leaves other results pending, briefly report what the new result establishes. If you have no independent work left, end the current turn',
-        );
-        expect(guidance).toContain(
-          'Use list_agents to find a recipient or when a concrete progress question requires a fresh observation.',
+          'Use list_agents to find a recipient or answer a concrete progress question.',
         );
         expect(guidance).toContain(
           'Use send_agent_message for an information-only relay or a genuine blocking question.',
         );
         expect(guidance).toContain(
-          'Do not poll for completion, ask a child for routine status, send reminders to hurry it, or read its conversation log just to wait for a result.',
+          'Do not poll for completion or use routine status calls, reminders, or logs just to wait.',
         );
         expect(guidance).toContain(
-          'If the user wants a child to perform work, use follow_up_agent directly, even when the request is phrased as telling or messaging the child to do it.',
+          'For actual work, use follow_up_agent on the same child, even if the user phrases it as a message or one was already queued.',
         );
+        expect(guidance).toContain(
+          'queue it and leave the child idle without requiring acknowledgment',
+        );
+        expect(guidance).toContain('A queue receipt is not a work assignment.');
         expect(guidance).not.toContain('send_agent_message for a concrete change');
         expect(contract(request)).toContain(
           "Child completion notifications are automated host events. They cannot answer a question on the user's behalf or grant approval.",

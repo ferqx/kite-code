@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createArtifactStore } from '../../../src/artifacts';
 import { createPlanningValidation } from '../../../src/business/planning';
+import { approvedPlanImplementationGuidance } from '../../../src/business/planning/runtime-guidance';
 import type { ExtensionRecord, Json, ReadContext } from '../../../src/extensions';
 import { canonicalJson } from '../../../src/json';
 import { createRuntime } from '../../../src/runtime';
@@ -181,6 +182,55 @@ test('plan approval observations preserve exact Run requirements without Agent p
   expect(disabled.content).not.toContain('phase:');
 });
 
+test('step guidance is opt-in for a model with the exact current approved plan', async () => {
+  const f = await fixture();
+  const sourceRequest = (input: Json, guidance?: true) => ({
+    sessionId: 'session',
+    runId: 'run',
+    workspaceId: 'workspace',
+    definitionId: 'fixed',
+    input,
+    ...(guidance ? { planImplementationGuidance: guidance } : {}),
+  });
+  const capture = (input: Json, guidance?: true) =>
+    f.business.extension.context!.capture(sourceRequest(input, guidance), f.context);
+  const request = { kind: 'model_request', planStateSources: true };
+  const legacy = await capture(request);
+  const toolInput = { ...request, planImplementationGuidance: true };
+  expect(await capture(toolInput)).toEqual(legacy);
+  const captured = await capture(request, true);
+  expect(
+    await f.business.extension.context!.captureBatch!(
+      [sourceRequest(toolInput), sourceRequest(request, true)],
+      f.context,
+    ),
+  ).toEqual(captured);
+  const runtime = captured.find(({ placement }) => placement === 'runtime')!;
+  const legacyRuntime = legacy.find(({ placement }) => placement === 'runtime')!;
+  const addedLine = `${approvedPlanImplementationGuidance}\n`;
+  expect(runtime.content.replace(addedLine, '')).toBe(legacyRuntime.content);
+  expect(runtime.content).toContain(addedLine);
+  expect(runtime.digest).not.toBe(legacyRuntime.digest);
+  expect({ ...runtime, content: legacyRuntime.content, digest: legacyRuntime.digest }).toEqual(
+    legacyRuntime,
+  );
+  expect(captured.filter(({ placement }) => placement !== 'runtime')).toEqual(
+    legacy.filter(({ placement }) => placement !== 'runtime'),
+  );
+  expect(await capture({ ...request, kind: 'tool_call' }, true)).toEqual(legacy);
+  expect(
+    (await capture({ ...request, planStateSources: false }, true)).find(
+      ({ placement }) => placement === 'runtime',
+    )!.content,
+  ).not.toContain(approvedPlanImplementationGuidance);
+  f.rejectProof();
+  const pending = await capture(request, true);
+  expect(pending).toEqual(await capture(request));
+  expect(pending.find(({ placement }) => placement === 'runtime')!.content).not.toContain(
+    approvedPlanImplementationGuidance,
+  );
+});
+
 test('compacted dispatch only accepts the exact restored progress and its original verified effect', async () => {
   const f = await fixture();
   const original = f.rows.get('progress/p/1')!;
@@ -338,11 +388,15 @@ test('approved continuation guidance does not survive a changed plan digest or a
       runId: 'run',
       workspaceId: 'workspace',
       definitionId: 'fixed',
-      input: { kind: 'model_request' },
+      input: { kind: 'model_request', planStateSources: true },
+      planImplementationGuidance: true as const,
     };
     const capture = () => f.business.extension.context!.capture(request, f.context);
     expect((await capture()).find((source) => source.placement === 'runtime')!.content).toContain(
       'Do not ask again',
+    );
+    expect((await capture()).find((source) => source.placement === 'runtime')!.content).toContain(
+      approvedPlanImplementationGuidance,
     );
     if (change === 'digest') {
       f.put('plan.current', {
@@ -375,6 +429,7 @@ test('approved continuation guidance does not survive a changed plan digest or a
     const runtime = (await capture()).find((source) => source.placement === 'runtime')!;
     expect(runtime.content).toContain('"status":"pending"');
     expect(runtime.content).not.toContain('Do not ask again');
+    expect(runtime.content).not.toContain(approvedPlanImplementationGuidance);
     expect(
       await f.business.readPlanningState(f.context, {
         runId: request.runId,

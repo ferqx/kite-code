@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime } from '../../../src';
 import type { OperationRef, ToolDefinition } from '../../../src/extensions';
+import { childDeadlineMessage, isChildDeadlineMessage } from '../../../src/run-budget-context';
 import { openSqliteStore } from '../../../src/sqlite';
 
 const finish: ModelEvent = {
@@ -138,6 +139,46 @@ async function fixture(remainingMs: number, child: ModelAdapter, effect?: ToolDe
     },
   };
 }
+
+test('bounded child deadline guidance derives from an exact Run and rejects lookalike data', () => {
+  const now = Date.parse('2026-12-10T01:00:00Z');
+  const deadline = now + 60_000;
+  const message = childDeadlineMessage('child', deadline, now)!;
+  expect(message.content).toContain('2026-12-10T01:01:00.000Z (~60s remaining');
+  expect(isChildDeadlineMessage(message, 'child', deadline)).toBe(true);
+  expect(
+    isChildDeadlineMessage({ role: 'user', content: message.content }, 'child', deadline),
+  ).toBe(false);
+  expect(isChildDeadlineMessage(message, 'other', deadline)).toBe(false);
+  expect(isChildDeadlineMessage(message, 'child', deadline + 1000)).toBe(false);
+  expect(childDeadlineMessage('root', null, now)).toBeUndefined();
+  expect(childDeadlineMessage('child', now, now)).toBeUndefined();
+  expect(childDeadlineMessage('child', now + 300_001, now)).toBeUndefined();
+});
+
+test('fresh Model requests receive the host deadline only for a child near its limit', async () => {
+  for (const remainingMs of [60_000, 600_000]) {
+    const child = createFixedModel([[{ type: 'text_delta', text: 'Child result' }, finish]]);
+    const f = await fixture(remainingMs, child);
+    try {
+      await f.submit();
+      await f.runtime.waitForCommand('work');
+      const ref = await fact(async () => f.ref);
+      const request = await fact(async () => child.requests[0]);
+      const run = (await f.store.getView(ref.childSessionId!)).runs[0]!;
+      const messages = request.messages.filter(({ content }) =>
+        content.includes('Child Run hard deadline:'),
+      );
+      expect(messages).toHaveLength(remainingMs < 300_000 ? 1 : 0);
+      if (messages.length) {
+        expect(isChildDeadlineMessage(messages[0], run.id, run.deadlineAt)).toBe(true);
+        expect(request.messages.at(-1)).toEqual(messages[0]);
+      }
+    } finally {
+      await f.close();
+    }
+  }
+});
 
 test('persisted expired child deadline prevents its first actual Model while the root Run remains unlimited', async () => {
   const child = createFixedModel([[finish]]),

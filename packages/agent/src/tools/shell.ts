@@ -351,7 +351,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
                 type: 'boolean',
                 default: false,
                 description:
-                  'Set true only for a long-running task, such as a large build or full test suite, or a persistent process, such as a development server. Defaults to false for ordinary commands. Run the task or process directly as the supervised command. In either mode, wait_ms controls the initial wait. Use the returned session_id to check status, read output, or stop the command.',
+                  'Set true only for a long-running task (e.g. a large build or full test suite) or persistent process (e.g. a dev server). Run it directly as the supervised command. Default false. The initial wait is independent (wait_ms).',
               },
               execution_timeout_ms: {
                 type: 'integer',
@@ -493,10 +493,10 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         },
         version: '1',
         description: [
-          `Run one supervised command and wait up to wait_ms milliseconds (default ${defaultExecWaitMs}) for it to finish. Use 0 to skip waiting for completion.${scopeGuidance}`,
-          'Use background:true only for a long-running task or a persistent process. Omit background or set it to false for short commands. wait_ms controls the wait independently of background. The command can keep running after this wait ends.',
-          'Use poll_command with the returned numeric session_id to check a command with terminal:false, verify a service is ready before using it, or read remaining output when has_more:true. When a command succeeds with terminal:true and has_more:false, continue the task without polling it.',
-          'Use terminate_session with the same session_id to stop an active command. Use execution_id as planning evidence. A poll continues the original command and a new exec_command starts separate work. Commands follow parent cancellation. Create Git worktrees only with git_worktree.',
+          `Run one supervised command; wait up to wait_ms milliseconds (default ${defaultExecWaitMs}). Zero skips waiting, not execution. The command can keep running after the wait.${scopeGuidance}`,
+          'Use background:true only for a long-running task or a persistent process. For short commands, omit it. Wait is independent of background.',
+          'Use poll_command with the numeric session_id to check a command with terminal:false, verify service readiness, or read remaining output when has_more:true. On success with terminal:true and has_more:false, continue the task without polling.',
+          'Use terminate_session with the same session_id to stop an active command. A poll continues the original command; a new exec_command starts separate work. Use execution_id as planning evidence. Commands follow parent cancellation.',
           windowsGuidance,
           outputGuidance,
         ]
