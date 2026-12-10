@@ -75,6 +75,8 @@ export function createShellToolBehaviors(options: {
       !parsed ||
       !parentParsed ||
       !parent ||
+      parsed.gui ||
+      parentParsed.gui ||
       parsed.command !== parentParsed.command ||
       parsed.workdir !== parentParsed.workdir ||
       parsed.executionScope.filesystem !== parentParsed.executionScope.filesystem ||
@@ -154,9 +156,15 @@ export function createShellToolBehaviors(options: {
                       typeof request.input === 'object' &&
                       !Array.isArray(request.input)
                         ? (Object.fromEntries(
-                            Object.entries(request.input).filter(
-                              ([name]) => !['description', 'max_output_tokens'].includes(name),
-                            ),
+                            Object.entries(request.input)
+                              .filter(
+                                ([name]) => !['description', 'max_output_tokens'].includes(name),
+                              )
+                              // The application name belongs to the user-facing approval only.
+                              .map(([name, value]) => [
+                                name,
+                                name === 'gui' && typeof value === 'string' ? true : value,
+                              ]),
                           ) as Json)
                         : request.input;
                     return {

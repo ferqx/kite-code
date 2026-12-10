@@ -278,6 +278,9 @@ export async function assembleProcessService(
               startup.desktopBrowser !== undefined
               ? 'auto'
               : 'git-bash',
+            process.platform === 'darwin' &&
+              !!process.versions.electron &&
+              isDesktopPairedStartup(startup),
           ),
         );
     if (windowsDesktop)
@@ -692,6 +695,7 @@ function packagedRegistryLauncher() {
 async function packagedShellAssets(
   profile: ProfileSelection,
   preference: DesktopShellPreference,
+  macosGui = false,
 ): Promise<ShellConfigurationOptions | undefined> {
   if (!['darwin', 'linux', 'win32'].includes(process.platform)) return;
   let supervisorPath: string;
@@ -770,6 +774,7 @@ async function packagedShellAssets(
     ...(bubblewrap ? { linux: { bubblewrapPath: realpathSync.native(bubblewrap) } } : {}),
     host: {
       controlBase: profile.coordinationPath,
+      ...(macosGui ? { macosGui: true as const } : {}),
       temporaryRoot: prepareOutputStaging(join(profile.coordinationPath, 'shell-staging')),
       trustedExecutables: [],
       protectedRoots: [],

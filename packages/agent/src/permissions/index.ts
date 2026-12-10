@@ -59,6 +59,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly schedulesPowerShellJob?: true;
   /** Only the registered Windows native Git Bash contract; parents schedule, Jobs execute. */
   readonly windowsNativeUserProcess?: true;
+  /** Trusted macOS graphical Shell contract. Only the exact Job can receive approval. */
+  readonly macosGuiShell?: true;
   readonly reviewBehavior?: ToolBehaviorBinding;
   readonly grantOffers?: readonly GrantCandidate[];
   readonly grantBehavior?: { readonly contractRef: string; readonly configurationDigest: string };
@@ -201,6 +203,22 @@ function validDescription(description: CapabilityDescription) {
         !description.worktreeAuthorization &&
         !description.approvalExempt)) &&
     (description.requiresApproval === undefined || description.requiresApproval === true) &&
+    (description.macosGuiShell === undefined ||
+      (description.macosGuiShell === true &&
+        description.definitionVersion === '1' &&
+        ((description.kind === 'tool' &&
+          description.definitionId === 'shell.execute' &&
+          !description.requiresApproval) ||
+          (description.kind === 'job' &&
+            description.definitionId === 'shell.command' &&
+            description.requiresApproval === true)) &&
+        description.executionScope?.filesystem === 'full_access' &&
+        description.executionScope.network === 'internet' &&
+        !description.safeRead &&
+        !description.windowsNativeUserProcess &&
+        !description.schedulesPowerShellJob &&
+        !description.worktreeAuthorization &&
+        !description.approvalExempt)) &&
     (description.reviewBehavior === undefined ||
       (!!toolBehaviorBinding(description.reviewBehavior) &&
         matches(description.reviewBehavior.capability, description))) &&
@@ -243,7 +261,8 @@ function modelOnlyShell(
 ) {
   return (
     policy.mode === 'auto' &&
-    (description?.windowsNativeUserProcess === true ||
+    (description?.macosGuiShell === true ||
+      description?.windowsNativeUserProcess === true ||
       description?.grantBehavior?.contractRef === 'builtin.shell.risk-and-command' ||
       description?.reviewBehavior?.contractRef === 'builtin.shell.risk-and-command')
   );
@@ -291,6 +310,9 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           ...(description.requiresApproval ? ['requires_approval'] : []),
           ...(description.schedulesPowerShellJob ? ['schedules-powershell-job'] : []),
           ...(description.windowsNativeUserProcess ? ['windows-native-user-process'] : []),
+          ...(description.macosGuiShell
+            ? [policy.mode === 'auto' ? 'macos-gui-shell-model-review' : 'macos-gui-shell']
+            : []),
           ...(modelOnlyShell(policy, description) ? ['shell-model-only'] : []),
           ...(description.worktreeAuthorization ? [description.worktreeAuthorization] : []),
         ],
@@ -317,6 +339,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       !facts.description?.hardAllowed ||
       facts.description.requiresApproval ||
       facts.description.windowsNativeUserProcess ||
+      facts.description.macosGuiShell ||
       modelOnlyShell(facts.policy, facts.description) ||
       !facts.policy.allowed.some((entry) => sameCapability(entry, capability))
     )
@@ -407,6 +430,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                   ...(description.windowsNativeUserProcess
                     ? { windowsNativeUserProcess: true }
                     : {}),
+                  ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
                   safeRead: description.safeRead,
                   ...(description.autoReviewKey
                     ? { autoReviewKey: description.autoReviewKey }
@@ -474,6 +498,31 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       if (!policy.workspaceTrust) return deny('workspace_untrusted');
       if (description.approvalExempt === 'builtin.browser')
         return { ...offerProof, allowed: true, revision: boundRevision };
+      if (description.macosGuiShell && request.kind === 'tool') {
+        const job = {
+          kind: 'job',
+          definitionId: 'shell.command',
+          definitionVersion: '1',
+        } as const;
+        return policy.allowed.some((entry) => sameCapability(entry, job))
+          ? { ...controlProof, allowed: true, revision: boundRevision }
+          : deny('capability_not_allowed');
+      }
+      if (description.macosGuiShell && policy.mode !== 'auto') {
+        return {
+          ...deny('approval_required'),
+          approval: {
+            request: {
+              mode: policy.mode,
+              reason: 'approval_required',
+              macosGuiShell: true,
+              effects: [...description.effects],
+              executionScope: description.executionScope!,
+            },
+            options: approvalOptions([]),
+          },
+        };
+      }
       if (!description.requiresApproval && policy.mode === 'full')
         return { ...offerProof, allowed: true, revision: boundRevision };
       // This Tool can only submit the typed shell.command Job. The dispatching Job
@@ -508,7 +557,13 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           (policy.mode === 'accept_edits' && (workspaceEdit || scopedWorkspace)))
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
-      if (!description.requiresApproval && policy.mode === 'auto') {
+      if (policy.mode === 'auto' && (!description.requiresApproval || description.macosGuiShell)) {
+        if (
+          description.macosGuiShell &&
+          (description.autoReview !== 'check' ||
+            description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command')
+        )
+          return deny('authorization_check_unavailable');
         if (description.autoReview === 'none' && !nativeUserProcessJob)
           return { ...offerProof, allowed: true, revision: boundRevision };
         const riskOnly = description.autoReview === 'check';
@@ -592,6 +647,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       return !!(
         facts?.policy.workspaceTrust &&
         facts.description?.hardAllowed &&
+        !facts.description.macosGuiShell &&
         matches(facts.description, request) &&
         facts.policy.allowed.some((entry) => matches(entry, request))
       );

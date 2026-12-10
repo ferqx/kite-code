@@ -520,6 +520,7 @@ function stockShellLeaf(snapshot: Json, execution: Row) {
     data.workspaceTrust !== true ||
     capability.hardAllowed !== true ||
     capability.windowsNativeUserProcess ||
+    capability.macosGuiShell ||
     capability.worktreeAuthorization ||
     capability.kind !== execution.kind ||
     capability.definitionId !== execution.adapter_id ||

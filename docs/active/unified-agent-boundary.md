@@ -103,6 +103,8 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 Agent 的共享系统来源由[固定基础指令](../../packages/agent/src/prompts/agent-contract.md)和[工作环境段](../../packages/agent/src/working-environment.ts)组装。Service 提供当前执行根及可信装配选出的 Shell 方言与解释器版本，Shell 派发仍核独立的执行和授权事实。调整固定提示词及其组装须取得用户明确准许。工作树失败和文件基线冲突的恢复指引随对应工具回执给出，并使用该次调用的原始事实。 [系统提示组装](../../packages/agent/src/model-context.ts) [工作树回执](../../packages/agent/src/tools/git-worktree/README.md#记录与恢复) [文件回执](../../packages/agent/src/tools/files-tools.ts)
 
+配对 macOS 桌面的图形 Shell 通过冻结的工具参数显式申请。应用名称随原请求保存供桌面审批呈现，卡头中的操作目的取自通过所属关系核实的原 Shell Tool 请求。执行以原命令为准。原 Job 取得对应模式的单次直接批准，Store 接纳后实际进入 Aqua 会话。图形命令以当前登录用户权限运行，仍沿持久 Job 和所属 coalition 观察输出与停止。 [授权](authorization.md) · [执行边界](execution-boundary.md) · [设计取舍](../../.agents/notes/implemented/architecture/2026-12-10-macos-gui-shell-auto-review.md)
+
 可信宿主或历史绑定向模型提供 `wait_agent` 时，按派发等待在原父 Run 与原 Tool 内执行。无参时 Store 按原等待决策的 Model 完成水位，核实同 Run 的创建及启动新子轮的继续任务，返回准确 carrier。Host 核实原接收资格，Store 保留原接纳事务及该范围的已提交观察位置。等待期间的部分成功由客户端读取原记录，主模型持续休眠。轻量会话视图从封存 Model 提供准确的创建批次和原 Tool 绑定，供 Desktop 在回执抵达前定位同一组。Desktop 从原 Tool 输入、无参等待的实时 Store 投影与准确保存回执取得只读派发事实，按同一父轮的创建组呈现。冷读沿原 Store 事件顺序展示已核实的完成，操作仍由原 Tool 与 Job 的权限决定。工具目录冻结、运行取消及原邮箱接纳边界沿当前契约。普通邮箱观察的十进制游标只定位调用者当前邮箱事件，历史内部游标的格式和恢复见 [Task owner](../../packages/agent/src/extensions/task/README.md#完成通知与观察)。[Desktop 创建组投影](../../apps/desktop/src/native-agent-groups.ts)
 
 Runtime 按实际子会话在其模型系统输入中标明角色，按 `target: "parent"` 解析直接父会话。普通邮件的模型输入使用 Runtime 核实的顶层 `sender` 和原 `content`。父发子仅提供父级关系和正文。子发父另提供发送者名称、父会话内的创建序号及原来源字段。模型请求封存实际投影，公开会话使用独立的原正文和发送者投影。[父子共享系统提示](../../packages/agent/src/model-context.ts)说明字段的宿主位置及正文引用的权限边界。序号及身份核实归[存储 owner](../../packages/agent/src/storage/README.md)。

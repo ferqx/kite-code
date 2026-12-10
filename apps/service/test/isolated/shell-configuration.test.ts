@@ -79,7 +79,7 @@ function endpoint(
   const childTask = childPreset
     ? 'Inspect source read-only. Do not modify files.'
     : 'child-shell-task';
-  let permissions: RequestedScope | undefined;
+  let permissions: (RequestedScope & { gui?: true | string }) | undefined;
   let description: string | undefined;
   let workdir: string | undefined;
   const reviews: Record<string, unknown>[] = [];
@@ -199,7 +199,7 @@ function endpoint(
   return {
     requests,
     reviews,
-    permissions(value?: RequestedScope) {
+    permissions(value?: RequestedScope & { gui?: true | string }) {
       permissions = value;
     },
     workdir(value?: string) {
@@ -232,6 +232,7 @@ async function fixture(
     background?: boolean;
     persistentPermissions?: boolean;
     hostBoundary?: boolean;
+    macosGui?: true;
     child?: boolean;
     childCount?: number;
     delayCollection?: boolean;
@@ -320,6 +321,7 @@ async function fixture(
               ? {
                   host: {
                     controlBase: control,
+                    ...(options.macosGui ? { macosGui: true as const } : {}),
                     protectedRoots: [],
                     readonlyAssets: [],
                     runtimeReadOnlyRoots: [],
@@ -1720,6 +1722,198 @@ nativeTest(
   20000,
 );
 nativeTest(
+  'macOS Shell reports the actual offline scope with a failed localhost listener and runs when separately approved for network',
+  async () => {
+    const script = `const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('ready')});try{console.log(await (await fetch(server.url)).text());}finally{server.stop(true);}`;
+    const f = await fixture({
+      command: `"${process.execPath}" -e "${script}"`,
+      hostBoundary: true,
+      persistentPermissions: true,
+      mode: 'auto',
+      review: 'approve_once',
+    });
+    try {
+      await f.submit();
+      await f.done();
+      const jobs = () =>
+        f.store
+          .listExecutions('s')
+          .then((rows) => rows.filter((row) => row.definitionId === 'shell.command'));
+      const [offline] = await jobs();
+      expect(offline).toMatchObject({
+        status: 'failed',
+        reference: { confinement: { filesystem: 'workspace_write', network: 'none' } },
+        result: { details: { processTreeStopped: true } },
+      });
+      const modelFeedback = f.a.requests.flatMap((row) =>
+        (row.messages as { role: string; content: string }[])
+          .filter((message) => message.role === 'tool')
+          .map((message) => JSON.parse(message.content)),
+      );
+      expect(modelFeedback.find((result) => result.status === 'failed')).toMatchObject({
+        status: 'failed',
+        terminal: true,
+        guidance: expect.stringContaining('This scope blocks localhost connections and listeners.'),
+      });
+      const rawOutput = await f.store.listExecutionOutput({
+        executionId: offline!.id,
+        afterSeq: '0',
+        limit: 50,
+      });
+      expect(rawOutput.items.map((item) => item.content).join('')).toContain('listen');
+
+      f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
+      await f.submit('grant-loopback');
+      await f.done('grant-loopback');
+      const [original, approved] = await jobs();
+      expect(original).toEqual(offline);
+      expect(approved).toMatchObject({
+        status: 'succeeded',
+        reference: { confinement: { filesystem: 'workspace_write', network: 'internet' } },
+        result: { details: { processTreeStopped: true, exitCode: 0 } },
+      });
+      const approvedOutput = await f.store.listExecutionOutput({
+        executionId: approved!.id,
+        afterSeq: '0',
+        limit: 50,
+      });
+      expect(approvedOutput.items.map((item) => item.content).join('')).toBe('ready\n');
+    } finally {
+      await f.close();
+    }
+  },
+  20_000,
+);
+nativeTest(
+  'macOS GUI Shell requires its own one-time human decision in Full and Request Approval',
+  async () => {
+    const f = await fixture({
+      hostBoundary: true,
+      macosGui: true,
+      persistentPermissions: true,
+      mode: 'full',
+      review: 'approve_once',
+      command: 'printf unexpected > gui-effect',
+    });
+    try {
+      for (const [mode, commandId, gui] of [
+        ['full', 'grant-full', 'Electron'],
+        ['accept_edits', 'grant-edits', true],
+      ] as const) {
+        f.a.permissions({ filesystem: 'full_access', network: 'internet', gui });
+        const current = await f.permissionManagement.readMode(f.base);
+        if (current.mode !== mode)
+          await f.permissionManagement.setMode({
+            ...f.base,
+            commandId: `mode-${mode}`,
+            mode,
+            ifRevision: current.revision,
+            ifDefaultRevision: current.defaultRevision,
+            makeDefault: false,
+          });
+        await f.submit(commandId);
+        const card = await f.card('shell.command');
+        expect(card.request).toMatchObject({
+          input: { gui, command: 'printf unexpected > gui-effect' },
+          policy: { macosGuiShell: true, mode },
+          options: [expect.objectContaining({ kind: 'once' })],
+        });
+        const before = await f.store.getExecution(card.executionId);
+        expect(before).toMatchObject({ status: 'planned', reference: null });
+        expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
+        await f.runtime.answerInteraction({
+          ...f.base,
+          presentationSessionId: 's',
+          commandId: `deny-${mode}`,
+          interactionId: card.id,
+          expectedRevision: card.revision,
+          answer: { kind: 'approval', decision: 'deny' },
+        });
+        await f.done(commandId);
+        expect(await f.store.getExecution(card.executionId)).toMatchObject({
+          status: 'failed',
+          reference: null,
+          authorization: { dispatched: false },
+        });
+      }
+      expect(f.a.reviews).toHaveLength(0);
+      expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
+    } finally {
+      await f.close();
+    }
+  },
+  25_000,
+);
+for (const [scenario, review, decision] of [
+  ['rejects', 'reject', 'reject'],
+  ['flags high risk', 'ask_user', 'ask_user'],
+  ['times out', 'approve_once', 'unavailable'],
+] as const)
+  nativeTest(
+    `macOS GUI Shell stays unstarted if Auto ${scenario}`,
+    async () => {
+      const command = 'printf unexpected > gui-effect';
+      const permissions = {
+        filesystem: 'full_access',
+        network: 'internet',
+        gui: 'Electron',
+      } as const;
+      const f = await fixture({
+        mode: 'auto',
+        hostBoundary: true,
+        macosGui: true,
+        persistentPermissions: true,
+        command,
+        review,
+        ...(decision === 'unavailable' ? { reviewDelayMs: 1500, reviewTimeoutMs: 500 } : {}),
+      });
+      try {
+        f.a.permissions(permissions);
+        await f.submit();
+        await f.done();
+        const executions = await f.store.listExecutions('s');
+        const [job] = executions.filter((row) => row.definitionId === 'shell.command');
+        expect(job).toMatchObject({
+          status: 'failed',
+          reference: null,
+          input: { gui: 'Electron' },
+          authorization: { dispatched: false },
+        });
+        const checks = executions.filter(
+          (row) => row.kind === 'model' && row.parentExecutionId === job!.id,
+        );
+        expect(checks).toHaveLength(1);
+        expect(checks[0]?.result).toMatchObject(
+          decision === 'unavailable'
+            ? { code: 'authorization_check_timeout' }
+            : {
+                authorizationCheckOutput: {
+                  answer: { decision },
+                  target: { executionId: job!.id },
+                },
+              },
+        );
+        expect(f.a.reviews[0]).toMatchObject({
+          purpose: 'shell_risk',
+          operation: { kind: 'job', definitionId: 'shell.command', input: { gui: true, command } },
+          material: {
+            command,
+            scope: {
+              filesystem: 'full_access',
+              network: 'internet',
+              macosGui: { session: 'Aqua', runsAs: 'current_user', kiteSeatbelt: false },
+            },
+          },
+        });
+        expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+        expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
+      } finally {
+        await f.close();
+      }
+    },
+    15_000,
+  );
+nativeTest(
   'default Shell tools use actual Workspace/env/assets and durable Job output; exact Command retry and reads cause no process replay',
   async () => {
     const f = await fixture();
@@ -1743,7 +1937,8 @@ nativeTest(
         `${f.workspace}|trusted-fixed|unset`,
       );
       expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('once');
-      const read = executions.find((row) => row.definitionId === 'shell.read')!;
+      // A poll may return saved output before the Job settles. Check the final observation.
+      const read = executions.filter((row) => row.definitionId === 'shell.read').at(-1)!;
       expect(read.result).toMatchObject({
         details: {
           has_more: false,

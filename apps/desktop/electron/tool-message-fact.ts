@@ -17,6 +17,7 @@ import {
   nativeAgentWaitDispatchIds,
   nativeAgentWaitErrors,
   nativeAgentWaitHasEmptyInput,
+  nativeShellApplicationName,
   nativeShellCommandChunkBytes,
 } from '../src/tool-messages-bridge';
 import { nativeToolDisplayTarget, nativeToolRequestTarget } from '../src/tool-request-target';
@@ -244,8 +245,26 @@ function shellInput(
     fragment += point;
     bytes += size;
   }
+  const guiApplicationName =
+    declaredOperation === 'execute' && original?.gui === input?.gui
+      ? nativeShellApplicationName(original?.gui)
+      : undefined;
+  const guiPurpose =
+    offset === 0 &&
+    (guiApplicationName ||
+      (declaredOperation === 'execute' && original?.gui === true && input?.gui === true)) &&
+    typeof original?.description === 'string'
+      ? original.description
+          .slice(0, 512)
+          .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+          .replace(/[\uD800-\uDBFF]$/u, '')
+          .replace(/\s+/gu, ' ')
+          .trim()
+      : undefined;
   return {
     ...fact,
+    ...(guiApplicationName ? { guiApplicationName } : {}),
+    ...(guiPurpose ? { guiPurpose } : {}),
     command: fragment,
     commandOffset: offset,
     commandNextOffset: offset + fragment.length < command.length ? offset + fragment.length : null,

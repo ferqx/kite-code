@@ -1,11 +1,13 @@
 import {
   ArrowDown01Icon,
+  Cursor01Icon,
   Edit02Icon,
   TerminalIcon,
   Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ApprovalOptionView } from '@kite-ai/client';
+import { ApprovalHeader, type ApprovalHeaderProps } from './ApprovalHeader';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { cn } from './lib/utils';
 import { Button } from './ui';
 
 function ApprovalTarget({
@@ -48,6 +51,9 @@ function ApprovalTarget({
 
 /** Renders only the grants offered by the host; selection directly submits that decision. */
 export function Approval({
+  header,
+  application,
+  scopeNote,
   command,
   summary,
   toolLabel,
@@ -63,6 +69,9 @@ export function Approval({
   embedded = false,
 }: {
   embedded?: boolean;
+  header?: ApprovalHeaderProps;
+  application?: ApprovalHeaderProps['application'];
+  scopeNote?: string;
   command?: string;
   summary?: string;
   toolLabel?: string;
@@ -82,72 +91,88 @@ export function Approval({
 }) {
   const once = options.find((option) => option.kind === 'once');
   const subsequent = options.filter((option) => option.kind === 'scope');
+  const label = application?.name ? `允许操控 ${application.name}` : onceLabel;
   return (
     <section
       className={embedded ? 'tool-approval-form' : 'notice tool-approval-form'}
       aria-label="工具审批"
     >
-      {!embedded && <strong>需要人工审批</strong>}
-      <TooltipProvider delayDuration={350}>
-        {editRows ? (
-          <ol className="approval-edit-list" aria-label="批量编辑列表">
-            {editRows.map(({ callId, path, counts }) => (
-              <li className="approval-tool-line" key={callId}>
-                <HugeiconsIcon
-                  icon={Edit02Icon}
-                  className="approval-edit-icon"
-                  aria-hidden="true"
-                />
-                <ApprovalTarget text={path.split(/[\\/]/).at(-1) || path} tooltip={path} />
-                {counts && (
-                  <>
-                    <span className="approval-edit-line-counts" aria-hidden="true">
-                      <span>+{counts.added}</span>
-                      <span>−{counts.removed}</span>
-                    </span>
-                    <span className="approval-edit-count-description">{`新增 ${counts.added} 行，删除 ${counts.removed} 行`}</span>
-                  </>
-                )}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <div className="approval-tool-line">
-            <span className="approval-tool-label">
-              <HugeiconsIcon icon={command ? TerminalIcon : Wrench01Icon} aria-hidden="true" />
-              {toolLabel ?? (command ? 'Shell' : '工具')}
-            </span>
-            <ApprovalTarget
-              text={command ?? summary}
-              tooltip={tooltipText}
-              shell={command !== undefined}
-            />
-            {attachment?.phase === 'failed' && attachment.retry && (
-              <Button variant="ghost" size="xs" onClick={attachment.retry}>
-                重试核对
-              </Button>
-            )}
-          </div>
-        )}
-      </TooltipProvider>
+      {(header || !embedded || application) && (
+        <ApprovalHeader
+          {...(header ?? { title: embedded ? undefined : '需要人工审批' })}
+          application={application}
+        />
+      )}
+      {scopeNote && <p className="approval-native-scope">{scopeNote}</p>}
+      {application ? (
+        <div className="approval-tool-line" aria-hidden="true" />
+      ) : (
+        <TooltipProvider delayDuration={350}>
+          {editRows ? (
+            <ol className="approval-edit-list" aria-label="批量编辑列表">
+              {editRows.map(({ callId, path, counts }) => (
+                <li className="approval-tool-line" key={callId}>
+                  <HugeiconsIcon
+                    icon={Edit02Icon}
+                    className="approval-edit-icon"
+                    aria-hidden="true"
+                  />
+                  <ApprovalTarget text={path.split(/[\\/]/).at(-1) || path} tooltip={path} />
+                  {counts && (
+                    <>
+                      <span className="approval-edit-line-counts" aria-hidden="true">
+                        <span>+{counts.added}</span>
+                        <span>−{counts.removed}</span>
+                      </span>
+                      <span className="approval-edit-count-description">{`新增 ${counts.added} 行，删除 ${counts.removed} 行`}</span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="approval-tool-line">
+              <span className="approval-tool-label">
+                <HugeiconsIcon icon={command ? TerminalIcon : Wrench01Icon} aria-hidden="true" />
+                {toolLabel ?? (command ? 'Shell' : '工具')}
+              </span>
+              <ApprovalTarget
+                text={command ?? summary}
+                tooltip={tooltipText}
+                shell={command !== undefined}
+              />
+              {attachment?.phase === 'failed' && attachment.retry && (
+                <Button variant="ghost" size="xs" onClick={attachment.retry}>
+                  重试核对
+                </Button>
+              )}
+            </div>
+          )}
+        </TooltipProvider>
+      )}
       <div className="approval-actions">
         {status ? (
           <span className="approval-submission" role="status" title={status}>
             {status}
           </span>
         ) : (
-          <Button variant="ghost" disabled={disabled} onClick={() => onDecide(null)}>
+          <Button className="approval-deny" disabled={disabled} onClick={() => onDecide(null)}>
             拒绝
           </Button>
         )}
-        <div className={subsequent.length ? 'approval-split' : undefined}>
+        <div className={cn('approval-confirm', subsequent.length > 0 && 'approval-split')}>
           <Button
             className="primary"
             disabled={disabled || !once}
-            aria-description={onceLabel && once ? '仅批准此次' : undefined}
+            aria-description={label && once ? '仅批准此次' : undefined}
             onClick={() => once && onDecide(once.optionId)}
           >
-            {once ? (onceLabel ?? once.presentation.label) : '仅此次'}
+            {application && (
+              <HugeiconsIcon icon={Cursor01Icon} data-icon="inline-start" aria-hidden="true" />
+            )}
+            <span className="approval-once-label">
+              {once ? (label ?? once.presentation.label) : '仅此次'}
+            </span>
           </Button>
           {subsequent.length > 0 && (
             <DropdownMenu>

@@ -1,5 +1,5 @@
 import type { Interaction } from '@kite-ai/client';
-import { ApprovalHeader } from '@kite-ai/ui/desktop';
+import type { ApprovalHeaderProps } from '@kite-ai/ui/desktop';
 import { type ReactNode, type SyntheticEvent, useEffect, useState } from 'react';
 import { isOrdinaryNativeApproval } from './native-approval-priority';
 
@@ -61,7 +61,11 @@ export function NativeApprovalGroup({
     current: (interaction: Interaction) => boolean;
     earlier: (interaction: Interaction) => boolean;
   };
-  renderInteraction: (interaction: Interaction, embedded: boolean) => ReactNode;
+  renderInteraction: (
+    interaction: Interaction,
+    embedded: boolean,
+    header?: ApprovalHeaderProps,
+  ) => ReactNode;
 }) {
   const approvals = interactions.filter(
     (interaction) => interaction.state === 'pending' && isOrdinaryNativeApproval(interaction),
@@ -139,28 +143,26 @@ export function NativeApprovalGroup({
             }
           }}
         >
-          <ApprovalHeader
-            title={approvalTitle(current)}
-            scopeLabel={priority?.earlier(current) ? '较早轮次' : undefined}
-            child={
-              current.originStoreId === storeId && current.sessionId === rootSessionId
-                ? undefined
-                : {
-                    identity: JSON.stringify([current.originStoreId, current.sessionId]),
-                    name: nativeApprovalOwnerLabel(current, storeId, rootSessionId, owners),
-                  }
-            }
-            index={index}
-            count={approvals.length}
-            onPrevious={() => move(-1)}
-            onNext={() => move(1)}
-          />
           <div
             key={JSON.stringify([key(current), current.revision])}
             onClickCapture={retain}
             onFocusCapture={retain}
           >
-            {renderInteraction(current, true)}
+            {renderInteraction(current, true, {
+              title: approvalTitle(current),
+              scopeLabel: priority?.earlier(current) ? '较早轮次' : undefined,
+              child:
+                current.originStoreId === storeId && current.sessionId === rootSessionId
+                  ? undefined
+                  : {
+                      identity: JSON.stringify([current.originStoreId, current.sessionId]),
+                      name: nativeApprovalOwnerLabel(current, storeId, rootSessionId, owners),
+                    },
+              index,
+              count: approvals.length,
+              onPrevious: () => move(-1),
+              onNext: () => move(1),
+            })}
           </div>
         </section>
       )}

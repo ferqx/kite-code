@@ -4,7 +4,12 @@ export {
   useConversationResourceRetention,
 } from '../conversation-activity';
 export { Approval } from './Approval';
-export { ApprovalHeader, ChildAgentIconSlotsContext, childAgentAppearance } from './ApprovalHeader';
+export {
+  ApprovalHeader,
+  type ApprovalHeaderProps,
+  ChildAgentIconSlotsContext,
+  childAgentAppearance,
+} from './ApprovalHeader';
 export {
   AskQuestionnaire,
   type AskQuestionnaireOption,

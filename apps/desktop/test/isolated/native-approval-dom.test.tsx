@@ -499,6 +499,95 @@ test('native Windows user-process scope is visible before deciding and cannot be
   }
 });
 
+test('a verified macOS graphical approval shows the application and purpose above an empty request row', async () => {
+  const f = fixture();
+  const command = 'bun run render-fixture.ts --electron';
+  const purpose = '运行会话渲染性能测试';
+  const longName = 'Electron '.repeat(12).trim();
+  const answers: unknown[] = [];
+  const leaf = {
+    reason: 'approval_required',
+    macosGuiShell: true,
+    executionScope: { filesystem: 'full_access', network: 'internet' },
+  };
+  const policy = {
+    kind: 'parent_child_permission_intersection',
+    policies: [
+      { scope: 'parent', revision: 'p1', request: leaf },
+      { scope: 'child', revision: 'p2', request: leaf },
+    ],
+  };
+  try {
+    for (const [gui, verified, name] of [
+      ['Electron', true, 'Electron'],
+      [longName, true, longName],
+      [true, true, undefined],
+      ['Electron', false, undefined],
+    ] as const) {
+      const request = {
+        definitionId: 'shell.command',
+        definitionVersion: '1',
+        input: { command, gui },
+        policy: verified ? policy : { reason: 'approval_required' },
+        options: [
+          { optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } },
+        ],
+      } satisfies ApprovalJson;
+      await act(async () =>
+        f.root.render(
+          <NativeApproval
+            interaction={{ ...card, definitionId: 'shell.command', request }}
+            disabled={false}
+            onAnswer={(_, answer) => {
+              answers.push(answer);
+            }}
+            embedded
+            header={{}}
+            applicationPurpose={purpose}
+          />,
+        ),
+      );
+      const application = f.host.querySelector<HTMLElement>(
+        '.approval-heading .approval-application',
+      );
+      expect(application?.querySelector('.approval-application-action')?.textContent).toBe(
+        verified ? (name ? '请求操作' : '图形执行') : undefined,
+      );
+      expect(application?.querySelector('bdi')?.textContent).toBe(name);
+      expect(application?.querySelector('.approval-application-purpose')?.textContent).toBe(
+        verified ? purpose : undefined,
+      );
+      expect(f.host.querySelector('.approval-native-scope')).toBeNull();
+      expect(f.host.textContent).not.toContain('查看命令');
+      const commandLine = f.host.querySelector<HTMLElement>('.approval-command');
+      if (verified) {
+        expect(commandLine).toBeNull();
+        expect(f.host.textContent).not.toContain(command);
+        expect(f.host.querySelector('.approval-tool-line[aria-hidden="true"]')?.textContent).toBe(
+          '',
+        );
+        expect(f.host.querySelector('[data-slot="tooltip-trigger"]')).toBeNull();
+        expect(application?.hasAttribute('tabindex')).toBe(false);
+      } else {
+        expect(commandLine?.textContent).toBe(command);
+        await act(async () => commandLine!.focus());
+        const tooltip = f.dom.window.document.querySelector('.approval-command-tooltip');
+        expect(tooltip?.querySelector('code')?.textContent).toBe(command);
+        await act(async () => commandLine!.blur());
+      }
+      const approve = f.host.querySelector<HTMLButtonElement>('.approval-actions .primary')!;
+      expect(approve.textContent).toBe(
+        name ? `允许操控 ${name}` : verified ? '仅此次允许图形执行' : '仅此次',
+      );
+      expect(f.host.querySelector('[aria-label="更多批准方式"]')).toBeNull();
+      if (gui === 'Electron' && verified) await act(async () => approve.click());
+    }
+    expect(answers).toEqual([{ kind: 'approval', decision: 'approve', optionId: 'once' }]);
+  } finally {
+    await f.close();
+  }
+});
+
 test('one file batch card shows icon, filename and counts per edit with one approval and keeps its action label after splitting', async () => {
   const f = fixture();
   const answers: unknown[] = [];

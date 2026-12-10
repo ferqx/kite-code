@@ -62,11 +62,24 @@ export type NativeShellInput = {
   operation: 'execute' | 'launch' | 'read' | 'wait' | 'stop';
   shellId?: string;
   sessionId?: number;
+  guiApplicationName?: string;
+  guiPurpose?: string;
   /** Original command fragment; offsets count UTF-16 units without splitting a code point. */
   command?: string;
   commandOffset?: number;
   commandNextOffset?: number | null;
 };
+
+export function nativeShellApplicationName(value: unknown): string | undefined {
+  if (
+    typeof value !== 'string' ||
+    value.length > 256 ||
+    [...value].length > 128 ||
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+  )
+    return;
+  return value.trim() || undefined;
+}
 
 export type NativeToolMessageScope = {
   generation: number;

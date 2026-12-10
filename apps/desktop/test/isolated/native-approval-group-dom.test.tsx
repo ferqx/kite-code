@@ -18,6 +18,7 @@ Object.assign(globalThis, {
 });
 const { createRoot } = await import('react-dom/client');
 const { InteractionCard } = await import('@kite-ai/ui');
+const { ApprovalHeader } = await import('@kite-ai/ui/desktop');
 const { NativeApproval } = await import('../../src/native-approval');
 const { NativeApprovalGroup, nativeApprovalOwnerLabel } = await import(
   '../../src/native-approval-group'
@@ -112,7 +113,7 @@ test('one paged card preserves exact decisions, attachment proof, stable child a
         storeId="store"
         rootSessionId="root"
         owners={[{ storeId: 'store', sessionId: 'child', runId: 'child-run', title: '文件协作者' }]}
-        renderInteraction={(interaction, embedded) =>
+        renderInteraction={(interaction, embedded, header) =>
           interaction.kind !== 'approval' || interaction.id === 'mcp' ? (
             <aside data-original-kind={interaction.id}>{interaction.kind}</aside>
           ) : (
@@ -134,7 +135,9 @@ test('one paged card preserves exact decisions, attachment proof, stable child a
               onAnswer={(original, answer) => {
                 answers.push({ id: original.id, runId: original.runId, answer });
               }}
-              renderApproval={(props) => <NativeApproval {...props} embedded={embedded} />}
+              renderApproval={(props) => (
+                <NativeApproval {...props} embedded={embedded} header={header} />
+              )}
             />
           )
         }
@@ -244,7 +247,7 @@ test('only a matched reviewer handoff changes the pending approval heading', asy
         interactions={[{ ...card, request }]}
         storeId="store"
         rootSessionId="root"
-        renderInteraction={() => <aside>original card</aside>}
+        renderInteraction={(_, __, header) => <ApprovalHeader {...header} />}
       />,
     );
   try {
@@ -334,7 +337,12 @@ test('a current approval takes the default position while an explicit older sele
         storeId="store"
         rootSessionId="root"
         priority={{ current: (card) => card.runId === null, earlier: (card) => card === older }}
-        renderInteraction={(card) => <button type="button">{card.id}</button>}
+        renderInteraction={(card, _, header) => (
+          <>
+            <ApprovalHeader {...header} />
+            <button type="button">{card.id}</button>
+          </>
+        )}
       />,
     );
   try {
@@ -433,14 +441,16 @@ test('session approval submits only the selected original child while sibling an
           storeId="store"
           rootSessionId="root"
           owners={[]}
-          renderInteraction={(interaction, embedded) => (
+          renderInteraction={(interaction, embedded, header) => (
             <InteractionCard
               compactApproval
               interaction={interaction}
               onAnswer={(original, answer) => {
                 answers.push({ original, answer });
               }}
-              renderApproval={(props) => <NativeApproval {...props} embedded={embedded} />}
+              renderApproval={(props) => (
+                <NativeApproval {...props} embedded={embedded} header={header} />
+              )}
             />
           )}
         />,

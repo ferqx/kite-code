@@ -17,6 +17,8 @@ projection、release-controlled execution policy 或对应 feature flag 时。
 
 默认 guardian 的新独占 launchd resource coalition 覆盖 fork/exec/setsid/orphan 后代；原 pidversion audit-token 信号、原 guardian/内核 count=1、原根退出和准确回收共同证明全树停止。注册撤销本身不作停止证明，失联或不确定保持 unknown。真实输出/终态仍通过原 Job Store 持久化，冷 GET 不重建旧 handle、不重放。Files 保原 scope/read-set 与完整 Terminal/Native outer/inner 资产保护；附件完整读取不授副作用权限，坏身份、来源/控制漂移和 unknown 不能换 ID 绕过。
 
+桌面图形 Shell 在原 Job 获得对应模式的直接批准后，以当前 macOS 用户身份启动于该用户的 Aqua launchd 域，使用宿主桌面、文件与网络权限。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+
 Linux 默认 Service 与调用 Shell 的 Task 接入[原 PID namespace 后端](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)。最终权限仍绑定原 Workspace；只读资产、dataRoot／coordination 遮蔽、进程树所有权和关闭未知继续按原合同执行。Skill Workflow 执行、verifier 与声明补偿调用链已退役，旧低层隔离工厂不构成新的模型工具入口。
 
 原 Profile Skill verifier 的准确来源投影及历史 native 验证保留为旧机制证据；当前普通 Skill 只有知识读取，不执行验证或补偿代码。普通 Shell 没有该来源例外，显式 POSIX 与固定 confined 工厂分别保各自合同。

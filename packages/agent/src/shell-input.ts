@@ -1,9 +1,17 @@
 import { modelIdentifier } from './model-identifier';
-import type { Json } from './storage/types';
+import type { Json, JsonSchema } from './storage/types';
 
 export type ShellScope = {
   filesystem: 'workspace_write' | 'full_access';
   network: 'none' | 'internet';
+};
+
+const guiApplicationNameLimit = 128;
+export const shellGuiSchema: JsonSchema = {
+  anyOf: [
+    { type: 'string', minLength: 1, maxLength: guiApplicationNameLimit },
+    { type: 'boolean' },
+  ],
 };
 
 export function validShellOutputTokens(value: Json): value is number {
@@ -26,6 +34,8 @@ export function parseShellCommandInput(
       cancellation: 'attached' | 'detached' | null;
       timeoutMs: number | null;
       background: boolean;
+      gui: boolean;
+      guiApplicationName?: string;
       executionScope: ShellScope;
       permissions?: ShellScope;
       workdir?: string;
@@ -40,7 +50,7 @@ export function parseShellCommandInput(
     ...(kind === 'execute'
       ? ['background', 'execution_timeout_ms', 'timeoutMs', 'max_output_tokens', 'yield_time_ms']
       : []),
-    ...(scoped ? ['permissions', ...(tool ? ['filesystem', 'network'] : [])] : []),
+    ...(scoped ? ['permissions', 'gui', ...(tool ? ['filesystem', 'network'] : [])] : []),
   ];
   if (
     Object.keys(input).some((key) => !allowed.includes(key)) ||
@@ -56,6 +66,7 @@ export function parseShellCommandInput(
       (typeof input.key !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(input.key))) ||
     (input.description !== undefined && typeof input.description !== 'string') ||
     (input.background !== undefined && typeof input.background !== 'boolean') ||
+    (input.gui !== undefined && typeof input.gui !== 'boolean' && typeof input.gui !== 'string') ||
     (input.yield_time_ms !== undefined &&
       (typeof input.yield_time_ms !== 'number' ||
         !Number.isInteger(input.yield_time_ms) ||
@@ -99,12 +110,34 @@ export function parseShellCommandInput(
   )
     return;
   const permissions = scope as ShellScope | undefined;
+  let guiApplicationName: string | undefined;
+  if (typeof input.gui === 'string') {
+    if (
+      input.gui.length > guiApplicationNameLimit * 2 ||
+      [...input.gui].length > guiApplicationNameLimit ||
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(input.gui)
+    )
+      return;
+    guiApplicationName = input.gui.trim();
+    if (!guiApplicationName) return;
+  }
+  const gui = input.gui === true || guiApplicationName !== undefined;
+  if (
+    gui &&
+    (kind === 'launch' ||
+      permissions?.filesystem !== 'full_access' ||
+      permissions.network !== 'internet' ||
+      input.cancellation === 'detached')
+  )
+    return;
   return {
     command: input.command,
     ...(typeof input.workdir === 'string' ? { workdir: input.workdir } : {}),
     cancellation: tool ? (input.cancellation === 'detached' ? 'detached' : 'attached') : null,
     timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : null,
     background,
+    gui,
+    ...(guiApplicationName !== undefined ? { guiApplicationName } : {}),
     executionScope: permissions ?? { filesystem: 'workspace_write', network: 'none' },
     ...(permissions ? { permissions } : {}),
   };

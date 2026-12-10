@@ -171,7 +171,7 @@ export function decodeMacosShellProcessEvidence(
       typeof c.processTreeStopped !== 'boolean' ||
       c.terminalTaskCount !== (c.processTreeStopped ? 1 : null) ||
       !/^com\.kitecode\.shell\.[a-f0-9-]{36}$/.test(c.label) ||
-      !/^user\/[0-9]{1,10}$/.test(c.domain) ||
+      !/^(?:user|gui)\/[0-9]{1,10}$/.test(c.domain) ||
       typeof c.registrationRemoved !== 'boolean' ||
       (c.processTreeStopped &&
         (!root.reaped || !root.waitpid?.statusMatched || root.observationFailed))

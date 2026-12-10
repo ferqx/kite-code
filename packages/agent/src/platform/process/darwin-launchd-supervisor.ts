@@ -92,7 +92,8 @@ export async function connectLaunchdControl(
   if (
     !/^[a-f0-9-]{36}$/.test(registration.secret) ||
     !new RegExp(`^com\\.kitecode\\.${kind}\\.[a-f0-9-]{36}$`).test(registration.label) ||
-    registration.domain !== `user/${process.getuid!()}` ||
+    (registration.domain !== `user/${process.getuid!()}` &&
+      (kind !== 'shell' || registration.domain !== `gui/${process.getuid!()}`)) ||
     registration.root.canonical !== realpathSync.native(path)
   )
     throw Error('launchd_control_invalid');
@@ -153,6 +154,7 @@ export async function startLaunchdSupervisor(input: {
   frame: Record<string, unknown>;
   controlBase: string;
   kind?: 'shell' | 'mcp' | 'browser';
+  aqua?: true;
   includeRegistration?: boolean;
   cancelled?: () => boolean;
   startSignal?: AbortSignal;
@@ -169,6 +171,7 @@ export async function startLaunchdSupervisor(input: {
   const kind = input.kind ?? 'shell';
   if (kind !== 'shell' && kind !== 'mcp' && kind !== 'browser')
     throw Error('launchd_supervisor_unsupported');
+  if (input.aqua && kind !== 'shell') throw Error('launchd_supervisor_unsupported');
   const { startSignal } = input;
   if (startSignal?.aborted) throw new LaunchdStartupCancelled();
   const frameLimit = kind === 'mcp' ? 2 * 1024 * 1024 + 64 * 1024 : MAX_FRAME;
@@ -177,7 +180,7 @@ export async function startLaunchdSupervisor(input: {
   const registration: Registration = {
     secret: randomUUID(),
     label: `com.kitecode.${kind}.${randomUUID()}`,
-    domain: `user/${process.getuid!()}`,
+    domain: `${input.aqua ? 'gui' : 'user'}/${process.getuid!()}`,
     root: launchIdentity(rootPath),
   };
   const owner = join(rootPath, 'owner.json');
@@ -367,7 +370,7 @@ export async function startLaunchdSupervisor(input: {
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>/usr/bin:/bin</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><false/>
 <key>AbandonProcessGroup</key><false/><key>ProcessType</key><string>${kind === 'shell' ? 'Standard' : 'Background'}</string>
-<key>LimitLoadToSessionType</key><string>Background</string>
+<key>LimitLoadToSessionType</key><string>${input.aqua ? 'Aqua' : 'Background'}</string>
 </dict></plist>`,
       { mode: 0o600, flag: 'wx' },
     );

@@ -45,7 +45,7 @@ import {
 import type { WorkingEnvironment } from '../model-context';
 import { nodeFfiAsset } from '../platform/native-ffi';
 import { runtimeEnvironment } from '../platform/runtime';
-import { parseShellCommandInput } from '../shell-input';
+import { parseShellCommandInput, shellGuiSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
 import type { GitWorktreeHost } from '../tools/git-worktree';
 import { parseWorktreeAssetManifest } from '../tools/git-worktree/asset-manifest';
@@ -98,6 +98,8 @@ export interface ShellConfigurationOptions {
   /** Default host boundary; Linux requires it, explicit macOS legacy assembly may omit it. */
   readonly host?: {
     readonly controlBase: string;
+    /** Selected by the trusted desktop host. Custom protection roots take precedence. */
+    readonly macosGui?: true;
     readonly temporaryRoot?: string;
     /** Exact executable files, never a directory-wide executable or write grant. */
     readonly trustedExecutables?: readonly string[];
@@ -119,7 +121,12 @@ export const shellToolIds = [
 /** Interpret only the original accepted default-policy tree, including delegated AND policies. */
 function acceptedScopeLeaves(context: JobContext, definitionId: string) {
   const authorization = context.dispatchAuthorization;
-  const leaves: { mode: string; executionScope: unknown; nativeUserProcess: boolean }[] = [];
+  const leaves: {
+    mode: string;
+    executionScope: unknown;
+    nativeUserProcess: boolean;
+    macosGui: boolean;
+  }[] = [];
   if (!authorization?.revision) throw new AgentError('shell_dispatch_scope_unavailable');
   for (const { namespace, data } of dispatchScopeLeaves(
     authorization.snapshot,
@@ -144,6 +151,7 @@ function acceptedScopeLeaves(context: JobContext, definitionId: string) {
       mode: data.mode,
       executionScope: capability.executionScope,
       nativeUserProcess: capability.windowsNativeUserProcess === true,
+      macosGui: capability.macosGuiShell === true,
     });
   }
   return leaves;
@@ -164,7 +172,8 @@ export function hostExecutionScope(
 ) {
   let filesystem: 'workspace_write' | 'full_access' = 'full_access';
   let network: 'none' | 'internet' = 'internet';
-  for (const leaf of acceptedScopeLeaves(context, definitionId)) {
+  const leaves = acceptedScopeLeaves(context, definitionId);
+  for (const leaf of leaves) {
     if (
       requireNativeUserProcess &&
       (!leaf.nativeUserProcess ||
@@ -179,25 +188,42 @@ export function hostExecutionScope(
       throw new AgentError('windows_native_shell_authority_missing');
     // Older trusted adapter proofs never contained a per-call escalation. Keep
     // their mode ceiling; a missing field cannot widen an approved call.
-    const scope = leaf.executionScope ?? {
-      filesystem: leaf.mode === 'full' ? 'full_access' : 'workspace_write',
-      network: leaf.mode === 'full' ? 'internet' : 'none',
-    };
+    const scope =
+      leaf.executionScope ??
+      (leaf.macosGui
+        ? undefined
+        : {
+            filesystem: leaf.mode === 'full' ? 'full_access' : 'workspace_write',
+            network: leaf.mode === 'full' ? 'internet' : 'none',
+          });
     if (
       !scope ||
       typeof scope !== 'object' ||
       Array.isArray(scope) ||
       Object.keys(scope).some((key) => !['filesystem', 'network'].includes(key)) ||
       !('filesystem' in scope) ||
-      !['workspace_write', 'full_access'].includes(String(scope.filesystem)) ||
+      (scope.filesystem !== 'workspace_write' && scope.filesystem !== 'full_access') ||
       !('network' in scope) ||
-      !['none', 'internet'].includes(String(scope.network))
+      (scope.network !== 'none' && scope.network !== 'internet')
     )
       throw new AgentError('shell_dispatch_scope_unavailable');
     if (scope.filesystem === 'workspace_write') filesystem = 'workspace_write';
     if (scope.network === 'none') network = 'none';
   }
-  return { filesystem, network };
+  const gui = leaves.some((leaf) => leaf.macosGui);
+  if (
+    gui &&
+    (!leaves.every(
+      (leaf) =>
+        leaf.macosGui &&
+        context.dispatchAuthorization?.directApproval ===
+          (leaf.mode === 'auto' ? 'model' : 'human'),
+    ) ||
+      filesystem !== 'full_access' ||
+      network !== 'internet')
+  )
+    throw new AgentError('macos_gui_shell_approval_required');
+  return { filesystem, network, ...(gui ? { gui: true as const } : {}) };
 }
 const permissionsSchema = {
   type: 'object',
@@ -990,7 +1016,7 @@ export async function createShellConfiguration(input: {
         return undefined;
       const value = commandRequest(request, true);
       const worker = value && parseWorkerCommand(value.command, worktree.configuration);
-      return worker
+      return worker && !value.gui
         ? {
             action:
               worker.phase === 'list'
@@ -1003,6 +1029,11 @@ export async function createShellConfiguration(input: {
         : undefined;
     };
     const host = options.host;
+    const macosGui =
+      options.platform === 'darwin' &&
+      host?.macosGui === true &&
+      !host.protectedRoots.length &&
+      !host.protectedFiles?.length;
     const riskOptions = {
       workspaceRoot: cwd,
       cwd,
@@ -1105,6 +1136,7 @@ export async function createShellConfiguration(input: {
               ? { background: true }
               : {}),
             executionScope: host ? value.executionScope : null,
+            ...(value.gui ? { gui: true } : {}),
             ...(native
               ? {
                   windowsNativeUserProcess: true,
@@ -1272,6 +1304,7 @@ export async function createShellConfiguration(input: {
     const handleOwners = new WeakMap<JobHandle, JobDefinition>();
     const extension = createShellExtension({
       ...(host ? { permissionsSchema } : {}),
+      ...(macosGui ? { macosGui: true as const } : {}),
       ...(native ? { windowsNativeGitBash: true as const } : {}),
       ...(outputCollection ? { outputCollection: true } : {}),
       ...(windows ? { windows: true } : {}),
@@ -1308,6 +1341,7 @@ export async function createShellConfiguration(input: {
                   command: { type: 'string', minLength: 1, maxLength: 262144 },
                   workdir: { type: 'string', minLength: 1, maxLength: 4096 },
                   permissions: permissionsSchema,
+                  ...(macosGui ? { gui: shellGuiSchema } : {}),
                 },
                 required: ['command'],
                 additionalProperties: false,
@@ -1386,6 +1420,7 @@ export async function createShellConfiguration(input: {
               throw new AgentError('invalid_shell_arguments');
             const parsed = parseShellCommandInput(value, 'job', !!host);
             if (!parsed) throw new AgentError('invalid_shell_arguments');
+            if (parsed.gui && !macosGui) throw new AgentError('macos_gui_shell_unavailable');
             const directory = await executionDirectory(parsed.workdir);
             const classified = await commandPolicy.classify(
               command,
@@ -1397,6 +1432,8 @@ export async function createShellConfiguration(input: {
               if (denial) throw new AgentError(denial);
             }
             const scope = executionScope(context, !!native && !!confinedBashCompatibility);
+            if (parsed.gui !== (scope.gui === true))
+              throw new AgentError('macos_gui_shell_approval_required');
             const confinedNative =
               native &&
               confinedBashCompatibility &&
@@ -1412,7 +1449,7 @@ export async function createShellConfiguration(input: {
             const fullShell = options.windows?.fullShellExecutable;
             const searchShell =
               fullShell && scope.filesystem === 'full_access' ? fullShell : shell.path;
-            const search = readOnlySearchCommand(classified, searchShell);
+            const search = parsed.gui ? undefined : readOnlySearchCommand(classified, searchShell);
             // Compare with the final Store-accepted authorization, not a later policy read.
             // This detects observed directory changes; it does not pin an OS directory handle.
             if (host || context.dispatchAuthorization) {
@@ -1627,7 +1664,7 @@ export async function createShellConfiguration(input: {
         const kind = shellCommandKind(request);
         if (!kind) return null;
         const value = commandRequest(request, !!host);
-        if (!value) return null;
+        if (!value || (value.gui && (!macosGui || kind !== 'job'))) return null;
         if (worktree?.profile && parseWorkerCommand(value.command, worktree.configuration))
           return null;
         if (kind === 'job') riskSnapshots.delete(request.executionId);
@@ -1648,7 +1685,19 @@ export async function createShellConfiguration(input: {
           defaultShellScope(value.executionScope);
         const prepared = await preparer.prepare(
           value.command,
-          native && !confinedNative ? nativeScope : value.executionScope,
+          value.gui
+            ? {
+                ...value.executionScope,
+                macosGui: {
+                  session: 'Aqua',
+                  runsAs: 'current_user',
+                  kiteSeatbelt: false,
+                  systemLaunchedApplicationsMayOutliveJob: true,
+                },
+              }
+            : native && !confinedNative
+              ? nativeScope
+              : value.executionScope,
           request.signal,
         );
         request.signal.throwIfAborted();
@@ -1772,6 +1821,8 @@ export async function createShellConfiguration(input: {
         if (!shellCommandKind(request)) return undefined;
         const value = commandRequest(request, !!host);
         if (!value) return { hardAllowed: false, denialReason: 'invalid_shell_arguments' };
+        if (value.gui && !macosGui)
+          return { hardAllowed: false, denialReason: 'macos_gui_shell_unavailable' };
         // A Job's confirmation cannot represent a legacy parent's detached lifetime.
         // Keep existing explicit Full semantics, but never upgrade a narrow detached request.
         if (
@@ -1802,6 +1853,17 @@ export async function createShellConfiguration(input: {
             ? { filesystem: 'full_access', network: 'internet' }
             : value.executionScope;
         const denial = ps ? powerShellScopeDenial(ps, scope) : classified.hardDenied;
+        if (value.gui)
+          return {
+            commandDigest: digestShellCommand(request, value, directory, classified),
+            hardAllowed: denial === null,
+            ...(denial ? { denialReason: 'shell_command_hard_denied' } : {}),
+            macosGuiShell: true,
+            ...(request.kind === 'job' ? { requiresApproval: true } : {}),
+            safeRead: false,
+            effects: ['process', 'external', 'network'],
+            executionScope: value.executionScope,
+          };
         const verifiedRead =
           defaultShellScope(value.executionScope) &&
           (options.windows

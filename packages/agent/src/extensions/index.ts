@@ -142,6 +142,8 @@ export interface JobContext {
     readonly revision: string;
     /** Accepted evidence reviewed the prepared risk material; never set for timeout continuation. */
     readonly materialReviewed?: true;
+    /** The Store accepted this Job's own human interaction or material review for dispatch. */
+    readonly directApproval?: 'human' | 'model';
     readonly snapshot?: { namespace: string; version: string; data: Json };
   };
 }

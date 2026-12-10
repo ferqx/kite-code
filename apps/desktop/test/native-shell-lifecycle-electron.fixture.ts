@@ -29,7 +29,11 @@ type Snapshot = {
   storeId: string;
   cursor: string;
   runs: { id: string; status: string }[];
-  executions: (Execution & { input: { command?: string }; originCommandId: string })[];
+  executions: (Execution & {
+    input: { command?: string; gui?: unknown };
+    originCommandId: string;
+    reference: unknown;
+  })[];
   jobs: Output[];
 };
 type Physical = {
@@ -152,7 +156,6 @@ async function launch() {
   await observeNormalUiErrors();
   page.setDefaultTimeout(15000);
   await page.getByRole('button', { name: 'Default Host Shell', exact: true }).waitFor();
-  await openSessionTools(page);
   const mainPid = app.process().pid!;
   mainPids.push(mainPid);
   const children = nativeServicePids(mainPid, serviceRuntime!, serviceEntry!);
@@ -225,6 +228,7 @@ async function launch() {
     );
   });
   await page.getByRole('button', { name: 'Default Host Shell', exact: true }).click();
+  await openSessionTools(page);
   await page
     .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
     .waitFor();
@@ -374,7 +378,15 @@ async function originalJob(label: string) {
   return execution;
 }
 async function currentPhysical(cold = false) {
-  const rows = await app!.evaluate(() => (globalThis as FixtureGlobals).shellPhysical);
+  const observed = await app!.evaluate(() => (globalThis as FixtureGlobals).shellPhysical);
+  const rows = cold
+    ? observed.filter((row) => {
+        // Desktop reads startup-worktree history through a private POST transport.
+        if (row.method !== 'POST' || row.path !== '/internal/desktop/startup-worktree') return true;
+        const body = JSON.parse(row.body ?? '{}');
+        return body.operation !== 'lookup' || body.expectedStoreId !== storeId;
+      })
+    : observed;
   (cold ? coldPhysical : physical).push(...rows);
   return rows;
 }
@@ -390,6 +402,9 @@ async function coldRead(baseline: Snapshot, count: number) {
           row.method === 'GET' ||
           (row.method === 'POST' && row.path === '/v1/sessions/native-shell/reconcile'),
       ),
+    JSON.stringify(
+      rows.filter((row) => row.method !== 'GET').map(({ method, path }) => ({ method, path })),
+    ),
   );
   assert.equal((await read<{ calls: number }>('count')).calls, count);
   const settled = await read<Snapshot>('snapshot');
@@ -435,6 +450,160 @@ async function coldRead(baseline: Snapshot, count: number) {
     reconciledIds,
   });
 }
+async function verifyGui() {
+  await page.getByRole('button', { name: 'GUI Host Shell', exact: true }).click();
+  await until(
+    state,
+    (value) => value.selection?.session.id === 'gui-shell',
+    'original GUI session',
+  );
+  const permissions = page.getByRole('region', { name: '权限与工作区信任', exact: true });
+  await permissions.locator('input[name="permission-mode"][value="auto"]').check();
+  await permissions.getByRole('button', { name: '保存模式选择', exact: true }).click();
+  await permissions.getByText(/^当前模式：auto；默认模式：/).waitFor();
+  const guiSnapshot = () => read<Snapshot>('snapshot', { session: 'gui-shell' });
+  const guiJob = (snapshot: Snapshot) =>
+    snapshot.executions.find(
+      (entry) =>
+        entry.definitionId === 'shell.command' && entry.input.command?.includes('gui-probe.cjs'),
+    );
+  const approve = page.getByRole('button', { name: '允许操控 Electron', exact: true });
+  const reviewIcon = page.getByRole('img', { name: '正在自动审批', exact: true });
+  const pendingRow = page.locator('.tool-activity-summary', { has: reviewIcon });
+  const requestedApplication = pendingRow.getByText('申请的应用 · Electron', { exact: true });
+  await Promise.all([
+    send('HOST GUI', 1),
+    (async () => {
+      const pending = await until(
+        guiSnapshot,
+        (snapshot) => guiJob(snapshot)?.authorization?.check?.status === 'running',
+        'reviewing the original GUI Job',
+      );
+      const waiting = guiJob(pending);
+      assert.ok(waiting);
+      assert.equal(waiting.status, 'planned');
+      assert.equal(waiting.input.gui, 'Electron');
+      assert.equal(waiting.reference, null);
+      assert.equal(waiting.authorization?.dispatched, false);
+      assert.equal(waiting.authorization?.human, undefined);
+      assert.equal(pending.jobs[0]?.highWaterSeq, '0');
+      await requestedApplication.waitFor();
+      assert.match(
+        (await pendingRow.locator('.tool-command').textContent()) ?? '',
+        /gui-probe\.cjs/,
+      );
+      assert.equal(await approve.count(), 0);
+      await assertNormalUiErrorsAbsent('native_gui_waiting_for_review');
+      stage('native_gui_waiting_for_exact_review', { executionId: waiting.id });
+      assert.deepEqual(await read('release-gui-review'), { released: true });
+    })(),
+  ]);
+  await page.getByText('HOST_GUI_DONE', { exact: true }).waitFor();
+  assert.equal(await reviewIcon.count(), 0);
+  assert.equal(await approve.count(), 0);
+  const finalSnapshot = await guiSnapshot();
+  const gui = guiJob(finalSnapshot);
+  assert.ok(gui);
+  assert.equal(gui.status, 'succeeded');
+  assert.equal(gui.authorization?.dispatched, true);
+  assert.equal(gui.authorization?.check?.decision, 'approve_once');
+  assert.equal(gui.authorization?.human, undefined);
+  const guiReference = gui.reference as {
+    confinement?: { backend?: string };
+    ownedProcesses?: { coalition?: { domain?: string } };
+  };
+  assert.equal(guiReference?.confinement?.backend, 'macos-gui-user-process');
+  assert.match(guiReference?.ownedProcesses?.coalition?.domain ?? '', /^gui\//);
+  const guiDetails = (
+    gui.result as {
+      details?: {
+        processTreeStopped?: boolean;
+        ownedProcesses?: { coalition?: { registrationRemoved?: boolean } };
+      };
+    }
+  )?.details;
+  assert.equal(guiDetails?.processTreeStopped, true);
+  assert.equal(guiDetails?.ownedProcesses?.coalition?.registrationRemoved, true);
+  stage('native_gui_success_original_tree_stopped', { executionId: gui.id });
+
+  await permissions.locator('input[name="permission-mode"][value="full"]').check();
+  await permissions.getByRole('button', { name: '保存模式选择', exact: true }).click();
+  await permissions.getByText(/^当前模式：full；默认模式：/).waitFor();
+  const pendingManual = (snapshot: Snapshot) =>
+    snapshot.executions.find(
+      (entry) =>
+        entry.id !== gui.id &&
+        entry.definitionId === 'shell.command' &&
+        entry.input.command?.includes('gui-probe.cjs'),
+    );
+  let manualId: string | undefined;
+  await Promise.all([
+    send('HOST GUI MANUAL', 2),
+    (async () => {
+      await approve.waitFor();
+      const approval = page.getByRole('region', { name: '需要人工审批', exact: true });
+      const application = approval.locator('.approval-heading .approval-application');
+      const deny = approval.getByRole('button', { name: '拒绝', exact: true });
+      const draft = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
+      const pending = pendingManual(await guiSnapshot());
+      assert.ok(pending);
+      manualId = pending.id;
+      assert.equal(pending.status, 'planned');
+      assert.equal(pending.reference, null);
+      assert.equal(pending.authorization?.dispatched, false);
+      await application.getByText('运行会话渲染性能测试', { exact: true }).waitFor();
+      assert.deepEqual(await application.locator('span, bdi').allTextContents(), [
+        '请求操作',
+        'Electron',
+        '运行会话渲染性能测试',
+      ]);
+      assert.equal(await approval.locator('.approval-command').count(), 0);
+      const emptyLine = approval.locator('.approval-tool-line[aria-hidden="true"]');
+      assert.equal(await emptyLine.textContent(), '');
+      assert.equal((await emptyLine.boundingBox())?.height, 24);
+      assert.equal(await approval.locator('[data-slot="tooltip-trigger"]').count(), 0);
+      assert.equal(await application.getAttribute('tabindex'), null);
+      assert.equal(
+        await approval.getByRole('button', { name: '更多批准方式', exact: true }).count(),
+        0,
+      );
+      assert.equal(await approve.getAttribute('aria-description'), '仅批准此次');
+      const shape = (control: typeof approve) =>
+        control.evaluate((node) => ({
+          radius: getComputedStyle(node).borderTopLeftRadius,
+          height: node.getBoundingClientRect().height,
+        }));
+      assert.deepEqual(await shape(approve), { radius: '9999px', height: 32 });
+      assert.deepEqual(await shape(deny), await shape(approve));
+      const draftText = '保持这次 Electron 的草稿';
+      await draft.fill(draftText);
+      const buttonPosition = await approve.boundingBox();
+      const draftPosition = await draft.boundingBox();
+      await application.hover();
+      assert.equal(await page.locator('.approval-command-tooltip').count(), 0);
+      assert.deepEqual(await approve.boundingBox(), buttonPosition);
+      assert.deepEqual(await draft.boundingBox(), draftPosition);
+      await assertNormalUiErrorsAbsent('native_gui_manual_ready');
+      stage('native_gui_manual_approval_shared_style', { executionId: manualId });
+      await approve.click();
+      await approval.waitFor({ state: 'hidden' });
+      assert.equal(await draft.inputValue(), draftText);
+    })(),
+  ]);
+  await page.getByText('HOST_GUI_MANUAL_DONE', { exact: true }).waitFor();
+  const manual = (await guiSnapshot()).executions.find((entry) => entry.id === manualId);
+  assert.equal(manual?.status, 'succeeded');
+  assert.equal(manual?.authorization?.dispatched, true);
+  assert.equal(manual?.authorization?.human?.decision, 'approve');
+  assert.equal(manual?.authorization?.human?.optionId, 'once');
+  stage('native_gui_manual_original_job_succeeded', { executionId: manualId });
+  await page.getByRole('button', { name: 'Default Host Shell', exact: true }).click();
+  await until(
+    state,
+    (value) => value.selection?.session.id === 'native-shell',
+    'original Shell session',
+  );
+}
 try {
   assert.ok(completeOutput.length > 65536 && Buffer.byteLength(completeOutput) > 65536);
   await launch();
@@ -447,6 +616,7 @@ try {
   await permissions.locator('input[name="permission-mode"][value="full"]').check();
   await permissions.getByRole('button', { name: '保存模式选择', exact: true }).click();
   await permissions.getByText(/^当前模式：full；默认模式：/).waitFor();
+  await verifyGui();
   await send('HOST FIRST', 1);
   const exact = await originalJob('exact'),
     main = await originalJob('main');
@@ -454,12 +624,8 @@ try {
     .getByRole('status', { name: '当前会话后台状态', exact: true })
     .filter({ hasText: /^后台状态：2 项未结束，0 项未知$/ })
     .waitFor();
-  const showEnvironment = page.getByRole('button', { name: '显示会话摘要', exact: true });
-  if (await showEnvironment.isVisible()) await showEnvironment.click();
-  await page
-    .getByRole('region', { name: '会话摘要', exact: true })
-    .locator(`[data-execution-id="${exact.id}"]`)
-    .getByRole('button', { name: '停止', exact: true })
+  await card(exact.id)
+    .getByRole('button', { name: `停止后台执行 · ${exact.id}`, exact: true })
     .click();
   await until(
     state,
@@ -498,7 +664,7 @@ try {
   assert.equal(stops.length, 1);
   assert.equal(JSON.parse(stops[0]!.body!).executionId, exact.id);
   stage('exact_default_job_stopped_other_job_running', {
-    entry: 'retained_environment_card',
+    entry: 'background_job_card',
     executionId: exact.id,
     processTreeStopped: true,
     survivingExecutionId: main.id,
@@ -517,7 +683,7 @@ try {
   await released();
   const afterMain = await read<Snapshot>('snapshot', { cold: '1' }),
     afterMainCalls = (await read<{ calls: number }>('count')).calls;
-  assert.equal(afterMainCalls, 2);
+  assert.equal(afterMainCalls, 6);
   stage('main_sigkill_default_service_and_tree_absent', {
     mainPid,
     servicePid,
@@ -537,7 +703,7 @@ try {
   const afterService = await read<Snapshot>('snapshot', { cold: '1' }),
     afterServiceCalls = (await read<{ calls: number }>('count')).calls,
     unconfirmed = afterService.executions.find((entry) => entry.id === service.id)!;
-  assert.equal(afterServiceCalls, 4);
+  assert.equal(afterServiceCalls, 8);
   assert.ok(['running', 'dispatching', 'outcome_unknown'].includes(unconfirmed.status));
   assert.notEqual(
     (unconfirmed.result as { details?: { processTreeStopped?: boolean } } | null)?.details

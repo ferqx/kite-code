@@ -1920,6 +1920,18 @@ export class NativeCaller {
         resultRevision: execution.resultRevision,
         cancelRequestedAt: execution.cancelRequestedAt,
         parentExecutionId: execution.parentExecutionId,
+        ...(execution.kind === 'job' &&
+        execution.definitionId === 'shell.command' &&
+        execution.definitionVersion === '1' &&
+        execution.status === 'planned' &&
+        execution.authorization?.check
+          ? {
+              authorization: {
+                dispatched: execution.authorization.dispatched,
+                check: execution.authorization.check,
+              },
+            }
+          : {}),
         ...(execution.kind === 'tool' &&
         execution.definitionId === 'planning.review' &&
         execution.definitionVersion === '1' &&

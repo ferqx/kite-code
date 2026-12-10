@@ -5,6 +5,7 @@ import { AgentError } from '../storage/types';
 export interface HostShellExecutionScope {
   readonly filesystem: 'workspace_write' | 'full_access';
   readonly network: 'none' | 'internet';
+  readonly gui?: true;
 }
 export type HostShellExecutionScopeResolver = (context: JobContext) => HostShellExecutionScope;
 export function resolveHostShellExecutionScope(
@@ -27,10 +28,16 @@ export function resolveHostShellExecutionScope(
       };
   if (
     !scope ||
-    Object.keys(scope).some((key) => !['filesystem', 'network'].includes(key)) ||
+    Object.keys(scope).some((key) => !['filesystem', 'network', 'gui'].includes(key)) ||
     !['workspace_write', 'full_access'].includes(scope.filesystem) ||
-    !['none', 'internet'].includes(scope.network)
+    !['none', 'internet'].includes(scope.network) ||
+    (scope.gui !== undefined &&
+      (scope.gui !== true || scope.filesystem !== 'full_access' || scope.network !== 'internet'))
   )
     throw new AgentError('host_shell_scope_unavailable');
-  return { filesystem: scope.filesystem, network: scope.network };
+  return {
+    filesystem: scope.filesystem,
+    network: scope.network,
+    ...(scope.gui ? { gui: true as const } : {}),
+  };
 }

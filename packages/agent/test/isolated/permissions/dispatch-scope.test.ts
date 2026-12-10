@@ -82,6 +82,58 @@ test('accepted parent and child challenges retain the restrictive Shell ceiling'
   expect(() => verifyShell(leaf('tool'))).toThrow('shell_dispatch_scope_unavailable');
 });
 
+test('GUI Shell authority requires direct approval of the right kind and graphical scope in every leaf', () => {
+  const graphical = (mode = 'auto', network: 'none' | 'internet' = 'internet'): Snapshot => ({
+    namespace: 'builtin.permissions',
+    version: '1',
+    data: {
+      mode,
+      workspaceTrust: true,
+      capability: {
+        kind: 'job',
+        definitionId: 'shell.command',
+        definitionVersion: '1',
+        hardAllowed: true,
+        macosGuiShell: true,
+        executionScope: { filesystem: 'full_access', network },
+      },
+    },
+  });
+  const approve = (snapshot: Snapshot, directApproval: 'human' | 'model' = 'model') =>
+    hostExecutionScope({
+      ...context(snapshot),
+      dispatchAuthorization: { revision: 'accepted', snapshot, directApproval },
+    });
+  expect(() => verifyShell(graphical())).toThrow('macos_gui_shell_approval_required');
+  expect(() => approve(graphical(), 'human')).toThrow('macos_gui_shell_approval_required');
+  expect(() => approve(graphical('accept_edits'))).toThrow('macos_gui_shell_approval_required');
+  expect(() => approve(intersection(graphical(), leaf('job')))).toThrow(
+    'macos_gui_shell_approval_required',
+  );
+  expect(() => approve(intersection(graphical(), graphical('auto', 'none')))).toThrow(
+    'macos_gui_shell_approval_required',
+  );
+  expect(() => approve(intersection(graphical(), graphical('full')))).toThrow(
+    'macos_gui_shell_approval_required',
+  );
+  const malformed = graphical('full');
+  const capability = (malformed.data as { capability: Record<string, unknown> }).capability;
+  delete capability.executionScope;
+  expect(() => approve(malformed, 'human')).toThrow('shell_dispatch_scope_unavailable');
+  capability.executionScope = { filesystem: ['workspace_write'], network: ['none'] };
+  expect(() => approve(malformed, 'human')).toThrow('shell_dispatch_scope_unavailable');
+  expect(approve(intersection(graphical(), graphical()))).toEqual({
+    filesystem: 'full_access',
+    network: 'internet',
+    gui: true,
+  });
+  expect(approve(graphical('full'), 'human')).toEqual({
+    filesystem: 'full_access',
+    network: 'internet',
+    gui: true,
+  });
+});
+
 test('adapter proof trees keep the original 8192-node bound without recursive traversal', () => {
   for (const kind of ['job'] as const) {
     let snapshot = leaf(kind);

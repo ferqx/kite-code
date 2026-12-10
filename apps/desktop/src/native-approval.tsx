@@ -4,8 +4,14 @@ import {
   type InteractionSubmission,
   requiresInteractionAttachment,
 } from '@kite-ai/ui';
-import { Approval } from '@kite-ai/ui/desktop';
+import { Approval, type ApprovalHeaderProps } from '@kite-ai/ui/desktop';
 import { nativeFileEditBatchApproval } from './native-file-edit-batch-approval';
+import {
+  type NativeToolExecution,
+  type NativeToolMessageFact,
+  nativeShellApplicationName,
+  nativeShellJobMatches,
+} from './tool-messages-bridge';
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -23,6 +29,37 @@ function plainApprovalText(value: unknown, limit: number) {
   if (!text) return;
   const points = Array.from(text.slice(0, limit * 2 + 2));
   return points.length > limit ? `${points.slice(0, limit).join('')}…` : text;
+}
+
+/** Use the original Shell tool's scoped request facts for optional display text only. */
+export function nativeApplicationApprovalPurpose(
+  interaction: Interaction,
+  executions: readonly NativeToolExecution[],
+  inputs: readonly NativeToolMessageFact[],
+) {
+  if (interaction.definitionId !== 'shell.command' || interaction.definitionVersion !== '1') return;
+  const job = executions.find((execution) => execution.id === interaction.executionId);
+  if (!job?.parentExecutionId) return;
+  const original = inputs.find(
+    (fact) =>
+      fact.executionId === job.parentExecutionId &&
+      fact.definitionId === 'shell.execute' &&
+      fact.definitionVersion === '1' &&
+      fact.inputSource?.storeId === interaction.originStoreId &&
+      fact.inputSource?.sessionId === interaction.sessionId,
+  );
+  if (
+    original?.inputSource &&
+    nativeShellJobMatches(job, {
+      executionId: original.executionId,
+      jobExecutionId: interaction.executionId,
+      originStoreId: interaction.originStoreId,
+      sessionId: interaction.sessionId,
+      runId: original.inputSource.runId,
+    })
+  )
+    return original.shellInput?.guiPurpose;
+  return undefined;
 }
 
 // Read names only from the original host-authored approval policy (or its checked fallback).
@@ -46,6 +83,7 @@ function approvalPolicy(policy: unknown, followFileReadIntersections: boolean) {
   let scope: { outside: boolean; online: boolean } | undefined;
   let ambiguous = false;
   let nativeWindows = false;
+  let macosGui = false;
   let external = false;
   let network = false;
   while (pending.length) {
@@ -73,6 +111,7 @@ function approvalPolicy(policy: unknown, followFileReadIntersections: boolean) {
     if (Array.isArray(entry.policies)) pending.push(...entry.policies);
     if (entry.kind === 'approval_after_check_timeout') pending.push(entry.originalRequest);
     if (entry.windowsNativeUserProcess === true) nativeWindows = true;
+    if (entry.macosGuiShell === true) macosGui = true;
     if (Array.isArray(entry.effects)) {
       if (entry.effects.includes('external')) external = true;
       if (entry.effects.includes('network')) network = true;
@@ -90,10 +129,11 @@ function approvalPolicy(policy: unknown, followFileReadIntersections: boolean) {
     if (scope && (scope.outside !== next.outside || scope.online !== next.online)) ambiguous = true;
     scope = next;
   }
-  return { scope, ambiguous, nativeWindows, external, network };
+  return { scope, ambiguous, nativeWindows, macosGui, external, network };
 }
 
 function shellOnceLabel(policy: ReturnType<typeof approvalPolicy>) {
+  if (policy.macosGui) return '仅此次允许图形执行';
   if (policy.nativeWindows) return '仅此次';
   if (policy.ambiguous) return '批准（范围未确认）';
   if (policy.scope?.outside && policy.scope.online) return '允许联网及工作区外写入';
@@ -185,9 +225,13 @@ export function NativeApproval({
   completeContent,
   submission,
   attachment,
+  header,
+  applicationPurpose,
   embedded = false,
 }: {
   embedded?: boolean;
+  header?: ApprovalHeaderProps;
+  applicationPurpose?: string;
   interaction: Interaction;
   disabled: boolean;
   onAnswer?: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
@@ -234,7 +278,15 @@ export function NativeApproval({
     typeof input?.path === 'string' &&
     (tool === 'files.write@3' || tool === 'files.edit@2');
   const fileRead = exact && typeof input?.path === 'string' && tool === 'files.read@5';
-  const verifiedPolicy = approvalPolicy(exact ? policy : undefined, fileRead);
+  const guiApplicationName =
+    exact && tool === 'shell.command@1' ? nativeShellApplicationName(input?.gui) : undefined;
+  const graphicalRequest =
+    tool === 'shell.command@1' && (input?.gui === true || guiApplicationName !== undefined);
+  const verifiedPolicy = approvalPolicy(exact ? policy : undefined, fileRead || graphicalRequest);
+  const application =
+    command !== undefined && graphicalRequest && verifiedPolicy.macosGui
+      ? { name: guiApplicationName, purpose: applicationPurpose }
+      : undefined;
   const webFetch = exact && tool === 'web_fetch@1' && verifiedPolicy.network;
   const webTarget = webFetch
     ? typeof input?.url === 'string'
@@ -337,18 +389,20 @@ export function NativeApproval({
             : summary;
   return (
     <article aria-label={`approval ${interaction.id}`}>
-      {command !== undefined && verifiedPolicy.nativeWindows && (
-        <p className="approval-native-scope">
-          此命令将以当前 Windows 用户权限运行，可访问该用户的文件和网络，不限于工作区。
-        </p>
-      )}
       <Approval
         embedded={embedded}
-        command={command}
+        header={header}
+        application={application}
+        scopeNote={
+          command !== undefined && verifiedPolicy.nativeWindows
+            ? '此命令将以当前 Windows 用户权限运行，可访问该用户的文件和网络，不限于工作区。'
+            : undefined
+        }
+        command={application ? undefined : command}
         summary={batch ? undefined : summary}
         toolLabel={toolLabel}
         editRows={batch}
-        tooltipText={batch ? undefined : tooltipText}
+        tooltipText={batch || application ? undefined : tooltipText}
         attachment={attachment}
         status={
           submission

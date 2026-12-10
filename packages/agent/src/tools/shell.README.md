@@ -46,6 +46,8 @@ Windows x64 源码运行使用 Codex 提供商的 `gpt-6-luna`（思考强度中
 
 macOS 正式宿主的请求批准模式将默认人工审批保留在父 Tool：批准只结算这条实际命令，且准确绑定的附着 Job 才可消费父批准。Job 仍独立核验现行权限和原批准证据，并在原派发事务复核。仅此次不留后续授权；已保存的后续范围保留父 Tool 完整命令摘要（含原期限与执行方式），不把 Job 不含的父参数从授权中去掉。未核实的父子关系或独立审批策略按原规则处理。 [macOS Service 端到端回归](../../../../apps/service/test/isolated/shell-configuration.test.ts)覆盖一次批准不重复确认、同会话复用及参数变化后的独立审批。
 
+macOS 桌面 `exec_command` 的显式图形请求沿同一原 Job 保存。`gui` 接收用于审批展示的应用名称（如 `gui:Electron`），兼容原 `gui:true`，均需完整文件和联网范围。`cmd` 指定实际运行内容。Auto 使用绑定原 Job 和实际命令的单次风险审核，其他模式收到同范围的单次人工审批卡。Store 核验原 Job 的直接批准后才可选择 Aqua 启动。普通 macOS Job 的失败呈现从已核实原引用读取执行范围，保留原退出码和输出。无网络范围会阻止本机 TCP 连接与监听，范围证据帮助模型解释 Bun 等程序的绑定失败。 [授权边界](../../../../docs/active/authorization.md) · [Jobs owner](../jobs/README.md#默认-macos-宿主-shell)
+
 同命令 scope 原样包装现有完整可信 commandDigest，不引入 trim、前缀、别名或脚本等价。同命令人工授权在当前策略允许时复用。Auto 仍要求实际模型批准或已有符合当前调用的模型审核依据。固定危险拒绝和当前权限继续核验。Shell owner 比对真实父定义、命令与规范化范围后构造自身 Job 的 parentProof，并绑定原父 Execution/inputDigest。Tool 的执行期限与 cancellation 保留原完整调用和 ensure 来源。默认风险审核超时结束本次调用，原 Tool 无派发和后续 Job。启动前材料复核只消费已接受的 materialReviewed 事实。
 
 `createShellExtension({job})` is a pure factory containing five ordinary Tools and one trusted `shell.command` Job. `shell.execute` 的前后台及内部旧 `shell.launch` 共用普通 `operations.ensure` 和不可变 own-record OperationRef，不嵌套调用另一个 Tool。 Only the registered Job's `start` may start a process. Import/factory/read/wait never create another manager or restart a cold reference. JSON input contains no cwd, environment, executable or guardian authority.

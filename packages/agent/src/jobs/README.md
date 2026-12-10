@@ -156,6 +156,8 @@ PowerShell 的 5 个 Job 虽均记录 exit 0，逐行检查仍发现 `officecli 
 
 ## 默认 macOS 宿主 Shell
 
+桌面图形 Job 以 Store 接纳的原 Job 直接批准和最终权限叶为准。各叶须签明图形、完整文件和联网范围，并匹配对应的单次自动审核或人工审批。已获准的 Job 由同一宿主在当前用户的 Aqua `gui/<uid>` 域登记监督进程，再直接启动已核验的解释器。该子进程使用当前登录用户的权限，Chromium 可以应用自己的 Seatbelt 策略。原资产复核、私有临时目录、独立 resource coalition、输出和全树停止证明沿用原 Job。委托系统服务另行启动的进程在 coalition 之外。配置了显式私有保护的宿主不提供该能力。普通工作区或完整范围的 Shell 仍走下述 Seatbelt 与 Background 路径。
+
 macOS 宿主 Shell 给 launchd guardian 的认证保留 10 秒，Job adapter 等待完整就绪的总期限为 15 秒。总期限覆盖 broker 启动、认证、原执行资产复核及命令启动。macOS Shell broker 在收到取消或父进程断开时结束待认证的启动，按原标签请求清理本次监督服务。命令已发送时，取消沿原监督通道请求停止。认证超时和提前取消后的通道清理、迟到认证及慢握手由[通道回归](../../test/isolated/jobs/darwin-launchd-channel.test.ts)核对。
 
 取消发生在派发业务帧之前时，broker 在确认原 launchd 登记和监管目录已清理后，通过原管道发送绑定请求 nonce 和本进程 PID 的取消确认。Job adapter 核对单一完整确认帧、正常输出 EOF 和原 broker 的零退出码，在完成其所属临时目录清理后结算为已取消并释放执行名额。缺少完整证明时保留原句柄和未知结果。若只缺临时目录清理，则允许沿原身份重试该清理，已记录的结果仍保留。[启动接管回归](../../test/isolated/jobs/shell-startup-handoff.test.ts)核对取消结果、原资源释放和同一 Runtime 后续执行。

@@ -29,6 +29,7 @@ interface Request {
   identities?: LaunchIdentity[];
   runtimeTemp?: LaunchIdentity;
   profileDigest?: string;
+  gui?: true;
   supervision?: 'macos-launchd-coalition';
   controlBase?: string;
 }
@@ -112,6 +113,13 @@ incoming.on('data', (chunk: string) => {
           Number(frame.graceMs) < 0 ||
           Number(frame.graceMs) > 5000 ||
           (frame.supervision !== undefined && frame.supervision !== 'macos-launchd-coalition') ||
+          (frame.gui !== undefined &&
+            (frame.gui !== true ||
+              frame.profileDigest !== undefined ||
+              frame.supervision !== 'macos-launchd-coalition' ||
+              !Array.isArray(frame.identities))) ||
+          (launchdControl &&
+            launchdControl.registration.domain.startsWith('gui/') !== (frame.gui === true)) ||
           (frame.supervision === 'macos-launchd-coalition' &&
             (typeof frame.controlBase !== 'string' ||
               !frame.controlBase.startsWith('/') ||
@@ -200,6 +208,7 @@ async function start(): Promise<void> {
       bridge = await startLaunchdSupervisor({
         frame: input as unknown as Record<string, unknown>,
         controlBase: input.controlBase!,
+        ...(input.gui ? { aqua: true as const } : {}),
         includeRegistration: true,
         startSignal: bridgeStartup.signal,
         // The only caller which supplies these exact interpreter flags is the

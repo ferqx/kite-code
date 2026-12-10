@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
+import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
@@ -15,7 +16,7 @@ const nativeTest = process.platform === 'darwin' ? test : test.skip;
 const shellNames = ['exec_command', 'poll_command', 'terminate_session'];
 
 nativeTest(
-  'actual Desktop development Service supplies and executes Shell for the root and default general and explicit explore child roles',
+  'actual Desktop development Service executes Shell for root and child roles and runs Auto-reviewed GUI Jobs in Aqua',
   async () => {
     const cache = join(repository, '.cache');
     mkdirSync(cache, { recursive: true });
@@ -29,28 +30,58 @@ nativeTest(
       names: string[];
       results: string[];
     }[] = [];
+    const guiReviews: unknown[] = [];
+    const guiCommand = `printf 'DEV_SHELL_GUI_EXECUTED\\n'`;
     const issued = new Set<string>();
     let callSequence = 0;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
       async fetch(request) {
+        if (new URL(request.url).pathname === '/kite-page')
+          return new Response('unexpected fixture page request', { status: 404 });
         const body = (await request.json()) as {
           messages: { role: string; content: string | null }[];
           tools?: { function: { name: string } }[];
         };
+        const response = (delta: unknown, hasCalls: boolean) => {
+          const frame = (value: unknown, finish_reason: string | null) =>
+            `data: ${JSON.stringify({ id: 'development-shell', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta: value, finish_reason }] })}\n\n`;
+          return new Response(
+            `${frame(delta, null)}${frame({}, hasCalls ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
+            {
+              headers: { 'content-type': 'text/event-stream' },
+            },
+          );
+        };
+        let review: { purpose?: string } | undefined;
+        try {
+          review = JSON.parse(
+            body.messages.filter(({ role }) => role === 'user').at(-1)?.content ?? '',
+          );
+        } catch {}
+        if (review?.purpose === 'shell_risk') {
+          guiReviews.push(review);
+          return response(
+            { content: JSON.stringify({ risk: 'ordinary', reason: 'Local GUI fixture.' }) },
+            false,
+          );
+        }
         const names = body.tools?.map((tool) => tool.function.name) ?? [];
         const content =
           body.messages.find(
             (row) =>
               row.role === 'user' &&
-              /DEV_SHELL_(PARENT|CHILD_DEFAULT|CHILD_EXPLORE)/.test(row.content ?? ''),
+              /DEV_SHELL_(PARENT|CHILD_DEFAULT|CHILD_EXPLORE|GUI)/.test(row.content ?? ''),
           )?.content ?? '';
+        const gui = content.includes('DEV_SHELL_GUI');
         const marker = content.includes('DEV_SHELL_CHILD_EXPLORE')
           ? 'DEV_SHELL_CHILD_EXPLORE'
           : content.includes('DEV_SHELL_CHILD_DEFAULT')
             ? 'DEV_SHELL_CHILD_DEFAULT'
-            : 'DEV_SHELL_PARENT';
+            : gui
+              ? 'DEV_SHELL_GUI'
+              : 'DEV_SHELL_PARENT';
         const results = body.messages
           .filter((row) => row.role === 'tool')
           .map((row) => row.content ?? '');
@@ -75,7 +106,11 @@ nativeTest(
             );
           calls.push({
             name: 'exec_command',
-            input: { cmd: `printf '${marker}_EXECUTED\\n'`, wait_ms: 3000 },
+            input: {
+              cmd: gui ? guiCommand : `printf '${marker}_EXECUTED\\n'`,
+              wait_ms: 3000,
+              ...(gui ? { gui: 'Electron', filesystem: 'full_access', network: 'internet' } : {}),
+            },
           });
         } else if (names.length && issued.has(marker)) {
           const receipts = results.flatMap((result) => {
@@ -100,25 +135,18 @@ nativeTest(
         }
         for (const call of calls) assert.ok(names.includes(call.name), `missing ${call.name}`);
         const responseId = ++callSequence;
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'development-shell', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-        return new Response(
-          frame(
-            calls.length
-              ? {
-                  tool_calls: calls.map((call, index) => ({
-                    index,
-                    id: `call-${responseId}-${index}`,
-                    type: 'function',
-                    function: { name: call.name, arguments: JSON.stringify(call.input) },
-                  })),
-                }
-              : { content: names.length ? `${marker}_DONE` : 'Development Shell' },
-            null,
-          ) +
-            frame({}, calls.length ? 'tool_calls' : 'stop') +
-            'data: [DONE]\n\n',
-          { headers: { 'content-type': 'text/event-stream' } },
+        return response(
+          calls.length
+            ? {
+                tool_calls: calls.map((call, index) => ({
+                  index,
+                  id: `call-${responseId}-${index}`,
+                  type: 'function',
+                  function: { name: call.name, arguments: JSON.stringify(call.input) },
+                })),
+              }
+            : { content: names.length ? `${marker}_DONE` : 'Development Shell' },
+          calls.length > 0,
         );
       },
     });
@@ -150,6 +178,10 @@ nativeTest(
         instanceId: 'development-shell',
         apiMajor: 1,
         profile,
+        desktopBrowser: {
+          endpoint: new URL('/kite-page', provider.url).href,
+          token: crypto.randomUUID() + crypto.randomUUID(),
+        },
         spawnChild: (command, { env }) =>
           user.spawnChild(command, {
             env: { ...env, ...loopbackModelEnvironment(provider.url), ELECTRON_RUN_AS_NODE: '1' },
@@ -294,11 +326,85 @@ nativeTest(
           ),
         ).toBe(true);
       }
+      await client.createSession({
+        expectedStoreId,
+        commandId: 'create-gui',
+        sessionId: 'gui',
+        workspaceId: 'w',
+        title: 'Development GUI Shell',
+      });
+      const guiMode = await client.getPermissionMode('gui', { storeId: expectedStoreId });
+      if (guiMode.mode !== 'auto')
+        await client.setPermissionMode('gui', {
+          expectedStoreId,
+          commandId: 'set-auto',
+          mode: 'auto',
+          makeDefault: false,
+          ifRevision: guiMode.revision,
+          ifDefaultRevision: guiMode.defaultRevision,
+        });
+      await client.startRun('gui', {
+        expectedStoreId,
+        commandId: 'run-gui',
+        kind: 'run.start',
+        content: 'DEV_SHELL_GUI',
+      });
+      const guiDeadline = Date.now() + 15000;
+      for (;;) {
+        const guiView = await client.getView('gui');
+        const run = guiView.runs.find((row) => row.originCommandId === 'run-gui');
+        if (run && !run.isActive) {
+          expect(run.status).toBe('completed');
+          break;
+        }
+        if (Date.now() > guiDeadline)
+          throw Error('development_gui_shell_run_deadline', { cause: guiView.executions });
+        await Bun.sleep(10);
+      }
+      const cold = await openSqliteStore({
+        dataRoot: profile.dataRoot,
+        profile: profile.profile,
+        mode: 'readonly',
+      });
+      try {
+        const [job] = (await cold.listExecutions('gui')).filter(
+          (row) => row.definitionId === 'shell.command',
+        );
+        expect(job).toMatchObject({
+          status: 'succeeded',
+          input: { gui: 'Electron' },
+          authorization: { dispatched: true, check: { decision: 'approve_once' } },
+          reference: {
+            confinement: { backend: 'macos-gui-user-process' },
+            ownedProcesses: { coalition: { domain: expect.stringMatching(/^gui\//) } },
+          },
+          result: {
+            details: {
+              processTreeStopped: true,
+              ownedProcesses: { coalition: { registrationRemoved: true } },
+            },
+          },
+        });
+        expect(job?.authorization?.human).toBeUndefined();
+      } finally {
+        await cold.close();
+      }
+      expect(guiReviews).toEqual([
+        expect.objectContaining({
+          operation: expect.objectContaining({
+            input: {
+              command: guiCommand,
+              gui: true,
+              permissions: { filesystem: 'full_access', network: 'internet' },
+            },
+          }),
+        }),
+      ]);
     } finally {
       await service?.close();
       provider.stop(true);
       rmSync(root, { recursive: true, force: true });
     }
   },
-  30000,
+  45000,
 );

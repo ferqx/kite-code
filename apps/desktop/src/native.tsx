@@ -13,6 +13,7 @@ import {
   questionDraftKey,
 } from '@kite-ai/ui';
 import {
+  type ApprovalHeaderProps,
   ChildAgentIconSlotsContext,
   CommittedErrorFeedback,
   Button as DesktopButton,
@@ -77,7 +78,7 @@ import {
   nativeLiveAgentWaitDispatchIds,
 } from './native-agent-activity';
 import { nativeAgentCreationBatches, projectNativeAgentGroups } from './native-agent-groups';
-import { NativeApproval } from './native-approval';
+import { NativeApproval, nativeApplicationApprovalPurpose } from './native-approval';
 import { NativeApprovalFeedback } from './native-approval-feedback';
 import { NativeApprovalGroup } from './native-approval-group';
 import {
@@ -3604,12 +3605,14 @@ function NativeDesktopContent({
         toolMessages.entries,
         new Set<string>(JSON.parse(submittedInteractionKey)),
         new Set<string>(JSON.parse(unconfirmedApprovalKey)),
+        executionObservation?.executions,
       ),
     [
       readingParent,
       state?.selection,
       displayMessages,
       executionUnconfirmed,
+      executionObservation?.executions,
       toolMessages.entries,
       submittedInteractionKey,
       unconfirmedApprovalKey,
@@ -8677,7 +8680,11 @@ function NativeDesktopContent({
     }
   }
   const anchoredPlanReviews = new Set(planReviewRows.values());
-  const renderInteraction = (interaction: Interaction, embedded: boolean) => {
+  const renderInteraction = (
+    interaction: Interaction,
+    embedded: boolean,
+    header?: ApprovalHeaderProps,
+  ) => {
     if (!selection || !state) return null;
     const answerGeneration = state.generation;
     const answerView = viewIntent.current;
@@ -8756,6 +8763,12 @@ function NativeDesktopContent({
           <NativeApproval
             {...props}
             embedded={embedded}
+            header={header}
+            applicationPurpose={nativeApplicationApprovalPurpose(
+              interaction,
+              selection.executions,
+              toolMessages.entries,
+            )}
             disabled={
               props.disabled ||
               !!selection.viewLoading ||

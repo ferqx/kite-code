@@ -837,6 +837,8 @@ Renderer模块热更新与整页重载分别处理。`NativeBrowserPane`的展�
 
 Browser 配置使用的 guardian locator 在本次开发 Service 的 JS 入口内编译；同一源码快照的 POSIX／Windows guardian 随每次初构及重载生成在该入口的同一私有版本目录。隔离代码执行器的 facade 也只在 Browser 配置导入处参与 bundle，其 locator 指向本版本的 `tools/browser/executor/worker.js`，worker 同步从当前源码构建，不能误读仓库中旧 dist。其他 MCP workspace 引用继续读取当前源码，Shell 沿原编译资产选择。原 locator 的 `.ts` 拒绝规则保持；直接源码调用不会获得编译资产资格。任一资产构建失败拒绝新版本，缺少该版本的 `.js` 资产时能力明确不可用，不能退回旧版本或同名 `.ts`。Service 入口摘要封存编译后的定位代码，所选资产继续进入原运行资产保护。[开发 Browser 回归](../../tests/isolated/unified-agent/development-desktop-browser.test.ts)覆盖当前资产重建、旧版本保持、构建失败、源码拒绝，以及真实配对 Service 的只读可用／缺资产反例；新增执行器闭包与真实源码离线构建2项23断言、既有开发重载12项120断言通过。测试不打开浏览器或请求模型，不代表新 Chrome 实机资格；开发父构建脚本自身变化须下一次启动才会加载，已有 Main 的 Service 重载不会替换父进程内已加载的构建函数。
 
+开发配套 Service 的 Shell 适配器和 `shell-supervisor.js` 同属一份当前源码构建。每次启动和 Service 重载都把 JS supervisor 构建到该版本的 Agent `platform/process` 目录，预构建目录提供所需的原生工具。已发布的开发版本保留自己的监督进程资产与执行结果。 [开发 Shell 回归](../../tests/isolated/unified-agent/development-desktop-shell.test.ts)
+
 协调器监听 Service、Agent、AI、Client 的 `src`。启动时从 Vite 公开声明的 `FSWatcher` 类构造器创建本次独立监听器，先注册 ready／error／变化处理，再一次加入 source roots；缺少的根沿最近存在目录及祖先去重监听，忽略其下缓存、node_modules 和 symlink。等待该实例真实首次扫描完成后才开始首个 Service 构建，构建期间变化先记 dirty、原重载队列就绪后接管；不向已经 ready 的 Vite UI watcher 晚加路径并误用其首次 ready。构造器形状不可用或建立监听失败明确拒绝启动；运行期监听错误停止本次准确父控制并非零退出，不能继续报告热更新可用。退出先关闭自有监听器，即使关闭失败仍执行原构建队列、Vite、控制通道及所属进程清理。原 UI watcher 继续负责页面 HMR，没有新增启动配置或依赖。协调器合并连续保存、串行构建并保留旧版本字节；同时核源码内容摘要，避免外部 workspace 变化而入口 SHA 未变时跳过重载，内容相同不重启。检查中源码变化拒绝发布该版本，后续保存仍沿原队列处理；编译／加载检查失败保持旧服务。React 组件及 CSS 沿 Vite Fast Refresh，共享 UI 保存不重启 Service。
 
 Main／preload及其IPC投影变更，包括被 Main 导入打包的 `src` 共享 helper（如 [tool-request-target](src/tool-request-target.ts)），必须退出并重新启动`desktop:dev`，沿新启动构建加载；只刷新页面或新建会话不会替换旧主进程。重新启动沿原development profile读取已保存会话，不需重新提问或重跑工具；进程内未发送内容须按原草稿边界保留。完整操作边界归[本地开发](../../docs/development/local-development.md)。
@@ -1854,7 +1856,9 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 
 ## 原审批面板与授权观察
 
-[NativeApproval](src/native-approval.tsx)复用原 [Approval](../../packages/ui/src/desktop/Approval.tsx)按钮与范围菜单，只消费原冻结请求的 `options`。主按钮仅批准本次；对已核实的普通文件、Shell 和网页读取请求，按钮短文案表达实际动作。已识别的后续范围在分体菜单只显示一行，目标留在审批卡，完整授权信息仍可从原会话授权记录查看；未知范围沿原展示，不新增选项。每次只提交原 optionId，deny 不带选项。Shell、文件和 worktree 不各设答案格式，Main IPC 与持久 answer journal 同步拒绝旧 grant 字段及客户端自报 scope。已知 `shell.execute`、`shell.launch` 和 `shell.command` 的版本1显示准确原命令。工具标签与等宽目标分层，超宽单行省略。Shell 的 Tooltip 仅接收核实后的命令正文，正文未就绪时没有命令浮层。其他工具显示原身份和摘要，Tooltip 可查看核实后的原审批请求。`InteractionCard.renderApproval` 的紧凑模式自动沿原附件 reader 的身份、hash、UTF-8 和 EOF 资格核实完整正文，失败可重试；未读完、换卡、提交中或未知时禁用。回答仍走当前 Native／Main／公共 Client 原链，不建立第二个提交入口。
+[NativeApproval](src/native-approval.tsx)复用原 [Approval](../../packages/ui/src/desktop/Approval.tsx)按钮与范围菜单，只消费原冻结请求的 `options`。主按钮仅批准本次；对已核实的普通文件、Shell 和网页读取请求，按钮短文案表达实际动作。已识别的后续范围在分体菜单只显示一行，目标留在审批卡，完整授权信息仍可从原会话授权记录查看；未知范围沿原展示，不新增选项。每次只提交原 optionId，deny 不带选项。Shell、文件和 worktree 不各设答案格式，Main IPC 与持久 answer journal 同步拒绝旧 grant 字段及客户端自报 scope。已知 `shell.execute`、`shell.launch` 和 `shell.command` 的版本1显示准确原命令。工具标签与等宽目标分层，超宽单行省略。普通 Shell 的 Tooltip 在命令正文核实后启用，显示完整原命令。其他工具显示原身份和摘要，Tooltip 可查看核实后的原审批请求。`InteractionCard.renderApproval` 的紧凑模式自动沿原附件 reader 的身份、hash、UTF-8 和 EOF 资格核实完整正文，失败可重试；未读完、换卡、提交中或未知时禁用。回答仍走当前 Native／Main／公共 Client 原链，不建立第二个提交入口。
+
+普通审批与 macOS 应用操作审批共用 [Approval](../../packages/ui/src/desktop/Approval.tsx)的卡头和圆角按钮。应用审批标题右侧依次显示点击指针图标、「请求操作」、加重的应用名与操作描述。应用名来自冻结请求，描述来自与原 Job 匹配的 Shell Tool 请求。历史布尔请求使用「图形执行」标签。卡头右侧是静态信息，中间保留与普通 Shell 命令行等高的空白。主按钮显示「允许操控 Electron」等具体动作并提交原单次选项。过长的应用名和描述随窗口宽度省略。
 
 [NativeApprovalGroup](src/native-approval-group.tsx)将当前普通工具审批归入输入组件上方的一张独立浮卡，高度不超过默认 Composer；右上角“‹ 1/3 ›”一次只挂载一项原 `InteractionCard` 与准确 `approval ID` article，翻页不回答其他项，主 Agent 默认先展示当前 Run 的待批项。runless Shell Job 需要以实际父 Tool 和原 Store／Session／根工作身份关联。当前运行有待批证据且首屏缺少对应卡时，Controller 先发布已核实的首屏，再在同一待批快照后台查找，并保留原分页游标。手动翻页、选择变化和读取范围失效会取消原查找。用户主动选择或正在操作的原卡保持，消失后重新选择。已核实的较早轮次标明归属。主 Agent 不显示名称；子 Agent 名称按实际 Store／Session／Run 核实，未匹配时显示“子 Agent”，不将内部 UUID 当名称。[ApprovalHeader](../../packages/ui/src/desktop/ApprovalHeader.tsx)按准确 Store／Session 的随机身份确定固定池中的图标及语义色槽，翻页、重开或新 Run 不重新随机。附件读取、独立 grant、在途／未知禁用、原答案身份与迟到隔离均沿原链；MCP 来源／凭据授权、问题及计划不进入普通审批组。
 
@@ -1911,6 +1915,8 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 [Core 授权测试](../../packages/agent/test/isolated/execution/authorization-check.test.ts)、[真实 HTTP／Client](../../tests/isolated/unified-agent/client-interactions.test.ts)、[Main](test/native-tool-messages.test.ts)和[原组件 DOM](test/isolated/native-approval-dom.test.tsx)分别核原授权门禁、公开字段、封存隔离及完整请求与标签；[源码外默认窗口](test/isolated/native-bundle.test.ts)核首次和冷读的原人工审批及已保存标签，[计划窗口](test/isolated/native-plan-review-bundle.test.ts)核独立审批与大请求。实际结果归[本轮进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原审批面板与授权观察)。原记录阅读见[交互历史](#原交互记录只读历史)，当前 Store 的 Auto 窗口与原输入区控制见下一节；全部封存／恢复组合及整片独立审查仍待核对，本节不代表完整 PC 退出。
 
 ## 原会话输入区权限与停止
+
+macOS 桌面端的「自动审核」为每次图形 Shell 请求核对原命令，批准后开始原 Job。正在自动审批时，原命令工具行显示原请求填写的应用名称，审核状态来自同一会话的 Job。其他权限模式按已核实的 Job 策略在[共用审批卡](#原审批面板与授权观察)呈现应用操作。图形 Shell 的输出和终态归原 Job。 [产品范围](../../docs/handbook/features/tools-and-approvals.md) · [Native Shell 制品回归](test/isolated/native-shell-lifecycle-bundle.test.ts)
 
 已有会话的完全访问确认归[会话确认 owner](src/native-full-permission-confirmation.ts)。工具和审批引起的同会话读取、权限快照暂缺或输入区替换期间，原生确认由同一请求持有。用户确认后等原会话的观察可写，再以新 observationId 提交一次原权限命令。切换会话、连接代次失效、实际读取失败或权限版本变化会退休旧确认。Main 继续负责原生浮层、焦点和权限命令准入。[桌面过程回归](test/isolated/native-new-conversation-dom.test.tsx)扣住原读取，依次投递工具更新和审批，核对原确认、草稿、取消以及新观察接管后的单次提交，并验证权限冲突时可以重选。
 

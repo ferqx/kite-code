@@ -721,6 +721,8 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 ## 默认 Shell 装配
 
+配对的 macOS Electron Service 启用单次图形执行申请。自动审核模式使用已有 Shell 风险审核检查原 Job，其他模式由原 Job 请求单次人工批准。Agent adapter 在核验原 Job 的直接批准及会话／Task 最终权限叶后进入当前用户的 Aqua 会话。终端宿主及显式私有保护配置沿各自原路径。 [授权契约](../../docs/active/authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+
 同一 Service 内，每个主会话和每个子会话各有 4 个 Shell 进程名额。Core 按原 Job 持久归属的会话选择队列。某会话的第五个 Shell Job 等待该会话释放名额，其他主会话和兄弟子会话可以使用自己的名额。取消按原 Job 寻址，已有许可持有至清理确认。普通进程沿既有通用容量调度。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
 
 Windows 的真实 Service 按会话绑定 PowerShell 或 Git Bash。Auto 下 PowerShell 可直接派发已核实的只读调用，Git Shell 的默认工作区调用由实际 Job 审核后走受限 Git Bash，核实的只读命令使用只读文件范围。原装 Git Bash 调用按实际进程范围交给自动审核，批准后由原 Job 派发。 [权限 owner](../../packages/agent/src/permissions/README.md) · [两个后端的原生 Service 回归](test/isolated/windows-shell-auto.test.ts)

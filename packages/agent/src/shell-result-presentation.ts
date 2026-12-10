@@ -34,7 +34,7 @@ function appendCommandLookup(lines: string[], value: Json | undefined) {
   );
 }
 
-function windowsFailureGuidance(operation: ExecutionRecord, observed: Record<string, Json>) {
+function shellFailureGuidance(operation: ExecutionRecord, observed: Record<string, Json>) {
   if (
     operation.status !== 'failed' ||
     operation.authorization?.dispatched !== true ||
@@ -45,15 +45,39 @@ function windowsFailureGuidance(operation: ExecutionRecord, observed: Record<str
   const scope = object(object(operation.reference)?.confinement);
   if (
     !scope ||
-    !['windows-restricted-token-job', 'windows-full-job', 'windows-native-git-bash-job'].includes(
-      String(scope.backend),
-    ) ||
     !['read_only', 'workspace_write', 'full_access'].includes(String(scope.filesystem)) ||
     (scope.network !== 'none' && scope.network !== 'internet')
   )
     return;
   const applied = `The command ran with filesystem:${JSON.stringify(scope.filesystem)} and network:${JSON.stringify(scope.network)}.`;
   const original = object(object(observed.result)?.details);
+  if (
+    scope.backend === 'macos-gui-user-process' &&
+    scope.gui === true &&
+    scope.filesystem === 'full_access' &&
+    scope.network === 'internet'
+  )
+    return original?.processTreeStopped === true
+      ? `${applied} The graphical command ran with the current macOS user’s desktop access.`
+      : `${applied} Verify the original graphical process cleanup and saved effects before requesting another execution.`;
+  if (scope.backend === 'macos-seatbelt' && scope.subprocesses === 'coalition_owned') {
+    if (scope.filesystem === 'read_only') return;
+    const network =
+      scope.network === 'none'
+        ? ' This scope blocks localhost connections and listeners. A program may report EADDRINUSE for a denied listen.'
+        : '';
+    const cleanup =
+      original?.processTreeStopped === true
+        ? ''
+        : ' Verify the original process cleanup and saved effects before requesting another execution.';
+    return `${applied}${network} The managed macOS Shell restricts desktop services even with external file and network access.${cleanup}`;
+  }
+  if (
+    !['windows-restricted-token-job', 'windows-full-job', 'windows-native-git-bash-job'].includes(
+      String(scope.backend),
+    )
+  )
+    return;
   if (original?.cleanupConfirmed !== true || original.processTreeStopped !== true)
     return `${applied} Verify the original process cleanup and saved effects before requesting another execution.`;
   if (scope.backend !== 'windows-restricted-token-job' || scope.filesystem !== 'workspace_write')
@@ -109,6 +133,7 @@ export function formatShellResult(input: {
     !operated ||
     started.command !== operated.command ||
     started.workdir !== operated.workdir ||
+    started.gui !== operated.gui ||
     !isDeepStrictEqual(started.permissions ?? null, operated.permissions ?? null)
   )
     return;
@@ -164,7 +189,7 @@ export function formatShellResult(input: {
       ...(typeof details.error_code === 'string' ? { error_code: details.error_code } : {}),
     };
     if (result.content !== canonicalJson(receipt)) return;
-    let guidance = windowsFailureGuidance(operation, observed);
+    let guidance = shellFailureGuidance(operation, observed);
     if (
       starting &&
       execution.status === 'succeeded' &&
@@ -254,8 +279,8 @@ export function formatShellResult(input: {
       lines.push('The wait timed out. This wait did not stop the command.');
     if (Number.isSafeInteger(originalDetails?.exitCode))
       lines.push(`Exit code: ${originalDetails!.exitCode}.`);
-    const windowsGuidance = windowsFailureGuidance(operation, observed);
-    if (windowsGuidance) lines.push(windowsGuidance);
+    const failureGuidance = shellFailureGuidance(operation, observed);
+    if (failureGuidance) lines.push(failureGuidance);
     if (sameTerminal && (status === 'succeeded' || status === 'failed'))
       appendCommandLookup(lines, originalDetails?.commandLookup);
     if (sameTerminal && originalDetails?.processTreeStopped === true)

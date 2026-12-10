@@ -1528,6 +1528,8 @@ export function ToolActivity({
   const pendingReview = messages.some(
     (item) => !executionUnconfirmed(item) && !item.settled && automaticChecking(item),
   );
+  const requestedApplication =
+    !grouped && pendingReview ? message.shell?.guiApplicationName : undefined;
   const summaryTraceStatus =
     running || pendingReview
       ? 'running'
@@ -1698,6 +1700,11 @@ export function ToolActivity({
           message.toolName === 'browser_execute' &&
           message.status === 'cancelled' && <TraceDescription>{status}</TraceDescription>}
       </TraceTitle>
+      {requestedApplication && (
+        <span className="tool-approval-application" title={`申请的应用 · ${requestedApplication}`}>
+          申请的应用 · {requestedApplication}
+        </span>
+      )}
       {approval && (
         <ToolApproval
           message={message}

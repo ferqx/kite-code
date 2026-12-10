@@ -1135,6 +1135,9 @@ export class SqliteOperations {
     };
   }
   private executionState(row: Row, projectedResult?: Json): SessionStateExecution {
+    const graphicalShellReview = row.graphical_shell_review
+      ? executionAuthorizationObservation(this, row)?.check
+      : undefined;
     return {
       id: String(row.id),
       sessionId: String(row.session_id),
@@ -1154,13 +1157,15 @@ export class SqliteOperations {
       resultRevision: String(row.result_revision),
       delivery: row.delivery as ExecutionRecord['delivery'],
       deliveryReason: row.delivery_reason === null ? null : String(row.delivery_reason),
-      ...(row.kind === 'tool' ||
-      (row.kind === 'job' &&
-        row.parent_execution_id !== null &&
-        row.adapter_id === 'builtin.mcp.sources/mcp.auth.login' &&
-        row.definition_version === '1')
-        ? { authorization: { dispatched: Boolean(row.dispatched) } }
-        : {}),
+      ...(graphicalShellReview
+        ? { authorization: { dispatched: false, check: graphicalShellReview } }
+        : row.kind === 'tool' ||
+            (row.kind === 'job' &&
+              row.parent_execution_id !== null &&
+              row.adapter_id === 'builtin.mcp.sources/mcp.auth.login' &&
+              row.definition_version === '1')
+          ? { authorization: { dispatched: Boolean(row.dispatched) } }
+          : {}),
       ...(row.display_input != null ? { input: parse(row.display_input) } : {}),
       decisionSource: row.retry == null ? null : { kind: 'model_request', retry: parse(row.retry) },
       result:
@@ -3445,6 +3450,9 @@ export class SqliteOperations {
                   AND json_extract(result_json,'$.details.decision')='deny'
                   AND json_extract(result_json,'$.control.kind')='stop_work'
                   THEN 1 END AS plan_review_skipped,
+                CASE WHEN kind='job' AND adapter_id='shell.command' AND definition_version='1'
+                  AND state='planned' AND NOT dispatched AND parent_execution_id IS NOT NULL
+                  AND json_type(intent_json,'$.gui') IN ('true','text') THEN 1 END AS graphical_shell_review,
                 ${agentSpawnCalls}
               `
                   : '*'

@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
 import { captureProtectedFiles } from './protected-files';
 import { confinedProfile } from './seatbelt';
+import type { HostShellExecutionScope } from './shell-scope';
 
 export interface ConfinedPaths {
   readonly cwd: string;
@@ -13,15 +14,16 @@ export interface ConfinedPaths {
   readonly protectedFiles?: readonly string[];
   readonly temporaryRoot?: string;
 }
-export interface ConfinedLaunch {
+export interface PreparedMacosShellLaunch {
   executable: string;
   argv: string[];
   cwd: string;
   temp: string;
   identities: import('./launch-identity').LaunchIdentity[];
   runtimeTemp: import('./launch-identity').LaunchIdentity;
-  profileDigest: string;
+  profileDigest?: string;
   preserveHostHome?: boolean;
+  hostScope?: HostShellExecutionScope;
   cleanup(): void;
 }
 /** Host-only capture. Revalidated after ordinary authorization/resources, at the actual Job start. */

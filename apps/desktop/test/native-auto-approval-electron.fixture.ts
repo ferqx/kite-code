@@ -295,13 +295,23 @@ try {
         assert.equal(existsSync(externalPath), false);
         const approval = page.getByRole('region', { name: '需要人工审批', exact: true });
         await approval.getByText('自动审核转人工', { exact: true }).waitFor();
+        const approve = approval.getByRole('button', { name: '允许编辑', exact: true });
+        const deny = approval.getByRole('button', { name: '拒绝', exact: true });
+        const shape = (control: typeof approve) =>
+          control.evaluate((node) => ({
+            radius: getComputedStyle(node).borderTopLeftRadius,
+            height: node.getBoundingClientRect().height,
+          }));
+        assert.deepEqual(await shape(approve), { radius: '9999px', height: 32 });
+        assert.deepEqual(await shape(deny), await shape(approve));
+        assert.equal(await approval.locator('.approval-application').count(), 0);
         await page.screenshot({ path: join(home, `auto-${id}-fallback.png`) });
         await approval.locator('.approval-command').focus();
         const request = page.locator('.approval-command-tooltip code');
         await request.waitFor();
         assert.deepEqual(JSON.parse((await request.textContent())!), card.request);
         await page.keyboard.press('Escape');
-        await approval.getByRole('button', { name: '允许编辑', exact: true }).click();
+        await approve.click();
       }
       await until(
         state,

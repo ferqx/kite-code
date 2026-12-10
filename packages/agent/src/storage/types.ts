@@ -707,7 +707,7 @@ export type SessionStateExecution = Pick<
   | 'result'
 > & {
   input?: Json;
-  authorization?: Pick<ExecutionAuthorizationObservation, 'dispatched'>;
+  authorization?: Pick<ExecutionAuthorizationObservation, 'dispatched' | 'check'>;
 };
 
 export type SessionState = Omit<SessionView, 'runs' | 'executions'> & {

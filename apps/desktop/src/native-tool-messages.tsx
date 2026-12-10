@@ -19,6 +19,7 @@ import type {
 } from './tool-messages-bridge';
 import {
   nativeAgentWaitHasEmptyInput,
+  nativeShellApplicationName,
   nativeShellCommandChunkBytes,
   nativeShellJobMatches,
 } from './tool-messages-bridge';
@@ -491,7 +492,8 @@ function shellCallCompatible(
             ? args.key === fact.shellInput.shellId
             : fact.definitionId === 'shell.execute') &&
           (fact.definitionId !== 'shell.execute' ||
-            (args.background === true) === (fact.shellInput.operation === 'launch')) &&
+            ((args.background === true) === (fact.shellInput.operation === 'launch') &&
+              nativeShellApplicationName(args.gui) === fact.shellInput.guiApplicationName)) &&
           nativeToolRequestTarget(args, fact.definitionId, fact.definitionVersion) === fact.target
       : args.shellId === (fact.shellInput?.shellId ?? fact.shellInput?.sessionId);
   } catch {
@@ -936,9 +938,25 @@ export function liveToolMessages(
   inputFacts: readonly NativeToolMessageFact[] = [],
   submittedInteractions: ReadonlySet<string> = new Set(),
   unconfirmedApprovals: ReadonlySet<string> = new Set(),
+  observedExecutions?: readonly NativeToolExecution[],
 ): { message: DesktopMessage; execution: NativeToolExecution & Pick<Execution, 'toolInput'> }[] {
   if (!selection) return [];
   const runIds = new Set(selection.runs.filter((run) => run.isActive).map((run) => run.id));
+  const reviewedShellJobs = new Map<string, NativeToolExecution | undefined>();
+  for (const job of observedExecutions ?? selection.executions) {
+    const parent = job.parentExecutionId;
+    if (
+      !parent ||
+      job.kind !== 'job' ||
+      job.definitionId !== 'shell.command' ||
+      job.definitionVersion !== '1' ||
+      job.originStoreId !== selection.storeId ||
+      job.sessionId !== selection.session.id ||
+      !job.authorization?.check
+    )
+      continue;
+    reviewedShellJobs.set(parent, reviewedShellJobs.has(parent) ? undefined : job);
+  }
   const results = new Set(
     messages
       .filter(
@@ -998,6 +1016,20 @@ export function liveToolMessages(
             card.definitionVersion === execution.definitionVersion,
         ) ?? [];
       const approval = cards.find((card) => card.kind === 'approval');
+      const job = reviewedShellJobs.get(execution.id);
+      const shellCheck =
+        execution.definitionId === 'shell.execute' &&
+        execution.definitionVersion === '1' &&
+        !execution.authorization?.check &&
+        !execution.authorization?.human &&
+        job &&
+        nativeShellJobMatches(job, {
+          ...execution,
+          executionId: execution.id,
+          jobExecutionId: job.id,
+        })
+          ? authorizationApproval(job.authorization)
+          : undefined;
       const mcpLogin = !executionUnconfirmed
         ? nativeMcpToolLoginLive(
             execution,
@@ -1034,6 +1066,7 @@ export function liveToolMessages(
           ...(input?.shellInput
             ? { shell: nativeShellInputPresentation(input), target: input.target }
             : {}),
+          ...(shellCheck?.state === 'checking' ? { approval: shellCheck } : {}),
           presentationKey: nativeToolPresentationKey(
             selection.storeId,
             selection.session.id,

@@ -5055,6 +5055,14 @@ body {
   line-height: 18px;
   color: var(--muted-foreground);
 }
+.kite-client .tool-approval-application {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
 .kite-client .tool-approval-icon {
   display: inline-flex;
   align-items: center;
@@ -5831,13 +5839,40 @@ body {
   box-shadow: none;
 }
 .kite-client .approval-actions {
+  --button-radius: 9999px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
 }
-.kite-client .approval-split {
+.kite-client .approval-confirm {
   display: inline-flex;
+  min-width: 0;
+}
+.kite-client .approval-actions .button {
+  margin: 0;
+  height: 32px;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+.kite-client .approval-actions .approval-deny {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.kite-client .approval-actions .approval-deny:hover:not(:disabled) {
+  background: var(--control-hover);
+  color: var(--foreground);
+}
+.kite-client .approval-confirm > .button:first-child {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.kite-client .approval-once-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kite-client .approval-split > .button:first-child {
   border-radius: var(--button-radius) 0 0 var(--button-radius);
@@ -5848,13 +5883,9 @@ body {
   width: 32px;
   padding: 0;
 }
-.kite-client .approval-actions .button {
-  margin: 0;
-}
 .kite-client .tool-approval-form .approval-actions {
   margin-top: 12px;
 }
-.kite-client .tool-approval-form .approval-actions > .button,
 .kite-client .tool-diff-toggle {
   border: 0;
   background: transparent;
@@ -5888,6 +5919,8 @@ body {
 }
 .kite-client .approval-heading,
 .kite-client .approval-heading-label,
+.kite-client .approval-heading-end,
+.kite-client .approval-application,
 .kite-client .approval-child,
 .kite-client :is(.approval-pager, .questionnaire-progress),
 .kite-client .approval-tool-line,
@@ -5901,6 +5934,9 @@ body {
   justify-content: space-between;
   gap: 12px;
 }
+.kite-client .tool-approval-form > .approval-heading {
+  margin-block-end: 6px;
+}
 .kite-client .approval-heading-label {
   gap: 6px;
 }
@@ -5911,6 +5947,37 @@ body {
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+}
+.kite-client .approval-heading-end {
+  flex: 0 1 auto;
+  gap: 8px;
+}
+.kite-client .approval-application {
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.kite-client .approval-application > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.kite-client .approval-application-action {
+  flex: none;
+}
+.kite-client .approval-application > :is(bdi, .approval-application-purpose) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client .approval-application > bdi {
+  max-inline-size: 16em;
+  color: var(--foreground);
+  font-weight: 600;
+}
+.kite-client .approval-application-purpose {
+  max-inline-size: 24em;
+  flex-shrink: 2;
 }
 .kite-client .approval-child {
   gap: 5px;
@@ -6068,17 +6135,7 @@ body {
 }
 .kite-client .native-approval-group .approval-actions {
   margin-top: 6px;
-  height: 28px;
   gap: 12px;
-}
-.kite-client .native-approval-group .approval-actions .button {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
-}
-.kite-client .native-approval-group .approval-split > .button:last-child {
-  width: 28px;
-  padding: 0;
 }
 .kite-client .approval-submission {
   min-width: 0;

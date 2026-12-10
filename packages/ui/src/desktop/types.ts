@@ -229,6 +229,7 @@ export interface Message {
   };
   /** Host-verified Shell receipt facts; Tool acceptance is independent of Job completion. */
   readonly shell?: {
+    readonly guiApplicationName?: string;
     readonly operation: 'execute' | 'launch' | 'read' | 'wait' | 'stop';
     readonly command?: string;
     /** Bounded display preview while the exact original command is being read. */

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { JobContext } from '../extensions';
-import type { ConfinedLaunch } from './confined-preparation';
+import type { PreparedMacosShellLaunch } from './confined-preparation';
 import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
 import { captureProtectedFiles } from './protected-files';
 import { captureReadOnlySource } from './read-only-source';
@@ -22,6 +22,7 @@ export interface MacosHostPaths {
   /** Exact original Profile Skill tree selected by the trusted verifier after source revalidation. */
   readonly readOnlySourceRoot?: string;
   readonly controlBase: string;
+  readonly macosGui?: true;
   readonly protectedRoots: readonly string[];
   readonly protectedFiles?: readonly string[];
   readonly readonlyAssets?: readonly string[];
@@ -144,7 +145,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
   ]
     .filter(existsSync)
     .map((path) => realpathSync.native(path));
-  return (command: string, shell: string, context: JobContext): ConfinedLaunch => {
+  return (command: string, shell: string, context: JobContext): PreparedMacosShellLaunch => {
     verifyLaunchIdentities(bindings);
     privateFiles.verify();
     const scope = resolveHostShellExecutionScope(
@@ -153,6 +154,16 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       context,
     );
     const filesystem = scope.filesystem;
+    if (
+      scope.gui &&
+      (options.macosGui !== true ||
+        !context.dispatchAuthorization?.directApproval ||
+        protectedRoots.length ||
+        privateFiles.deniedPaths.length ||
+        writable.length ||
+        sourceProjection)
+    )
+      throw Error('macos_gui_shell_unavailable');
     const temp = realpathSync.native(mkdtempSync(join(tempBase.canonical, 'kite-host-job-')));
     chmodSync(temp, 0o700);
     const runtimeTemp = launchIdentity(temp);
@@ -161,6 +172,18 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     if (within(temp, workspace.canonical)) throw Error('shell_runtime_temp_overlaps_workspace');
     const cleanup = () => removeRuntimeTemp(runtimeTemp);
     try {
+      if (scope.gui)
+        return {
+          executable: realpathSync.native(shell),
+          argv: ['-c', command],
+          cwd: cwd.canonical,
+          temp,
+          identities: [...bindings, runtimeTemp],
+          runtimeTemp,
+          preserveHostHome: true,
+          hostScope: scope,
+          cleanup,
+        };
       const assetFilters = assets.map((asset) =>
         asset.digest === null ? subpath(asset.canonical) : literal(asset.canonical),
       );
@@ -241,6 +264,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         runtimeTemp,
         profileDigest: createHash('sha256').update(profile).digest('hex'),
         preserveHostHome: true,
+        hostScope: scope,
         cleanup,
       };
     } catch (error) {

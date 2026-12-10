@@ -1136,9 +1136,21 @@ export class UnifiedExecution {
         throw new InputProcessingDecidedAdmission();
       throw error;
     }
+    let directApproval: 'human' | 'model' | undefined;
+    if (
+      kind === 'job' &&
+      !decision.grant &&
+      !decision.policyEvidenceId &&
+      !decision.executionConfirmation
+    ) {
+      if (decision.interactionId && !decision.checkExecutionId) directApproval = 'human';
+      if (!decision.interactionId && decision.checkExecutionId && decision.materialReviewed)
+        directApproval = 'model';
+    }
     return {
       revision: decision.revision,
       ...(decision.materialReviewed ? { materialReviewed: true as const } : {}),
+      ...(directApproval ? { directApproval } : {}),
       ...(decision.snapshot === undefined ? {} : { snapshot: structuredClone(decision.snapshot) }),
       ...(kind === 'tool'
         ? {

@@ -10,6 +10,18 @@
 
 仍受支持的旧用法保留兼容覆盖。入口退役时，按现行契约保留适用的拒绝、历史读取或恢复断言。
 
+macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)核手动模式的原 Job 单次审批、Auto 拒绝／高风险／超时零派发，以及默认无网络和获准联网对本机监听的实际效果。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)核实际开发配对 Service 中获准的原 Job 进入 Aqua、保存输出并清理。[Native Shell 制品](../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)核窗口中的申请应用名称、审核中至完成的原 Job、Electron 自身沙箱、原输出与确切停止凭证。[原审批卡回归](../apps/desktop/test/isolated/native-approval-dom.test.tsx)核应用审批卡的应用名、用途及空白行，历史布尔请求使用「图形执行」，缺少图形权限证据的请求沿普通审批显示原命令。
+
+2026-12-10，macOS arm64／Bun 1.4.4，Native Shell 制品整例 849 条断言通过。实窗看到审批前原 Job 为 planned，批准后 Electron 报告渲染进程自身沙箱已启用，原 Job 正常结束并移除 Aqua 登记。冷读核图形会话只有一次批准和一次 Shell Job；原普通 Shell 精确停止、Main／Service 强制退出与冷重开零重放回归通过。原流式渲染 Electron 和 Chrome 夹具经图形宿主 Job 各完成两项并确认全树停止。Service Shell 整文件 37 项通过。
+
+同日切换到自动审核后，Native Shell 实窗整例 856 条断言通过。先观察工具行显示「正在自动审批」，原 Job 为 planned、无进程引用与输出。放行一次受控模型结果后，Electron 自身沙箱启用，原 Job 输出和停止凭证保存，冷读核一份自动决定及无人工卡。开发 Shell 47 条断言、开发重载 14 项及 Service Shell 40 项均通过。原流式渲染命令通过隔离开发版 Service 的自动审核后，Electron 和 Chrome `--pace` 各得到两份完整测试结果，且原 Job 均确认进程树停止。
+
+同日完成 `gui:Electron` 展示后，Native Shell 实窗整例 856 条断言通过。审核期间实窗在原命令摘要旁显示「申请的应用 · Electron」，原 Job 未派发。放行后同一 Job 启动 Electron，保存成功结果和进程树停止及 Aqua 登记移除凭证。界面回到原命令结果，未重复显示审核中状态或人工审批卡。
+
+同日校正共用审批布局后，[Native Shell 实窗](../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)整例 863 条断言通过。实窗核右侧图标、应用操作标签、应用名与原用途，以及中间的固定留白。指针移过卡头时保持静态，按钮与草稿位置稳定。点击「允许操控 Electron」后核原卡收起、单次答复和同一 Job 的完成与停止。审批卡、翻页、关卡和错误反馈的 DOM 回归共 36 项通过。[普通审批实窗](../apps/desktop/test/isolated/native-auto-approval-bundle.test.ts)核共用圆角按钮、普通审批目标的 Tooltip 与原人工答复均通过，后续免审批工作区用例等待用户消息出现时超时。
+
+提交前，[派发范围回归](../packages/agent/test/isolated/permissions/dispatch-scope.test.ts)核图形权限叶缺少范围或使用错误类型时拒绝启动。同步远端基线后，开发配对与热重载 15 项通过，[Native Shell 实窗](../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)复跑 863 条断言通过。人工单次审批的原 Job 在冷读中保留进程树停止和 Aqua 登记移除凭证。
+
 ## 类型检查
 
 `bun run typecheck` 使用 Bun 1.4.4，以 `bun check -b -p tsconfig.typecheck.json` 单进程检查原根和精确十 workspace；[聚合配置](../tsconfig.typecheck.json)不覆盖项目设置，各包独立检查与[原 runner](../scripts/run-runtime-workspace-script.ts)保留。开发要求见[本地开发](../docs/development/local-development.md)。此前 2026-11-04，Windows x64、源码基线 `4f29be4e0` 加上一轮迁移改动，逐配置对照 `tsc --listFilesOnly -p <config>` 与 `bun check --listFilesOnly -p <config>`：排除外部依赖和检查器自带标准库后，仓库文件及本地声明的导入闭包完全相同。原九份 tsconfig 与严格选项未修改；相同文件范围不表示 TypeScript 5.9.3 和 Bun 内置 7.0.2 的标准库或诊断语义完全相同。

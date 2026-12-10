@@ -12,7 +12,12 @@ import type {
 } from '../extensions';
 import { canonicalJson } from '../json';
 import { modelCursor, readModelCursor } from '../model-cursor';
-import { parseShellCommandInput, shellOperationKey, validShellOutputTokens } from '../shell-input';
+import {
+  parseShellCommandInput,
+  shellGuiSchema,
+  shellOperationKey,
+  validShellOutputTokens,
+} from '../shell-input';
 import { AgentError } from '../storage/types';
 import {
   createGitWorktreeTool,
@@ -26,6 +31,7 @@ export interface ShellToolsOptions {
   readonly job: JobDefinition;
   /** Only trusted scope-aware host assembly registers this optional request. */
   readonly permissionsSchema?: Json;
+  readonly macosGui?: true;
   readonly windows?: true;
   readonly windowsNativeGitBash?: true;
   readonly outputCollection?: true;
@@ -393,6 +399,15 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
                   ? 'Use "none" for local workspace work. Restricted execution uses offline environment hints. Installed Git Bash uses normal user network access when that scope is authorized.'
                   : 'Set "none" for local file work and local named-pipe IPC, including when requesting full_access. Set "internet" for required, authorized network access, including localhost, 127.0.0.1, ::1, LAN and the Internet.',
               },
+              ...(foreground && options.macosGui
+                ? {
+                    gui: {
+                      ...shellGuiSchema,
+                      description:
+                        'For a user-requested macOS graphical program or test, give the application name shown during approval, such as "Electron". Also request filesystem:"full_access" and network:"internet". The command specifies what runs. Each command receives one-time model review in Auto or one-time user approval in other modes. Approved commands run with the logged-in user’s native access.',
+                    },
+                  }
+                : {}),
             }
           : {}),
       },
@@ -418,7 +433,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
       key = shellOperationKey(inputArgs.key, context.executionId),
       command = text(inputArgs, 'command');
     const parsed = parseShellCommandInput(input, kind, !!options.permissionsSchema);
-    if (!parsed)
+    if (!parsed || (parsed.gui && !options.macosGui))
       return {
         outcome: 'failed',
         content:
@@ -438,6 +453,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
             command,
             ...(parsed.workdir ? { workdir: parsed.workdir } : {}),
             ...(parsed.permissions !== undefined ? { permissions: parsed.permissions } : {}),
+            ...(parsed.gui ? { gui: parsed.guiApplicationName ?? true } : {}),
           },
         },
         cancellation: parsed.cancellation === 'detached' ? 'detached' : 'attached',

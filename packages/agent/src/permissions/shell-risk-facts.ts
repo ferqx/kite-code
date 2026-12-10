@@ -24,6 +24,12 @@ export interface ShellRiskSnapshot {
 export interface ShellRiskScope {
   filesystem: 'workspace_write' | 'full_access';
   network: 'none' | 'internet';
+  macosGui?: {
+    session: 'Aqua';
+    runsAs: 'current_user';
+    kiteSeatbelt: false;
+    systemLaunchedApplicationsMayOutliveJob: true;
+  };
 }
 
 /** Byte capture is confined to this Workspace, even for a full_access command. */
@@ -134,7 +140,7 @@ export function createShellRiskPreparer(input: {
       if (commands?.length === 1) {
         const argv = commands[0]!;
         const name = argv[0]!;
-        const rewritten = await input.rewritten(command);
+        const rewritten = !scope.macosGui && (await input.rewritten(command));
         const resolved = rewritten ? input.rgPath : await executable(name, signal);
         const environmentKnown =
           input.sanitizedEnvironment ||
@@ -219,7 +225,7 @@ export function createShellRiskPreparer(input: {
       return {
         material,
         fingerprint: digest(JSON.stringify({ binding: input.binding, material })),
-        reusable,
+        reusable: !scope.macosGui && reusable,
         snapshots,
       };
     },

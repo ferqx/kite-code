@@ -19,6 +19,7 @@ import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
+import { buildShellSupervisor } from '../../packages/agent/src/jobs/build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from '../../packages/agent/src/jobs/build-windows-startup-worktree-guardian';
 import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
 import { agentBrowserRuntimeAssets } from '../../packages/agent/src/tools/browser/assets';
@@ -210,6 +211,7 @@ async function buildDevelopmentWorkspaceGeneration(
     const generatedAssets = agent
       ? new Set([
           join(dist, 'tools/git-worktree'),
+          join(dist, 'platform/process/shell-supervisor.js'),
           join(dist, 'platform/process/windows-startup-worktree-guardian.js'),
         ])
       : undefined;
@@ -230,6 +232,7 @@ async function buildDevelopmentWorkspaceGeneration(
     if (!built.success) throw new AggregateError(built.logs, 'development_workspace_build_failed');
     if (agent) {
       await prepareDesktopSqliteEngine(destination, join(root, '.cache/desktop-sqlite'));
+      await buildShellSupervisor(destination);
       await buildStorageAssets(destination);
       await buildGitWorktreeAssets(destination);
       if (process.platform === 'win32') await buildWindowsStartupWorktreeGuardian(destination);

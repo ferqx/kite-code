@@ -16,9 +16,9 @@ import { MACOS_SHELL_START_TIMEOUT_MS } from '../platform/process/darwin-launchd
 import { ownedProcessKernelState } from '../platform/process/owned-process-observation';
 import { runtimeEnvironment } from '../platform/runtime';
 import {
-  type ConfinedLaunch,
   type ConfinedPaths,
   captureConfinedLaunch,
+  type PreparedMacosShellLaunch,
 } from './confined-preparation';
 import { captureMacosHostLaunch, type MacosHostPaths } from './host-preparation';
 import type { LinuxPaths } from './linux-preparation';
@@ -197,7 +197,7 @@ export function createLinuxConfinedShellJob(
 
 function shellJob(
   options: ShellJobOptions,
-  prepare?: (command: string, shell: string, context: JobContext) => ConfinedLaunch,
+  prepare?: (command: string, shell: string, context: JobContext) => PreparedMacosShellLaunch,
 ): JobDefinition {
   const configuration = { ...options, env: { ...options.env } };
   const maximum = configuration.maxQueuedBytes ?? 256 * 1024;
@@ -376,6 +376,7 @@ function shellJob(
       })();
       const trusted = configuration.trustedWorkerLaunch?.(command, context);
       const confined = prepare?.(command, shell, context);
+      const gui = confined?.hostScope?.gui;
       const collection =
         confined && configuration.outputCollection
           ? await prepareShellOutputCollection(configuration.outputCollection, context, confined)
@@ -459,9 +460,10 @@ function shellJob(
             ...(confined
               ? {
                   confinement: {
-                    backend: 'macos-seatbelt',
-                    profileDigest: confined.profileDigest,
+                    backend: gui ? 'macos-gui-user-process' : 'macos-seatbelt',
+                    ...(confined.profileDigest ? { profileDigest: confined.profileDigest } : {}),
                     subprocesses: configuration.supervision ? 'coalition_owned' : 'denied',
+                    ...confined.hostScope,
                   },
                 }
               : {}),
@@ -561,6 +563,7 @@ function shellJob(
                 );
                 if (
                   !evidence ||
+                  evidence.coalition.domain !== `${gui ? 'gui' : 'user'}/${process.getuid!()}` ||
                   evidence.broker.pid !== proc.pid ||
                   evidence.guardian.pid !== frame.supervisorPid ||
                   evidence.root.identity.pid !== frame.processGroupId ||
@@ -810,6 +813,7 @@ function shellJob(
             identities: confined?.identities,
             runtimeTemp: collection ? undefined : confined?.runtimeTemp,
             profileDigest: confined?.profileDigest,
+            ...(gui ? { gui: true } : {}),
             cwd: launch.cwd,
             env: childEnv,
             graceMs: grace,

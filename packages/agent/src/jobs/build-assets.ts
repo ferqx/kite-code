@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { buildShellSupervisor } from './build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from './build-windows-startup-worktree-guardian';
 import { prepareShellTools } from './prepare-shell-tools';
 
@@ -8,15 +9,7 @@ const outdir = process.argv[2] ?? 'dist';
 const desktop = process.argv.includes('--desktop');
 const destination = resolve(outdir, 'platform/process');
 mkdirSync(destination, { recursive: true });
-const result = await Bun.build({
-  entrypoints: [resolve(import.meta.dir, '../platform/process/shell-supervisor.ts')],
-  outdir: destination,
-  target: 'node',
-  ...(desktop ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
-  external: ['koffi', 'bun:ffi'],
-  naming: 'shell-supervisor.js',
-});
-if (!result.success) throw new Error('shell_supervisor_build_failed');
+await buildShellSupervisor(outdir, desktop);
 if (process.platform === 'win32') await buildWindowsStartupWorktreeGuardian(outdir, desktop);
 await prepareShellTools(resolve(destination, 'tools'));
 

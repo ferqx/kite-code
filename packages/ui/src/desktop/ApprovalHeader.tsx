@@ -1,4 +1,9 @@
-import { ArrowLeft01Icon, ArrowRight01Icon, Shield01Icon } from '@hugeicons/core-free-icons';
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  CursorPointer01Icon,
+  Shield01Icon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AnchorIcon,
@@ -93,23 +98,27 @@ export function ChildAgentIcon({
   );
 }
 
+export interface ApprovalHeaderProps {
+  title?: string;
+  child?: { identity: string; name: string };
+  scopeLabel?: string;
+  application?: { name?: string; purpose?: string };
+  index?: number;
+  count?: number;
+  onPrevious?: () => void;
+  onNext?: () => void;
+}
+
 export function ApprovalHeader({
   title = '需要批准',
   child,
   scopeLabel,
-  index,
-  count,
+  application,
+  index = 0,
+  count = 1,
   onPrevious,
   onNext,
-}: {
-  title?: string;
-  child?: { identity: string; name: string };
-  scopeLabel?: string;
-  index: number;
-  count: number;
-  onPrevious: () => void;
-  onNext: () => void;
-}) {
+}: ApprovalHeaderProps) {
   return (
     <header className="approval-heading">
       <div className="approval-heading-label">
@@ -123,18 +132,34 @@ export function ApprovalHeader({
         )}
         {scopeLabel && <span className="approval-child-name">{scopeLabel}</span>}
       </div>
-      {count > 1 && (
-        <nav className="approval-pager" aria-label="切换审批">
-          <Button variant="ghost" size="icon-xs" aria-label="上一项审批" onClick={onPrevious}>
-            <HugeiconsIcon icon={ArrowLeft01Icon} />
-          </Button>
-          <span aria-live="polite">
-            {index + 1}/{count}
-          </span>
-          <Button variant="ghost" size="icon-xs" aria-label="下一项审批" onClick={onNext}>
-            <HugeiconsIcon icon={ArrowRight01Icon} />
-          </Button>
-        </nav>
+      {(application || count > 1) && (
+        <div className="approval-heading-end">
+          {application && (
+            <span className="approval-application">
+              <HugeiconsIcon icon={CursorPointer01Icon} aria-hidden="true" />
+              <span className="approval-application-action">
+                {application.name ? '请求操作' : '图形执行'}
+              </span>
+              {application.name && <bdi>{application.name}</bdi>}
+              {application.purpose && (
+                <span className="approval-application-purpose">{application.purpose}</span>
+              )}
+            </span>
+          )}
+          {count > 1 && (
+            <nav className="approval-pager" aria-label="切换审批">
+              <Button variant="ghost" size="icon-xs" aria-label="上一项审批" onClick={onPrevious}>
+                <HugeiconsIcon icon={ArrowLeft01Icon} />
+              </Button>
+              <span aria-live="polite">
+                {index + 1}/{count}
+              </span>
+              <Button variant="ghost" size="icon-xs" aria-label="下一项审批" onClick={onNext}>
+                <HugeiconsIcon icon={ArrowRight01Icon} />
+              </Button>
+            </nav>
+          )}
+        </div>
       )}
     </header>
   );

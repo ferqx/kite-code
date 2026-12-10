@@ -4420,7 +4420,12 @@ test('live Shell request reads use only exact observed Tools and bounded command
   const execution = f.executions.get('execution-live-input')!;
   const command = `printf start\n${'雪🙂\n'.repeat(7000)}\nprintf end`;
   execution.toolCallId = 'actual-live-call';
-  execution.toolInput = { command, key: 'work' };
+  execution.toolInput = {
+    command,
+    key: 'work',
+    gui: 'Electron',
+    description: '核对\nElectron\u202e',
+  };
   let observed: Execution[] = [execution];
   const manager = new NativeToolMessages(
     f.client,
@@ -4458,6 +4463,8 @@ test('live Shell request reads use only exact observed Tools and bounded command
       expect(fact.status).toBe('planned');
       expect(fact.authorization).toBeUndefined();
       expect(fact.shellResultVerified).toBeUndefined();
+      expect(fact.shellInput?.guiApplicationName).toBe('Electron');
+      expect(fact.shellInput?.guiPurpose).toBe(offset === 0 ? '核对 Electron' : undefined);
       expect(fact.shellInput?.commandOffset).toBe(offset);
       expect(fact.shellInput?.command).not.toContain('\uFFFD');
       expect(Buffer.byteLength(fact.shellInput!.command!)).toBeLessThanOrEqual(8192);

@@ -72,6 +72,7 @@ export function desktopShell(
   const shell: NonNullable<DesktopMessage['shell']> = {
     operation: operation as NonNullable<DesktopMessage['shell']>['operation'],
     ...(input?.shellId ? { shellId: input.shellId } : {}),
+    ...(input?.guiApplicationName ? { guiApplicationName: input.guiApplicationName } : {}),
     ...(fact.shellJobExecutionId ? { jobExecutionId: fact.shellJobExecutionId } : {}),
     ...(input?.command === undefined && fact.target && ['execute', 'launch'].includes(operation)
       ? { commandPreview: fact.target }
