@@ -2253,7 +2253,9 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
   const request = bridge.request;
   let queued: Extract<NativeRequest, { method: 'submit' }> | undefined;
   let releaseQueueReceipt: (() => void) | undefined;
+  const guideReceipt = Promise.withResolvers<void>();
   let guided = false;
+  let guideSaved = false;
   let guideCount = 0;
   bridge.request = async (input) => {
     if (input.method === 'submit') {
@@ -2279,13 +2281,17 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
         observationId: 7,
         revision: 'a'.repeat(64),
         entries:
-          queued && !guided
+          queued && !guideSaved
             ? [
                 {
-                  id: queued.intent.commandId,
+                  id: guided ? 'explicit-guide' : queued.intent.commandId,
                   text: 'content' in queued.intent ? queued.intent.content : '',
                   editable: true,
-                  steerable: true,
+                  steerable: !guided,
+                  afterRunId: run.id,
+                  ...(guided && {
+                    guidance: { originalId: queued.intent.commandId, targetRunId: run.id },
+                  }),
                 },
               ]
             : [],
@@ -2294,12 +2300,18 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
     if (input.method === 'input.queue.close') return null;
     if (input.method === 'input.queue.steer') {
       expect(input.targetCommandId).toBe(queued!.intent.commandId);
-      guided = true;
       guideCount++;
+      await guideReceipt.promise;
+      guided = true;
       return {
         scope: { storeId: 'store', sessionId: 'a', workspaceId: 'w' },
         subjectId: 'owner',
-        request: { kind: 'input.steer', commandId: 'explicit-guide', expectedStoreId: 'store' },
+        request: {
+          kind: 'input.steer',
+          commandId: 'explicit-guide',
+          expectedStoreId: 'store',
+          queuedInputCommandId: input.targetCommandId,
+        },
         target: { kind: 'run', id: run.id, contextSelectionId: 'context' },
         bodyDigest: 'a'.repeat(64),
         requestDigest: 'b'.repeat(64),
@@ -2410,6 +2422,8 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
     });
     expect(guideCount).toBe(0);
     expect(action()?.getAttribute('aria-busy')).toBe('true');
+    const pendingMarker = `article[data-message-id="${queued!.intent.commandId}"]`;
+    expect(!!f.host.querySelector(pendingMarker)).toBe(false);
     await f.publishMessages([initial], [run]);
     await f.until(() => !!f.host.querySelector('[aria-label="引导发送排队消息"]'));
     expect(action()?.hasAttribute('aria-busy')).toBe(false);
@@ -2418,13 +2432,28 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
     ).toBeNull();
     await f.edit('下一条仍未发送的草稿', '当前会话私有草稿');
     expect(action()?.disabled).toBe(true);
-    await act(async () => releaseQueueReceipt?.());
     await f.click('引导发送排队消息');
     expect(guideCount).toBe(1);
+    expect(f.host.querySelector(pendingMarker)?.textContent).toContain('独立问题 进度');
+    expect(f.host.querySelectorAll('[data-queued-prompt]')).toHaveLength(0);
+    await act(async () => releaseQueueReceipt?.());
+    await act(async () => guideReceipt.resolve());
     await f.refreshFacts();
+    expect(f.host.querySelector(pendingMarker)?.textContent).toContain('独立问题 进度');
     expect(f.host.querySelector('.turn-failure[aria-label*="本轮未能启动"]')).toBeNull();
     expect(promptValue(f.input('当前会话私有草稿'))).toBe('下一条仍未发送的草稿');
     expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(1);
+    await act(async () => f.root.render(<NativeDesktop key="reopen-waiting-guidance" />));
+    await f.click('Original A');
+    await f.until(() => !!f.host.querySelector(pendingMarker));
+    const guideBubble = f.host.querySelector(pendingMarker);
+    expect(guideBubble?.textContent).toContain('独立问题 进度');
+    expect(
+      [...f.host.querySelectorAll('article.message.user')].map((item) =>
+        item.getAttribute('data-message-id'),
+      ),
+    ).toEqual([initial.id, queued!.intent.commandId]);
+    guideSaved = true;
     await f.publishMessages(
       [
         initial,
@@ -2444,15 +2473,18 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
       [run],
     );
     expect(f.host.querySelectorAll('article[data-message-id="saved-guide"]')).toHaveLength(1);
-    expect(
-      f.host.querySelector(`article[data-message-id="${queued!.intent.commandId}"]`),
-    ).toBeNull();
+    expect(f.host.querySelector('article[data-message-id="saved-guide"]') === guideBubble).toBe(
+      true,
+    );
+    expect(!!f.host.querySelector(pendingMarker)).toBe(false);
     expect(guideCount).toBe(1);
     await act(async () => f.root.render(<NativeDesktop key="cold-guidance" />));
     await f.click('Original A');
     expect(f.host.querySelector('.turn-failure[aria-label*="本轮未能启动"]')).toBeNull();
     expect(f.host.querySelectorAll('article[data-message-id="saved-guide"]')).toHaveLength(1);
   } finally {
+    guideReceipt.resolve();
+    releaseQueueReceipt?.();
     await f.close();
   }
 });

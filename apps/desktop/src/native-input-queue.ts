@@ -1,7 +1,23 @@
 import type { QueuedMessagesProps } from '@kite-ai/ui/desktop';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeInputQueueObservation, NativeInputQueueSubmission } from './input-queue-bridge';
-import type { NativeBridge, NativeRecommendedModel, NativeSelection } from './native-bridge';
+import type {
+  NativeBridge,
+  NativeCallerMetadata,
+  NativeRecommendedModel,
+  NativeSelection,
+} from './native-bridge';
+
+type GuidanceDelivery = {
+  id: string;
+  commandId?: string;
+  text: string;
+  hasAttachments?: boolean;
+  targetRunId?: string;
+  afterMessageId?: string;
+  phase: 'sending' | 'accepted' | 'unknown';
+  continuing?: true;
+};
 
 /** The renderer holds presentation only. Main owns observations, original requests and receipts. */
 export function useNativeInputQueue({
@@ -11,11 +27,14 @@ export function useNativeInputQueue({
   historyEpoch,
   available,
   readOnly = false,
+  steeringReadOnly = readOnly,
   compressionActive,
   steeringAvailable = true,
   modelSelection,
   onEditText,
-  onSteered,
+  afterMessageId,
+  callerSubmissions,
+  savedInputs,
 }: {
   bridge: NativeBridge;
   generation: number;
@@ -23,27 +42,30 @@ export function useNativeInputQueue({
   historyEpoch: number;
   available: boolean;
   readOnly?: boolean;
+  steeringReadOnly?: boolean;
   compressionActive?: boolean;
   steeringAvailable?: boolean;
   modelSelection?: NativeRecommendedModel;
   onEditText: (text: string) => boolean;
-  onSteered?: (originalCommandId: string) => void;
+  afterMessageId?: string;
+  callerSubmissions?: readonly NativeCallerMetadata[];
+  savedInputs?: ReadonlySet<string>;
 }) {
   const storeId = selection?.storeId,
     sessionId = selection?.session.id,
     workspaceId = selection?.session.workspaceId,
     viewSelection = selection?.viewSelection ?? selection?.viewGeneration;
-  const scope = JSON.stringify([
+  const presentationScope = JSON.stringify([
     generation,
     storeId,
     sessionId,
     workspaceId,
     viewSelection,
-    historyEpoch,
   ]);
+  const scope = JSON.stringify([presentationScope, historyEpoch]);
   const enabled = available && !!selection?.canReadInputQueue && !selection.session.parentSessionId;
-  const latest = useRef({ scope, enabled, onEditText });
-  latest.current = { scope, enabled, onEditText };
+  const latest = useRef({ scope, presentationScope, enabled, onEditText });
+  latest.current = { scope, presentationScope, enabled, onEditText };
   const [refresh, setRefresh] = useState(0);
   const [state, setState] = useState<{
     scope: string;
@@ -53,6 +75,10 @@ export function useNativeInputQueue({
   }>({ scope, loading: false });
   const [operation, setOperation] = useState<{ scope: string; id: string }>();
   const [deferred, setDeferred] = useState<{ scope: string; ids: readonly string[] }>();
+  const [guidance, setGuidance] = useState<{
+    scope: string;
+    items: ReadonlyMap<string, GuidanceDelivery>;
+  }>();
   const lock = useRef(false);
   const delivered = useRef(new Set<string>());
   const observationRevision = selection?.viewGeneration;
@@ -121,6 +147,105 @@ export function useNativeInputQueue({
   const deferredIds = deferred?.scope === scope ? deferred.ids : [];
   const busy = operation?.scope === scope;
   const unresolved = observation?.submissions ?? [];
+  const observedEntries = observation?.entries;
+  const observedSteers = useMemo(
+    () =>
+      (callerSubmissions ?? []).filter(
+        (row) =>
+          row.scope.storeId === storeId &&
+          row.scope.sessionId === sessionId &&
+          row.scope.workspaceId === workspaceId &&
+          row.request.kind === 'input.steer' &&
+          row.request.queuedInputCommandId,
+      ),
+    [callerSubmissions, storeId, sessionId, workspaceId],
+  );
+  const { deliveries, aliases, visibleEntries, settled } = useMemo(() => {
+    const deliveries = new Map<string, GuidanceDelivery>();
+    const aliases = new Map<string, string>();
+    const admitted = new Map<string, NativeCallerMetadata>();
+    const settled = new Map<string, GuidanceDelivery>();
+    for (const row of observedSteers) {
+      if (row.phase === 'rejected') continue;
+      const id = row.request.queuedInputCommandId!;
+      admitted.set(id, row);
+      aliases.set(row.request.commandId, id);
+    }
+    for (const item of observedEntries ?? []) {
+      if (!item.guidance) continue;
+      const { originalId, targetRunId } = item.guidance;
+      aliases.set(item.id, originalId);
+      if (!savedInputs?.has(item.id))
+        deliveries.set(originalId, {
+          ...item,
+          id: originalId,
+          commandId: item.id,
+          targetRunId,
+          phase: 'accepted',
+        });
+    }
+    if (guidance?.scope === presentationScope)
+      for (const item of guidance.items.values()) {
+        const row = item.continuing ? undefined : admitted.get(item.id);
+        const observed = deliveries.get(item.id);
+        const commandId = item.commandId ?? observed?.commandId ?? row?.request.commandId;
+        if (commandId) aliases.set(commandId, item.id);
+        if (savedInputs?.has(item.id) || (commandId && savedInputs?.has(commandId))) {
+          if (!commandId || row?.request.commandId === commandId) settled.set(item.id, item);
+          continue;
+        }
+        if (
+          observedSteers.some(
+            (entry) => entry.request.commandId === commandId && entry.phase === 'rejected',
+          )
+        )
+          continue;
+        if (
+          item.phase === 'unknown' &&
+          !commandId &&
+          !observed &&
+          observedEntries?.some((entry) => entry.id === item.id)
+        )
+          continue;
+        deliveries.set(item.id, {
+          ...item,
+          commandId,
+          phase:
+            observed || row?.phase === 'accepted' || row?.phase === 'applied'
+              ? 'accepted'
+              : item.phase,
+        });
+      }
+    return {
+      deliveries,
+      aliases,
+      settled,
+      visibleEntries:
+        observedEntries?.filter(
+          (item) => !item.guidance && !deliveries.has(item.id) && !savedInputs?.has(item.id),
+        ) ?? [],
+    };
+  }, [guidance, observedSteers, observedEntries, presentationScope, savedInputs]);
+
+  useEffect(() => {
+    if (!settled.size) return;
+    setGuidance((previous) => {
+      if (!previous || previous.scope !== presentationScope) return previous;
+      const items = new Map(previous.items);
+      for (const [id, item] of settled) if (items.get(id) === item) items.delete(id);
+      return items.size === previous.items.size ? previous : { ...previous, items };
+    });
+  }, [presentationScope, settled]);
+
+  function presentGuidance(id: string, next?: GuidanceDelivery) {
+    if (latest.current.presentationScope !== presentationScope) return;
+    setGuidance((previous) => {
+      const items = new Map(previous?.scope === presentationScope ? previous.items : undefined);
+      if (next) items.set(id, next);
+      else items.delete(id);
+      return { scope: presentationScope, items };
+    });
+  }
   const refreshQueue = () => setRefresh((value) => value + 1);
   async function accept(result: unknown, originalScope: string) {
     if (latest.current.scope !== originalScope || !latest.current.enabled) return;
@@ -171,35 +296,60 @@ export function useNativeInputQueue({
       if (latest.current.scope === originalScope) setOperation(undefined);
     }
   }
-  const blocked =
+  const unavailable =
     !enabled ||
-    readOnly ||
     !observation ||
     !!current?.loading ||
     !!current?.error ||
     busy ||
     unresolved.length > 0;
+  const blocked = unavailable || readOnly;
+  const steerBlocked =
+    unavailable ||
+    steeringReadOnly ||
+    !steeringAvailable ||
+    !!callerSubmissions?.some(
+      (row) =>
+        row.scope.storeId === storeId &&
+        row.scope.sessionId === sessionId &&
+        row.scope.workspaceId === workspaceId &&
+        ['saved', 'submitting', 'unknown'].includes(row.phase) &&
+        !(
+          row.request.kind === 'input.follow_up' &&
+          observedEntries?.some((item) => item.id === row.request.commandId)
+        ),
+    );
   const queue: QueuedMessagesProps | undefined = observation
     ? {
-        items: observation.entries.map((item) => ({
+        items: visibleEntries.map((item) => ({
           ...item,
           steerable: item.steerable && steeringAvailable && !deferredIds.includes(item.id),
           steerDeferred: deferredIds.includes(item.id),
         })),
         disabled: blocked,
+        steeringDisabled: steerBlocked,
         steerAfterTask: compressionActive,
         pendingId: busy ? operation?.id : undefined,
         onSteer: async (targetCommandId) => {
+          const item = visibleEntries.find((entry) => entry.id === targetCommandId);
           if (
-            blocked ||
-            !steeringAvailable ||
+            steerBlocked ||
             deferredIds.includes(targetCommandId) ||
-            !observation.entries.some((item) => item.id === targetCommandId && item.steerable) ||
+            !item?.steerable ||
             lock.current
           )
             return;
           lock.current = true;
           setOperation({ scope, id: targetCommandId });
+          const preview: GuidanceDelivery = {
+            id: item.id,
+            text: item.text,
+            hasAttachments: item.hasAttachments,
+            targetRunId: item.afterRunId,
+            afterMessageId,
+            phase: 'sending',
+          };
+          if (!compressionActive) presentGuidance(item.id, preview);
           try {
             const result = await bridge.request({
               method: 'input.queue.steer',
@@ -209,20 +359,34 @@ export function useNativeInputQueue({
               ...(modelSelection ? { modelSelection } : {}),
               ...(compressionActive ? { defer: true as const } : {}),
             });
-            if (result && 'kind' in result && result.kind === 'input.queue.deferred') {
-              if ((result as { targetCommandId?: string }).targetCommandId !== targetCommandId)
+            if (
+              result &&
+              'kind' in result &&
+              (result.kind === 'input.queue.deferred' || result.kind === 'input.queue.continuing')
+            ) {
+              if (!('targetCommandId' in result) || result.targetCommandId !== targetCommandId)
                 throw Error('input_queue_submission_mismatch');
-              if (latest.current.scope === scope)
+              if (result.kind === 'input.queue.continuing' || !compressionActive) {
+                presentGuidance(item.id, {
+                  ...preview,
+                  targetRunId: undefined,
+                  phase: 'accepted',
+                  continuing: true,
+                });
+              } else if (latest.current.scope === scope) {
                 setDeferred((previous) => ({
                   scope,
                   ids: [...(previous?.scope === scope ? previous.ids : []), targetCommandId],
                 }));
+              }
               return;
             }
             if (
               !result ||
               !('request' in result) ||
               result.request.kind !== 'input.steer' ||
+              !('queuedInputCommandId' in result.request) ||
+              result.request.queuedInputCommandId !== targetCommandId ||
               !('phase' in result) ||
               !('scope' in result) ||
               result.scope.storeId !== storeId ||
@@ -230,8 +394,16 @@ export function useNativeInputQueue({
               result.scope.workspaceId !== workspaceId
             )
               throw Error('input_queue_submission_mismatch');
-            if (latest.current.scope === scope && ['accepted', 'applied'].includes(result.phase))
-              onSteered?.(targetCommandId);
+            if (result.phase === 'rejected') presentGuidance(item.id);
+            else
+              presentGuidance(item.id, {
+                ...preview,
+                commandId: result.request.commandId,
+                phase:
+                  result.phase === 'accepted' || result.phase === 'applied'
+                    ? 'accepted'
+                    : 'unknown',
+              });
             if (latest.current.scope === scope && ['unknown', 'rejected'].includes(result.phase))
               setState((previous) => ({
                 ...previous,
@@ -241,6 +413,7 @@ export function useNativeInputQueue({
                     : '排队消息已变化，引导未发送。',
               }));
           } catch {
+            if (!compressionActive) presentGuidance(item.id, { ...preview, phase: 'unknown' });
             if (latest.current.scope === scope)
               setState((previous) => ({
                 ...previous,
@@ -285,17 +458,22 @@ export function useNativeInputQueue({
         onReorder: (commandIds) => {
           if (
             blocked ||
-            commandIds.length !== observation.entries.length ||
+            commandIds.length !== visibleEntries.length ||
             new Set(commandIds).size !== commandIds.length ||
-            commandIds.some((id) => !observation.entries.some((item) => item.id === id))
+            commandIds.some((id) => !visibleEntries.some((item) => item.id === id))
           )
             return;
+          const visibleIds = new Set(commandIds);
+          let next = 0;
+          const order = observation.entries.map(({ id }) =>
+            visibleIds.has(id) ? commandIds[next++]! : id,
+          );
           return perform('reorder', () =>
             bridge.request({
               method: 'input.queue.reorder',
               generation,
               observationId: observation.observationId,
-              commandIds,
+              commandIds: order,
             }),
           );
         },
@@ -304,6 +482,8 @@ export function useNativeInputQueue({
   return {
     queue,
     entries: observation?.entries,
+    guidance: deliveries,
+    guidanceAliases: aliases,
     loading: !!current?.loading,
     busy,
     error: enabled ? current?.error : undefined,

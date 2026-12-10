@@ -6,6 +6,7 @@ import type { NativePendingAttachments } from '../src/input-images-bridge';
 import { NativeDesktop } from '../src/native';
 import type {
   NativeBridge,
+  NativeCallerMetadata,
   NativeCompressionSubmission,
   NativeConversationResult,
   NativeDraft,
@@ -60,6 +61,10 @@ let fileReadRevoked = false;
 const withAttachments = new URLSearchParams(location.search).has('attachments');
 const withReferences = new URLSearchParams(location.search).has('references');
 const withCompression = new URLSearchParams(location.search).has('compression');
+const guidanceMode = new URLSearchParams(location.search).get('guidance');
+let queuedGuidance = false;
+let finishGuidance: (() => void) | undefined;
+let guidanceReceipt: NativeCallerMetadata | undefined;
 const withMessageEdit = new URLSearchParams(location.search).has('message-edit');
 let editRunningJob: Execution | undefined;
 const withMessageFork = new URLSearchParams(location.search).has('message-fork');
@@ -202,15 +207,15 @@ const runs = new Map<string, Run[]>(
     ['b', []],
   ],
 );
-if ((withCompression || withMessageEdit || withMessageFork) && !persisted) {
-  const original = {
+if ((withCompression || withMessageEdit || withMessageFork || guidanceMode) && !persisted) {
+  const original: Run = {
     ...backgroundItem().run!,
     id: 'original-turn',
     sessionId: 'a',
-    status: 'completed' as const,
-    isActive: false,
+    status: guidanceMode ? 'running' : 'completed',
+    isActive: !!guidanceMode,
     createdAt: Date.now() - 1000,
-    finishedAt: Date.now(),
+    finishedAt: guidanceMode ? null : Date.now(),
     configuration: {
       modelId: 'model-a',
       snapshot: {
@@ -245,7 +250,7 @@ if ((withCompression || withMessageEdit || withMessageFork) && !persisted) {
       status: 'complete',
       seq: '2',
       content: '原始回复',
-      createdAt: original.finishedAt,
+      createdAt: original.finishedAt ?? original.createdAt,
     },
   ]);
   if (withMessageEdit)
@@ -552,7 +557,7 @@ const bridge: NativeBridge = {
         inputCommandId: edited.commandId,
       };
     }
-    if (withCompression && request.method === 'input.queue.read') {
+    if ((withCompression || guidanceMode) && request.method === 'input.queue.read') {
       const current = await transport.bridge.request({
         method: 'state',
         generation: request.generation,
@@ -574,20 +579,60 @@ const bridge: NativeBridge = {
         observationId: 1,
         revision: '1',
         entries:
-          compressionProgress && session.id === 'a'
+          queuedGuidance &&
+          pending?.method === 'submit' &&
+          pending.intent.kind === 'input.follow_up' &&
+          session.id === 'a'
             ? [
                 {
-                  id: 'queued-compression',
-                  text: '压缩后处理这条引导',
-                  editable: true,
+                  id: pending.intent.commandId,
+                  text: pending.intent.content,
+                  editable: false,
                   steerable: true,
+                  afterRunId: 'original-turn',
                 },
               ]
-            : [],
+            : compressionProgress && session.id === 'a'
+              ? [
+                  {
+                    id: 'queued-compression',
+                    text: '压缩后处理这条引导',
+                    editable: true,
+                    steerable: true,
+                  },
+                ]
+              : [],
         submissions: [],
       };
     }
-    if (withCompression && request.method === 'input.queue.close') return null;
+    if ((withCompression || guidanceMode) && request.method === 'input.queue.close') return null;
+    if (guidanceMode && request.method === 'input.queue.steer') {
+      if (!queuedGuidance || request.targetCommandId !== pending?.intent.commandId)
+        throw Error('missing_guidance_target');
+      posts.push(request);
+      await new Promise<void>((resolve) => {
+        finishGuidance = resolve;
+      });
+      if (guidanceMode === 'finishing')
+        return { kind: 'input.queue.continuing', targetCommandId: request.targetCommandId };
+      queuedGuidance = false;
+      guidanceReceipt = {
+        scope: { storeId: 'store', sessionId: 'a', workspaceId: 'w' },
+        subjectId: 'owner',
+        request: {
+          commandId: 'guided-command',
+          expectedStoreId: 'store',
+          kind: 'input.steer',
+          queuedInputCommandId: request.targetCommandId,
+        },
+        target: { kind: 'run', id: 'original-turn' },
+        bodyDigest: 'a'.repeat(64),
+        requestDigest: 'a'.repeat(64),
+        phase: 'accepted',
+      };
+      transport.publish();
+      return guidanceReceipt;
+    }
     if (withCompression && request.method === 'input.queue.steer') {
       if (
         !request.defer ||
@@ -874,7 +919,8 @@ const bridge: NativeBridge = {
       const id = result.selection.session.id;
       const observedCompression =
         withCompression && (compressionSubmission?.sessionId === id || !!compressionProgress);
-      const active = withPlanning ? runs.get(id)?.find((run) => run.isActive) : undefined;
+      const active =
+        withPlanning || guidanceMode ? runs.get(id)?.find((run) => run.isActive) : undefined;
       return {
         ...result,
         ...(withMessageFork && { localFileReferences: true }),
@@ -901,9 +947,11 @@ const bridge: NativeBridge = {
         ...(withAttachments && { pendingAttachmentDrafts: true }),
         ...(historyIsolation && { outputFilesDisplay: historyIsolation.display(id) }),
         inputSubmissions: [...submissions],
+        ...(guidanceReceipt && { callerSubmissions: [guidanceReceipt] }),
         creationSubmissions: firstPreparation ? [firstPreparation] : result.creationSubmissions,
         selection: {
           ...result.selection,
+          ...(guidanceMode && { canReadInputQueue: true }),
           ...(editRunningJob &&
             id === 'a' && {
               executions: [...result.selection.executions, editRunningJob],
@@ -1064,6 +1112,45 @@ const control = {
     finish();
   },
   deferredCompressionInputs,
+  publishQueuedGuidance() {
+    queuedGuidance = true;
+    epoch++;
+    transport.publish();
+  },
+  settleGuidance() {
+    if (!finishGuidance) throw Error('guidance_not_pending');
+    if (guidanceMode === 'finishing') {
+      const original = runs.get('a')![0]!;
+      runs.set('a', [
+        { ...original, status: 'completed', isActive: false, finishedAt: Date.now() },
+      ]);
+      transport.publish();
+    }
+    finishGuidance();
+  },
+  saveGuidance() {
+    if (pending?.method !== 'submit' || pending.intent.kind !== 'input.follow_up')
+      throw Error('guidance_source_missing');
+    queuedGuidance = false;
+    if (guidanceMode === 'finishing') {
+      this.save();
+      return;
+    }
+    const history = histories.get('a')!;
+    history.push({
+      id: 'saved-guide',
+      sessionId: 'a',
+      runId: 'original-turn',
+      seq: String(history.length + 1),
+      role: 'user',
+      status: 'complete',
+      content: pending.intent.content,
+      originCommandId: 'guided-command',
+      inputKind: 'input.steer',
+    });
+    epoch++;
+    transport.publish();
+  },
   settleCompression(result: FixtureCompressionResult) {
     const finish = finishCompression;
     finishCompression = undefined;

@@ -3246,8 +3246,114 @@ async function verifyMessageFork(theme: 'dark' | 'light') {
   }
 }
 
+declare global {
+  interface Window {
+    queuedGuidanceFrames: { ordinary: boolean; queued: number; displayed: number }[];
+  }
+}
+
+async function verifyQueuedGuidance(mode: 'active' | 'finishing') {
+  const page = await browser.newPage({ viewport: { width: 1040, height: 700 } });
+  const body = '引导发送逐帧验证 雪🙂';
+  const nextDraft = '继续编写的草稿';
+  try {
+    await page.goto(new URL(`?guidance=${mode}`, server.url).href);
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    const input = page.locator('textarea.prompt-editor');
+    const queued = page.locator('[data-queued-prompt]').filter({ hasText: body });
+    const displayed = page.locator('.message.user').filter({ hasText: body });
+    const guide = queued.getByRole('button', { name: '引导发送排队消息' });
+    await page.getByText('原始回复', { exact: true }).waitFor();
+    await input.fill(body);
+    await page.locator('.composer-action:not([disabled])').waitFor();
+    await page.evaluate((body) => {
+      window.queuedGuidanceFrames = [];
+      const frame = () => {
+        const count = (selector: string) =>
+          [...document.querySelectorAll<HTMLElement>(selector)].filter(
+            (node) => node.getClientRects().length && node.textContent?.includes(body),
+          ).length;
+        window.queuedGuidanceFrames.push({
+          ordinary: !window.promptSendFixture.posts.some(
+            ({ method }) => method === 'input.queue.steer',
+          ),
+          queued: count('[data-queued-prompt]'),
+          displayed: count('.message.user'),
+        });
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }, body);
+    await input.press('Enter');
+    await page.waitForFunction(() =>
+      window.promptSendFixture.posts.some(({ method }) => method === 'submit'),
+    );
+    await page.waitForFunction(() => window.queuedGuidanceFrames.length > 4);
+    assert.equal(await displayed.count(), 0);
+    await page.evaluate(() => window.promptSendFixture.publishQueuedGuidance());
+    await queued.waitFor();
+    await input.fill(nextDraft);
+    await guide.click();
+    await displayed.waitFor();
+    await page.waitForFunction(() =>
+      window.queuedGuidanceFrames.some((frame) => !frame.ordinary && frame.displayed === 1),
+    );
+    assert.equal(await queued.count(), 0);
+    await page.screenshot({ path: path.join(artifact, `guidance-${mode}-pending.png`) });
+    await page.evaluate(() => {
+      window.promptSendFixture.accept();
+      window.promptSendFixture.settleGuidance();
+    });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    assert.equal(await displayed.count(), 1);
+    const preview = await displayed.elementHandle();
+    await page.evaluate(() => window.promptSendFixture.saveGuidance());
+    await page
+      .locator(
+        mode === 'active' ? '[data-message-id="saved-guide"]' : '[data-message-id="saved-1"]',
+      )
+      .waitFor();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    if (mode === 'active')
+      assert.equal(await displayed.evaluate((node, previous) => node === previous, preview), true);
+    assert.equal(await promptText(input), nextDraft);
+    const frames = await page.evaluate(() => window.queuedGuidanceFrames);
+    assert.ok(frames.some(({ ordinary, queued }) => ordinary && queued === 1));
+    assert.ok(frames.filter(({ ordinary }) => ordinary).every(({ displayed }) => displayed === 0));
+    const firstGuidance = frames.findIndex(
+      ({ ordinary, displayed }) => !ordinary && displayed === 1,
+    );
+    assert.ok(firstGuidance >= 0);
+    assert.ok(
+      frames.slice(firstGuidance).every(({ queued, displayed }) => queued === 0 && displayed === 1),
+      JSON.stringify(frames.slice(firstGuidance)),
+    );
+    assert.deepEqual(
+      await page.evaluate(() => window.promptSendFixture.posts.map(({ method }) => method)),
+      ['submit', 'input.queue.steer'],
+    );
+    await page.screenshot({ path: path.join(artifact, `guidance-${mode}-saved.png`) });
+  } finally {
+    await page.close();
+  }
+}
+
 try {
-  if (process.argv.includes('--message-fork')) {
+  if (process.argv.includes('--guidance')) {
+    await verifyQueuedGuidance('active');
+    await verifyQueuedGuidance('finishing');
+    console.log(JSON.stringify({ guidanceCases: 2, artifact }));
+  } else if (process.argv.includes('--message-fork')) {
     await verifyMessageFork('dark');
     await verifyMessageFork('light');
     console.log(JSON.stringify({ messageForkCases: 2, artifact }));

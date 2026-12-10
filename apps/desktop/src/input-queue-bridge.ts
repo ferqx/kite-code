@@ -56,10 +56,19 @@ export type NativeInputQueueObservation = {
   readId: string;
   observationId: number;
   revision: string;
-  entries: { id: string; text: string; editable: boolean; steerable?: boolean }[];
+  entries: NativeQueuedInput[];
   submissions: NativeInputQueueSubmission[];
+};
+export type NativeQueuedInput = {
+  id: string;
+  text: string;
+  editable: boolean;
+  steerable?: boolean;
+  hasAttachments?: boolean;
+  afterRunId?: string;
+  guidance?: { originalId: string; targetRunId: string };
 };
 export type NativeInputQueueResult =
   | NativeInputQueueObservation
   | NativeInputQueueSubmission
-  | { kind: 'input.queue.deferred'; targetCommandId: string };
+  | { kind: 'input.queue.deferred' | 'input.queue.continuing'; targetCommandId: string };

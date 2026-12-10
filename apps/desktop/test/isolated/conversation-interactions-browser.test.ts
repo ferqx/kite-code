@@ -5,6 +5,13 @@ import { chromium } from 'playwright';
 
 for (const scenario of [
   {
+    name: 'queued and guided messages keep one continuous presentation across the original Run boundary',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--guidance'],
+    env: {},
+    completed: '"guidanceCases":2',
+  },
+  {
     name: 'the former skill installer command submits as ordinary conversation text',
     runner: 'prompt-send-browser-runner.fixture.ts',
     args: ['--installer-text'],

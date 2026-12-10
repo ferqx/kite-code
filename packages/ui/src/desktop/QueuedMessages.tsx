@@ -22,6 +22,7 @@ export interface QueuedPrompt {
 export interface QueuedMessagesProps {
   items: readonly QueuedPrompt[];
   disabled?: boolean;
+  steeringDisabled?: boolean;
   disclosure?: { open: boolean; onOpenChange: (open: boolean) => void };
   pendingId?: string;
   steerAfterTask?: boolean;
@@ -36,6 +37,8 @@ export function QueuedMessages(props: QueuedMessagesProps) {
   const [open, setOpen] = useState(true);
   const dragged = useRef<{ id: string; order: string } | null>(null);
   const blocked = !!props.disabled || props.pendingId !== undefined;
+  const steerBlocked =
+    (props.steeringDisabled ?? !!props.disabled) || props.pendingId !== undefined;
   const ids = props.items.map((item) => item.id);
   const order = JSON.stringify(ids);
   const move = (id: string, target: number) => {
@@ -153,9 +156,9 @@ export function QueuedMessages(props: QueuedMessagesProps) {
                         ? '当前任务结束后发送'
                         : undefined
                     }
-                    disabled={blocked || !item.steerable}
+                    disabled={steerBlocked || !item.steerable}
                     onClick={() => {
-                      if (!blocked && item.steerable) void props.onSteer?.(item.id);
+                      if (!steerBlocked && item.steerable) void props.onSteer?.(item.id);
                     }}
                   >
                     {item.steerDeferred ? '稍后发送' : '引导发送'}

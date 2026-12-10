@@ -27,6 +27,7 @@ import type { PlanFile, PlanFiles } from './files';
 import { approvedPlanImplementationGuidance } from './runtime-guidance';
 
 export { createPlanFiles } from './files';
+export { canSteerQueuedFollowUp } from './queued-input';
 
 export const planningExtensionId = 'builtin.planning';
 const contentType = 'builtin.planning.record';

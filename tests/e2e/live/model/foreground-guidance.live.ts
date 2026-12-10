@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
@@ -38,8 +39,15 @@ const effects: { part: number; started: number; finished?: number; aborted?: boo
 const chronology: { event: string; at: number; value?: unknown }[] = [];
 const runtime = createRuntime({
   store,
+  artifacts: createArtifactStore({ profile, store }),
   model: live.model,
   modelId: live.modelId,
+  supportsExtensionInputs: true,
+  resolveRunConfiguration: async () => ({
+    model: live.model,
+    modelId: live.modelId,
+    snapshot: null,
+  }),
   sources: {
     async capture() {
       return [agentContractSource(root)];
@@ -226,6 +234,11 @@ const server = Bun.serve({
           if ('deferred' in prepared)
             return Response.json({
               kind: 'input.queue.deferred',
+              targetCommandId: body.targetCommandId,
+            });
+          if ('continuing' in prepared)
+            return Response.json({
+              kind: 'input.queue.continuing',
               targetCommandId: body.targetCommandId,
             });
           await journal.prepare(prepared.scope.sessionId, prepared.intent);

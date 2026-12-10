@@ -1,6 +1,6 @@
 # Additional input Store owner
 
-`input.steer` 的可选 `queuedInputCommandId` 是精确原 pending `input.follow_up` 的显式转换：Store 同事务核原 Store／Session／subject、前驱／selection、完整正文及附件；有 extensionInputs／selectedSkills 不准转换。撤下原队列项并保存新 steer 一起提交，原请求不改写；重复新 ID 回原回执，已消费目标拒绝。失败回滚不丢原消息。Native 复用原五类 caller journal，回执丢失仅查询新 steer 的准确 ID。
+`input.steer` 的可选 `queuedInputCommandId` 是精确原 pending `input.follow_up` 的显式转换：Store 同事务核原 Store／Session／subject、前驱／selection、完整正文及附件；准入允许省略选择或只携带普通发送的闭合 builtin.planning revision 标记。明确 Plan、其他扩展输入和 Skill 选择须沿原 follow-up 处理。撤下队列项与保存新 steer 在同一事务提交。重复的新 ID 回原回执。若正常结束事务先提交，原 follow-up 按原顺序继续派发。Native 复用原五类 caller journal，回执丢失仅查询新 steer 的准确 ID。
 
 Closed public command kinds are `input.steer` and `input.follow_up`. Steer requires text or valid image/file attachments, exact targetRunId and current contextSelectionId. Follow-up requires text or valid image/file attachments, exact afterRunId (null only without a current Run), current contextSelectionId and optional modelId/reasoningEffort. Inputs belong to the public root Session; original subject is checked from the actual Session creator and steer Run command. Child public input is rejected rather than granting a second group authority. Bodies reject unexpected keys; each nonblank content is bounded at 1 MiB and never silently truncated. There is no old eight-input queue threshold.
 

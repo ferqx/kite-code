@@ -200,11 +200,25 @@ test('guidance uses Main-owned complete queued input, rejects stale scope and co
     files: [{ name: 'read.txt', uri: 'file:///read.txt' }],
     modelId: 'previous',
     reasoningEffort: 'low',
+    extensionInputs: [
+      { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'revision' } },
+    ],
   };
-  f.setCommands([item]);
+  const plan = {
+    ...pending('plan'),
+    kind: item.kind,
+    request: {
+      ...item.request,
+      extensionInputs: [
+        { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'plan' } },
+      ],
+    },
+  };
+  f.setCommands([item, plan]);
   const owner = f.create();
   const observed = await owner.read(read);
   expect(observed.entries[0]).toMatchObject({ editable: false, steerable: true });
+  expect(observed.entries[1]).toMatchObject({ id: 'plan', steerable: false });
   const request = {
     method: 'input.queue.steer' as const,
     generation: 1,

@@ -3494,30 +3494,33 @@ function NativeDesktopContent({
     resolvedChoice?.identity === choiceIdentity && resolvedChoice.choice?.modelId
       ? { ...resolvedChoice.choice, modelId: resolvedChoice.choice.modelId }
       : undefined;
+  const savedInputIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const message of displayMessages) {
+      if (
+        message.role !== 'user' ||
+        message.originMessage ||
+        message.sessionId !== selection?.session.id
+      )
+        continue;
+      if (message.humanInput?.publicCommandId) ids.add(message.humanInput.publicCommandId);
+      if (message.originCommandId) ids.add(message.originCommandId);
+    }
+    return ids;
+  }, [displayMessages, selection?.session.id]);
   const inputQueue = useNativeInputQueue({
     bridge,
     generation: state?.generation ?? generation.current,
     selection,
     modelSelection: selectedModelForCheckpoint,
-    onSteered: (commandId) =>
-      setInputDeliveries((previous) => {
-        if (!previous.has(commandId)) return previous;
-        const next = new Map(previous);
-        next.delete(commandId);
-        return next;
-      }),
-    steeringAvailable:
-      !executionUnconfirmed &&
-      !state?.callerUnavailable &&
-      !state?.callerSubmissions?.some(
-        (row) =>
-          row.scope.storeId === selection?.storeId &&
-          row.scope.sessionId === selection?.session.id &&
-          ['saved', 'submitting', 'unknown'].includes(row.phase),
-      ),
+    afterMessageId: displayMessages.at(-1)?.id,
+    callerSubmissions: state?.callerSubmissions,
+    savedInputs: savedInputIds,
+    steeringAvailable: !executionUnconfirmed && !state?.callerUnavailable,
     compressionActive,
     historyEpoch: state?.historyEpoch ?? 0,
     readOnly: pending,
+    steeringReadOnly: pending && !sending,
     available:
       readingParent &&
       !waitingForPlanReview &&
@@ -8281,7 +8284,9 @@ function NativeDesktopContent({
     for (let index = 0; index < models.length; index++) {
       const model = models[index]!;
       const commandId = inputsByMessage.get(model.id);
-      if (!model.presentationKey && commandId)
+      const original = inputQueue.guidanceAliases.get(model.presentationKey ?? commandId ?? '');
+      if (original) models[index] = { ...model, presentationKey: original };
+      else if (!model.presentationKey && commandId)
         models[index] = { ...model, presentationKey: commandId };
       if (
         firstHasAttachments &&
@@ -8324,34 +8329,65 @@ function NativeDesktopContent({
       if (answerIndex >= 0 && planIndex > answerIndex)
         models.splice(answerIndex, 0, ...models.splice(planIndex, 1));
     }
-    const pendingIds = new Set(pendingInputModels.map((input) => input.id));
-    for (const input of pendingInputModels) {
-      if (input.delivery === 'failed' || (rejectedInputs.has(input.id) && !input.turnId)) continue;
+    const guideModels = selection
+      ? [...inputQueue.guidance.values()].map((guide) => ({
+          ...nativePendingInputMessage(
+            guide.id,
+            {
+              storeId: selection.storeId,
+              sessionId: selection.session.id,
+              targetRunId: guide.targetRunId,
+              kind: guide.continuing ? 'input.follow_up' : 'input.steer',
+              text: guide.text,
+            },
+            guide.phase,
+            selection,
+          ),
+          hasAttachments: guide.hasAttachments,
+        }))
+      : [];
+    const pendingMessages = [
+      ...pendingInputModels.filter(
+        (input) =>
+          !inputQueue.guidance.has(input.id) &&
+          (inputDeliveries.get(input.id)?.kind !== 'input.follow_up' || !!input.turnId),
+      ),
+      ...guideModels,
+    ];
+    const pendingIds = new Set(pendingMessages.map((input) => input.id));
+    for (const input of pendingMessages) {
+      const guide = inputQueue.guidance.get(input.id);
+      if (input.delivery === 'failed' || (!guide && rejectedInputs.has(input.id) && !input.turnId))
+        continue;
       // Run observation can arrive before persisted user history. Keep the
       // original input ahead of its own status, tool output and reply throughout.
-      const delivery = inputDeliveries.get(input.id)!;
-      const afterMessageId = delivery.afterMessageId;
+      const delivery = inputDeliveries.get(input.id);
+      const afterMessageId = guide ? guide.afterMessageId : delivery?.afterMessageId;
       const afterMessageIndex = afterMessageId
         ? models.findIndex((message) => message.id === afterMessageId)
         : -1;
-      const previousCommandId = delivery.afterInputCommandId;
-      const savedPredecessor = previousCommandId
-        ? displayMessages.find((message) =>
-            savedNativeInput(message, previousCommandId, delivery, selection),
-          )
-        : undefined;
+      const previousCommandId = guide ? undefined : delivery?.afterInputCommandId;
+      const savedPredecessor =
+        previousCommandId && delivery
+          ? displayMessages.find((message) =>
+              savedNativeInput(message, previousCommandId, delivery, selection),
+            )
+          : undefined;
       const afterInputIndex = previousCommandId
         ? models.findIndex(
             (message) => message.id === previousCommandId || message.id === savedPredecessor?.id,
           )
         : -1;
       const afterIndex = Math.max(afterMessageIndex, afterInputIndex);
-      const index = input.turnId
-        ? models.findIndex(
-            (message, index) =>
-              index > afterIndex && message.turnId === input.turnId && !pendingIds.has(message.id),
-          )
-        : -1;
+      const index =
+        input.turnId && (!guide || afterIndex >= 0)
+          ? models.findIndex(
+              (message, index) =>
+                index > afterIndex &&
+                message.turnId === input.turnId &&
+                !pendingIds.has(message.id),
+            )
+          : -1;
       if (index < 0) models.push(input);
       else models.splice(index, 0, input);
     }
@@ -8444,6 +8480,8 @@ function NativeDesktopContent({
     liveTools,
     pendingInputModels,
     inputDeliveries,
+    inputQueue.guidance,
+    inputQueue.guidanceAliases,
     rejectedInputs,
     replyDisplayScope,
     displayMessages,
@@ -10159,7 +10197,7 @@ function NativeDesktopContent({
     if (
       model.role === 'user' &&
       (firstPending ||
-        (!message && inputDeliveries.has(model.id)) ||
+        (!message && (inputDeliveries.has(model.id) || inputQueue.guidance.has(model.id))) ||
         (message &&
           !message.agentMessage &&
           !message.agentResult &&

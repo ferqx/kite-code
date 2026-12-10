@@ -11,6 +11,7 @@ import { NativeCaller } from '../../../apps/desktop/electron/native-caller';
 import type { NativeInputQueue } from '../../../apps/desktop/electron/native-input-queue';
 import type { DesktopController } from '../../../apps/desktop/src/controller';
 import type { NativeEvent, NativeState } from '../../../apps/desktop/src/native-bridge';
+import { nativeTextIntent } from '../../../apps/desktop/src/native-input';
 import { memoryPrivateData } from '../../../apps/desktop/test/private-data.fixture';
 import { startService } from '../../../apps/service/src';
 import { createClient, readOrdinaryCommandApplication } from '../../../packages/client/src';
@@ -85,6 +86,7 @@ async function fixture(
   options: {
     toolCount?: number;
     onTool?: (count: number, signal: AbortSignal) => Promise<void>;
+    extensionInputs?: boolean;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-client-inputs-')));
@@ -97,6 +99,14 @@ async function fixture(
     store,
     model: model.model,
     modelId: 'fixed',
+    ...(options.extensionInputs && {
+      supportsExtensionInputs: true,
+      resolveRunConfiguration: async () => ({
+        model: model.model,
+        modelId: 'fixed',
+        snapshot: null,
+      }),
+    }),
     modelConcurrency: 1,
     permissions: {
       async authorize() {
@@ -493,7 +503,7 @@ test('a lost queue-to-guidance HTTP receipt is recovered by its original durable
 }, 15000);
 
 test('real Native Main sends one observed queue item and publishes durable caller changes for recovery and cold source suppression', async () => {
-  const f = await fixture(true);
+  const f = await fixture(true, { extensionInputs: true });
   const events: NativeEvent[] = [];
   const client = createClient({
     endpoint: f.service.endpoint,
@@ -507,20 +517,15 @@ test('real Native Main sends one observed queue item and publishes durable calle
   await client.connect();
   const native = new NativeCaller(client, (event) => events.push(event), memoryPrivateData());
   try {
-    await f.client.followUp('s', {
-      expectedStoreId: f.expectedStoreId,
-      commandId: 'main-queued',
-      kind: 'input.follow_up',
-      afterRunId: f.run.id,
-      contextSelectionId: f.contextSelectionId,
-      content: '请直接回答进度',
-    });
     const attached = (await native.invoke({ method: 'attach' })) as NativeState;
     const state = (await native.invoke({
       method: 'select',
       generation: attached.generation,
       sessionId: 's',
     })) as NativeState;
+    const input = nativeTextIntent(state.selection!, 'main-queued', '请直接回答进度');
+    if (input.kind !== 'input.follow_up') throw Error('running composer did not queue');
+    await f.client.followUp('s', input);
     const observed = await native.invoke({
       method: 'input.queue.read',
       generation: state.generation,
@@ -528,7 +533,11 @@ test('real Native Main sends one observed queue item and publishes durable calle
       historyEpoch: state.historyEpoch ?? 0,
       readId: 'main-guide',
     });
-    if (!observed || !('observationId' in observed)) throw Error('queue observation absent');
+    if (!observed || !('observationId' in observed) || !('entries' in observed))
+      throw Error('queue observation absent');
+    expect(observed.entries).toEqual([
+      expect.objectContaining({ id: 'main-queued', steerable: true }),
+    ]);
     const before = events.length;
     const sent = await native.invoke({
       method: 'input.queue.steer',
@@ -549,10 +558,87 @@ test('real Native Main sends one observed queue item and publishes durable calle
       saved.callerSubmissions?.filter((row) => row.request.kind === 'input.steer'),
     ).toHaveLength(1);
     expect((await f.client.getCommand('main-queued')).status).toBe('rejected');
+    const waiting = await native.invoke({
+      method: 'input.queue.read',
+      generation: state.generation,
+      viewSelection: state.selection!.viewSelection!,
+      historyEpoch: state.historyEpoch ?? 0,
+      readId: 'main-guidance-pending',
+    });
+    expect(waiting).toMatchObject({
+      entries: [
+        { text: input.content, guidance: { originalId: input.commandId, targetRunId: f.run.id } },
+      ],
+    });
+    expect(f.model.requests).toHaveLength(1);
     f.model.release();
     await f.runtime.waitForCommand('original', { timeoutMs: 5000 });
     expect(f.effects).toBe(1);
+    expect(f.model.requests[1]?.messages).toContainEqual(
+      expect.objectContaining({ role: 'user', content: input.content }),
+    );
   } finally {
+    f.model.release();
+    await native.disposeNetwork();
+    await f.close();
+  }
+}, 15000);
+
+test.each([
+  'before prepare',
+  'before POST',
+])('finishing the Run %s delivers the original queued command once', async (race) => {
+  const f = await fixture(false, { extensionInputs: true });
+  const native = new NativeCaller(f.client, () => {}, memoryPrivateData());
+  const finish = async () => {
+    f.model.release();
+    await f.runtime.waitForCommand('race-queued', { timeoutMs: 5000 });
+    await until(
+      () => f.store.getRun(f.run.id),
+      (run) => run?.status === 'completed',
+    );
+  };
+  const post = f.client.steer.bind(f.client);
+  const steer = spyOn(f.client, 'steer').mockImplementation(async (...args) => {
+    await finish();
+    return post(...args);
+  });
+  try {
+    const attached = (await native.invoke({ method: 'attach' })) as NativeState;
+    const state = (await native.invoke({
+      method: 'select',
+      generation: attached.generation,
+      sessionId: 's',
+    })) as NativeState;
+    const input = nativeTextIntent(state.selection!, 'race-queued', '恰好结束时发送一次');
+    if (input.kind !== 'input.follow_up') throw Error('running composer did not queue');
+    await f.client.followUp('s', input);
+    const observation = await native.invoke({
+      method: 'input.queue.read',
+      generation: state.generation,
+      viewSelection: state.selection!.viewSelection!,
+      historyEpoch: state.historyEpoch ?? 0,
+      readId: 'race-guidance',
+    });
+    if (!observation || !('observationId' in observation)) throw Error('queue observation absent');
+    if (race === 'before prepare') await finish();
+    expect(
+      await native.invoke({
+        method: 'input.queue.steer',
+        generation: state.generation,
+        observationId: observation.observationId,
+        targetCommandId: input.commandId,
+      }),
+    ).toEqual({ kind: 'input.queue.continuing', targetCommandId: input.commandId });
+    expect(steer).toHaveBeenCalledTimes(race === 'before prepare' ? 0 : 1);
+    expect(await f.client.getCommand(input.commandId)).toMatchObject({ status: 'applied' });
+    expect(f.model.requests).toHaveLength(2);
+    const messages = (await f.client.getView('s')).messages.filter(
+      ({ content }) => content === input.content,
+    );
+    expect(messages).toMatchObject([{ role: 'user', originCommandId: input.commandId }]);
+  } finally {
+    steer.mockRestore();
     f.model.release();
     await native.disposeNetwork();
     await f.close();

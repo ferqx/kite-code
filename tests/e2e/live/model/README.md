@@ -507,11 +507,23 @@ Auto驱动按准确原目标、真实`authorization_check_timeout`结果和原ch
 
 ## 运行中引导与自动压缩
 
-[前台工具／压缩 runner](foreground-guidance-boundaries.live.ts)使用真实已配置模型、默认标准摘要器、真实 Runtime／SQLite／HTTP，以及 Native 的 Main 队列 owner 与原 caller journal。三例分别验证回复引导后继续工具、引导先于自动压缩、真实摘要内容已到达时提交引导。同步门只延迟原工具或实际 Provider 事件，既不生成也不改写模型回复。每节只读一次，独立核实工具必须实际执行一次；引导后的首个业务响应先有正文、后有工具调用，再由后续真实模型完成报告。原始请求、流事件、摘要发布身份及独立 user sourceID 保留供全文审阅。
+[前台工具／压缩入口](foreground-guidance-boundaries.live.ts)通过真实 Runtime、SQLite、HTTP、Native Main 队列和 caller journal 验证五种时机：前台工具执行中、自动压缩前、自动压缩中、准备引导后至提交前进入压缩、手动压缩中。压缩前提交的引导在原轮次接纳，已开始压缩时由原排队输入在下一轮投递。同步门只延迟原工具或实际 Provider 事件，模型回复原样归档。每个场景逐项核三个章节各读一次、独立核实一次及准确的模型输入来源；仍有工具待执行时，模型先简报当前状态，再继续核实。
 
-`KITE_RUN_LIVE_COLLABORATION=1 bun run tests/e2e/live/model/foreground-guidance-boundaries.live.ts /absolute/evidence-directory`，上限30次请求／600秒。初始[浏览器 runner](foreground-guidance.live.ts)与[明确生产组件制品](../../../../apps/desktop/test/foreground-guidance-build.fixture.ts)另覆盖 Enter只排队、条目旁按钮、原工具完成后才交付；它使用共享 Composer／队列 hook 与真实 Main owner、HTTP、模型，不冒充完整 NativeDesktop／Electron IPC窗口。
+[竞态入口](foreground-guidance-races.live.ts)延迟真实模型的末尾事件，使原轮次在准确的操作位置结算。它核对出站次数、原 Run、持久消息和模型来源，覆盖流式响应、准备前结束、提交前结束、受理后丢回执、撤回引导、停止原轮次、切换会话、附件及后继计划和技能、同文不同 ID、重复点击和随后引导另一条消息。
 
-2026-10-28，Windows x64／Bun1.4.3，当前工作树：`deepseek-v4-flash`／chat-completions／high／4096，三类扩展场景3／4／5次实际请求全部HTTP200，共12次。正文全文已审阅：均先回答当前进度，再调用尚未执行的核实工具，最后交付30项检查、3项待复核及实际确认码。压缩前引导产生1份标准自动摘要；摘要中引导产生2次真实摘要调用，仅含该引导的新摘要发布，旧摘要正文没有进入后继业务请求。各业务请求保留完整独立引导一次，原三节均仅读取一次，核实工具一次、同一Run完成，终态只读零新请求。证据在本机 `dist/acceptance/foreground-guidance-boundaries/`；初始2请求浏览器过程和夹具键修复证据另在 `dist/acceptance/foreground-guidance/`。这是当前模型和明确交错的限定样本，未覆盖其他模型、完整安装客户端或跨平台。
+[原生窗口入口](foreground-guidance-native.live.ts)使用普通 Electron 候选、配套 Service 和新建隔离 Profile。模型读取合成备货资料，实际发起供应商文件的只读审批。窗口核普通发送按钮和 Enter 只排队、引导立即显示、切换会话和待提交给模型时重载 renderer、原审批后在准确模型入参接管、草稿保留及终态冷重开。复核模型归档时以窗口实录的请求数量为准，模型可以把两次读取分成不同批次。
+
+```bash
+KITE_RUN_LIVE_COLLABORATION=1 bun run tests/e2e/live/model/foreground-guidance-boundaries.live.ts /absolute/evidence-directory --model=gpt-6-luna --reasoning-effort=medium
+KITE_RUN_LIVE_CODEX_GUIDANCE=1 bun run tests/e2e/live/model/foreground-guidance-races.live.ts /absolute/new-evidence-directory
+KITE_RUN_LIVE_CODEX_GUIDANCE=1 bun run tests/e2e/live/model/foreground-guidance-native.live.ts /absolute/current-native-candidate
+```
+
+2026-12-11，macOS arm64／Bun 1.4.4，Codex Responses 的 `gpt-6-luna`、`medium`。16 个通过场景共观察 44 次真实请求。五个工具和压缩场景分别为 3／4／5／5／5 次，十个竞态和输入场景共 19 次，两组均收到 HTTP 200。复核五份真实报告，均完成三个章节各一次、独立核实一次，返回 30 项检查、3 项待审和真实确认码 `REVIEW-30-3-CEDAR`。首次手动压缩测试曾按未压缩历史检查原始来源，后续按实际发布摘要核实原确认码及同一后继输入，保留两次结果。工具和压缩证据在本机 `dist/acceptance/foreground-guidance-codex-20261211/` 的 `provider-boundaries/`、`compression-edges/` 和 `manual-compression-r2/`，竞态证据在 `races-final/results.json`。
+
+同日原生候选 `0029adfb1ab0a43cde099e3a4bd2e049c2ef333d87749e95de89326d254e2fbc` 的 `dist/acceptance/codex-native-guidance-g76Ch3/` 保存 1,350 帧和三份成功模型执行。待审批时切会话、重载再回到原会话，引导恢复为一条，模型请求保持一次。批准读取后，引导和原工具结果一起进入原轮次的下一次模型请求，另一个队列输入在独立轮次收到。真实结果报告两种 SKU 分别少到 1 箱和 5 箱。冷重开后展开原执行过程可见一条引导，保留草稿，模型请求仍为三次。`window.json` 保存过程和双命令持久记录，`guidance-model-verification.json` 保存准确配置和首次接收来源。
+
+2026-10-28 的历史验证使用当时 Windows x64／Bun 1.4.3 和 `deepseek-v4-flash`／chat-completions／high／4096。三类场景 3／4／5 次实际请求全部 HTTP 200。按当时实现，压缩中引导产生两次真实摘要调用，最终发布含引导的新摘要，旧摘要没有进入后继业务请求。全文已审阅，三节各读一次，独立核实一次，报告给出 30 项检查、3 项待复核和实际确认码，同一 Run 完成，终态只读零新请求。原始记录在本机 `dist/acceptance/foreground-guidance-boundaries/`。同期[共享组件浏览器入口](foreground-guidance.live.ts)与[浏览器制品](../../../../apps/desktop/test/foreground-guidance-build.fixture.ts)的过程另存于 `dist/acceptance/foreground-guidance/`。
 
 ## 默认子角色与创建回执
 

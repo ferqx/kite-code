@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { reasoningEfforts } from '@kite-ai/ai';
+import { canSteerQueuedFollowUp } from '../../business/planning/queued-input';
 import { lifecycleActionCommandId } from '../../extensions/lifecycle';
 import { canonicalJson } from '../../json';
 import type { AcceptCommandInput, ApplyInputInput, BeforeRunActionOrigin, Store } from '../port';
@@ -344,8 +345,7 @@ export function validateInputRequest(
           canonicalJson((value.images ?? []) as unknown as Json) ||
         canonicalJson(original.files ?? []) !==
           canonicalJson((value.files ?? []) as unknown as Json) ||
-        (Array.isArray(original.extensionInputs) && original.extensionInputs.length > 0) ||
-        (Array.isArray(original.selectedSkills) && original.selectedSkills.length > 0)
+        !canSteerQueuedFollowUp(original)
       )
         throw new AgentError('input_target_changed');
     }

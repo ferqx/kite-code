@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { canSteerQueuedFollowUp } from '@kite-ai/agent/planning';
 import {
   type AgentClient,
   ClientError,
@@ -139,6 +140,9 @@ export class NativeInputQueue {
     try {
       const view = await this.root(scope, abort.signal);
       const active = view.runs.find((run) => run.isActive);
+      const completed = new Set(
+        view.runs.filter((run) => run.status === 'completed').map(({ id }) => id),
+      );
       const activeCommand = active
         ? await this.client.getCommand(active.originCommandId, { signal: abort.signal })
         : undefined;
@@ -195,6 +199,21 @@ export class NativeInputQueue {
               input.kind === 'input.follow_up' &&
               (input.extensionInputs?.length || input.selectedSkills?.length)
             );
+          const afterRunId = input.kind === 'input.follow_up' ? input.afterRunId : null;
+          const steerable =
+            input.kind === 'input.follow_up' &&
+            !!afterRunId &&
+            (completed.has(afterRunId) ||
+              (afterRunId === active?.id && activeCommand?.kind !== 'context.compression.reset')) &&
+            input.contextSelectionId === view.session.contextSelectionId &&
+            !!input.content.trim() &&
+            canSteerQueuedFollowUp(input);
+          const guidance =
+            input.kind === 'input.steer' &&
+            input.queuedInputCommandId &&
+            command.subjectId === scope.subjectId
+              ? { originalId: input.queuedInputCommandId, targetRunId: input.targetRunId }
+              : undefined;
           items.push({
             id: command.id,
             text: input.content.trim()
@@ -203,14 +222,12 @@ export class NativeInputQueue {
                 ? '包含附件的消息'
                 : '空白消息',
             editable,
-            steerable:
-              input.kind === 'input.follow_up' &&
-              !!active &&
-              input.afterRunId === active.id &&
-              input.contextSelectionId === view.session.contextSelectionId &&
-              activeCommand?.kind !== 'context.compression.reset' &&
-              !input.extensionInputs?.length &&
-              !input.selectedSkills?.length,
+            steerable,
+            ...(steerable ? { afterRunId: afterRunId! } : {}),
+            ...(guidance ? { guidance } : {}),
+            ...((steerable || guidance) && (input.files?.length || input.images?.length)
+              ? { hasAttachments: true }
+              : {}),
           });
         }
         if (
@@ -265,31 +282,30 @@ export class NativeInputQueue {
   }
   async prepareSteer(
     request: Extract<NativeInputQueueRequest, { method: 'input.queue.steer' }>,
-  ): Promise<{ scope: Scope; intent: SteerCommandRequest } | { deferred: true }> {
+  ): Promise<
+    { scope: Scope; intent: SteerCommandRequest } | { deferred: true } | { continuing: true }
+  > {
     const { scope, facts, inputs } = this.observation(request.observationId);
     if (
       request.generation !== scope.generation ||
       !facts.entries.some((item) => item.id === request.targetCommandId && item.steerable)
     )
       throw unavailable();
-    const view = await this.root(scope);
-    const run = view.runs.find((item) => item.isActive);
     const command = await this.client.getCommand(request.targetCommandId);
+    const view = await this.root(scope);
     const input = inputs.get(request.targetCommandId);
     if (
       !this.same(scope) ||
-      !run ||
-      command.originStoreId !== scope.storeId ||
-      command.sessionId !== scope.sessionId ||
-      command.subjectId !== scope.subjectId ||
-      command.status !== 'accepted' ||
-      command.kind !== 'input.follow_up' ||
+      !this.originalFollowUp(scope, request.targetCommandId, command) ||
       input?.kind !== 'input.follow_up' ||
-      input.afterRunId !== run.id ||
+      !input.afterRunId ||
       input.contextSelectionId !== view.session.contextSelectionId ||
-      input.extensionInputs?.length ||
-      input.selectedSkills?.length
+      !canSteerQueuedFollowUp(input)
     )
+      throw new ClientError('input_queue_target_unavailable');
+    const run = view.runs.find((item) => item.id === input.afterRunId);
+    if (run?.status === 'completed') return { continuing: true };
+    if (!run?.isActive || command.status !== 'accepted')
       throw new ClientError('input_queue_target_unavailable');
     const origin = await this.client.getCommand(run.originCommandId);
     if (!this.same(scope) || origin.kind === 'context.compression.reset') throw unavailable();
@@ -315,6 +331,32 @@ export class NativeInputQueue {
         contextSelectionId: input.contextSelectionId,
       },
     };
+  }
+  /** A rejected conversion leaves the original command and its place in the queue intact. */
+  async continuingFollowUp(scope: Scope, intent: SteerCommandRequest): Promise<boolean> {
+    if (!intent.queuedInputCommandId) return false;
+    const command = await this.client.getCommand(intent.queuedInputCommandId);
+    const view = await this.root(scope);
+    return (
+      this.originalFollowUp(scope, intent.queuedInputCommandId, command) &&
+      view.session.contextSelectionId === intent.contextSelectionId &&
+      view.runs.some((run) => run.id === intent.targetRunId && run.status === 'completed')
+    );
+  }
+  private originalFollowUp(
+    scope: Scope,
+    id: string,
+    command: Awaited<ReturnType<AgentClient['getCommand']>>,
+  ) {
+    return (
+      command.id === id &&
+      command.originStoreId === scope.storeId &&
+      command.sessionId === scope.sessionId &&
+      command.subjectId === scope.subjectId &&
+      command.kind === 'input.follow_up' &&
+      command.cancelRequestedAt === null &&
+      (command.status === 'accepted' || command.status === 'applied')
+    );
   }
   async mutate(
     request: Extract<

@@ -403,7 +403,7 @@ Interaction 只有实际发起 Session 的权威请求，父展示与回答引�
 
 [完整 Model 正文](../../packages/agent/src/model-body/README.md)把 Tool summary 和原 Artifact 全文一起交给实际 Model；大请求、来源与 Auto 审核使用准确原 scope 的不可变正文和有限持久 header。Provider 前完整核实并展开，成功 Model 保存实际 inputBodyHash。最终 SQL 事务仅核 metadata/原绑定与真实执行 proof，不读取正文或调用 Provider。64KiB 路由阈值不裁剪任务或来源；Worker 有限队列和控制预留保持。Auto 专用 carrier 的 planned-parent 准入只能由具名 Store 方法提供，公开 snapshot 不生成豁免；审查是同 Loop 的一个无 Tool Model，文本自报引用不授予权限。审核历史只包含明确的语义消息字段，Provider 私有 continuation 不进入审核普通正文、后续审核历史或公开 Inspector；原私有请求仍在原 scope 完整验证，投影不替代原 carrier／payload 绑定证明。大请求的人工回退附件需要客户端实际完整加载资格，不能把引用展示当作已经审阅全文。
 
-steer 定位原活动 Run 整批前台 Tool 收尾后的安全检查点，排队、审批等待及资源等待工具不被引导退休；follow-up 保留独立命令及原前驱。`queuedInputCommandId` 将准确 pending follow-up 原子转为独立 steer，原请求、正文与附件可追溯，丢回执只读原新命令；已派发调用不会因新输入而改写原决策。模型输入取当前上下文选择，分别穷尽消息与结果引用的固定上界分页。合法 pending delivery 仅由原执行 owner 在准备模型请求时消费，完成游标保存在执行事实中，不依赖可裁剪通知。idle 或只读查询不创建模型请求。Rewind 核实整个执行组，原子隔离旧 pending 并保留历史；显式 include 只增加准确原来源，不重跑、不恢复旧交付。子内部结果与父 carrier 结果保持各自 Session 范围，实际模型请求记录准确 source IDs。
+steer 定位原活动 Run 整批前台 Tool 收尾后的安全检查点，排队、审批等待及资源等待工具不被引导退休；follow-up 保留独立命令及原前驱。`queuedInputCommandId` 将准确 pending follow-up 原子转为独立 steer，原请求、正文与附件可追溯。正式 Native 的普通计划修订标记只用于后继 Run，允许转为原活动轮的引导。若正常结束事务先提交，Main 核对原 Command 和 Run 后保留原 follow-up 的派发。丢回执只读准确原命令，已派发调用保留原决策。模型输入取当前上下文选择，分别穷尽消息与结果引用的固定上界分页。合法 pending delivery 仅由原执行 owner 在准备模型请求时消费，完成游标保存在执行事实中，不依赖可裁剪通知。idle 或只读查询不创建模型请求。Rewind 核实整个执行组，原子隔离旧 pending 并保留历史；显式 include 只增加准确原来源，不重跑、不恢复旧交付。子内部结果与父 carrier 结果保持各自 Session 范围，实际模型请求记录准确 source IDs。
 
 孤儿执行已核实结算后的 Rewind，在同一事务核准确 checkpoint、owner／generation 与全组已结算事实后退休旧接续边界，保留已结算历史并保存新选择。新普通输入继续经过当前权限与 unknown fence；旧 Run 不因 checkpoint 退休取得恢复资格。任一校验或事务失败保持原 checkpoint 和选择，具体实现与强杀回归归 [Store owner](../../packages/agent/src/storage/README.md)。
 

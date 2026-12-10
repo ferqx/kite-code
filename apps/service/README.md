@@ -124,7 +124,7 @@ Windows daemon 在本进程首次完整准入后，把原 live artifact owner �
 
 ## 运行中引导的原子转换
 
-HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core 原命令；Service 不按正文判别引导、不改写原队列申请，也不增加协议或工具版本。Store 核准确 pending follow-up、原主体／Session／前驱／selection／正文／附件并原子转换；完整前台工具批次先收尾，随后新模型输入接收独立引导。真实 HTTP 的转换、失败回滚、旧目标拒绝及丢回执原 ID 查询由[输入回归](../../tests/isolated/unified-agent/client-inputs.test.ts)与[Store 回归](../../packages/agent/test/isolated/storage/inputs.test.ts)覆盖。自动压缩继续使用原标准摘要器，真实模型交错范围见[模型验收](../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。
+HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core 原命令；Service 不按正文判别引导、不改写原队列申请，也不增加协议或工具版本。Store 核准确 pending follow-up、原主体／Session／前驱／selection／正文／附件并原子转换；完整前台工具批次先收尾，随后新模型输入接收独立引导。普通 Desktop 请求携带的计划修订标记只在原请求开启新 Run 时使用。若原 Run 正常结束先提交，原 follow-up 仍按队列派发。真实 HTTP 的转换、终态竞态、失败回滚、旧目标拒绝及丢回执原 ID 查询由[输入回归](../../tests/isolated/unified-agent/client-inputs.test.ts)与[Store 回归](../../packages/agent/test/isolated/storage/inputs.test.ts)覆盖。自动压缩继续使用原标准摘要器，真实模型交错范围见[模型验收](../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。
 
 ## 受管 Browser 默认装配
 

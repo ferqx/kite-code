@@ -3589,6 +3589,11 @@ export class NativeCaller {
           result = deferred;
           break;
         }
+        const continuing = { ...deferred, kind: 'input.queue.continuing' as const };
+        if ('continuing' in prepared) {
+          result = continuing;
+          break;
+        }
         const { scope, intent } = prepared;
         const { sessionId } = scope;
         const stillSelected = () =>
@@ -3628,6 +3633,16 @@ export class NativeCaller {
             error.code === 'input_queue_steer_compression_active'
           ) {
             result = deferred;
+            break;
+          }
+          if (
+            error instanceof ClientError &&
+            ['input_target_stopped', 'input_already_consumed'].includes(error.code) &&
+            journal.record(intent.commandId)?.phase === 'rejected' &&
+            stillSelected() &&
+            (await this.inputQueue.continuingFollowUp(scope, intent).catch(() => false))
+          ) {
+            result = continuing;
             break;
           }
           /* Durable original lookup only. */
