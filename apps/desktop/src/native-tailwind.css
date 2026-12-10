@@ -954,27 +954,31 @@ html[data-native-window][data-platform="windows"]
 
 /* Match the sidebar divider's position and highlight through the titlebar. */
 html[data-native-window][data-platform="windows"]
-.native-window-frame:has(
-  #navigation-resize:is(
-      :active,
-      [data-separator="active"],
-      :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
-    )
-) {
+.native-window-frame:has(#navigation-resize[data-separator="hover"]) {
+  --native-titlebar-resize-line-transition: background-color 0s var(--resize-handle-hover-delay);
+}
+
+html[data-native-window][data-platform="windows"]
+  .native-window-frame:has(
+    #navigation-resize:is(
+        :active,
+        [data-separator="active"],
+        :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+      )
+  ) {
   --native-titlebar-resize-line-width: var(--resize-handle-highlight-width);
+  --native-titlebar-resize-line-transition: none;
 }
 
 html[data-native-window][data-platform="windows"]
   .native-window-frame:has(
     #navigation-resize[data-open="true"]:not([aria-disabled="true"], [aria-valuenow="0"]):is(
-        :hover,
         :active,
         [data-separator="hover"],
         [data-separator="active"],
         :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
       )
   ) {
-  --native-titlebar-resize-line-content: "";
   --native-titlebar-resize-line-color: var(--resize-handle-highlight);
 }
 
@@ -1001,15 +1005,19 @@ html[data-native-window][data-platform="windows"]
     );
     background: var(
       --native-titlebar-resize-line-color,
-      var(--native-titlebar-idle-line-color, var(--native-content-dark-border, var(--border)))
+      var(--native-titlebar-resize-line-base, transparent)
     );
+    transition: var(--native-titlebar-resize-line-transition, none);
     forced-color-adjust: none;
     pointer-events: none;
-    content: var(--native-titlebar-resize-line-content, none);
+    content: "";
   }
 
   &:has(> .native-window-session:empty)::after {
-    content: "";
+    --native-titlebar-resize-line-base: var(
+      --native-titlebar-idle-line-color,
+      var(--native-content-dark-border, var(--border))
+    );
   }
 }
 

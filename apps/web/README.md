@@ -34,6 +34,8 @@ DOM 测试共用私有 [global descriptor 夹具](test/globals.fixture.ts)安装
 
 分隔线是可聚焦的垂直 separator，发布当前宽度及当时可用的 200–420 px 范围。左右键每次调整 10 px，Home/End 到可用边界，Enter/Escape 折叠并将焦点返回顶栏按钮。640 px 及以下初始关闭目录。打开覆盖侧栏时焦点进入目录，覆盖下的会话内容置为 `inert`。选择会话或按 Escape 关闭后焦点回到顶栏按钮。已有目录 handler 消费的 Escape 优先处理。
 
+目录分隔线的 [CSS](src/navigation.tsx) 只延迟指针悬停时的背景和描边显示。移开、拖拽状态切换和键盘焦点直接更新高亮。
+
 [访问错误](src/access-error.tsx)位于冻结的历史和控件之外，初始准入失败、重开页面身份失败和已准入后的身份变化均提供可聚焦的 Reload page。原内容可作为冻结视图保留。浅色和深色主题使用各自的错误色。
 
 同源 `kite.web.navigationWidth.v1` 只保存 200–420 的三位整数，不保存正文、路径、身份或折叠状态；未知、越界、非整数和 storage 拒绝均有限回退至 200 px，不读取旧客户端 preference。未完成的 pointer 操作遇到取消、窗口失焦、document 隐藏或页面暂停时回到操作前宽度，不保存中间值。静态 scoped CSS 随受 manifest 校验的 app.js 交付，不加载额外 URL 或 legacy 业务组件。

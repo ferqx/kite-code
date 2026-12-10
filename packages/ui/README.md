@@ -534,6 +534,8 @@ Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源�
 
 右侧 `details` 面板及分隔在 `rightSidebarOpen=false` 时一同禁用，隐藏分隔不再响应鼠标／键盘，也不能经其他面板间接展开空栏。分隔以开合状态重新挂载，启用时重新登记相邻面板，保留重开后的键盘调宽。右侧调宽把手通过 `disableDoubleClick` 关闭分栏库的双击重置。真实用户调宽至库确认的折叠状态时，沿当前 RightSidebar 的同一个关闭回调处理宿主详情、文件变更或定时任务编辑；原读取释放、焦点返回与编辑代次保护保持。正常展开时仍沿300–640px约束调宽。右侧分隔线用分栏库的命中区和拖拽状态绘制高亮，键盘焦点继续使用 `:focus-visible`。悬停沿用基础线宽，拖拽和键盘聚焦使用较宽的高亮线。[分栏库补丁](../../patches/react-resizable-panels@4.12.4.patch) 在指针离开当前文档、进入嵌入内容或窗口失焦时清理悬停，并在对应指针取消或丢失捕获时用库原有的结束路径提交最后一次宽度。正常松手重新核对指针是否仍在命中区。升级该库时沿[浏览器回归](../../apps/desktop/test/sidebar-actions-browser.fixture.ts)核对离开、取消、重新悬停及收起，确认上游等效处理后可移除补丁。
 
+桌面各处分隔线通过[共享样式](src/desktop/style.css)对分栏库的悬停状态延迟显示背景色。拖拽和键盘焦点取消待显示的延迟，沿用即时反馈。Windows 顶栏的[延伸线](../../apps/desktop/src/native-tailwind.css)沿用同一状态和延迟。
+
 右栏展开同步同时响应600px断点造成的 Group 重建，并在展开意图存在时观察内部内容 Group 尺寸；窗口或导航释放空间后，恢复被约束折叠的右栏。收起或卸载即释放该 ResizeObserver。窗口缩放不调用用户关闭回调，显式关闭仍清除展开意图。
 
 2026-10-19 Windows x64／Bun 1.4.3，基于 `f734245a` 加本轮工作区改动：共享[页面](test/desktop-page.test.tsx)、[定时任务](test/isolated/scheduled-tasks.test.tsx)、Native [页面](../../apps/desktop/test/isolated/native-new-conversation-dom.test.tsx)和[后台](../../apps/desktop/test/native-background-panel.test.tsx)四个整文件54项／849断言及 UI／Desktop typecheck 通过。Chrome 155 隔离夹具沿实际 SessionPage、固定面板库和 Native CSS 复现关闭右栏仍可拉出640px空白，修复后保持0；2048／1240px、亮暗／Mica与实色下核实际拖拽、300–640px约束、键盘收起、详情组件卸载、重开及关闭按钮，500px另核收起右栏与窗口缩放。未运行安装版窗口、其他平台或全量默认测试；既有嵌套 `@keyframes` 优化提示保留。

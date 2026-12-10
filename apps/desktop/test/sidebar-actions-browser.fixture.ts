@@ -532,6 +532,25 @@ export async function verifyPageNavigation(
         assert.ok(Math.abs(start - end) < 0.5);
       }
       const expandedAlignment = platform === 'windows' ? await titlebarAlignment() : undefined;
+      if (platform === 'windows') {
+        const handle = page.locator('#navigation-resize');
+        const dividerColors = () =>
+          handle.evaluate((node) => {
+            const titlebar = document.querySelector('.native-window-titlebar')!;
+            return [
+              getComputedStyle(titlebar, '::after').backgroundColor,
+              getComputedStyle(node, '::before').backgroundColor,
+            ];
+          });
+        const idle = await dividerColors();
+        const box = (await handle.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + 100);
+        await expect(handle).toHaveAttribute('data-separator', 'hover');
+        assert.deepEqual(await dividerColors(), idle);
+        await expect.poll(dividerColors).toEqual(['rgb(38, 132, 237)', 'rgb(38, 132, 237)']);
+        await page.mouse.move(box.x + 30, box.y + 100);
+        assert.deepEqual(await dividerColors(), idle);
+      }
       let collapsedAlignment: Awaited<ReturnType<typeof titlebarAlignment>> | undefined;
       const macExpanded = platform === 'macos' ? await macTitlebarLayout() : undefined;
       if (macExpanded) {
@@ -2617,17 +2636,25 @@ async function verifyRightDividerFeedback(page: Page) {
   const x = box.x + 0.5;
   const y = box.y + 60;
   await page.mouse.move(x, y);
+  await expect(divider).toHaveAttribute('data-separator', 'hover');
+  assert.deepEqual(await line(), idle);
+  await page.mouse.move(x + 40, y);
+  assert.deepEqual(await line(), idle);
+
+  await page.mouse.move(x, y);
   await expect.poll(line).toEqual(hover);
   await page.mouse.move(x, -10);
-  await expect.poll(line).toEqual(idle);
+  assert.deepEqual(await line(), idle);
 
   await page.mouse.move(x, y);
   await expect.poll(line).toEqual(hover);
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await expect.poll(line).toEqual(idle);
   await page.mouse.move(x, y + 1);
-  await expect.poll(line).toEqual(hover);
+  await expect(divider).toHaveAttribute('data-separator', 'hover');
+  assert.deepEqual(await line(), idle);
   await page.mouse.down();
+  assert.deepEqual(await line(), dragging);
   await page.mouse.move(x - 44, y);
   await expect(divider).toHaveAttribute('data-separator', 'active');
   await expect.poll(line).toEqual(dragging);

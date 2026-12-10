@@ -96,6 +96,7 @@ body {
   --resize-handle-width: 1px;
   --resize-handle-highlight: #2684ed;
   --resize-handle-highlight-width: 3px;
+  --resize-handle-hover-delay: 250ms;
   --sidebar-motion-duration: 180ms;
   --sidebar-motion-easing: ease-out;
   --sidebar-inline-padding: 12px;
@@ -474,6 +475,7 @@ body {
     );
     width: var(--resize-handle-line-width, var(--resize-handle-width));
     background: var(--resize-handle-line-color, var(--resize-handle-idle-color, var(--border)));
+    transition: var(--resize-handle-line-transition, none);
     pointer-events: none;
     content: "";
   }
@@ -485,12 +487,17 @@ body {
     ) {
     --resize-handle-line-color: var(--resize-handle-highlight);
 
+    &[data-separator="hover"] {
+      --resize-handle-line-transition: background-color 0s var(--resize-handle-hover-delay);
+    }
+
     &:is(
         :active:where(:not(#details-resize)),
         [data-separator="active"],
         :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
       ) {
       --resize-handle-line-width: var(--resize-handle-highlight-width);
+      --resize-handle-line-transition: none;
     }
   }
   [data-slot="resizable-handle"]::after {
