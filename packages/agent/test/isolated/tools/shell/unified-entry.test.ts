@@ -75,7 +75,7 @@ async function fixture(
   responses: ModelEvent[][],
   hold = false,
   reenter = false,
-  output: readonly JobEvent[] = [
+  output: readonly JobEvent[] | AsyncIterable<JobEvent> = [
     { type: 'output', stream: 'stdout', content: 'original durable output\n' },
   ],
   contextWindowTokens?: number,
@@ -354,6 +354,115 @@ test('poll_command resumes the most recent sealed output cursor without reading 
   }
 }, 15000);
 
+test('poll_command wakes on persisted output before a live Job ends and advances only its delivered cursor', async () => {
+  const firstOutput = Promise.withResolvers<void>();
+  const laterOutput = Promise.withResolvers<void>();
+  async function* output(): AsyncIterable<JobEvent> {
+    await firstOutput.promise;
+    yield { type: 'output', stream: 'stdout', content: 'http://127.0.0.1:6170/\n' };
+    await laterOutput.promise;
+    yield { type: 'output', stream: 'stderr', content: 'next 🪁\n' };
+  }
+  const f = await fixture(
+    [
+      calls(['exec_command', { cmd: 'serve workspace', background: true, wait_ms: 0 }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 100 }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 30000, max_output_tokens: 1 }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
+      calls(['terminate_session', { session_id: 1 }]),
+      calls(['poll_command', { session_id: 1, wait_ms: 30000 }]),
+      [finish],
+    ],
+    true,
+    false,
+    output(),
+  );
+  const polls = async () =>
+    (await f.store.listExecutions('s')).filter(({ definitionId }) => definitionId === 'shell.read');
+  const feedback = (index: number) =>
+    until(polls, (rows) => rows[index]?.status === 'succeeded').then((rows) => rows[index]!);
+  const pendingPoll = (index: number) =>
+    until(polls, (rows) => ['dispatching', 'running'].includes(rows[index]?.status ?? ''));
+  const run = f.run();
+  void run.catch(() => undefined);
+  try {
+    await pendingPoll(0);
+    const running = await until(
+      async () => (await f.store.listExecutions('s')).find(({ kind }) => kind === 'job'),
+      (job) => job?.status === 'running',
+    );
+    firstOutput.resolve();
+    await until(
+      () => f.store.listExecutionOutput({ executionId: running!.id }),
+      ({ items }) => items.some(({ content }) => content === 'http://127.0.0.1:6170/\n'),
+    );
+    expect((await feedback(0)).result).toMatchObject({
+      details: {
+        session_id: 1,
+        output: 'http://127.0.0.1:6170/\n',
+        status: 'running',
+        terminal: false,
+        has_more: false,
+        outputPosition: { afterSeq: '1', offset: 0 },
+      },
+    });
+    const quiet = await feedback(1);
+    expect(quiet.result).toMatchObject({
+      details: {
+        output: '',
+        status: 'running',
+        terminal: false,
+        has_more: false,
+        outputStart: { afterSeq: '1', offset: 0 },
+        outputPosition: { afterSeq: '1', offset: 0 },
+      },
+    });
+    await pendingPoll(2);
+    laterOutput.resolve();
+    expect((await feedback(2)).result).toMatchObject({
+      details: {
+        output: 'next',
+        status: 'running',
+        terminal: false,
+        has_more: true,
+        outputPosition: { afterSeq: '1', offset: 4 },
+      },
+    });
+    expect((await feedback(3)).result).toMatchObject({
+      details: {
+        output: ' 🪁\n',
+        status: 'running',
+        terminal: false,
+        has_more: false,
+        outputPosition: { afterSeq: '2', offset: 0 },
+      },
+    });
+    expect((await feedback(4)).result).toMatchObject({
+      details: { output: '', status: 'cancelled', has_more: false, terminal: true },
+    });
+    const view = await run;
+    const original = view.executions.find(({ kind }) => kind === 'job')!;
+    expect(original.status).toBe('cancelled');
+    expect(f.started).toEqual([original.id]);
+    expect(f.cancelled).toEqual([original.id]);
+    const quietFeedback = f.model.requests[3]!.messages.find((message) =>
+      message.sourceIds?.includes(quiet.id),
+    )!;
+    expect(JSON.parse(quietFeedback.content).guidance).toContain('No new output');
+    expect(
+      (await f.store.listExecutionOutput({ executionId: original.id })).items.map(
+        ({ content }) => content,
+      ),
+    ).toEqual(['http://127.0.0.1:6170/\n', 'next 🪁\n']);
+  } finally {
+    firstOutput.resolve();
+    laterOutput.resolve();
+    await f.close();
+    await run.catch(() => undefined);
+  }
+}, 15000);
+
 test('confirmed Windows Shell cleanup presents the actual scope and recovery without changing the original receipt', async () => {
   for (const cleanupConfirmed of [false, true]) {
     const details = {
@@ -362,7 +471,7 @@ test('confirmed Windows Shell cleanup presents the actual scope and recovery wit
       processTreeStopped: true,
     };
     const f = await fixture(
-      [calls(['shell_execute', { command: 'start and use a local helper' }]), [finish]],
+      [calls(['exec_command', { cmd: 'start and use a local helper' }]), [finish]],
       false,
       false,
       undefined,
@@ -380,19 +489,28 @@ test('confirmed Windows Shell cleanup presents the actual scope and recovery wit
     try {
       await f.run();
       const feedback = f.model.requests[1]!.messages.find((message) => message.role === 'tool')!;
-      expect(feedback.content.includes('Any state held only in those processes')).toBe(
-        cleanupConfirmed,
-      );
-      expect(feedback.content.includes('The command ran with filesystem:"workspace_write"')).toBe(
-        cleanupConfirmed,
-      );
+      const presented = JSON.parse(feedback.content);
+      expect(presented).toMatchObject({
+        terminal: true,
+        status: 'failed',
+        exit_code: 1,
+        output: 'original durable output\n',
+      });
+      expect(presented.guidance).toContain('filesystem:"workspace_write" and network:"none"');
+      expect(presented.guidance.includes('filesystem:"full_access"')).toBe(cleanupConfirmed);
+      if (cleanupConfirmed) {
+        expect(presented.guidance).toContain('if the diagnostics confirm');
+        expect(presented.guidance).toContain('including localhost');
+      }
       expect(f.started).toHaveLength(1);
-      const original = (await f.store.listExecutions('s')).find(
-        (execution) => execution.definitionId === 'shell.command',
-      )!;
+      const executions = await f.store.listExecutions('s');
+      const original = executions.find((execution) => execution.definitionId === 'shell.command')!;
       expect(original.result).toMatchObject({ details });
       expect(JSON.stringify(original.result)).not.toContain('explicitly requesting filesystem');
-      expect(JSON.stringify(original.result)).not.toContain('Any state held only');
+      const starter = executions.find((execution) => execution.definitionId === 'shell.execute')!;
+      const saved = JSON.parse((starter.result as { content: string }).content);
+      const { guidance: _guidance, ...receipt } = presented;
+      expect(saved).toEqual(receipt);
     } finally {
       await f.close();
     }
@@ -462,7 +580,9 @@ test('the current Shell model surface has three tools and rejects hidden legacy 
       'Use background:true only for a long-running task or a persistent process.',
     );
     expect(surface.tools[0]!.description).toContain('wait_ms milliseconds (default 10000)');
-    expect(surface.tools[1]!.description).toContain('wait_ms milliseconds (default 1000)');
+    expect(surface.tools[1]!.description).toContain(
+      'Return when output is available, the command settles, or wait_ms milliseconds elapse (default 1000)',
+    );
     expect(surface.tools[0]!.inputSchema.properties).toMatchObject({
       background: {
         type: 'boolean',

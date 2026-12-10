@@ -118,6 +118,56 @@ function lifecycle(
   return f;
 }
 
+test('the numeric poll presents actual Windows scope only for the verified original Job', () => {
+  const f = fixture('failed');
+  f.operation.reference = {
+    confinement: {
+      backend: 'windows-restricted-token-job',
+      filesystem: 'workspace_write',
+      network: 'none',
+    },
+  };
+  f.operation.result = {
+    outcome: 'failed',
+    content: 'Shell completed',
+    details: { exitCode: 1, processTreeStopped: true, cleanupConfirmed: true },
+  };
+  f.observed.result = f.operation.result;
+  f.starter.result = { ...f.result, details: { session_id: 3, ref: f.ref } };
+  const receipt = {
+    session_id: 3,
+    status: 'failed',
+    terminal: true,
+    has_more: false,
+    output: 'EPERM: operation not permitted, uv_spawn',
+    exit_code: 1,
+  };
+  f.result = {
+    outcome: 'succeeded',
+    content: canonicalJson(receipt),
+    details: { ...receipt, ref: f.ref, execution: f.observed },
+  };
+  f.execution = record('numeric-poll', {
+    definitionId: 'shell.read',
+    input: { shellId: 3 },
+    result: f.result,
+  });
+  const presented = JSON.parse(formatShellResult(f)!);
+  expect(presented).toMatchObject(receipt);
+  expect(presented.guidance).toContain('only if the diagnostics confirm');
+  expect(presented.guidance).toContain('including localhost');
+  expect(JSON.parse(String(f.result.content))).toEqual(receipt);
+
+  f.operation.authorization = { dispatched: false };
+  expect(formatShellResult(f)).toBeUndefined();
+  f.operation.authorization = { dispatched: true };
+  f.execution.input = { shellId: 4 };
+  expect(formatShellResult(f)).toBeUndefined();
+  f.execution.input = { shellId: 3 };
+  f.starter.result = { ...f.result, details: { session_id: 3, ref: { ...f.ref, key: 'other' } } };
+  expect(formatShellResult(f)).toBeUndefined();
+});
+
 test.each([
   ['failed', 127],
   ['failed', 2],

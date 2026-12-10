@@ -26,7 +26,11 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 `shell_read({shell_id,cursor?,limit?})` 的 cursor 绑定原 Job 和流位置；`caught_up` 只表示读到当前水位，`terminal` 才表示原执行终态，暂时无输出不表示完成。`shell_stop({shell_id})` 由宿主按原取消 Tool 稳定派生 command 身份，结果同时保原启动 `execution_id` 和独立 `cancellation_execution_id`；请求取消不冒充进程已停止，也不重放命令。`shell_wait({shell_id,wait_ms?})` 仅观察，期限到达不取消业务。
 
-当前 [模型目录](shell.ts)提供 `wait_ms` 控制 `exec_command` 和 `poll_command` 本次等待。原 Job 尚未结束时用原 `session_id` 查询终态，有剩余输出时按同一会话续读。首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。持久原回执保留当时的状态、输出和续读位置。确需停止时通过 `terminate_session` 请求停止，并核原 Job 终态。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts)
+当前 [模型目录](shell.ts)提供 `wait_ms` 控制 `exec_command` 和 `poll_command` 本次等待。数字 `poll_command` 从本次模型已见回执取得 `{afterSeq, offset}`。[扩展宿主](../extensions/host.ts)先取得 Store 变更游标，再读取原 Job 状态和输出页。有未读输出或已到终态时直接返回。尚在等待时订阅原 Job 变更，到期重读原状态和输出页。事件只用于唤醒，实际结果来自原 Store。等待使用本次调用的取消信号及 Run 期限。`has_more` 标记当前水位还有未交付内容，`terminal` 标记原 Job 结算。历史字符串续读沿其原分页契约，停止请求继续由 `terminate_session` 和准确的停止证明负责。
+
+首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。数字续读返回空页且原观察为运行中时，提示复用已经返回的就绪信息。数字续读在呈现前核对原启动回执的会话号与 Job 引用。已派发的 Windows Job 确认失败时，模型反馈使用原引用中的实际文件和网络范围。受限工作区的扩权提示以原进程清理已确认、诊断支持以及检查已保存效果为前提。持久回执保存原输出、退出码、状态和续读位置。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts) · [模型结果回归](../../test/isolated/tools/shell/model-presentation.test.ts)
+
+2026-12-10，Windows x64、`d0ec16db6` 加工作树、Electron 44.3.0 与受控本地模型。改动前的 [续读回归](../../test/isolated/tools/shell/unified-entry.test.ts)确认 URL 已在 SQLite 保存，运行中的 Job 仍使 30 秒续读在 5 秒验证窗口内无法结算。改动后的隔离桌面实窗中，原审批逐条批准受限 PowerShell 管道探针和完整文件范围的本地 HTTP 服务。管道探针的原 `uv_spawn`／`EPERM` 与退出码 1 保留，模型收到实际范围和条件化的下一步。服务两次 `wait_ms:30000` 分别在触发就绪输出和增量日志后约 332 ms、224 ms 将输出交给本地模型，原 Job 均仍在运行。Chrome 读取就绪 URL 并得到 HTTP 200。中间一次空续读保持原游标，随后只交付新日志。原停止回执确认取消、进程树清理及端口关闭。SQLite 保留两段不重复的原输出，冷重开只显示一条最终回复且模型调用增量为零。本机取证使用当前 Service 源码和隔离数据。
 
 内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏执行期限字段，公开已有的 `background` 布尔值。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
 

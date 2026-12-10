@@ -157,18 +157,18 @@ async function waitSession(context: ToolContext, ref: OperationRef, duration: nu
   return execution;
 }
 
-async function sessionOutput(input: {
-  context: ToolContext;
-  ref: OperationRef;
-  sessionId: number;
-  execution: PublicExecution;
-  args: Record<string, Json>;
-  starter?: true;
-}): Promise<ToolResult> {
-  const { context, ref, sessionId, execution, args: parameters, starter } = input;
+async function sessionOutput(
+  input: {
+    context: ToolContext;
+    ref: OperationRef;
+    sessionId: number;
+    args: Record<string, Json>;
+  } & ({ starter: PublicExecution } | { waitMs: number }),
+): Promise<ToolResult> {
+  const { context, ref, sessionId, args: parameters } = input;
   let afterSeq = '0';
   let offset = 0;
-  if (!starter) {
+  if ('waitMs' in input) {
     const priorDetails = (previous?: PublicExecution) =>
       (previous?.result as { details?: Record<string, Json> } | null)?.details;
     const matches = (previous: PublicExecution) =>
@@ -182,7 +182,15 @@ async function sessionOutput(input: {
     if (position) ({ afterSeq, offset } = position);
   }
   const outputStart = { afterSeq, offset };
-  const page = await context.operations.readOutput(ref, { afterSeq, limit: 200 });
+  const pageOptions = { afterSeq, limit: 200 };
+  const { execution, page } =
+    'waitMs' in input && context.operations.waitForOutput
+      ? await context.operations.waitForOutput(ref, { ...pageOptions, timeoutMs: input.waitMs })
+      : {
+          execution:
+            'starter' in input ? input.starter : await waitSession(context, ref, input.waitMs),
+          page: await context.operations.readOutput(ref, pageOptions),
+        };
   let remaining = Math.max(
     4,
     Math.min(Number(parameters.max_output_tokens ?? 10000), context.modelInputTokenLimit ?? 10000) *
@@ -240,10 +248,11 @@ async function sessionOutput(input: {
     ...(terminal && typeof failure === 'string' && /^[a-z][a-z0-9_]{1,127}$/.test(failure)
       ? { error_code: failure }
       : {}),
-    ...(starter ? { execution_id: context.executionId } : {}),
+    ...('starter' in input ? { execution_id: context.executionId } : {}),
   };
   return {
-    outcome: starter && terminal ? (execution.status as ToolResult['outcome']) : 'succeeded',
+    outcome:
+      'starter' in input && terminal ? (execution.status as ToolResult['outcome']) : 'succeeded',
     content: canonicalJson(visible),
     details: {
       ...visible,
@@ -528,13 +537,12 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               context,
               ref,
               sessionId,
-              execution: await waitSession(
+              starter: await waitSession(
                 context,
                 ref,
                 typeof yieldMs === 'number' ? yieldMs : defaultExecWaitMs,
               ),
               args: args(input),
-              starter: true,
             });
           }
           if (parsed.background) return result(launched);
@@ -588,7 +596,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
           ),
         },
         version: '1',
-        description: `Wait up to wait_ms milliseconds (default ${defaultPollWaitMs}) for the specified command and read retained output from its last delivered position. Use zero for an immediate poll. The command can keep running after this wait ends.`,
+        description: `Read retained output from the last delivered position. Return when output is available, the command settles, or wait_ms milliseconds elapse (default ${defaultPollWaitMs}). Use zero for an immediate poll. has_more:false means this poll reached the current output watermark; terminal is the command's lifecycle state. Use already returned readiness information to continue, and poll again when you need more output or the exit status.`,
         inputSchema: object(
           {
             shellId: { anyOf: [idSchema, sessionIdSchema] },
@@ -616,11 +624,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
               context,
               ref,
               sessionId: shellId,
-              execution: await waitSession(
-                context,
-                ref,
-                Number(inputArgs.yield_time_ms ?? defaultPollWaitMs),
-              ),
+              waitMs: Number(inputArgs.yield_time_ms ?? defaultPollWaitMs),
               args: inputArgs,
             });
           const execution = await context.operations.get(ref);

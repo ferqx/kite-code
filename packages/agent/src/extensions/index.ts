@@ -449,6 +449,11 @@ export interface Operations {
       limit?: number;
     },
   ): Promise<ExecutionOutputPage>;
+  /** Observe persisted output from an exact operation without taking ownership of the Job. */
+  waitForOutput?(
+    ref: OperationRef,
+    options: { afterSeq: string; limit: number; timeoutMs: number },
+  ): Promise<{ execution: PublicExecution; page: ExecutionOutputPage }>;
   waitAny(
     refs: readonly OperationRef[],
     options?: { signal?: AbortSignal; timeoutMs?: number },

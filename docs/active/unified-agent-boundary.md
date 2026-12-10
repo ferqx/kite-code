@@ -219,6 +219,8 @@ Shell 归档仅沿宿主持久确认的成功 producer、暂存目录登记和�
 
 Core 使用内置 Shell Job 持久保存的原 Session ID 选择资源队列。每个主会话和每个子会话各有 4 个 Shell 槽，浏览器和其他通用进程任务使用 Runtime 的通用 `process` 槽。工作区或模型传入值不可指定槽位。已派发的 Job 持原槽至资源收尾，排队取消只撤所属等待。权限等待可以复用 Runtime 从 Store 读取的原变更页，收到控制变化后仍按当前原事实重新核对授权。[执行资源与 Shell](../../packages/agent/src/jobs/README.md)
 
+数字 Shell 续读由扩展宿主在原 Store、会话、主体和操作引用范围内观察。持久变更用于唤醒读端，输出页、结算状态及进程停止证明来自原持久记录。读端等待到期只结算这次读取，Job 生命周期继续由原进程 owner 负责。 [Shell 续读契约](../../packages/agent/src/tools/shell.README.md)
+
 普通 Agent 新建只允许主会话到直接子会话。Core 子模型目录不公布准确内置创建工具，Host 原 Operation 新建入口再核持久来源 Session；静态配置、自定义工具及 Full 不越过此边界。同一次执行先查原受理回执，直接协作者的消息、观察、停止和续作不借新建限制失效；Tool→Job 的普通内部嵌套不是再创建子 Agent。完整行为与回归归[协作 owner](../../packages/agent/src/extensions/task/README.md)。
 
 普通内置创建和同一子会话的空闲续作不经过子任务槽，直接到原载体的 Run 启动入口，启动回执以该 Run 的持久证据为准。活动续作的消息引导绑定原 Run。若受理前原 Run 刚正常结束，原载体成功结算且仍是最新工作，可由同一子会话的新轮承接。可信宿主的独立预约、模型和工具资源调度、审批及未知效果恢复沿各自入口。Desktop 依真实接纳记录关联父续轮，用户从原子任务行读取原指令和结果。

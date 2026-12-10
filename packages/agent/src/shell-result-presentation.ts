@@ -34,6 +34,33 @@ function appendCommandLookup(lines: string[], value: Json | undefined) {
   );
 }
 
+function windowsFailureGuidance(operation: ExecutionRecord, observed: Record<string, Json>) {
+  if (
+    operation.status !== 'failed' ||
+    operation.authorization?.dispatched !== true ||
+    observed.status !== 'failed' ||
+    !isDeepStrictEqual(operation.result, observed.result)
+  )
+    return;
+  const scope = object(object(operation.reference)?.confinement);
+  if (
+    !scope ||
+    !['windows-restricted-token-job', 'windows-full-job', 'windows-native-git-bash-job'].includes(
+      String(scope.backend),
+    ) ||
+    !['read_only', 'workspace_write', 'full_access'].includes(String(scope.filesystem)) ||
+    (scope.network !== 'none' && scope.network !== 'internet')
+  )
+    return;
+  const applied = `The command ran with filesystem:${JSON.stringify(scope.filesystem)} and network:${JSON.stringify(scope.network)}.`;
+  const original = object(object(observed.result)?.details);
+  if (original?.cleanupConfirmed !== true || original.processTreeStopped !== true)
+    return `${applied} Verify the original process cleanup and saved effects before requesting another execution.`;
+  if (scope.backend !== 'windows-restricted-token-job' || scope.filesystem !== 'workspace_write')
+    return applied;
+  return `${applied} Check saved effects first. Request filesystem:"full_access" through the normal approval flow for the necessary command only if the diagnostics confirm that the workspace scope blocked a required helper or local named pipe. Use network:"none" for file work and local named-pipe IPC. Request authorized network:"internet" for required network access, including localhost.`;
+}
+
 /** Model presentation only. Callers must verify the frozen builtin registration.
  * Match the exact original operation before using its authorization observations.
  * The native receipt remains durable; only the model's copy is bounded here.
@@ -85,8 +112,20 @@ export function formatShellResult(input: {
     !isDeepStrictEqual(started.permissions ?? null, operated.permissions ?? null)
   )
     return;
+  const sessionId = details.session_id;
+  const numericSession =
+    typeof sessionId === 'number' && Number.isSafeInteger(sessionId) && sessionId > 0;
   if (['shell.execute', 'shell.launch'].includes(execution.definitionId)) {
     if (starter.id !== execution.id) return;
+  } else if (numericSession) {
+    const original = object(object(starter.result)?.details);
+    if (
+      execution.definitionId !== 'shell.read' ||
+      object(execution.input)?.shellId !== sessionId ||
+      original?.session_id !== sessionId ||
+      !isDeepStrictEqual(original.ref, ref)
+    )
+      return;
   } else if (
     !['shell.read', 'shell.wait', 'shell.stop'].includes(execution.definitionId) ||
     object(execution.input)?.shellId !== ref.key
@@ -102,25 +141,21 @@ export function formatShellResult(input: {
       observed.originStoreId !== operation.originStoreId)
   )
     return;
-  if (
-    execution.definitionId === 'shell.execute' &&
-    execution.status === 'succeeded' &&
-    result.outcome === 'succeeded' &&
-    typeof details.session_id === 'number' &&
-    Number.isSafeInteger(details.session_id) &&
-    details.session_id > 0 &&
-    details.execution_id === starter.id &&
-    details.status === 'succeeded' &&
-    details.terminal === true &&
-    details.has_more === false &&
-    typeof details.output === 'string' &&
-    observed?.status === 'succeeded' &&
-    operation.status === 'succeeded' &&
-    isDeepStrictEqual(operation.result, observed.result)
-  ) {
+  if (numericSession) {
+    const starting = execution.definitionId === 'shell.execute';
+    if (
+      (starting ? details.execution_id !== starter.id : execution.definitionId !== 'shell.read') ||
+      !observed ||
+      typeof details.status !== 'string' ||
+      details.status !== observed.status ||
+      details.terminal !== terminal.has(details.status) ||
+      typeof details.has_more !== 'boolean' ||
+      typeof details.output !== 'string'
+    )
+      return;
     const receipt = {
-      session_id: details.session_id,
-      execution_id: details.execution_id,
+      session_id: sessionId,
+      ...(starting ? { execution_id: starter.id } : {}),
       status: details.status,
       terminal: details.terminal,
       has_more: details.has_more,
@@ -128,12 +163,23 @@ export function formatShellResult(input: {
       ...(typeof details.exit_code === 'number' ? { exit_code: details.exit_code } : {}),
       ...(typeof details.error_code === 'string' ? { error_code: details.error_code } : {}),
     };
-    if (result.content === canonicalJson(receipt))
-      return canonicalJson({
-        ...receipt,
-        guidance:
-          'The command succeeded and all retained output has been delivered. Continue without polling this session.',
-      });
+    if (result.content !== canonicalJson(receipt)) return;
+    let guidance = windowsFailureGuidance(operation, observed);
+    if (
+      starting &&
+      execution.status === 'succeeded' &&
+      result.outcome === 'succeeded' &&
+      details.status === 'succeeded' &&
+      !details.has_more &&
+      operation.status === 'succeeded' &&
+      isDeepStrictEqual(operation.result, observed.result)
+    )
+      guidance =
+        'The command succeeded and all retained output has been delivered. Continue without polling this session.';
+    else if (!starting && details.status === 'running' && !details.has_more && !details.output)
+      guidance =
+        'No new output was available at this poll and the command was still running. Use any readiness information already returned to continue. Poll again when you need newer output or the exit status.';
+    return guidance ? canonicalJson({ ...receipt, guidance }) : undefined;
   }
   const savedPreview = details.outputFormat === 'model-preview';
   if (savedPreview) {
@@ -208,21 +254,8 @@ export function formatShellResult(input: {
       lines.push('The wait timed out. This wait did not stop the command.');
     if (Number.isSafeInteger(originalDetails?.exitCode))
       lines.push(`Exit code: ${originalDetails!.exitCode}.`);
-    const confinement = object(object(operation.reference)?.confinement);
-    if (
-      sameTerminal &&
-      status === 'failed' &&
-      !denied &&
-      Number.isSafeInteger(originalDetails?.exitCode) &&
-      originalDetails?.cleanupConfirmed === true &&
-      originalDetails.processTreeStopped === true &&
-      confinement?.backend === 'windows-restricted-token-job' &&
-      confinement.filesystem === 'workspace_write' &&
-      (confinement.network === 'none' || confinement.network === 'internet')
-    )
-      lines.push(
-        `The command ran with filesystem:"workspace_write" and network:"${confinement.network}". If the diagnostics confirm that this scope blocked a required local helper or IPC, check saved effects before explicitly requesting filesystem:"full_access" for the necessary step. Keep network:"none" for local-only work.`,
-      );
+    const windowsGuidance = windowsFailureGuidance(operation, observed);
+    if (windowsGuidance) lines.push(windowsGuidance);
     if (sameTerminal && (status === 'succeeded' || status === 'failed'))
       appendCommandLookup(lines, originalDetails?.commandLookup);
     if (sameTerminal && originalDetails?.processTreeStopped === true)

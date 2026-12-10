@@ -56,7 +56,7 @@ import type {
   RunInitializationContext,
   ToolDefinition,
 } from './index';
-import type { OutputOperations } from './output';
+import type { OperationOutputOptions, OutputOperations } from './output';
 import { childPreparationFailure } from './task/preparation-failure';
 import {
   isAgentCreationTaskTool,
@@ -1693,6 +1693,32 @@ export class ExtensionHost {
       return original.executionId
         ? publicExecution(await this.options.store.getExecution(original.executionId))
         : null;
+    };
+    const readOutput = async (ref: OperationRef, options: OperationOutputOptions) => {
+      if (
+        ref.originStoreId !== scope.command.originStoreId ||
+        (await this.options.store.getMetadata()).storeId !== scope.command.originStoreId
+      )
+        throw new AgentError('store_identity_mismatch');
+      const execution = await get(ref);
+      if (
+        !execution ||
+        execution.id !== ref.executionId ||
+        execution.sessionId !== scope.command.sessionId
+      )
+        throw new AgentError('operation_not_found');
+      if (
+        Object.keys(options).some((key) => !['afterSeq', 'upperSeq', 'limit'].includes(key)) ||
+        (options.limit !== undefined &&
+          (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 200))
+      )
+        throw new AgentError('invalid_output_page');
+      // Read state before the page so a terminal observation includes its persisted tail.
+      const page = await this.options.store.listExecutionOutput({
+        executionId: execution.id,
+        ...options,
+      });
+      return { execution, page };
     };
 
     const readAgent = async (ref: OperationRef) => {
@@ -3333,26 +3359,51 @@ export class ExtensionHost {
           });
           return { commandId: command.id, status: command.status, receipt: command.receipt };
         },
-        readOutput: async (ref, options = {}) => {
-          if (
-            ref.originStoreId !== scope.command.originStoreId ||
-            (await this.options.store.getMetadata()).storeId !== scope.command.originStoreId
-          )
-            throw new AgentError('store_identity_mismatch');
-          const original = await get(ref);
-          if (
-            !original ||
-            original.id !== ref.executionId ||
-            original.sessionId !== scope.command.sessionId
-          )
-            throw new AgentError('operation_not_found');
-          if (
-            Object.keys(options).some((key) => !['afterSeq', 'upperSeq', 'limit'].includes(key)) ||
-            (options.limit !== undefined &&
-              (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 200))
-          )
-            throw new AgentError('invalid_output_page');
-          return this.options.store.listExecutionOutput({ executionId: original.id, ...options });
+        readOutput: async (ref, options = {}) => (await readOutput(ref, options)).page,
+        waitForOutput: async (ref, { timeoutMs, ...options }) => {
+          if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 30000)
+            throw new AgentError('invalid_wait_timeout');
+          const signal = scope.signal;
+          signal.throwIfAborted();
+          if (timeoutMs === 0) return readOutput(ref, options);
+          const startedAt = Date.now();
+          const origin = await this.options.store.getExecution(executionId);
+          const run = origin?.runId ? await this.options.store.getRun(origin.runId) : null;
+          const deadline = Math.min(startedAt + timeoutMs, run?.deadlineAt ?? Infinity);
+          // Snapshot after the change cursor to include writes between the read and wait.
+          let cursor = (await this.options.store.getMetadata()).lastChangeCursor;
+          for (;;) {
+            signal.throwIfAborted();
+            const snapshot = await readOutput(ref, options);
+            signal.throwIfAborted();
+            if (
+              snapshot.page.items.length ||
+              terminal.has(snapshot.execution.status) ||
+              Date.now() >= deadline
+            )
+              return snapshot;
+            if (!this.options.waitForChange) throw new AgentError('wait_unavailable');
+            while (Date.now() < deadline) {
+              const events = await this.options.waitForChange(
+                cursor,
+                signal,
+                Math.max(0, deadline - Date.now()),
+              );
+              const latest = events.at(-1);
+              if (!latest) {
+                cursor = (await this.options.store.getMetadata()).lastChangeCursor;
+                break;
+              }
+              cursor = latest.cursor;
+              if (
+                events.some(
+                  ({ sessionId, objectId }) =>
+                    sessionId === ref.sessionId && objectId === ref.executionId,
+                )
+              )
+                break;
+            }
+          }
         },
         cancel: async (ref, options = {}) => {
           await get(ref);
