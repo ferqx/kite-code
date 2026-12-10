@@ -1,261 +1,264 @@
-const CLOCK = '--kite-reveal-time';
-const DURATION = 240;
-const MAX_DELAY = 180;
-const registered = new WeakSet<object>();
+const ALPHA_LEVELS = [0, 20, 38, 57, 75, 92];
+const MAX_TAIL_GRAPHEMES = 48;
+const TAIL_DURATION_MS = 120;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-let sequence = 0;
-type Character = { name: string; start: number; end: number; at: number };
-type PendingCharacter = Omit<Character, 'at'> & { delay: number; step: number };
-type Paint = {
-  read: () => string | undefined;
-  write: (color: string) => void;
-  discard: () => void;
-};
-const paintBatches = new WeakMap<Document, Map<object, Paint>>();
+const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+const ACTIVE_TEXT = 'streaming-markdown-text';
 
-function queuePaint(document: Document, owner: object, paint: Paint) {
-  let batch = paintBatches.get(document);
-  if (!batch) {
-    batch = new Map();
-    paintBatches.set(document, batch);
-    const pending = batch;
-    queueMicrotask(() => {
-      paintBatches.delete(document);
-      const jobs = [...pending.values()];
-      pending.clear();
-      // CSS property getters can flush style lazily. Finish every color read
-      // before any owner writes its highlight rules, clock or paint ranges.
-      const colors = jobs.map((job) => job.read());
-      jobs.forEach((job, index) => {
-        const color = colors[index];
-        if (color !== undefined) job.write(color);
-        else job.discard();
-      });
-    });
+type TextRange = { node: Text; start: number; end: number };
+type Glyph = TextRange & { addedAt: number };
+type PaintedRange = TextRange & { range: StaticRange };
+type Paint = {
+  levels: Highlight[];
+  registry: HighlightRegistry;
+  users: number;
+};
+
+const documentPaint = new WeakMap<Document, Paint>();
+
+function acquirePaint(document: Document, view: Window & typeof globalThis) {
+  let paint = documentPaint.get(document);
+  if (!paint) {
+    const style = document.createElement('style');
+    // Highlight color inheritance can resolve currentColor through a lower
+    // highlight layer. Use the originating Markdown element's color token.
+    style.textContent = ALPHA_LEVELS.map(
+      (alpha, index) =>
+        `:where(.${ACTIVE_TEXT})::highlight(kite-reveal-${index}){color:color-mix(in srgb,var(--markdown-text-color,currentColor) ${alpha}%,transparent)}`,
+    ).join('\n');
+    document.head.append(style);
+    paint = {
+      levels: ALPHA_LEVELS.map(() => new view.Highlight()),
+      registry: view.CSS.highlights,
+      users: 0,
+    };
+    documentPaint.set(document, paint);
   }
-  batch.set(owner, paint);
+  if (paint.users++ === 0)
+    for (const [index, highlight] of paint.levels.entries())
+      paint.registry.set(`kite-reveal-${index}`, highlight);
+  return paint;
 }
 
-/** Animate highlight paint over one continuous text node; never split its shaping runs. */
+export function isGraphemeBoundary(text: string, offset: number) {
+  return offset === text.length || graphemes.segment(text).containing(offset)?.index === offset;
+}
+
+/** One advancing paint tail per reply, over its existing continuous Text nodes. */
 export class StreamingTextReveal {
-  private text = '';
-  private characters: Character[] = [];
-  private pending: PendingCharacter[] = [];
-  private epoch = 0;
-  private animation?: Animation;
-  private style?: HTMLStyleElement;
+  private pending: TextRange[] = [];
+  private queued = false;
+  private glyphs: Glyph[] = [];
+  private front = 0;
+  private end = 0;
+  private anchor = 0;
+  private started = 0;
+  private frame?: number;
+  private view?: Window & typeof globalThis;
   private motion?: MediaQueryList;
-  private readonly prefix = `kite-reveal-${++sequence}`;
-  private readonly element: HTMLSpanElement;
-  constructor(element: HTMLSpanElement) {
-    this.element = element;
+  private paint?: Paint;
+  private painted?: PaintedRange[][];
+  private origins?: Set<HTMLElement>;
+
+  append(node: Text, from: number) {
+    if (from >= node.length) return;
+    this.pending.push({ node, start: from, end: node.length });
+    if (this.queued) return;
+    this.queued = true;
+    // All inline nodes in the commit contribute in document order before paint.
+    queueMicrotask(this.flush);
   }
 
-  private retirePending() {
-    this.epoch++;
-    this.pending = [];
-    paintBatches.get(this.element.ownerDocument)?.delete(this);
+  invalidate(node: Text) {
+    this.pending = this.pending.filter((part) => part.node !== node);
+    if (this.glyphs.some((part) => part.node === node)) this.stop();
   }
-  private clear = () => {
-    this.retirePending();
-    if (this.animation) {
-      this.animation.onfinish = null;
-      this.animation.cancel();
-      this.animation = undefined;
-    }
-    const view = this.element.ownerDocument.defaultView;
-    for (const character of this.characters) view?.CSS?.highlights?.delete(character.name);
-    this.characters = [];
-    this.style?.remove();
-    this.style = undefined;
-    if (this.element.classList.contains(this.prefix)) this.element.classList.remove(this.prefix);
-    this.element.style.removeProperty(CLOCK);
-    this.motion?.removeEventListener('change', this.reduce);
-    this.motion = undefined;
+
+  finishAppend() {
+    if (!this.pending.length && this.paint) this.stop();
+  }
+
+  clear = () => {
+    this.pending = [];
+    this.stop();
   };
-  private reduce = () => {
+
+  private stop() {
+    if (this.frame !== undefined) this.view?.cancelAnimationFrame(this.frame);
+    this.frame = undefined;
+    if (this.paint && this.painted) {
+      const { paint } = this;
+      for (const [index, ranges] of this.painted.entries()) {
+        for (const { range } of ranges) paint.levels[index]!.delete(range);
+        ranges.length = 0;
+      }
+      if (--paint.users === 0)
+        for (const index of paint.levels.keys()) paint.registry.delete(`kite-reveal-${index}`);
+      this.paint = undefined;
+    }
+    for (const origin of this.origins ?? []) origin.classList.remove(ACTIVE_TEXT);
+    this.origins = undefined;
+    this.motion?.removeEventListener('change', this.onMotionChange);
+    this.view?.document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.motion = undefined;
+    this.view = undefined;
+    this.glyphs = [];
+    this.front = this.end = this.anchor = 0;
+  }
+
+  private onMotionChange = () => {
     if (this.motion?.matches) this.clear();
   };
-  dispose() {
-    this.clear();
-  }
 
-  update(text: string, from: number | undefined, delay: number, step: number) {
-    const previous = this.text;
-    this.text = text;
-    this.epoch++;
-    const document = this.element.ownerDocument,
-      view = document.defaultView;
-    let node = this.element.firstChild;
-    if (node?.nodeType !== 3) {
-      this.element.textContent = text;
-      node = this.element.firstChild;
-    } else if (node.textContent !== text) {
-      const current = node.textContent ?? '';
-      // appendData preserves ranges in the existing prefix, including the reader's selection.
-      if (text.startsWith(current)) (node as Text).appendData(text.slice(current.length));
-      else node.textContent = text;
-    }
+  private onVisibilityChange = () => {
+    if (this.view?.document.hidden) this.clear();
+  };
+
+  private flush = () => {
+    this.queued = false;
+    const pending = this.pending;
+    this.pending = [];
+    const last = pending.at(-1)?.node;
+    const document = last?.ownerDocument;
+    const view = document?.defaultView;
+    if (!document || !view) return;
+    const motion = this.motion ?? view.matchMedia?.(MOTION_QUERY);
     if (
-      !text.startsWith(previous) ||
-      (text.length > previous.length &&
-        (graphemes.segment(text).containing(previous.length)?.index ?? previous.length) <
-          previous.length) ||
-      !node ||
-      node.nodeType !== 3 ||
-      !view?.CSS?.highlights ||
-      !view.CSS.registerProperty ||
+      !view.CSS?.highlights ||
       !view.Highlight ||
       !view.StaticRange ||
-      !this.element.animate ||
+      !view.requestAnimationFrame ||
+      motion?.matches ||
       document.hidden ||
-      this.element.closest('[hidden]') ||
-      view.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      !last?.isConnected ||
+      last.parentElement?.closest('[hidden]')
     ) {
+      this.stop();
+      return;
+    }
+
+    const now = view.performance.now();
+    const eligible: Glyph[] = [];
+    // Search backwards so a burst never allocates one object per received glyph.
+    for (
+      let index = pending.length - 1;
+      index >= 0 && eligible.length < MAX_TAIL_GRAPHEMES;
+      index--
+    ) {
+      const { node, start, end } = pending[index]!;
+      if (!node.isConnected || end > node.length || node.parentElement?.closest('[hidden]'))
+        continue;
+      const segments = graphemes.segment(node.data);
+      for (let offset = end; offset > start && eligible.length < MAX_TAIL_GRAPHEMES; ) {
+        const part = segments.containing(offset - 1)!;
+        if (part.index < start || part.index + part.segment.length !== offset) break;
+        eligible.push({ node, start: part.index, end: offset, addedAt: now });
+        offset = part.index;
+      }
+    }
+    if (!eligible.length) return;
+    if (!this.paint) {
+      this.view = view;
+      this.motion = motion;
+      this.motion?.addEventListener('change', this.onMotionChange);
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+      this.paint = acquirePaint(document, view);
+      this.painted ??= ALPHA_LEVELS.map(() => []);
+    }
+    this.advance(now);
+    // Keep the current position, then extend the target. An arriving batch
+    // cannot make an existing glyph dimmer or restart its deadline.
+    this.anchor = this.front;
+    this.started = now;
+    this.end += eligible.length;
+    this.glyphs = this.glyphs.concat(eligible.reverse()).slice(-MAX_TAIL_GRAPHEMES);
+    this.advance(now);
+    this.draw();
+  };
+
+  private advance(now: number) {
+    const first = this.end - this.glyphs.length;
+    this.front = Math.max(
+      this.front,
+      first,
+      this.anchor + (this.end - this.anchor) * Math.min(1, (now - this.started) / TAIL_DURATION_MS),
+    );
+    let retired = 0;
+    for (const glyph of this.glyphs) {
+      const index = first + retired;
+      if (index + 1 > this.front && now - glyph.addedAt < TAIL_DURATION_MS) break;
+      if (now - glyph.addedAt >= TAIL_DURATION_MS) this.front = Math.max(this.front, index + 1);
+      retired++;
+    }
+    if (retired) this.glyphs.splice(0, retired);
+  }
+
+  private tick = (now: number) => {
+    this.frame = undefined;
+    const last = this.glyphs.at(-1)?.node;
+    if (!last?.isConnected || last.parentElement?.closest('[hidden]')) {
       this.clear();
       return;
     }
-    try {
-      if (!registered.has(view.CSS)) {
-        view.CSS.registerProperty({
-          name: CLOCK,
-          syntax: '<number>',
-          inherits: true,
-          initialValue: '0',
-        });
-        registered.add(view.CSS);
-      }
-      if (from !== undefined && from >= previous.length && from < text.length) {
-        let index = 0;
-        for (const part of graphemes.segment(text.slice(from))) {
-          this.pending.push({
-            name: `${this.prefix}-${from + part.index}`,
-            start: from + part.index,
-            end: from + part.index + part.segment.length,
-            delay: delay + index++ * step,
-            step,
-          });
-        }
-      }
-      if (!this.characters.length && !this.pending.length) {
-        this.clear();
-        return;
-      }
-      const epoch = this.epoch;
-      let discardedEpoch: number | undefined;
-      const discard = () => {
-        this.retirePending();
-        discardedEpoch = this.epoch;
-      };
-      queuePaint(document, this, {
-        read: () => {
-          if (epoch !== this.epoch) return;
-          try {
-            if (
-              !this.element.isConnected ||
-              document.hidden ||
-              this.element.closest('[hidden]') ||
-              view.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-            ) {
-              discard();
-              return;
-            }
-            // currentColor follows highlight inheritance; keep the real source color.
-            return view.getComputedStyle(this.element).color;
-          } catch {
-            discard();
-          }
-          return undefined;
-        },
-        write: (color) => {
-          if (epoch === this.epoch) this.paint(color);
-        },
-        discard: () => {
-          if (discardedEpoch === this.epoch) this.clear();
-        },
-      });
-    } catch {
-      this.clear();
-    }
-  }
+    this.advance(now);
+    this.draw();
+  };
 
-  private paint(color: string) {
-    const document = this.element.ownerDocument,
-      view = document.defaultView!,
-      node = this.element.firstChild!;
-    try {
-      const now = view.performance.now();
-      this.characters = this.characters.filter((character) => {
-        if (character.at + DURATION > now) return true;
-        view.CSS.highlights.delete(character.name);
-        return false;
-      });
-      if (
-        this.pending.some(
-          (character, index) => index > 0 && character.delay <= this.pending[index - 1]!.delay,
-        )
-      ) {
-        const step = this.pending.reduce(
-          (smallest, character) => Math.min(smallest, character.step),
-          Infinity,
-        );
-        const start = Math.min(
-          this.pending[0]!.delay,
-          Math.max(0, MAX_DELAY - step * (this.pending.length - 1)),
-        );
-        const interval = Math.min(step, (MAX_DELAY - start) / (this.pending.length - 1));
-        this.pending.forEach((character, index) => {
-          character.delay = start + index * interval;
-        });
+  private draw() {
+    if (!this.glyphs.length) {
+      this.stop();
+      return;
+    }
+
+    const view = this.view!;
+    const painted = this.painted!;
+    const levels: TextRange[][] = ALPHA_LEVELS.map(() => []);
+    const origins = new Set<HTMLElement>();
+    const first = this.end - this.glyphs.length;
+    let previousNode: Text | undefined;
+    for (const [offset, glyph] of this.glyphs.entries()) {
+      if (glyph.node !== previousNode) {
+        const origin = glyph.node.parentElement;
+        if (origin) origins.add(origin);
+        previousNode = glyph.node;
       }
-      for (const { delay, step: _step, ...character } of this.pending)
-        this.characters.push({ ...character, at: now + delay });
-      this.pending = [];
-      if (!this.characters.length) {
-        this.clear();
-        return;
-      }
-      // Each highlight belongs to this Text's origin. Global highlight rules
-      // make unrelated UI elements participate in every glyph's style update.
-      // :where keeps the original pseudo-element-only rule specificity.
-      this.element.classList.add(this.prefix);
-      this.style ??= document.head.appendChild(document.createElement('style'));
-      this.style.textContent = this.characters
-        .map(
-          ({ name, at }) =>
-            `:where(.${this.prefix})::highlight(${name}){color:color-mix(in srgb,${color} clamp(0%,calc((var(${CLOCK}) - ${at}) * 100% / ${DURATION}),100%),transparent)}`,
-        )
-        .join('\n');
-      this.element.style.setProperty(CLOCK, String(now));
-      // Paint ranges are immutable snapshots, so registering one grapheme does
-      // not make later Text/Range updates walk every existing live Range.
-      // Rebind snapshots after each append; the reader's own selection stays live.
-      for (const character of this.characters) {
+      const relative = (this.end - first - offset - 0.5) / (this.end - this.front);
+      const index = Math.min(ALPHA_LEVELS.length - 1, Math.floor(relative * ALPHA_LEVELS.length));
+      const ranges = levels[index]!;
+      const last = ranges.at(-1);
+      if (last?.node === glyph.node && last.end === glyph.start) last.end = glyph.end;
+      else ranges.push({ node: glyph.node, start: glyph.start, end: glyph.end });
+    }
+
+    // Matching the highlight pseudos on every Markdown span makes style
+    // recalculation revisit settled text. Scope the rules to the active tail.
+    for (const origin of origins) {
+      if (!this.origins?.has(origin)) origin.classList.add(ACTIVE_TEXT);
+    }
+    for (const origin of this.origins ?? []) {
+      if (!origins.has(origin)) origin.classList.remove(ACTIVE_TEXT);
+    }
+    this.origins = origins;
+
+    for (const [index, ranges] of levels.entries()) {
+      const highlight = this.paint!.levels[index]!;
+      const previous = painted[index]!;
+      painted[index] = ranges.map(({ node, start, end }, offset) => {
+        const old = previous[offset];
+        if (old?.node === node && old.start === start && old.end === end) return old;
         const range = new view.StaticRange({
           startContainer: node,
-          startOffset: character.start,
+          startOffset: start,
           endContainer: node,
-          endOffset: character.end,
+          endOffset: end,
         });
-        view.CSS.highlights.set(character.name, new view.Highlight(range));
-      }
-      if (!this.motion) {
-        this.motion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
-        this.motion?.addEventListener('change', this.reduce);
-      }
-      if (this.animation) {
-        this.animation.onfinish = null;
-        this.animation.cancel();
-      }
-      const end = Math.max(...this.characters.map((character) => character.at + DURATION));
-      this.animation = this.element.animate([{ [CLOCK]: String(now) }, { [CLOCK]: String(end) }], {
-        duration: end - now,
-        fill: 'both',
-        easing: 'linear',
+        highlight.add(range);
+        return { node, start, end, range };
       });
-      this.animation.onfinish = this.clear;
-    } catch {
-      this.clear();
+      for (const [offset, old] of previous.entries()) {
+        if (painted[index]![offset] !== old) highlight.delete(old.range);
+      }
     }
+    this.frame ??= view.requestAnimationFrame(this.tick);
   }
 }

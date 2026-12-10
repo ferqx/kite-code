@@ -3274,8 +3274,9 @@ body {
 .kite-client .typeset-chat {
   --markdown-rule: color-mix(in srgb, var(--foreground) 24%, transparent);
   --markdown-block-gap: var(--conversation-block-gap);
+  --markdown-text-color: var(--foreground);
   min-width: 0;
-  color: var(--foreground);
+  color: var(--markdown-text-color);
   font-size: var(--conversation-text-size);
   line-height: var(--conversation-line-height);
   overflow-wrap: anywhere;
@@ -3669,8 +3670,9 @@ body {
   font-size: 1.05em;
 }
 .kite-client .typeset-chat :where(h5, h6) {
+  --markdown-text-color: var(--muted-foreground);
   font-size: 1em;
-  color: var(--muted-foreground);
+  color: var(--markdown-text-color);
 }
 .kite-client .typeset-chat :where(h1, h2, h3, h4, h5, h6) + * {
   margin-block-start: var(--markdown-block-gap);
@@ -3853,7 +3855,8 @@ body {
   border-block-end: 0;
 }
 .kite-client .typeset-chat :is(a, .file-link) {
-  color: var(--markdown-link-color);
+  --markdown-text-color: var(--markdown-link-color);
+  color: var(--markdown-text-color);
   text-decoration-line: none;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
@@ -3867,7 +3870,8 @@ body {
   text-decoration-color: currentColor;
 }
 .kite-client .typeset-chat :is(a, button).file-link {
-  color: var(--info-foreground);
+  --markdown-text-color: var(--info-foreground);
+  color: var(--markdown-text-color);
   text-decoration-line: none;
   text-decoration-style: dashed;
   text-decoration-thickness: 0.65px;
@@ -3898,10 +3902,11 @@ body {
   border-block-start: 1px solid var(--border);
 }
 .kite-client .typeset-chat :where(.footnotes, [data-footnotes]) {
+  --markdown-text-color: var(--muted-foreground);
   margin-block-start: 1.6em;
   padding-block-start: 0.8em;
   border-block-start: 1px solid var(--border);
-  color: var(--muted-foreground);
+  color: var(--markdown-text-color);
   font-size: 0.85em;
 }
 .kite-client .typeset-chat > :first-child,
@@ -3926,10 +3931,11 @@ body {
   margin-block-start: 0.4em;
 }
 .kite-client .typeset-chat .markdown-alert-title {
+  --markdown-text-color: var(--markdown-alert-accent);
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--markdown-alert-accent);
+  color: var(--markdown-text-color);
   font-size: 0.9em;
   font-weight: 600;
 }
@@ -4576,6 +4582,7 @@ body {
   margin-block: 0;
 }
 .kite-client .conversation-reasoning-body .typeset-chat {
+  --markdown-text-color: var(--muted-foreground);
   padding: 0 4px 8px;
   color: inherit;
 }

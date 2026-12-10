@@ -33,70 +33,59 @@ async function fixture() {
     addEventListener: (_: string, listener: () => void) => motionListeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => motionListeners.delete(listener),
   })) as unknown as typeof window.matchMedia;
-  const reveals: { text: string; delay: number }[] = [];
-  class TextHighlight {
-    readonly range: AbstractRange;
-    constructor(range: AbstractRange) {
-      this.range = range;
+  const reveals: { text: string; node: Text; offset: number }[] = [];
+  const pending: (typeof reveals)[number][] = [];
+  let seen = new WeakMap<Text, Set<number>>();
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  class TextHighlight extends Set<AbstractRange> {
+    override add(range: AbstractRange) {
+      const node = range.startContainer as Text;
+      expect(range.endContainer).toBe(node);
+      let offsets = seen.get(node);
+      if (!offsets) {
+        offsets = new Set();
+        seen.set(node, offsets);
+      }
+      if (!pending.length)
+        queueMicrotask(() => {
+          pending.sort((a, b) =>
+            a.node === b.node
+              ? a.offset - b.offset
+              : a.node.compareDocumentPosition(b.node) & 4
+                ? -1
+                : 1,
+          );
+          reveals.push(...pending.splice(0));
+        });
+      for (const part of graphemes.segment(node.data.slice(range.startOffset, range.endOffset))) {
+        const offset = range.startOffset + part.index;
+        if (offsets.has(offset)) continue;
+        offsets.add(offset);
+        pending.push({ node, text: part.segment, offset });
+      }
+      return super.add(range);
     }
   }
   const highlights = new Map<string, TextHighlight>();
-  const originalSet = highlights.set;
-  highlights.set = function (name, highlight) {
-    if (!this.has(name)) {
-      const rule = dom.window.document.head.textContent
-        ?.split('\n')
-        .find((line) => line.includes(`::highlight(${name})`));
-      const at = Number(
-        rule
-          ?.slice(rule.indexOf(`::highlight(${name})`))
-          .match(/--kite-reveal-time\) - ([\d.]+)/)?.[1],
-      );
-      const now = Number(
-        highlight.range.startContainer.parentElement?.style.getPropertyValue('--kite-reveal-time'),
-      );
-      expect(highlight.range.startContainer).toBe(highlight.range.endContainer);
-      reveals.push({
-        text: (highlight.range.startContainer as Text).data.slice(
-          highlight.range.startOffset,
-          highlight.range.endOffset,
-        ),
-        delay: at - now,
-      });
-    }
-    return originalSet.call(this, name, highlight);
+  const deleteHighlight = highlights.delete.bind(highlights);
+  highlights.delete = (name) => {
+    const result = deleteHighlight(name);
+    if (!highlights.size) seen = new WeakMap();
+    return result;
   };
   Object.defineProperty(dom.window, 'Highlight', { value: TextHighlight, configurable: true });
-  Object.defineProperty(dom.window, 'CSS', {
-    value: { highlights, registerProperty() {} },
-    configurable: true,
-  });
-  const animations: {
-    text: string;
-    delay: number;
-    fill?: FillMode;
-    cancelled: boolean;
-    onfinish?: () => void;
-    oncancel?: () => void;
-  }[] = [];
-  Object.defineProperty(dom.window.HTMLElement.prototype, 'animate', {
-    value(this: HTMLElement, _keyframes: Keyframe[], options: KeyframeAnimationOptions) {
-      const animation = {
-        text: this.textContent!,
-        delay: Number(options.delay ?? 0),
-        fill: options.fill,
-        cancelled: false,
-        onfinish: undefined as (() => void) | undefined,
-        oncancel: undefined as (() => void) | undefined,
-        cancel() {
-          this.cancelled = true;
-          this.oncancel?.();
-        },
-      };
-      animations.push(animation);
-      return animation;
-    },
-  });
+  Object.defineProperty(dom.window, 'CSS', { value: { highlights }, configurable: true });
+  let now = 0;
+  let nextFrame = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  Object.defineProperty(dom.window.performance, 'now', { value: () => now });
+  dom.window.requestAnimationFrame = (callback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  };
+  dom.window.cancelAnimationFrame = (frame) => {
+    frames.delete(frame);
+  };
   const host = dom.window.document.getElementById('root')!;
   const root = createRoot(host);
   const render = (
@@ -140,9 +129,15 @@ async function fixture() {
     dom,
     host,
     render,
-    animations,
     reveals,
     highlights,
+    frames,
+    tick(ms: number) {
+      now += ms;
+      const callbacks = [...frames.values()];
+      frames.clear();
+      for (const callback of callbacks) callback(now);
+    },
     textProps,
     reduce(value: boolean) {
       reduced = value;
@@ -187,8 +182,8 @@ test('stream appends bail out at unchanged elements, preserve selection and only
       opened = `current:${path}`;
     });
     expect(f.reveals.map((animation) => animation.text)).toEqual([...'，新增文字🙂']);
-    expect(f.reveals.map((animation) => animation.delay)).toEqual([0, 18, 36, 54, 72, 90]);
-    expect(f.animations.every((animation) => animation.fill === 'both')).toBe(true);
+    expect(f.highlights.size).toBe(6);
+    expect(f.frames.size).toBe(1);
     expect(tail.firstChild).toBe(originalText);
     expect(f.host.querySelector('h1')).toBe(heading);
     expect(f.host.querySelector('li')).toBe(listItem);
@@ -213,8 +208,7 @@ test('stream appends bail out at unchanged elements, preserve selection and only
         .map((animation) => animation.text)
         .join(''),
     ).toBe('下一段 强调');
-    const delays = f.reveals.slice(beforeParagraph).map((animation) => animation.delay);
-    expect(delays.every((delay, index) => index === 0 || delay > delays[index - 1]!)).toBe(true);
+    expect(f.frames.size).toBe(1);
     // An open list grows in place; its completed items do not render again.
     source += '\n\n- 完成项\n- 活动';
     await f.render(source);
@@ -234,7 +228,7 @@ test('stream appends bail out at unchanged elements, preserve selection and only
     const count = f.reveals.length;
     await f.render(source, false);
     expect(f.reveals).toHaveLength(count);
-    for (const animation of f.animations) animation.onfinish?.();
+    f.tick(120);
     expect(f.listeners.size).toBe(0);
   } finally {
     await f.close();
@@ -256,32 +250,31 @@ test('ordinary asynchronous history calibration still reveals the next live appe
 test('paint reveal keeps a single continuous text node and preserves a selection in the live prefix', async () => {
   const f = await fixture();
   try {
-    await f.render('AVATAR office 中文旧正文');
-    const span = f.host.querySelector('p > span')!,
+    const prefix = '已经读过的段落\n\nAVATAR office 中文旧正文';
+    await f.render(prefix);
+    expect(f.host.querySelector('.streaming-markdown-text')).toBeNull();
+    const span = f.host.querySelector('p:last-child > span')!,
       node = span.firstChild!;
     const selection = f.dom.window.getSelection()!,
       range = f.dom.window.document.createRange();
     range.setStart(node, 7);
     range.setEnd(node, 13);
     selection.addRange(range);
-    await f.render('AVATAR office 中文旧正文，再追加一段正文。');
+    await f.render(`${prefix}，再追加一段正文。`);
     expect(span.childNodes).toHaveLength(1);
     expect(span.firstChild).toBe(node);
     expect(selection.toString()).toBe('office');
     expect(f.highlights.size).toBeGreaterThan(0);
-    const scopes = [...span.classList].filter((name) => name.startsWith('kite-reveal-'));
-    expect(scopes).toHaveLength(1);
-    const rules = [...f.dom.window.document.head.querySelectorAll('style')].flatMap((style) =>
-      style.textContent!.split('\n'),
-    );
-    expect(rules.length).toBe(f.highlights.size);
-    expect(
-      rules.every((rule) => rule.startsWith(`:where(.${scopes[0]})::highlight(${scopes[0]}-`)),
-    ).toBe(true);
-    for (const animation of f.animations) animation.onfinish?.();
+    expect([...f.host.querySelectorAll('.streaming-markdown-text')]).toEqual([span]);
+    expect(f.highlights.size).toBe(6);
+    const styles = f.dom.window.document.head.querySelectorAll('style');
+    expect(styles).toHaveLength(1);
+    expect(styles[0]!.textContent!.split('\n')).toHaveLength(6);
+    f.tick(120);
     expect(f.highlights.size).toBe(0);
-    expect(span.classList.contains(scopes[0]!)).toBe(false);
-    expect(f.dom.window.document.head.querySelectorAll('style')).toHaveLength(0);
+    expect(f.frames.size).toBe(0);
+    expect(f.host.querySelector('.streaming-markdown-text')).toBeNull();
+    expect(f.dom.window.document.head.querySelector('style')).toBe(styles[0]!);
   } finally {
     await f.close();
   }
@@ -295,35 +288,30 @@ test('unsupported paint APIs retain complete plain text without per-character wr
     await f.render('原文，完整新文字');
     expect(f.host.textContent).toBe('原文，完整新文字');
     expect(f.host.querySelector('p > span')?.childNodes).toHaveLength(1);
-    expect(f.animations).toHaveLength(0);
+    expect(f.frames.size).toBe(0);
     expect(f.highlights.size).toBe(0);
   } finally {
     await f.close();
   }
 });
-test('a large append reveals whole graphemes individually in bounded source order across inline markup', async () => {
+test('a large append caps the tail and preserves whole graphemes across inline markup', async () => {
   const f = await fixture();
   try {
     await f.render('历史正文');
     const appended = '雪👩🏽‍💻e\u0301'.repeat(100);
     await f.render(`历史正文${appended} **结束**`);
-    expect(f.reveals.map((animation) => animation.text)).toEqual([
+    const eligible = [
       ...Array.from({ length: 100 }, () => ['雪', '👩🏽‍💻', 'e\u0301']).flat(),
       ' ',
       '结',
       '束',
-    ]);
-    expect(f.reveals[0]!.delay).toBe(0);
+    ];
+    expect(f.reveals.map((animation) => animation.text)).toEqual(eligible.slice(-48));
+    expect(f.highlights.size).toBe(6);
     expect(
-      f.reveals.filter(
-        (animation, index) => index > 0 && animation.delay <= f.reveals[index - 1]!.delay,
-      ),
-    ).toEqual([]);
-    expect(f.reveals.at(-1)!.delay).toBeLessThanOrEqual(180.000001);
-    expect(
-      [...f.highlights.values()].every(
-        (highlight) => highlight.range instanceof f.dom.window.StaticRange,
-      ),
+      [...f.highlights.values()]
+        .flatMap((highlight) => [...highlight])
+        .every((range) => range instanceof f.dom.window.StaticRange),
     ).toBe(true);
     expect(f.host.textContent).toBe(`历史正文${appended} 结束`);
   } finally {
@@ -339,93 +327,145 @@ test('missing static paint ranges retain complete text without creating live pai
     await f.render('原文，完整新文字🙂');
     expect(f.host.textContent).toBe('原文，完整新文字🙂');
     expect(f.host.querySelector('p > span')?.childNodes).toHaveLength(1);
-    expect(f.animations).toHaveLength(0);
+    expect(f.frames.size).toBe(0);
     expect(f.highlights.size).toBe(0);
   } finally {
     await f.close();
   }
 });
 
-test('queued appends retain source order and pending paint is revoked by correction, hiding, reduced motion or disposal', async () => {
+test('an immediately readable code span ends the earlier fade before the next text suffix', async () => {
+  const f = await fixture();
+  try {
+    await f.render('已读');
+    await f.render('已读，旧尾');
+    const count = f.reveals.length;
+    await f.render('已读，旧尾，中间 `代码` 最后');
+    expect(
+      f.reveals
+        .slice(count)
+        .map((part) => part.text)
+        .join(''),
+    ).toBe(' 最后');
+    expect(
+      [...f.highlights.values()]
+        .flatMap((highlight) => [...highlight])
+        .every((range) => (range.startContainer as Text).data === ' 最后'),
+    ).toBe(true);
+    await f.render('已读，旧尾，中间 `代码` 最后 `第二段代码`');
+    expect(f.highlights.size).toBe(0);
+    expect(f.host.querySelectorAll('code')).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('queued appends share the existing tail until correction, hiding, reduced motion or disposal', async () => {
   const f = await fixture();
   const span = f.host.appendChild(f.dom.window.document.createElement('span'));
-  const reveal = new StreamingTextReveal(span);
+  const node = span.appendChild(f.dom.window.document.createTextNode('old'));
+  const reveal = new StreamingTextReveal();
+  const append = (text: string) => {
+    const from = node.length;
+    node.appendData(text);
+    reveal.append(node, from);
+  };
   try {
-    reveal.update('old', undefined, 0, 18);
-    reveal.update('oldab', 3, 0, 18);
-    reveal.update('oldabcd', 5, 0, 18);
+    append('ab');
+    append('cd');
     expect(span.textContent).toBe('oldabcd');
     expect(f.highlights.size).toBe(0);
     await Promise.resolve();
-    expect(f.reveals.map((item) => item.text)).toEqual(['a', 'b', 'c', 'd']);
-    expect(f.reveals.map((item) => item.delay)).toEqual([0, 18, 36, 54]);
-    f.animations.at(-1)!.onfinish?.();
-    reveal.update('oldabcde', 7, 0, 18);
-    reveal.update('corrected', undefined, 0, 18);
     await Promise.resolve();
-    expect(span.textContent).toBe('corrected');
+    expect(f.reveals.map((item) => item.text)).toEqual(['a', 'b', 'c', 'd']);
+    expect(f.frames.size).toBe(1);
+    const levels = (text: Text) => {
+      const result = Array<number>(text.length).fill(6);
+      for (const [key, highlight] of f.highlights) {
+        const level = Number(key.at(-1));
+        for (const range of highlight)
+          if (range.startContainer === text) result.fill(level, range.startOffset, range.endOffset);
+      }
+      return result;
+    };
+    f.tick(36);
+    const previous = levels(node);
+    const inline = f.host.appendChild(f.dom.window.document.createElement('strong'));
+    const suffix = inline.appendChild(f.dom.window.document.createTextNode('ef'));
+    reveal.append(suffix, 0);
+    await Promise.resolve();
+    const combined = [...levels(node), ...levels(suffix)];
+    expect(
+      combined.slice(0, previous.length).every((level, index) => level >= previous[index]!),
+    ).toBe(true);
+    expect(combined.every((level, index) => index === 0 || level <= combined[index - 1]!)).toBe(
+      true,
+    );
+    expect(f.frames.size).toBe(1);
+    f.tick(84);
+    expect(levels(node)).toEqual([6, 6, 6, 6, 6, 6, 6]);
+    expect(f.highlights.size).toBe(6);
+
+    append('e');
+    node.data = 'corrected';
+    reveal.invalidate(node);
+    await Promise.resolve();
+    f.tick(120);
     expect(f.highlights.size).toBe(0);
-    reveal.update('correctedx', 9, 0, 18);
+    append('x');
     span.hidden = true;
     await Promise.resolve();
     expect(f.highlights.size).toBe(0);
     span.hidden = false;
-    reveal.update('correctedxy', 10, 0, 18);
+    append('y');
     f.reduce(true);
     await Promise.resolve();
     expect(f.highlights.size).toBe(0);
     f.reduce(false);
-    reveal.update('correctedxyz', 11, 0, 18);
-    reveal.dispose();
+    append('z');
+    reveal.clear();
     await Promise.resolve();
     expect(span.textContent).toBe('correctedxyz');
-    expect(f.animations).toHaveLength(1);
+    expect(f.frames.size).toBe(0);
     expect(f.highlights.size).toBe(0);
     expect(f.listeners.size).toBe(0);
   } finally {
-    reveal.dispose();
+    reveal.clear();
     await f.close();
   }
 });
 
-test('discarding a hidden queued owner waits until the remaining color reads finish', async () => {
+test('independent replies share six registered highlights and retire only their own ranges', async () => {
   const f = await fixture();
-  const spans = [
-    f.host.appendChild(f.dom.window.document.createElement('span')),
-    f.host.appendChild(f.dom.window.document.createElement('span')),
-  ];
-  const owners = spans.map((span) => new StreamingTextReveal(span));
+  const nodes = ['甲', '乙'].map((text) =>
+    f.host
+      .appendChild(f.dom.window.document.createElement('span'))
+      .appendChild(f.dom.window.document.createTextNode(text)),
+  );
+  const owners = nodes.map(() => new StreamingTextReveal());
   try {
-    for (const owner of owners) owner.update('old', undefined, 0, 18);
-    owners[0]!.update('olda', 3, 0, 18);
+    for (const [index, owner] of owners.entries()) owner.append(nodes[index]!, 0);
     await Promise.resolve();
-    const events: string[] = [];
-    const originalRead = f.dom.window.getComputedStyle.bind(f.dom.window);
-    f.dom.window.getComputedStyle = ((...args: Parameters<typeof originalRead>) => {
-      events.push('read');
-      return originalRead(...args);
-    }) as typeof f.dom.window.getComputedStyle;
-    const originalDelete = f.highlights.delete.bind(f.highlights);
-    f.highlights.delete = (name) => {
-      events.push('delete');
-      return originalDelete(name);
-    };
-    owners[0]!.update('oldab', 4, 0, 18);
-    spans[0]!.hidden = true;
-    owners[1]!.update('oldc', 3, 0, 18);
-    await Promise.resolve();
-    expect(events[0]).toBe('read');
-    expect(events).toContain('delete');
+    expect(f.highlights.size).toBe(6);
+    expect(f.host.querySelectorAll('.streaming-markdown-text')).toHaveLength(2);
+    const pools = [...f.highlights.values()];
+    owners[0]!.clear();
+    expect([...f.highlights.values()]).toEqual(pools);
     expect(
-      [...f.highlights.values()].map((highlight) =>
-        (highlight.range.startContainer as Text).data.slice(
-          highlight.range.startOffset,
-          highlight.range.endOffset,
-        ),
-      ),
-    ).toEqual(['c']);
+      pools.flatMap((highlight) => [...highlight].map((range) => range.startContainer)),
+    ).toEqual([nodes[1]!]);
+    expect([...f.host.querySelectorAll('.streaming-markdown-text')]).toEqual([
+      nodes[1]!.parentElement!,
+    ]);
+    owners[1]!.clear();
+    expect(f.highlights.size).toBe(0);
+    expect(f.host.querySelector('.streaming-markdown-text')).toBeNull();
+    owners[0]!.append(nodes[0]!, 0);
+    await Promise.resolve();
+    expect([...f.highlights.values()]).toEqual(pools);
+    expect(f.frames.size).toBe(1);
   } finally {
-    for (const owner of owners) owner.dispose();
+    for (const owner of owners) owner.clear();
     await f.close();
   }
 });
@@ -454,7 +494,6 @@ test('a complete large live prefix is static on entry and a later tick reveals o
         (part) => part.segment,
       ),
     );
-    expect(f.reveals.map((item) => item.delay)).toEqual([0, 18, 36, 54, 72, 90, 108, 126, 144]);
   } finally {
     await f.close();
   }
@@ -474,7 +513,7 @@ test('history, cache resume, corrections and reduced motion never replay old tex
     const originalCount = f.reveals.length;
     f.reduce(true);
     expect(f.highlights.size).toBe(0);
-    expect(f.animations.some((animation) => animation.cancelled)).toBe(true);
+    expect(f.frames.size).toBe(0);
     expect(f.listeners.size).toBe(0);
     source += '减少动态效果';
     await f.render(source);

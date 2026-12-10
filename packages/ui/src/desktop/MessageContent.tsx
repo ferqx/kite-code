@@ -28,14 +28,18 @@ import { useConversationReadActive } from '../conversation-activity';
 import { NativeButton } from './components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { FileTypeIcon } from './FileTypeIcon';
-import { incrementalMarkdown, incrementalMarkdownComponents } from './incremental-markdown';
+import {
+  incrementalMarkdown,
+  incrementalMarkdownComponents,
+  StreamingTextRevealContext,
+} from './incremental-markdown';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock';
 import { desktopMarkdownSemantics, markdownFileLineReference } from './markdown-extensions';
 import { desktopKatexOptions, wrapMarkdownMath } from './markdown-math';
 import { type PreparedDesktopMarkdown, reuseDesktopMarkdownParse } from './markdown-parse-cache';
 import { outputFileFormat } from './output-file-format';
-
 import { decorateInlineCapabilities, type InlinePromptMention } from './prompt-capability-mentions';
+import { StreamingTextReveal } from './streaming-text-reveal';
 import { decorateWebSearchAnchors, type WebSearchAnchor } from './web-search-citations';
 
 type MarkdownNode = {
@@ -411,6 +415,7 @@ const MarkdownContent = memo(function MarkdownContent({
   readActive: boolean;
 }) {
   const prefix = `md-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-`;
+  const [reveal] = useState(() => new StreamingTextReveal());
   const committed = useRef<{ text: string; streaming?: boolean } | undefined>(undefined);
   const previous = committed.current;
   const revealAfter =
@@ -429,16 +434,24 @@ const MarkdownContent = memo(function MarkdownContent({
       committed.current = undefined;
     };
   }, [text, streaming]);
+  useLayoutEffect(() => () => reveal.clear(), [reveal]);
+  useLayoutEffect(() => {
+    if (streaming === undefined || (revealAfter === undefined && previous?.text !== text))
+      reveal.clear();
+    else if (previous?.text !== text) reveal.finishAppend();
+  }, [previous?.text, reveal, revealAfter, streaming, text]);
   return (
     <div className="typeset typeset-chat">
-      <MarkdownDocument
-        webSearchAnchors={webSearchAnchors}
-        inlineMentions={inlineMentions}
-        text={text}
-        prepared={prepared}
-        prefix={prefix}
-        revealAfter={revealAfter}
-      />
+      <StreamingTextRevealContext value={reveal}>
+        <MarkdownDocument
+          webSearchAnchors={webSearchAnchors}
+          inlineMentions={inlineMentions}
+          text={text}
+          prepared={prepared}
+          prefix={prefix}
+          revealAfter={revealAfter}
+        />
+      </StreamingTextRevealContext>
     </div>
   );
 });

@@ -7,34 +7,39 @@ import react from '@vitejs/plugin-react';
 import { _electron, chromium, type ElectronApplication, type Page } from 'playwright';
 import { build } from 'vite';
 import type {} from './render-performance-browser.fixture';
+import { auditStreamingTail } from './streaming-tail-browser-audit.fixture';
 
 const directory = import.meta.dir;
 const cache = path.resolve(directory, '../../../.cache');
 mkdirSync(cache, { recursive: true });
 const artifact = mkdtempSync(path.join(cache, 'streaming-render-'));
-const output = path.join(artifact, 'dist');
+const preparedRenderer = process.argv.find((arg) => arg.startsWith('--renderer-dist='))?.slice(16);
+const output = preparedRenderer ? path.resolve(preparedRenderer) : path.join(artifact, 'dist');
+const paceOnly = process.argv.includes('--pace');
+const baseline = process.argv.includes('--baseline');
 const observe = process.argv.includes('--observe');
 const electronMode = process.argv.includes('--electron');
-await build({
-  root: path.dirname(directory),
-  configFile: false,
-  envFile: false,
-  plugins: [react(), tailwindcss()],
-  base: './',
-  logLevel: 'error',
-  define: { __KITE_DESKTOP_TEST_DIAGNOSTICS__: 'false', 'process.env.NODE_ENV': '"production"' },
-  build: {
-    outDir: output,
-    emptyOutDir: false,
-    lib: {
-      entry: path.join(directory, 'render-performance-browser.fixture.tsx'),
-      formats: ['es'],
-      fileName: 'fixture',
-      cssFileName: 'fixture',
+if (!preparedRenderer)
+  await build({
+    root: path.dirname(directory),
+    configFile: false,
+    envFile: false,
+    plugins: [react(), tailwindcss()],
+    base: './',
+    logLevel: 'error',
+    define: { __KITE_DESKTOP_TEST_DIAGNOSTICS__: 'false', 'process.env.NODE_ENV': '"production"' },
+    build: {
+      outDir: output,
+      emptyOutDir: false,
+      lib: {
+        entry: path.join(directory, 'render-performance-browser.fixture.tsx'),
+        formats: ['es'],
+        fileName: 'fixture',
+        cssFileName: 'fixture',
+      },
+      target: 'esnext',
     },
-    target: 'esnext',
-  },
-});
+  });
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
@@ -54,7 +59,7 @@ const server = Bun.serve({
 });
 
 type Audit = {
-  animations: { text: string; time: number; delay: number }[];
+  reveals: { text: string; time: number }[];
   appends: { text: string; issued: number; visible?: number }[];
   frames: {
     time: number;
@@ -66,6 +71,8 @@ type Audit = {
     reading: boolean;
   }[];
   mutations: string[];
+  completionLayouts?: { time: number; extent: number; bottom: number }[];
+  completionObserver?: ResizeObserver;
   body?: Element;
   stable: Element[];
 };
@@ -90,14 +97,19 @@ const checkpoint = async (stage: string) => {
   if (observe) await new Promise<void>((resolve) => process.stdin.once('data', () => resolve()));
 };
 try {
-  const variants = observe
-    ? [{ width: 1280, dark: false, reduced: false }]
-    : [
+  const variants = paceOnly
+    ? [
         { width: 1280, dark: false, reduced: false },
-        { width: 800, dark: false, reduced: false },
-        { width: 1280, dark: true, reduced: false },
-        { width: 800, dark: true, reduced: true },
-      ];
+        { width: 800, dark: true, reduced: false },
+      ]
+    : observe
+      ? [{ width: 1280, dark: false, reduced: false }]
+      : [
+          { width: 1280, dark: false, reduced: false },
+          { width: 800, dark: false, reduced: false },
+          { width: 1280, dark: true, reduced: false },
+          { width: 800, dark: true, reduced: true },
+        ];
   for (const variant of variants) {
     const label = `${variant.width}-${variant.dark ? 'dark' : 'light'}-${variant.reduced ? 'reduced' : 'motion'}`;
     let page: Page;
@@ -137,32 +149,49 @@ try {
     currentPage = page;
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.addInitScript(() => {
-      window.streamAudit = { animations: [], appends: [], frames: [], mutations: [], stable: [] };
-      const paintRange = (name: string, range: AbstractRange) => {
-        const source = [...document.querySelectorAll('style')]
-          .map((style) => style.textContent ?? '')
-          .find((text) => text.includes(`::highlight(${name})`));
-        const at = Number(
-          source
-            ?.slice(source.indexOf(`::highlight(${name})`))
-            .match(/--kite-reveal-time\) - ([\d.]+)/)?.[1],
-        );
-        const origin = range.startContainer.parentElement!;
-        return { at, origin };
-      };
+    await page.addInitScript((disabled) => {
+      if (disabled) return;
+      window.streamAudit = { reveals: [], appends: [], frames: [], mutations: [], stable: [] };
+      const seen = new WeakMap<Node, Set<number>>();
+      const entryLevels = new WeakSet<Highlight>();
       const setHighlight = CSS.highlights.set.bind(CSS.highlights);
       CSS.highlights.set = (name, highlight) => {
-        if (name.startsWith('kite-reveal-') && !CSS.highlights.has(name))
-          for (const range of highlight) {
-            const { at, origin } = paintRange(name, range);
-            window.streamAudit.animations.push({
-              text: range.startContainer.textContent!.slice(range.startOffset, range.endOffset),
-              time: performance.now(),
-              delay: at - Number(origin.style.getPropertyValue('--kite-reveal-time')),
-            });
-          }
+        if (name.startsWith('kite-reveal-')) entryLevels.add(highlight);
         return setHighlight(name, highlight);
+      };
+      const pending: { node: Node; offset: number; text: string; time: number }[] = [];
+      const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      const add = Highlight.prototype.add;
+      Highlight.prototype.add = function (range) {
+        if (entryLevels.has(this)) {
+          const node = range.startContainer;
+          let offsets = seen.get(node);
+          if (!offsets) {
+            offsets = new Set();
+            seen.set(node, offsets);
+          }
+          if (!pending.length)
+            queueMicrotask(() => {
+              pending.sort((a, b) =>
+                a.node === b.node
+                  ? a.offset - b.offset
+                  : a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING
+                    ? -1
+                    : 1,
+              );
+              window.streamAudit.reveals.push(
+                ...pending.splice(0).map(({ text, time }) => ({ text, time })),
+              );
+            });
+          const text = (node as Text).data.slice(range.startOffset, range.endOffset);
+          for (const part of graphemes.segment(text)) {
+            const offset = range.startOffset + part.index;
+            if (offsets.has(offset)) continue;
+            offsets.add(offset);
+            pending.push({ node, offset, text: part.segment, time: performance.now() });
+          }
+        }
+        return add.call(this, range);
       };
       const sample = () => {
         const viewport = document.querySelector<HTMLElement>('.conversation-viewport');
@@ -196,7 +225,7 @@ try {
         requestAnimationFrame(() => setTimeout(sample, 0));
       };
       requestAnimationFrame(sample);
-    });
+    }, paceOnly);
     await page.goto(`${server.url}?turns=8`);
     const select = (id: string) =>
       page.getByRole('button', { name: `Session ${id.toUpperCase()}`, exact: true }).click();
@@ -212,12 +241,25 @@ try {
     await select('a');
     await ready('a', 'TAIL-A-0');
     await page.waitForTimeout(300);
+    if (paceOnly) {
+      report.cases.push({
+        label,
+        ...(await auditStreamingTail(page, artifact, label, baseline)),
+      });
+      assert.deepEqual(errors, []);
+      await Bun.write(path.join(artifact, 'report.json'), JSON.stringify(report, null, 2));
+      await checkpoint(`${label}:pace-complete`);
+      if (electron) await electron.close();
+      else await page.close();
+      electron = undefined;
+      continue;
+    }
     assert.equal(
       await page.getByRole('alert').count(),
       0,
       'isolated Session lacks its sealed model protocol',
     );
-    assert.equal(await page.evaluate(() => window.streamAudit.animations.length), 0);
+    assert.equal(await page.evaluate(() => window.streamAudit.reveals.length), 0);
     await page.evaluate(() => {
       const audit = window.streamAudit;
       audit.body = [...document.querySelectorAll('.conversation-viewport .typeset-chat')].at(-1)!;
@@ -303,31 +345,16 @@ try {
     }
     await append('\n\n新段落中有 **强调**，以及中文和 emoji 👩🏽‍💻。');
     await page.waitForTimeout(280);
-    const animationCount = await page.evaluate(() => window.streamAudit.animations.length);
+    const revealCount = await page.evaluate(() => window.streamAudit.reveals.length);
     assert.equal(
-      variant.reduced ? animationCount === 0 : animationCount > 0,
+      variant.reduced ? revealCount === 0 : revealCount > 0,
       true,
       'expected live text reveal',
     );
-    if (!variant.reduced) {
-      const animations = await page.evaluate(() => window.streamAudit.animations);
-      assert.ok(
-        animations.every(
-          (animation) =>
-            [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(animation.text)]
-              .length === 1,
-        ),
-        'a whole chunk animated together',
-      );
-      assert.ok(
-        animations.some((animation) => animation.delay > 0),
-        'characters were not staggered',
-      );
-      assert.ok(
-        animations.every((animation) => animation.delay <= 180.000001),
-        'reveal backlog exceeded its bound',
-      );
-    }
+    assert.ok(
+      await page.evaluate(() => CSS.highlights.size <= 6),
+      'the reply exceeded the reusable highlight count',
+    );
     assert.deepEqual(
       await page.evaluate(() => window.streamAudit.mutations),
       [],
@@ -376,12 +403,12 @@ try {
     await checkpoint(`${label}:manual`);
     await select('b');
     await ready('b', 'TAIL-B-0');
-    const beforeReturn = await page.evaluate(() => window.streamAudit.animations.length);
+    const beforeReturn = await page.evaluate(() => window.streamAudit.reveals.length);
     await select('a');
     await ready('a', '连续新增第8段');
     await page.waitForTimeout(300);
     assert.equal(
-      await page.evaluate(() => window.streamAudit.animations.length),
+      await page.evaluate(() => window.streamAudit.reveals.length),
       beforeReturn,
       'cached return replayed reveal',
     );
@@ -405,28 +432,45 @@ try {
       'reconnect moved the reading position',
     );
     await page.screenshot({ path: path.join(artifact, `${label}-reconnected.png`) });
-    await viewport.evaluate((node) => {
-      node.scrollTop = node.scrollHeight;
-    });
+    await page.getByRole('button', { name: '回到最新消息' }).click();
     await page.waitForTimeout(100);
     const completionStart = await page.evaluate(() => window.streamAudit.frames.length);
+    await viewport.evaluate((element) => {
+      const audit = window.streamAudit;
+      audit.completionLayouts = [];
+      audit.completionObserver = new ResizeObserver(() => {
+        const extent = element.scrollHeight - element.clientHeight;
+        audit.completionLayouts!.push({
+          time: performance.now(),
+          extent,
+          bottom: extent - element.scrollTop,
+        });
+      });
+      // Register after the conversation's own observer. These samples see the
+      // scroll position after its pre-paint resize handling.
+      audit.completionObserver.observe(element.querySelector('.reading-column')!);
+    });
     await page.evaluate(() => window.renderPerformanceFixture.settle());
     await page.waitForFunction(() => !document.querySelector('.agent-turn-running'));
     await page.waitForTimeout(300);
-    const audit = await page.evaluate(() => ({
-      animations: window.streamAudit.animations,
-      appends: window.streamAudit.appends,
-      frames: window.streamAudit.frames,
-      mutations: window.streamAudit.mutations,
-      overflow: document.documentElement.scrollWidth > innerWidth,
-      bodyFits: [...document.querySelectorAll('.conversation-viewport .typeset-chat')].every(
-        (body) => {
-          const rect = body.getBoundingClientRect();
-          const viewport = body.closest('.conversation-viewport')!.getBoundingClientRect();
-          return rect.left >= viewport.left && rect.right <= viewport.right + 1;
-        },
-      ),
-    }));
+    const audit = await page.evaluate(() => {
+      window.streamAudit.completionObserver?.disconnect();
+      return {
+        reveals: window.streamAudit.reveals,
+        appends: window.streamAudit.appends,
+        frames: window.streamAudit.frames,
+        mutations: window.streamAudit.mutations,
+        completionLayouts: window.streamAudit.completionLayouts ?? [],
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        bodyFits: [...document.querySelectorAll('.conversation-viewport .typeset-chat')].every(
+          (body) => {
+            const rect = body.getBoundingClientRect();
+            const viewport = body.closest('.conversation-viewport')!.getBoundingClientRect();
+            return rect.left >= viewport.left && rect.right <= viewport.right + 1;
+          },
+        ),
+      };
+    });
     assert.equal(audit.overflow, false);
     assert.equal(audit.bodyFits, true, 'message body clipped in the supported desktop window');
     assert.deepEqual(errors, []);
@@ -438,9 +482,24 @@ try {
       audit.appends.every((append) => append.visible !== undefined),
       'an append never became visible',
     );
+    const completionFrames = audit.frames.slice(completionStart);
+    assert.ok(audit.completionLayouts.length >= 2, 'completion did not observe layout changes');
     assert.ok(
-      audit.frames.slice(completionStart).every((frame) => Math.abs(frame.bottom) <= 1),
-      'completion lost follow',
+      audit.completionLayouts.every(({ bottom }) => Math.abs(bottom) <= 1),
+      'completion lost follow after resize delivery',
+    );
+    assert.ok(
+      completionFrames.every(
+        (frame, index) =>
+          Math.abs(frame.bottom) <= 1 ||
+          audit.completionLayouts.some(
+            (layout) =>
+              layout.time >= frame.time &&
+              layout.time <= (completionFrames[index + 1]?.time ?? frame.time) &&
+              Math.abs(layout.extent - frame.top - frame.bottom) <= 1,
+          ),
+      ),
+      'completion left the viewport away from the bottom across a frame',
     );
     if (!variant.reduced)
       assert.ok(
@@ -449,11 +508,11 @@ try {
             frame.opacity.some((opacity) => opacity > 0.25 && opacity < 1) &&
             frame.opacity.some((opacity) => opacity === 0),
         ),
-        'no observed per-character progression',
+        'no observed single-tail opacity progression',
       );
     await page.screenshot({ path: path.join(artifact, `${label}-complete.png`) });
     await page.evaluate(() => {
-      window.streamAudit.animations = [];
+      window.streamAudit.reveals = [];
       window.streamAudit.frames = [];
       window.renderPerformanceFixture.automaticBody('mount');
     });
@@ -466,7 +525,7 @@ try {
         window.renderPerformanceFixture.automaticState().first,
     );
     assert.equal(
-      await page.evaluate(() => window.streamAudit.animations.length),
+      await page.evaluate(() => window.streamAudit.reveals.length),
       0,
       'initial automatic full body replayed history',
     );
@@ -498,12 +557,12 @@ try {
     await page.screenshot({ path: path.join(artifact, `${label}-automatic-fade.png`) });
     await page.waitForTimeout(420);
     const automatic = await page.evaluate(() => ({
-      animations: window.streamAudit.animations,
+      reveals: window.streamAudit.reveals,
       frames: window.streamAudit.frames,
       state: window.renderPerformanceFixture.automaticState(),
     }));
     assert.equal(
-      automatic.animations.map((animation) => animation.text).join(''),
+      automatic.reveals.map((animation) => animation.text).join(''),
       variant.reduced ? '' : '，逐字新增🙂',
     );
     assert.equal(automatic.state.copied, automatic.state.second);
@@ -584,7 +643,7 @@ try {
     report.cases.push({
       label,
       wrappingChecks,
-      animationCount,
+      revealCount,
       manual,
       errors,
       streamingReads,
@@ -604,13 +663,15 @@ try {
   await currentPage?.screenshot({ path: path.join(artifact, 'failure.png') }).catch(() => {});
   report.cases.push({
     error: String(error),
-    audit: await currentPage
-      ?.evaluate(() => ({
-        animations: window.streamAudit.animations,
-        frames: window.streamAudit.frames,
-        mutations: window.streamAudit.mutations,
-      }))
-      .catch(() => undefined),
+    audit:
+      !paceOnly &&
+      (await currentPage
+        ?.evaluate(() => ({
+          reveals: window.streamAudit.reveals,
+          frames: window.streamAudit.frames,
+          mutations: window.streamAudit.mutations,
+        }))
+        .catch(() => undefined)),
   });
   await Bun.write(path.join(artifact, 'report.json'), JSON.stringify(report, null, 2));
   throw error;

@@ -108,6 +108,7 @@ test('custom message code copies exact host text, retries failures and rejects p
   const keys = [
     'window',
     'document',
+    'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
     'requestAnimationFrame',
@@ -119,6 +120,7 @@ test('custom message code copies exact host text, retries failures and rejects p
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -220,6 +222,7 @@ test('actual Conversation exposes code copy only for its verified final copy and
   const keys = [
     'window',
     'document',
+    'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
     'requestAnimationFrame',
@@ -231,6 +234,7 @@ test('actual Conversation exposes code copy only for its verified final copy and
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),

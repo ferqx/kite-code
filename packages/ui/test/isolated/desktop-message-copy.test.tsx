@@ -15,6 +15,7 @@ test('select all belongs to one visible conversation and preserves editor shortc
   const keys = [
     'window',
     'document',
+    'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
     'requestAnimationFrame',
@@ -26,6 +27,7 @@ test('select all belongs to one visible conversation and preserves editor shortc
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -110,6 +112,7 @@ test('actual Conversation copies only original settled user and host-confirmed f
   const keys = [
     'window',
     'document',
+    'HTMLElement',
     'navigator',
     'MutationObserver',
     'IS_REACT_ACT_ENVIRONMENT',
@@ -123,6 +126,7 @@ test('actual Conversation copies only original settled user and host-confirmed f
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
     navigator: dom.window.navigator,
     MutationObserver: dom.window.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,

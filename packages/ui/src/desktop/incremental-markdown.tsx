@@ -1,7 +1,7 @@
-import { memo, type ReactNode, useLayoutEffect, useRef } from 'react';
+import { createContext, memo, type ReactNode, useContext, useLayoutEffect, useRef } from 'react';
 import type { Components, ExtraProps } from 'react-markdown';
 import { isClosedDiagramFence } from './markdown-diagram';
-import { StreamingTextReveal } from './streaming-text-reveal';
+import { isGraphemeBoundary, type StreamingTextReveal } from './streaming-text-reveal';
 
 type Node = {
   type: string;
@@ -12,10 +12,7 @@ type Node = {
   data?: Record<string, unknown>;
   position?: { start: { offset?: number }; end: { offset?: number } };
 };
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-const REVEAL_STEP_MS = 18;
-const MAX_REVEAL_DELAY_MS = 180;
-const characters = (text: string) => [...graphemes.segment(text)].map(({ segment }) => segment);
+export const StreamingTextRevealContext = createContext<StreamingTextReveal | undefined>(undefined);
 
 /** Source locations and reveal hints do not change an already rendered element. */
 function sameMarkup(left: unknown, right: unknown): boolean {
@@ -42,34 +39,50 @@ const MarkdownText = memo(
   function MarkdownText({
     children,
     revealFrom,
-    revealDelay = 0,
-    revealStep = REVEAL_STEP_MS,
+    revealReset,
   }: {
     children?: ReactNode;
     revealFrom?: number;
-    revealDelay?: number;
-    revealStep?: number;
+    revealReset?: boolean;
   }) {
     const text = typeof children === 'string' ? children : '';
     // The owner appends CharacterData without replacing the reader's existing text ranges.
     const initial = useRef(text);
     const element = useRef<HTMLSpanElement>(null);
-    const reveal = useRef<StreamingTextReveal | undefined>(undefined);
-    useLayoutEffect(() => () => reveal.current?.dispose(), []);
+    const committed = useRef<string | undefined>(undefined);
+    const reveal = useContext(StreamingTextRevealContext);
     useLayoutEffect(() => {
-      if (!element.current) return;
-      reveal.current ??= new StreamingTextReveal(element.current);
-      const boundary =
-        revealFrom === undefined
-          ? undefined
-          : graphemes.segment(text).containing(revealFrom)?.index;
-      reveal.current.update(
-        text,
-        boundary === revealFrom ? revealFrom : undefined,
-        revealDelay,
-        revealStep,
-      );
-    }, [text, revealFrom, revealDelay, revealStep]);
+      const node = element.current?.firstChild as Text | null;
+      return () => {
+        if (node) reveal?.invalidate(node);
+      };
+    }, [reveal]);
+    useLayoutEffect(() => {
+      const node = element.current?.firstChild as Text | null;
+      if (!node) return;
+      const previous = committed.current;
+      committed.current = text;
+      if (node.data !== text) {
+        if (text.startsWith(node.data)) node.appendData(text.slice(node.length));
+        else node.data = text;
+      }
+      if (!reveal || previous === text) return;
+      if (
+        previous !== undefined &&
+        (!text.startsWith(previous) || !isGraphemeBoundary(text, previous.length))
+      ) {
+        reveal.invalidate(node);
+        return;
+      }
+      if (
+        revealFrom !== undefined &&
+        revealFrom >= (previous?.length ?? 0) &&
+        isGraphemeBoundary(text, revealFrom)
+      ) {
+        if (revealReset) reveal.clear();
+        reveal.append(node, revealFrom);
+      }
+    }, [text, revealFrom, revealReset, reveal]);
     return <span ref={element}>{initial.current}</span>;
   },
   (previous, next) => previous.children === next.children,
@@ -89,39 +102,34 @@ export function incrementalMarkdown({
   revealAfter?: number;
 }) {
   return (tree: Node) => {
-    let revealIndex = 0;
-    // Share ordering across inline Markdown nodes; large batches finish within 420ms.
-    const step = Math.min(
-      REVEAL_STEP_MS,
-      MAX_REVEAL_DELAY_MS /
-        Math.max(
-          1,
-          characters(revealAfter === undefined ? '' : source.slice(revealAfter)).length - 1,
-        ),
-    );
+    let reset = false;
+    const tail: { revealFrom?: number; revealReset?: boolean }[] = [];
+    const showImmediately = () => {
+      // A visible code span or another non-animated result ends the preceding tail.
+      for (const hints of tail) hints.revealFrom = hints.revealReset = undefined;
+      tail.length = 0;
+      reset = true;
+    };
     const wrap = (node: Node): Node => {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      const appended = revealAfter !== undefined && end !== undefined && end > revealAfter;
       if (node.type === 'text') {
         // Formatting whitespace between list/table blocks cannot contain an inline element.
         if (!node.value?.trim()) return node;
-        const start = node.position?.start.offset,
-          end = node.position?.end.offset;
         const suffix =
-          revealAfter !== undefined && start !== undefined && end !== undefined && end > revealAfter
-            ? source.slice(Math.max(start, revealAfter), end)
-            : '';
+          appended && start !== undefined ? source.slice(Math.max(start, revealAfter), end) : '';
         const revealFrom =
           suffix && node.value?.endsWith(suffix) ? node.value.length - suffix.length : undefined;
-        const revealDelay = revealFrom === undefined ? undefined : revealIndex * step;
-        if (revealFrom !== undefined)
-          revealIndex += characters(node.value!.slice(revealFrom)).length;
+        const hints: (typeof tail)[number] = { revealFrom };
+        if (revealFrom !== undefined) {
+          if (reset && !tail.length) hints.revealReset = true;
+          tail.push(hints);
+        } else if (appended) showImmediately();
         return {
           type: 'element',
           tagName: 'kite-markdown-text',
-          properties: {
-            revealFrom,
-            revealDelay,
-            revealStep: revealFrom === undefined ? undefined : step,
-          },
+          properties: hints,
           children: [node],
         };
       }
@@ -131,11 +139,16 @@ export function incrementalMarkdown({
       // Code adapters consume literal children; KaTeX owns its generated math subtree.
       const classes = node.properties?.className;
       if (
-        node.tagName !== 'pre' &&
-        node.tagName !== 'code' &&
-        !(Array.isArray(classes) && classes.includes('katex'))
-      )
+        node.tagName === 'pre' ||
+        node.tagName === 'code' ||
+        node.tagName === 'img' ||
+        node.tagName === 'hr' ||
+        (Array.isArray(classes) && classes.includes('katex'))
+      ) {
+        if (appended) showImmediately();
+      } else {
         node.children = node.children?.map(wrap);
+      }
       return {
         type: 'element',
         tagName: 'kite-markdown-element',

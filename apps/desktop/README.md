@@ -574,7 +574,7 @@ Windows 的系统浏览器外链、默认应用及工作区目录共用[桌面�
 
 2026-10-23，Windows x64／Bun1.4.3、Chrome155.0.8059.85、`7af0dee6b` 加本次附件工作树：[图片浏览器夹具](test/image-previews-browser-runner.fixture.ts)的 `--attachments --observe` 在生产组件与样式中逐步观察深浅主题×1280／390px的发送占位→保存预览、滚动两端→键盘回翻、刷新→缓存切回、失败→仅附件→重开；正文位置、消息顺序、时间／复制数量和横向溢出均核对。发现并修正仅附件消息被空正文过滤、失败边框跨附件和窄屏焦点裁切；最终 `--attachments` 四组通过，并补核重开图片就绪与焦点轮廓。[首条消息DOM回归](test/isolated/native-new-conversation-dom.test.tsx)70项通过，包含文字＋文件／仅文件的延迟选择与历史接管；图片读取、输入附件、消息复制及阅读滚动定向回归通过。此为隔离生产组件及受控桥接验收，未取得本轮完整安装版Electron、真实模型或其他平台资格；既有嵌套 `@keyframes` 编译提示保留。本机原始证据已缺失。
 
-消息内容通过[共享 Markdown renderer](../../packages/ui/README.md#markdown-消息内容)显示 Mermaid、语法高亮／diff、提示块、公式及消息内标题／脚注跳转。主消息、子详情与后台正文沿原 `NativeModelOutputMessage` 复用；本文不扩展 Web 或 TUI 的独立展示能力。正文绘制沿共享 `StaticRange` 快照保留逐字素渐显；追加时重核每个绘制范围，不把绘制范围登记成随所有文字变更同步维护的live Range，原连续Text节点与用户选区保持。同一Document的待绘制节点先集中读来源颜色，再发布原逐字绘制，避免跨节点交错强制重算样式；同步正文、独立时序及隐藏／纠正／释放后的失效边界保持。公式语法已加入 Worker 的同一固定 parser，图表／KaTeX排版留在 renderer；纯Worker入口不引入DOM或可视化库，原CSP、Main IPC、完整正文核验与复制资格保持。
+消息内容通过[共享 Markdown renderer](../../packages/ui/README.md#markdown-消息内容)显示 Mermaid、语法高亮／diff、提示块、公式及消息内标题／脚注跳转。主消息、子详情与后台正文沿原 `NativeModelOutputMessage` 复用；本文不扩展 Web 或 TUI 的独立展示能力。普通流式正文每条回复共用一个渐显进度，跨行内节点及换行继续向前。共享渲染器以六组可复用的 `StaticRange` 绘制范围保持连续 Text 与原用户选区。较早的正文随到达速度加快而先显示，绘制只覆盖短尾部。公式语法已加入 Worker 的同一固定 parser，图表／KaTeX排版留在 renderer；纯Worker入口不引入DOM或可视化库，原CSP、Main IPC、完整正文核验与复制资格保持。
 
 2026-10-25，macOS arm64／Bun1.4.2、Chrome155.0.8059.86、`ccd1201d5`加本次样式工作树：`bun apps/desktop/test/markdown-content-browser-runner.fixture.ts`通过1280／390px及深浅主题，核代码底色／无外框、行内代码小圆角／无底线、引用、五类提示图标和标题、链接悬停／键盘聚焦、输入编辑、准确源码复制与原图表恢复。五类提示标题对实际合成底色均至少4.5:1；表格原字号、内边距、网格与透明表头保持。实际浏览器逐步观察深浅切换、图表生成、流式开始→追加→完成及390px换行；同一500px视口下表格的样式和几何与改动前完全一致，代码和行内代码的原节点在追加／完成后保留。原`bun apps/desktop/test/streaming-render-browser-runner.fixture.ts`四组场景通过，核选区、手动阅读、缓存返回和完成状态，仅后续链接优先级与提示标题配色由前述内容夹具重新构建核实，未改变流式管线。六个Markdown／代码复制／正文复制／输入编辑／流式／滚动回归逐文件独立运行通过27项／1073断言，UI与Desktop typecheck、定向Biome及文档结构／影响检查通过。此为隔离生产组件与受控Native桥接验证，未重验完整安装版Electron或真实Service／模型；既有嵌套`@keyframes`编译提示保留。本机原始证据已缺失。
 
@@ -1595,6 +1595,15 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 ## 会话消息渲染验证
 
+[流式浏览器夹具](test/streaming-render-browser-runner.fixture.ts)的 `--electron --pace` 在隔离 Electron 实窗加载生产渲染器和样式，以受控历史桥向同一活动回复按低速、高速、停顿→突发、跨行 Markdown 四种节奏交付内容。逐帧核对字素亮度顺序、原颜色、实际跨行尾部、正文一次接管和跟随末尾。性能组关闭逐帧颜色探针并各自采三轮，记录绘制范围写入、活跃 Highlight、帧间隔及长任务。可用 `--baseline --renderer-dist=<旧渲染器构建目录>` 对照旧版。无 `--pace` 时沿原流程继续核对手动阅读、重连、切回缓存、首次及末次交接和减少动态效果。
+
+2026-12-10，macOS arm64、Electron 44.3.0／Chromium 152.0.7977.78。旧 `edb443af0` 和候选均用 1280px 浅色、800px 深色窗口。同一组四种节奏中候选采得 1,161 帧，较晚文字抢先变亮、已亮正文回暗和分离渐显段均为零。800px 的活动尾部实际跨至三行，粗体、链接前景、阅读位置和原正文保持，窄窗额外记录 22 张合成过程帧。完整交互另有四组共 2,238 帧，核对缓存、重连、400px 手动阅读位置、完成接管和减少动态效果。完成采样同时核对尺寸观察回调之后的滚动读数，避免把新几何已提交、绘制前跟随回调尚未交付的读数当成显示帧。
+
+800px 每项取三轮中位数。高速 30 批×48 字的范围写入由 9,321 次到 227 次，活跃 Highlight 峰值由 389 到 6，渲染器任务累计耗时由 1,745.1ms 到 890.5ms，帧间隔 P95 由 33.3ms 到 16.7ms。停顿后突发的范围写入由 2,384 次到 226 次，帧间隔 P95 由 25.0ms 到 16.7ms。低速帧间隔约 16.7ms；混合 Markdown 的帧间隔 P95 由 25.0ms 到 33.3ms，累计渲染器任务由 523.4ms 到 483.9ms。1280px 高速及突发方向一致，混合 Markdown 的 P95 同样上升。范围为实际 Electron 窗口中的生产渲染器与本地受控历史桥。
+
+同日继续对照上一版共享尾部与仅匹配活动文字节点的版本。800px 深色窗口以每 65ms 追加混排文字连续采集 24 次，Chromium 轨迹中单次样式重算的计入元素峰值由 2,487 到 1,209，累计样式重算由 959.8ms 到 818.0ms，范围写入为 758 与 757 次。另按原四种节奏各采三轮，800px 混排帧间隔 P95 中位数由 33.3ms 到 25.0ms，样式重算累计耗时由 382.7ms 到 304.6ms，渲染器任务累计由 511.2ms 到 416.0ms。1280px 混排帧间隔 P95 均为 25.0ms，样式重算由 363.0ms 到 311.0ms。其余三种节奏的 P95 均约 16.7ms。新版本在两种宽度的 1,178 帧里，只有属于当前尾部的文字节点匹配高亮规则，跨行和链接颜色正确，未出现抢先变亮、回暗或分离尾部。完整 Electron 交互四组复验通过。
+
+
 工具历史在 [NativeToolPresentation](src/native-tool-messages.tsx) 保留同一范围内已核实的终态展示对象。工具自身回执变更时按原身份更新。展示事实或工具顺序实质变化时核算快照预算，回复分片和会话切换沿用已核快照。历史工具渲染按原消息身份取得已核事实。折叠详情和悬停准备见 [共享 ToolActivity](../../packages/ui/README.md#原桌面展示层)。
 
 2026-12-09，Windows 同机隔离安装 `4e83dd3c` 和 `103b1d55`，启动后首次打开各有 600 轮的测试会话。两个会话共 2,392 条已保存的工具回执。会话就绪后固定等待 2 秒再切换，两版各测 8 次。首次打开单样本为 4,423 → 4,469 ms，热切回 P50／P95 为 565／621 → 566／741 ms，锚点偏移均为 0 物理像素，采样未出现加载、串会话或重复内容。快速连续切换的独立对照首次打开单样本为 5,115 → 4,418 ms，热切回 P50／P95 为 92／371 → 79／342 ms，原锚点偏移为 0。这项测量覆盖真实存档历史切换。活跃回复时终态 Shell 正文保留、零重复读取和原回执修订接管另由 [工具 DOM 回归](test/isolated/native-tool-messages-dom.test.tsx) 核对。
@@ -1799,7 +1808,7 @@ Windows 的[导航与草稿回归](test/session-navigation-browser-cases.fixture
 
 [NativeModelOutputMessage](src/native-model-output-message.tsx)为未暂停的assistant预览传递`streaming`：incomplete为true，完成预览为false；显式完整读取不传此标记。正文来源、完整读取证明、复制与当前操作准入保持原链路；用户消息、已完成历史与独立Web／TUI不启用该效果。共享展示层的元素memo与追加文字渐显归[UI owner](../../packages/ui/README.md#markdown-消息内容)。[流式浏览器runner](test/streaming-render-browser-runner.fixture.ts)沿现有隔离[NativeDesktop夹具](test/render-performance-browser.fixture.tsx)加载生产编译CSS，记录每帧文字、状态、滚动及透明度，核稳定块零正文DOM变更、连续追加、完成、缓存返回及减少动态效果；夹具入口和控制只存在于测试制品，正式诊断构建值关闭。执行`bun run apps/desktop/test/streaming-render-browser-runner.fixture.ts`，。本机原始证据已缺失。
 
-同一runner为读取注入45ms跨任务延迟；`--electron`在独立临时数据目录启动沙箱Electron窗口，运行生产renderer和隔离bridge，不读取用户Store。普通流式阶段只允许首轮完整基线，其后每次读取仅返回更新消息，不能闪现历史`aria-busy`；切换返回及模拟重连则必须观察完整校准中间状态。记录每次通知到对应文字第一次进入DOM的时间，逐字渐显不阻塞正文提交。当前[NativeHistory](src/native-history.ts)的持久变更协议见下文；Main收到正文事件直接唤起增量读取，跳过View刷新合并窗口，模型端保存合并及其他元数据刷新的节流未调整。
+同一runner为读取注入45ms跨任务延迟；`--electron`在独立临时数据目录启动沙箱Electron窗口，运行生产renderer和隔离bridge，不读取用户Store。普通流式阶段只允许首轮完整基线，其后每次读取仅返回更新消息，不能闪现历史`aria-busy`；切换返回及模拟重连则必须观察完整校准中间状态。记录每次通知到对应文字第一次进入DOM的时间，渐显只改变绘制颜色，正文同步提交。当前[NativeHistory](src/native-history.ts)的持久变更协议见下文；Main收到正文事件直接唤起增量读取，跳过View刷新合并窗口，模型端保存合并及其他元数据刷新的节流未调整。
 
 2026-10-24，Windows x64／Bun1.4.3／`fb3989b47`加当前工作树：最终逐字渐显的四组Electron44.3.0／Chromium152.0.7977.78窗口共2982帧，普通三组各219个独立字素动画，减少动态效果0个；每批跨行内节点有序错开，观察到部分字已淡入而后字仍透明。每组正常流式阶段1次基线后13次增量、每次只返回1条更新消息，无history loading；切换B、返回A和模拟重连各增加一次完整基线。稳定块正文DOM变更0、400px阅读位置保持，完成后跟随，无裁剪或脚本错误。56次追加注入45ms读取后的DOM展示均值58.6–61.3ms，各组P95为63.3–66.7ms；不是实际用户Service延迟，也不等待420ms内的动画结束。已逐阶段检查流式、手动阅读、缓存、重连与完成。本机原始证据已缺失。
 
