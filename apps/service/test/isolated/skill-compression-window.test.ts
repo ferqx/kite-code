@@ -487,7 +487,7 @@ test('the published minimum compression window keeps optional covered Skill reso
       if (summarizing) {
         summaries++;
         // Leave room for the required context framing, but not the optional resource.
-        yield { type: 'text_delta', text: `Original notes settled.${' summary'.repeat(80)}` };
+        yield { type: 'text_delta', text: 'Original notes settled.' };
       } else {
         business.push(request);
         if (business.length === 1)
