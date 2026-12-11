@@ -417,15 +417,15 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 新的 `agent_completion` 在 carrier 终态事务中，将原唯一 `job.report` Command 封存 `mailboxVersion:1` 与原邮箱目标列。`job.report.continue` 继承同一协议。两者仍保原稳定 ID、父会话准入与 Run origin，由[结果邮件证明](sqlite/result-mail.ts)核准确 child／carrier／revision／订阅；新项不进入 `listPendingJobReports` 的旧扫描，没有第二条 accepted 命令或新增表。未标记旧报告与非 Agent Job 保留原读取、应用和恢复协议，读取不补迁移或重新排队。
 
-[通知准入](sqlite/job-report-operations.ts)读取派发父 Run 已封存的 `snapshot.agentCompletionWake`。空闲时，同批策略等待原父轮直属且已受理的报告载体结算，新同批策略也计入下段所述的相关父轮。原变更订阅在末项结算后唤醒候选报告。新同批策略额外封存 `agentCompletionBatchStatus`，按原资格接纳已核实的子任务单独取消，并为结果接纳保留原批次身份。有空闲续轮资格的报告等待原父轮或该批续轮。空闲授权缺失或被拒时，普通活动轮可沿原资格接收。结果未知的报告保留抑制原因，已保存的兄弟报告保留在原记录中，执行组需恢复时不会为报告建立额外 owner。历史逐份策略、用户输入优先、当前权限、根停止和未知效果围栏沿原规则。
+[通知准入](sqlite/job-report-operations.ts)读取派发父 Run 已封存的 `snapshot.agentCompletionWake`。空闲时，同批策略等待原父轮和相关父轮直属且已受理的报告载体结算，原变更订阅在末项结算后唤醒候选报告。默认派发在控制读取核验后封存可复用的自动续轮许可。交付核对原 Tool、载体、订阅和结果修订。历史许可和保留交付复核的可信策略继续沿原授权路径。批次回执的待接纳计数和模型所见的等待状态来自同一次接纳，其中已核实的单项取消也可交付。没有空闲续轮许可的报告由符合资格的活动轮接收。用户输入优先、根停止和未知效果恢复围栏继续生效。
 
-[跨父轮汇总](sqlite/agent-report-groups.ts)在已受理的内置续作控制回执中封存准确原派发和前后父 Run。组查询核原 Store、主体、上下文、配置及真实续作和停止边界。空闲时等待关联的直属派发结算，优先由最新有资格的相关父 Run 启动汇总。每份跨原父轮接纳的报告各自核当前续轮授权，保原父 Run、来源、结算和接纳回执。已经接纳的报告、普通发信和未关联的新任务沿各自记录处理。
+[跨父轮汇总](sqlite/agent-report-groups.ts)在已受理的内置续作控制回执中封存准确原派发和前后父 Run。组查询核原 Store、主体、上下文、配置及真实续作和停止边界。空闲时等待关联的直属派发结算，优先由最新有资格的相关父 Run 启动汇总。每份跨原父轮接纳的报告各自核对原派发许可及相应交付策略，保留原父 Run、来源、结算和接纳回执。已经接纳的报告、普通发信和未关联的新任务沿各自记录处理。显式冷恢复仍按原恢复授权与执行资格核验。
 
 [自动汇总的会话轮次](sqlite/agent-result-display.ts)与报告接纳同事务封存在报告回执。根会话按已落库的最新用户首消息选定所属轮，核原 Store、主体、上下文及准确的 `run.start` 或 `input.follow_up` 命令。自动汇总执行段继续使用本次实际 Run，报告保留原派发和 Source。执行段和历史通知从同一个回执投影可选 `conversationTurnId`。读取按原 Source 范围复核用户首消息，它的序号须早于该 Source。后来的用户输入不会改写所属轮。缺少归属事实的旧报告保留原历史，冷读和分页无需补写。
 
 邮箱以 `kind:message/result` 区分两种内容。普通消息只从成功 sender Tool 的原 Artifact 发布实体 Message；结果从可信 carrier 发布既有 `result_ref` Source，不额外写普通正文。结果的逻辑作者是原 child Session，`receivedSourceId` 与普通 `receivedMessageId` 分开保存，禁止把 Source ID 填入 Message 外键。`receivedSeq` 取两类发布在接收会话中的真实序号，列表、等待和 received 回执均不冒充实际 Model 已读。
 
-活动父轮从同一邮箱检查点接收结果。后继活动轮按原 Store、主体、选择、父子关系和确认事实接收邮箱中待处理的内容。通过稳定工具发送给父级的普通消息保留入队时的父轮和实际接收轮，原轮结束前未接收时可由后继轮接管。装配 after-turn 策略的宿主按原配置 lease、当前授权及资格决定是否创建通知轮，缺少资格的结果继续留在邮箱。结果接收事务提交准确 Run／Source／consume／mail 回执。回执丢失只查回原身份，停止、Rewind、unknown 与冷缺绑定不取得新执行资格。
+活动父轮从同一邮箱检查点接收结果。后继活动轮按原 Store、主体、选择、父子关系和确认事实接收邮箱中待处理的内容。通过稳定工具发送给父级的普通消息保留入队时的父轮和实际接收轮，原轮结束前未接收时可由后继轮接管。装配 after-turn 策略的宿主按原配置 lease、报告许可及接纳资格决定是否创建通知轮，缺少资格的结果继续留在邮箱。结果接收事务提交准确 Run／Source／consume／mail 回执。回执丢失只查回原身份，停止、Rewind、unknown 与冷缺绑定不取得新执行资格。
 
 原 `applyJobReport` 保留为结果发布事务及旧恢复适配；新 Runtime 接收和 idle 调度均通过邮箱入口进入它。结果气泡由真实 idle 续跑的原 Source／回执证明投影。其 `Message.createdAt` 取自同一发布事务中写入的续轮 `started_at`，刷新和冷读复用原值。active 接纳在结束和重开后不补气泡。取舍见[统一接收决定](../../../../.agents/notes/implemented/architecture/2026-10-23-unified-message-reception.md)。
 

@@ -10,7 +10,7 @@ import { createTaskExtension } from '../../../../src/extensions/task';
 import { createRuntime } from '../../../../src/runtime';
 import { openSqliteStore } from '../../../../src/sqlite';
 import type { Store } from '../../../../src/storage/port';
-import type { AgentCompletionProgress } from '../../../../src/storage/types';
+import type { AgentCompletionProgress, AgentSummaryScope } from '../../../../src/storage/types';
 
 const finish = {
   type: 'finish',
@@ -52,6 +52,7 @@ async function fixture(
     reviseFirstAssignment?: boolean;
     stopSecondAssignment?: boolean;
     denyReportFrom?: 'work' | 'next-work';
+    reuseDispatchAuthorization?: true;
   },
 ) {
   const completionWake = completion?.wake;
@@ -233,6 +234,9 @@ async function fixture(
       },
     },
     afterTurn: {
+      ...(completion?.reuseDispatchAuthorization
+        ? { reuseDispatchAuthorization: true as const }
+        : {}),
       async authorize(input) {
         if (input.phase === 'apply') {
           applyPolicies++;
@@ -288,6 +292,7 @@ async function fixture(
         mode?: string;
         outcome?: string;
         agentCompletion?: AgentCompletionProgress;
+        agentSummaryScope?: AgentSummaryScope;
       },
     }));
   const submit = (commandId = 'work', content = 'Coordinate original work') =>
@@ -882,6 +887,7 @@ test('a grouped child-only cancellation joins the one continuation with exact So
   const f = await fixture(2, false, false, false, 0, {
     wake: 'after_parent_turn',
     batchStatus: true,
+    reuseDispatchAuthorization: true,
   });
   try {
     await f.submit();
@@ -914,9 +920,14 @@ test('a grouped child-only cancellation joins the one continuation with exact So
     await f.runtime.waitForCommand(anchor.id, { timeoutMs: 5000 });
     const runId = anchor.receipt.runId;
     expect(new Set(reports.map(({ receipt }) => receipt.runId))).toEqual(new Set([runId]));
-    expect(anchor.receipt.agentCompletion).toEqual({ dispatchRunId, remaining: 0 });
+    expect(anchor.receipt.agentCompletion).toEqual({ dispatchRunId, remaining: 1 });
+    expect(anchor.receipt.agentSummaryScope?.pending).toBe(true);
+    expect(reports.find(({ id }) => id !== anchor.id)?.receipt.agentSummaryScope?.pending).toBe(
+      false,
+    );
     expect((await f.store.getExecution(last.id))?.status).toBe('cancelled');
     expect(f.requests).toHaveLength(3);
+    expect(f.policies()).toBe(0);
     for (const { receipt } of reports)
       expect(
         f.requests[2]!.messages.some(({ sourceIds }) => sourceIds?.includes(receipt.sourceId!)),
@@ -943,6 +954,7 @@ test('a known child failure joins the batch and is never presented as successful
     wake: 'after_parent_turn',
     batchStatus: true,
     failChild: 2,
+    reuseDispatchAuthorization: true,
   });
   try {
     await f.submit();
@@ -968,6 +980,7 @@ test('a known child failure joins the batch and is never presented as successful
     const failedId = JSON.parse(failed.request_json).executionId as string;
     expect((await f.store.getExecution(failedId))?.status).toBe('failed');
     expect(f.requests).toHaveLength(3);
+    expect(f.policies()).toBe(0);
     const failure = f.requests[2]!.messages.find(({ sourceIds }) =>
       sourceIds?.includes(failed.receipt.sourceId!),
     );
@@ -1439,6 +1452,110 @@ test('a cross-turn summary leaves a report already received by the original pare
   }
 });
 
+test('linked reports use their dispatch grants and close one batch without a policy recheck', async () => {
+  const f = await fixture(3, false, false, false, 0, {
+    wake: 'after_parent_turn',
+    batchStatus: true,
+    splitAt: 2,
+    reviseFirstAssignment: true,
+    denyReportFrom: 'work',
+    reuseDispatchAuthorization: true,
+  });
+  try {
+    await f.submit();
+    const first = await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    await f.submit('next-work', 'Dispatch another batch');
+    const next = await f.runtime.waitForCommand('next-work', { timeoutMs: 5000 });
+    const firstRunId = (first.receipt as { runId: string }).runId;
+    const nextRunId = (next.receipt as { runId: string }).runId;
+    f.childGates[0]!.release();
+    f.childGates[1]!.release();
+    await until(async () => {
+      const reports = f.reports();
+      return reports.length === 2 &&
+        reports.every(({ receipt }) => receipt.reason === 'child_batch_pending')
+        ? reports
+        : null;
+    });
+    expect(f.requests).toHaveLength(4);
+    f.childGates[2]!.release();
+    const anchor = await until(
+      async () => f.reports().find(({ receipt }) => receipt.mode === 'idle_new_turn') ?? null,
+    );
+    await f.runtime.waitForCommand(anchor.id, { timeoutMs: 5000 });
+    expect(f.policies()).toBe(0);
+    expect(f.requests).toHaveLength(5);
+    const reports = f.reports();
+    expect(reports).toHaveLength(3);
+    expect(reports.map(({ status, receipt }) => [status, receipt.runId])).toEqual(
+      Array.from({ length: 3 }, () => ['applied', anchor.receipt.runId]),
+    );
+    expect(
+      (await f.store.getView('root')).runs.map(({ originCommandId, status }) => [
+        originCommandId,
+        status,
+      ]),
+    ).toEqual([
+      ['work', 'completed'],
+      ['next-work', 'completed'],
+      [anchor.id, 'completed'],
+    ]);
+    const summary = f.requests.at(-1)!;
+    const reportInputs = reports.map(({ receipt, request_json }) => {
+      expect(receipt.sourceId).toEqual(expect.any(String));
+      const messages = summary.messages.filter(({ sourceIds }) =>
+        sourceIds?.includes(receipt.sourceId!),
+      );
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({ role: 'user', sourceIds: [receipt.sourceId] });
+      const body = JSON.parse(messages[0]!.content.split('\n')[1]!);
+      const { executionId, parentRunId } = JSON.parse(request_json);
+      expect(body).toMatchObject({
+        origin: { executionId },
+        summaryScope: { dispatchRunId: parentRunId, pending: receipt.agentSummaryScope!.pending },
+      });
+      return body as {
+        batch?: AgentCompletionProgress;
+        summaryScope: AgentSummaryScope & { responseTarget?: string; guidance?: string };
+      };
+    });
+    expect(reportInputs.map(({ summaryScope }) => summaryScope.dispatchRunId)).toEqual([
+      firstRunId,
+      firstRunId,
+      nextRunId,
+    ]);
+    expect(reportInputs.filter(({ batch }) => batch)).toMatchObject([
+      { batch: { dispatchRunId: nextRunId, remaining: 2 }, summaryScope: { pending: true } },
+    ]);
+    const closing = reportInputs.filter(({ summaryScope }) => !summaryScope.pending);
+    expect(closing).toHaveLength(1);
+    expect(closing[0]!.summaryScope).toMatchObject({
+      adjustment: 'Dispatch another batch',
+      responseTarget: expect.any(String),
+    });
+    expect(closing[0]!.summaryScope).not.toHaveProperty('guidance');
+    const displayed = (await f.store.listMessages('root')).filter(({ agentResult }) => agentResult);
+    expect(displayed).toHaveLength(1);
+    expect(displayed[0]).toMatchObject({
+      runId: anchor.receipt.runId,
+    });
+    const completionBatch = displayed[0]!.agentResult?.completionBatch;
+    expect(completionBatch).toHaveLength(3);
+    expect(completionBatch).toEqual(
+      expect.arrayContaining(
+        reports.map(({ request_json }) =>
+          expect.objectContaining({
+            executionId: JSON.parse(request_json).executionId,
+            outcome: 'succeeded',
+          }),
+        ),
+      ),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 for (const denied of ['work', 'next-work'] as const) {
   test(`a linked report retains the current authorization of its own dispatch when ${denied} is denied`, async () => {
     const f = await fixture(3, false, false, false, 0, {
@@ -1495,6 +1612,7 @@ test('an unknown linked child preserves the owner recovery fence for automatic s
     splitAt: 2,
     reviseFirstAssignment: true,
     unknownChildren: [3],
+    reuseDispatchAuthorization: true,
   });
   try {
     await f.submit();
@@ -1529,6 +1647,7 @@ test('an unknown linked child preserves the owner recovery fence for automatic s
     ).toBe(true);
     expect((await f.store.getView('root')).runs).toHaveLength(2);
     expect(f.requests).toHaveLength(4);
+    expect(f.policies()).toBe(0);
   } finally {
     await f.close();
   }

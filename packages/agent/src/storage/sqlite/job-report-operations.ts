@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from '../../json';
+import { reportAuthorizedAtDispatch } from '../agent-collaboration';
 import type { DispatchInput, Store } from '../port';
 import { type AfterTurnAuthorization, AgentError, type Json } from '../types';
 import { associateAgentMailWithResult, sealParentAgentMailAdoption } from './agent-mail-operations';
@@ -43,9 +44,8 @@ function queuedHumanBusinessSql(c: string): string {
         ('human_input_processing','human_input_pending','human_input_queued','human_input_unresolved'))`;
 }
 
-function incompleteChildBatchSql(c: string, includeUnreceived = false): string {
-  return `CASE WHEN ${agentCompletionWakeSql(c)}='after_parent_turn' THEN EXISTS(
-    SELECT 1 FROM execution source JOIN execution child ON child.parent_execution_id=source.id
+function childBatchPendingSql(c: string, includeUnreceived = false): string {
+  const children = `FROM execution source JOIN execution child ON child.parent_execution_id=source.id
     JOIN run dispatch ON dispatch.id=source.run_id AND dispatch.origin_command_id=source.origin_command_id
       AND dispatch.root_work_command_id=source.root_work_command_id AND dispatch.root_work_seq=source.root_work_seq
       AND dispatch.session_id=source.session_id AND dispatch.origin_store_id=source.origin_store_id
@@ -61,18 +61,23 @@ function incompleteChildBatchSql(c: string, includeUnreceived = false): string {
       AND child_session.parent_id=source.session_id AND child_session.root_id=child.root_session_id
       AND (child.state IN('planned','dispatching','running')${
         includeUnreceived
-          ? ` OR (child.id<>${c}.agent_source_execution_id AND child.delivery='pending' AND EXISTS(
+          ? ` OR (child.id<>${c}.agent_source_execution_id AND EXISTS(
             SELECT 1 FROM command sibling WHERE sibling.status='accepted' AND sibling.cancelled=0
               AND sibling.subject_id=${c}.subject_id AND sibling.mail_selection_id=${c}.mail_selection_id
               AND ${resultMailPredicate('sibling', 'child')}
+              AND ${pendingResultDeliverySql('sibling', 'child')}
+              AND (source.run_id=json_extract(${c}.request_json,'$.parentRunId') OR ${idleWakeGrantSql('sibling', 'child')})
           ))`
           : ''
       })
       AND json_extract(child.after_turn_json,'$.kind')='agent_completion'
       AND json_extract(child.after_turn_json,'$.parentRunId')=source.run_id
       AND json_extract(child.after_turn_json,'$.sourceExecutionId')=source.id
-      AND json_extract(child.after_turn_json,'$.contextSelectionId')=json_extract(${c}.request_json,'$.contextSelectionId')
-  ) ELSE 0 END`;
+      AND json_extract(child.after_turn_json,'$.contextSelectionId')=json_extract(${c}.request_json,'$.contextSelectionId')`;
+  const pending = includeUnreceived
+    ? `(SELECT COUNT(*) ${children})`
+    : `EXISTS(SELECT 1 ${children})`;
+  return `CASE WHEN ${agentCompletionWakeSql(c)}='after_parent_turn' THEN ${pending} ELSE 0 END`;
 }
 
 /** Start from a report of the latest linked dispatch when it can acquire its own idle Run. */
@@ -142,7 +147,7 @@ function reportWaitStateSql(c: string): string {
     'active',(SELECT id||':'||status FROM run WHERE session_id=${c}.session_id AND is_active=1),
     'humanBusiness',${queuedHumanBusinessSql(c)},
     'parent',(SELECT status||':'||cancel_requested FROM run WHERE id=json_extract(${c}.request_json,'$.parentRunId')),
-    'childBatchPending',${incompleteChildBatchSql(c)},
+    'childBatchPending',${childBatchPendingSql(c)},
     'laterGroupAnchor',${laterGroupAnchorSql(c)},
     'carriers',(WITH RECURSIVE ancestry(kind,request_json,carrier_id,depth) AS (
       SELECT o.kind,o.request_json,o.agent_carrier_execution_id,0 FROM run p JOIN command o ON o.id=p.origin_command_id
@@ -301,7 +306,10 @@ export function validateAfterTurnAuthorization(
 ): void {
   if (
     !authorization ||
-    Object.keys(authorization).some((key) => !['revision', 'controlReads'].includes(key)) ||
+    Object.keys(authorization).some(
+      (key) => !['revision', 'controlReads', 'reuseForDelivery'].includes(key),
+    ) ||
+    (authorization.reuseForDelivery !== undefined && authorization.reuseForDelivery !== true) ||
     typeof authorization.revision !== 'string' ||
     !authorization.revision ||
     authorization.revision.length > 4096
@@ -822,6 +830,7 @@ export function applyJobReport(
       ) ?? {};
     const reportCancellation =
       (wake === 'per_result' || Boolean(batchStatus)) && cancelledChildResult(execution);
+    const dispatchAuthorized = !input.recovery && reportAuthorizedAtDispatch(binding);
     const active = db.row(
       'SELECT * FROM run WHERE session_id=? AND is_active=1',
       command.session_id!,
@@ -851,24 +860,23 @@ export function applyJobReport(
           active.id!,
         );
       if (!admission) return defer('session_busy');
-      if (admission.linked && !input.authorization)
+      if (admission.linked && !dispatchAuthorized && !input.authorization)
         return defer(
           input.activeOnly ? 'linked_report_authorization_required' : 'idle_authorization_denied',
         );
     } else {
       const readiness = db.row(
-        `SELECT ${incompleteChildBatchSql('c')} AS pending, ${laterGroupAnchorSql('c')} AS anchor
+        `SELECT ${childBatchPendingSql('c')} AS pending, ${laterGroupAnchorSql('c')} AS anchor
           FROM command c WHERE c.id=?`,
         command.id!,
       )!;
       if (readiness.pending) return defer('child_batch_pending');
       if (readiness.anchor) return defer('related_report_anchor');
     }
-    // An active ordinary Run already has work authority. Idle wake authority is a
-    // separate current decision, never inferred from observing a completion.
+    // Idle wake requires the original delivery grant or a fresh decision for a legacy grant.
     if (!active && batchStatus && binding.authorization === null)
       return defer('idle_authorization_required');
-    if (!active && (input.activeOnly || !input.authorization))
+    if (!active && (input.activeOnly || (!dispatchAuthorized && !input.authorization)))
       return defer(
         (wake === 'per_result' || batchStatus) &&
           !input.activeOnly &&
@@ -925,19 +933,18 @@ export function applyJobReport(
       );
     // The target and ack exist only in this transaction; Source publication below
     // rolls back the Run and this binding together on any failure.
-    const agentSummaryScope = batchStatus
-      ? agentReportContext(
-          db,
-          String(command.id),
-          runId,
-          Boolean(
-            db.row(
-              `SELECT ${incompleteChildBatchSql('c', true)} AS pending FROM command c WHERE c.id=?`,
-              command.id!,
-            )?.pending,
-          ),
+    const batchRemaining = batchStatus
+      ? Number(
+          db.row(
+            `SELECT ${childBatchPendingSql('c', true)} AS pending FROM command c WHERE c.id=?`,
+            command.id!,
+          )!.pending,
         )
       : undefined;
+    const agentSummaryScope =
+      batchRemaining === undefined
+        ? undefined
+        : agentReportContext(db, String(command.id), runId, batchRemaining > 0);
     const receipt = {
       runId,
       executionId: String(execution.id),
@@ -952,9 +959,10 @@ export function applyJobReport(
       ...(agentSummaryScope ? { agentSummaryScope } : {}),
       ...(!active && (wake === 'per_result' || batchStatus)
         ? {
-            agentCompletion: batchStatus
-              ? { dispatchRunId: String(binding.parentRunId), remaining: 0 }
-              : outstandingChildReports(db, command, execution),
+            agentCompletion:
+              batchRemaining !== undefined
+                ? { dispatchRunId: String(binding.parentRunId), remaining: batchRemaining }
+                : outstandingChildReports(db, command, execution),
           }
         : {}),
     };

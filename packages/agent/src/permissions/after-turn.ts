@@ -30,6 +30,7 @@ export function createDefaultAfterTurnPolicy(options: {
   const readCurrent = options.readCurrent;
   const denied = Object.freeze({ allowed: false, revision: 'default-after-turn-denied-1' });
   return Object.freeze({
+    reuseDispatchAuthorization: true as const,
     async authorize(input: DefaultAfterTurnInput) {
       input.signal.throwIfAborted();
       const { command, run, session, execution, configuration, phase } = input;

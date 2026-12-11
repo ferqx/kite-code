@@ -224,6 +224,7 @@ import { sealWorktreeDecision } from './permissions/worktree-authorization';
 import { childDeadlineMessage, isChildDeadlineMessage } from './run-budget-context';
 import { formatShellResult } from './shell-result-presentation';
 import { readSourceRequestJournal, sourceRequestJournalNode } from './source-request-journal';
+import { reportAuthorizedAtDispatch } from './storage/agent-collaboration';
 import type { InputFileImport } from './storage/input-file-imports';
 import type {
   AcceptCommandInput,
@@ -484,6 +485,8 @@ function sealAuthorizationCheck(
   });
 }
 export interface AfterTurnPolicy {
+  /** A grant checked at dispatch may also authorize delivery of its own report. */
+  readonly reuseDispatchAuthorization?: true;
   authorize(input: {
     readonly phase: 'request' | 'apply';
     readonly command: Readonly<CommandRecord>;
@@ -8831,6 +8834,7 @@ export class AgentRuntime {
     return {
       revision: decision.revision,
       ...(decision.controlReads ? { controlReads: decision.controlReads } : {}),
+      ...(policy.reuseDispatchAuthorization ? { reuseForDelivery: true as const } : {}),
     };
   }
   private async onJobSettled(scope: StandaloneScope, id: string) {
@@ -9164,7 +9168,13 @@ export class AgentRuntime {
       sourceExecutionId: string;
       configuration: ChildConfiguration;
     } | null;
-    if (!fact || !binding.afterTurn || this.closing) return null;
+    if (
+      !fact ||
+      !binding.afterTurn ||
+      this.closing ||
+      reportAuthorizedAtDispatch(carrier.afterTurn)
+    )
+      return null;
     const [execution, session] = await Promise.all([
       this.options.store.getExecution(fact.sourceExecutionId),
       this.options.store.getSession(command.sessionId),

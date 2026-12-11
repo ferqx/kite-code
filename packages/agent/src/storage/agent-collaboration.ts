@@ -1,6 +1,27 @@
 import { semanticDigest } from '../json';
 import type { EnsureOperationInput, RecordScope, WriteContext } from './port';
-import type { OperationRef } from './types';
+import type { Json, OperationRef } from './types';
+
+/** The original Tool's verified grant also covers delivery of this exact report. */
+export function reportAuthorizedAtDispatch(binding: Json | undefined): boolean {
+  if (
+    !binding ||
+    typeof binding !== 'object' ||
+    Array.isArray(binding) ||
+    binding.kind !== 'agent_completion'
+  )
+    return false;
+  const grant = binding.authorization;
+  return (
+    !!grant &&
+    typeof grant === 'object' &&
+    !Array.isArray(grant) &&
+    typeof grant.revision === 'string' &&
+    grant.revision.length > 0 &&
+    grant.revision.length <= 4096 &&
+    grant.reuseForDelivery === true
+  );
+}
 
 /** Both admission and observation of its receipt address the original control command. */
 export async function agentControlCommandId(

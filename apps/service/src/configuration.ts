@@ -512,7 +512,12 @@ export function createDefaultProcessConfiguration(options: {
       ? options.shellForSession(rootSessionId)
       : Promise.resolve(shellOptions);
   const afterTurn = options.afterTurn
-    ? Object.freeze({ authorize: options.afterTurn.authorize.bind(options.afterTurn) })
+    ? Object.freeze({
+        authorize: options.afterTurn.authorize.bind(options.afterTurn),
+        ...(options.afterTurn.reuseDispatchAuthorization
+          ? { reuseDispatchAuthorization: true as const }
+          : {}),
+      })
     : undefined;
   const selectedCompressor = options.compressor;
   const compressor: ContextCompressor | undefined =

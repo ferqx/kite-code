@@ -2,6 +2,8 @@
 
 Status: implemented
 
+默认策略的交付授权时机由[自动汇总复用子任务派发许可](2026-12-11-agent-report-dispatch-grant.md)部分替代。以下决定保留原报告来源、通知呈现和事务设计的历史理由。
+
 ## Problem
 
 Desktop 的实际项目检查中，父轮结束约 26 秒后子 Agent 给出最终报告。原 carrier 已成功，结果邮件仍在父会话待接收。用户确认此时应在父会话出现一条具名输入并继续处理。[上下文与子结果决定](../architecture/2026-11-14-agent-context-and-completion-delivery.md)采用的默认只排队策略无法完成该交付。

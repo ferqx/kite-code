@@ -61,11 +61,11 @@ child Run 结束后，carrier 仍须等待该 child 范围的 Model、Tool 和 a
 
 ## 完成通知与观察
 
-spawn 和 idle follow-up 封存 `agent_completion` 订阅。默认 Service 装配 `AfterTurnPolicy`。新父 Run 选中创建或续作时按同批结算策略封存，符合资格的报告可在父会话空闲时自动接续。未配置空闲续轮授权的嵌入宿主仍保存报告，由符合资格的活动轮在安全检查点接收。未知结果、停止、选择变化和当前权限沿原边界核验。[Service 批次回归](../../../../../apps/service/test/isolated/task-configuration.test.ts)
+spawn 和 idle follow-up 封存 `agent_completion` 订阅。默认 Service 的 `AfterTurnPolicy` 在派发时核验并封存报告的自动续轮许可。合格报告沿准确原派发使用该许可，续轮工具按当前权限独立授权。历史许可和未声明复用派发许可的可信策略继续执行各自的交付核验。无空闲续轮许可的报告由符合资格的活动轮在安全检查点接收。未知结果、停止和选择变化沿原恢复边界核验。[Service 批次回归](../../../../../apps/service/test/isolated/task-configuration.test.ts)
 
 [基础协作指引](../../prompts/agent-contract.md#collaboration)和派发受理回执要求父 Agent 继续独立工作，在只差子结果时简短回复进度并结束本轮。新常规轮的空闲续跑由原批次终态驱动，已封存逐份策略的轮次继续按原规则接续。模型用 `list_agents` 寻找已知子 Agent 或回答具体状态问题。向准确子目标成功发信时，模型投影在 `accepted` 和 `delivery` 之外说明邮件只入队。若原用户要求实际工作，模型可对同一目标提交单独的 `follow_up_agent`。发信仍核当前权限，已保存的原回执与封存模型输入继续按原身份读取。等待期间不轮询、催收尾或追读子会话日志。完成通知由宿主发出，不能代替用户回答或批准。续跑资格仍由宿主和原结果记录判定。
 
-新创建的成功回执标出尚待报告，指导主 Agent 在报告齐备前只给进展，并让余下派工对准用户要求的工作。组内结果接纳把原派发、已核实的原任务和相关引导或后续任务片段、以及是否还有未结算结果随 Source 封存。模型用本批资料解读报告，其他任务的历史保留作背景。快照只在新 Source 接纳时写入，已经接纳的历史不因兄弟报告后来到达而重新生成。此路径不重排模型消息、不改变 Loop 的请求边界，汇总的显示位置与报告范围独立。 [接纳范围回归](../../../test/isolated/business/task/collaboration-notifications.test.ts)
+新创建的成功回执标出尚待报告，指导主 Agent 在报告齐备前只给进展，并让余下派工对准用户要求的工作。组内结果接纳把原派发、已核实的任务和相关引导随 Source 封存。接纳时从同一批派发状态计算尚待接纳的结果数和是否仍需等待，包括可接纳的已确认取消。模型按各 Source 接纳时保存的事实解读报告，汇总的显示位置与报告范围独立。 [接纳范围回归](../../../test/isolated/business/task/collaboration-notifications.test.ts)
 
 `accepted`、`state` 和 `mode` 描述受理时的事实。按派发等待复用 Host 的 ChangeWaits、Store 的准确状态和同一 Run 的安全检查点。正常部分成功时继续等，全部终态、选中工作失败／取消／效果未知、可接纳的普通邮件或准确输入时返回。接收模型沿原邮箱消费报告。中间读取只观察已保存事实，等待推进位置随最终工具与消息事务提交。主模型在空等期间不请求 Provider。取消沿原信号，冷续跑沿已有 Tool recovery 核对原身份与冻结目录。
 

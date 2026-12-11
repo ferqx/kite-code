@@ -880,6 +880,7 @@ export interface PendingInputPage {
 export interface AfterTurnAuthorization {
   revision: string;
   controlReads?: readonly import('./port').PermissionControlRead[];
+  reuseForDelivery?: true;
 }
 interface AgentMessageIdentity {
   id: string;
@@ -948,7 +949,7 @@ export interface ResultContextSource {
   originStoreId: string;
   inclusion: 'automatic' | 'explicit';
   result: Json;
-  /** Outstanding reports in the original dispatch Run, measured at this admission. */
+  /** Outstanding reports in the dispatch or its verified batch at admission. */
   agentCompletion?: AgentCompletionProgress;
   /** Frozen scope of the collaboration at this Source's admission. */
   agentSummaryScope?: AgentSummaryScope;

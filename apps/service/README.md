@@ -1017,6 +1017,8 @@ Native 全局设置使用同一 source 的独立 `listUser(context)` 与 `user_s
 
 ## 默认 Task 的源码外资格
 
+默认 Service 在 `spawn_agent` 或空闲子 Agent 续作创建派发时核验并封存自动汇总许可。报告到达后沿原派发使用许可，工作区信任变更后的续轮工具仍按当前权限审批。可信宿主可以采用交付时复核策略，已有许可沿封存的方式处理。 [默认后续轮回归](test/isolated/default-after-turn.test.ts)
+
 [task-packaged-default](test/isolated/task-packaged-default.test.ts)通过公开 terminal builder 与实际默认 paired Service，在独立 HOME/profile/cwd 和源码树外制品中验证 `task.spawn` 默认协作。原 Tool 与 carrier 各自经过准确内部记录授权，child 效果保留普通门禁。测试断言父轮先结束时，子结果生成一条具名输入供客户端展示并开启唯一后续 Run，模型收到完整 108042 UTF-8 字节和准确 Source。测试同时核对 bodyHash、查询后的 Run／Job／Provider 调用次数、两端关闭后的所属 PID 与封存 manifest。
 
 这个实际默认制品证据补齐此前仅 SDK/配置夹具的范围；[默认后续轮](test/isolated/default-after-turn.test.ts)另核计划来源与单槽普通协作，[准确计划后继证明](test/isolated/planning-successor-proof.test.ts)核真实 public/raw/decision/business/report 链及伪造拒绝。事务丢响应与热冷 A/B 配置由 Agent Core 测试负责。以上为本机受控 compatible Provider/Runtime 与源码外默认制品证据，不等同真实付费 Provider、跨平台全部组合或整项目 V1.3 退出。

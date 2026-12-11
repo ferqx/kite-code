@@ -124,7 +124,8 @@ async function fixture(mode: 'allow' | 'deny' | 'json_only') {
     store,
     artifacts: createArtifactStore({ profile, store }),
     permissions: host.permissions!,
-    modelConcurrency: 1,
+    // The fixture holds the child's response until the parent has finished its own turn.
+    modelConcurrency: 2,
   });
   const expectedStoreId = (await store.getMetadata()).storeId;
   const identity = { expectedStoreId, subjectId: 'user', sessionId: 'root' };

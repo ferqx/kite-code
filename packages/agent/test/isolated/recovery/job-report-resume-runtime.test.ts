@@ -77,7 +77,7 @@ for (const mode of [
             type: 'tool_call',
             id: 'delegate',
             name: 'spawn_agent',
-            arguments: JSON.stringify({ prompt: 'child result' }),
+            arguments: JSON.stringify({ message: 'child result', task_name: 'Report child' }),
           };
           yield { ...finish, reason: 'tool_calls' };
         } else {
@@ -112,6 +112,7 @@ for (const mode of [
       },
     };
     const policy = {
+      ...(mode === 'deny' ? { reuseDispatchAuthorization: true as const } : {}),
       async authorize() {
         return { allowed: true, revision: 'original-policy' };
       },
@@ -313,6 +314,13 @@ for (const mode of [
       )!;
       const originalConfiguration = structuredClone(parentRun.configuration);
       const originalExecutions = await store.listExecutions('root');
+      if (mode === 'deny') {
+        expect(originalExecutions.find((execution) => execution.childSessionId)).toMatchObject({
+          afterTurn: { authorization: { reuseForDelivery: true } },
+          status: 'succeeded',
+          delivery: 'pending',
+        });
+      }
       await runtime.close();
       store = await openSqliteStore(profile);
       const coldCursor = (await store.getMetadata()).lastChangeCursor;
@@ -371,6 +379,7 @@ for (const mode of [
                               ...restored,
                               afterTurn: {
                                 async authorize() {
+                                  recoveryPolicies++;
                                   return { allowed: false, revision: 'original-policy' };
                                 },
                               },
@@ -500,6 +509,12 @@ for (const mode of [
           expect((await store.getCommand(reportId))?.status).toBe('accepted');
           expect(await runtime.resumeJobReport(intent)).toEqual(receipt);
           expect(requests).toHaveLength(2);
+          if (mode === 'deny') {
+            expect(recoveryPolicies).toBe(1);
+            expect((await runtime.getView('root')).runs).toMatchObject([
+              { id: parentRun.id, status: 'completed' },
+            ]);
+          }
         } else {
           expect(receipt.receipt).toMatchObject({ outcome: 'report_suppressed', runId: null });
           expect(requests).toHaveLength(2);

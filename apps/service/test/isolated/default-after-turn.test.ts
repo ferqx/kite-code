@@ -14,6 +14,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Json } from '@kite-ai/agent/storage';
 import { createClient } from '@kite-ai/client';
+import { childAgentRoleSource } from '../../../../packages/agent/src/model-context';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -316,7 +317,6 @@ async function fixture(
     async fetch(request) {
       const body = (await request.json()) as Record<string, unknown>;
       const messages = body.messages as { role: string; content: string | null }[];
-      const text = messages.map((m) => m.content ?? '').join('\n');
       const review = messages.some((m) => {
         if (m.role !== 'user' || !m.content) return false;
         try {
@@ -325,7 +325,11 @@ async function fixture(
           return false;
         }
       });
-      const child = !review && text.includes('ORIGINAL_CHILD_INPUT');
+      const child =
+        !review &&
+        messages.some(
+          ({ role, content }) => role === 'system' && content?.includes(childAgentRoleSource()),
+        );
       const report = !review && !child && (await currentReport());
       if (!review) calls.push(body);
       if (child) {
@@ -483,6 +487,7 @@ async function fixture(
     (await store.getView('s')).runs.some(
       (run) => run.isActive && run.originCommandId.startsWith('report-'),
     );
+  const afterDelegate = 4;
   planningCall = async (index): Promise<{ name: string; input: Json } | null> => {
     if (index === 0)
       return {
@@ -507,21 +512,31 @@ async function fixture(
       };
     if (index === 2)
       return {
+        name: 'update_plan_progress',
+        input: { plan_ref: planRef!, progress_ref: null, step_id: 'delegate', status: 'running' },
+      };
+    if (index === 3)
+      return {
         name: 'spawn_agent',
         input: {
           message: 'ORIGINAL_CHILD_INPUT',
           task_name: 'Original child',
         },
       };
-    if (index === 3) {
-      const task = (await store.listExecutions('s')).find(
+    if (index === afterDelegate) {
+      const executions = await store.listExecutions('s');
+      const started = executions.find(
+        (e) => e.definitionId === 'planning.update' && e.status === 'succeeded',
+      )!;
+      const task = executions.find(
         (e) => e.definitionId === 'task.spawn' && e.status === 'succeeded',
       )!;
       return {
         name: 'update_plan_progress',
         input: {
           plan_ref: planRef!,
-          progress_ref: null,
+          progress_ref: (started.result as { details: { progress_ref: string } }).details
+            .progress_ref,
           step_id: 'delegate',
           status: 'completed',
           execution_id: task.id,
@@ -544,7 +559,7 @@ async function fixture(
         ) {
           // Hold the parent's next request before it acquires a Model slot.
           // Its original approved source must remain live until the child starts.
-          if (normalParent === 3) {
+          if (normalParent === afterDelegate) {
             await childStartedGate;
             if (singleSlot) {
               // Hold this exact planned request before its slot acquisition and
@@ -596,7 +611,7 @@ async function fixture(
     },
     store: coordinatedStore,
     permissions: requireOriginalApproval(host.permissions!),
-    modelConcurrency: planning && !singleSlot ? 2 : 1,
+    modelConcurrency: singleSlot ? 1 : 2,
   });
   const permissionManagement = host.permissionManagement?.(runtime);
   const expectedStoreId = (await store.getMetadata()).storeId;
@@ -718,7 +733,7 @@ async function fixture(
       currentRevision = 'changed';
       trusted = trust;
     },
-    async approve(definitionId: string) {
+    async approve(definitionId: string, decision: 'approve' | 'deny' = 'approve') {
       const card = await until(async () =>
         (await client.listInteractions('s', { storeId: expectedStoreId })).interactions.find(
           (card) =>
@@ -757,7 +772,10 @@ async function fixture(
         expectedStoreId,
         commandId: `answer-${card.id}`,
         expectedRevision: card.revision,
-        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+        answer:
+          decision === 'approve'
+            ? { kind: 'approval', decision, optionId: 'once' }
+            : { kind: 'approval', decision },
       });
       return card;
     },
@@ -886,6 +904,8 @@ test('default Service delivers one late child result to an idle parent and start
       runId: report.id,
       executionId: carrier.id,
       mode: 'idle_new_turn',
+      agentCompletion: { dispatchRunId: original.runs[0]!.id, remaining: 0 },
+      agentSummaryScope: { dispatchRunId: original.runs[0]!.id, pending: false },
     });
     const bubbles = view.messages.filter((message) => message.agentResult);
     expect(bubbles).toHaveLength(1);
@@ -903,10 +923,20 @@ test('default Service delivers one late child result to an idle parent and start
     expect(f.childCalls).toBe(1);
     expect(f.reports).toBe(1);
     expect(f.calls.slice(calls)).toHaveLength(1);
-    const messages = f.calls.at(-1)!.messages as { content: string | null }[];
-    expect(
-      messages.filter((message) => message.content?.includes('ORIGINAL_CHILD_RESULT')),
-    ).toHaveLength(1);
+    const messages = f.calls.at(-1)!.messages as { role: string; content: string | null }[];
+    const reports = messages.filter(
+      ({ role, content }) => role === 'user' && content?.includes('ORIGINAL_CHILD_RESULT'),
+    );
+    expect(reports).toHaveLength(1);
+    expect(JSON.parse(reports[0]!.content!.split('\n')[1]!)).toMatchObject({
+      origin: { executionId: carrier.id },
+      batch: { dispatchRunId: original.runs[0]!.id, remaining: 0 },
+      summaryScope: {
+        dispatchRunId: original.runs[0]!.id,
+        pending: false,
+        responseTarget: expect.any(String),
+      },
+    });
   } finally {
     await f.close();
   }
@@ -1036,51 +1066,94 @@ test('explicit idle authority still takes precedence over a dual injected permis
   }
 }, 25000);
 
-test('default current policy/trust drift after parent completion defers original report without child replay', async () => {
-  for (const trusted of [true, false]) {
-    const f = await fixture('default');
+for (const change of ['permission mode change', 'workspace trust revocation'] as const) {
+  test(`default delivery survives ${change} and authorizes new tools independently`, async () => {
+    const f = await fixture('default', true, true);
     try {
       await f.start();
       await f.approve('task.spawn');
-      await f.approve('agent/general');
+      const originalJob = await f.approve('agent/general');
       await until(async () => (f.childCalls === 1 ? true : undefined));
       await f.runtime.waitForCommand('work', { timeoutMs: 8000 });
-      f.drift(trusted);
-      f.release();
-      if (trusted) {
-        const report = await until(async () =>
-          (await f.store.getView('s')).runs.find((run) =>
-            run.originCommandId.startsWith('report-'),
-          ),
-        );
-        await f.runtime.waitForCommand(report.originCommandId, { timeoutMs: 8000 });
-        expect((await f.store.getView('s')).runs).toHaveLength(2);
-        expect(f.childCalls).toBe(1);
-        expect(f.reports).toBe(1);
-        continue;
-      }
-      const carrier = await until(async () =>
-        (await f.store.listExecutions('s')).find(
-          (execution) => execution.childSessionId && execution.status === 'succeeded',
-        ),
-      );
-      const deferred = await until(async () => {
-        const command = await f.pendingResultReport(carrier.id);
-        return (command?.receipt as { outcome?: string })?.outcome === 'report_deferred'
-          ? command
-          : undefined;
+      expect((await f.client.getView('s')).runs).toMatchObject([
+        { originCommandId: 'work', status: 'completed' },
+      ]);
+      expect(await f.store.getExecution(originalJob.executionId)).toMatchObject({
+        status: 'running',
+        afterTurn: { authorization: { reuseForDelivery: true } },
       });
-      expect(deferred.status).toBe('accepted');
-      expect(carrier.status).toBe('succeeded');
-      expect(carrier.delivery).toBe('pending');
-      expect((await f.store.getView('s')).runs).toHaveLength(1);
+      const { client, expectedStoreId } = f;
+      const identity = { storeId: expectedStoreId };
+      if (change === 'workspace trust revocation') {
+        const trust = await client.getWorkspaceTrust('w', identity);
+        expect(trust.trusted).toBe(true);
+        await client.setWorkspaceTrust('w', {
+          expectedStoreId,
+          commandId: 'revoke-trust',
+          trusted: false,
+          canonicalIdentity: trust.canonicalIdentity,
+          externalReadScopeDigest: trust.externalReadScopeDigest,
+          ifRevision: trust.revision,
+        });
+        expect((await client.getWorkspaceTrust('w', identity)).trusted).toBe(false);
+      } else {
+        const mode = await client.getPermissionMode('s', identity);
+        expect(mode.mode).toBe('accept_edits');
+        await client.setPermissionMode('s', {
+          expectedStoreId,
+          commandId: 'change-mode',
+          mode: 'full',
+          ifRevision: mode.revision,
+          ifDefaultRevision: mode.defaultRevision,
+          makeDefault: false,
+        });
+        expect((await client.getPermissionMode('s', identity)).mode).toBe('full');
+      }
+      f.release();
+      const report = await until(async () =>
+        (await f.store.getView('s')).runs.find((run) => run.originCommandId.startsWith('report-')),
+      );
+      if (change === 'permission mode change') {
+        const card = await f.approve('task.spawn', 'deny');
+        expect((await f.store.getExecution(card.executionId))?.runId).toBe(report.id);
+      }
+      await f.runtime.waitForCommand(report.originCommandId, { timeoutMs: 8000 });
+      const executions = await f.store.listExecutions('s');
+      expect(executions.filter((e) => e.childSessionId)).toMatchObject([
+        {
+          id: originalJob.executionId,
+          status: 'succeeded',
+          delivery: 'consumed',
+          resultAcceptance: { runId: report.id },
+        },
+      ]);
+      const newSpawns = executions.filter(
+        (e) => e.definitionId === 'task.spawn' && e.runId === report.id,
+      );
+      expect(newSpawns).toHaveLength(1);
+      expect(newSpawns[0]!.status).toBe('failed');
+      expect(newSpawns[0]!.authorization?.dispatched).toBeFalsy();
+      if (change === 'workspace trust revocation') {
+        expect(newSpawns[0]!.result).toMatchObject({
+          details: {
+            code: 'permission_denied',
+            reason: 'workspace_untrusted',
+            adapterAttempted: false,
+            dispatchCommitted: false,
+          },
+        });
+      }
+      expect((await f.client.getView('s')).runs).toMatchObject([
+        { originCommandId: 'work', status: 'completed' },
+        { originCommandId: report.originCommandId, status: 'completed' },
+      ]);
       expect(f.childCalls).toBe(1);
-      expect(f.reports).toBe(0);
+      expect(f.reports).toBe(2);
     } finally {
       await f.close();
     }
-  }
-}, 30000);
+  }, 25000);
+}
 
 test('default report final source digest rejects changed original Tool intent while preserving the child result', async () => {
   const f = await fixture('default');
@@ -1121,7 +1194,7 @@ test('default report final source digest rejects changed original Tool intent wh
 }, 20000);
 
 async function plannedReport(singleSlot: boolean, driftPlan = false, continued = false) {
-  const f = await fixture(true, false, false, true, singleSlot);
+  const f = await fixture('default', false, false, true, singleSlot);
   let phase = 'initial_plan_and_original_approvals';
   try {
     await f.start();
@@ -1176,8 +1249,10 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
     const parent = (await f.store.getView('s')).runs.find((run) => run.originCommandId === 'work')!;
     expect(parent.status).toBe('completed');
     expect(
-      (await f.store.listExecutions('s')).find((e) => e.definitionId === 'planning.update')!.status,
-    ).toBe('succeeded');
+      (await f.store.listExecutions('s'))
+        .filter((e) => e.definitionId === 'planning.update')
+        .map((e) => e.status),
+    ).toEqual(['succeeded', 'succeeded']);
     if (driftPlan) {
       const head = (await f.store.getExtensionRecord({
         sessionId: 's',
@@ -1248,7 +1323,9 @@ async function plannedReport(singleSlot: boolean, driftPlan = false, continued =
       // Model projection must close that exact call before inserting a user Source.
       const progressCall = acceptedInput.request.messages.findIndex((message) =>
         message.toolCalls?.some(
-          (call) => call.name === 'update_plan_progress' || call.name === 'planning.update',
+          (call) =>
+            (call.name === 'update_plan_progress' || call.name === 'planning.update') &&
+            JSON.parse(call.arguments).status === 'completed',
         ),
       );
       expect(progressCall).toBeGreaterThanOrEqual(0);
