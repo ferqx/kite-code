@@ -834,6 +834,13 @@ export interface Store {
     },
     desktopShell?: import('./types').DesktopShellSelection,
   ): Promise<SessionRecord>;
+  sessionProjectInstructions(
+    input: WriteContext & {
+      sessionId: string;
+      workspaceId: string;
+      initialize?: readonly import('../context').ContextSource[];
+    },
+  ): Promise<import('../context').ContextSource[] | null>;
   reserveStartupWorktree(
     input: ReserveStartupWorktree,
     desktopShell?: import('./types').DesktopShellSelection,

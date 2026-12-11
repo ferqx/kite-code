@@ -4,6 +4,7 @@ import {
   nativeAgentActivities,
   nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
+  nativeAgentFollowUpName,
   nativeAgentWaitRemaining,
   nativeLiveAgentWaitDispatchIds,
 } from '../src/native-agent-activity';
@@ -204,8 +205,12 @@ test('successful spawn history keeps its identity while reflecting the original 
 test('later work on the same Agent never restarts an earlier spawn or active guidance row', () => {
   const spawn = fixture();
   spawn.item.execution.status = 'succeeded';
+  spawn.item.sourceTool!.agentTarget = 'a9007199254740993';
   const followup = fixture(2, 'followup', 'task.follow_up');
   const activities = nativeAgentActivities([spawn.item, followup.item], 'store', 'root');
+  expect(nativeAgentFollowUpName(activities, 'a9007199254740993')).toBe('Grant review');
+  expect(nativeAgentFollowUpName(activities, 'child')).toBe('Grant review');
+  expect(nativeAgentFollowUpName(activities, 'a9007199254740994')).toBeUndefined();
   const first = nativeAgentActivityForTool(activities, spawn.message, spawn.fact)!;
   const second = nativeAgentActivityForTool(activities, followup.message, followup.fact)!;
   expect(first.childAgent).toEqual({

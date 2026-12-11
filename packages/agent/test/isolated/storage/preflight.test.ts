@@ -360,6 +360,13 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     new URL('../../../src/storage/migrations/0009-pending-turn-context.sql', import.meta.url),
     join(packageRoot, 'dist/storage/migrations/0009-pending-turn-context.sql'),
   );
+  copyFileSync(
+    new URL(
+      '../../../src/storage/migrations/0010-session-project-instructions.sql',
+      import.meta.url,
+    ),
+    join(packageRoot, 'dist/storage/migrations/0010-session-project-instructions.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

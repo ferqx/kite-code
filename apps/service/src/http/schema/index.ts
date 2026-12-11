@@ -2056,6 +2056,10 @@ export const BackgroundExecutionItemSchema = z.strictObject({
       definitionId: z.string(),
       definitionVersion: z.string(),
       background: z.boolean().optional(),
+      agentTarget: z
+        .string()
+        .regex(/^a[1-9][0-9]{0,18}$/u)
+        .optional(),
       continued: z.literal(true).optional(),
     })
     .optional(),

@@ -292,6 +292,7 @@ describe('real unified SQLite Store', () => {
         'run',
         'schema_migration',
         'session',
+        'session_project_instructions',
         'session_reconciliation',
         'sqlite_sequence',
         'startup_worktree',

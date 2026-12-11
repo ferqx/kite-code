@@ -26228,6 +26228,10 @@
               "background": {
                 "type": "boolean"
               },
+              "agentTarget": {
+                "type": "string",
+                "pattern": "^a[1-9][0-9]{0,18}$"
+              },
               "continued": {
                 "type": "boolean",
                 "const": true
@@ -27075,6 +27079,10 @@
                     },
                     "background": {
                       "type": "boolean"
+                    },
+                    "agentTarget": {
+                      "type": "string",
+                      "pattern": "^a[1-9][0-9]{0,18}$"
                     },
                     "continued": {
                       "type": "boolean",

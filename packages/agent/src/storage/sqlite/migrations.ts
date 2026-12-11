@@ -30,6 +30,7 @@ export function supportedSchemas(
       '0007-startup-worktree-cancellation-retry',
       '0008-turn-context-estimates',
       '0009-pending-turn-context',
+      '0010-session-project-instructions',
     ]) {
       const sql = readFileSync(new URL(`./${id}.sql`, baseline), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');

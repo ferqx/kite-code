@@ -286,6 +286,7 @@ test('real HTTP exposes projected facts, distinguishes initialization writes and
         { id: '0007-startup-worktree-cancellation-retry' },
         { id: '0008-turn-context-estimates' },
         { id: '0009-pending-turn-context' },
+        { id: '0010-session-project-instructions' },
       ]);
       expect(db.query('SELECT COUNT(*) AS count FROM command').get()).toEqual({ count: 0 });
     } finally {

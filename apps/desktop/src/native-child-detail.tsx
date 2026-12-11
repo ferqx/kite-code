@@ -16,7 +16,6 @@ import {
   useState,
 } from 'react';
 import { nativeChildSteeringEnvelope } from './background-bridge';
-import type { NativeFileChangeDetail } from './file-changes-bridge';
 import {
   NativeAgentCreationHistory,
   nativeAgentCreationBatches,
@@ -30,7 +29,6 @@ import {
   nativeChildReadingAvailable,
   type useNativeEnvironment,
 } from './native-environment';
-import { NativeOperationDiff } from './native-file-changes';
 import type { NativeImagePreviews } from './native-image-previews';
 import { NativeMessageText } from './native-message-text';
 import { readNativeModelOutput, readNativeReasoning } from './native-model-output';
@@ -324,7 +322,6 @@ export function NativeChildDetail({
     [creationBatches],
   );
   const reasoningBodies = useRef(new NativeDisplayCache<NativeReasoningBody>());
-  const operationDiffs = useRef(new NativeDisplayCache<NativeFileChangeDetail>());
   const renderImages = (id: string, images?: NativeToolMessageFact['images'], readOpen = true) => {
     const message = originals.get(id);
     const handle = imageHandlesByMessage.get(id);
@@ -615,22 +612,6 @@ export function NativeChildDetail({
     return renderNativeToolGroup(group, controls, {
       tools: facts?.presentation?.tools ?? [],
       targets: facts?.presentation?.fileTargets,
-      renderFileChange: bridge
-        ? (entry, open, openFile) => (
-            <NativeOperationDiff
-              scope={readingKey}
-              receipt={originals.get(entry.messageId)}
-              bridge={bridge}
-              generation={generation}
-              entry={entry}
-              openFile={openFile}
-              editor="vscode"
-              open={open}
-              cache={operationDiffs.current}
-              child
-            />
-          )
-        : undefined,
       retainedFact: (model) => toolPresentation.current.retainedFact(model),
       liveTools,
       agentGroups: agentGroups.creationGroups,

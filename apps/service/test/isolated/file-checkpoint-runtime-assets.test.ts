@@ -377,6 +377,7 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
     '0007-startup-worktree-cancellation-retry.sql',
     '0008-turn-context-estimates.sql',
     '0009-pending-turn-context.sql',
+    '0010-session-project-instructions.sql',
   ]);
 });
 

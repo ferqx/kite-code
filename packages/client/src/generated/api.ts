@@ -4069,6 +4069,7 @@ export type BackgroundExecutionItem = {
     definitionId: string;
     definitionVersion: string;
     background?: boolean;
+    agentTarget?: string;
     continued?: true;
   };
   execution: {
@@ -4210,6 +4211,7 @@ export type BackgroundExecutionPage = {
       definitionId: string;
       definitionVersion: string;
       background?: boolean;
+      agentTarget?: string;
       continued?: true;
     };
     execution: {

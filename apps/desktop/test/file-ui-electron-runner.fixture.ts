@@ -61,12 +61,26 @@ try {
   const checkpoint = async (stage: string) => {
     await page.waitForTimeout(300);
     const file = join(root, `${stage}.png`);
-    await page.screenshot({ path: file });
+    const tools = stage.startsWith('tools-')
+      ? await page.locator('[data-file-ui-fixture]').boundingBox()
+      : null;
+    await page.screenshot({
+      path: file,
+      ...(tools
+        ? {
+            clip: {
+              x: tools.x - 20,
+              y: tools.y - 14,
+              width: Math.min(tools.width, 400) + 40,
+              height: tools.height + 28,
+            },
+          }
+        : {}),
+    });
     const state = await page.evaluate(() => {
-      const { copied, ...fixture } = window.fileUiFixture.snapshot();
+      const fixture = window.fileUiFixture.snapshot();
       return {
         fixture,
-        copiedLength: copied.length,
         text: document.querySelector('[data-file-ui-fixture]')?.textContent?.slice(0, 300),
         buttons: [...document.querySelectorAll('[data-file-ui-fixture] button')].map((x) => ({
           text: x.textContent,
@@ -87,127 +101,143 @@ try {
     await page.waitForTimeout(100);
   };
   const fixture = page.locator('[data-file-ui-fixture]');
-  if (process.argv.includes('--visual-only')) {
-    await select('short-edit');
-    await fixture.locator('.tool-diff-toggle').click();
-    await page.waitForFunction(() => window.fileUiFixture.snapshot().pending === 1);
-    await page.evaluate(() => window.fileUiFixture.release());
-    await fixture.locator('.diff-output').waitFor();
-    await checkpoint('short-reference');
-    assert.deepEqual(errors, []);
-    writeFileSync(
-      join(root, 'report.json'),
-      JSON.stringify({ passed: true, root, stages, errors }, null, 2),
-    );
-    console.log(JSON.stringify({ passed: true, root }));
-    await app.close();
-    process.exit(0);
-  }
   for (const kind of ['edit', 'write'] as const) {
     await select(`running-${kind}`);
+    const file = fixture.getByRole('button', { name: 'src/desktop-reasoning-turns.test.tsx' });
+    const original = await file.elementHandle();
+    const before = await original!.boundingBox();
     await checkpoint(`running-${kind}`);
-    assert.equal(await fixture.locator('.file-diff').count(), 0);
     await select(`completed-${kind}`);
-    await checkpoint(`completed-${kind}-collapsed`);
-    assert.equal(await fixture.locator('.file-diff').count(), 0);
-    await fixture.locator('.tool-diff-toggle').click();
-    await page.waitForFunction(() => window.fileUiFixture.snapshot().pending === 1);
-    await checkpoint(`completed-${kind}-loading`);
-    const frames = await page.evaluate(async () => {
-      window.fileUiFixture.release();
-      const result: number[] = [];
-      const end = performance.now() + 500;
-      while (performance.now() < end) {
-        await new Promise(requestAnimationFrame);
-        const el = document.querySelector('.tool-activity-content');
-        if (el?.querySelector('.file-diff')) result.push(el.getBoundingClientRect().height);
-      }
-      return result;
-    });
-    await fixture.locator('.file-diff').waitFor();
-    await checkpoint(`completed-${kind}-expanded`);
-    assert.ok(frames.length > 1, JSON.stringify(frames));
-    await fixture
-      .getByRole('button', { name: 'desktop-reasoning-turns.test.tsx', exact: true })
-      .click();
+    assert.equal(await original!.evaluate((node) => node.isConnected), true);
+    assert.equal(await fixture.locator('.file-diff, [aria-expanded]').count(), 0);
+    assert.equal(
+      await fixture.locator('.tool-edit-heading .tool-label').textContent(),
+      kind === 'edit' ? '已编辑' : '已写入',
+    );
+    const after = await original!.boundingBox();
+    assert.equal(after?.y, before?.y);
+    if (kind === 'edit') assert.equal(after?.x, before?.x);
+    assert.equal(after?.height, before?.height);
+    await file.click();
     assert.ok(
       (await page.evaluate(() => window.fileUiFixture.snapshot())).events.includes(
         'editor:src/desktop-reasoning-turns.test.tsx',
       ),
     );
-    await fixture.getByRole('button', { name: '复制差异', exact: true }).click();
-    assert.ok(
-      (await page.evaluate(() => window.fileUiFixture.snapshot().copied)).includes('renderWait'),
-    );
-    await checkpoint(`completed-${kind}-copied`);
-    const region = fixture.getByRole('region', { name: '文件差异', exact: true });
-    await region.focus();
-    await page.keyboard.press('End');
-    await page.waitForTimeout(100);
-    assert.ok(await region.evaluate((e) => e.scrollTop > 0));
-    await checkpoint(`completed-${kind}-vertical-scroll`);
-    const horizontal = await region.evaluate((e) => {
-      e.scrollLeft = e.scrollWidth;
-      return { left: e.scrollLeft, width: e.scrollWidth, client: e.clientWidth };
-    });
-    assert.ok(horizontal.left > 0, JSON.stringify(horizontal));
-    await checkpoint(`completed-${kind}-horizontal-scroll`);
-    await fixture.locator('.tool-diff-toggle').click();
-    await fixture.locator('.file-diff').waitFor({ state: 'detached' });
-    await checkpoint(`completed-${kind}-closed`);
-    const before = (await page.evaluate(() => window.fileUiFixture.snapshot())).events.filter(
-      (e) => e === 'fileChanges.detail:diff',
-    ).length;
-    await fixture.locator('.tool-diff-toggle').click();
-    await fixture.locator('.file-diff').waitFor();
-    assert.equal(
-      (await page.evaluate(() => window.fileUiFixture.snapshot())).events.filter(
-        (e) => e === 'fileChanges.detail:diff',
-      ).length,
-      before,
-    );
-    await checkpoint(`completed-${kind}-reopened`);
+    await checkpoint(`completed-${kind}`);
     await select(`failed-${kind}`);
-    await checkpoint(`failed-${kind}-collapsed`);
-    const button = fixture.locator('button').first();
-    await button.click();
+    await fixture.locator('button.tool-activity-summary').click();
     await fixture.getByText('synthetic operation failed', { exact: true }).waitFor();
-    await checkpoint(`failed-${kind}-expanded`);
+    if (kind === 'edit')
+      assert.equal(
+        await fixture.locator('.tool-activity-summary .tool-label').textContent(),
+        '编辑失败',
+      );
+    await checkpoint(`failed-${kind}`);
   }
-  const openCount = () =>
-    page.evaluate(
-      () =>
-        window.fileUiFixture
-          .snapshot()
-          .events.filter((e) => e === 'editor:src/desktop-reasoning-turns.test.tsx').length,
-    );
-  await select('unavailable-edit');
-  await fixture.locator('.tool-diff-toggle').click();
-  await fixture
-    .getByText('历史记录未保存可读差异，不会从当前文件内容重建。', { exact: true })
-    .waitFor();
-  let count = await openCount();
-  await fixture
-    .getByRole('button', { name: 'desktop-reasoning-turns.test.tsx', exact: true })
-    .click();
-  assert.equal(await openCount(), count + 1);
-  await checkpoint('preview-unavailable');
+  await select('running-tools');
+  await page.mouse.move(20, 20);
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  const scenarios = [
+    {
+      id: 'read',
+      labels: ['读取文件', '已读取文件'],
+      targets: ['src/desktop-reasoning-turns.test.tsx', 'src/desktop-reasoning-turns.test.tsx'],
+      selector: 'button.file-link',
+    },
+    {
+      id: 'plan',
+      labels: ['写入方案', '已写入方案'],
+      targets: ['交付检查方案', 'plan-v1.md'],
+      selector: 'button.file-link',
+    },
+    {
+      id: 'web-single',
+      labels: ['读取网页', '已查询'],
+      targets: ['example.test/guide', 'example.test/guide'],
+      selector: '.tool-activity-summary',
+    },
+    {
+      id: 'web',
+      labels: ['读取网页', '已查询多个页面'],
+      targets: ['多个页面'],
+      selector: 'button.tool-activity-summary',
+    },
+    {
+      id: 'agent',
+      labels: ['向【交付复核】发送消息', '向【交付复核】发送消息'],
+      selector: 'button.tool-activity-summary',
+    },
+  ];
+  const checkTargetGap = async (
+    label: ReturnType<typeof fixture.locator>,
+    target: ReturnType<typeof fixture.locator>,
+  ) => {
+    const [titleBox, targetBox] = await Promise.all([label.boundingBox(), target.boundingBox()]);
+    assert.ok(titleBox && targetBox);
+    assert.equal(targetBox.x - (titleBox.x + titleBox.width), 6);
+  };
+  const rows = await Promise.all(
+    scenarios.map(async (scenario) => {
+      const row = fixture.locator(`[data-operation="${scenario.id}"]`);
+      const button = row.locator(scenario.selector);
+      const label = row.locator('.tool-label');
+      const target = row.locator('.tool-step-target');
+      const interactive = scenario.selector.startsWith('button');
+      await label.waitFor();
+      assert.equal(await label.textContent(), scenario.labels[0]);
+      if (interactive) assert.equal(await button.isDisabled(), true);
+      if (scenario.targets) {
+        assert.equal(await target.textContent(), scenario.targets[0]);
+        await checkTargetGap(label, target);
+      }
+      return {
+        ...scenario,
+        row,
+        button,
+        label,
+        target,
+        interactive,
+        element: (await button.elementHandle())!,
+        heading: (await label.elementHandle())!,
+        icon: (await row.locator('svg').first().elementHandle())!,
+        box: await row.boundingBox(),
+      };
+    }),
+  );
+  await checkpoint('tools-running');
+  await select('completed-tools');
+  for (const row of rows) {
+    assert.equal(await row.element.evaluate((node) => node.isConnected), true);
+    assert.equal(await row.heading.evaluate((node) => node.isConnected), true);
+    assert.equal(await row.icon.evaluate((node) => node.isConnected), true);
+    assert.equal(await row.label.textContent(), row.labels[1]);
+    if (row.interactive) assert.equal(await row.button.isEnabled(), true);
+    assert.equal((await row.row.boundingBox())?.y, row.box?.y);
+    if (row.targets?.[1]) {
+      assert.equal(await row.target.textContent(), row.targets[1]);
+      await checkTargetGap(row.label, row.target);
+    } else {
+      assert.equal(await row.target.count(), 0);
+    }
+  }
+  await checkpoint('tools-completed');
+  await rows[0]!.button.click();
+  await rows[1]!.button.click();
+  await rows[3]!.button.click();
+  await rows[3]!.row.getByText('读取失败（HTTP 404）', { exact: true }).waitFor();
+  await rows[4]!.button.click();
+  await rows[4]!.row.getByText('复核交付清单。', { exact: true }).waitFor();
+  await rows[4]!.row.getByRole('button', { name: '查看子 Agent 详情：交付复核' }).click();
+  const completedEvents = (await page.evaluate(() => window.fileUiFixture.snapshot())).events;
+  assert.deepEqual(completedEvents.slice(-3), [
+    'read:src/desktop-reasoning-turns.test.tsx',
+    'plan:plan-v1.md',
+    'child:next-work',
+  ]);
   await select('completed-edit');
-  await fixture.locator('.tool-diff-toggle').click();
-  await page.waitForFunction(() => window.fileUiFixture.snapshot().pending === 1);
-  await page.evaluate(() => window.fileUiFixture.release(true));
-  await fixture.getByRole('alert').waitFor();
-  count = await openCount();
-  await fixture
-    .getByRole('button', { name: 'desktop-reasoning-turns.test.tsx', exact: true })
-    .click();
-  assert.equal(await openCount(), count + 1);
-  await checkpoint('detail-read-failed');
-  await fixture.getByRole('button', { name: '重新读取历史内容', exact: true }).click();
-  await page.waitForFunction(() => window.fileUiFixture.snapshot().pending === 1);
-  await page.evaluate(() => window.fileUiFixture.release());
-  await fixture.locator('.diff-output').waitFor();
-  await checkpoint('detail-read-recovered');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(760, 750));
   await checkpoint('narrow-edit');
   assert.deepEqual(errors, []);

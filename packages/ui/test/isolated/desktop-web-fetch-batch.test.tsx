@@ -111,7 +111,7 @@ test('a typed mixed batch counts successes, keeps request order and never opens 
     await act(async () => root.render(<Harness key="first" />));
     const findToggle = () => host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
     const toggle = findToggle();
-    expect(toggle.textContent).toBe('读取 2/3 页');
+    expect(toggle.textContent).toBe('已查询多个页面');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(pageLines(host)).toEqual([]);
     await act(async () => toggle.click());
@@ -125,7 +125,7 @@ test('a typed mixed batch counts successes, keeps request order and never opens 
     expect(host.textContent).not.toContain('PRIVATE_PAGE_BODY');
     expect(host.querySelector('a')).toBeNull();
     await act(async () => root.render(<Harness key="reopened" />));
-    expect(findToggle().textContent).toBe('读取 2/3 页');
+    expect(findToggle().textContent).toBe('已查询多个页面');
     expect(findToggle().getAttribute('aria-expanded')).toBe('false');
     await act(async () => findToggle().click());
     expect(pageLines(host)[1]).toEqual(['第 2 页', '读取失败（HTTP 404）']);
@@ -141,7 +141,7 @@ test('a typed mixed batch counts successes, keeps request order and never opens 
   }
 });
 
-test('all-success batches show the exact count; all failures retain a failure label and safe detail', () => {
+test('successful batches show completion while all failures retain a failure label and safe detail', () => {
   const succeeded = message(partial.map((page) => ({ index: page.index, outcome: 'succeeded' })));
   const failed = message(
     [
@@ -159,12 +159,12 @@ test('all-success batches show the exact count; all failures retain a failure la
     traceSummaryTitle: '工具执行',
   });
   try {
-    expect(toolTraceTitle(succeeded)).toBe('读取 3/3 页');
+    expect(toolTraceTitle(succeeded)).toBe('已查询多个页面');
     expect(success.window.document.querySelector('.tool-activity-title')?.textContent).toBe(
-      '读取 3/3 页',
+      '已查询多个页面',
     );
     expect(pageLines(success.window.document)).toHaveLength(3);
-    expect(toolTraceTitle(failed)).toBe('读取网页失败');
+    expect(toolTraceTitle(failed)).toBe('读取网页失败 多个页面');
     expect(failure.window.document.querySelector('.tool-activity-title')?.textContent).toBe(
       '读取网页失败',
     );
@@ -182,6 +182,31 @@ test('all-success batches show the exact count; all failures retain a failure la
   }
 });
 
+test('a completed single page shows the verified site and path without private URL parts', () => {
+  const url = 'https://example.test/guide?private=1#secret';
+  for (const [pages, input] of [
+    [undefined, { target: url }],
+    [[{ index: 0, outcome: 'succeeded' }], { target: url }],
+    [undefined, { target: undefined, arguments: { urls: [url] } }],
+  ] as const) {
+    const single = message(pages, input);
+    const dom = markup([single], { inTrace: true, traceSummaryTitle: '读取了网页' });
+    try {
+      const { document } = dom.window;
+      expect(toolTraceTitle(single)).toBe('已查询 example.test/guide');
+      expect(document.querySelector('.tool-activity-title')?.textContent).toBe('已查询');
+      expect(document.querySelector('.tool-step-target')?.textContent).toBe('example.test/guide');
+      expect(document.querySelector('article')?.getAttribute('aria-label')).toBe(
+        '已查询 example.test/guide · 成功',
+      );
+      expect(document.body.textContent).not.toContain('private=1');
+      expect(document.body.textContent).not.toContain('PRIVATE_PAGE_BODY');
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
 test('legacy, unconfirmed and malformed batches cannot synthesize a success count', () => {
   for (const invalid of [
     message(undefined, { target: 'example.test/one' }),
@@ -193,9 +218,15 @@ test('legacy, unconfirmed and malformed batches cannot synthesize a success coun
   ]) {
     const dom = markup([invalid], { expanded: true });
     try {
-      expect(toolTraceTitle(invalid)).not.toMatch(/读取 \d+\/\d+ 页/);
+      expect(toolTraceTitle(invalid)).not.toContain('已查询多个页面');
       expect(pageLines(dom.window.document)).toEqual([]);
-      expect(dom.window.document.querySelector('button.tool-activity-summary')).toBeNull();
+      const trigger = dom.window.document.querySelector<HTMLButtonElement>(
+        'button.tool-activity-summary',
+      );
+      if (trigger) {
+        expect(trigger.disabled).toBe(true);
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      }
       expect(dom.window.document.body.textContent).not.toContain('PRIVATE_PAGE_BODY');
     } finally {
       dom.window.close();
@@ -213,7 +244,7 @@ test('a grouped trace preserves the aggregate wording and the original batch car
     expect(section.querySelectorAll('.tool-web-fetch-pages')).toHaveLength(1);
     expect(
       [...section.querySelectorAll('.tool-activity-title')].map((title) => title.textContent),
-    ).toContain('读取 2/3 页');
+    ).toContain('已查询多个页面');
     expect(pageLines(section)[1]).toEqual(['第 2 页', '读取失败（HTTP 404）']);
   } finally {
     dom.window.close();

@@ -5688,6 +5688,32 @@ export class AgentRuntime {
       this.options.store.createSession(input, shell),
     );
   }
+  async sessionProjectInstructions(
+    input: Omit<Parameters<Store['sessionProjectInstructions']>[0], 'initialize'>,
+    capture: () => Promise<ContextSource[]>,
+  ): Promise<ContextSource[]> {
+    const saved = await this.options.store.sessionProjectInstructions(input);
+    if (saved) return saved;
+    const initialize = await capture();
+    for (const source of initialize) {
+      assertContextSource(source);
+      if (
+        source.kind !== 'project_instruction' ||
+        source.role !== 'system' ||
+        source.placement !== undefined ||
+        !['AGENTS.md', 'CLAUDE.md'].some(
+          (name) => source.id === `project:${input.workspaceId}:${name}`,
+        )
+      )
+        throw new AgentError('context_source_invalid');
+    }
+    const initialized = await this.options.store.sessionProjectInstructions({
+      ...input,
+      initialize,
+    });
+    if (!initialized) throw new AgentError('context_source_unavailable');
+    return initialized;
+  }
   reserveStartupWorktree(
     input: Parameters<Store['reserveStartupWorktree']>[0],
     desktopShell?: SessionShell,

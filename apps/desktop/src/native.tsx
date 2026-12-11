@@ -64,17 +64,14 @@ import {
   composeBrowserDraft,
 } from './browser-annotation-content';
 import { BrowserAnnotationDrafts } from './browser-annotation-drafts';
-import type {
-  DesktopEditor,
-  NativeFileChange,
-  NativeFileChangeDetail,
-} from './file-changes-bridge';
+import type { DesktopEditor, NativeFileChange } from './file-changes-bridge';
 import { inputImageCount } from './input-images-bridge';
 import { editableUserMessage, messageEditWorkBlock } from './message-edit';
 import { forkReplySource } from './message-fork';
 import {
   nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
+  nativeAgentFollowUpName,
   nativeAgentWaitRemaining,
   nativeLiveAgentWaitDispatchIds,
 } from './native-agent-activity';
@@ -138,7 +135,6 @@ import { nativeChildReadingAvailable, useNativeEnvironment } from './native-envi
 import { useNativeErrorFeedback, useNativeFeedback } from './native-error-feedback';
 import { nativeExecutionObservation } from './native-execution-observation';
 import { NativeExtensions } from './native-extensions';
-import { NativeOperationDiff } from './native-file-changes';
 import { NativeFilePreviewStatus } from './native-file-preview-status';
 import { NativeFileRecoveryPanel } from './native-file-recovery';
 import { useNativeFileTargets } from './native-file-targets';
@@ -1462,7 +1458,6 @@ function NativeDesktopContent({
   }>({});
   const verifiedReplyBodies = useRef(new Map<string, { identity: string; text: string }>());
   const reasoningBodies = useRef(new NativeReasoningCache());
-  const operationDiffs = useRef(new NativeDisplayCache<NativeFileChangeDetail>());
   const [verifiedReplyRevision, renderVerifiedReply] = useState(0);
   const transcriptDisplay = useRef(new NativeTranscriptDisplay());
   const transcriptProjection = useRef(new NativeTranscriptProjection());
@@ -10917,6 +10912,7 @@ function NativeDesktopContent({
         );
       },
       hasDeferredText: (model) => !!messagesById.get(model.id)?.deferredText,
+      followUpName: (target) => nativeAgentFollowUpName(environment.agentActivities, target),
       agentProps: (model, fact) => {
         const activity = childActivityForTool(model, fact);
         return {
@@ -10965,22 +10961,6 @@ function NativeDesktopContent({
           />
         ) : null;
       },
-      renderFileChange: (entry, open, openFile) =>
-        state ? (
-          <NativeOperationDiff
-            scope={replyDisplayScope}
-            receipt={messagesById.get(entry.messageId)}
-            bridge={bridge}
-            generation={state.generation}
-            entry={entry}
-            openFile={openFile}
-            editor={editor}
-            open={open}
-            readAvailable={toolFileReadAvailable && isVerifiedFileTarget(entry)}
-            cache={operationDiffs.current}
-            fileOpenBlocked={!toolFileReadAvailable || !isVerifiedFileTarget(entry)}
-          />
-        ) : null,
       fileOpenBlockedForTarget: (target) => !toolFileReadAvailable || !isVerifiedFileTarget(target),
       openFileForTarget: (target) => {
         if (!toolFileScope || !target.openable || !target.path) return;

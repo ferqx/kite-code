@@ -751,9 +751,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
       }),
     toggle: () =>
       act(async () => {
-        const button = host.querySelector<HTMLButtonElement>(
-          'button.tool-activity-summary, button.tool-file-disclosure',
-        );
+        const button = host.querySelector<HTMLButtonElement>('button.tool-activity-summary');
         expect(!!button).toBe(true);
         button!.click();
       }),
@@ -891,7 +889,7 @@ for (const mode of ['known', 'mixed', 'image'] as const)
       const image = f.host.querySelector('.tool-image-thumbnails img');
       const fileHeading = f.host.querySelector('.tool-edit-heading');
       if (mode === 'mixed')
-        expect(!!fileHeading?.querySelector('.tool-file-disclosure')).toBe(true);
+        expect(!!fileHeading?.querySelector('button.file-link:not(:disabled)')).toBe(true);
       for (let round = 0; round < 3; round++) {
         await f.selectOther();
         const pendingReads = f.requests.filter(
@@ -920,8 +918,9 @@ for (const mode of ['known', 'mixed', 'image'] as const)
         }
         if (mode === 'mixed' && round === 0) {
           expect(f.host.querySelector('.tool-edit-heading')).toBe(fileHeading);
-          expect(fileHeading?.querySelector('.tool-file-disclosure')).toBeNull();
-          expect(f.host.querySelector('.file-link') === null).toBe(true);
+          expect(fileHeading?.querySelector('button.file-link:disabled')?.textContent).toBe(
+            'delivered.txt',
+          );
         }
         // Leave once while metadata is still held; late reads belong to that retired scope.
         if (round > 0) await f.flush();
@@ -930,7 +929,7 @@ for (const mode of ['known', 'mixed', 'image'] as const)
         expect(currentIcons.every((icon, index) => icon === icons[index])).toBe(true);
         if (mode === 'mixed' && round > 0) {
           expect(f.host.querySelector('.tool-edit-heading')).toBe(fileHeading);
-          expect(!!fileHeading?.querySelector('.tool-file-disclosure')).toBe(true);
+          expect(!!fileHeading?.querySelector('button.file-link:not(:disabled)')).toBe(true);
         }
         await f.settlePresentation();
       }
@@ -1324,29 +1323,21 @@ test('a permanently unverified mixed tool preserves its verified sibling file ac
     await act(async () => aggregate.click());
     await f.flushTargets();
     expect(f.host.querySelector('.conversation-trace-trigger') === aggregate).toBe(true);
-    const disclosure = f.host.querySelector<HTMLButtonElement>(
-      '.conversation-trace-steps button.tool-file-disclosure',
-    )!;
-    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
-    expect(f.requests.filter((request) => request.method === 'fileChanges.detail')).toHaveLength(0);
-    await act(async () => disclosure.click());
     const file = f.host.querySelector<HTMLButtonElement>(
-      '.conversation-trace-steps button.file-diff-path.file-link',
+      '.conversation-trace-steps .tool-edit-heading button.file-link',
     )!;
     expect(file.textContent).toBe('delivered.txt');
+    expect(file.hasAttribute('aria-expanded')).toBe(false);
     expect(f.host.textContent).not.toContain('查看本次交付的文件');
     await f.flush();
     expect(f.host.querySelector('.conversation-trace-trigger')).toBe(aggregate);
     expect(f.host.querySelector('.conversation-trace-steps button.file-link')).toBe(file);
-    expect(f.host.querySelectorAll('.conversation-trace-steps button.file-link')).toHaveLength(1);
     const failed = [...f.host.querySelectorAll('.conversation-trace-steps .tool-activity')].find(
       (node) => node.textContent?.includes('failed.txt'),
     );
     expect(failed?.textContent).toContain('failed.txt');
     expect(failed?.querySelector('button.file-link')).toBeNull();
-    const details = f.requests.filter((request) => request.method === 'fileChanges.detail');
-    expect(details).toHaveLength(1);
-    expect(details[0]).toMatchObject({ view: 'diff', changeId: 'verified-output' });
+    expect(f.requests.some((request) => request.method === 'fileChanges.detail')).toBe(false);
     expect(f.host.querySelectorAll('.conversation-trace-steps > .tool-activity')).toHaveLength(2);
     expect(f.host.textContent).not.toContain('PERMANENTLY_UNVERIFIED_ORIGINAL');
     await act(async () => file.click());
@@ -1359,185 +1350,98 @@ test('a permanently unverified mixed tool preserves its verified sibling file ac
 });
 
 for (const mode of ['write-diff', 'edit-diff'] as const) {
-  test(`actual NativeDesktop ${mode} lazily reads operation diff independently of delivery snapshot`, async () => {
+  test(`actual NativeDesktop ${mode} shows one completed file row with a verified open action`, async () => {
     const f = fixture(mode);
-    const bodies = () => f.requests.filter((request) => request.method === 'fileChanges.detail');
     try {
       await f.render();
-      expect(bodies()).toHaveLength(0);
       await f.flush();
-      if (mode === 'edit-diff') {
-        const elapsed = f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary');
-        expect(elapsed).not.toBeNull();
-        await act(async () => elapsed!.click());
-        expect(f.host.querySelector('.conversation-trace > button')).toBeNull();
-      }
-      expect(f.host.querySelector('.tool-edit-heading .tool-label')?.textContent).toBe(
-        mode === 'edit-diff' ? '编辑了文件' : '已编辑的文件',
+      if (mode === 'edit-diff') await f.openTurn();
+      const heading = f.host.querySelector('.tool-edit-heading')!;
+      expect(heading.querySelector('.tool-label')?.textContent).toBe(
+        mode === 'edit-diff' ? '已编辑' : '已写入',
       );
-      expect(f.host.querySelector('.tool-file-disclosure')?.getAttribute('aria-expanded')).toBe(
-        'false',
-      );
+      const file = heading.querySelector<HTMLButtonElement>('button.file-link')!;
+      expect(file.textContent).toBe('same.txt');
+      expect(file.hasAttribute('aria-expanded')).toBe(false);
+      expect(file.disabled).toBe(false);
       expect(f.host.querySelector('.file-diff')).toBeNull();
-      expect(f.host.textContent).not.toContain('MODEL_ARGS_SENTINEL');
-      expect(bodies()).toHaveLength(0);
-      await f.toggle();
-      expect(bodies()).toHaveLength(1);
-      expect(bodies()[0]).toMatchObject({ changeId: 'change-receipt', view: 'diff' });
-      expect(f.host.textContent).not.toContain('正在读取本次差异');
-      expect(f.host.textContent).not.toContain('new-change-receipt');
-      await f.flushBodies();
-      expect(f.host.querySelector('.tool-activity')?.textContent).toContain('new-change-receipt');
-      const card = f.host.querySelector('.file-diff[data-inline]');
-      expect(card).not.toBeNull();
-      expect(card?.querySelector('.file-diff-path')?.textContent).toBe('same.txt');
-      expect(card?.querySelector('.file-diff-counts')?.textContent).toContain('+1');
-      expect(card?.querySelector('.file-diff-counts')?.textContent).toContain('-1');
-      expect(card?.querySelector('.diff-removed .file-diff-number')?.textContent).toBe('1');
-      expect(card?.querySelector('.diff-added .file-diff-number')?.textContent).toBe('1');
-      expect(card?.querySelector('[aria-label="复制差异"]')).not.toBeNull();
-      expect(f.host.textContent).not.toContain('SNAPSHOT_');
-      expect(f.host.textContent).not.toContain('查看本次交付的文件');
-      for (let round = 0; round < 3; round++) {
-        await f.toggle();
-        expect(f.host.querySelector('.tool-file-disclosure')?.getAttribute('aria-expanded')).toBe(
-          'false',
-        );
-        await f.toggle();
-        expect(f.host.querySelector('.tool-file-disclosure')?.getAttribute('aria-expanded')).toBe(
-          'true',
-        );
-        await f.flushBodies();
-        expect(f.host.querySelector('.tool-activity')?.textContent).toContain('new-change-receipt');
-        expect(f.host.textContent).not.toContain('查看本次交付的文件');
-      }
-      expect(bodies().filter((request) => request.view === 'diff')).toHaveLength(1);
-      expect(bodies().filter((request) => request.view === 'snapshot')).toHaveLength(0);
-      expect(f.requests.some((request) => request.method === 'fileChanges.open')).toBe(false);
+      await act(async () => file.click());
+      expect(f.requests.filter((request) => request.method === 'fileChanges.open')).toEqual([
+        { method: 'fileChanges.open', generation: 1, changeId: 'change-receipt', editor: 'auto' },
+      ]);
+      expect(f.requests.some((request) => request.method === 'fileChanges.detail')).toBe(false);
     } finally {
       await f.close();
     }
   });
 }
 
-for (const unavailable of [false, true]) {
-  for (const openable of [false, true]) {
-    const mode =
-      `write-${openable ? '' : 'readonly-'}${unavailable ? 'unavailable' : 'error'}-diff` as const;
-    test(`Native ${mode} keeps the path scoped while the saved diff is unavailable`, async () => {
-      const f = fixture(mode);
-      try {
-        await f.render();
-        await f.flush();
-        await f.toggle();
-        if (!unavailable) await f.flushBodies();
-        const card = f.host.querySelector('.file-diff[data-inline]')!;
-        expect(card).not.toBeNull();
-        expect(card.querySelector('.file-diff-path')?.textContent).toBe('same.txt');
-        expect(card.querySelector('[aria-label="复制差异"]')).toBeNull();
-        expect(f.host.textContent).toContain(
-          unavailable ? '历史记录未保存可读差异' : '文件操作的原记录目前不可读',
-        );
-        const path = card.querySelector<HTMLButtonElement>('button.file-link');
-        expect(!!path).toBe(openable);
-        if (path) {
-          await act(async () => path.click());
-          expect(f.requests.filter((request) => request.method === 'fileChanges.open')).toEqual([
-            {
-              method: 'fileChanges.open',
-              generation: 1,
-              changeId: 'change-receipt',
-              editor: 'auto',
-            },
-          ]);
-        } else {
-          expect(f.requests.some((request) => request.method === 'fileChanges.open')).toBe(false);
-        }
-        expect(
-          f.requests.filter((request) => request.method === 'fileChanges.detail'),
-        ).toHaveLength(unavailable ? 0 : 1);
-      } finally {
-        await f.close();
-      }
-    });
-  }
+for (const openable of [false, true]) {
+  const mode = `write-${openable ? '' : 'readonly-'}unavailable-diff` as const;
+  test(`Native ${mode} gates file opening independently of the historical preview`, async () => {
+    const f = fixture(mode);
+    try {
+      await f.render();
+      await f.flush();
+      const link = f.host.querySelector<HTMLButtonElement>('.tool-edit-heading button.file-link')!;
+      expect(link.textContent).toBe('same.txt');
+      expect(link.disabled).toBe(!openable);
+      await act(async () => link.click());
+      expect(f.requests.filter((request) => request.method === 'fileChanges.open')).toHaveLength(
+        openable ? 1 : 0,
+      );
+      expect(f.requests.some((request) => request.method === 'fileChanges.detail')).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
 }
 
 test('Native rechecks file opening eligibility after returning to the session', async () => {
-  const f = fixture('write-error-diff');
+  const f = fixture('write-diff');
+  const link = () => f.host.querySelector<HTMLButtonElement>('.tool-edit-heading button.file-link');
   try {
     await f.render();
     await f.flush();
-    await f.toggle();
-    await f.flushBodies();
-    expect(f.host.querySelector('.file-diff button.file-link')).not.toBeNull();
+    expect(link()?.disabled).toBe(false);
     await f.selectOther();
     f.setFileOpenable(false);
-    const original = [...f.host.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === 'Original',
-    )!;
-    await act(async () => original.click());
+    await f.selectOriginal();
     await f.settlePresentation();
-    for (let attempt = 0; attempt < 10; attempt++) {
-      await f.flush();
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-    }
-    if (!f.host.querySelector('.file-diff')) {
-      await f.toggle();
-      await f.flushBodies();
-    }
-    expect(f.host.querySelector('.file-diff button.file-link')).toBeNull();
-    expect(f.host.querySelector('.file-diff-path')?.textContent).toBe('same.txt');
+    expect(link()?.disabled).toBe(true);
+    await f.flush();
+    expect(link()?.disabled).toBe(true);
+    expect(link()?.textContent).toBe('same.txt');
+    await act(async () => link()?.click());
     expect(f.requests.some((request) => request.method === 'fileChanges.open')).toBe(false);
   } finally {
     await f.close();
   }
 });
 
-test('actual NativeDesktop grouped operations on the same path read distinct receipt diffs only when each item opens', async () => {
+test('Native grouped edits on the same path retain one file row per verified receipt', async () => {
   const f = fixture('group-diff');
-  const bodies = () => f.requests.filter((request) => request.method === 'fileChanges.detail');
   try {
     await f.render();
     await f.flush();
-    expect(bodies()).toHaveLength(0);
-    const elapsed = f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
-    expect(elapsed).not.toBeNull();
-    await act(async () => elapsed.click());
+    await f.openTurn();
     const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace > button')!;
-    expect(trace).not.toBeNull();
     expect(trace.textContent).toBe('编辑了文件');
     await act(async () => trace.click());
-    expect(bodies()).toHaveLength(0);
-    const items = [
+    const files = [
       ...f.host.querySelectorAll<HTMLButtonElement>(
-        '.conversation-trace-steps .tool-file-disclosure',
+        '.conversation-trace-steps .tool-edit-heading button.file-link',
       ),
     ];
-    expect(items).toHaveLength(2);
-    await act(async () => items[0]!.click());
-    expect(bodies()).toHaveLength(1);
-    expect(bodies()[0]).toMatchObject({ changeId: 'change-receipt', view: 'diff' });
-    await f.flushBodies();
-    expect(f.host.textContent).toContain('new-change-receipt');
-    expect(f.host.textContent).not.toContain('new-change-receipt-edit');
-    await act(async () => items[1]!.click());
-    expect(bodies()).toHaveLength(2);
-    expect(bodies()[1]).toMatchObject({ changeId: 'change-receipt-edit', view: 'diff' });
-    await act(async () => elapsed.click());
-    expect(f.requests).toContainEqual({
-      method: 'fileChanges.close',
-      generation: 1,
-      readId: bodies()[1]!.readId,
-    });
-    await f.flushBodies();
-    expect(f.host.textContent).not.toContain('new-change-receipt-edit');
-    await act(async () => elapsed.click());
-    expect(bodies()).toHaveLength(3);
-    await f.flushBodies();
-    const reopened = f.host.querySelectorAll('.conversation-trace-steps .tool-activity');
-    expect(reopened[0]?.textContent).toContain('new-change-receipt');
-    expect(reopened[1]?.textContent).toContain('new-change-receipt-edit');
+    expect(files.map((file) => file.textContent)).toEqual(['same.txt', 'same.txt']);
+    expect(files.every((file) => !file.hasAttribute('aria-expanded'))).toBe(true);
+    for (const file of files) await act(async () => file.click());
+    expect(
+      f.requests
+        .filter((request) => request.method === 'fileChanges.open')
+        .map((request) => request.changeId),
+    ).toEqual(['change-receipt', 'change-receipt-edit']);
+    expect(f.requests.some((request) => request.method === 'fileChanges.detail')).toBe(false);
   } finally {
     await f.close();
   }
@@ -1564,21 +1468,15 @@ for (const mode of ['failed-diff', 'unknown-diff'] as const) {
   });
 }
 
-test('actual NativeDesktop ignores a late operation diff body after switching sessions', async () => {
+test('Native ignores late file metadata from a session the reader has left', async () => {
   const f = fixture('write-diff');
   try {
     await f.render();
-    await f.flush();
-    await f.toggle();
-    const request = f.requests.find((request) => request.method === 'fileChanges.detail');
-    expect(request).toMatchObject({ changeId: 'change-receipt', view: 'diff' });
     await f.selectOther();
-    await f.flushBodies();
+    await f.flush();
     expect(f.host.querySelector('.conversation-viewport')?.textContent).toContain('Other session');
-    expect(f.host.querySelector('.conversation-viewport')?.textContent).not.toContain(
-      'new-change-receipt',
-    );
-    expect(f.host.querySelector('.conversation-viewport')?.textContent).not.toContain('SNAPSHOT_');
+    expect(f.host.querySelector('.tool-edit-heading')).toBeNull();
+    expect(f.requests.some((request) => request.method === 'fileChanges.detail')).toBe(false);
   } finally {
     await f.close();
   }

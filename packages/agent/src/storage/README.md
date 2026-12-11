@@ -238,6 +238,8 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 累计实际用量不通过有限 `getView` 求和。`getSessionTokenUsage` 只读准确当前 Store／Session 原 Model 终态的 usage 叶子，每个原 Execution 计一次，包含已经收到统计的失败、取消与摘要；继承和其他会话的消费不纳入。未知字段由统计覆盖数表达，不补零或混入本地估算。聚合与完整 205 次调用的验证见[上下文统计 owner](../context-estimate.README.md)。
 
+[会话项目指令迁移](migrations/0010-session-project-instructions.sql)按会话保存默认 Service 取得的根目录系统指令。初始化写入在短事务中核会话和工作区身份，已存在的快照直接复用，空数组也表示已初始化。旧库可从原业务 Model 的已派发来源计算首份根目录记录。迁移保留此前有效恢复证明。会话历史回收一并清除对应快照。
+
 [回合统计迁移](migrations/0008-turn-context-estimates.sql)以 Run 与原 Model Execution 持久保存估算。SQLite 在 `run.finished` 同一事务内核选区和统计起点后的相关事件，并封存结算时的游标、会话上界及累计用量。读取核当前主体与原 Model 身份。旧库可继续只读，写模式迁移保留原有历史与有效恢复证明。历史回收同时清理统计记录。 [统计读取与失效](../context-estimate.README.md)
 
 `getView` 在同一短只读事务读取原 Session、Store、通知水位与显示投影。Run 选取该 Session 最近200个分配身份，加全部 `is_active=1`；Execution 选取最近200个身份，加全部 `planned/dispatching/running/outcome_unknown` 原事实。两组身份分别去重后按原 rowid 顺序返回，历史数量不能隐藏当前 Run、较早的运行中 Job 或未知结果。未知结果即使另有核实证明，也不在此查询中改写原状态；显示不授予恢复或取消权限。
@@ -394,7 +396,7 @@ Host 自动封存 prepare 中 session namespace 的 `records.get/list` 完整原
 
 ## 跨会话原 Job 目录
 
-`listBackgroundExecutions` 的可选 `includeSourceTool:true` 在原目录事务中投影直接父 Tool 的 `sourceTool:{id,definitionId,definitionVersion,background?,continued?}`，连接同 Session、原 origin Store 和 root work 的 Tool。准确的父 shell.execute@1 原输入可证明 `background:true`。其持久回执返回数字会话、准确指向原 Job 且当时仍活动时投影 `continued:true`。目录不输出输入、结果、引用或授权正文。默认或显式 false 时不增加该字段，既有闭合目录响应保持。父级不是 Tool、缺少可核实来源或旧响应无此字段时，不补造来源。来源是只读事实，不授予操作权；Desktop 可由准确的后台启动或会话交回事实展示原命令。缺失来源时保留原目录语义，`cancelWithParent` 只表示取消边。SQL 格式和原 Job 生命周期保持。
+`listBackgroundExecutions` 的可选 `includeSourceTool:true` 在原目录事务中投影直接父 Tool 的 `sourceTool:{id,definitionId,definitionVersion,background?,continued?,agentTarget?}`，连接同 Session、原 origin Store 和 root work 的 Tool。准确的父 shell.execute@1 原输入可证明 `background:true`。其持久回执返回数字会话、准确指向原 Job 且当时仍活动时投影 `continued:true`。内置创建子 Agent 的原 carrier 由同一 scope 的创建命令序号投影 `agentTarget`，与协作工具使用的稳定目标一致。目录不输出输入、结果、引用或授权正文。默认或显式 false 时不增加该字段，既有闭合目录响应保持。父级不是 Tool、缺少可核实来源或旧响应无此字段时，不补造来源。来源是只读事实，不授予操作权；Desktop 可由准确的后台启动或会话交回事实展示原命令。缺失来源时保留原目录语义，`cancelWithParent` 只表示取消边。SQL 格式和原 Job 生命周期保持。
 
 带有 `rootSessionId` 的目录读取可选 `projection=children` 或 `projection=environment`。前者读取子任务载体，后者另外读取由原 Shell 来源证明的后台命令，包括已打开的 Shell 页签仍需核对的终态。SQL 在分页前应用投影条件。固定游标、主体和父子证据仍由同一读事务校验。默认完整列表和精确执行读取沿原合同。
 

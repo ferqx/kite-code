@@ -199,7 +199,7 @@ Excel 网格按设备像素对齐共享边界，绘制和虚拟测量使用相�
 
 已显示的历史轮次按自身消息和读权限复用展示。父会话及子详情向共享 Conversation 提供准确的原消息、工具回执和文件读取条件，产出列表按其所属 Run、子来源和版本更新。旧文件的操作仍沿当前准入核验。[会话交互浏览器回归](test/isolated/conversation-interactions-browser.test.ts)从发送、持久消息接管、流式分段观察到结束，核对旧消息、工具和附件的 React 执行次数、节点身份、阅读位置及请求次数，并验证迟到产物只补进原轮次。
 
-已核实的工具文件路径在历史重扫和权限撤销期间沿用原按钮与图标，通过共享只读门禁暂停操作并保持外观。已展开的文件差异沿原工具回执和会话身份保留正文及界面状态。重扫后，差异重新核对和打开文件都使用当前已验证的 `changeId`。[历史轮次浏览器回归](test/history-isolation-browser.fixture.ts)分别暂停完整历史重扫、文件目标读取及新标识下的差异读取，再模拟准入撤销，核对原按钮、图标、已展开差异的节点和正文，以及打开请求。[产出缓存 DOM 回归](test/isolated/native-output-cache-dom.test.tsx)在下一轮开始、迟到交付读取挂起和追加期间核对两轮文件卡、预览按钮焦点及各轮的读取次数。
+已核实的工具文件路径在历史重扫和权限撤销期间沿用原按钮与图标，通过共享只读门禁暂停操作并保持外观。编辑成功后原行显示「已编辑」与目标，重新核对只影响文件打开资格。打开文件使用当前已验证的 `changeId`。[历史轮次浏览器夹具](test/history-isolation-browser.fixture.ts)及[会话回执 DOM 测试](test/isolated/native-tool-receipt-render-dom.test.tsx)覆盖重扫和切换期间的原行与按钮。
 
 2026-11-26 Windows 源码 Desktop／配套 Service 用 Codex `gpt-6-luna`／`medium` 冷启动重开含两份实际 Markdown 交付的会话。采样覆盖下一轮从本地占位接管、完整历史基线重扫、文件目标短暂不可用和重新核对，到真实 Files 读取与回复结束的过程。2,296 帧内旧轮次子节点变更为 0，三个旧工具按钮及图标和两张旧产出卡保持原节点，滚动位置、工具行和产出卡的最大位移均为 0 CSS px。此结果覆盖该次 Windows 源码开发版的真实模型会话。[桌面会话交互 E2E](../../tests/e2e/README.md#桌面会话交互)重跑受控的历史重扫、文件目标交接和迟到交付。
 
@@ -1286,13 +1286,13 @@ Cookie导入仍未实现，也没有假可用菜单。本轮未读取、解密�
 
 共享diff以双栏／统一方式呈现真实保留内容及原行号，操作记录与HEAD工作区的列标题明确不同。已保留上下文可以折叠，后端省略内容不可展开；计数仅是预览，仓库树没有未经读取的完整增删总数。语法色使用有限同步词法标记，不加载语法库或网络资源；具体字节、行、单行与token上限归[UI owner](../../packages/ui/README.md#文件差异的按需与有界显示)。详情切换不从当前文件重建历史，不改文件工具、审批、Git写入或编辑器授权。
 
-[NativeOperationDiff](src/native-file-changes.tsx)通过共享 [ToolActivity](../../packages/ui/src/desktop/ToolActivity.tsx) 的 `renderFileChange` 懒读槽接到会话中已核实成功的 write/edit 工具行；两类工具共用「已编辑的文件」折叠标题及行内单栏卡片，卡片文件名沿原获准回调打开当前文件。元数据由原32项扫描取得，不为折叠的历史预读正文。Main `fileChanges.detail` 的 `view:diff` 只返回原 `fileChange`，`view:snapshot` 单独读取历史全文；两者同在时不再由 snapshot 盖过 diff。旧调用未传 view 仍保留原读取顺序。完整 Artifact 超过1 MiB时不整份读取，只返回明确不可展示原因；原完整快照与写入不变。关闭／换scope只释放阅读，失败／unknown不取得成功差异。共享 [FileDiff](../../packages/ui/src/desktop/FileChanges.tsx)另限制旧结果的正文字符数、400个DOM行和每行2048个UTF-16单元，保原ScrollArea、键盘与红绿语义。
+[ToolActivity](../../packages/ui/src/desktop/ToolActivity.tsx) 在会话内为每条写入和编辑回执提供原工具行。文件目标元数据仍按原消息和执行身份分批核对，成功后的目标链接沿 Main 已准入的路径打开当前文件。该行不发起历史差异读取。右侧变更与交付文件使用各自的读取入口。
 
-会话差异读取时保留文件卡头及原获准的打开入口，正文或失败反馈就绪后交给共享展开动画。收起工具或其上级过程即释放本次读取，忽略迟到响应。已核实的差异按 Main 签发的 `changeId` 和 generation 进入有界展示缓存，可供原工具再次展开。历史全文和右栏工作区差异沿各自读取流程。
+原文件差异与交付快照分别由 Main 读取。明确读取 `view:diff` 返回原差异，`view:snapshot` 读取单独保存的历史全文。旧调用未传 view 时沿用原读取顺序。完整历史快照超过 1 MiB 时保留不可展示原因。
 
-对于成功的 `files.edit`／`files.edit_path`，Main 从已验证的有界预览提取 `diffCounts` 随文件元数据发送。文件名及增删数位于展开后的卡片头部，差异正文仍由展开按需读取。单栏卡片复用共享差异模型和复制控件。统计范围仅为原回执留存的行，旧记录缺少可识别预览时省略数字。
+Main 保留已验证文件回执的原预览与行数信息。变更阅读使用保存内容；会话文件链接的可用性取当前回执授权。
 
-同一文件原子编辑批次的每个已成功成员按各自的结构化回执显示「已编辑」。批次差异从首条实际写入的回执展开。[回执展示回归](test/isolated/native-tool-messages-dom.test.tsx)覆盖成功成员、失败、拒绝和未知结果。
+同一文件原子编辑批次的每个成功成员按各自的结构化回执显示「已编辑」及原目标。[回执展示回归](test/isolated/native-tool-messages-dom.test.tsx)覆盖成功成员、失败、拒绝和未知结果。
 
 2026-11-16，macOS arm64／Bun1.4.4：在远端 `d3fb53db4` 上验证本次文件工具展示改动。[隔离 Electron 夹具](test/file-ui-electron-runner.fixture.ts)使用生产组件与编译 CSS、模拟 Bridge，在实际 BrowserWindow 中逐步检查 write/edit 的运行、完成、失败、懒读、复制、文件打开回调、双向滚动、折叠缓存、不可读预览与重试、窄窗口，另核对短内容的最终配色。原浏览器夹具的读取取消、缓存、历史版本和工作区切换回归通过，真实文件预览集成6项通过；这不是完整安装版或真实模型端到端验收。Native receipt DOM 中三项缓存图标和两项历史汇总文案失败在独立干净 `d3fb53db4` 基线复现，本次保留这些原断言，未将其计为通过。本机原始证据已缺失。
 
@@ -1387,6 +1387,8 @@ Windows 的[集成终端 Shell](src/native-shell-settings.tsx)复用设置下拉
 [原入口 DOM](test/isolated/native-original-entries-dom.test.tsx)、[Main 文件端口](test/native-file-changes.test.ts)和原[源码外窗口](test/isolated/native-bundle.test.ts)核常规编辑器选择、旧 scope、预览／全文／关闭、准确路径／frame 和首次／冷读；窗口只核可用路径按钮及真实缺失目标拒绝，不实际启动 OS 编辑器。输入、实际通过与旧错误见[本轮进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原消息文件路径与常规摘要)，完整PC／installed全路径／其他平台和阶段退出仍按原条件核对。
 
 ## 原工具过程与结果阅读
+
+读取文件、写入方案和批量读取网页的工具行以原执行身份承接持久回执。文件预览沿原文件资格及对应方案版本打开，网页批次沿原回执展开每页结果。续派统一走 [Native 消息行](src/native-tool-renderer.tsx)，在回执前从[子 Agent 目录](src/native-agent-activity.ts)核实稳定目标名称。已确认新开子工作仍可从消息详情打开精确工作。 [Electron 过程回归](test/file-ui-electron-runner.fixture.ts)用受控业务数据验证原行和控件跨回执保留以及详情和文件点击。
 
 数字 Shell 会话的 [Main 回执校验](electron/tool-message-fact.ts)核对原 Tool、Job、Session、Store、请求和已保存正文。[会话投影](src/native-transcript.ts)按原 Job 与启动 Tool 绑定同轮连续的读取页，按游标追加原输出并在同一命令行更新终态。缺少启动记录、跨轮或无法确认相接的页继续按原记录展示。未被轮询的终态可沿原 Job 复核，输出以已读取的内容为准。旧回执没有起始游标时只接入首个可用的后续页。元数据读取不重跑命令。[过程回归](test/isolated/native-tool-messages-dom.test.tsx)覆盖首张回执、分段追加、非零退出、展开节点保留和重新打开。[后台目录回归](../../packages/agent/test/isolated/tools/shell/reference-runtime.test.ts)验证同一原 Job 在会话交回和终态之间保留来源事实。
 

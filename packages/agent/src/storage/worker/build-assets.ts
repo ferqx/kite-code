@@ -30,6 +30,7 @@ export async function buildStorageAssets(outdir: string, desktop = false): Promi
     '0007-startup-worktree-cancellation-retry.sql',
     '0008-turn-context-estimates.sql',
     '0009-pending-turn-context.sql',
+    '0010-session-project-instructions.sql',
   ])
     copyFileSync(new URL(`../migrations/${name}`, import.meta.url), join(migrations, name));
 }

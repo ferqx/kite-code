@@ -214,7 +214,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     expect(selectionText.toString()).toBe('Grant review');
     expect(host.querySelector('.tool-activity-summary') === disclosure).toBe(true);
     expect(host.querySelectorAll('.child-agent-activity').length).toBe(1);
-    expect(host.querySelectorAll('article')[1]!.textContent).toContain('继续子 Agent');
+    expect(host.querySelectorAll('article')[1]!.textContent).toContain('向子 Agent 发送消息');
     // Inflate the complete display beyond 524288 bytes without violating any per-page bound.
     items = [
       item,
