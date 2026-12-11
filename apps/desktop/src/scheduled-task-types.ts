@@ -1,4 +1,4 @@
-import type { StartCommandRequest } from '@kite-ai/client';
+import type { PermissionModeState, StartCommandRequest } from '@kite-ai/client';
 export type ScheduledTaskSchedule = {
   frequency: 'daily' | 'weekdays' | 'weekly';
   time: string;
@@ -9,9 +9,10 @@ export type ScheduledTaskInput = {
   id?: string;
   name: string;
   prompt: string;
-  workspaceId: string;
+  workspaceId: string | null;
   modelId: string;
   reasoningEffort?: StartCommandRequest['reasoningEffort'];
+  permissionMode?: PermissionModeState['mode'];
   storeId: string;
   schedule: ScheduledTaskSchedule;
   enabled: boolean;
@@ -42,6 +43,8 @@ export type ScheduledTaskRun = {
   task: ScheduledTask;
   occurrenceAt: number;
   sessionId: string;
+  /** Workspaces shared by new projectless runs. Older runs retain their per-session binding. */
+  workspaceId?: string;
   createCommandId: string;
   startCommandId: string;
   serviceRunId?: string;

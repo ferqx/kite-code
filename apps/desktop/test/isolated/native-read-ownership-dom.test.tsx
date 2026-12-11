@@ -1725,11 +1725,15 @@ test('failed selection and unavailable observation share one read while the orig
       'outputs.query',
     ]);
     expect(f.calls.filter((request) => !reads.has(request.method))).toEqual([]);
-    expect(
+    const outputQueries = () =>
       f.calls
         .filter((request) => request.method === 'outputs.query')
-        .map(({ generation, scope }) => ({ generation, scope })),
-    ).toEqual([{ generation: 1, scope: { storeId: 'store', sessionId: 'a' } }]);
+        .map(({ generation, scope }) => ({ generation, scope }));
+    expect(outputQueries()).toEqual([]);
+    await f.click('显示会话摘要');
+    expect(outputQueries()).toEqual([
+      { generation: 1, scope: { storeId: 'store', sessionId: 'a' } },
+    ]);
   } finally {
     held.resolve(f.snapshot());
     await f.close();

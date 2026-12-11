@@ -1657,10 +1657,13 @@ test('repeatedly opening the current conversation preserves its nodes and readin
     );
     // Opening the saved turn starts a deferred output read independently of navigation.
     await f.until(() =>
-      ['old-run', undefined].every((runId) =>
-        f.requests.some((request) => request.method === 'outputs.query' && request.runId === runId),
+      f.requests.some(
+        (request) => request.method === 'outputs.query' && request.runId === 'old-run',
       ),
     );
+    expect(
+      f.requests.filter((request) => request.method === 'outputs.query' && !request.runId),
+    ).toEqual([]);
     const viewport = f.host.querySelector<HTMLElement>('.conversation-viewport')!,
       reply = f.host.querySelector('.message.assistant[data-final-reply="true"]'),
       compression = f.host.querySelector('.context-compacted'),

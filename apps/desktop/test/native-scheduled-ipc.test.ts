@@ -14,7 +14,16 @@ const input = {
 test('scheduled IPC is closed and accepts only local bounded schedule data', () => {
   const request = { method: 'scheduled.save', operation: 'create', generation: 1, input } as const;
   expect(decodeNativeRequest(request)).toEqual(request);
+  for (const permissionMode of ['accept_edits', 'auto', 'full'] as const) {
+    const configured = { ...request, input: { ...input, permissionMode } };
+    expect(decodeNativeRequest(configured)).toEqual(configured);
+  }
+  const projectless = { ...request, input: { ...input, workspaceId: null } };
+  expect(decodeNativeRequest(projectless)).toEqual(projectless);
   for (const bad of [
+    { ...request, input: { ...input, workspaceId: undefined } },
+    { ...request, input: { ...input, permissionMode: 'unrestricted' } },
+    { ...request, input: { ...input, permissionMode: null } },
     { ...request, extra: true },
     { ...request, operation: undefined },
     { ...request, operation: 'upsert' },

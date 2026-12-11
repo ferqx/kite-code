@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import type { Session } from '@kite-ai/client';
+import type { Run, Session } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
+import { NativeOutputDisplayVersions } from '../../electron/output-display-versions';
 import type {
   NativeBridge,
   NativeConversationResult,
@@ -31,7 +32,7 @@ const { NativeDesktop } = await import('../../src/native');
 Object.assign(globalThis, priorBootstrap);
 bootstrap.window.close();
 
-function fixture(failedResult = false) {
+function fixture(failedResult = false, scheduledRun?: Run) {
   const dom = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost',
     pretendToBeVisual: true,
@@ -49,7 +50,10 @@ function fixture(failedResult = false) {
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const calls: NativeRequest[] = [];
-  const sessions: Session[] = ['a', 'b', 'orphan'].map((id) => ({
+  const outputs = new NativeOutputDisplayVersions();
+  const ids = ['a', 'b', 'orphan'];
+  if (scheduledRun) ids.push(scheduledRun.sessionId);
+  const sessions: Session[] = ids.map((id) => ({
     id,
     workspaceId: id === 'orphan' ? 'unread-workspace' : 'w',
     rootSessionId: id,
@@ -72,18 +76,21 @@ function fixture(failedResult = false) {
     ['b', { revision: 1, content: 'saved other' }],
     ['new-conversation', { revision: 0, content: '' }],
   ]);
+  if (scheduledRun) drafts.set(scheduledRun.sessionId, { revision: 0, content: '' });
   const state = (): NativeState => ({
     generation: 1,
+    outputFilesDisplay: outputs.snapshot('store', 'user', selected),
     creationSubmissions: [],
     inputSubmissions: [],
     permissionSubmissions: [],
     interactionSubmissions: [],
     selection: {
       viewGeneration: 1,
+      viewSelection: selected === 'a' ? 1 : 2,
       canReadModelOutput: false,
       storeId: 'store',
       session: sessions.find((session) => session.id === selected)!,
-      runs: [],
+      runs: scheduledRun && selected === scheduledRun.sessionId ? [scheduledRun] : [],
       executions: [],
       interactions: [],
       interactionsAfterId: null,
@@ -110,6 +117,44 @@ function fixture(failedResult = false) {
       }
       if (input.method === 'messages')
         return { messages: [], nextAfterSeq: null, highWaterSeq: '0' };
+      if (input.method === 'background.open')
+        return {
+          kind: 'background.page',
+          viewGeneration: 1,
+          viewSelection: selected === 'a' ? 1 : 2,
+          rootSessionId: selected,
+          storeId: 'store',
+          readId: input.readId,
+          observationId: 1,
+          startIndex: 0,
+          nextIndex: 0,
+          total: 0,
+          complete: true,
+          entries: [],
+        };
+      if (input.method === 'outputs.sources')
+        return { kind: 'outputs.sources', scope: input.scope, sources: [] };
+      if (input.method === 'outputs.query')
+        return {
+          kind: 'outputs.page',
+          page: {
+            scope: input.scope,
+            revision: '0',
+            collections: [],
+            items: [
+              {
+                ...input.scope,
+                ownerRunId: 'report-run',
+                fileId: 'report',
+                locator: { kind: 'delivery', key: 'report' },
+                name: `Report ${input.scope.sessionId}.txt`,
+                size: '1',
+                mediaType: 'text/plain',
+                publishedAt: '2026-12-11T00:00:00Z',
+              },
+            ],
+          },
+        };
       if (input.method === 'draft.read' || input.method === 'draft.write') {
         if (input.method === 'draft.read' && input.sessionId === 'b') {
           otherDraftRequested.resolve();
@@ -151,17 +196,31 @@ function fixture(failedResult = false) {
           models: [
             {
               id: 'model',
+              provider: 'compatible',
               enabled: true,
               configured: true,
               diagnostics: [],
               reasoningEffortChoices: ['medium'],
             },
+            ...(scheduledRun
+              ? [
+                  {
+                    id: 'run-model',
+                    provider: 'compatible' as const,
+                    model: 'Scheduled Model',
+                    enabled: true,
+                    configured: true,
+                    diagnostics: [],
+                    reasoningEffortChoices: ['medium' as const, 'high' as const],
+                  },
+                ]
+              : []),
           ],
         };
       if (input.method === 'scheduled.list') {
         const task = {
           id: 'task',
-          name: 'Failed creation',
+          name: scheduledRun ? 'Saved report' : 'Failed creation',
           prompt: 'Review',
           workspaceId: 'w',
           modelId: 'model',
@@ -174,22 +233,24 @@ function fixture(failedResult = false) {
         };
         return {
           kind: 'scheduled.tasks',
-          tasks: failedResult ? [task] : [],
-          runs: failedResult
-            ? [
-                {
-                  id: 'run',
-                  taskId: 'task',
-                  occurrenceAt: 1,
-                  sessionId: 'missing',
-                  createCommandId: 'create',
-                  startCommandId: 'start',
-                  status: 'failed',
-                  createdAt: 1,
-                  updatedAt: 1,
-                },
-              ]
-            : [],
+          tasks: failedResult || scheduledRun ? [task] : [],
+          runs:
+            failedResult || scheduledRun
+              ? [
+                  {
+                    id: 'run',
+                    taskId: 'task',
+                    originStoreId: 'store',
+                    occurrenceAt: 1,
+                    sessionId: scheduledRun?.sessionId ?? 'missing',
+                    createCommandId: 'create',
+                    startCommandId: scheduledRun?.originCommandId ?? 'start',
+                    status: scheduledRun ? 'completed' : 'failed',
+                    createdAt: 1,
+                    updatedAt: 1,
+                  },
+                ]
+              : [],
         };
       }
       if (input.method === 'conversation.send') return creation;
@@ -280,10 +341,17 @@ function fixture(failedResult = false) {
 test('Native reuses the scheduled page and editor with real projects, model validation, and original conversation drafts', async () => {
   const f = fixture();
   const input = () =>
-    f.host.querySelector<HTMLElement>('[role="textbox"][aria-label="当前会话私有草稿"]');
+    f.host.querySelector<HTMLTextAreaElement>('[role="textbox"][aria-label="当前会话私有草稿"]');
+  const expectOtherDraftPending = () => {
+    const pending = input();
+    expect(pending?.value ?? '').toBe('');
+    expect(pending?.readOnly ?? true).toBe(true);
+  };
   try {
     await act(async () => f.root.render(<NativeDesktop />));
     await f.click('Original A');
+    const outputQueries = () => f.calls.filter(({ method }) => method === 'outputs.query');
+    expect(outputQueries()).toEqual([]);
     await f.edit(input()!, 'unsaved original\n雪🙂');
     const baseline = f.calls.length;
     const expectResumedReads = (count: number) => {
@@ -310,6 +378,8 @@ test('Native reuses the scheduled page and editor with real projects, model vali
               'draft.read',
               'messages.close',
               'outputs.sources',
+              'background.open',
+              'background.close',
             ].includes(method),
         ),
       ).toEqual([]);
@@ -332,6 +402,12 @@ test('Native reuses the scheduled page and editor with real projects, model vali
         ).toEqual([{ method: 'messages.close', generation: 1, readId }]);
       }
       expect(reads.filter((call) => call.method === 'input.models.read')).toHaveLength(count);
+      for (const read of reads.filter((call) => call.method === 'background.open')) {
+        expect(read).toMatchObject({ generation: 1, surface: 'environment' });
+        expect(
+          reads.filter((call) => call.method === 'background.close' && call.readId === read.readId),
+        ).toEqual([{ ...read, method: 'background.close' }]);
+      }
       expect(
         reads
           .filter((call) => call.method === 'select')
@@ -422,10 +498,10 @@ test('Native reuses the scheduled page and editor with real projects, model vali
     expectResumedReads(2);
     await f.click('定时任务');
     await f.click('Other B');
-    expect(input()).toBeNull();
+    expectOtherDraftPending();
     await act(async () => f.otherDraftRequested);
     expect(f.selected()).toBe('b');
-    expect(input()).toBeNull();
+    expectOtherDraftPending();
     await act(async () => f.releaseOtherDraft());
     expect(promptValue(input())).toBe('saved other');
     expect(
@@ -436,6 +512,19 @@ test('Native reuses the scheduled page and editor with real projects, model vali
         .filter((call) => call.method === 'select')
         .map((call) => ('sessionId' in call ? call.sessionId : '')),
     ).toEqual(['a', 'a', 'b']);
+    expect(outputQueries()).toEqual([]);
+    await f.click('显示会话摘要');
+    expect(f.host.querySelector('[aria-label="输出"]')?.textContent).toContain('Report b.txt');
+    expect(outputQueries()).toEqual([
+      expect.objectContaining({ generation: 1, scope: { storeId: 'store', sessionId: 'b' } }),
+    ]);
+    await f.click('隐藏会话摘要');
+    await f.click('定时任务');
+    await f.click('Other B');
+    expect(promptValue(input())).toBe('saved other');
+    if (f.button('显示会话摘要')) await f.click('显示会话摘要');
+    expect(f.host.querySelector('[aria-label="输出"]')?.textContent).toContain('Report b.txt');
+    expect(outputQueries()).toHaveLength(1);
   } finally {
     await f.close();
   }
@@ -472,6 +561,51 @@ test('a late creation receipt cannot replace the scheduled page or the original 
     expect(f.calls.filter((call) => call.method === 'createSession')).toHaveLength(0);
   } finally {
     f.releaseCreation();
+    await f.close();
+  }
+});
+
+test('opening a scheduled result selects its original Run model and effort even after editing the task', async () => {
+  const scheduledId = 'a'.repeat(64);
+  const sessionId = `st_s_${scheduledId}`;
+  const f = fixture(false, {
+    id: 'true-run',
+    sessionId,
+    originStoreId: 'store',
+    originCommandId: `st_r_${scheduledId}`,
+    status: 'completed',
+    isActive: false,
+    createdAt: 1,
+    finishedAt: 2,
+    reason: null,
+    configuration: {
+      modelId: 'run-model',
+      snapshot: {
+        version: 1,
+        digest: 'd'.repeat(64),
+        configuration: {
+          models: [
+            { id: 'run-model', provider: 'compatible', options: { reasoningEffort: 'high' } },
+          ],
+        },
+      },
+    },
+  });
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    expect(f.host.querySelector('[data-model-trigger]')?.textContent).toBe('选择模型');
+    await f.click('定时任务');
+    await act(async () => f.host.querySelector<HTMLButtonElement>('.scheduled-card-open')!.click());
+    await f.click('打开会话');
+    expect(f.selected()).toBe(sessionId);
+    expect(f.host.querySelector('[data-model-trigger]')?.textContent).toContain('Scheduled Model');
+    expect(f.host.querySelector('.model-effort-summary')?.textContent).toBe('高');
+    expect(f.calls.filter((call) => call.method === 'outputs.query')).toEqual([]);
+    await f.chooseModel();
+    expect(f.host.querySelector('[data-model-trigger]')?.getAttribute('aria-label')).toBe(
+      '模型：model，思考程度：中',
+    );
+  } finally {
     await f.close();
   }
 });

@@ -16,6 +16,7 @@ import {
   resolveThinkingEffort,
 } from './ModelEffortSelector';
 import { ProjectSelector } from './NewConversation';
+import { PermissionSelector } from './PermissionSelector';
 import {
   type ScheduledTaskDraft,
   type ScheduledTaskReasoningEffort,
@@ -65,12 +66,21 @@ export function ScheduledTaskEditor({
     timeId = useId();
   const [name, setName] = useState(initial?.name ?? '');
   const [prompt, setPrompt] = useState(initial?.prompt ?? '');
-  const [workspaceId, setWorkspaceId] = useState(
-    initial?.workspaceId ?? props.workspaces[0]?.id ?? '',
+  const [workspaceId, setWorkspaceId] = useState<ScheduledTaskDraft['workspaceId']>(
+    initial
+      ? initial.workspaceId
+      : (props.workspaces[0]?.id ?? (props.canStartProjectless ? null : '')),
   );
+  const validWorkspace =
+    workspaceId === null
+      ? !!props.canStartProjectless
+      : props.workspaces.some((item) => item.id === workspaceId);
   const [modelId, setModelId] = useState(initial?.modelId ?? props.models?.[0]?.id ?? '');
   const [reasoningEffort, setReasoningEffort] = useState<string | undefined>(
     initial?.reasoningEffort,
+  );
+  const [permissionMode, setPermissionMode] = useState<ScheduledTaskDraft['permissionMode']>(
+    task ? initial?.permissionMode : 'auto',
   );
   const selectedModel = props.models?.find((model) => model.id === modelId);
   const effort = selectedModel
@@ -106,6 +116,7 @@ export function ScheduledTaskEditor({
     workspaceId,
     modelId,
     ...(effort === undefined ? {} : { reasoningEffort: effort as ScheduledTaskReasoningEffort }),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
     schedule: {
       frequency,
       time,
@@ -115,7 +126,7 @@ export function ScheduledTaskEditor({
   };
   const valid =
     validScheduledTaskDraft(draft) &&
-    props.workspaces.some((item) => item.id === workspaceId) &&
+    validWorkspace &&
     !!selectedModel &&
     (effort === undefined ||
       selectedModel.reasoningEffortChoices === undefined ||
@@ -247,14 +258,17 @@ export function ScheduledTaskEditor({
           <EditorRow label="项目">
             <ProjectSelector
               projects={props.workspaces}
-              value={workspaceId}
-              disabled={pending || !props.workspaces.length}
+              value={workspaceId ?? ''}
+              disabled={pending || (!props.workspaces.length && !props.canStartProjectless)}
+              projectless={
+                props.canStartProjectless
+                  ? { selected: workspaceId === null, onSelect: () => setWorkspaceId(null) }
+                  : undefined
+              }
               onChange={setWorkspaceId}
             />
           </EditorRow>
-          {!props.workspaces.some((workspace) => workspace.id === workspaceId) && (
-            <small className="scheduled-field-hint">请选择项目。</small>
-          )}
+          {!validWorkspace && <small className="scheduled-field-hint">请选择项目。</small>}
           <EditorRow label="模型">
             <ModelEffortSelector {...modelSelection} mode="model" />
           </EditorRow>
@@ -269,6 +283,20 @@ export function ScheduledTaskEditor({
           ) : null}
           <EditorRow label="思考程度">
             <ModelEffortSelector {...modelSelection} mode="effort" />
+          </EditorRow>
+          <EditorRow label="权限">
+            <PermissionSelector
+              language="zh"
+              mode={permissionMode}
+              field={{
+                onFollowDefault:
+                  task && initial?.permissionMode === undefined
+                    ? () => setPermissionMode(undefined)
+                    : undefined,
+              }}
+              disabled={pending}
+              onChange={setPermissionMode}
+            />
           </EditorRow>
         </EditorSection>
         {!save && (

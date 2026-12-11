@@ -19,6 +19,7 @@ import type {
 } from '../../src/native-bridge';
 import type { NativeModelPreferenceBridge } from '../../src/native-model-preference-bridge';
 import { desktopConversationMessages } from '../../src/native-presentation';
+import { sharedProjectlessWorkspaceId } from '../../src/native-projectless';
 import { insertWorktreePreparation } from '../../src/native-worktree-preparation';
 import { installImagePreviewWorker } from '../image-preview-worker.fixture';
 import {
@@ -140,7 +141,7 @@ function fixture(
   const projectlessWorkspaces = new Map<string, { id: string; name: string; rootUri: string }>();
   const session = (id: string): Session => ({
     id,
-    workspaceId: projectlessWorkspaces.has(id) ? `projectless-${id}` : 'w',
+    workspaceId: projectlessWorkspaces.get(id)?.id ?? 'w',
     rootSessionId: id,
     parentSessionId: null,
     title: id === 'a' ? 'Original A' : id === 'b' ? 'Other B' : '新对话',
@@ -169,7 +170,9 @@ function fixture(
         ...registeredWorkspaces.find((workspace) => workspace.id === id)!,
         ...(id === 'w' && options.workspaceUnavailable ? { rootUnavailable: true } : {}),
       })),
-      ...projectlessWorkspaces.values(),
+      ...new Map(
+        [...projectlessWorkspaces.values()].map((workspace) => [workspace.id, workspace]),
+      ).values(),
     ],
   });
   let publishDirectory = false,
@@ -530,7 +533,7 @@ function fixture(
           projectlessWorkspaces.set(input.creation.sessionId, {
             id: input.creation.workspaceId,
             name: '无项目会话',
-            rootUri: `file:///managed/projectless/${input.creation.sessionId}`,
+            rootUri: 'file:///managed/projectless/shared',
           });
           publishDirectory = true;
         }
@@ -10272,7 +10275,7 @@ test('projectless selection preserves the draft, retries its original first conv
 
     await f.click('发送首条消息');
     const failed = await f.resolve('failed', false, 'projectless_workspace_unavailable');
-    expect(failed.creation.workspaceId).toBe(`projectless-${failed.creation.sessionId}`);
+    expect(failed.creation.workspaceId).toBe(sharedProjectlessWorkspaceId);
     expect(promptValue(f.input())).toBe('独立工作目录里的首条消息');
     await f.click('发送首条消息');
     const accepted = await f.resolve('accepted');

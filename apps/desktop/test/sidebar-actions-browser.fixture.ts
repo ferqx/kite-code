@@ -293,6 +293,270 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
   }
 }
 
+export async function verifyScheduledTaskLayout(browser: Browser, url: string, artifact: string) {
+  const cases = [];
+  for (const platform of ['macos', 'windows'] as const) {
+    const page = await browser.newPage({
+      viewport: { width: 972, height: 780 },
+      colorScheme: platform === 'macos' ? 'dark' : 'light',
+      locale: 'zh-CN',
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    try {
+      await page.goto(`${url}?page-navigation=${platform}&utility-layout&scheduled-layout`);
+      await page.getByRole('button', { name: '定时任务', exact: true }).click();
+      const list = page.getByRole('region', { name: '定时任务列表' });
+      const card = list.getByRole('article', { name: '每周报告', exact: true });
+      const search = page.getByRole('searchbox', { name: '搜索定时任务' });
+      await search.fill('每周报告');
+      await expect(list.getByRole('article')).toHaveCount(1);
+      await expect(card.getByText(/^下次 /)).toBeVisible();
+      await expect(card.getByText('已完成')).toHaveCount(0);
+      await expect(card.getByText('1 次运行')).toBeVisible();
+      const dot = card.locator('.scheduled-card-completion-dot');
+      await expect(dot).toHaveCount(0);
+      const sizes = [];
+      for (const width of [972, 800, 650, 510, 1440]) {
+        await page.setViewportSize({ width, height: 780 });
+        await expect(search).toBeFocused();
+        await expect(search).toHaveValue('每周报告');
+        const geometry = await card.evaluate(async (element) => {
+          await new Promise(requestAnimationFrame);
+          const card = element.getBoundingClientRect();
+          const footer = element.querySelector('footer')!;
+          const { firstElementChild: schedule, lastElementChild: summary } = footer;
+          return {
+            card: card.width,
+            list: element.parentElement!.getBoundingClientRect().width,
+            overflow: footer.scrollWidth - footer.clientWidth,
+            footerSectionsSeparated:
+              summary!.getBoundingClientRect().top >= schedule!.getBoundingClientRect().bottom,
+            footerContentsFit: [...footer.querySelectorAll('span, svg')].every((child) => {
+              const bounds = child.getBoundingClientRect();
+              return bounds.left >= card.left && bounds.right <= card.right;
+            }),
+          };
+        });
+        await page.screenshot({ path: path.join(artifact, `scheduled-${platform}-${width}.png`) });
+        assert.equal(geometry.card, geometry.list, JSON.stringify({ width, geometry }));
+        assert.equal(geometry.overflow, 0);
+        assert.ok(geometry.footerSectionsSeparated);
+        assert.ok(geometry.footerContentsFit);
+        sizes.push({ width, ...geometry });
+      }
+      await search.clear();
+      const columns = () =>
+        list.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length);
+      await expect.poll(columns).toBe(2);
+      await page.setViewportSize({ width: 800, height: 780 });
+      await expect.poll(columns).toBe(1);
+      await search.fill('每周报告');
+      await page.setViewportSize({ width: 650, height: 780 });
+      const more = card.getByRole('button', { name: '每周报告的更多操作' });
+      const moreIcon = more.locator('svg');
+      const openTask = card.getByRole('button', { name: '每周报告', exact: true });
+      await page.evaluate(() => {
+        const { bridge } = window.sessionShellFixture;
+        const request = bridge.request.bind(bridge);
+        bridge.request = async (input) => {
+          const response = await request(input);
+          if (input.method !== 'scheduled.list' || !response || !('runs' in response))
+            return response;
+          if (response.kind !== 'scheduled.tasks' || !response.runs[0]) return response;
+          return {
+            ...response,
+            runs: [
+              { ...response.runs[0], id: 'new-completed-run', sessionId: 'a' },
+              {
+                ...response.runs[0],
+                id: 'failed-run',
+                sessionId: 'missing',
+                status: 'failed' as const,
+              },
+              ...response.runs,
+            ],
+          };
+        };
+      });
+      await expect(dot).toBeVisible({ timeout: 8000 });
+      await expect(moreIcon).toBeHidden();
+      await expect(openTask).toHaveAttribute('aria-description', '有新完成的运行');
+      await expect(card.getByText('3 次运行')).toBeVisible();
+      await expect(card.getByText(/已完成|运行失败/)).toHaveCount(0);
+      await card.screenshot({ path: path.join(artifact, `scheduled-unread-${platform}.png`) });
+      await card.hover();
+      await expect(dot).toBeHidden();
+      await expect(moreIcon).toBeVisible();
+      await card.screenshot({
+        path: path.join(artifact, `scheduled-unread-hover-${platform}.png`),
+      });
+      await page.mouse.move(10, 50);
+      await expect(dot).toBeVisible();
+      await more.focus();
+      await expect(moreIcon).toBeVisible();
+      await more.press('Enter');
+      await expect(page.getByRole('menuitem', { name: '编辑', exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+      await openTask.press('Enter');
+      await expect(page.getByRole('heading', { name: '每周报告', exact: true })).toBeFocused();
+      const detail = page.getByRole('region', { name: '每周报告', exact: true });
+      await expect(detail.getByText('已完成', { exact: true })).toHaveCount(2);
+      await expect(detail.getByText('运行失败', { exact: true })).toBeVisible();
+      await expect(detail.getByRole('heading', { name: '运行记录', exact: true })).toHaveCount(0);
+      const historyRegion = detail.getByRole('region', { name: '运行记录', exact: true });
+      await expect(historyRegion).toBeVisible();
+      for (const width of [972, 510]) {
+        await page.setViewportSize({ width, height: 630 });
+        const layout = await detail.evaluate(async (element) => {
+          await new Promise(requestAnimationFrame);
+          const facts = element.querySelector('.scheduled-detail-facts')!.getBoundingClientRect();
+          const content = element.querySelector('.scheduled-detail-history')!;
+          const bounds = content.getBoundingClientRect();
+          const firstRow = content.querySelector('li:first-child')!.getBoundingClientRect();
+          const lastRow = content.querySelector('li:last-child')!.getBoundingClientRect();
+          const style = getComputedStyle(content);
+          const actionsCentered = [...content.querySelectorAll('li')].every((row) => {
+            const body = row.querySelector('.scheduled-run-content')!.getBoundingClientRect();
+            const action = row.querySelector('.scheduled-open-run')!.getBoundingClientRect();
+            return (
+              Math.abs(action.top + action.height / 2 - body.top - body.height / 2) < 1 &&
+              action.left >= body.right
+            );
+          });
+          const title = content.querySelector('.scheduled-run-title')!;
+          const status = content.querySelector('.scheduled-run-status')!;
+          return {
+            actionsCentered,
+            titleSize: getComputedStyle(title).fontSize,
+            statusSize: getComputedStyle(status).fontSize,
+            titleToStatus:
+              status.getBoundingClientRect().left - title.getBoundingClientRect().right,
+            factsToList: bounds.top - facts.bottom,
+            topInset: firstRow.top - bounds.top,
+            bottomInset: bounds.bottom - lastRow.bottom,
+            topBorder: style.borderBlockStartWidth,
+            bottomBorder: style.borderBlockEndWidth,
+            aligned: [bounds.left, firstRow.left, lastRow.left].every(
+              (left) => left === facts.left,
+            ),
+          };
+        });
+        assert.deepEqual(
+          layout,
+          {
+            actionsCentered: true,
+            titleSize: '14px',
+            statusSize: '11px',
+            titleToStatus: 8,
+            factsToList: 20,
+            topInset: 9,
+            bottomInset: 9,
+            topBorder: '1px',
+            bottomBorder: '1px',
+            aligned: true,
+          },
+          JSON.stringify({ platform, width, layout }),
+        );
+        await detail.screenshot({
+          path: path.join(artifact, `scheduled-run-layout-${platform}-${width}.png`),
+        });
+      }
+      const history = historyRegion.getByRole('list');
+      await expect(
+        history.getByRole('button', { name: '打开会话：Session A', exact: true }),
+      ).toBeVisible();
+      await expect(
+        history.getByRole('button', { name: '打开会话：Session B', exact: true }),
+      ).toBeVisible();
+      await expect(history.getByRole('button', { name: '打开会话', exact: true })).toHaveCount(1);
+      await expect(history.locator('.scheduled-run-title')).toHaveText(['Session A', 'Session B']);
+      await expect(history.getByRole('button', { name: 'Session A', exact: true })).toBeVisible();
+      await expect(history.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
+      await history.screenshot({
+        path: path.join(artifact, `scheduled-run-titles-${platform}.png`),
+      });
+      await page.getByRole('link', { name: '返回定时任务' }).click();
+      await expect(openTask).toBeFocused();
+      await expect(dot).toHaveCount(0);
+      await expect(moreIcon).toBeVisible();
+      await expect(search).toHaveValue('每周报告');
+      await page.setViewportSize({ width: 510, height: 630 });
+      const create = page.getByRole('button', { name: '新建', exact: true });
+      await create.click();
+      const createDialog = page.getByRole('dialog', { name: '新建定时任务' });
+      await expect(createDialog.getByRole('textbox', { name: /名称/ })).toBeFocused();
+      await expect(createDialog.getByRole('button', { name: '权限', exact: true })).toHaveText(
+        '自动审核',
+      );
+      await page.keyboard.press('Escape');
+      await expect(create).toBeFocused();
+
+      await more.click();
+      await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
+      const editDialog = page.getByRole('dialog', { name: '编辑定时任务' });
+      const permissions = editDialog.getByRole('button', { name: '权限', exact: true });
+      await expect(permissions).toHaveText('跟随默认');
+      await permissions.click();
+      const permissionMenu = page.getByRole('menu', { name: '权限' });
+      await expect(permissionMenu.getByText('如何处理操作请求？', { exact: true })).toHaveCount(0);
+      await expect(permissionMenu.locator('small')).toHaveCount(0);
+      await expect(permissionMenu.getByRole('menuitemradio')).toHaveText([
+        '跟随默认',
+        '工作区内修改',
+        '自动审核',
+        '完全访问',
+      ]);
+      await permissionMenu.screenshot({
+        path: path.join(artifact, `scheduled-permission-menu-${platform}.png`),
+      });
+      await expect(
+        page.getByRole('menuitemradio', { name: '跟随默认', exact: true }),
+      ).toHaveAttribute('aria-checked', 'true');
+      await permissionMenu.getByRole('menuitemradio', { name: '完全访问', exact: true }).click();
+      await expect(permissionMenu).toHaveCount(0);
+      await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      await expect(permissions).toBeFocused();
+      await expect(permissions).toHaveText('完全访问');
+
+      await editDialog.getByRole('button', { name: '取消', exact: true }).click();
+      await expect(more).toBeFocused();
+      await more.press('Enter');
+      await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
+      await expect(permissions).toHaveText('跟随默认');
+      await permissions.press('Enter');
+      await permissionMenu
+        .getByRole('menuitemradio', { name: '完全访问', exact: true })
+        .press('Enter');
+      await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      await expect(permissions).toHaveText('完全访问');
+      await expect(editDialog.getByRole('textbox', { name: /名称/ })).toHaveValue('每周报告');
+      const project = editDialog.getByRole('button', { name: '项目', exact: true });
+      await project.click();
+      await page.getByRole('menuitemradio', { name: '不在项目中工作', exact: true }).click();
+      await expect(project).toHaveText('不在项目中工作');
+      await page.screenshot({ path: path.join(artifact, `scheduled-permissions-${platform}.png`) });
+      await editDialog.getByRole('button', { name: '保存', exact: true }).click();
+      await expect(editDialog).toHaveCount(0);
+      await expect(more).toBeFocused();
+      await more.press('Enter');
+      await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
+      await expect(permissions).toHaveText('完全访问');
+      await expect(project).toHaveText('不在项目中工作');
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+      await expect(card.getByText('不在项目中工作', { exact: true })).toBeVisible();
+
+      assert.deepEqual(errors, []);
+      cases.push({ platform, sizes, permission: 'full' });
+    } finally {
+      await page.close();
+    }
+  }
+  return cases;
+}
+
 export async function verifyPageNavigation(
   browser: Browser,
   url: string,
@@ -1021,6 +1285,14 @@ export async function verifyPageNavigation(
           0.5,
       );
       await editorName.fill('窗口遮罩检查');
+      const createLabelOffset = await dialog
+        .getByRole('button', { name: '创建', exact: true })
+        .evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          const label = button.querySelector('.button-label')!.getBoundingClientRect();
+          return label.left + label.width / 2 - bounds.left - bounds.width / 2;
+        });
+      assert.ok(Math.abs(createLabelOffset) < 0.5, `Create label offset: ${createLabelOffset}px`);
       const overlay = page.locator('.scheduled-dialog-overlay');
       const { width, height } = page.viewportSize()!;
       assert.deepEqual(await overlay.boundingBox(), { x: 0, y: 0, width, height });
@@ -1102,10 +1374,12 @@ export async function verifyPageNavigation(
       await expect(detailHeading).toBeFocused();
       await expect(forward).toBeDisabled();
       await page.evaluate(() => window.sessionShellFixture.hold());
-      const openRun = details.getByRole('button', { name: '打开会话' });
-      await openRun.click();
+      const openRun = details.getByRole('button', { name: '打开会话：Session B', exact: true });
+      const runTitle = details.getByRole('button', { name: 'Session B', exact: true });
+      await runTitle.click();
       await page.waitForFunction(() => window.sessionShellFixture.pending('selection') === 1);
       await expect(detailHeading).toBeVisible();
+      await expect(runTitle).toBeDisabled();
       await expect(openRun).toBeDisabled();
       await page.evaluate(() => window.sessionShellFixture.resume());
       await expect(content('b')).toBeVisible();

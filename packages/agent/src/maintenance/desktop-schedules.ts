@@ -34,10 +34,11 @@ export function verifyDesktopScheduleRows(db: Database) {
         'createdAt',
         'updatedAt',
       ],
-      ['reasoningEffort'],
+      ['reasoningEffort', 'permissionMode'],
     );
     if (
-      ![t.id, t.workspaceId, t.storeId].every(id) ||
+      ![t.id, t.storeId].every(id) ||
+      (t.workspaceId !== null && !id(t.workspaceId)) ||
       typeof t.modelId !== 'string' ||
       !/^[A-Za-z0-9_.:/-]{1,128}$/.test(t.modelId) ||
       typeof t.name !== 'string' ||
@@ -52,6 +53,9 @@ export function verifyDesktopScheduleRows(db: Database) {
           !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'].includes(
             t.reasoningEffort,
           ))) ||
+      (t.permissionMode !== undefined &&
+        (typeof t.permissionMode !== 'string' ||
+          !['accept_edits', 'auto', 'full'].includes(t.permissionMode))) ||
       !time(t.createdAt) ||
       !time(t.updatedAt) ||
       (t.nextRunAt !== null && !time(t.nextRunAt)) ||
@@ -121,7 +125,7 @@ export function verifyDesktopScheduleRows(db: Database) {
             'createdAt',
             'updatedAt',
           ],
-          ['serviceRunId', 'error', 'finishedAt', 'settlementVersion'],
+          ['serviceRunId', 'error', 'finishedAt', 'settlementVersion', 'workspaceId'],
         );
         if (
           ![v.id, v.taskId, v.sessionId, v.createCommandId, v.startCommandId].every(id) ||
@@ -145,6 +149,8 @@ export function verifyDesktopScheduleRows(db: Database) {
             (v.settlementVersion !== 1 ||
               !['completed', 'failed', 'cancelled'].includes(v.status))) ||
           task(v.task).id !== v.taskId ||
+          (v.workspaceId !== undefined &&
+            (object(v.task).workspaceId !== null || v.workspaceId !== 'projectless-shared')) ||
           row.task_id !== v.taskId ||
           row.occurrence_at !== v.occurrenceAt ||
           !tasks.has(String(v.taskId))

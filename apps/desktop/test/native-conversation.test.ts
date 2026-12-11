@@ -1,7 +1,15 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,7 +26,7 @@ import { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import type { NativeWorktreeStart } from '../electron/private-data';
 import type { NativeConversationResult, NativeDraft, NativeRequest } from '../src/native-bridge';
-import { projectlessWorkspaceId } from '../src/native-projectless';
+import { sharedProjectlessWorkspaceId } from '../src/native-projectless';
 import {
   desktopTranscript,
   NativePlainHistory,
@@ -1500,15 +1508,15 @@ test('an edit during first creation owns a newer preparation and survives origin
   }
 });
 
-test('projectless first send allocates one directory, retry reuses it, and a fresh caller sees the original workspace', async () => {
+test('projectless first sends share one directory and a retry or fresh caller keeps the workspace', async () => {
   const f = fixture(false, text, false, true);
   try {
     await f.ready();
     const base = join(f.root, 'projectless');
     expect(existsSync(base)).toBe(false);
     const sessionId = randomUUID();
-    const workspaceId = projectlessWorkspaceId(sessionId);
-    const path = join(base, sessionId);
+    const workspaceId = sharedProjectlessWorkspaceId;
+    const path = join(base, 'shared');
     const parked = join(f.root, 'parked');
     const request = {
       ...f.request,
@@ -1537,13 +1545,25 @@ test('projectless first send allocates one directory, retry reuses it, and a fre
     const accepted = (await f.caller.invoke(request)) as NativeConversationResult;
     expect(accepted.phase).toBe('accepted');
     expect(f.counts()).toMatchObject({ creates: 1, starts: 1 });
+    const secondId = randomUUID();
+    const second = (await f.caller.invoke({
+      ...request,
+      creation: { ...request.creation, commandId: 'second-creation', sessionId: secondId },
+      intent: { ...request.intent, commandId: 'second-input' },
+    })) as NativeConversationResult;
+    expect(second.phase).toBe('accepted');
+    expect(f.counts()).toMatchObject({ creates: 2, starts: 2 });
+    expect(readdirSync(base)).toEqual(['shared']);
     await f.caller.close();
     const reopened = f.createCaller();
     try {
       await reopened.invoke({ method: 'attach' });
       const directory = await reopened.invoke({ method: 'directory', generation: 1 });
       expect(directory).toMatchObject({
-        sessions: [{ id: sessionId, workspaceId }],
+        sessions: expect.arrayContaining([
+          expect.objectContaining({ id: sessionId, workspaceId }),
+          expect.objectContaining({ id: secondId, workspaceId }),
+        ]),
         workspaces: expect.arrayContaining([
           { id: workspaceId, rootUri: pathToFileURL(path).href, name: '无项目会话' },
         ]),

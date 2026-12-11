@@ -178,7 +178,7 @@ Excel 网格按设备像素对齐共享边界，绘制和虚拟测量使用相�
 
 [Native 调用者](electron/native-caller.ts)和 [IPC](electron/native-ipc.ts)使用准确父选中代次、Store、主体、原 child 来源及不可变 target 的读取准入。来源目录只读且有界，同 scope 倒序响应不能覆盖新目录。目录或单来源文件页读取失败时，在当前准入与来源修订仍有效的范围内保留已核实的列表，后台按有界退避重读。会话中的文件卡展示交付文件及对应操作。环境信息的「输出」栏只显示文件链接和分页。另存或添加待修改附件失败时，使用现有 Toast 反馈。
 
-[产物展示版本](electron/output-display-versions.ts)按主体、Store、连接 epoch 和已核来源维护有界失效范围；[共享读取缓存](src/native-output-read-cache.ts)由[轮次文件卡与输出栏](src/native-output-files.tsx)共同消费。切回已读会话时，选中交接期间保留仍受 Main 展示版本覆盖的文件列表，目标选中后恢复当前读取和操作准入。同键读取共享在途结果。存储层的[持久列表索引](../../packages/agent/src/business/output-collection.README.md#同任务同路径的当前产物)在原写事务内更新，冷开仍重新核实来源准入后读取。后台及 child 变更只更新已核实归属的原父轮；尚无准确来源关系的创建事件先使可能受影响的展示失效，再读取来源，不猜父轮。
+[产物展示版本](electron/output-display-versions.ts)按主体、Store、连接 epoch 和已核来源维护有界失效范围；[共享读取缓存](src/native-output-read-cache.ts)由[轮次文件卡与输出栏](src/native-output-files.tsx)共同消费。切回已读会话时，选中交接期间保留仍受 Main 展示版本覆盖的文件列表，目标选中后恢复当前读取和操作准入。会话级列表由可见的会话摘要或浏览器空白标签页触发。两处同时显示时共享读取，最后一个入口隐藏后暂停该列表的查询和重试。轮次文件卡仍按正文阅读范围独立读取。同键读取共享在途结果。存储层的[持久列表索引](../../packages/agent/src/business/output-collection.README.md#同任务同路径的当前产物)在原写事务内更新，冷开仍重新核实来源准入后读取。后台及 child 变更只更新已核实归属的原父轮；尚无准确来源关系的创建事件先使可能受影响的展示失效，再读取来源，不猜父轮。
 
 这些缓存只保留展示数据。主体、Store、连接、权限或来源失效时撤销旧展示。选择 ABA 丢弃旧在途读取，预览与保存也捕获原选择。打开、另存和继续修改仍走当前 Main 准入。`outputs.retry` IPC 调用单独核对准确 child collection、revision 与当前准入，沿用 Store 原期限、权限及 unknown 规则。相关静态及受控回归入口为[共享缓存测试](test/native-output-read-cache.test.ts)、[来源权限测试](test/native-output-sources.test.ts)和[热返回与撤销 DOM 测试](test/isolated/native-output-cache-dom.test.tsx)。
 
@@ -2287,6 +2287,8 @@ Main 核实准备项目的规范路径后即可校验提示词引用和保存首
 
 [定时任务页面](../../packages/ui/src/desktop/ScheduledTasks.tsx)在 NativeWindowFrame 的窗口层打开新增和编辑弹窗，遮罩覆盖应用顶栏、侧栏和内容区。Windows 应用菜单的打开快捷键和原生菜单转发的应用操作在此期间暂停。定时任务页在 macOS 隐藏主区 header 的底部阴影，在 Windows 将顶栏下边线宽度设为零。Windows 的锚定与兼容样式共用该宽度规则。任务卡片进入同一内容区的详情页。返回入口沿用会话标题在顶栏的位置。Windows 使用窗口顶栏宿主，macOS 使用主区 header。滚动详情时入口留在原位，返回后恢复列表位置。模型读取失败同时传给弹窗内模型字段，仍沿原目录读和重试。创建、编辑保存和确认删除由提交按钮显示加载圆环。立即运行和暂停／启用仍由任务卡的更多操作按钮显示加载圆环。
 
+[定时任务宿主](electron/scheduled-task-runner.ts)将新任务的默认权限「自动审核」与用户所选权限保存在本地任务及运行快照，旧任务缺省使用服务默认方式。立即运行与自动调度共用启动流程。独立会话创建后，使用现有 Service 权限 API 和所读修订号设置该会话的模式。设置仅作用于运行会话，不更新用户默认或项目信任。拿不到确认时记录本次未启动，进程中断后的恢复仍只核实原创建与启动命令。无项目配置保存空项目标识，新运行快照记录共享工作区身份，并复用[无项目目录准备](electron/projectless-workspace.ts)。旧运行沿用绑定到原会话的目录，备份保留快照中的选择。 运行记录以原会话 ID 从现有会话目录显示名称。目录更新后跟随当前名称，打开入口沿用同一个会话 ID。输入区沿用现有模型目录读取。未保存会话模型选择时，[模型选择器](src/native-model-picker.tsx)从同一 Store、会话与原定时启动命令对应的首次 Run 回显模型，并沿用会话的思考档位与模型可用性校验。
+
 2026-12-07，macOS arm64／Chromium 158，`d4cd2109d` 加本轮工作树。[窗口布局回归](test/session-shell-browser-runner.fixture.ts)的 `--window-header` 使用生产样式驱动两种布局进入定时任务、返回会话和前进。macOS 与 Windows 在任务页分别采样 17 帧和 16 帧，均未绘制顶栏下边线，返回会话时恢复边线。本轮验证范围为隔离渲染器。
 
 2026-11-26，Windows x64／Electron 44.3.0 实窗中，800px 宽度下按 Enter 打开表单，焦点进入名称字段，21 次 Tab 没有进入覆盖区，取消回到原新建按钮，拉宽到 1380px 后保留草稿。截图像素采样中，「定时任务」的焦点环浅色为 14.59:1，深色为 13.26:1，Chromium 强制配色模拟为 21:1。鼠标点击没有显示键盘焦点环。
@@ -2309,7 +2311,7 @@ Main 核实准备项目的规范路径后即可校验提示词引用和保存首
 
 同环境独立HOME／Profile、普通development Main及生产renderer（`testDiagnostics:false`），实际配套Service的宿主TZ=UTC接管3条原Asia/Shanghai任务。逐步观察紧凑列表、右栏、共享时间浮层、无系统下拉图标、清空时间禁用创建且其他字段保留、键盘恢复10:01并在浮层回车创建、编辑回填并改为11:02保存、左栏往返保留未发送草稿。私有库保持同一新任务ID，nextRunAt准确为2026-11-02T11:02:00Z；3条旧任务时分／启禁／说明不变、3条旧运行及Core计数保持，零模型请求。窗口正常退出0，5个所属进程全部结束。本轮未让机器睡眠，不扩展原真实模型或其他平台资格；既有CSS关键帧及大chunk编译提示保留。本机原始证据已缺失。
 
-定时任务现已接入本地持久化与调度，不再只是草稿占位。操作与运行边界见[Desktop 手册](../../docs/handbook/clients/desktop/README.md)。[共享 UI](../../packages/ui/src/desktop/ScheduledTasks.tsx)负责异步表单、编辑、启禁、运行、删除确认和历史入口；[页面桥](src/native-scheduled-tasks.ts)沿封闭 IPC 读取事实，不改变当前会话，明确打开结果才导航。失败保留输入，打开不存在的结果会话失败仍保留任务页。
+定时任务现已接入本地持久化与调度，不再只是草稿占位。操作与运行边界见[Desktop 手册](../../docs/handbook/clients/desktop/README.md)。[共享 UI](../../packages/ui/src/desktop/ScheduledTasks.tsx)负责异步表单、编辑、启禁、运行、删除确认和历史入口；[页面桥](src/native-scheduled-tasks.ts)沿封闭 IPC 读取事实，不改变当前会话，明确打开结果才导航。失败保留输入，打开不存在的结果会话失败仍保留任务页。定时任务完成提醒采用按 Store 隔离的本机展示偏好。首次成功读取已完成运行时建立历史基线，后续按运行 ID 辨认新完成的运行。详情显示期间只确认该任务已加载的完成记录。关闭重开时按保存的确认记录恢复提醒。
 
 2026-10-31，Windows x64／Bun1.4.3／Electron44.3.0，`65c6bee72`加当前工作树：以独立HOME／Profile／Electron数据目录、普通development Main、生产renderer（`testDiagnostics:false`）、真实paired Service和已授权的本机连接完成`gpt-6-luna/low`真实模型窗口验证。普通UI保存、修改时间、暂停／启用，22:48实际墙钟触发在项目A创建独立根Session；模型仅调用一次`files.read`，返回文件后来更换的随机验证码与正确合计43，完整正文约4秒完成。暂停后将同一任务改名、修改说明并绑定项目B，明确立即运行仍可新建项目B根Session，约3秒回复“项目B验证；结果=437”；原三条项目A运行与会话身份保持，不因编辑重绑，任务定义仍只有一条。任务页在派发期间保持阅读位置，明确打开原记录才进入结果；完整退出冷重开后四条运行及A／B全文保持，Session4／Run5／Execution11／Command9／Message15／权限申请1的数量和完整任务、运行快照均不增、不改，正常退出及所记录Main／Service进程消失已核。
 
@@ -4706,6 +4708,6 @@ Windows 开发实窗使用此前复现阻塞的同一隔离 Profile 冷重开。
 
 ### 无项目会话
 
-新对话准备页以独立的草稿范围保存无项目附件，正文仍使用全局准备草稿。首次发送沿 [NativeConversation](electron/conversation.ts) 的发送与回执流程，由 [NativeCaller](electron/native-caller.ts) 按会话 UUID 在 Electron `userData/projectless/` 下创建并登记工作目录。Main 仅接受当前数据源与会话对应的受管标识，并验证目录与登记根一致。已登记目录失效时保留原关联，以便原目录恢复后重试。继续复用会话创建、输入提交、权限以及真实文件根校验。桌面将该范围显示在「无项目会话」，项目选择器及定时任务仍从登记的普通项目选择。首发失败、同目录重试与新 Caller 读取由 [Native 会话测试](test/native-conversation.test.ts) 覆盖，草稿、选择和侧栏交接由 [桌面对话 DOM 测试](test/isolated/native-new-conversation-dom.test.tsx) 覆盖。
+新对话准备页以独立的草稿范围保存无项目附件，正文仍使用全局准备草稿。首次发送沿 [NativeConversation](electron/conversation.ts) 的发送与回执流程，由 [NativeCaller](electron/native-caller.ts) 与定时任务共用 Electron `userData/projectless/shared/`。首次使用时登记受管工作区，并核对目录与登记根一致。旧会话沿用其既有目录和工作区。已登记目录失效时保留原关联，以便原目录恢复后重试。继续复用会话创建、输入提交、权限以及真实文件根校验。桌面将共享目录中的会话与旧会话一起归入「无项目会话」。首发失败、同目录重试与新 Caller 读取由 [Native 会话测试](test/native-conversation.test.ts) 覆盖，草稿、选择和侧栏交接由 [桌面对话 DOM 测试](test/isolated/native-new-conversation-dom.test.tsx) 覆盖。
 
 2026-12-08 的 macOS arm64 实窗验证使用 Electron 44.3.0、隔离用户数据目录、真实 paired Service 和本机确定性模型响应。项目搜索无匹配时仍可选无项目模式，选中和编辑时目录尚未创建。目录创建失败保留原草稿且模型未收到请求。解除阻挡后，首条消息在等待回复与模型完成后都只显示一次，登记的工作目录对应会话 ID。结束窗口进程后重开，侧栏恢复原消息与回复，原目录内标记文件保留且目录数量为一，所选会话的更多菜单显示「打开工作目录」。宿主测试另外覆盖已登记目录暂时移走和原目录恢复后重试。

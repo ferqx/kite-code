@@ -23,6 +23,7 @@ import {
 } from './session-shell-geometry.fixture';
 import {
   verifyPageNavigation,
+  verifyScheduledTaskLayout,
   verifySessionRowActions,
   verifySidebarActions,
 } from './sidebar-actions-browser.fixture';
@@ -38,8 +39,13 @@ const windowHeaderOnly = process.argv.includes('--window-header');
 const shellDetailsOnly = process.argv.includes('--shell-details');
 const permissionSwitchOnly = process.argv.includes('--permission-switch');
 const pageNavigationOnly = windowHeaderOnly || process.argv.includes('--page-navigation');
+const scheduledLayoutOnly = process.argv.includes('--scheduled-layout');
 const externalValidator =
-  sessionActionsOnly || pageNavigationOnly || shellDetailsOnly || permissionSwitchOnly;
+  sessionActionsOnly ||
+  pageNavigationOnly ||
+  scheduledLayoutOnly ||
+  shellDetailsOnly ||
+  permissionSwitchOnly;
 const validatorFile = path.join(directory, '../../../packages/client/src/generated/validators.js');
 await build({
   root: path.dirname(directory),
@@ -198,6 +204,7 @@ try {
     auditOnly ||
     sidebarOnly ||
     pageNavigationOnly ||
+    scheduledLayoutOnly ||
     sessionActionsOnly ||
     shellDetailsOnly;
   if (shellDetailsOnly) {
@@ -438,6 +445,10 @@ try {
   if (pageNavigationOnly)
     report.cases.push(
       ...(await verifyPageNavigation(browser, server.url.toString(), artifact, windowHeaderOnly)),
+    );
+  if (scheduledLayoutOnly || (pageNavigationOnly && !windowHeaderOnly))
+    report.cases.push(
+      ...(await verifyScheduledTaskLayout(browser, server.url.toString(), artifact)),
     );
   if (permissionAndForms) {
     report.cases.push(...(await verifyFormControlStyles(browser, server.url.toString(), artifact)));
@@ -1477,8 +1488,11 @@ try {
       themes: 2,
       ...(shellDetailsOnly
         ? { shellDetailCases: report.cases.length }
-        : pageNavigationOnly
-          ? { pageNavigationCases: report.cases.length }
+        : pageNavigationOnly || scheduledLayoutOnly
+          ? {
+              [scheduledLayoutOnly ? 'scheduledLayoutCases' : 'pageNavigationCases']:
+                report.cases.length,
+            }
           : sessionActionsOnly
             ? { sessionActionCases: report.cases.length }
             : sidebarOnly

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, realpath, rename, rm, rmdir, stat } from 'node:fs/promises';
+import { open, rename, rm, rmdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import type { OutputFileTarget } from '@kite-ai/client';
 import {
   type AgentClient,
@@ -54,12 +54,7 @@ import { NativeDisplayCache } from '../src/native-display-cache';
 import { nativeHasUnsettledWork } from '../src/native-execution-observation';
 import { previousSessionEffort } from '../src/native-model-preference-bridge';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
-import {
-  isProjectlessWorkspace,
-  projectlessDraftWorkspace,
-  projectlessGroupLabel,
-  projectlessWorkspaceId,
-} from '../src/native-projectless';
+import { projectlessDraftWorkspace } from '../src/native-projectless';
 import { nativeReadDeadline } from '../src/native-read-deadline';
 import { sessionSidebarTerminalTurn } from '../src/native-session-sidebar-bridge';
 import { isWorkspaceDisplayName } from '../src/native-workspace-name-policy';
@@ -133,6 +128,7 @@ import { NativeOutputSources } from './output-sources';
 import type { StoredPendingAttachment } from './pending-attachments';
 import { NativePermissionGrants } from './permission-grants';
 import type { DraftScope, PrivateData } from './private-data';
+import { registerProjectlessWorkspace } from './projectless-workspace';
 import { searchPromptFiles } from './prompt-reference-files';
 import { NativeProviderSettings } from './provider-settings';
 import { NativeRecovery } from './recovery';
@@ -7339,7 +7335,7 @@ export class NativeCaller {
     request: Extract<NativeRequest, { method: 'conversation.send' }>,
   ) {
     const { generation, creation } = request;
-    const { workspaceId, sessionId, expectedStoreId } = creation;
+    const { workspaceId, expectedStoreId } = creation;
     const check = () => {
       this.assertGeneration(generation);
       if (this.client.serverInfo?.storeId !== expectedStoreId)
@@ -7349,45 +7345,13 @@ export class NativeCaller {
     if (
       !root ||
       !this.localFileReferences ||
-      !isProjectlessWorkspace(workspaceId) ||
-      workspaceId !== projectlessWorkspaceId(sessionId) ||
       request.worktree ||
       request.targetBranch !== undefined ||
       request.intent.files?.length
     )
       throw new ClientError('projectless_workspace_unavailable');
     try {
-      check();
-      const registered = await this.client.listAllWorkspaces();
-      check();
-      const existing = registered.find(({ id }) => id === workspaceId);
-      if (!existing) await mkdir(root, { recursive: true, mode: 0o700 });
-      const parent = await realpath(dirname(root));
-      const physicalRoot = await realpath(root);
-      if (!(await lstat(root)).isDirectory() || physicalRoot !== join(parent, 'projectless'))
-        throw new Error('invalid projectless root');
-      const path = join(physicalRoot, sessionId);
-      const rootUri = pathToFileURL(path).href;
-      if (
-        (existing && existing.rootUri !== rootUri) ||
-        registered.some((row) => row.rootUri === rootUri && row.id !== workspaceId)
-      )
-        throw new Error('projectless workspace identity conflict');
-      if (!existing)
-        await mkdir(path, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'EEXIST') throw error;
-        });
-      if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path)
-        throw new Error('invalid projectless directory');
-      check();
-      if (!existing)
-        await this.client.createWorkspace({
-          expectedStoreId,
-          id: workspaceId,
-          rootUri,
-          name: projectlessGroupLabel,
-        });
-      check();
+      await registerProjectlessWorkspace(this.client, root, creation, check);
       const directory = await this.readDirectory();
       if (!directory.workspaces.some((row) => row.id === workspaceId)) await this.readDirectory();
       check();

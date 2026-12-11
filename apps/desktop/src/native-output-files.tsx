@@ -78,6 +78,7 @@ export function useNativeOutputFiles(input: {
   openingOutputs?: NativeOpeningOutputs;
   /** The current, verified history baseline may read saved outputs before catchup ends. */
   readBaselineOutputs?: boolean;
+  referencesVisible?: boolean;
   available?: boolean;
   onError?: (message: string) => void;
   onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => Promise<void>;
@@ -583,7 +584,7 @@ export function useNativeOutputFiles(input: {
             ))))
         ? request.value
         : undefined,
-    references: <NativeOutputReferences />,
+    references: <NativeOutputReferences active={input.referencesVisible} />,
     withReferences: (children: ReactNode) => (
       <OutputReferenceReaders
         {...input}
@@ -801,6 +802,7 @@ type OutputReaderInput = {
   cache: NativeOutputReadCache;
   rootKey: string;
   available?: boolean;
+  readEnabled?: boolean;
   fileRevision: number;
   bridge?: NativeBridge;
   generation: number;
@@ -816,7 +818,8 @@ type OutputReaderInput = {
 };
 function OutputFileReader(input: OutputReaderInput) {
   const active = useConversationReadActive();
-  const readActive = useContext(TurnOutputReadContext) ?? active;
+  const turnActive = useContext(TurnOutputReadContext);
+  const readActive = input.readEnabled !== false && (turnActive ?? active);
   const readScopeValid = () => input.cache.valid(input.rootKey);
   const scopeValid = useSyncExternalStore(input.cache.subscribe, readScopeValid, readScopeValid);
   const windowKey = outputWindowKey(input.rootKey, input.sessionId, input.runId, input.sourceKey);
@@ -1104,14 +1107,23 @@ function outputPageMatches(
     page.collections.every((collection) => !input.runId || collection.ownerRunId === input.runId)
   );
 }
-const OutputReferencesContext = createContext<ComponentProps<typeof OutputReferences> | undefined>(
-  undefined,
-);
+const OutputReferencesContext = createContext<{
+  watch: () => () => void;
+  references?: ComponentProps<typeof OutputReferences>;
+} | null>(null);
 
-export function NativeOutputReferences(
-  props: Pick<ComponentProps<typeof OutputReferences>, 'heading' | 'layout'>,
-) {
-  const references = useContext(OutputReferencesContext);
+function useOutputReferences(active: boolean) {
+  const context = useContext(OutputReferencesContext);
+  const watch = context?.watch;
+  useEffect(() => (active ? watch?.() : undefined), [active, watch]);
+  return context?.references;
+}
+
+export function NativeOutputReferences({
+  active = true,
+  ...props
+}: Pick<ComponentProps<typeof OutputReferences>, 'heading' | 'layout'> & { active?: boolean }) {
+  const references = useOutputReferences(active);
   return references ? <OutputReferences {...references} {...props} /> : null;
 }
 
@@ -1187,12 +1199,14 @@ export function NativeRecentFiles({
   uploads,
   order,
   onOpenUpload,
+  active = true,
 }: {
   uploads: readonly NativeRecentUpload[];
   order?: ReadonlyMap<string, number>;
   onOpenUpload: (file: NativeRecentUpload) => void;
+  active?: boolean;
 }) {
-  const references = useContext(OutputReferencesContext);
+  const references = useOutputReferences(active);
   const seen = new Set<string>();
   const outputs = (references?.items ?? []).map((output) => ({
     ...output,
@@ -1249,6 +1263,11 @@ function OutputReferenceReaders(
 ) {
   useSyncExternalStore(input.cache.subscribe, input.cache.snapshot, input.cache.snapshot);
   const scopeValid = input.cache.valid(input.rootKey);
+  const [visibleConsumers, setVisibleConsumers] = useState(0);
+  const watch = useCallback(() => {
+    setVisibleConsumers((count) => count + 1);
+    return () => setVisibleConsumers((count) => count - 1);
+  }, []);
   const [states, setStates] = useState(new Map<string, OutputReadState>());
   const readers = [
     ...(input.sessionId
@@ -1312,6 +1331,7 @@ function OutputReferenceReaders(
         <OutputFileReader
           key={source.key}
           {...input}
+          readEnabled={visibleConsumers > 0}
           sessionId={source.sessionId}
           runId={source.runId}
           sourceKey={source.sourceKey}
@@ -1320,7 +1340,10 @@ function OutputReferenceReaders(
         />
       ))}
       <OutputReferencesContext.Provider
-        value={references.items.length || references.onMore ? references : undefined}
+        value={{
+          watch,
+          references: references.items.length || references.onMore ? references : undefined,
+        }}
       >
         {input.children}
       </OutputReferencesContext.Provider>

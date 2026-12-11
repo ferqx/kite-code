@@ -203,7 +203,7 @@ import {
   preparationWorkspaceId,
   projectlessDraftWorkspace,
   projectlessGroupLabel,
-  projectlessWorkspaceId,
+  sharedProjectlessWorkspaceId,
 } from './native-projectless';
 import { nativeReadDeadline } from './native-read-deadline';
 import { NativeReasoningCache, renderNativeReasoning } from './native-reasoning';
@@ -3077,6 +3077,7 @@ function NativeDesktopContent({
     activeChildTab?.parent === childParent &&
     !activeChildTab.cached &&
     activeChildTab !== childHistoryPresented;
+  const [environmentVisible, setEnvironmentVisible] = useState(false);
   const outputFiles = useNativeOutputFiles({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -3089,6 +3090,7 @@ function NativeDesktopContent({
     display: state?.outputFilesDisplay,
     openingOutputs: historyState.window?.openingOutputs,
     readBaselineOutputs: canReadSavedOutputs,
+    referencesVisible: !!displayedSelection && environmentVisible && !settingsOpen,
     available:
       !state?.backgroundUnavailable &&
       !(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
@@ -3371,7 +3373,6 @@ function NativeDesktopContent({
     () => nativeBackgroundShellCommands(toolMessages.entries),
     [toolMessages.entries],
   );
-  const [environmentVisible, setEnvironmentVisible] = useState(false);
   const onPlanVisibility = planProgress.onEnvironmentVisibilityChange;
   const onEnvironmentVisibilityChange = useCallback(
     (visible: boolean) => {
@@ -6114,7 +6115,7 @@ function NativeDesktopContent({
     if (projectless && projectlessCreation.current?.expectedStoreId !== directory.storeId)
       projectlessCreation.current = {
         expectedStoreId: directory.storeId,
-        workspaceId: projectlessWorkspaceId(sessionId),
+        workspaceId: sharedProjectlessWorkspaceId,
         commandId: crypto.randomUUID(),
         sessionId,
         title: '',
@@ -9943,8 +9944,12 @@ function NativeDesktopContent({
     generation: state?.generation ?? 0,
     storeId: directory?.storeId,
     active: primaryUtility === 'scheduled',
+    canStartProjectless: directory?.canStartProjectless,
+    viewedTaskId:
+      scheduledDetail?.storeId === directory?.storeId ? scheduledDetail?.taskId : undefined,
     revision: settingsRevision,
     workspaces: loadedWorkspaces,
+    sessionDirectory: directory,
     onOpen: async (sessionId) => {
       try {
         await select(sessionId, true, 'scheduled');
@@ -11555,6 +11560,7 @@ function NativeDesktopContent({
           {...props}
           newTabFiles={
             <NativeRecentFiles
+              active={props.visible && !settingsOpen && !utilityView}
               uploads={recentUploads}
               order={outputFiles.recentOrder}
               onOpenUpload={(file) => void outputFiles.openUpload(file)}

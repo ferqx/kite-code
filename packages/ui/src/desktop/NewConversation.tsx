@@ -280,12 +280,18 @@ export function ProjectSelector(props: {
     <ContextMenu
       name="项目"
       label={label}
-      icon={Folder01Icon}
-      selected={props.value}
-      options={props.projects.map((project) => ({ value: project.id, label: project.label }))}
+      icon={props.projectless?.selected ? Cancel01Icon : Folder01Icon}
+      selected={props.projectless?.selected ? '' : props.value}
+      options={[
+        ...props.projects.map((project) => ({ value: project.id, label: project.label })),
+        ...(props.projectless ? [{ value: '', label: '不在项目中工作' }] : []),
+      ]}
       singleLine
       disabled={!!props.disabled}
-      onSelect={props.onChange}
+      onSelect={(id) => {
+        if (id === '') props.projectless?.onSelect();
+        else props.onChange(id);
+      }}
     />
   );
 }

@@ -274,6 +274,10 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
   const facts: NativeScheduledResult = { kind: 'scheduled.tasks', tasks: [], runs: [] };
   let failed = false,
     props: ScheduledTasksProps;
+  let sessionDirectory = {
+    storeId: 'foreign',
+    sessions: [{ id: 'independent', title: 'Old title', parentSessionId: null, deletedAt: null }],
+  };
   const bridge: NativeBridge = {
     watch: () => () => {},
     async request(request) {
@@ -319,6 +323,7 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
           {
             id: 'run',
             taskId: request.input.id!,
+            originStoreId: 'store',
             occurrenceAt: 1,
             sessionId: 'independent',
             createCommandId: 'create',
@@ -339,6 +344,7 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
       storeId: 'store',
       active: true,
       workspaces: [],
+      sessionDirectory,
       onOpen: async (id) => {
         opened.push(id);
       },
@@ -358,6 +364,7 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
       workspaceId: 'w',
       modelId: 'fixed',
       reasoningEffort: 'high',
+      permissionMode: 'accept_edits',
       environment: 'local',
       schedule: { frequency: 'daily', time: '09:00' },
     };
@@ -373,9 +380,11 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
     );
     expect(saves[0]!.input.id).toBe(saves[1]!.input.id);
     expect(saves[1]!.input.reasoningEffort).toBe('high');
+    expect(saves[1]!.input.permissionMode).toBe('accept_edits');
     expect(saves[1]!.input.schedule).not.toHaveProperty('timeZone');
     expect(props!.tasks[0]!.draft!.schedule).not.toHaveProperty('timeZone');
     expect(props!.tasks[0]!.draft!.reasoningEffort).toBe('high');
+    expect(props!.tasks[0]!.draft!.permissionMode).toBe('accept_edits');
     expect(props!.models![0]).toMatchObject({
       id: 'fixed',
       name: 'gpt-6-luna',
@@ -384,6 +393,18 @@ test('scheduled page reads do not navigate; create retry reuses identity and res
       reasoningEffortChoices: ['low', 'high'],
     });
     expect(props!.tasks[0]!.runs![0]!.status).toBe('waiting');
+    expect(props!.tasks[0]!.runs![0]!.sessionTitle).toBeUndefined();
+    const beforeDirectory = calls.length;
+    sessionDirectory = { ...sessionDirectory, storeId: 'store' };
+    await act(async () => root.render(<Harness />));
+    expect(props!.tasks[0]!.runs![0]!.sessionTitle).toBe('Old title');
+    sessionDirectory = {
+      ...sessionDirectory,
+      sessions: [{ ...sessionDirectory.sessions[0]!, title: 'Renamed session' }],
+    };
+    await act(async () => root.render(<Harness />));
+    expect(props!.tasks[0]!.runs![0]!.sessionTitle).toBe('Renamed session');
+    expect(calls).toHaveLength(beforeDirectory);
     await act(async () => {
       await props!.onOpenRun!(saves[0]!.input.id!, 'run');
     });
@@ -675,6 +696,130 @@ test('creation retry identity survives settings refresh and same-Store reconnect
       [2, 'store-a'],
       [2, 'store-b'],
     ]);
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, previous);
+    dom.window.close();
+  }
+});
+
+test('completed notices mark only the viewed task and restore across reopening', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://kite.test' });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const { createRoot } = await import('react-dom/client');
+  const host = dom.window.document.getElementById('root')!;
+  let root = createRoot(host);
+  const tasks = ['a', 'b', 'c'].map((id) => ({
+    id,
+    name: id,
+    prompt: 'report',
+    workspaceId: 'workspace',
+    modelId: 'model',
+    storeId: 'store',
+    schedule: { frequency: 'weekdays' as const, time: '09:00', timeZone: 'UTC' },
+    createdAt: 1,
+    updatedAt: 1,
+    nextRunAt: null,
+    enabled: true,
+  }));
+  const run = (
+    id: string,
+    taskId: string,
+    status: NativeScheduledResult['runs'][number]['status'],
+  ) => ({
+    id,
+    taskId,
+    originStoreId: 'store',
+    status,
+    occurrenceAt: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    sessionId: id,
+    createCommandId: `create-${id}`,
+    startCommandId: `start-${id}`,
+  });
+  const historical = run('old', 'a', 'completed');
+  const firstA = run('first-a', 'a', 'running');
+  const firstB = run('first-b', 'b', 'completed');
+  const failed = run('failed', 'c', 'failed');
+  const restored = { ...run('restored', 'c', 'completed'), originStoreId: 'previous-store' };
+  let runs = [historical, firstA, failed];
+  let props!: ScheduledTasksProps;
+  let revision = 0;
+  const bridge: NativeBridge = {
+    watch: () => () => {},
+    async request(request) {
+      if (request.method === 'scheduled.list') return { kind: 'scheduled.tasks', tasks, runs };
+      if (request.method === 'conversation.models.read')
+        return {
+          kind: 'settings.models',
+          storeId: 'store',
+          scope: 'user',
+          observationId: 1,
+          canWrite: false,
+          errors: [],
+          defaultModelId: null,
+          models: [],
+        };
+      throw Error('unexpected_request');
+    },
+  };
+  function Harness({ viewedTaskId }: { viewedTaskId?: string }) {
+    props = useNativeScheduledTasks({
+      bridge,
+      generation: 1,
+      storeId: 'store',
+      active: true,
+      viewedTaskId,
+      revision,
+      workspaces: [],
+      onOpen: async () => {},
+    });
+    return null;
+  }
+  const render = (viewedTaskId?: string) =>
+    act(async () => root.render(<Harness viewedTaskId={viewedTaskId} />));
+  const unread = () => props.tasks.filter((task) => task.hasUnreadCompletion).map(({ id }) => id);
+  try {
+    await render();
+    expect(unread()).toEqual([]);
+    runs = [historical, { ...firstA, status: 'completed' }, firstB, failed, restored];
+    revision++;
+    await render();
+    expect(unread()).toEqual(['a', 'b']);
+    expect(props.tasks.find((item) => item.id === 'c')?.runs?.map(({ id }) => id)).toEqual([
+      'failed',
+      'restored',
+    ]);
+    await render('a');
+    expect(unread()).toEqual(['b']);
+
+    runs = [...runs, run('second-a', 'a', 'completed')];
+    revision++;
+    await render('a');
+    expect(unread()).toEqual(['b']);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render();
+    expect(unread()).toEqual(['b']);
+    await render('b');
+    await render();
+    expect(unread()).toEqual([]);
+
+    runs = [...runs, run('third-a', 'a', 'completed')];
+    revision++;
+    await render();
+    expect(unread()).toEqual(['a']);
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, previous);

@@ -23,6 +23,7 @@ import type {
   NativeSessionSearchAction,
   NativeSessionSearchPresentation,
 } from '../src/native-session-search-bridge';
+import type { ScheduledTask } from '../src/scheduled-task-types';
 import { mcpSettingsBridgeFixture } from './mcp-settings-bridge.fixture';
 import { sessionSwitchBridge } from './session-switch-bridge.fixture';
 import '../src/native-tailwind.css';
@@ -120,12 +121,13 @@ Object.defineProperty(window, 'kiteNative', { value: control.bridge });
 window.sessionShellFixture = control;
 if (new URL(location.href).searchParams.has('utility-layout')) {
   const request = control.bridge.request.bind(control.bridge);
+  const scheduledLayout = new URL(location.href).searchParams.has('scheduled-layout');
   const weeklyReport = {
     id: 'weekly-report',
     name: '每周报告',
     prompt: '整理每周进展',
     workspaceId: 'w',
-    modelId: 'a',
+    modelId: 'model-a',
     storeId: 'store',
     enabled: false,
     nextRunAt: null,
@@ -133,16 +135,23 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
     updatedAt: 1,
     schedule: { frequency: 'weekdays' as const, time: '09:00', timeZone: 'UTC' },
   };
-  let tasks = [
+  let tasks: ScheduledTask[] = [
     ...Array.from({ length: 8 }, (_, index) => ({
       ...weeklyReport,
       id: `weekly-archive-${index + 1}`,
       name: `每周归档 ${index + 1}`,
     })),
-    weeklyReport,
+    scheduledLayout
+      ? { ...weeklyReport, enabled: true, nextRunAt: Date.UTC(2026, 11, 14, 9) }
+      : weeklyReport,
     { ...weeklyReport, id: 'monthly-report', name: '每月报告', prompt: '整理每月进展' },
   ];
   control.bridge.request = async (input) => {
+    if (scheduledLayout && input.method === 'directory') {
+      const result = await request(input);
+      if (result && 'workspaces' in result) return { ...result, canStartProjectless: true };
+      return result;
+    }
     if (input.method === 'outputs.library') {
       await request(input);
       return {
@@ -214,7 +223,24 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
         total: entries.length,
       };
     }
-    if (input.method === 'scheduled.list' || input.method === 'scheduled.delete') {
+    if (
+      input.method === 'scheduled.list' ||
+      input.method === 'scheduled.delete' ||
+      input.method === 'scheduled.save'
+    ) {
+      if (input.method === 'scheduled.save') {
+        const update = input.input;
+        tasks = tasks.map((task) =>
+          task.id === update.id
+            ? {
+                ...task,
+                ...update,
+                id: task.id,
+                schedule: { ...task.schedule, ...update.schedule },
+              }
+            : task,
+        );
+      }
       if (input.method === 'scheduled.delete') tasks = tasks.filter((task) => task.id !== input.id);
       return {
         kind: 'scheduled.tasks',
@@ -223,6 +249,7 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
           {
             id: 'weekly-run',
             taskId: weeklyReport.id,
+            originStoreId: 'store',
             occurrenceAt: 1,
             sessionId: 'b',
             createCommandId: 'weekly-create',

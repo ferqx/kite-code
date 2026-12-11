@@ -58,38 +58,61 @@ export function ScheduledTaskHistory({
   if (!runs.length) return <p className="scheduled-history-empty">暂无运行记录</p>;
   return (
     <ol className="scheduled-history-list" aria-busy={openingRun !== undefined || undefined}>
-      {runs.map((run) => (
-        <li className="scheduled-history-row" key={run.id}>
-          <div className="scheduled-run-heading">
-            <ScheduledRunStatus status={run.status} />
-            {run.sessionId && onOpenRun && (
+      {runs.map((run) => {
+        const canOpen = !!run.sessionId && !!onOpenRun;
+        const open = () => void openRun(run.id);
+        return (
+          <li className="scheduled-history-row" key={run.id}>
+            <div className="scheduled-run-content">
+              <div className="scheduled-run-summary">
+                {run.sessionTitle &&
+                  (canOpen ? (
+                    <button
+                      type="button"
+                      className="scheduled-run-title scheduled-run-title-button"
+                      title={run.sessionTitle}
+                      aria-disabled={openingRun !== undefined || undefined}
+                      onClick={open}
+                    >
+                      {run.sessionTitle}
+                    </button>
+                  ) : (
+                    <span className="scheduled-run-title" title={run.sessionTitle}>
+                      {run.sessionTitle}
+                    </span>
+                  ))}
+                <ScheduledRunStatus status={run.status} />
+              </div>
+              {(run.startedAt || run.finishedAt) && (
+                <div className="scheduled-run-times">
+                  {run.startedAt && <span>开始 {run.startedAt}</span>}
+                  {run.finishedAt && <span>结束 {run.finishedAt}</span>}
+                </div>
+              )}
+              {run.error && !(run.status === 'cancelled' && run.error === 'cancel_requested') && (
+                <p className="scheduled-run-reason">{scheduledTaskError(run.error)}</p>
+              )}
+              {error?.runId === run.id && (
+                <p className="scheduled-error" role="alert">
+                  {error.message}
+                </p>
+              )}
+            </div>
+            {canOpen && (
               <Button
                 variant="ghost"
                 className="scheduled-open-run"
+                aria-label={run.sessionTitle ? `打开会话：${run.sessionTitle}` : undefined}
                 aria-disabled={openingRun !== undefined || undefined}
-                onClick={() => void openRun(run.id)}
+                onClick={open}
               >
                 {openingRun === run.id && <Spinner size={12} aria-hidden="true" />}
                 打开会话
               </Button>
             )}
-          </div>
-          {(run.startedAt || run.finishedAt) && (
-            <div className="scheduled-run-times">
-              {run.startedAt && <span>开始 {run.startedAt}</span>}
-              {run.finishedAt && <span>结束 {run.finishedAt}</span>}
-            </div>
-          )}
-          {run.error && !(run.status === 'cancelled' && run.error === 'cancel_requested') && (
-            <p className="scheduled-run-reason">{scheduledTaskError(run.error)}</p>
-          )}
-          {error?.runId === run.id && (
-            <p className="scheduled-error" role="alert">
-              {error.message}
-            </p>
-          )}
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ol>
   );
 }

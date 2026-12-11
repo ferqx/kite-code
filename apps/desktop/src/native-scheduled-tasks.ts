@@ -3,9 +3,71 @@ import type {
   ScheduledTasksProps,
   WorkspaceSummary,
 } from '@kite-ai/ui/desktop';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { NativeBridge } from './native-bridge';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { NativeBridge, NativeDirectory } from './native-bridge';
 import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
+
+const readCompletionLimit = 512;
+
+function readCompletedRuns(key: string): Set<string> | undefined {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return undefined;
+    const ids: unknown = JSON.parse(raw);
+    if (Array.isArray(ids) && ids.every((id) => typeof id === 'string'))
+      return new Set(ids.slice(-readCompletionLimit));
+  } catch {
+    // The live notice still works when local preferences are unavailable.
+  }
+  return undefined;
+}
+
+function useScheduledCompletionNotices(
+  storeId: string | undefined,
+  facts: NativeScheduledResult | undefined,
+  viewedTaskId: string | undefined,
+) {
+  const [receipt, setReceipt] = useState<{ storeId: string; ids: Set<string> }>();
+  const readIds = receipt && receipt.storeId === storeId ? receipt.ids : undefined;
+  const completed = useMemo(() => {
+    const taskIds = new Set(
+      facts?.tasks.filter((task) => task.storeId === storeId).map((task) => task.id),
+    );
+    return (
+      facts?.runs.filter(
+        (run) =>
+          run.originStoreId === storeId && run.status === 'completed' && taskIds.has(run.taskId),
+      ) ?? []
+    );
+  }, [facts, storeId]);
+
+  useLayoutEffect(() => {
+    if (!storeId || !facts) return;
+    const key = `kite.scheduled.completed.read.${storeId}`;
+    const previous = readIds ?? readCompletedRuns(key);
+    // Treat the first successful list as history. Thereafter only mark runs shown in the detail.
+    const additions = completed
+      .filter((run) => !previous || (run.taskId === viewedTaskId && !previous.has(run.id)))
+      .map(({ id }) => id);
+    if (readIds && !additions.length) return;
+    const ids = new Set([...(previous ?? []), ...additions].slice(-readCompletionLimit));
+    setReceipt({ storeId, ids });
+    if (previous && !additions.length) return;
+    try {
+      window.localStorage.setItem(key, JSON.stringify([...ids]));
+    } catch {
+      // Keep the acknowledgement for the current window.
+    }
+  }, [storeId, facts, viewedTaskId, completed, readIds]);
+
+  return new Set(
+    readIds
+      ? completed
+          .filter((run) => run.taskId !== viewedTaskId && !readIds.has(run.id))
+          .map(({ taskId }) => taskId)
+      : [],
+  );
+}
 
 /** Page reads never select a Session; only the explicit result action changes navigation. */
 export function useNativeScheduledTasks(options: {
@@ -13,40 +75,74 @@ export function useNativeScheduledTasks(options: {
   generation: number;
   storeId?: string;
   active: boolean;
+  canStartProjectless?: boolean;
+  viewedTaskId?: string;
   revision?: number;
   workspaces: readonly WorkspaceSummary[];
+  sessionDirectory?: {
+    storeId: string;
+    sessions: readonly Pick<
+      NativeDirectory['sessions'][number],
+      'id' | 'title' | 'parentSessionId' | 'deletedAt'
+    >[];
+  };
   onOpen: (sessionId: string) => Promise<void>;
 }): ScheduledTasksProps {
   const { bridge, generation, storeId, active, revision, workspaces } = options;
-  const [facts, setFacts] = useState<NativeScheduledResult>();
+  const sessions =
+    options.sessionDirectory?.storeId === storeId ? options.sessionDirectory?.sessions : undefined;
+  const sessionTitles = useMemo(() => {
+    const titles = new Map<string, string>();
+    for (const session of sessions ?? []) {
+      const title = session.title.trim();
+      if (title && session.deletedAt === null && session.parentSessionId === null)
+        titles.set(session.id, title);
+    }
+    return titles;
+  }, [sessions]);
+  const scope = JSON.stringify([generation, storeId]);
+  const [snapshot, setSnapshot] = useState<{ scope: string; facts: NativeScheduledResult }>();
+  const facts = snapshot?.scope === scope ? snapshot.facts : undefined;
+  const unreadCompletions = useScheduledCompletionNotices(
+    storeId,
+    facts,
+    active ? options.viewedTaskId : undefined,
+  );
   const [models, setModels] = useState<NonNullable<ScheduledTasksProps['models']>>([]);
   const [error, setError] = useState('');
   const [modelError, setModelError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [listRead, setListRead] = useState<{ scope: string; pending: boolean }>();
+  const loading =
+    active && generation !== 0 && !!storeId && (listRead?.scope !== scope || listRead.pending);
   const identity = `${generation}/${storeId}/${revision ?? 0}`;
   const current = useRef(identity);
   current.current = identity;
   const sequence = useRef(0);
   const creations = useRef(new Map<string, { id: string; storeId: string; confirmed: boolean }>());
-  const publish = useCallback((value: unknown, original: string, request: number) => {
-    if (
-      !value ||
-      typeof value !== 'object' ||
-      !('kind' in value) ||
-      value.kind !== 'scheduled.tasks'
-    )
-      throw Error('scheduled_tasks_unavailable');
-    const result = value as NativeScheduledResult;
-    if (current.current === original && sequence.current === request) {
-      for (const creation of creations.current.values())
-        if (
-          result.tasks.some((task) => task.id === creation.id && task.storeId === creation.storeId)
-        )
-          creation.confirmed = true;
-      setFacts(result);
-    }
-    return result;
-  }, []);
+  const publish = useCallback(
+    (value: unknown, original: string, request: number) => {
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        !('kind' in value) ||
+        value.kind !== 'scheduled.tasks'
+      )
+        throw Error('scheduled_tasks_unavailable');
+      const result = value as NativeScheduledResult;
+      if (current.current === original && sequence.current === request) {
+        for (const creation of creations.current.values())
+          if (
+            result.tasks.some(
+              (task) => task.id === creation.id && task.storeId === creation.storeId,
+            )
+          )
+            creation.confirmed = true;
+        setSnapshot({ scope, facts: result });
+      }
+      return result;
+    },
+    [scope],
+  );
   useEffect(() => {
     if (!active || !generation || !storeId) return;
     let stopped = false;
@@ -66,7 +162,7 @@ export function useNativeScheduledTasks(options: {
           setError(cause instanceof Error ? cause.message : '读取失败');
       } finally {
         if (!stopped) {
-          setLoading(false);
+          setListRead({ scope, pending: false });
           timer = setTimeout(read, 5000);
         }
       }
@@ -103,7 +199,7 @@ export function useNativeScheduledTasks(options: {
         }
       }
     };
-    setLoading(true);
+    setListRead({ scope, pending: true });
     setModels([]);
     setModelError('');
     void read();
@@ -114,7 +210,7 @@ export function useNativeScheduledTasks(options: {
       if (modelTimer) clearTimeout(modelTimer);
       sequence.current++;
     };
-  }, [active, identity, bridge, generation, storeId, publish]);
+  }, [active, identity, bridge, generation, storeId, scope, publish]);
   async function mutate(request: NativeScheduledRequest) {
     const original = identity;
     const sequenceId = ++sequence.current;
@@ -173,6 +269,7 @@ export function useNativeScheduledTasks(options: {
         workspaceId: draft.workspaceId,
         modelId: draft.modelId,
         ...(draft.reasoningEffort === undefined ? {} : { reasoningEffort: draft.reasoningEffort }),
+        ...(draft.permissionMode === undefined ? {} : { permissionMode: draft.permissionMode }),
         storeId,
         schedule: { ...draft.schedule },
         enabled,
@@ -182,6 +279,7 @@ export function useNativeScheduledTasks(options: {
   }
   return {
     workspaces,
+    canStartProjectless: options.canStartProjectless,
     models,
     error: [error, modelError].filter(Boolean).join('；'),
     modelError: modelError || undefined,
@@ -191,9 +289,13 @@ export function useNativeScheduledTasks(options: {
       name: task.name,
       prompt: task.prompt,
       workspaceLabel:
-        workspaces.find((workspace) => workspace.id === task.workspaceId)?.label ?? '项目不可用',
+        task.workspaceId === null
+          ? '不在项目中工作'
+          : (workspaces.find((workspace) => workspace.id === task.workspaceId)?.label ??
+            '项目不可用'),
       scheduleLabel: `${task.schedule.frequency === 'daily' ? '每天' : task.schedule.frequency === 'weekdays' ? '工作日' : `每周${['日', '一', '二', '三', '四', '五', '六'][task.schedule.weekday ?? 0]}`} ${task.schedule.time}`,
       environment: 'local',
+      hasUnreadCompletion: unreadCompletions.has(task.id),
       status: task.enabled && task.storeId === storeId ? 'active' : 'paused',
       nextRunAt:
         task.enabled && task.storeId === storeId && task.nextRunAt !== null
@@ -205,6 +307,7 @@ export function useNativeScheduledTasks(options: {
         workspaceId: task.workspaceId,
         modelId: task.modelId,
         ...(task.reasoningEffort === undefined ? {} : { reasoningEffort: task.reasoningEffort }),
+        ...(task.permissionMode === undefined ? {} : { permissionMode: task.permissionMode }),
         schedule: {
           frequency: task.schedule.frequency,
           time: task.schedule.time,
@@ -221,6 +324,7 @@ export function useNativeScheduledTasks(options: {
           finishedAt:
             run.finishedAt === undefined ? undefined : new Date(run.finishedAt).toLocaleString(),
           sessionId: run.sessionId,
+          sessionTitle: sessionTitles.get(run.sessionId),
           error: run.status === 'completed' ? undefined : run.error,
         })),
     })),

@@ -220,6 +220,24 @@ export async function prepareNativeModels(
   }
 }
 
+/** Scheduled starts bypass the ordinary input journal that remembers a model route. */
+function scheduledSessionModel(
+  selection: Pick<NativeSelection, 'storeId' | 'session' | 'runs'> | undefined,
+) {
+  const first = selection?.runs?.[0];
+  if (!first || !selection) return;
+  const scheduledId = /^st_s_([a-f0-9]{64})$/.exec(selection.session.id)?.[1];
+  if (
+    !scheduledId ||
+    first.sessionId !== selection.session.id ||
+    first.originStoreId !== selection.storeId ||
+    first.originCommandId !== `st_r_${scheduledId}`
+  )
+    return;
+  const modelId = object(first.configuration)?.modelId;
+  return typeof modelId === 'string' ? modelId : undefined;
+}
+
 export function resolveNativeModelChoice(
   facts: NativeModelSettingsFacts | undefined,
   selection: Pick<NativeSelection, 'storeId' | 'session' | 'runs' | 'forkModel'> | undefined,
@@ -238,7 +256,10 @@ export function resolveNativeModelChoice(
   const recommended = models.find((model) => model.id === recommendation?.modelId);
   const forkModel = preparing ? undefined : selection?.forkModel;
   const requestedId =
-    value.modelId ?? (preparing ? undefined : (facts?.selectedModelId ?? forkModel?.modelId));
+    value.modelId ??
+    (preparing
+      ? undefined
+      : (facts?.selectedModelId ?? forkModel?.modelId ?? scheduledSessionModel(selection)));
   const selectedId = requestedId ?? recommended?.id;
   const selected = models.find((model) => model.id === selectedId);
   const supported = selected?.reasoningEffortChoices ?? [];

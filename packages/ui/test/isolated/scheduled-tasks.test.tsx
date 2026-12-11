@@ -95,7 +95,15 @@ const task: ScheduledTaskSummary = {
   environment: 'local',
   status: 'active',
   draft,
-  runs: [{ id: 'r', status: 'completed', sessionId: 's', startedAt: '2026-10-15T01:00:00Z' }],
+  runs: [
+    {
+      id: 'r',
+      status: 'completed',
+      sessionId: 's',
+      sessionTitle: 'Review conversation',
+      startedAt: '2026-10-15T01:00:00Z',
+    },
+  ],
 };
 const base: ScheduledTasksProps = {
   tasks: [task],
@@ -291,6 +299,7 @@ test('task card edit, pause, run now, exact history session and explicit delete 
   await chooseTaskAction('暂停');
   await chooseTaskAction('立即运行');
   await openTaskDetails();
+  await click('Review conversation');
   await click('打开会话');
   await closeTaskDetails();
   await chooseTaskAction('删除');
@@ -305,7 +314,7 @@ test('task card edit, pause, run now, exact history session and explicit delete 
   expect(taskMenuTrigger().querySelector('[data-slot="spinner"]')).toBeNull();
   await act(async () => deletion.resolve());
   expect(document.querySelector('.scheduled-delete-confirm')).toBeNull();
-  expect(actions).toEqual(['toggle:t:false', 'run:t', 'open:t:r', 'delete:t']);
+  expect(actions).toEqual(['toggle:t:false', 'run:t', 'open:t:r', 'open:t:r', 'delete:t']);
 });
 test('run history labels every scheduler state and preserves failed and unknown outcomes', async () => {
   const states = [
@@ -340,7 +349,7 @@ test('run history labels every scheduler state and preserves failed and unknown 
   const entry = taskEntry();
   const summary = entry.closest('.scheduled-card')!.querySelector('.scheduled-card-history')!;
   expect(summary.querySelector('.scheduled-count')?.textContent).toBe('10 次运行');
-  expect(summary.querySelector('.scheduled-run-status')?.textContent).toBe('排队中');
+  expect(summary.querySelector('.scheduled-run-status')).toBeNull();
   expect(document.querySelector('.scheduled-detail')).toBeNull();
   await openTaskDetails();
   const history = document.querySelector('.scheduled-detail')!;
@@ -363,6 +372,29 @@ test('run history labels every scheduler state and preserves failed and unknown 
   expect(document.querySelector('.scheduled-detail')).toBeNull();
   expect(document.activeElement).toBe(entry);
 });
+test('a projectless host can create a task without any registered project', async () => {
+  const saved: ScheduledTaskDraft[] = [];
+  await render(
+    <ScheduledTaskEditor
+      props={{
+        ...base,
+        workspaces: [],
+        canStartProjectless: true,
+        onCreate: (draft) => {
+          saved.push(draft);
+        },
+      }}
+      onClose={() => {}}
+    />,
+  );
+  expect(document.querySelector('button[aria-label="项目"]')?.textContent).toBe('不在项目中工作');
+  await changeField('input[name="name"]', 'No project');
+  await changeField('textarea[name="prompt"]', 'Review');
+  await submit();
+  expect(saved).toHaveLength(1);
+  expect(saved[0]!.workspaceId).toBeNull();
+});
+
 test('a removed project cannot save', async () => {
   await render(
     <ScheduledTaskEditor
@@ -408,8 +440,10 @@ test('card pending prevents repeat run and a failed action is visible without lo
   expect(calls).toBe(1);
   await act(async () => reject(new Error('service unavailable')));
   expect(document.querySelector('[role="alert"]')!.textContent).toContain('service unavailable');
-  expect(document.querySelector('.scheduled-card-history')!.textContent).toContain('已完成');
+  expect(document.querySelector('.scheduled-card-history')!.textContent).toBe('1 次运行');
   expect(run.getAttribute('aria-disabled')).toBeNull();
+  await click('Daily review');
+  expect(document.querySelector('.scheduled-history-list')!.textContent).toContain('已完成');
 });
 
 test('a run-now request that creates no occurrence explains the result and retains history', async () => {
@@ -425,7 +459,9 @@ test('a run-now request that creates no occurrence explains the result and retai
   const message = document.querySelector('[role="alert"]')!.textContent;
   expect(message).toContain('本次未新建运行');
   expect(message).not.toContain('scheduled_task_not_started');
-  expect(document.querySelector('.scheduled-card-history')!.textContent).toContain('已完成');
+  expect(document.querySelector('.scheduled-card-history')!.textContent).toBe('1 次运行');
+  await click('Daily review');
+  expect(document.querySelector('.scheduled-history-list')!.textContent).toContain('已完成');
 });
 
 async function changeField(selector: string, value: string) {
@@ -575,6 +611,7 @@ test('shared project and model-effort selectors save selected IDs and effort wit
       workspaceId: 'w2',
       modelId: 'm2',
       reasoningEffort: 'high',
+      permissionMode: 'auto',
       environment: 'local',
       schedule: { frequency: 'weekly', weekday: 0, time: '23:45' },
     },

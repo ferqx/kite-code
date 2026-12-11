@@ -8,12 +8,15 @@ import {
   type SessionView,
   type StartCommandRequest,
 } from '@kite-ai/client';
+import { legacyProjectlessWorkspaceId } from '../src/native-projectless';
+import type { NativeScheduledResult } from '../src/scheduled-bridge';
 import type {
   ScheduledTaskRun,
   ScheduledTaskRunUpdate,
   ScheduledTaskSaveInput,
 } from '../src/scheduled-task-types';
 import type { PrivateData } from './private-data';
+import { registerProjectlessWorkspace } from './projectless-workspace';
 import {
   type NativeScheduledTaskData,
   parseScheduledTaskInput,
@@ -30,6 +33,8 @@ const clock: ScheduledTaskClock = {
   setTimeout: (callback, delay) => setTimeout(callback, delay),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
+const runWorkspaceId = (run: ScheduledTaskRun) =>
+  run.task.workspaceId ?? run.workspaceId ?? legacyProjectlessWorkspaceId(run.sessionId);
 const startRequest = (run: ScheduledTaskRun): StartCommandRequest => ({
   kind: 'run.start',
   expectedStoreId: run.task.storeId,
@@ -72,6 +77,7 @@ export class ScheduledTaskRunner {
     timeZone?: () => string;
     pollMs?: number;
     changed?: () => void;
+    projectlessRoot?: string;
   };
   constructor(
     client: AgentClient,
@@ -81,6 +87,7 @@ export class ScheduledTaskRunner {
       timeZone?: () => string;
       pollMs?: number;
       changed?: () => void;
+      projectlessRoot?: string;
     } = {},
   ) {
     this.client = client;
@@ -90,10 +97,10 @@ export class ScheduledTaskRunner {
   }
   list() {
     this.syncLocalClock();
-    const result = {
-      kind: 'scheduled.tasks' as const,
+    const result: NativeScheduledResult = {
+      kind: 'scheduled.tasks',
       tasks: this.data.scheduledTasks(),
-      runs: [] as Omit<ScheduledTaskRun, 'task'>[],
+      runs: [],
     };
     // Budget actual UTF-8 JSON, including escaping, below the IPC envelope limit.
     const budget = 3 * 1024 * 1024;
@@ -103,7 +110,8 @@ export class ScheduledTaskRunner {
     const candidates = this.data
       .scheduledTaskRuns()
       .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-    for (const { task, ...persisted } of candidates) {
+    for (const { task, ...history } of candidates) {
+      const persisted = { ...history, originStoreId: task.storeId };
       const run =
         terminal(persisted) &&
         persisted.settlementVersion !== 1 &&
@@ -144,29 +152,38 @@ export class ScheduledTaskRunner {
       ...candidate,
       schedule: { ...candidate.schedule, timeZone: this.localTimeZone() },
     });
-    const assertEditingTarget = () => {
+    const resolveSaveInput = () => {
       const existing = this.data.scheduledTasks().find((task) => task.id === original.id);
       if ((original.id && this.deleted.has(original.id)) || (operation === 'update' && !existing))
         throw Error('scheduled_task_not_found');
+      // A legacy create retry or an edit without a new choice keeps its original mode.
+      const defaultMode = existing && existing.permissionMode === undefined ? undefined : 'auto';
+      const permissionMode =
+        original.permissionMode ??
+        (operation === 'update' ? existing?.permissionMode : defaultMode);
+      const resolved = validateScheduledTaskInput({ ...original, permissionMode });
       if (
         operation === 'create' &&
         existing &&
         JSON.stringify(validateScheduledTaskInput(existing)) !==
           JSON.stringify({
-            ...original,
-            schedule: { ...original.schedule, timeZone: existing.schedule.timeZone },
+            ...resolved,
+            schedule: { ...resolved.schedule, timeZone: existing.schedule.timeZone },
           })
       )
         throw Error('scheduled_task_identity_conflict');
+      return resolved;
     };
-    assertEditingTarget();
+    resolveSaveInput();
     this.assertStore(original.storeId);
+    if (original.workspaceId === null && !this.options.projectlessRoot)
+      throw Error('scheduled_projectless_unavailable');
     const [workspaces, models] = await Promise.all([
-      this.client.listAllWorkspaces(),
+      original.workspaceId === null ? undefined : this.client.listAllWorkspaces(),
       this.client.getModelSettings('user', { storeId: original.storeId }),
     ]);
     this.assertStore(original.storeId);
-    if (!workspaces.some((workspace) => workspace.id === original.workspaceId))
+    if (workspaces && !workspaces.some((workspace) => workspace.id === original.workspaceId))
       throw Error('scheduled_workspace_missing');
     const model = models.models.find(
       (model) => model.id === original.modelId && model.enabled && model.configured,
@@ -180,9 +197,9 @@ export class ScheduledTaskRunner {
       throw Error('scheduled_reasoning_effort_unavailable');
     // Explicit creates preserve the renderer retry identity; updates never recreate a
     // deleted target after their read-only validation, including outside NativeCaller.
-    assertEditingTarget();
+    const resolved = resolveSaveInput();
     this.data.saveScheduledTask(
-      { ...original, schedule: { ...original.schedule, timeZone: this.localTimeZone() } },
+      { ...resolved, schedule: { ...resolved.schedule, timeZone: this.localTimeZone() } },
       this.clock.now(),
     );
     this.changed();
@@ -373,7 +390,7 @@ export class ScheduledTaskRunner {
         expectedStoreId: run.task.storeId,
         commandId: run.createCommandId,
         sessionId: run.sessionId,
-        workspaceId: run.task.workspaceId,
+        workspaceId: runWorkspaceId(run),
         title: run.task.name,
       };
       this.update(run, { status: 'creating' });
@@ -382,13 +399,29 @@ export class ScheduledTaskRunner {
         await this.observe(run);
         return;
       }
+      if (run.task.workspaceId === null) {
+        try {
+          const root = this.options.projectlessRoot;
+          if (!root) throw Error('scheduled_projectless_unavailable');
+          await registerProjectlessWorkspace(this.client, root, intent.value.input, () => {
+            this.assertStore(run.task.storeId);
+            if (this.stopped) throw Error('scheduled_runner_stopped');
+          });
+        } catch {
+          this.assertStore(run.task.storeId);
+          const error = 'scheduled_projectless_unavailable';
+          this.data.finish(run.createCommandId, 'rejected', error);
+          this.update(run, { status: 'failed', error, settlementVersion: 1 });
+          return;
+        }
+      }
       mutation = 'create';
       const session = await this.client.createSession(intent.value.input);
       mutation = undefined;
       this.assertStore(run.task.storeId);
       if (
         session.id !== run.sessionId ||
-        session.workspaceId !== run.task.workspaceId ||
+        session.workspaceId !== runWorkspaceId(run) ||
         session.parentSessionId !== null
       )
         throw Error('scheduled_identity_mismatch');
@@ -397,6 +430,19 @@ export class ScheduledTaskRunner {
       if (this.stopped) {
         this.update(run, { status: 'unknown', error: 'scheduled_stopped_before_start' });
         return;
+      }
+      if (run.task.permissionMode !== undefined) {
+        const error = await this.applyRunPermission(run, run.task.permissionMode);
+        this.assertStore(run.task.storeId);
+        if (this.stopped) {
+          this.update(run, { status: 'unknown', error: 'scheduled_stopped_before_start' });
+          return;
+        }
+        if (error) {
+          // Regardless of the permission receipt, no run.start has been sent.
+          this.update(run, { status: 'failed', error, settlementVersion: 1 });
+          return;
+        }
       }
       this.update(run, { status: 'starting' });
       mutation = 'start';
@@ -413,6 +459,38 @@ export class ScheduledTaskRunner {
         error: errorCode(error),
         ...(known ? { settlementVersion: 1 as const } : {}),
       });
+    }
+  }
+  private async applyRunPermission(
+    run: ScheduledTaskRun,
+    mode: NonNullable<ScheduledTaskRun['task']['permissionMode']>,
+  ) {
+    const storeId = run.task.storeId;
+    try {
+      const current = await this.client.getPermissionMode(run.sessionId, { storeId });
+      this.assertStore(storeId);
+      if (this.stopped) return 'scheduled_stopped_before_start';
+      if (
+        current.storeId !== storeId ||
+        current.sessionId !== run.sessionId ||
+        current.scopeSessionId !== run.sessionId
+      )
+        return 'scheduled_permission_failed';
+      // Pin even a matching default so later changes to it cannot affect this run.
+      const receipt = await this.client.setPermissionMode(run.sessionId, {
+        expectedStoreId: storeId,
+        commandId: `st_p_${createHash('sha256').update(run.id).digest('hex')}`,
+        mode,
+        ifRevision: current.revision,
+        makeDefault: false,
+        ifDefaultRevision: current.defaultRevision,
+      });
+      if (receipt.state === 'applied') return;
+      return receipt.state === 'failed'
+        ? 'scheduled_permission_failed'
+        : 'scheduled_permission_unknown';
+    } catch (error) {
+      return rejected(error) ? 'scheduled_permission_failed' : 'scheduled_permission_unknown';
     }
   }
   /** Never replay a mutation, including a claim persisted just before process death. */
@@ -444,7 +522,7 @@ export class ScheduledTaskRunner {
           if (
             view.storeId !== run.task.storeId ||
             view.session.id !== run.sessionId ||
-            view.session.workspaceId !== run.task.workspaceId ||
+            view.session.workspaceId !== runWorkspaceId(run) ||
             view.session.parentSessionId !== null ||
             view.session.deletedAt !== null
           )
@@ -515,7 +593,7 @@ export class ScheduledTaskRunner {
       // A foreground Run may finish while its tools, detached jobs or child work remain
       // unresolved. Read the exact original group before releasing the next occurrence.
       const background = await this.client.listAllBackgroundExecutions({
-        workspaceId: run.task.workspaceId,
+        workspaceId: runWorkspaceId(run),
         rootSessionId: run.sessionId,
       });
       this.assertStore(run.task.storeId);
@@ -525,7 +603,7 @@ export class ScheduledTaskRunner {
       if (
         root.storeId !== run.task.storeId ||
         root.session.id !== run.sessionId ||
-        root.session.workspaceId !== run.task.workspaceId ||
+        root.session.workspaceId !== runWorkspaceId(run) ||
         root.session.parentSessionId !== null ||
         root.session.deletedAt !== null
       )
@@ -537,7 +615,7 @@ export class ScheduledTaskRunner {
         if (
           item.execution.rootSessionId !== run.sessionId ||
           item.rootSession.id !== run.sessionId ||
-          item.session.workspaceId !== run.task.workspaceId
+          item.session.workspaceId !== runWorkspaceId(run)
         )
           throw Error('scheduled_identity_mismatch');
         if (
@@ -593,7 +671,7 @@ export class ScheduledTaskRunner {
           view.storeId !== run.task.storeId ||
           view.session.id !== childId ||
           view.session.rootSessionId !== run.sessionId ||
-          view.session.workspaceId !== run.task.workspaceId ||
+          view.session.workspaceId !== runWorkspaceId(run) ||
           view.session.parentSessionId === null ||
           view.session.deletedAt !== null
         )

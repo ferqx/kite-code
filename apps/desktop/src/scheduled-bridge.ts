@@ -17,5 +17,5 @@ export type NativeScheduledRequest =
 export type NativeScheduledResult = {
   kind: 'scheduled.tasks';
   tasks: ScheduledTask[];
-  runs: Omit<ScheduledTaskRun, 'task'>[];
+  runs: (Omit<ScheduledTaskRun, 'task'> & { originStoreId: string })[];
 };

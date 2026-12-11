@@ -138,6 +138,30 @@ test('closed backup metadata preserves valid effort and rejects malformed effort
     db.close();
   }
 });
+test('closed backup metadata validates permission modes on tasks and run snapshots', () => {
+  const { db, data } = fixture();
+  try {
+    data.saveScheduledTask({ ...input, workspaceId: null, permissionMode: 'full' }, 0);
+    const run = data.claimScheduledTask('task', 1, { manual: true, storeId: 'store' })!;
+    expect(run.task.workspaceId).toBeNull();
+    expect(run.workspaceId).toBe('projectless-shared');
+    expect(run.task.permissionMode).toBe('full');
+    verifyDesktopScheduleRows(db);
+    db.exec("UPDATE scheduled_task_runs SET state=json_set(state,'$.workspaceId','another')");
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+    db.exec("UPDATE scheduled_task_runs SET state=json_remove(state,'$.workspaceId')");
+    verifyDesktopScheduleRows(db);
+    db.exec(
+      "UPDATE scheduled_task_runs SET state=json_set(state,'$.task.permissionMode','invalid')",
+    );
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+    db.exec("UPDATE scheduled_task_runs SET state=json_set(state,'$.task.permissionMode','full')");
+    db.exec("UPDATE scheduled_tasks SET state=json_set(state,'$.permissionMode',null)");
+    expect(() => verifyDesktopScheduleRows(db)).toThrow('backup_ui_invalid');
+  } finally {
+    db.close();
+  }
+});
 test('actual Node sqlite preserves claims and enforces raw-byte capacity through updates, deletion and restored bindings', async () => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');

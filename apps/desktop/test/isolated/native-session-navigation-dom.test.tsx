@@ -2309,13 +2309,13 @@ test('NativeDesktop marks an unowned active Run unverified without changing dura
       const outputReads = f.requests.filter(
         (request) => request.method === 'outputs.query' || request.method === 'outputs.sources',
       );
-      expect(outputReads).toHaveLength(2);
-      expect(
-        outputReads.every(
-          ({ generation, scope }) =>
-            generation === 1 && scope.storeId === 'store' && scope.sessionId === 'root',
-        ),
-      ).toBe(true);
+      expect(outputReads).toEqual([
+        {
+          method: 'outputs.sources',
+          generation: 1,
+          scope: { storeId: 'store', sessionId: 'root' },
+        },
+      ]);
     } finally {
       await f.close();
     }

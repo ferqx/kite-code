@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -22,9 +22,15 @@ import {
   type Run,
 } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
+import { createPermissionManagement } from '../../service/src/permission-management';
+import { registerProjectlessWorkspace } from '../electron/projectless-workspace';
 import { type ScheduledTaskClock, ScheduledTaskRunner } from '../electron/scheduled-task-runner';
 import { createScheduledTaskData } from '../electron/scheduled-tasks';
 import type { NativeCreation } from '../src/native-bridge';
+import {
+  legacyProjectlessWorkspaceId,
+  sharedProjectlessWorkspaceId,
+} from '../src/native-projectless';
 
 function fixture(storeId = 'store') {
   const db = new Database(':memory:');
@@ -326,6 +332,105 @@ test('saved effort is frozen into each scheduled request and later edits do not 
   }
 });
 
+test.each([
+  'manual',
+  'automatic',
+] as const)('%s run applies the saved permission before starting and does not apply a concurrent edit', async (trigger) => {
+  const f = fixture(),
+    c = fakeClient(f),
+    runner = new ScheduledTaskRunner(c.client, f.data, { clock: f.clock, timeZone: () => 'UTC' });
+  const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
+  f.data.saveScheduledTask({ ...input, permissionMode: 'accept_edits' }, f.clock.now());
+  c.client.getPermissionMode = async (sessionId) => {
+    c.posts.push('read permission');
+    f.data.saveScheduledTask({ ...input, permissionMode: 'auto' }, f.clock.now());
+    return {
+      storeId: 'store',
+      sessionId,
+      scopeSessionId: sessionId,
+      mode: 'accept_edits',
+      defaultMode: 'accept_edits',
+      revision: '0',
+      defaultRevision: '10',
+    };
+  };
+  c.client.setPermissionMode = async (sessionId, request) => {
+    c.posts.push('set permission');
+    expect(sessionId).toBe(f.data.scheduledTaskRuns()[0]!.sessionId);
+    expect(request).toMatchObject({
+      expectedStoreId: 'store',
+      mode: 'accept_edits',
+      ifRevision: '0',
+      ifDefaultRevision: '10',
+      makeDefault: false,
+    });
+    return {
+      kind: 'permission.mode',
+      state: 'applied',
+      commandId: request.commandId,
+      receipt: {
+        status: 'applied',
+        mode: request.mode,
+        makeDefault: false,
+        revision: '11',
+        defaultRevision: '10',
+      },
+    };
+  };
+  try {
+    if (trigger === 'automatic') f.advance(60000);
+    runner.start();
+    if (trigger === 'automatic') await runner.tick();
+    else await runner.runNow('task');
+    expect(c.posts).toEqual(['create', 'read permission', 'set permission', 'start']);
+    expect(f.data.scheduledTaskRuns()[0]!.task.permissionMode).toBe('accept_edits');
+    expect(f.data.scheduledTasks()[0]!.permissionMode).toBe('auto');
+  } finally {
+    await runner.stop();
+    f.db.close();
+  }
+});
+
+test.each([
+  'failed',
+  'outcome_unknown',
+] as const)('a %s permission receipt records why the scheduled run did not start', async (state) => {
+  const f = fixture(),
+    c = fakeClient(f),
+    runner = new ScheduledTaskRunner(c.client, f.data, { clock: f.clock, timeZone: () => 'UTC' });
+  const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
+  f.data.saveScheduledTask({ ...input, permissionMode: 'auto' }, f.clock.now());
+  c.client.getPermissionMode = async (sessionId) => ({
+    storeId: 'store',
+    sessionId,
+    scopeSessionId: sessionId,
+    mode: 'full',
+    defaultMode: 'full',
+    revision: '0',
+    defaultRevision: '10',
+  });
+  c.client.setPermissionMode = async (_sessionId, { commandId }) => {
+    c.posts.push('set permission');
+    return state === 'failed'
+      ? { kind: 'permission.mode', state, commandId, receipt: { status: state } }
+      : { kind: 'permission.mode', state, commandId, receipt: { status: state } };
+  };
+  try {
+    runner.start();
+    await runner.runNow('task');
+    await runner.tick();
+    expect(c.posts).toEqual(['create', 'set permission']);
+    expect(runner.list().runs[0]).toMatchObject({
+      status: 'failed',
+      error: state === 'failed' ? 'scheduled_permission_failed' : 'scheduled_permission_unknown',
+      settlementVersion: 1,
+    });
+  } finally {
+    await runner.stop();
+    f.db.close();
+  }
+});
+
 test('save rejects an effort outside the current model choices without changing persisted tasks', async () => {
   const f = fixture(),
     c = fakeClient(f),
@@ -490,6 +595,84 @@ test('crash after claim before POST and foreign store never replay or launch wor
   }
 });
 
+test('cold recovery reads a legacy projectless run in its original workspace without replay', async () => {
+  const f = fixture();
+  const c = fakeClient(f);
+  const runner = new ScheduledTaskRunner(c.client, f.data, {
+    clock: f.clock,
+    timeZone: () => 'UTC',
+  });
+  const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
+  try {
+    f.data.saveScheduledTask({ ...input, workspaceId: null }, f.clock.now());
+    const run = f.data.claimScheduledTask(f.task.id, f.clock.now(), { manual: true })!;
+    const workspaceId = legacyProjectlessWorkspaceId(run.sessionId);
+    f.db.exec("UPDATE scheduled_task_runs SET state=json_remove(state,'$.workspaceId')");
+    const creation = {
+      expectedStoreId: 'store',
+      commandId: run.createCommandId,
+      sessionId: run.sessionId,
+      workspaceId,
+      title: f.task.name,
+    };
+    f.data.begin(creation);
+    f.data.updateScheduledTaskRun(run.id, { status: 'creating' });
+    await c.client.createSession(creation);
+    f.data.updateScheduledTaskRun(run.id, { status: 'starting' });
+    const command = await c.client.startRun(run.sessionId, {
+      kind: 'run.start',
+      expectedStoreId: 'store',
+      commandId: run.startCommandId,
+      content: f.task.prompt,
+      modelId: f.task.modelId,
+    });
+    const observed = [...c.runs.values()].find((item) => item.originCommandId === command.id)!;
+    Object.assign(observed, { status: 'completed', isActive: false });
+    const getView = c.client.getView.bind(c.client);
+    c.client.getView = async (...args) => {
+      const view = await getView(...args);
+      return { ...view, session: { ...view.session, workspaceId } };
+    };
+    runner.start();
+    await runner.tick();
+    expect(c.posts).toEqual(['create', 'start']);
+    expect(runner.list().runs[0]).toMatchObject({ id: run.id, status: 'completed' });
+  } finally {
+    await runner.stop();
+    f.db.close();
+  }
+});
+
+test('a conflicting projectless directory is reported without creating a session or starting a run', async () => {
+  const f = fixture(),
+    c = fakeClient(f),
+    root = mkdtempSync(join(tmpdir(), 'scheduled-projectless-')),
+    projectlessRoot = join(root, 'projectless');
+  writeFileSync(projectlessRoot, 'not a directory');
+  const runner = new ScheduledTaskRunner(c.client, f.data, {
+    clock: f.clock,
+    timeZone: () => 'UTC',
+    projectlessRoot,
+  });
+  const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
+  f.data.saveScheduledTask({ ...input, workspaceId: null }, f.clock.now());
+  Object.assign(c.client, { listAllWorkspaces: async () => [] });
+  try {
+    runner.start();
+    await runner.runNow(f.task.id);
+    expect(c.posts).toEqual([]);
+    expect(runner.list().runs[0]).toMatchObject({
+      status: 'failed',
+      error: 'scheduled_projectless_unavailable',
+      settlementVersion: 1,
+    });
+  } finally {
+    await runner.stop();
+    f.db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 for (const protocol of ['fixed-model', 'responses'] as const) {
   test(`actual ${protocol} Service and AgentClient create independent scheduled sessions and complete ordinary Runs`, async () => {
     const requests: { path: string; body: Record<string, unknown> }[] = [];
@@ -596,6 +779,7 @@ for (const protocol of ['fixed-model', 'responses'] as const) {
       profile,
       buildId: 'test',
       subjectId: 'owner',
+      permissionManagement: createPermissionManagement({ runtime, profile: paths }),
       configurationManagement: {
         async readModels(input) {
           if (input.scope !== 'user' || input.workspaceId !== undefined)
@@ -638,18 +822,20 @@ for (const protocol of ['fixed-model', 'responses'] as const) {
     await client.connect();
     const storeId = client.serverInfo!.storeId!,
       f = fixture(storeId);
+    const projectlessRoot = join(root, 'projectless');
     const runner = new ScheduledTaskRunner(client, f.data, {
       clock: f.clock,
       timeZone: () => 'UTC',
+      projectlessRoot,
     });
     try {
-      await client.createWorkspace({
-        expectedStoreId: storeId,
-        id: 'workspace',
-        rootUri: pathToFileURL(root).href,
-        name: 'Disposable',
-      });
       if (protocol === 'fixed-model') {
+        await client.createWorkspace({
+          expectedStoreId: storeId,
+          id: 'workspace',
+          rootUri: pathToFileURL(root).href,
+          name: 'Disposable',
+        });
         for (let i = 0; i < 201; i++)
           await client.createWorkspace({
             expectedStoreId: storeId,
@@ -663,8 +849,15 @@ for (const protocol of ['fixed-model', 'responses'] as const) {
       const { nextRunAt: _next, createdAt: _created, updatedAt: _updated, ...input } = f.task;
       f.data.deleteScheduledTask('task');
       expect(runner.list().tasks).toHaveLength(0);
-      const saved = await runner.save({ ...input, id: undefined }, 'create');
+      const workspaceId = provider ? null : input.workspaceId;
+      const saved = await runner.save({ ...input, id: undefined, workspaceId }, 'create');
+      expect(saved.tasks[0]!.workspaceId).toBe(workspaceId);
+      if (provider) {
+        expect(await client.listAllWorkspaces()).toEqual([]);
+        expect(existsSync(projectlessRoot)).toBe(false);
+      }
       const taskId = saved.tasks[0]!.id;
+      expect(saved.tasks[0]!.permissionMode).toBe('auto');
       expect(runner.list().tasks).toHaveLength(1);
       if (protocol === 'fixed-model') {
         await runner.save({ ...input, id: taskId, name: 'Updated task' }, 'update');
@@ -673,10 +866,28 @@ for (const protocol of ['fixed-model', 'responses'] as const) {
         await runner.toggle(taskId, true);
         expect(runner.list().tasks[0]!.enabled).toBe(true);
         expect(runner.list().tasks[0]!.name).toBe('Updated task');
+        expect(runner.list().tasks[0]!.permissionMode).toBe('auto');
+        await runner.save({ ...input, id: taskId, permissionMode: 'accept_edits' }, 'update');
       }
       runner.start();
       await runner.tick();
-      await runner.runNow(taskId);
+      await Promise.all([
+        runner.runNow(taskId),
+        ...(provider
+          ? [
+              registerProjectlessWorkspace(
+                client,
+                projectlessRoot,
+                {
+                  sessionId: '8ed0c9a1-4703-4e58-98c6-574fd85176c2',
+                  workspaceId: sharedProjectlessWorkspaceId,
+                  expectedStoreId: storeId,
+                },
+                () => {},
+              ),
+            ]
+          : []),
+      ]);
       const deadline = Date.now() + 10000;
       while (
         !['completed', 'failed'].includes(runner.list().runs[0]!.status) &&
@@ -692,8 +903,16 @@ for (const protocol of ['fixed-model', 'responses'] as const) {
       expect(actual.originCommandId).toBe(run.startCommandId);
       expect(actual.sessionId).toBe(run.sessionId);
       const view = await client.getView(run.sessionId);
-      expect(view.session.workspaceId).toBe('workspace');
+      expect(view.session.workspaceId).toBe(workspaceId ?? sharedProjectlessWorkspaceId);
       expect(view.session.parentSessionId).toBeNull();
+      const permission = await client.getPermissionMode(run.sessionId, { storeId });
+      expect(permission.mode).toBe(protocol === 'fixed-model' ? 'accept_edits' : 'auto');
+      expect(permission.defaultMode).toBe('auto');
+      expect(permission.revision).not.toBe('0');
+      expect(permission.defaultRevision).toBe('0');
+      expect((await client.getWorkspaceTrust(view.session.workspaceId, { storeId })).trusted).toBe(
+        false,
+      );
       if (provider) {
         expect(requests).toHaveLength(1);
         expect(requests[0]!.path).toBe('/v1/responses');
@@ -702,8 +921,8 @@ for (const protocol of ['fixed-model', 'responses'] as const) {
         expect(requests[0]!.body.store).toBe(false);
         expect(JSON.stringify(requests[0]!.body.input)).toContain('Exact prompt 中文🙂');
         expect(JSON.stringify(view)).toContain('Scheduled Responses answer');
-        f.advance(1000);
-        await runner.runNow(taskId);
+        f.advance(60000);
+        await runner.tick();
         while (
           runner.list().runs.some((item) => !['completed', 'failed'].includes(item.status)) &&
           Date.now() < deadline
@@ -716,6 +935,18 @@ for (const protocol of ['fixed-model', 'responses'] as const) {
         expect(history.every((item) => item.status === 'completed')).toBe(true);
         expect(new Set(history.map((item) => item.sessionId)).size).toBe(2);
         expect(new Set(history.map((item) => item.serviceRunId)).size).toBe(2);
+        const workspaces = await client.listAllWorkspaces();
+        expect(workspaces).toHaveLength(1);
+        const [workspace] = workspaces;
+        const directory = join(projectlessRoot, 'shared');
+        expect(workspace).toMatchObject({
+          id: sharedProjectlessWorkspaceId,
+          rootUri: pathToFileURL(directory).href,
+        });
+        expect(realpathSync(directory)).toBe(directory);
+        expect(readdirSync(projectlessRoot)).toEqual(['shared']);
+        for (const entry of history)
+          expect((await client.getView(entry.sessionId)).session.workspaceId).toBe(workspace!.id);
         expect(requests.map((item) => item.path)).toEqual(['/v1/responses', '/v1/responses']);
         expect(JSON.stringify(requests[1]!.body.input)).not.toContain('Scheduled Responses answer');
       }
@@ -1033,7 +1264,7 @@ test('list bounds actual escaped JSON bytes for maximal control-character run er
     const unbounded = {
       kind: 'scheduled.tasks',
       tasks,
-      runs: runs.map(({ task: _task, ...run }) => run),
+      runs: runs.map(({ task, ...run }) => ({ ...run, originStoreId: task.storeId })),
     };
     expect(Buffer.byteLength(JSON.stringify(unbounded))).toBeGreaterThan(4 * 1024 * 1024);
     const result = runner.list();

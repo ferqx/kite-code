@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { sharedProjectlessWorkspaceId } from '../src/native-projectless';
 import type {
   ScheduledTask,
   ScheduledTaskInput,
@@ -94,6 +95,7 @@ export function parseScheduledTaskInput(value: unknown): ScheduledTaskInput {
           'workspaceId',
           'modelId',
           'reasoningEffort',
+          'permissionMode',
           'storeId',
           'schedule',
           'enabled',
@@ -116,7 +118,7 @@ export function validateScheduledTaskInput(input: ScheduledTaskInput): Scheduled
     !input ||
     typeof input !== 'object' ||
     (input.id !== undefined && !idValid(input.id)) ||
-    !idValid(input.workspaceId) ||
+    (input.workspaceId !== null && !idValid(input.workspaceId)) ||
     !idValid(input.storeId) ||
     typeof input.modelId !== 'string' ||
     !/^[A-Za-z0-9_.:/-]{1,128}$/.test(input.modelId) ||
@@ -126,7 +128,9 @@ export function validateScheduledTaskInput(input: ScheduledTaskInput): Scheduled
     typeof input.prompt !== 'string' ||
     !input.prompt.trim() ||
     Buffer.byteLength(input.prompt) > 262144 ||
-    typeof input.enabled !== 'boolean'
+    typeof input.enabled !== 'boolean' ||
+    (input.permissionMode !== undefined &&
+      !['accept_edits', 'auto', 'full'].includes(input.permissionMode))
   )
     fail();
   if (
@@ -161,6 +165,7 @@ export function validateScheduledTaskInput(input: ScheduledTaskInput): Scheduled
     workspaceId: input.workspaceId,
     modelId: input.modelId,
     ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+    ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
     storeId: input.storeId,
     enabled: input.enabled,
     schedule: {
@@ -274,6 +279,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
             'workspaceId',
             'modelId',
             'reasoningEffort',
+            'permissionMode',
             'storeId',
             'schedule',
             'enabled',
@@ -308,6 +314,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
             'task',
             'occurrenceAt',
             'sessionId',
+            'workspaceId',
             'createCommandId',
             'startCommandId',
             'serviceRunId',
@@ -330,7 +337,13 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
       (r.settlementVersion !== undefined && (r.settlementVersion !== 1 || !terminal(r.status)))
     )
       fail();
-    if (parseTask(r.task).id !== r.taskId) fail();
+    const task = parseTask(r.task);
+    if (
+      task.id !== r.taskId ||
+      (r.workspaceId !== undefined &&
+        (task.workspaceId !== null || r.workspaceId !== sharedProjectlessWorkspaceId))
+    )
+      fail();
     return r;
   };
   const rows = <T>(
@@ -536,6 +549,7 @@ export function createScheduledTaskData(database: () => DatabaseSync): NativeSch
           task,
           occurrenceAt,
           sessionId: `st_s_${hash}`,
+          ...(task.workspaceId === null ? { workspaceId: sharedProjectlessWorkspaceId } : {}),
           createCommandId: `st_c_${hash}`,
           startCommandId: `st_r_${hash}`,
           status: 'queued',

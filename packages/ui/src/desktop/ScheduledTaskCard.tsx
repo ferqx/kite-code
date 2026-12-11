@@ -20,7 +20,6 @@ import {
 } from './components/ui/dropdown-menu';
 import { ButtonSpinner, Spinner } from './components/ui/spinner';
 import { useErrorFeedback } from './error-feedback';
-import { ScheduledRunStatus } from './ScheduledTaskHistory';
 import {
   type ScheduledTaskMutation,
   type ScheduledTaskSummary,
@@ -42,7 +41,9 @@ export function ScheduledTaskCard({
 }) {
   const { onRunNow, onToggle, onDelete } = props;
   const canEdit = !!props.onUpdate && !!task.draft;
-  const latestRun = task.runs?.[0];
+  const completionDot = task.hasUnreadCompletion && (
+    <span className="scheduled-card-completion-dot" aria-hidden="true" />
+  );
   const [pendingAction, setPendingAction] = useState<'menu' | 'delete'>(),
     pendingRef = useRef(false);
   const pending = pendingAction !== undefined;
@@ -81,6 +82,7 @@ export function ScheduledTaskCard({
               className="scheduled-card-open"
               data-scheduled-task-id={task.id}
               title={task.name}
+              aria-description={task.hasUnreadCompletion ? '有新完成的运行' : undefined}
               onClick={() => onOpenTask(task.id)}
             >
               {task.name}
@@ -88,7 +90,7 @@ export function ScheduledTaskCard({
           </h2>
           {task.status === 'paused' && <span className="scheduled-status">已暂停</span>}
         </div>
-        {(canEdit || onRunNow || onToggle || onDelete) && (
+        {canEdit || onRunNow || onToggle || onDelete ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -101,7 +103,10 @@ export function ScheduledTaskCard({
                 {pendingAction === 'menu' ? (
                   <Spinner size={14} aria-hidden="true" />
                 ) : (
-                  <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
+                  <>
+                    <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
+                    {completionDot}
+                  </>
                 )}
               </Button>
             </DropdownMenuTrigger>
@@ -159,13 +164,15 @@ export function ScheduledTaskCard({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+        ) : (
+          completionDot
         )}
       </header>
       <p className="scheduled-card-prompt" title={task.prompt}>
         {task.prompt}
       </p>
       <footer className="scheduled-card-footer">
-        <div className="scheduled-card-meta">
+        <div className="scheduled-card-schedule">
           <span className="scheduled-card-time">
             <HugeiconsIcon icon={AlarmClockIcon} aria-hidden="true" />
             {task.scheduleLabel}
@@ -173,21 +180,22 @@ export function ScheduledTaskCard({
           {task.status === 'active' && task.nextRunAt && (
             <span className="scheduled-next-run">下次 {task.nextRunAt}</span>
           )}
-          <span>
-            <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
-            {task.workspaceLabel}
-          </span>
-          {task.environment === 'worktree' && <span>独立工作树</span>}
         </div>
-        <span className="scheduled-card-history">
-          {latestRun && (
-            <>
-              <span className="scheduled-count">{task.runs?.length} 次运行</span>
-              <ScheduledRunStatus status={latestRun.status} />
-            </>
-          )}
-          <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
-        </span>
+        <div className="scheduled-card-summary">
+          <div className="scheduled-card-project">
+            <span>
+              <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
+              {task.workspaceLabel}
+            </span>
+            {task.environment === 'worktree' && <span>独立工作树</span>}
+          </div>
+          <span className="scheduled-card-history">
+            {!!task.runs?.length && (
+              <span className="scheduled-count">{task.runs.length} 次运行</span>
+            )}
+            <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
+          </span>
+        </div>
       </footer>
       {confirmDelete && onDelete && (
         <fieldset className="scheduled-delete-confirm" aria-label="确认删除定时任务">

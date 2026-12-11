@@ -23,7 +23,6 @@ export function ScheduledTaskDetails({
   onOpenRun?: ScheduledTasksProps['onOpenRun'];
 }) {
   const headingId = useId();
-  const historyId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -79,8 +78,7 @@ export function ScheduledTaskDetails({
             </div>
           )}
         </dl>
-        <section className="scheduled-detail-history" aria-labelledby={historyId}>
-          <h2 id={historyId}>运行记录</h2>
+        <section className="scheduled-detail-history" aria-label="运行记录">
           <ScheduledTaskHistory taskId={task.id} runs={task.runs} onOpenRun={onOpenRun} />
         </section>
       </section>

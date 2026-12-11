@@ -4,15 +4,10 @@ import {
   Attachment01Icon,
   BulbIcon,
   Cancel01Icon,
-  FolderEditIcon,
-  Shield01Icon,
-  ShieldAlertIcon,
   StopIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
-  type ComponentProps,
-  Fragment,
   type ReactNode,
   type Ref,
   useCallback,
@@ -34,16 +29,12 @@ import {
   AlertDialogTitle,
 } from './components/ui/alert-dialog';
 import { NativeButton, Button as ShadcnButton } from './components/ui/button';
-import { ButtonLabel } from './components/ui/button-label';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
 import { Spinner } from './components/ui/spinner';
@@ -55,8 +46,8 @@ import {
   fullPermissionConfirmationCopy,
 } from './FullPermissionConfirmationDialog';
 import { ImageGallery, type ImagePreviewSource } from './ImageGallery';
-import { cn } from './lib/utils';
 import { ModelEffortSelector, type ModelOption, type ThinkingEffort } from './ModelEffortSelector';
+import { PermissionSelector } from './PermissionSelector';
 import { PromptEditor, type PromptEditorHandle, PromptReferenceIcon } from './PromptEditor';
 import { inlineCapabilityText } from './prompt-capability-mentions';
 import {
@@ -81,72 +72,6 @@ import { Button } from './ui';
 
 const skillSourceLabels = { builtin: '内置', workspace: '工作区', user: '用户' };
 const referenceCacheLimit = 64;
-
-const ShieldTerminalIcon: ComponentProps<typeof HugeiconsIcon>['icon'] = [
-  ...Shield01Icon,
-  [
-    'path',
-    {
-      d: 'M8 9.5L10.5 12L8 14.5M13 14.5H16',
-      stroke: 'currentColor',
-      strokeWidth: 1.5,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-      key: 'terminal',
-    },
-  ],
-];
-
-const permissionModes = [
-  { value: 'accept_edits', icon: FolderEditIcon },
-  { value: 'auto', icon: ShieldTerminalIcon },
-  { value: 'full', icon: ShieldAlertIcon },
-] as const;
-
-const permissionCopy = {
-  zh: {
-    name: '权限',
-    placeholder: '审核方式',
-    heading: '如何处理操作请求？',
-    helper: '为当前对话选择审批方式',
-    accept_edits: {
-      label: '工作区内修改',
-      menuLabel: '工作区内修改',
-      detail: '直接读写普通工作区文件，外部文件和联网须批准',
-    },
-    auto: {
-      label: '自动审核',
-      menuLabel: '自动审核',
-      detail: '直接读写可核实的普通工作区文件，外部修改由模型审核',
-    },
-    full: {
-      label: '完全访问',
-      menuLabel: '完全访问',
-      detail: '允许外部写入和联网；极危险操作仍拒绝',
-    },
-  },
-  en: {
-    name: 'Permission',
-    placeholder: 'Approval mode',
-    heading: 'How should actions be approved?',
-    helper: 'Choose an approval mode for this conversation',
-    accept_edits: {
-      label: 'Request Approval',
-      menuLabel: 'Request Approval',
-      detail: 'Allow ordinary workspace files. Approve external file access and internet use.',
-    },
-    auto: {
-      label: 'Auto',
-      menuLabel: 'Automatic check',
-      detail: 'Allow verified workspace file operations. Review external changes automatically.',
-    },
-    full: {
-      label: 'Full',
-      menuLabel: 'Full permission',
-      detail: 'Allow external writes and internet access; extreme dangers remain denied',
-    },
-  },
-} as const;
 
 export interface ComposerProps {
   onError?: (message: string) => void;
@@ -843,7 +768,6 @@ export function Composer(incoming: ComposerProps) {
     typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('zh')
       ? 'zh'
       : 'en';
-  const permissionText = permissionCopy[permissionLanguage];
   async function confirmFullPermission() {
     const original = current.current;
     if (fullConfirmation.current || !currentFullPermission(original, original)) return;
@@ -880,10 +804,6 @@ export function Composer(incoming: ComposerProps) {
       }
     }
   }
-  const permissionLabel = props.permission
-    ? permissionText[props.permission].label
-    : permissionText.placeholder;
-  const permissionIcon = permissionModes.find((mode) => mode.value === props.permission)?.icon;
   const cacheTokenTotal =
     (props.cacheMetrics?.cacheHitTokens ?? 0) + (props.cacheMetrics?.cacheMissTokens ?? 0);
   const cacheHitPercentage =
@@ -944,7 +864,7 @@ export function Composer(incoming: ComposerProps) {
   const fullPermissionPending = confirmingFull || props.fullPermissionRequest?.pending;
   const permissionControl = (props.permission || props.sessionLoading) &&
     props.onPermissionChange && (
-      <DropdownMenu
+      <PermissionSelector
         open={permissionMenuOpen}
         onOpenChange={(open) => {
           if (
@@ -959,105 +879,33 @@ export function Composer(incoming: ComposerProps) {
           )
             setPermissionMenuOpen(open);
         }}
-      >
-        <DropdownMenuTrigger asChild>
-          <ShadcnButton
-            variant="ghost"
-            size="sm"
-            className={cn(
-              'permission-trigger',
-              props.permission === 'full' && 'permission-trigger-full',
-            )}
-            data-permission-trigger
-            readOnly={props.readGate?.permission}
-            aria-disabled={props.permissionPending || undefined}
-            aria-busy={fullPermissionPending || props.permissionPending || undefined}
-            aria-label={`${permissionText.name}${permissionLanguage === 'zh' ? '：' : ': '}${permissionLabel}${props.permissionPending ? (permissionLanguage === 'zh' ? '，切换中' : ', changing') : ''}`}
-            title={permissionLabel}
-            disabled={
-              fullPermissionPending ||
-              !props.permission ||
-              (props.permissionDisabled && !props.permissionPending)
-            }
-          >
-            {permissionIcon ? (
-              <HugeiconsIcon data-icon="inline-start" icon={permissionIcon} />
-            ) : props.permissionPending ? (
-              <Spinner aria-hidden="true" />
-            ) : (
-              <HugeiconsIcon data-icon="inline-start" icon={Shield01Icon} />
-            )}
-            <ButtonLabel className="permission-trigger-label">{permissionLabel}</ButtonLabel>
-          </ShadcnButton>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          className="permission-menu"
-          portalled={false}
-          side="top"
-          align="start"
-          sideOffset={6}
-          aria-label={permissionText.name}
-        >
-          <DropdownMenuLabel className="permission-menu-heading">
-            <span>{permissionText.heading}</span>
-            <small>{permissionText.helper}</small>
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={props.permission}
-            onValueChange={(value) => {
-              if (
-                fullConfirmation.current ||
-                current.current.fullPermissionRequest?.pending ||
-                current.current.permissionDisabled ||
-                current.current.permissionPending ||
-                current.current.readOnly ||
-                current.current.readGate?.permission ||
-                !current.current.permission ||
-                value === current.current.permission
-              )
-                return;
-              if (value === 'full') {
-                void confirmFullPermission();
-              } else {
-                setFullPermissionError(false);
-                current.current.onPermissionChange?.(
-                  value as NonNullable<ComposerProps['permission']>,
-                );
-              }
-            }}
-          >
-            <DropdownMenuGroup>
-              {permissionModes.map((mode) => (
-                <Fragment key={mode.value}>
-                  {mode.value === 'full' && <DropdownMenuSeparator />}
-                  <DropdownMenuRadioItem
-                    value={mode.value}
-                    disabled={
-                      props.permissionDisabled ||
-                      props.permissionPending ||
-                      fullPermissionPending ||
-                      props.readOnly ||
-                      props.readGate?.permission ||
-                      !props.permission
-                    }
-                    indicatorPosition="end"
-                    className={cn(
-                      'permission-menu-item',
-                      mode.value === 'full' && 'permission-menu-item-full',
-                    )}
-                  >
-                    <HugeiconsIcon icon={mode.icon} aria-hidden="true" />
-                    <span className="permission-menu-copy">
-                      <span>{permissionText[mode.value].menuLabel}</span>
-                      <small>{permissionText[mode.value].detail}</small>
-                    </span>
-                  </DropdownMenuRadioItem>
-                </Fragment>
-              ))}
-            </DropdownMenuGroup>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+        language={permissionLanguage}
+        mode={props.permission}
+        pending={props.permissionPending}
+        confirming={fullPermissionPending}
+        disabled={props.permissionDisabled}
+        readOnly={props.readOnly}
+        readGated={props.readGate?.permission}
+        onChange={(value) => {
+          if (
+            fullConfirmation.current ||
+            current.current.fullPermissionRequest?.pending ||
+            current.current.permissionDisabled ||
+            current.current.permissionPending ||
+            current.current.readOnly ||
+            current.current.readGate?.permission ||
+            !current.current.permission ||
+            value === current.current.permission
+          )
+            return;
+          if (value === 'full') {
+            void confirmFullPermission();
+          } else {
+            setFullPermissionError(false);
+            current.current.onPermissionChange?.(value);
+          }
+        }}
+      />
     );
   const fullPermissionDialog = !props.confirmFullPermission && !props.fullPermissionRequest && (
     <FullPermissionConfirmationDialog

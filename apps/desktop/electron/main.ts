@@ -580,7 +580,9 @@ async function openCaller(): Promise<NativeCaller> {
       profilePath: profile.profilePath,
       selection: callerSelectionHint,
     });
-    scheduledTasks = new ScheduledTaskRunner(paired.client, privateData);
+    scheduledTasks = new ScheduledTaskRunner(paired.client, privateData, {
+      projectlessRoot: join(app.getPath('userData'), 'projectless'),
+    });
     caller.setScheduledTasks(scheduledTasks);
     scheduledTasks.start();
     return caller;

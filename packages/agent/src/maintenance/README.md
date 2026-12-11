@@ -305,7 +305,7 @@ macOS真实代码版本链另由未修改的包内 `bin/kite maintenance backup/
 
 真实Node恢复夹具的固定UTC时钟同时注入UTC时区，使重新绑定后的claim断言不依赖测试机器时区；生产宿主时钟行为仍由[Desktop owner](../../../../apps/desktop/README.md#native-定时任务)维护。2026-11-01在上述Windows／Node环境复验同一整文件1项32断言通过，原字节、Store身份及零重放断言保持。
 
-定时任务及嵌套运行快照可保留可选`reasoningEffort`，仅接受`none/minimal/low/medium/high/xhigh/max/ultar`字符串；无字段的旧记录继续有效，不补默认值。原字节备份／恢复保留该值与原Store绑定，数组、未知档位及其他未知字段仍拒绝。此为现有DB10／manifest19的受控可选元数据，不改schema或版本；实际Model覆盖与原请求摘要由Desktop沿既有run.start负责。
+定时任务及嵌套运行快照可保留可选`reasoningEffort`，仅接受`none/minimal/low/medium/high/xhigh/max/ultar`字符串；无字段的旧记录继续有效，不补默认值。原字节备份／恢复保留该值与原Store绑定，数组、未知档位及其他未知字段仍拒绝。此为现有DB10／manifest19的受控可选元数据，不改schema或版本；实际Model覆盖与原请求摘要由Desktop沿既有run.start负责。 定时任务及嵌套快照也验证可选的 `permissionMode`，仅接受 `accept_edits`、`auto` 和 `full` 字符串。备份保留原值，但不在恢复阶段应用权限。任务及运行快照的 `workspaceId` 也可为空值 `null`，表示不绑定普通项目。新无项目运行的记录另保存 `projectless-shared`，旧记录保持原工作区绑定。
 
 [资产验证](assets.ts)在DB9十表上只接受准确的 scheduled_tasks 和 scheduled_task_runs schema；[独立行验证](desktop-schedules.ts)核闭合字段、UTF8原字节、SQL主键／task_id／occurrence_at、时区、状态、快照和同任务、同 Store 绑定的活动运行唯一性。频率和状态必须是原枚举字符串，数组等可转为同名文本的值仍拒绝。运行的可选 `settlementVersion: 1` 只记录可信 Main 已核原组的终态结算，不由恢复或终态字符串自动补造；旧缺标识历史保持原样。任务上限128条／1MiB，运行上限10000条／32MiB；坏行、未知字段和超限拒绝发表备份或恢复。manifest v19只接受实际DB10，v2–v18仍按原白名单，不可只修改版本标签升级。
 
