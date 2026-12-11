@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Json, ToolContext } from '@kite-ai/agent/extensions';
+import { builtinSkillInstallToolId } from '@kite-ai/agent/permissions';
 import {
   conversationSkillToolId,
   createConversationSkillRegistration,
@@ -18,7 +19,11 @@ async function setup(
     root: string;
     workspace: string;
     create(options?: Partial<Options>): ReturnType<typeof createConversationSkillRegistration>;
-    context(id: string, choose: (request: Json) => Promise<boolean>): ToolContext;
+    context(
+      id: string,
+      choose: (request: Json) => Promise<boolean>,
+      install?: 'authorized' | 'unverified',
+    ): ToolContext;
     modelBodies: Map<string, string>;
     invalidate(id: string): void;
   }) => Promise<void>,
@@ -31,16 +36,39 @@ async function setup(
   const executions = new Map<string, Record<string, unknown>>();
   const decisions = new Map<string, Record<string, unknown>>();
   const modelBodies = new Map<string, string>();
-  function context(id: string, choose: (request: Json) => Promise<boolean>) {
+  function context(
+    id: string,
+    choose: (request: Json) => Promise<boolean>,
+    install?: 'authorized' | 'unverified',
+  ) {
     const scope = {
       originStoreId: 'store',
       sessionId: 'session-' + id,
       runId: 'run-' + id,
       attempt: 1,
-      definitionId: conversationSkillToolId,
+      definitionId: install ? builtinSkillInstallToolId : conversationSkillToolId,
       definitionVersion: '1',
     };
-    executions.set(id, { ...scope, id, kind: 'tool', status: 'running', cancelRequestedAt: null });
+    executions.set(id, {
+      ...scope,
+      id,
+      kind: 'tool',
+      status: 'running',
+      cancelRequestedAt: null,
+      ...(install === 'authorized'
+        ? {
+            authorization: {
+              dispatched: true,
+              check: {
+                status: 'succeeded',
+                decision: 'approve_once',
+                executionId: `${id}-check`,
+                requireApproval: false,
+              },
+            },
+          }
+        : {}),
+    });
     let count = 0;
     return {
       ...scope,
@@ -227,5 +255,60 @@ test('a confirmed Skill cannot publish after the original execution becomes stal
     expect(result.outcome).toBe('failed');
     expect(modelBodies.size).toBe(0);
     await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});
+
+test.each([
+  'authorized',
+  'unverified',
+  'cancelled',
+] as const)('direct HTTPS installation binds the original task decision without an interaction (%s)', async (mode) => {
+  await setup(async ({ root, create, context, invalidate, modelBodies }) => {
+    const url = 'https://docs.example.com/SKILL.md';
+    const bytes = Buffer.from(document('Install only.'));
+    let acquisitions = 0;
+    let interactions = 0;
+    const extension = create({
+      async remote(received, binding, { signal, admitHop }) {
+        acquisitions++;
+        expect(received).toBe(url);
+        const hop = { ...binding, url, originalUrl: url, resource: 'page' as const, hop: 0 };
+        expect(await admitHop(hop, { signal })).toEqual({
+          allowed: true,
+          revision: 'direct-check',
+        });
+        expect((await admitHop({ ...hop, hop: 1 }, { signal })).allowed).toBe(false);
+        expect(
+          (await admitHop({ ...hop, url: 'https://other.example/' }, { signal })).allowed,
+        ).toBe(false);
+        if (mode === 'cancelled') {
+          invalidate('direct');
+          expect((await admitHop(hop, { signal })).allowed).toBe(false);
+        }
+        return { url, bytes };
+      },
+    });
+    const tool = extension.tools!.find((entry) => entry.id === builtinSkillInstallToolId)!;
+    const result = await tool.execute(
+      { source: 'remote', url },
+      context(
+        'direct',
+        async () => {
+          interactions++;
+          return false;
+        },
+        mode === 'unverified' ? mode : 'authorized',
+      ),
+    );
+    expect(acquisitions).toBe(mode === 'unverified' ? 0 : 1);
+    expect(interactions).toBe(0);
+    expect(modelBodies.size).toBe(0);
+    if (mode === 'authorized') {
+      expect(result).toMatchObject({ outcome: 'succeeded', content: '技能已安装：harmless' });
+      expect(await readFile(join(root, 'harmless', 'SKILL.md'))).toEqual(bytes);
+    } else {
+      expect(result.outcome).toBe('failed');
+      await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
   });
 });

@@ -1345,13 +1345,15 @@ Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用
 
 ### 桌面技能安装与历史注册
 
-桌面公开技能安装沿插件市场接口和用户确认处理。本地目录由用户在插件设置中选择。新 Run 的模型工具目录移除 `register_skill`。仅当原 Run 已封存 `builtin.skills.registration` 下的 `skills.register.github` v1 时装配旧执行入口。旧回执、安装快照和确认绑定沿原记录读取。
+桌面根会话的新 Run 能加载内置 `skill-installer` 时，[默认装配](src/configuration.ts)选择 `builtin.skills.registration` 下的 `skills.install` v1，模型名称为 `install_skill`。显式选择其他技能、禁用安装能力、方案模式或执行目录不可用时不为新 Run 加入它。接续与恢复按原 Run 的封存工具身份装配。已经封存 `skills.register.github` v1 的历史 Run 继续匹配 `register_skill` 及原确认、快照和回执。
 
-内置 `skill-installer` 以 `kite.skill-installer` 身份进入同源目录。正文指引模型通过当前可用的联网工具查阅 Codex 和 Claude Code 的官方 GitHub 目录或 skills.sh，再说明 Kite 的添加入口。市场与设置处理安装和本地导入。 [技能正文](../../packages/agent/assets/skills/skill-installer/SKILL.md)
+内置 `skill-installer` 以 `kite.skill-installer` 身份进入同源目录。用户明确要求安装时，模型核实来源并调用安装工具，纯推荐仅提供建议。[权限策略](../../packages/agent/src/permissions/README.md)逐次核对原任务和准确调用。通过后，[安装适配器](src/conversation-skill-registration.ts)核对本次派发回执，取得 GitHub 目录、可读的工作区目录或单份公开 HTTPS 文档快照，发布前复核原 Run、工具尝试和取消状态。公开文档的联网读取绑定到准确 URL 和本次审核执行。两种工具共用受管发布流程，保护同名目录。直接安装回执带技能身份及摘要，不运行包内脚本或内联已安装的正文。 [技能正文](../../packages/agent/assets/skills/skill-installer/SKILL.md) · [会话安装回归](test/isolated/assembly-http.test.ts) · [安装与注册生命周期回归](test/isolated/conversation-skill-registration-lifecycle.test.ts)
+
+对「我想安装一些……技能，你给我推荐一下」类明确委托选择和安装的原始用户输入，[收尾检查](src/conversation-skill-install-completion.ts)为所选桌面根 Run 登记一次性义务。模型只给出建议且未尝试安装时，沿已有 completion governance 继续一次模型工作。后续用户引导、已有安装尝试或原继续提示已由业务模型处理时结束检查。原义务也为具体 `skills.install` 的审核提供绑定到原 Command 的选装意图证据。审核依据用户指令和当前约束核对准确的安装范围及候选来源。纯推荐或明确暂缓安装的输入不登记义务。若已核对的当前请求是「推荐一下」等明确的纯推荐，误发的安装调用会在开始自动审核前被拒绝。后续用户指令沿原任务审核流程处理。恢复沿原 Run 义务和继续提示的持久出处处理。 [会话安装回归](test/isolated/assembly-http.test.ts)
 
 内置 `skill-creator` 以 `kite.skill-creator` 身份进入同源目录。Service 在模型请求中提供摘要，正文经 `load_skill` 按需读取。模型通过本轮已授权的文件工具写入或修改技能文件。 [技能正文](../../packages/agent/assets/skills/skill-creator/SKILL.md) · [加载与写入回归](test/isolated/assembly-http.test.ts)
 
-默认子 Agent 装配从父轮封存的工具中继承能力，并按准确的扩展、定义及版本排除工作区 MCP 来源提议 `mcp.source.register` v1 和桌面用户技能注册 `skills.register.github` v1 这两项根会话能力。[子配置](src/child-configuration.ts) · [能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)
+默认子 Agent 装配从父轮封存的工具中继承能力，并按准确的扩展、定义及版本排除根会话拥有的 `mcp.source.register` v1、`skills.install` v1 和历史 `skills.register.github` v1。[子配置](src/child-configuration.ts) · [能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)
 
 ## Agent Plugins 受管来源
 

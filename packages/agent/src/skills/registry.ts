@@ -14,7 +14,7 @@ export function createBuiltinSkillSources() {
     ),
     createBuiltinMarkdownSkill(
       'skill-installer',
-      'Find relevant skills in the official Codex and Claude Code GitHub repositories or on skills.sh, and guide the user through adding a selected skill to Kite.',
+      'Find and recommend skills from the official Codex and Claude Code GitHub repositories or skills.sh. Install verified skills in Kite when the user explicitly requests installation.',
       installer,
     ),
     ...createPackagedOfficeSkillSources(),

@@ -5,6 +5,7 @@ import {
   type RuntimeOptions,
 } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
+import { builtinSkillInstallToolId } from '@kite-ai/agent/permissions';
 import { isReadOnlyTaskTool, isRootOnlyTaskTool } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import {
@@ -87,7 +88,7 @@ function isRootOnlyTool(tool: ChildInput['parentTools'][number]): boolean {
     (tool.version === '1' &&
       ((tool.extensionId === mcpSourcesExtensionId && tool.id === mcpSourceRegistrationToolId) ||
         (tool.extensionId === conversationSkillRegistrationExtensionId &&
-          tool.id === conversationSkillToolId)))
+          (tool.id === conversationSkillToolId || tool.id === builtinSkillInstallToolId))))
   );
 }
 

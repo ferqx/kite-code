@@ -705,9 +705,9 @@ export function createSkillMarketplace(options: {
   }
 
   return {
-    /** Scoped conversation registration only; settings import remains independent. */
+    /** Publish a verified snapshot from a scoped conversation operation. */
     registerPrepared,
-    /** Host-only foundation. The caller supplies a trusted, scoped user-confirmation handler. */
+    /** Host-only foundation. The caller supplies the trusted authorization and final scope checks. */
     async registerGithub(
       source: GithubSkillSource,
       approve: (preview: GithubSkillApproval) => Promise<boolean>,

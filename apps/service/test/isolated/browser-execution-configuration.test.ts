@@ -79,6 +79,7 @@ async function scenario(kind: string) {
             { id: 'browser.execute' },
             { id: 'skills.load' },
             { id: 'skills.resource' },
+            { id: 'skills.install' },
             { id: 'skills.register.github' },
           ],
         }
@@ -237,7 +238,11 @@ async function scenario(kind: string) {
       sessionId: 'session',
       commandId: 'work',
       subjectId: 'owner',
-      request: { kind: 'run.start', content: 'Inspect the form and explain its current state.' },
+      request: {
+        kind: 'run.start',
+        content: 'Inspect the form and explain its current state.',
+        ...(retiredSkills ? { selectedSkills: ['kite.skill-creator'] } : {}),
+      },
     });
     const command = await runtime.waitForCommand('work', { timeoutMs: 5000 });
     const runId = (command.receipt as { runId: string }).runId;
@@ -268,6 +273,8 @@ async function scenario(kind: string) {
     const snapshot = manifest.snapshot;
     const names = model.requests[0]!.tools.map((tool) => tool.id);
     expect(names).not.toContain('register_skill');
+    if (kind === 'legacy' || retiredSkills) expect(names).not.toContain('install_skill');
+    else expect(names).toContain('install_skill');
     const preserved = JSON.stringify(run.configuration);
     const cursor = (await store.getMetadata()).lastChangeCursor;
     const recoveryInput = {
@@ -283,6 +290,7 @@ async function scenario(kind: string) {
       expect(rebound.toolIds).toEqual(manifest.tools.map((tool) => tool.id));
       if (retiredSkills) {
         expect(rebound.toolIds).not.toContain('skills.register.github');
+        expect(rebound.toolIds).not.toContain('skills.install');
         expect(names).not.toContain('read_skill_resource');
         const legacy = structuredClone(run);
         const legacyManifest = legacy.configuration as typeof manifest;
@@ -312,6 +320,7 @@ async function scenario(kind: string) {
         });
         try {
           expect(legacyBinding.toolIds).toContain(registration.id);
+          expect(legacyBinding.toolIds).not.toContain('skills.install');
         } finally {
           await legacyBinding.dispose?.();
         }
@@ -512,7 +521,7 @@ if (process.argv[2] === '--fixture') {
   for (const kind of ['available', 'legacy', 'disabled', 'missing-executor', 'retired-skills'])
     (kind === 'retired-skills' ? test : nativeTest)(
       kind === 'retired-skills'
-        ? 'new Runs retire the Skill tools while the frozen registration tool can recover'
+        ? 'a Run selecting another Skill excludes registration while a frozen registration can recover'
         : `Native configuration ${kind} exposes the available browser tools and preserves frozen recovery`,
       async () => {
         const child = Bun.spawn(

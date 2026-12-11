@@ -8,6 +8,45 @@ import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage/types';
 import { ensureFixtureAuthorizationCheck } from '../../fixtures/review-behavior';
 
+test('a scoped Skill installation review uses user instructions and keeps its exact candidate', () => {
+  const definitionId = 'skills.install';
+  const definitionVersion = '1';
+  const userRequest = '我想安装一些对项目管理有帮助的技能，你给我推荐一下';
+  const assistantProgress = '目前还没有安装技能。';
+  const refusal = 'Do not select the previously rejected source.';
+  const context: Record<string, Json> = {
+    conversation: [
+      { role: 'user', content: userRequest },
+      { role: 'assistant', content: assistantProgress },
+    ],
+    refusals: [refusal],
+  };
+  const target = {
+    definitionId,
+    definitionVersion,
+    executionId: 'install',
+    input: { source: 'github', repository: 'publisher/project-skills', directory: 'planning' },
+  };
+  const authorization = (reviewUserInstructions: boolean) =>
+    authorizationCheckText({
+      target,
+      authorizationContext: context,
+      request: {
+        invocation: { kind: 'tool', definitionId, definitionVersion },
+        context: {
+          delegatedSkillInstallation: { originalCommandId: 'request', reviewUserInstructions },
+        },
+      },
+    });
+  const current = authorization(true);
+  expect(current).toContain('The accepted user request explicitly authorizes Kite');
+  expect(current).toContain(userRequest);
+  expect(current).toContain('publisher/project-skills');
+  expect(current).toContain(refusal);
+  expect(current).not.toContain(assistantProgress);
+  expect(authorization(false)).toContain(assistantProgress);
+});
+
 test('an unsealed permission check stays in the Model directory and the same cursor window after prepare', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-check-directory-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'owned' });

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+The upstream discovery decision remains current. [Conversation installation](../feature/2026-12-11-skill-installer-in-conversation.md) supersedes the market and settings handoff for Desktop installation requests made through this skill.
+
 ## Problem
 
 The initial `skill-installer` workflow offered a fixed set of frontend skills. The user asked Kite to leave curation to Codex and Claude Code and give the model guidance on where to search.

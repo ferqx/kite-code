@@ -15,6 +15,7 @@ await runServiceProcess({
       userConfigurationPath: profile.profilePath + '/config.jsonc',
       profile,
       hostConfiguration: startup.hostConfiguration,
+      desktopBrowser: startup.desktopBrowser,
       allowedToolCapabilities: [
         'files.read',
         'files.write',

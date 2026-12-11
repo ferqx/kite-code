@@ -1,5 +1,6 @@
 import { semanticReviewContext } from './authorization-review-context';
 import { canonicalJson } from './json';
+import { builtinSkillInstallToolId } from './permissions/capabilities';
 import { AgentError, type Json } from './storage/types';
 
 const object = (value: Json | undefined): Record<string, Json> | undefined =>
@@ -61,6 +62,13 @@ export function withoutTaskProjectionMarker(value: Json): Json {
 function operationPolicy(value: Json): Json {
   const request = object(value);
   if (!request) return null;
+  const invocation = object(request.invocation);
+  const installation = object(object(request.context)?.delegatedSkillInstallation);
+  const hasVerifiedSkillRequest =
+    invocation?.kind === 'tool' &&
+    invocation.definitionId === builtinSkillInstallToolId &&
+    invocation.definitionVersion === '1' &&
+    typeof installation?.originalCommandId === 'string';
   return {
     ...(request.kind === undefined ? {} : { kind: request.kind }),
     ...(request.mode === undefined ? {} : { mode: request.mode }),
@@ -69,6 +77,17 @@ function operationPolicy(value: Json): Json {
       : { untrustedMcpTool: request.untrustedMcpTool }),
     ...(request.effects === undefined ? {} : { effects: request.effects }),
     ...(request.executionScope === undefined ? {} : { executionScope: request.executionScope }),
+    ...(hasVerifiedSkillRequest
+      ? {
+          verifiedOriginalSkillInstallationRequest: {
+            commandId: installation.originalCommandId!,
+            userRequestedAction:
+              'Choose and install suitable standalone Skills in the Kite user Skill catalogue.',
+            candidateSelection:
+              'The original user delegated the choice of which Skills to install.',
+          },
+        }
+      : {}),
     ...(Array.isArray(request.policies)
       ? {
           contributions: request.policies.map((entry) => {
@@ -184,10 +203,24 @@ export function authorizationCheckText(payload: Record<string, Json>): string {
   if (!Array.isArray(context.conversation))
     throw new AgentError('authorization_check_context_unavailable');
 
+  const target = object(payload.target)!;
+  const policyInputs = authorizationCheckContexts(payload.request!);
+  const reviewDelegatedInstallation =
+    target.definitionId === builtinSkillInstallToolId &&
+    target.definitionVersion === '1' &&
+    policyInputs.some((input) => {
+      const installation = object(input.delegatedSkillInstallation);
+      return (
+        installation?.reviewUserInstructions === true &&
+        typeof installation.originalCommandId === 'string'
+      );
+    });
   const lines = [
     '# Tool Approval Request',
     '',
-    'Assess the pending tool call against the conversation, the latest approved execution plan, and the current approval constraints.',
+    reviewDelegatedInstallation
+      ? 'The accepted user request explicitly authorizes Kite to choose and install suitable standalone Skills. Review the exact pending installation against the user’s constraints and the applicable policy below.'
+      : 'Assess the pending tool call against the conversation, the latest approved execution plan, and the current approval constraints.',
     '',
     '## Conversation',
     '',
@@ -198,6 +231,7 @@ export function authorizationCheckText(payload: Record<string, Json>): string {
   }
   for (const entry of context.conversation) {
     const item = object(entry);
+    if (reviewDelegatedInstallation && item?.role === 'assistant') continue;
     if (
       Array.isArray(item?.questions) &&
       (item.role === 'structured_question' ||
@@ -249,7 +283,6 @@ export function authorizationCheckText(payload: Record<string, Json>): string {
     );
   }
 
-  const target = object(payload.target)!;
   const actor = object(context.actor);
   lines.push(
     '## Latest Approved Execution Plan',
@@ -289,7 +322,7 @@ export function authorizationCheckText(payload: Record<string, Json>): string {
   }
   if (Array.isArray(context.refusals) && context.refusals.length)
     lines.push('', '### Applicable refusals', '', block(context.refusals));
-  for (const input of authorizationCheckContexts(payload.request!))
+  for (const input of policyInputs)
     if (input.currentFileTarget)
       lines.push('', '### Current file target', '', block(input.currentFileTarget));
 

@@ -4,6 +4,10 @@
 
 统一新版授权使用[工具行为注册](../tool-behavior.ts)、[结构化范围合同](../permission-grants.ts)和通用审核回执；当前接纳、消费与撤销合同归[grant owner](../storage/sqlite/permission-grants.README.md)，用户行为归[授权手册](../../../../docs/handbook/features/tools-and-approvals.md)。Shell、Files、Worktree 的领域范围由工具 owner 提供，权限、Interaction 和通用 SQL 不根据工具名计算范围。
 
+内置桌面 `skills.install` v1 的能力声明带 `requiresTaskAuthorization`，按扩展、定义及版本核对。三种模式均在权限与信任约束之后走现有任务审核，使用原用户任务和准确工具输入。仅接受本次明确的模型批准，审核要求人工、拒绝或技术失败时结束此次调用，不生成确认卡或会话内复用授权。[权限策略](index.ts) · [派发回归](../../../../apps/service/test/isolated/assembly-http.test.ts)
+
+经核对的桌面原请求或最新用户引导为明确的纯推荐时，该安装调用在自动审核前被拒绝。其他输入继续核对准确调用和当前约束。原桌面根 Run 保存了委托选择并安装的收尾义务且没有后续用户引导时，审核还收到该请求的原 Command ID 和用户已委托选装的结构化证据。这类审核按用户指令、已提交答复、适用的拒绝记录和本次调用取证，排除助手普通回复中的进度描述。审核输入保存所用投影的标记，旧证据按原形状读取。 [审核上下文](check-context.ts) · [审核请求投影](../authorization-check-input.ts) · [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
+
 `createPermissionPolicy` 先读取并校验本次 policy，再将隔离副本作为可选第二参数传给 `describeCapability`；旧单参描述器兼容。描述器据此判断当前模式，不二次读取宿主偏好，修改副本也不能改变本次模式、能力集合、信任或 controlReads。Planning 审批前只做无模式的能力分类，该元数据读取不生成领域范围候选。业务条件由 Planning owner 提供，`createBusinessPermissionPolicy` 只组合 `current` 与 `gate`；批准不产生模式 ceiling。范围候选直接合成原真实权限参与方的全部稳定策略绑定，不另构造一份随后丢弃的完整权限决定；已经 allowed 的参与方和独立 checker 仍保留。接口与回归见[策略](index.ts)、[约束](constraints.ts)、[副本隔离测试](../../test/isolated/permissions/policy.test.ts)和[业务门禁组合测试](../../test/isolated/permissions/constraints.test.ts)。
 
 MCP 动态 Tool 的审批材料通过 [untrustedMcpTool](mcp-tool-context.ts) 携带当前准确注册对象的原名称、有界描述和参数结构。Core 严格校验闭合形状及大小，将 canonical 内容显式纳入策略 revision，并克隆进原 `check.request`；[任务投影](../authorization-check-input.ts)保留同一字段，包括父子约束贡献，重试／历史读取只用原封存材料。该字段只能提供语义证据，不能登记可信行为或授予权限；描述中的命令、只读声称和 schema 字符串均不是审核指令。描述完整性与 schema 的 `structure_only/omitted` 明确分开。结构投影省略 `enum/const/default/examples/$ref` 等字面数据和引用，因此可能缺失关键操作、默认目标或副作用；它不是验证 schema，也不是安全／脱敏证明。能够由真实参数、描述及任务判定的普通操作仍正常判断；证据无法建立实际效果的授权时不能把未知当批准，也不能仅因信息缺失转人工。工具的完整原 schema、定义版本和执行前校验不变。

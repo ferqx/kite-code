@@ -15,6 +15,8 @@ const explanations: Readonly<Record<string, string>> = {
   shell_stop_unavailable:
     'Stopping this command is not available through the current interface. Do not assume it has stopped.',
   capability_not_allowed: 'This operation is not available with the current tools and permissions.',
+  skill_install_request_required:
+    'The user requested recommendations. Provide suggestions and source links. Skill installation requires an explicit request from the user.',
   shell_command_hard_denied: 'This command is blocked by a non-overridable safety rule.',
   workspace_untrusted: 'The workspace has not been trusted for this operation.',
   plan_approval_required: 'The current plan requires approval before this action can run.',

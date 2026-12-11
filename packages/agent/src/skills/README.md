@@ -46,7 +46,7 @@ API中的close只缩减当前准确页面控制；固定浏览器能力均免审
 
 [内置 Office 来源](office-source.ts)按固定清单核对正文和声明资源的字节。内置目录包含 OfficeCLI 的 Word、Excel 和 PPT 基础技能以及独立的 PDF 技能。知识资源接口返回清单中声明的文本。 [Office 资产和执行条件](../tools/documents/README.md#内置-office-skills)
 
-[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)以 `kite.skill-installer` 发布正文 SHA-256。模型按正文指引查阅 Codex 和 Claude Code 的官方 GitHub 目录或 skills.sh，再说明 Kite 的添加入口。
+[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)以 `kite.skill-installer` 发布正文 SHA-256。模型按正文区分推荐和安装请求。明确要求安装时使用桌面宿主提供的 `install_skill`，自动核对授权并报告结果。 [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
 
 [内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。模型按正文使用本轮文件工具创建或更新技能，按实际任务验证正文、相对资源和代表性用例。两个技能共用[单文件 Markdown 知识源](builtin-markdown.ts)，以准确正文的 SHA-256 作为版本。
 

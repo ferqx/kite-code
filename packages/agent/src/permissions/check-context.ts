@@ -2,7 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { resolveExecutionRun } from '../execution/task-origin';
 import type { AuthorizationRequest } from '../extensions';
 import type { AgentRuntime } from '../runtime';
-import { AgentError, type Json } from '../storage';
+import { AgentError, type Json, type RunRecord } from '../storage';
+import { builtinSkillInstallToolId } from './capabilities';
 import type { AuthorizationCheckContext } from './index';
 
 type CheckRuntime = Pick<
@@ -30,6 +31,8 @@ export function createPermissionCheckContextReader(options: {
   readonly subjectId: string;
   readonly originStoreId: string;
   readonly inspectFileTarget?: (request: AuthorizationRequest) => Promise<Json | null>;
+  readonly hasDelegatedSkillInstall?: (run: Readonly<RunRecord>) => boolean;
+  readonly isSkillRecommendationOnly?: (content: string) => boolean;
   readonly markdown?: boolean;
   readonly readApprovedPlan?: (sessionId: string, signal: AbortSignal) => Promise<Json | null>;
 }): (request: AuthorizationRequest) => Promise<AuthorizationCheckContext> {
@@ -213,9 +216,42 @@ export function createPermissionCheckContextReader(options: {
     const currentFileTarget = options.inspectFileTarget
       ? await read(() => options.inspectFileTarget!(request))
       : null;
+    const checksSkillInstallation =
+      !isChild &&
+      view.storeId === options.originStoreId &&
+      view.session.id === session.id &&
+      request.kind === 'tool' &&
+      request.definitionId === builtinSkillInstallToolId &&
+      request.definitionVersion === '1';
+    const latestSteer = checksSkillInstallation
+      ? view.messages
+          .filter(
+            (message) =>
+              message.runId === run.id &&
+              message.role === 'user' &&
+              message.inputKind === 'input.steer',
+          )
+          .at(-1)
+      : undefined;
+    const skillRequest = latestSteer?.content ?? task.content;
+    const skillRecommendationOnly =
+      checksSkillInstallation &&
+      typeof skillRequest === 'string' &&
+      options.isSkillRecommendationOnly?.(skillRequest);
+    const delegatedSkillInstallation =
+      checksSkillInstallation && !latestSteer && options.hasDelegatedSkillInstall?.(run);
     return {
       reviewInput: options.markdown ? 'task_authorization_markdown' : 'task_authorization',
       ...(currentFileTarget ? { currentFileTarget } : {}),
+      ...(skillRecommendationOnly ? { skillRecommendationOnly: true as const } : {}),
+      ...(delegatedSkillInstallation
+        ? {
+            delegatedSkillInstallation: {
+              originalCommandId: command.id,
+              reviewUserInstructions: true as const,
+            },
+          }
+        : {}),
       task,
       plan,
       ...(approvedPlan ? { approvedPlan } : {}),

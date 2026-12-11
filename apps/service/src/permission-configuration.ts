@@ -33,6 +33,10 @@ import { createDefaultTaskRequestClassifier } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import type { createBrowserConfiguration } from './browser-configuration';
 import type { ChildRole } from './child-configuration';
+import {
+  hasDelegatedSkillInstallRequirement,
+  isSkillRecommendationOnly,
+} from './conversation-skill-install-completion';
 import type { createDefaultFileCheckpointConfiguration } from './file-checkpoint-configuration';
 import type { createMcpConfiguration } from './mcp-configuration';
 import type { createMcpManagement } from './mcp-management';
@@ -937,6 +941,8 @@ export function createDefaultPermissionConfiguration(options: {
           subjectId: command.subjectId,
           originStoreId: command.originStoreId,
           inspectFileTarget: files.inspectReviewTarget,
+          hasDelegatedSkillInstall: hasDelegatedSkillInstallRequirement,
+          isSkillRecommendationOnly,
           markdown: !!defaultAutoReview,
           async readApprovedPlan(sessionId, signal) {
             const runtime = options.readRuntime();

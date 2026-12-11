@@ -20,7 +20,7 @@ MCP Server 可提供工具、资源和提示。Skills 提供可发现的知识�
 
 Kite 为模型标明本轮可用技能目录的来源。内置目录由 Kite 提供，项目、用户和插件技能的摘要带有来源说明。模型按用户实际提出的任务匹配技能，再读取需要的正文。
 
-内置的 `skill-installer` 指引模型从 Codex 和 Claude Code 的官方 GitHub 仓库或 skills.sh 查找技能，并根据找到的来源说明 Kite 的添加入口。 [桌面插件](../clients/desktop/README.md#插件)
+内置的 `skill-installer` 从 Codex 和 Claude Code 的官方 GitHub 仓库或 skills.sh 查找技能。桌面会话收到明确的安装请求时，Kite 按用途挑选、核实来源并直接安装独立技能，无需再次确认。只问推荐时返回用途与来源。 [桌面插件](../clients/desktop/README.md#插件)
 
 内置的 `skill-creator` 帮助模型把可复用的流程写成技能，或根据示例和反馈修改、验证已有技能。创建的项目技能通过 `kite-agent.jsonc` 的 `skills` 条目加入项目，个人技能可以通过桌面设置导入。
 
@@ -65,6 +65,7 @@ Linux 的同一声明、来源批准、连接申请和工具入口现已接入�
 | MCP 资源 | `list_mcp_resources`、`read_mcp_resource` | 先列出资源及绑定，再读取准确原资源；资源目录与工具目录分开 |
 | MCP 提示 | `list_mcp_prompts`、`get_mcp_prompt` | 查看提示模板，再按原参数取得外部提示内容 |
 | Skill 知识 | `load_skill` | 用 `skill_id` 加载正文。参考资料由模型按需用 `read_file` 读取 |
+| Skill 安装 | `install_skill` | 桌面会话核对原安装请求，直接安装独立技能并报告结果 |
 
 动态 MCP 工具使用包含来源、远端工具名与稳定摘要的公开名称；搜索结果的 `modelName` 对应本轮实际可调用名称。内置参数使用 snake_case，远端工具的原参数、prompt arguments 及其他任意 JSON 字段保持原样，不能按名称自行转换。
 

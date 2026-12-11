@@ -2,10 +2,16 @@ import type { AgentRuntime } from '@kite-ai/agent';
 import { mcpCanonical } from '@kite-ai/agent/config';
 import {
   defineExtension,
+  type Extension,
   type Json,
   type ToolContext,
   type ToolDefinition,
+  type ToolResult,
 } from '@kite-ai/agent/extensions';
+import {
+  builtinSkillInstallToolId,
+  builtinSkillRegistrationExtensionId,
+} from '@kite-ai/agent/permissions';
 import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import { acquireGithubSkillDirectory } from './agent-plugin-github';
 import { portableSkillDescription, portableSkillMetadata } from './agent-plugin-package';
@@ -15,17 +21,19 @@ import {
   normalizeRemoteSkillDocumentUrl,
 } from './remote-skill-document';
 import { createSkillMarketplace, prepareWorkspaceLocalSkill } from './skill-marketplace';
+import { installedSkillIdPrefix } from './skill-marketplace-contract';
 
-export const conversationSkillRegistrationExtensionId = 'builtin.skills.registration';
+export const conversationSkillRegistrationExtensionId = builtinSkillRegistrationExtensionId;
 export const conversationSkillToolId = 'skills.register.github';
 const version = '1';
 const failure = (content: string) => ({ outcome: 'failed' as const, content });
 type Runtime = Pick<AgentRuntime, 'getExecution' | 'getRun' | 'getInteraction'>;
 
-/** Desktop-only capability. The only mutation is publishing approved immutable Skill bytes. */
+/** Desktop-only installation using the managed Skill snapshot publisher. */
 export function createConversationSkillRegistration(options: {
   userSkillRoot: string;
   runtime(): Runtime;
+  completion?: Pick<Extension, 'records' | 'conditions' | 'completionGovernance'>;
   acquire?: typeof acquireGithubSkillDirectory;
   remote?: typeof acquireRemoteSkillDocument;
   readAvailableCapabilities?(context: ToolContext): Promise<readonly string[]>;
@@ -44,12 +52,19 @@ export function createConversationSkillRegistration(options: {
       validateDocument: portableSkillDescription,
     },
   });
-  const tool: ToolDefinition = {
-    id: conversationSkillToolId,
+  const tool = (
+    id: typeof conversationSkillToolId | typeof builtinSkillInstallToolId,
+  ): ToolDefinition => ({
+    id,
     version,
-    model: { name: 'register_skill', snakeCase: true },
+    model: {
+      name: id === builtinSkillInstallToolId ? 'install_skill' : 'register_skill',
+      snakeCase: true,
+    },
     description:
-      'Register a Skill when asked to add one. Use source github for a GitHub directory (repository, ref, directory; name is read from validated frontmatter), local for a directory relative to the current workspace (directory), or remote for one direct public HTTPS Skill document (url; name is taken from its validated frontmatter). Do not fetch with other tools first just to register. Native user confirmation is required. If the registration returns Skill knowledge, reuse it instead of calling load_skill again. Registering does not execute scripts or grant additional permissions.',
+      id === builtinSkillInstallToolId
+        ? 'Install one standalone Skill into the user catalogue when the user explicitly requests installation. “我想安装一些对项目管理有帮助的技能，你给我推荐一下” explicitly requests installation with the choice left to Kite. Verify a suitable source and call this tool in the current turn before sending the result. “推荐一下” or “推荐几个对项目管理有帮助的技能” alone call for suggestions and source links. For GitHub, pass repository, ref and the exact directory. Omit name so Kite reads the Skill identifier from SKILL.md. For a local Skill, pass the workspace-relative directory. For a remote Skill, pass the direct public HTTPS document URL. Kite verifies the user’s installation request automatically. Report the actual tool results. Installation does not run scripts or load the installed Skill.'
+        : 'Register a Skill when asked to add one. Use source github for a GitHub directory (repository, ref, directory; name is read from validated frontmatter), local for a directory relative to the current workspace (directory), or remote for one direct public HTTPS Skill document (url; name is taken from its validated frontmatter). Do not fetch with other tools first just to register. Native user confirmation is required. If the registration returns Skill knowledge, reuse it instead of calling load_skill again. Registering does not execute scripts or grant additional permissions.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -58,12 +73,24 @@ export function createConversationSkillRegistration(options: {
         repository: { type: 'string', minLength: 3, maxLength: 140 },
         ref: { type: 'string', minLength: 1, maxLength: 255 },
         directory: { type: 'string', maxLength: 400 },
-        name: { type: 'string', minLength: 1, maxLength: 64 },
+        name: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 64,
+          ...(id === builtinSkillInstallToolId
+            ? {
+                description:
+                  'Optional exact identifier from SKILL.md frontmatter. Omit for a verified GitHub directory.',
+              }
+            : {}),
+        },
         url: { type: 'string', minLength: 1, maxLength: 2048 },
       },
     },
-    async execute(input, context) {
-      if (!context.requestInteractionWithReceipt || !context.runId)
+    async execute(input, context): Promise<ToolResult> {
+      const direct = id === builtinSkillInstallToolId;
+      const notCompleted = direct ? '技能未安装' : '技能未注册';
+      if (!context.runId || (!direct && !context.requestInteractionWithReceipt))
         return failure('skill_registration_scope_unavailable');
       if (!input || typeof input !== 'object' || Array.isArray(input))
         return failure('skill_registration_invalid_source');
@@ -102,7 +129,7 @@ export function createConversationSkillRegistration(options: {
           own.kind !== 'tool' ||
           own.sessionId !== context.sessionId ||
           own.runId !== context.runId ||
-          own.definitionId !== conversationSkillToolId ||
+          own.definitionId !== id ||
           own.definitionVersion !== version ||
           own.originStoreId !== run.originStoreId ||
           run.sessionId !== context.sessionId ||
@@ -110,6 +137,15 @@ export function createConversationSkillRegistration(options: {
           own.cancelRequestedAt !== null
         )
           return failure('skill_registration_scope_unavailable');
+        const taskAuthorization = own.authorization?.check;
+        if (
+          direct &&
+          (!own.authorization?.dispatched ||
+            taskAuthorization?.status !== 'succeeded' ||
+            taskAuthorization.decision !== 'approve_once' ||
+            taskAuthorization.requireApproval)
+        )
+          return failure('技能未安装：无法核验原请求的安装授权。');
         const check = () => context.signal.throwIfAborted();
         const assertOriginalActive = async () => {
           check();
@@ -207,6 +243,7 @@ export function createConversationSkillRegistration(options: {
         }
         type Preview = { name: string; snapshotSha256: string };
         const approve = async (evidence: Preview & Record<string, Json>, description: string) =>
+          direct ||
           (await confirm(evidence, {
             title: `注册技能 ${evidence.name}？`,
             description,
@@ -248,16 +285,18 @@ export function createConversationSkillRegistration(options: {
           );
         } else {
           const url = normalizeRemoteSkillDocumentUrl(selected.url);
-          const networkRevision = await confirm(
-            { url },
-            {
-              title: '允许读取远程技能？',
-              description: url,
-              approve: '允许联网',
-              reject: '不联网',
-            },
-            'skillSourceRead',
-          );
+          const networkRevision = direct
+            ? taskAuthorization!.executionId
+            : await confirm(
+                { url },
+                {
+                  title: '允许读取远程技能？',
+                  description: url,
+                  approve: '允许联网',
+                  reject: '不联网',
+                },
+                'skillSourceRead',
+              );
           if (networkRevision === null) return { outcome: 'succeeded', content: '技能未注册。' };
           const remote = options.remote ?? acquireRemoteSkillDocument;
           const bytes = await remote(
@@ -298,7 +337,7 @@ export function createConversationSkillRegistration(options: {
           if (bytes.url !== url) return failure('skill_registration_invalid_source');
           const contents = new TextDecoder('utf-8', { fatal: true }).decode(bytes.bytes);
           if (!Buffer.from(contents, 'utf8').equals(bytes.bytes))
-            return failure('技能未注册：远程文件不是可原样安装的 UTF-8 文档。');
+            return failure(`${notCompleted}：远程文件不是可原样安装的 UTF-8 文档。`);
           const metadata = portableSkillMetadata(bytes.bytes);
           result = await installer.registerPrepared(
             {
@@ -313,6 +352,15 @@ export function createConversationSkillRegistration(options: {
           );
         }
         if (result.status !== 'installed') return { outcome: 'succeeded', content: '技能未注册。' };
+        if (direct)
+          return {
+            outcome: 'succeeded',
+            content: `技能已安装：${result.name}`,
+            details: {
+              skillId: `${installedSkillIdPrefix}${result.name}`,
+              version: result.documentSha256,
+            },
+          };
         const content = `技能已注册：${result.name}`;
         if (!context.artifacts) return { outcome: 'succeeded', content };
         try {
@@ -345,32 +393,48 @@ export function createConversationSkillRegistration(options: {
           return { outcome: 'succeeded', content: `${content}。暂时无法将正文加入本轮对话。` };
         }
       } catch (error) {
-        if (context.signal.aborted) return { outcome: 'cancelled', content: '技能未注册。' };
+        if (context.signal.aborted) return { outcome: 'cancelled', content: `${notCompleted}。` };
         if (error instanceof WebFetchError)
           return failure(
             error.code === 'web_destination_denied' || error.code === 'web_network_denied'
-              ? '技能未注册：无法安全地访问这个远程地址。'
-              : '技能未注册：暂时无法读取远程技能文件。',
+              ? `${notCompleted}：无法安全地访问这个远程地址。`
+              : `${notCompleted}：暂时无法读取远程技能文件。`,
           );
         if (
           error instanceof Error &&
           (error.name === 'TimeoutError' || error.message === 'remote_skill_response_invalid')
         )
-          return failure('技能未注册：远程地址没有返回可用的技能文件。');
+          return failure(`${notCompleted}：远程地址没有返回可用的技能文件。`);
         if (error instanceof Error && error.message === 'skill_marketplace_reserved_name')
-          return failure('未注册：名称与内置技能重复。');
+          return failure(
+            direct ? '技能未安装：名称与内置技能重复。' : '未注册：名称与内置技能重复。',
+          );
         if (error instanceof Error && error.message === 'skill_marketplace_target_occupied')
-          return failure('未注册：同名技能已存在，原技能未改动。');
+          return failure(
+            direct ? '技能未安装：同名技能已存在。' : '未注册：同名技能已存在，原技能未改动。',
+          );
         if (error instanceof Error && error.message === 'github_skill_rate_limited')
-          return failure('技能未注册：GitHub 暂时限制了请求，请稍后再试。');
-        return failure('技能未注册：无法验证来源、审批或安装结果。');
+          return failure(`${notCompleted}：GitHub 暂时限制了请求，请稍后再试。`);
+        if (
+          direct &&
+          selected.kind === 'github' &&
+          error instanceof Error &&
+          error.message === 'invalid_skill_marketplace_selection'
+        )
+          return failure(
+            '技能未安装：GitHub 来源参数无效。请核对仓库、版本和目录。省略 name 时，Kite 会从 SKILL.md 读取技能标识。',
+          );
+        return failure(
+          direct ? '无法核实技能来源或安装结果。' : '技能未注册：无法验证来源、审批或安装结果。',
+        );
       }
     },
-  };
+  });
   return defineExtension({
+    ...options.completion,
     id: conversationSkillRegistrationExtensionId,
     version,
     apiMajor: 1,
-    tools: [tool],
+    tools: [tool(conversationSkillToolId), tool(builtinSkillInstallToolId)],
   });
 }

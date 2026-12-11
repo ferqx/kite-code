@@ -2,6 +2,9 @@ import { isBrowserOrchestrator } from '../browser-tool-identity';
 import type { AuthorizationRequest } from '../extensions';
 import type { CapabilityDescription, CapabilityEffect } from './index';
 
+export const builtinSkillInstallToolId = 'skills.install';
+export const builtinSkillRegistrationExtensionId = 'builtin.skills.registration';
+
 const planningRecordWrites = new Set(['planning.write', 'planning.update', 'planning.review']);
 export function planningEffect(id: string): CapabilityEffect {
   return id === 'planning.read'
@@ -113,6 +116,7 @@ export function builtinCapability(
   effects: readonly CapabilityEffect[];
   safeRead: boolean;
   internalRecordOnly?: true;
+  requiresTaskAuthorization?: true;
   approvalExempt?: 'builtin.browser';
 } {
   if (extensionId === 'builtin.browser' && definitionVersion === '1') {
@@ -176,6 +180,16 @@ export function builtinCapability(
       safeRead: false,
     };
   const toolId = definitionId;
+  if (
+    extensionId === builtinSkillRegistrationExtensionId &&
+    toolId === builtinSkillInstallToolId &&
+    definitionVersion === '1'
+  )
+    return {
+      effects: ['read', 'network', 'external'],
+      safeRead: false,
+      requiresTaskAuthorization: true,
+    };
   if (
     extensionId === 'builtin.planning' &&
     extensionId === planningId &&

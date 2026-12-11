@@ -42,6 +42,7 @@ import {
 } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import {
+  builtinSkillInstallToolId,
   hostReadOnlyTool,
   type PermissionPolicyOptions,
   shellRiskReviewContractDigest,
@@ -87,6 +88,7 @@ import {
 } from './compression-configuration';
 import { defaultConfiguration, ordinaryHostConfigurationDefaults } from './configuration-defaults';
 import { createConfigurationManagement } from './configuration-management';
+import { createConversationSkillInstallCompletion } from './conversation-skill-install-completion';
 import {
   conversationSkillRegistrationExtensionId,
   conversationSkillToolId,
@@ -707,9 +709,14 @@ export function createDefaultProcessConfiguration(options: {
       return policyRuntime;
     },
   });
+  const skillInstallCompletion = createConversationSkillInstallCompletion(() => {
+    if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
+    return policyRuntime;
+  });
   const conversationSkillRegistration = options.desktopBrowser
     ? createConversationSkillRegistration({
         userSkillRoot: join(dirname(userConfiguration.path), 'skills'),
+        completion: skillInstallCompletion.extension,
         bindLocalRead: files.bindSkillRead,
         async readAvailableCapabilities(context) {
           const runtime = policyRuntime;
@@ -1195,9 +1202,12 @@ export function createDefaultProcessConfiguration(options: {
         legacySkillResourceToolId,
         'builtin.skills',
       );
-      const keepLegacySkillRegistration =
+      const keepFrozenSkillRegistration =
         !!conversationSkillRegistration &&
         hasFrozenSkillTool(conversationSkillToolId, conversationSkillRegistrationExtensionId);
+      const keepFrozenSkillInstall =
+        !!conversationSkillRegistration &&
+        hasFrozenSkillTool(builtinSkillInstallToolId, conversationSkillRegistrationExtensionId);
       // MCP source tools are owned by the process extension, so their frozen selection
       // is recorded in the Run manifest rather than the workspace assembly's facts.
       const activeManifest = activeRun?.configuration;
@@ -1217,10 +1227,6 @@ export function createDefaultProcessConfiguration(options: {
             tool.version === '1' &&
             tool.extensionId === mcpSourcesExtensionId,
         );
-      const currentTool = (id: string) =>
-        (id !== legacySkillResourceToolId || keepLegacySkillResource) &&
-        (id !== conversationSkillToolId || keepLegacySkillRegistration) &&
-        (id !== mcpSourceRegistrationToolId || keepLegacyMcpRegistration);
       let planningIntent =
         recovery || activeSnapshot
           ? readPlanningIntent(recovery?.planningSnapshot ?? activeSnapshot?.planning ?? null)
@@ -1547,6 +1553,32 @@ export function createDefaultProcessConfiguration(options: {
           ? { restore: { route: recovery.searchRoute } }
           : {}),
       });
+      const installerSelected =
+        skillSelection === undefined ||
+        skillSelection.some((id) => id === 'kite.skill-installer' || id === 'skill-installer');
+      const canStartSkillInstallation =
+        !!conversationSkillRegistration &&
+        !existingRunIdentity &&
+        !selection &&
+        !session.parentSessionId &&
+        !workspaceUnavailable &&
+        !requirePlan &&
+        effective.tools?.some((tool) => tool.id === 'skills.load' && tool.enabled !== false) &&
+        !effective.tools?.some(
+          ({ id, enabled }) => id === conversationSkillToolId && enabled === false,
+        ) &&
+        installerSelected &&
+        !disabledSkills?.has('kite.skill-installer');
+      const skillToolId = keepFrozenSkillRegistration
+        ? conversationSkillToolId
+        : keepFrozenSkillInstall || canStartSkillInstallation
+          ? builtinSkillInstallToolId
+          : undefined;
+      const currentTool = (id: string) =>
+        (id !== legacySkillResourceToolId || keepLegacySkillResource) &&
+        ((id !== conversationSkillToolId && id !== builtinSkillInstallToolId) ||
+          id === skillToolId) &&
+        (id !== mcpSourceRegistrationToolId || keepLegacyMcpRegistration);
       const toolIds = (effective.tools ?? [])
         .filter(
           (tool) =>
@@ -1748,16 +1780,14 @@ export function createDefaultProcessConfiguration(options: {
             toolIds.push(id);
       }
       if (
-        keepLegacySkillRegistration &&
+        skillToolId &&
         !selection?.toolIds &&
         !requirePlan &&
         !selection?.readOnlyTask &&
-        !effective.tools?.some(
-          (tool) => tool.id === conversationSkillToolId && tool.enabled === false,
-        ) &&
-        !toolIds.includes(conversationSkillToolId)
+        !effective.tools?.some((tool) => tool.id === skillToolId && tool.enabled === false) &&
+        !toolIds.includes(skillToolId)
       )
-        toolIds.push(conversationSkillToolId);
+        toolIds.push(skillToolId);
       const selectedMcp = mcp.select(
         workspaceUnavailable
           ? []
@@ -1871,7 +1901,7 @@ export function createDefaultProcessConfiguration(options: {
           externallyRegisteredFileTools: files.tools,
           externallyRegisteredExtensions: [
             askUser,
-            ...(keepLegacySkillRegistration && conversationSkillRegistration
+            ...(skillToolId && toolIds.includes(skillToolId) && conversationSkillRegistration
               ? [conversationSkillRegistration]
               : []),
             browser.extension,
@@ -2343,6 +2373,16 @@ export function createDefaultProcessConfiguration(options: {
             }),
           authorizationCheck,
           conditions: planning.conditions,
+          ...(skillToolId === builtinSkillInstallToolId && assembly.toolIds.includes(skillToolId)
+            ? {
+                initializeRequirements: async (
+                  input: Parameters<NonNullable<RunConfiguration['initializeRequirements']>>[0],
+                ) => [
+                  ...((await runPermissions.initializeRequirements?.(input)) ?? []),
+                  ...(await skillInstallCompletion.initialize(input)),
+                ],
+              }
+            : {}),
           model,
           modelId: selected.id,
           toolIds: assembly.toolIds,

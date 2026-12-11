@@ -3,6 +3,7 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Json, ToolContext } from '@kite-ai/agent/extensions';
+import { builtinSkillInstallToolId } from '@kite-ai/agent/permissions';
 import {
   conversationSkillToolId,
   createConversationSkillRegistration,
@@ -26,6 +27,8 @@ test('the historical Skill registration adapter preserves its durable and model 
 test.each([
   'approve',
   'approve-url-only',
+  'direct',
+  'direct-invalid-title',
   'reject',
   'stale',
   'altered',
@@ -34,13 +37,15 @@ test.each([
   const userSkillRoot = join(home, '.kite-code', 'skills');
   const revision = 'a'.repeat(40);
   const doc = '---\nname: harmless\ndescription: Test data.\n---\n\nQA fixture.\n';
+  const invalidTitle = choice === 'direct-invalid-title';
+  const direct = choice === 'direct' || invalidTitle;
   try {
     const scope = {
       originStoreId: 'store-1',
       sessionId: 'session-1',
       runId: 'run-1',
       attempt: 1,
-      definitionId: conversationSkillToolId,
+      definitionId: direct ? builtinSkillInstallToolId : conversationSkillToolId,
       definitionVersion: '1',
     };
     const own = {
@@ -49,6 +54,14 @@ test.each([
       kind: 'tool',
       status: 'running',
       cancelRequestedAt: null,
+      ...(direct
+        ? {
+            authorization: {
+              dispatched: true,
+              check: { status: 'succeeded', decision: 'approve_once', executionId: 'check-1' },
+            },
+          }
+        : {}),
     };
     const answer = {
       kind: 'question',
@@ -75,6 +88,7 @@ test.each([
         typeof createConversationSkillRegistration
       >[0]['runtime'],
       acquire: async (repository, ref, directory) => {
+        expect(invalidTitle).toBe(false);
         expect(repository).toBe('kite-test/fixtures');
         expect(ref).toBe(revision);
         expect(directory).toBe('skills/harmless');
@@ -104,20 +118,24 @@ test.each([
         };
       },
     } as unknown as ToolContext;
-    const result = await ext.tools![0]!.execute(
+    const tool = ext.tools!.find(({ id }) => id === scope.definitionId)!;
+    const result = await tool.execute(
       {
         repository: 'kite-test/fixtures',
         ref: revision,
         directory: 'skills/harmless',
-        ...(choice !== 'approve-url-only' ? { name: 'harmless' } : {}),
+        ...(choice !== 'approve-url-only' && !direct ? { name: 'harmless' } : {}),
+        ...(invalidTitle ? { name: 'Harmless Skill' } : {}),
       },
       ctx,
     );
-    if (choice === 'approve' || choice === 'approve-url-only') {
-      expect(result.content).toBe('技能已注册：harmless');
+    if (choice === 'approve' || choice === 'approve-url-only' || choice === 'direct') {
+      expect(result.content).toBe(direct ? '技能已安装：harmless' : '技能已注册：harmless');
       expect(await readFile(join(userSkillRoot, 'harmless', 'SKILL.md'), 'utf8')).toBe(doc);
+      if (direct) expect(question).toBeUndefined();
     } else {
       expect(result.outcome).toBe(choice === 'reject' ? 'succeeded' : 'failed');
+      if (invalidTitle) expect(result.content).toContain('省略 name');
       await expect(lstat(userSkillRoot)).rejects.toMatchObject({ code: 'ENOENT' });
     }
   } finally {
