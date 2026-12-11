@@ -18,7 +18,6 @@ import { readOriginalAgentReport } from './agent-result-display';
 import { historyOnlyCompression } from './compression-operations';
 import { forkMessageAliases, messageOriginRow, readForkLineage } from './context-lineage';
 import { filter } from './context-ranges';
-import { readExecutionGroupSafety } from './execution-group-safety';
 import { readBoundInputFileInTransaction } from './input-file-imports';
 import type { SqliteOperations } from './operations';
 import { outputArtifactForExecution } from './output-collection';
@@ -423,11 +422,18 @@ function buildProof(
     allowedSession = scope.sessionId,
   ) {
     const e = db.row('SELECT * FROM execution WHERE id=? AND session_id=?', id, allowedSession);
-    if (!e || e.kind !== kind || !['succeeded', 'failed', 'cancelled'].includes(String(e.state)))
-      return fail();
+    if (!e || e.kind !== kind) return fail();
     const c = db.row('SELECT * FROM command WHERE id=?', e.origin_command_id!);
-    if (!c || c.subject_id !== scope.subjectId || c.origin_store_id !== e.origin_store_id)
+    if (
+      !c ||
+      c.session_id !== e.session_id ||
+      c.subject_id !== scope.subjectId ||
+      c.origin_store_id !== e.origin_store_id ||
+      e.root_session_id !== e.session_id
+    )
       return fail();
+    if (!['succeeded', 'failed', 'cancelled'].includes(String(e.state)))
+      throw new AgentError('fork_source_unsettled');
     const d = obj(parse(e.decision_source_json)),
       modelId = kind === 'tool' && d.kind === 'model_decision' ? String(d.modelExecutionId) : null;
     const source: ForkReadonlySource = {
@@ -537,8 +543,6 @@ export function prepareForkReadonlySources(
   db.db.run('BEGIN');
   try {
     db.identity(input.expectedStoreId);
-    const fact = readExecutionGroupSafety(db, input);
-    if (!fact.quiescent) throw new AgentError('execution_group_not_quiescent');
     const p = buildProof(db, input, input.declarations);
     db.db.run('COMMIT');
     return p;

@@ -22,6 +22,7 @@ export function nativeContentBounds(
     bottom = Math.min(height, Math.floor((bounds.y + bounds.height) * zoom));
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
 }
+
 /** Event lifetime only. Each content owner retains its own ready/identity/security policy. */
 export function watchNativeContentWindow(
   window: NativeRootWindow,

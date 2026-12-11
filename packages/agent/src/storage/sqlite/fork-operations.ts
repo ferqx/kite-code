@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { reasoningEfforts } from '@kite-ai/ai';
 import { inputFileReferences } from '../../input-files';
 import { canonicalJson } from '../../json';
-import type { Store } from '../port';
-import { AgentError, type ContextSelection, type Json } from '../types';
+import type { ConversationMessageOrigin, Store } from '../port';
+import { AgentError, type ContextSelection, type Json, type MessageRecord } from '../types';
 import { historyOnlyCompression } from './compression-operations';
 import {
   compressionAtHistoryCut,
@@ -100,6 +100,22 @@ export function sealedCompletedReply(
   return model?.id === original.sourceIds[0] && model?.state === 'succeeded';
 }
 
+export function checkedForkHistoryCut(
+  db: SqliteOperations,
+  source: Row,
+  boundary: Parameters<Store['forkSession']>[0]['boundary'],
+) {
+  if (
+    db.row(
+      'SELECT 1 FROM run WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND is_active=1 LIMIT 1',
+      source.id!,
+    )
+  )
+    throw new AgentError('context_execution_unsettled');
+  const selection = selected(db, source);
+  return { selection, upper: resolveHistoryCut(db, source, selection, boundary) };
+}
+
 export function getMessageOrigin(
   db: SqliteOperations,
   input: Parameters<Store['getMessageOrigin']>[0],
@@ -114,101 +130,159 @@ export function getMessageOrigin(
       input.sessionId,
     );
     if (!message) throw new AgentError('message_not_found');
-    const actual = messageOriginRow(db, message, input.subjectId);
-    if (
-      message.fork_source_message_id &&
-      db.row(
-        "SELECT message_id FROM message_part WHERE message_id=? AND (kind<>'text' OR content_version<>1) LIMIT 1",
-        actual.id!,
-      )
-    )
-      throw new AgentError('fork_content_unsupported');
-    const original = db.messageRecords([actual])[0]!;
-    // Read only immutable provenance. A source Run's later state is not a sealed-copy fact.
-    let provenance = original.originCommandId
-      ? db.row(
-          'SELECT origin_store_id FROM command WHERE id=? AND session_id=?',
-          original.originCommandId,
-          original.sessionId,
-        )
-      : original.runId
-        ? db.row(
-            'SELECT origin_store_id FROM run WHERE id=? AND session_id=?',
-            original.runId,
-            original.sessionId,
-          )
-        : undefined;
-    if (
-      !provenance &&
-      db.hasStartupWorktrees &&
-      actual.role === 'user' &&
-      ['startup_pending', 'startup_withdrawn'].includes(String(actual.status)) &&
-      actual.run_id === null &&
-      original.originCommandId &&
-      actual.id === startupWorktreeMessageId(original.originCommandId)
-    )
-      provenance = db.row(
-        `SELECT a.origin_store_id FROM startup_worktree a JOIN command c ON c.id=a.creation_command_id
-         WHERE a.command_id=? AND a.session_id=? AND a.subject_id=?
-           AND c.kind='session.create' AND c.session_id=a.session_id
-           AND c.origin_store_id=a.origin_store_id AND c.subject_id=a.subject_id`,
-        original.originCommandId,
-        original.sessionId,
-        input.subjectId,
-      );
-    if ((original.originCommandId || original.runId) && !provenance)
-      throw new AgentError('fork_origin_unverifiable');
-    let boundInputFiles: (import('../../input-working-files').BoundInputFile | null)[] | undefined;
-    if (
-      input.forkInputSelectionId !== undefined &&
-      message.fork_source_message_id &&
-      original.files !== undefined
-    ) {
-      const files = inputFileReferences(original.files);
-      if (files.some((file) => file.reference)) {
-        assertSelectedForkInput(
-          db,
-          current,
-          message,
-          actual,
-          input.subjectId,
-          input.forkInputSelectionId,
-        );
-        if (typeof provenance?.origin_store_id !== 'string')
-          throw new AgentError('fork_origin_unverifiable');
-        const scope = {
-          expectedStoreId: input.expectedStoreId,
-          originStoreId: provenance.origin_store_id,
-          sessionId: original.sessionId,
-          subjectId: input.subjectId,
-        };
-        boundInputFiles = files.map((file) =>
-          file.reference ? readBoundInputFileInTransaction(db, scope, file) : null,
-        );
-      }
-    }
-    const completedReply = sealedCompletedReply(db, message, original, provenance?.origin_store_id);
-    const turnTiming =
-      completedReply && original.runId && typeof provenance?.origin_store_id === 'string'
-        ? forkReplyTiming(db, input.sessionId, input.subjectId, {
-            runId: original.runId,
-            sessionId: original.sessionId,
-            storeId: provenance.origin_store_id,
-          })
-        : undefined;
-    const result = {
-      message: original,
-      subjectId: input.subjectId,
-      ...(provenance ? { originStoreId: String(provenance.origin_store_id) } : {}),
-      ...(completedReply ? { completedReply: true as const } : {}),
-      ...(turnTiming ? { turnTiming } : {}),
-      ...(boundInputFiles ? { boundInputFiles } : {}),
-    };
+    const result = readMessageOrigin(db, current, message, input);
     db.db.run('COMMIT');
     return result;
   } catch (error) {
     return db.rollback(error);
   }
+}
+
+function readMessageOrigin(
+  db: SqliteOperations,
+  current: Row,
+  message: Row,
+  input: Omit<Parameters<Store['getMessageOrigin']>[0], 'messageId'>,
+) {
+  const actual = messageOriginRow(db, message, input.subjectId);
+  if (
+    message.fork_source_message_id &&
+    db.row(
+      "SELECT message_id FROM message_part WHERE message_id=? AND (kind<>'text' OR content_version<>1) LIMIT 1",
+      actual.id!,
+    )
+  )
+    throw new AgentError('fork_content_unsupported');
+  const original = db.messageRecords([actual])[0]!;
+  // Read only immutable provenance. A source Run's later state is not a sealed-copy fact.
+  let provenance = original.originCommandId
+    ? db.row(
+        'SELECT origin_store_id FROM command WHERE id=? AND session_id=?',
+        original.originCommandId,
+        original.sessionId,
+      )
+    : original.runId
+      ? db.row(
+          'SELECT origin_store_id FROM run WHERE id=? AND session_id=?',
+          original.runId,
+          original.sessionId,
+        )
+      : undefined;
+  if (
+    !provenance &&
+    db.hasStartupWorktrees &&
+    actual.role === 'user' &&
+    ['startup_pending', 'startup_withdrawn'].includes(String(actual.status)) &&
+    actual.run_id === null &&
+    original.originCommandId &&
+    actual.id === startupWorktreeMessageId(original.originCommandId)
+  )
+    provenance = db.row(
+      `SELECT a.origin_store_id FROM startup_worktree a JOIN command c ON c.id=a.creation_command_id
+       WHERE a.command_id=? AND a.session_id=? AND a.subject_id=?
+         AND c.kind='session.create' AND c.session_id=a.session_id
+         AND c.origin_store_id=a.origin_store_id AND c.subject_id=a.subject_id`,
+      original.originCommandId,
+      original.sessionId,
+      input.subjectId,
+    );
+  if ((original.originCommandId || original.runId) && !provenance)
+    throw new AgentError('fork_origin_unverifiable');
+  let boundInputFiles: (import('../../input-working-files').BoundInputFile | null)[] | undefined;
+  if (
+    input.forkInputSelectionId !== undefined &&
+    message.fork_source_message_id &&
+    original.files !== undefined
+  ) {
+    const files = inputFileReferences(original.files);
+    if (files.some((file) => file.reference)) {
+      assertSelectedForkInput(
+        db,
+        current,
+        message,
+        actual,
+        input.subjectId,
+        input.forkInputSelectionId,
+      );
+      if (typeof provenance?.origin_store_id !== 'string')
+        throw new AgentError('fork_origin_unverifiable');
+      const scope = {
+        expectedStoreId: input.expectedStoreId,
+        originStoreId: provenance.origin_store_id,
+        sessionId: original.sessionId,
+        subjectId: input.subjectId,
+      };
+      boundInputFiles = files.map((file) =>
+        file.reference ? readBoundInputFileInTransaction(db, scope, file) : null,
+      );
+    }
+  }
+  const completedReply = sealedCompletedReply(db, message, original, provenance?.origin_store_id);
+  const turnTiming =
+    completedReply && original.runId && typeof provenance?.origin_store_id === 'string'
+      ? forkReplyTiming(db, input.sessionId, input.subjectId, {
+          runId: original.runId,
+          sessionId: original.sessionId,
+          storeId: provenance.origin_store_id,
+        })
+      : undefined;
+  return {
+    message: original,
+    subjectId: input.subjectId,
+    ...(provenance ? { originStoreId: String(provenance.origin_store_id) } : {}),
+    ...(completedReply ? { completedReply: true as const } : {}),
+    ...(turnTiming ? { turnTiming } : {}),
+    ...(boundInputFiles ? { boundInputFiles } : {}),
+  };
+}
+
+/** Reuse the window's transaction and read only the provenance used by desktop display. */
+export function readConversationOrigins(
+  db: SqliteOperations,
+  input: Omit<Parameters<Store['getMessageOrigin']>[0], 'messageId'>,
+  messages: readonly MessageRecord[],
+): ConversationMessageOrigin[] {
+  const ids = [
+    ...new Set(
+      messages.flatMap((message) =>
+        message.runId === null && !message.agentResult && !message.agentMessage ? [message.id] : [],
+      ),
+    ),
+  ];
+  if (!ids.length) return [];
+  const current = sessionForForkSubject(db, input.sessionId, input.subjectId);
+  const rows = new Map(
+    db
+      .rows(
+        'SELECT * FROM message WHERE session_id=? AND id IN (' + ids.map(() => '?').join(',') + ')',
+        input.sessionId,
+        ...ids,
+      )
+      .map((row) => [String(row.id), row]),
+  );
+  return ids.flatMap((id): ConversationMessageOrigin[] => {
+    const row = rows.get(id);
+    if (!row) throw new AgentError('message_not_found');
+    try {
+      const origin = readMessageOrigin(db, current, row, input);
+      const storeId = origin.originStoreId ?? origin.message.modelOutput?.head.storeId;
+      if (!storeId) return [];
+      const { id: messageId, sessionId, runId, createdAt, compression } = origin.message;
+      return [
+        {
+          id,
+          storeId,
+          message: { id: messageId, sessionId, runId, createdAt, compression },
+          ...(origin.completedReply ? { completedReply: origin.completedReply } : {}),
+          ...(origin.turnTiming ? { turnTiming: origin.turnTiming } : {}),
+        },
+      ];
+    } catch (error) {
+      if (error instanceof AgentError && error.code === 'fork_content_unsupported')
+        return [{ id, unsupported: true }];
+      throw error;
+    }
+  });
 }
 export function forkSession(
   db: SqliteOperations,
@@ -284,21 +358,9 @@ export function forkSession(
     if (source.delete_requested) throw new AgentError('session_not_found');
     if (source.context_selection_id !== input.expectedContextSelectionId)
       throw new AgentError('context_selection_changed');
-    if (
-      db.row(
-        'SELECT id FROM run WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND is_active=1 LIMIT 1',
-        source.id!,
-      ) ||
-      db.row(
-        "SELECT id FROM execution WHERE root_session_id=? AND state IN('planned','dispatching','running','outcome_unknown') LIMIT 1",
-        source.id!,
-      )
-    )
-      throw new AgentError('context_execution_unsettled');
+    const { selection, upper } = checkedForkHistoryCut(db, source, input.boundary);
     if (db.row('SELECT id FROM session WHERE id=?', input.newSessionId))
       throw new AgentError('identity_conflict');
-    const selection = selected(db, source);
-    const upper = resolveHistoryCut(db, source, selection, input.boundary);
     const selectionId = randomUUID();
     db.run(
       'INSERT INTO session(id,workspace_id,root_id,title,context_selection_id) VALUES(?,?,?,?,?)',

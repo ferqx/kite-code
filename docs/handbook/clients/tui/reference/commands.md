@@ -14,7 +14,7 @@
 | `/background` | 可加 `stop/output/child <原executionId>` | 当前会话工具/后台执行详情；准确 Job 才能停止、读完整输出或子日志，恢复历史只读，见[后台任务](../guides/tools-and-subagents.md#查看后台任务与恢复历史) |
 | `/session rename <标题>` | 非空标题 | 原 Session/control revision 重命名 |
 | `/session delete confirm` | 必须明确 confirm | 保存删除与整组停止意图，受理不等于清理结束 |
-| `/session fork <标题>` | 非空标题 | 稳定原选择创建分支，不继承授权 |
+| `/session fork <标题>` | 非空标题 | 从已选上下文创建分支。来源会话或子 Agent 有活动轮次时，等轮次结束后再创建 |
 | `/rewind` | 无参数 | Files 会话/代码/两者三范围及原保存申请 |
 | `/context` | 无参数 | 原当前选择的上下文与准确来源 |
 | `/context requests` | 固定参数 requests | 本次客户端保存的上下文与会话原申请；选择准确 ID，只查询不重发 |

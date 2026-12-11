@@ -1206,6 +1206,10 @@ Service 完成原 Runtime、HTTP 资源、正文流及 Store 收尾后，最后�
 
 [renderer adapter](src/native-browser-pane.tsx)通过[封闭浏览器 port](src/native-browser-bridge.ts)发送导航与可见 viewport，preload 只交付有限操作与有界显示 metadata。[Main controller](electron/native-browser.ts)复用当前主窗口、准确 mainFrame 和 renderer URL 的 sender 校验，校验地址后才为新网页分配 WebContentsView。顶层导航只支持 HTTP／HTTPS；网页的 WebSocket 子资源可使用无凭据的 ws／wss，不开放对应的顶层或子框架导航。纯文本交 Bing 搜索，localhost 默认 HTTP，普通域名默认 HTTPS。正常失焦同步最后确认的页面地址，包含重定向结果。地址验证失败时保留当前输入，在字段旁关联错误，输入改变后撤下旧错误。历史操作使用 Electron navigationHistory；网页弹窗的 HTTP 链接在当前标签打开，下载与外部协议拒绝并保留必要错误。
 
+会话切换时，Main 按已接纳展示的页面凭证、会话选择代次及布局序号撤下原生网页。即使目标会话尚未核实，原展示也能撤下。重新展示仍核对当前选择与当前页面凭证，旧选择的迟到撤回不能影响回切后已接纳的展示。原 WebContents 和表单状态随所属标签保留。[交接回归](test/isolated/native-browser-grant-ipc.test.ts)覆盖目标待核实、页内导航更新凭证及旧选择迟到撤回。
+
+2026-12-12，Windows x64／Electron 44.3.0 使用配套 Service、SQLite 及「Fork轨迹优化」「Shell并发槽检查」两份日志副本，在会话读取注入约一秒延迟，用本机 HTTP 页面逐帧核对标签，并采样原生网页显隐。两版各切换七次，覆盖首次打开目标和随后三轮往返。修复前七次均在目标会话首个采样帧后仍看到原网页，修复后七次均在目标首个采样帧前撤下原网页。回切恢复同一 WebContents 和未提交的表单，两页各只导航一次。该结果来自隔离本机构建与受控等待场景。
+
 2026-11-26，Windows x64／Electron 44.3.0 实窗的新标签以 Enter 提交不完整地址，输入保留，焦点留在地址栏，无障碍树暴露无效状态、错误描述和警报。输入有效本机 HTTP 地址后，行内错误消失，实际浏览视图收到并展示网页。项目侧栏和会话详情栏的分隔控件在同一实窗暴露各自名称，方向键能调宽。
 
 2026-11-27，Windows x64／Bun 1.4.4／Electron 44.3.0，基于 `45db0c72d` 加本次改动，[隔离 Electron](test/isolated/native-browser.test.ts)的真实 Main／preload／renderer 依次打开 10 个本机网页。逐步核对标签横向滚动、当前页可见、关闭等待、未获确认后恢复原标签、再次关闭，以及 Root 重载恢复剩余 9 个原 WebContents。关闭过程无额外文案，浏览器工具栏和会话主区的顶部位置保持。共享 UI、Main、桥与 Root 回归 282 项通过。本次窗口验证使用隔离配置和本机 HTTP 页面。
@@ -1704,7 +1708,25 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 ### 大会话首次构建
 
-支持 `conversation_window` 的配套 Service 可以在原会话 View 已核实后先读最近的展示页。Main 核对 Store、会话、选择代次、上下文及序号上界，可在恢复核对尚未结束时交付已读正文。已核实的轮次、工具入口及计划审阅和正文随同一页进入展示。原恢复和权限读取继续完成，Fork、文件访问和执行控制使用发出操作时的准入。模型用量、工作目录、轨迹和更早的页由各自的读者继续读取。[会话读取](electron/native-caller.ts) · [展示事实](electron/conversation-window.ts)
+首窗发布可读消息时，同一已选主会话的草稿可编辑。模型、权限及操作准备继续更新各自控件，发送、文件及控制操作仍按当前权限和原会话水位复核。主、子工具面板共用按确切展开状态挂载的内容，流式更新中打开工具会保持当前阅读位置。 [首窗与输入交接](src/native.tsx) · [工具详情展示](../../packages/ui/src/desktop/DeferredProcessContent.tsx) · [剩余设计与验收](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
+
+完整回复经原作用域与正文摘要校验后立即可读，长 Markdown 在同一消息行补上格式。[会话展示准备](src/native-history-preparation.ts)按 Store 与 Agent Session 分配独立 Web Worker。各 Agent 的历史行投影与长 Markdown 准备使用自己的队列，取消当前同步计算会退役所属线程。保留最多两个空闲线程以加速回访，展示树按原 ConversationCache 预算保留。读取消、Worker 失败和超时时保留已核实正文。图片字节由主窗口可信 frame 提交解码。 [正文渲染](src/native-model-output-message.tsx) · [渲染读队列](src/native-read-worker.ts) · [图片授权](electron/image-display-host.ts)
+
+子详情把正文增量绑定到当前 Store、父会话、选择代次及原子派发。摘要已持有准确派发时，子详情按 Main 确认的独立读取资格打开。父会话的正文、输入区和控制事实可以继续准备。游标读取沿已经核实的子详情身份继续。 [子详情读者](src/native-environment.tsx) · [Main 读取范围](electron/background.ts)
+
+2026-12-11 的独立子进程版本使用 Windows Electron 44.3.0、配套 Service 和 SQLite 3.53.4。1100 × 782 CSS px、DPR 1.5 下并行运行「Fork轨迹优化」和「Shell并发槽检查」的两个主 Run 与两个子 Run。分别占住父 Renderer、父历史 SQL、Service 控制线程及唯一写入线程约 4.4 秒。前 6 组中，每个子 Run 写入 10–11 段正文并原位绘制。暂停写入时已读消息、工具展开与阅读锚点保持，释放后继续提交正文。8 组共采样 5,468 帧，观察到的空白、工具重复、拆组、展开回退及锚点偏移均为 0。工具一次点击 21–53 毫秒打开。实际退出子只读 SQLite Worker 后，两个子详情分别在 408、424 毫秒可操作。切断事件流后分别在 1,193、880 毫秒内观察到三个更新片段。父 Run Worker 退出后，父 Run 分别在 387、78 毫秒记下失败，两个子 Run 都完成。两份归档的子任务用户消息挂上受控 PNG 后，点开到原图出现为 1.29、2.78 秒。 [Worker 恢复与背压](../service/README.md#配套桌面的会话执行与读取)
+
+终态后的估算通知沿主窗口的原事件订阅交给当前估算读者。一条可用通知与在途估算读取相遇时，由该读者在读取返回后复核原会话一次。 [估算到达与读取](src/native-context-usage.ts) · [单一事件订阅回归](test/isolated/native-session-navigation-dom.test.tsx)
+
+2026-12-11，Windows Electron 44.3.0、配套 Service 与 SQLite 在最大化实窗 2560 × 1392 CSS px、DPR 1.5 下，各测主、子冷开三次。对照为同机同尺寸上一轮效果隔离版。Fork 主／子的首帧 P50 分别为 1157 → 842、580 → 647 毫秒，Shell 主／子分别为 703 → 577、392 → 342 毫秒。本轮相应 P95 为 972、656、601、345 毫秒。主窗口以目标正文和可编辑草稿计时，子窗口以目标正文和实际可用控件计时。Fork 主的首 IPC 回包到可操作 P50 为 577 毫秒，首窗 SQLite 查询 P50 168 毫秒，SQLite 排队低于 1 毫秒。Fork 子的回退分布在读取前、IPC 与回包后的布局，三轮首窗 Service P50 为 224 毫秒。
+
+分别暂停父 Renderer、父历史读 SQLite、父文件 Worker 和 Service 控制线程约 4.4 秒，两个子窗口继续从持久游标原位增长。所有十组暂停用例共采样 6,861 帧，未观察到空白、串会话、分组拆合、工具重复或展开回退，已跟踪的阅读锚点偏移为 0 CSS px。每组实际点击一次工具，19–36 毫秒内打开。活跃子详情从父会话回切的六次用时 540–733 毫秒。断线并人为暂缓父 View 后，Fork 子详情首次目标读回包于恢复网络后 233 毫秒到达，Shell 主会话首次读回包约 2.12 秒。两组重连均保留原正文与阅读锚点。 [Service 阻塞实测](../service/README.md#配套桌面的会话执行与读取)
+
+复验发现一次 2.35 秒的活跃子详情回切，父会话选择 IPC 占 1.95 秒，子窗口收到分栏位置后约 22 毫秒画出。共享分栏以宿主已确认的子会话读取资格及准确派发 ID 开放子标签，父会话仍准备自身历史与输入区。将两份日志中已完成的受控子详情存入隔离副本，分别重复回切三次并由夹具暂停父 View 请求。Fork 从 2149–2377 毫秒降至 753–844 毫秒，Shell 从 2139–2160 毫秒降至 428–450 毫秒。最终制品六次均在父请求释放前恢复可操作的子正文、工具展开状态和原阅读锚点。
+
+另一带输出附件的隔离副本采到 771 个有效合成帧，覆盖首次打开、贴底回切和上翻后回切，其中 28 帧有可见文件卡。滚轮操作先确认实际滚动完成，回切样本未观察到定位超差。带输入图片的短会话在 1100 × 782 与 2560 × 1392 的实际窗口之间切换，128 帧保留顶部位置，图片在加载后保持可见。「结论如何」的 12 帧均保持一行，回切锚点、键盘全选及搜索焦点通过。[共享视口行为](../../packages/ui/src/desktop/Conversation.tsx)
+
+支持最新会话窗口的配套 Service 可以在选择主会话时，根据已核实的目录身份并行读取首窗和原会话 View。Main 核对 Store、会话、选择代次、上下文、序号上界及快照游标后交付首窗。不匹配时按新 View 的水位读取。已核实的轮次、工具入口及计划审阅和正文随同一页进入展示。首窗可读后，输入区可以接受草稿，发送、Fork、文件访问和执行控制沿原动作准入。模型用量和补充产物来源在首屏布局后读取。较早历史由自己的读者补入。[会话读取](electron/native-caller.ts) · [展示事实](electron/conversation-window.ts)
 
 桌面主会话和子详情以最近 24 条记录定位首窗。配套 Service 支持轮次锚点时，在同一消息水位向前覆盖已核实的原输入，并批量携带正文、Run 和工具事实。扩展首窗用 2.25 MiB，普通页用 1.5 MiB。超出预算的历史从原连续边界续读，长正文仍沿原消息按块读取。旧 Service 继续交付普通首窗。[会话页预算](../service/README.md) · [分页回归](test/isolated/native-history-incremental-http.test.ts)
 
@@ -1718,7 +1740,22 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 主、子会话从当前会话状态确认读取水位，使用同一 SQLite 窗口、批次校验、按消息 ID 合并逻辑和 Message Scroller。近期页与原有读区合并，完整补页或持久变更确认覆盖后才应用删除。缓存子详情按已应用的游标续读，完整历史和工具权限复核可同时进行。子详情的适配层还核对原派发、父会话及本次访问资格。已有的批次组按原 Model 和调用顺序保留，持久工具回执沿原执行行接管。短暂缺少同一来源回执时保留已确认的组和打开状态。已折叠的大工具结果可从原项展开并读取，错误和重试留在该项。历史 Worker 批量准备基础消息投影和较长 Markdown，Renderer 负责最终归组、权限状态、行布局和交互。[消息合并与批次校验](src/native-history-pages.ts) · [窗口证据](electron/conversation-window.ts) · [历史 Worker](src/native-history-preparation-worker.ts)
 
-重连时，当前连接恢复即可继续回放通知，并对选中根下的准确子派发读取首窗或游标变更。Main 复核 Store、父会话范围、载体身份及选择代次。父会话恢复中的同根选择共用已有复核。原可读消息、展开状态和阅读位置在确认期间继续显示。完整子详情与控制事实等父会话观察就绪后衔接，文件操作仍验证当前权限。子首窗的传输校验 Worker 在取得有效分块清单后初始化，与大回包传输并行。[子读取准入](electron/background.ts) · [子详情恢复](src/native-environment.tsx)
+点击带准确派发 ID 的子详情时，主窗口直接启动该目标的读取与展示准备。已核实的子目录项可用于并行查询首窗，发布前仍复核准确载体和当前上下文。2 MiB 内的准确目标只读首窗及游标回包通过一次二进制传输核对字节数和摘要，更大的回包沿同一读句柄分块。重连按原游标继续回放，核实期间保留已读正文、展开和阅读位置。完整子详情和控制事实按当前父会话观察衔接，文件操作在发出时复核权限。 [子读取准入](electron/background.ts) · [子详情恢复](src/native-environment.tsx)
+
+主、子视口由同一次窗口布局分配宽高。滚动条预留空间由固定探针的内容宽度决定，会话摘要观察实际分栏尺寸。阅读位置按消息身份和行内偏移恢复。 [会话页布局](../../packages/ui/src/desktop/SessionPage.tsx) · [共享视口](../../packages/ui/src/desktop/Conversation.tsx)
+
+2026-12-12 在 Windows Electron、配套 Service 与 SQLite 上用「Fork轨迹优化」「Shell并发槽检查」隔离副本复验。夹具暂缓真实首窗回包，在首帧前后连续调整系统窗口。四类归档首帧的实际尾部误差小于 1 CSS px，均有用户消息、正文和工具入口。首帧后的 3,574 份布局样本未出现目标消息空白、串会话或重复。主会话 3 次瞬时布局读数偏离尾部，捕获的 129 个可核合成帧均显示尾部。展开工具后，上翻和缩放完成后的阅读锚点偏移为 0 CSS px。两条子详情另实际拖调面板宽 126 CSS px、高 74 CSS px，阅读位置保持。运行样本中分别暂停父读 SQLite 和 Service 控制线程约 4.4 秒并各缩放四次，子内容区最小宽度由 32 增至 310 CSS px。修复后的 1,370 个采样帧内，子正文各继续提交 10 段，展开状态与锚点保持。 [视口与槽位校验](test/native-content-layout.test.ts) · [导航和原槽位回归](test/isolated/native-session-navigation-dom.test.tsx)
+
+2026-12-11，Windows Electron 44.3.0、配套 Service 和 SQLite 在 2560×1392 CSS 像素、DPR 1.5 的最大化实窗上，按相同隔离日志各测三次冷开。主会话的可操作首帧要求目标正文和可编辑输入框，子详情同时要求独立 View 已展示和控件可操作。下表为毫秒中位数。Shell 子详情使用同一日志副本中保存的受控子会话。
+
+| 场景 | 改前 | 改后 | 改后范围 | 达到 500 ms |
+|---|---:|---:|---:|---:|
+| Fork轨迹优化 · 主 | 3521 | 908 | 900–1142 | 0/3 |
+| Fork轨迹优化 · 子「Fork 文档同步」 | 1807 | 413 | 412–436 | 3/3 |
+| Shell并发槽检查 · 主 | 2865 | 529 | 526–544 | 0/3 |
+| Shell并发槽检查 · 子 | 1470 | 668 | 649–1003 | 0/3 |
+
+归档 Fork 子详情从点击到读取 IPC 由 647 ms 到 80 ms。往返由 714 ms 到 189 ms。上轮运行中的 Fork 慢样本，首 IPC 的 1267 ms 中约 275 ms 等待当前派发与连接核实，989 ms 读取首窗，SQLite 实际查询约 38 ms。两条主会话首次 State 分别由 513 ms 到 181 ms、523 ms 到 124 ms。改后 Fork 主会话仍有约 692 ms 从展示页 IPC 回包到可操作帧。在 Shell 子详情，首窗 Service 与 SQLite 查询分别约 319 ms 和 19 ms，剩余等待集中在共享 Service 的请求路径。1003 ms 的慢轮与父会话历史和工具事实补读重叠。
 
 Windows Electron 44.3.0 与配套 Service、SQLite 在两份隔离日志上用 2560×1392 CSS 像素、1.5 倍像素比复测轮次锚点。相对 `fd7bfa785`，「Shell并发槽检查」冷开可读合成帧由 559 ms 到 465 ms。首包由 24 条到 72 条，输入框可编辑且会话准备结束由约 1.40 秒到 1.10 秒。「Fork轨迹优化」最新输入已在普通首包内，两次冷开可读帧由 525–531 ms 到 548–601 ms。该场景仍受后续页面与 Renderer 调度影响。「Fork 文档同步」冷开可点工具的合成帧由 1017 ms 到 639 ms，137 条记录由四次历史窗口合并成一次。在流式回放过的副本上，另一次冷开用时 1118 ms，仍为一次窗口请求。两轮首帧均有原用户消息、正文与原工具组，回切及工具展开保留阅读位置。两个主会话的缓存回切未见空白或串会话，贴底误差不超过 1 CSS 像素。带人为父会话复核延迟的归档重连中，子读者首个回包由 2009 ms 到 319 ms。最终构建的 354 个子详情重连采样帧和 370 个 Shell 重连采样帧均保留已读正文，锚点偏移为 0 CSS 像素，子详情展开组保持。并发流五次回切均能继续更新。父会话复核仍被夹具延迟时，第 581 和 673 ms 连续两次观察到子正文增长，两条主流和一条子流最终均在 SQLite 结算。子详情和 Fork 主会话的冷开样本仍超过 500 ms。
 
@@ -1727,6 +1764,10 @@ Message Scroller 在已读长历史中挂载当前视口及前后各约一屏，
 主会话草稿区沿目标 Store 与 Session 同步参与首屏。可恢复的输入快照有独立于模型显示的准入，在选择交接中以原草稿范围挂载只读输入框。已确认的待处理交互可以隐藏该输入框。新选择就绪后同一输入节点接管原草稿，发送、权限及停止沿当前观察重新准入。临时缺少会话详情的目录回包沿同一目标保留展示，把操作留到当前视图再次确认。旧会话的草稿及待处理交互留在原会话。[会话呈现回归](test/isolated/native-history-presentation-dom.test.tsx)
 
 缓存目标恢复正文和输入框的同时，Main 开始核实目标会话。新选择的回包在缓存树获得一次绘制机会后接管，同一轮选择的读取、失败和迟到回包继续受当前代次约束。窗口历史由 Conversation 测量行和底部留白，复用 Message Scroller 的视口。会话页在写入视口所用的布局变量之前统一读取标题和输入区尺寸。侧栏会话日期在提示内容挂载时格式化。[选择交接](src/native.tsx) · [消息视口](../../packages/ui/src/desktop/Conversation.tsx) · [会话页布局](../../packages/ui/src/desktop/SessionPage.tsx)
+
+2026-12-12，真实 Windows Electron 44.3.0、配套 Service 和 SQLite 3.53.4 使用两份隔离日志比对连续原生尺寸更新。1330 × 816 CSS px、DPR 1.5 下宽高往返三次，Fork 主窗的 Renderer 帧间隔 P95 由 231.3 ms 降至 56.6 ms，Shell 主窗由 112.2 ms 降至 25.1 ms。Fork 同时打开「Fork 文档同步」，主、子共用 `index.html` 的 Renderer，调试目标中有两个会话展示 Worker。放大与还原后，主会话的手动阅读锚点和该短子会话的顶部位置偏移均为 0 CSS px。本轮帧间隔来自动画帧回调，覆盖程序驱动的原生窗口缩放。 [窗口位置与焦点回归](../../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx) · [Worker 隔离回归](test/native-read-worker.test.ts)
+
+同一架构用「Fork轨迹优化」和「Shell并发槽检查」的隔离副本运行本机受控模型。各自暂停父历史 SQLite 查询 4.4 秒并变更原生窗口宽高四次。每个子会话持久提交 11 段正文。606 与 609 个 Renderer 样本中，空白、行重复、归组变化和已展开工具回退均为零，原用户消息锚点偏移为 0 CSS px。两条子详情的工具一次点击分别用 55 和 47 ms 展开，六次切回的可操作采样为 18–25 ms。主、子 Run 均在 SQLite 确认完成。 [子详情回归](test/isolated/native-session-navigation-dom.test.tsx)
 
 2026-12-10，同一 Windows Electron、Service 和 SQLite 隔离副本在原生 1100×782 CSS px、1.5 倍设备像素比和深色主题下做前后对照。两份日志各八次缓存回切，点击到正文、目标草稿同帧可见的中位数由 192 ms 降至 166 ms，输入框可编辑由 409 ms 降至 380 ms。修复版回切的 1,033 个 Renderer 采样帧内，原输入节点持续可见，空白、加载和串会话帧均为零。「Fork轨迹优化」及「Shell并发槽检查」各一次冷开分别为 479 ms 和 296 ms，对照为 433 ms 和 299 ms。实窗打开会话摘要时，右栏与输入区均位于窗口内。样本覆盖本机两份历史，点击耗时随渲染和调度负载变化。
 
@@ -2100,7 +2141,9 @@ macOS 桌面端的「自动审核」为每次图形 Shell 请求核对原命令�
 
 2026-11-05，Windows x64／Bun1.4.4：首次打开的隔离 Native 页面修前记录为70%／2%→两项消失→30%／4%；修后深浅主题在选择、模型准备、历史读取、两路指标分别返回及缓存往返的400帧中始终只有一组原指标节点，依次为原会话数值、静态读取状态、目标会话数值。18张阶段截图已目视核对；历史就绪而指标仍待定时，输入可编辑、原停止按钮可用。原会话页、缓存、上下文和输入编辑四个完整文件31项／425断言通过，包含失败结束占位及后续重新打开恢复；Desktop／UI类型和定向Biome通过。该结果覆盖生产编译样式与实际Native组件的隔离浏览器过程，不扩大完整Electron窗口、安装或其他平台资格。
 
-[Main reader](electron/tool-messages.ts)的 toolMessages.contextUsage沿原有限IPC只接受一个已观察的完整助手Message ID，复用原read lease、关闭与退出释放；核准确当前Store、Session、Run、成功Model Execution、消息正文与来源后，调用现有 getContextEstimate，只回传模型、上下文选择、估算来源、输入／窗口数字和本地分项。原请求证据不足时，Main 核对准确原 Run 配置中唯一匹配的冻结模型窗口并单独回传，分子保持未知。响应前用轻量 Session 状态核 Store、选中会话、工作区和上下文选择，并复核原消息身份。旧服务由 SDK 选择完整 View。Renderer 只接收数值，不写入、不初始化Provider、不启动模型。这个用户可见的数值展示不开放测试Context面板。压缩发布后且当前选定上下文没有新增内容时，圆环和摘要直接消费同一会话快照中的压缩后统计。实时压缩行等待同一 View 的发布确认，避免先显示新记录再切换圆环。新内容进入上下文后，圆环和摘要在估算刷新期间保留已核实的压缩值。已确认的压缩重置使旧压缩值和同一助手消息的等待状态失效，允许重新查询展开后的窗口。Main 使用服务已核实的当前输入估算总量，并保留实测基线来源和本地分项。当前模型配置与原请求配置的标识一致时，Renderer 采用实测基线。切换模型、同 ID 改接配置或缺少匹配证据时，使用本地分项和当前模型窗口。配置标识只用于同一配置的相等校验。分子未知时仍可显示已核实的窗口。API的完整历史预测、实测基线和来源限制归 [Core owner](../../packages/agent/src/context-estimate.README.md)，未发送草稿、重新捕获的项目来源与随后模型／工具配置变化不在该预测内。
+[Main reader](electron/tool-messages.ts)的 `toolMessages.contextUsage` 可读取已观察的完整助手消息或当前活动 Run 中已派发的顶层 Model。活动请求须与 Main 的准确执行观察匹配。历史路径另核对成功 Model 的正文和来源。两条路径都调用现有 `getContextEstimate`，沿用原读取租约和轻量 Session 状态复核，只交付当前上下文的模型、来源、数字和分项。估算与模型窗口分别显示。原 Run 配置有唯一可核实的模型，且该模型未声明窗口时，采用与模型目录一致的 256K 默认呈现值。默认值不参与 Provider admission。
+
+压缩发布后且当前选定上下文没有新增内容时，圆环和摘要直接消费同一会话快照中的压缩后统计。实时压缩行等待同一 View 的发布确认，避免先显示新记录再切换圆环。新内容进入上下文后，圆环和摘要在估算刷新期间保留已核实的压缩值。已确认的压缩重置使旧压缩值和同一助手消息的等待状态失效，允许重新查询展开后的窗口。当前模型配置与原请求配置的标识一致时，Renderer 采用实测基线。切换模型、同 ID 改接配置或缺少匹配证据时，使用本地分项和当前模型窗口。配置标识只用于同一配置的相等校验。API 的完整历史预测、实测基线和来源限制归 [Core owner](../../packages/agent/src/context-estimate.README.md)。
 
 普通回合结算后，相同上下文的 Main 查询从 Service 获得保存的数值及当前观察游标。重开不需要重建原模型输入和所选历史。旧回合、进行中的回合或新上下文仍可实时估算。对于最新助手消息只有有界预览的旧长会话，Main 用同一原成功 Model 回执中已取得的正文核对预览记录的字节数和摘要。核实后可在完整正文加载前显示估算，摘要异常时保留未知。原选区、水位和读取租约仍逐次核对。 [Main 数值回归](test/native-tool-messages.test.ts) · [回合统计与失效](../../packages/agent/src/context-estimate.README.md#回合结算)
 
@@ -2379,6 +2422,30 @@ Main 核实准备项目的规范路径后即可校验提示词引用和保存首
 
 ## Native 当前会话环境信息与子详情
 
+Native 主会话和 [NativeChildDetail](src/native-child-detail.tsx) 在同一个 Electron Renderer 中挂载，复用 Conversation 和 Message Scroller。每个 Agent 使用独立的 [Web Worker](src/native-history-preparation.ts)准备自己的消息行和长 Markdown。最终 DOM 提交、行高、滚动和可交互控件由窗口 UI 线程负责。子详情按准确 Session 与派发身份恢复原消息树和读游标，切走则取消原活动读取。Main 验证子读句柄与文件操作的当前身份及权限。 [Service 调度边界](../service/README.md#配套桌面的会话执行与读取)
+
+主、子展示及子历史解码按 Store 和 Session 归属工作。每个队列提供一个活动位置及有界等待，取消的纯计算可以退出并接续剩余任务。每类最多复用两个空闲 Worker，空闲满 15 秒回收。Markdown Worker 短暂不可用时保留已核实正文，按仍在阅读的消息重新准备格式。窗口或分隔线改变尺寸时，消息视口先读量测结果，再恢复阅读锚点或尾部跟随。正文排版限定在各自的 Markdown 区域，尺寸事实相同时沿用现有样式值。 [Worker 生命周期](src/native-read-worker.ts) · [视口收敛](../../packages/ui/src/desktop/Conversation.tsx) · [Markdown 排版](src/native-typeset.css)
+
+超长已完成回复先按真实尺寸布局，再将远离视口的段落等自然块交给浏览器延后布局。各块仍在原 DOM 中，整条回复的链接和选文可继续操作。正文变更时撤回旧块的尺寸事实，流式正文及用户消息按原布局。 [正文块测量](../../packages/ui/src/desktop/MessageContent.tsx) · [正文回归](../../packages/ui/test/isolated/desktop-streaming-markdown.test.tsx)
+
+2026-12-12，Windows Electron 44.3.0、配套 Service 和 SQLite 使用同两份日志副本对照。真实窗口接收 2.7 秒连续尺寸变化，Fork 主子同屏的横向与斜向缩放，Renderer 帧间隔 P95 分别为 93.0 → 39.5 和 62.2 → 44.4 ms。Shell 主会话为 44.7 → 36.6 和 47.1 → 38.6 ms。最后一轮 Fork 横向复验为 63.1 ms，同时核实长回复的完整选文和链接焦点。缩放及还原后，两个 Fork 视口和 Shell 视口均保留原消息锚点与像素偏移。尺寸事件由 Main 的 `setContentSize` 驱动，数字来自 Renderer 的帧回调。系统鼠标拖边因测试窗口未独占前台输入而未完成。
+
+2026-12-11，Windows Electron 44.3.0 的隔离 Profile 上，使用「Shell并发槽检查」「Fork轨迹优化」两份日志的副本和本机受控 Provider，分别占用父 Renderer 和执行父历史查询的 SQLite Worker 约 4.4 秒。修复后各区间子正文分别更新 6／9 批和 8／9 批，工具一次点击于 24.6–48.4 ms 打开，采样未见空白、分组变化、重复工具或展开状态丢失，消息锚点最大偏移为 0 CSS px。原对照在父 Renderer 阻塞期间两个子详情均停止绘制，SQLite 阻塞期间两组正文分别推进 1 批和 0 批。子详情冷开单样本分别为 485 ms 和 1,975 ms，后者仍有明显首屏等待。此结果来自实际 Electron、配套 Service 和 SQLite，使用隔离构建与受控模型。
+
+归档后分别关闭并重开两份日志的子详情四次。以改后 Main 的目标视图展示回执和改前的可操作帧计时，Shell 中位数约为 124 → 128 ms，Fork 约为 210 → 208 ms，原用户消息锚点均保留。流式回切另各验三次，恢复原用户消息和已展开工具，之后继续补入同一条流式正文。
+
+冷开优化后以同样的实窗和隔离日志复验父阻塞。Fork 在父 Renderer／父 SQLite 阻塞时分别收到 8／9 批子正文，Shell 收到 10／9 批。四段共采样 2726 帧，工具首次点击 20.3–30.0 ms 打开，未观察到空白、重复工具、分组变化、已展开控件回退或锚点漂移。每个子详情流式回切三次，原用户消息位置和已展开工具保留。Fork 主、子 Run 在 SQLite 正常完成。Shell 子 Run 在夹具关闭 Service 时截止，父 Run 记录 `image_window_outcome_unknown`，此次结论覆盖 Shell 阻塞期间的正文和工具交互。
+
+2026-12-11，同一 Windows Electron 44.3.0、配套 Service、SQLite 和两份隔离日志，另暂停父轮已准入的文件发布约 4.4 秒。旧版暂停发生在 Service 主线程，两个子会话的正文提交均为 0。改后暂停发生在父 Run Worker，Fork 和 Shell 子正文分别提交 11、10 次，各见到 10 次正文推进。另复测父 Renderer 与父历史 SQLite 线程，六段共 4123 个采样帧，工具一次点击于 19.3–27.5 ms 打开，空白、重复、分组变化和已展开状态回退均为 0，原消息锚点偏移为 0 CSS px。两个子详情各完成三次流式回切，保留原消息、分组及展开状态。切到另一主会话并重新选中父会话至子窗可见、可操作，六次用时 500.0–552.7 ms。
+
+切断连接并阻塞父会话读取约 1.4 秒的实窗回归中，「Fork 文档同步」在恢复连接后约 264 ms 完成首个子读取，早于父查询解除阻塞，496 个采样帧保持原正文、展开控件和阅读位置。Shell 主会话的断线回归保持 392 帧的正文，阅读锚点偏移不超过 0.2 CSS px。两组均使用受控本机 Provider 配置与隔离副本。
+
+关闭并重开归档子详情各四次的附加对照，以 Main 确认子窗已绘制计时。Fork 中位数为 241.7 → 270.0 ms，Shell 为 154.8 → 185.1 ms，原用户消息锚点偏移均为 0 CSS px。
+
+Shell 终态专项复测在实窗见到最后一段受控回复后继续等待 SQLite。子 Run 持久化为 `completed`，父轮的模型执行已成功保存；父 Run 在额外观察的 65 秒内仍活跃，夹具关闭时以 `service_shutdown` 结束。
+
+同一修订在 2560 × 1392 CSS px、DPR 1.5 的实窗各测三次冷开。Fork 主、子中位数为 1156.9、580.0 ms，Shell 主、子为 702.6、391.7 ms。同一时段旧版和新版交错复核一轮，Fork 主、子分别为 1203.4 → 1138.6 ms、558.2 → 540.1 ms，Shell 主、子为 762.1 → 666.2 ms、832.1 → 383.2 ms。Shell 子样本均达到 500 ms，两个主会话的最大等待仍在首 IPC 回包后的展示路径。此轮覆盖配套开发构建，付费 Provider 和 Win32 文件操作中的 Worker 异常退出待单独验证。 [Service 执行边界](../service/README.md#配套桌面的会话执行与读取)
+
 长子会话首次进入时，或者已知准确派发身份、长度尚待核实时，沿父会话准入优先读取近期正文和原轮次展示事实。末尾只有工具回执或尚待完整读取的长正文时，先显示原任务消息并沿该消息保留阅读位置。完整历史在后台接管，依赖全文和真实工具凭据的操作等待原读取完成。缓存命中后先恢复上次已核正文。在同一父选择代次内回访时复用已核稳定前缀，重新选择父会话时再校准完整基线。Main 复用最终 View 中身份一致的 Run 与工具记录，超出 View 范围的记录仍按原身份有界读取。较大的子历史回包由 [Web Worker](src/native-child-history-worker.ts)核对传输摘要和 Model 正文摘要并解码。Renderer 在采用前核对当前读取代次、会话来源和各消息位置。
 
 会话选择准备当前执行目录与 Git 分支。主进程优先把已核实资料随选择返回。长历史可以先显示近期正文，正式选择最多等分支 250 ms，变更统计继续独立读取。Git Worker 区分正在读分支与已确认无 Git 的目录，按绑定的执行根读取分支、分离 HEAD、文件状态和增删行数。读取范围限该 Git 检出。
@@ -2408,6 +2475,8 @@ Native 会话摘要复用当前项目目录与原上下文估算观察。[Git Wo
 环境行将原 Store／子 Session 组合交给共享 `ChildAgentIcon`，与工具消息及审批使用相同稳定身份，不按标题、状态或本次 carrier 重新分配。恢复历史沿原 Store 保持外观；无法导航的已知子会话仍显示图标，缺身份时使用默认花朵图标。显示与只读详情仍由原 metadata 和回调决定。
 
 环境行、工具消息和子结果入口打开详情时，同步把该原身份交给共享SessionTabs的`childAgentIdentity`，标签图标使用同一分配；结果历史沿原消息Store，环境恢复历史沿原Execution Store。该装饰字段不参与Session／Execution去重或读取准入，标签改名仍保留同一图标节点，SVG沿共享14px尺寸。
+
+摘要、工具消息和报告入口经同一个详情打开路径。同父会话、子 Session 和派发身份已在当前标签显示时，普通重复点击复用原生激活与展示实例。报告定位传递给原实例。切到其他标签、关闭重开或真正失去读取资格时仍使用原定位、权限和缓存规则。 [导航回归](test/isolated/native-session-navigation-dom.test.tsx)
 
 同日标签图标补齐：[共享标签回归](../../packages/ui/test/isolated/desktop-session-tabs.test.tsx)10项／174断言、[Native导航](test/isolated/native-session-navigation-dom.test.tsx)定向2项／40断言及UI／Desktop typecheck通过。Chrome隔离夹具在深浅主题×800／390px×运行／完成八组合核标签、环境卡与审批的图标分配、实测颜色和14×14px尺寸完全一致，重命名保持，原环境详情点击正常、无横向溢出及页面错误；该范围使用生产共享组件与environmentDisplay，不代证完整Electron或安装版。本机原始证据已缺失。
 
@@ -2531,7 +2600,13 @@ Main 从实际选中根的 controller snapshot 固定 Store／subject／generati
 
 2026-10-21，macOS arm64／Bun1.4.2，`f655e13fc` 加本轮子详情标签改动：以 `bun test --parallel=1 --max-concurrency=1` 和准确 `./` 文件路径执行共享页面、标签、复制／选区、滚动，以及 Native 环境、导航、历史展示、停止、网页、轮次、正文缓存和读取归属的12个完整文件，共105项／2335断言通过。核主会话标题／正文／输入节点与草稿保持、父历史持续更新、准确 carrier 标签去重、8项容量、标签隐藏释放、迟到 EOF 拒绝、权限撤销后复制零写入与恢复、同一活动标签在 history epoch 更新后全量校准。普通 [Electron 流式窗口](test/isolated/native-child-stream-electron.test.ts)再次通过100次父／子 A/B 导航，原180秒父等待期间子模型各执行一次；三个采样的连接节点均483、监听均554，结束活动读取为0，50ms以上长任务为0。使用实际 SessionPage／NativeChildDetail 与生产 CSS 的 Chrome 隔离夹具检查明暗1440／900px、520px缩窄后恢复、长 Markdown 独立滚动、主输入保留和关闭／切换卸载，页面无横向溢出或错误。UI／Desktop typecheck、定向 Biome、文档、统一边界和测试归属检查通过；保留原 CSS keyframes／大 chunk 提示和原 ToolActivity key 提示，未运行完整默认测试、安装制品或其他平台。
 
-子详情只缓存已验证展示数据，最多12项、64MiB估算载荷、单项16MiB；不保存 observation 或操作资格。重新进入先由当前父范围目录核准子成员，再展示命中的正文，同时完整校准；显式刷新也完整重读，不以相同序号跳过。generation、history epoch 或 bridge 替换清理旧缓存。打开、刷新或返回不改变 Main 阅读根、不取得 child 写权；详情位于共享 SessionTabs 的独立子标签，主阅读根、标题和 `readingKey` 保持父会话，父输入、审批、环境卡、History 与工具／轮次／文件／用量读取继续按原资格运行。标签以原 Session／Execution 去重。只有当前可见子标签激活环境 hook 的唯一 child reader，切换网页／变更／其他子任务、关闭标签、收起或设置覆盖会卸载详情并同步释放读取。`NativeChildDetail` 复用共享 Conversation、轮次／工具投影和已验证正文快照；读取资格经 `ConversationActivityContext` 传递，权限失效或选择交接保留正文并撤销复制与正文 reader，只有展示元数据失败不撤销已核正文。标签归属使用稳定 Store／父 Session，generation／history epoch 则由原环境 scope 撤销并重新校准当前目标，避免代次变更后当前子标签失去读取。关闭、切换子页、换根、reset 或卸载会 abort 所属读取，迟到结果不能替换后来视图，读取取消不停止业务任务。消息与正文按 ID 建索引，避免逐行扫描全历史；阅读位置和展开状态由共享 UI 的有界数据缓存保存；主会话继续使用原 KeepAlive，子标签卸载消息树，只保留有界已验证数据与阅读状态。标签与读取归属取舍见[子详情标签决定](../../.agents/notes/implemented/feature/2026-10-21-native-child-detail-tabs.md)，原校准、来源和预算理由仍见[主子会话阅读决定](../../.agents/notes/implemented/architecture/2026-10-15-native-session-reading-lifecycle.md)。
+独立子面板的目录观察以 Store、父会话、子 Session、准确 carrier 和读代次为范围。切回命中时，按目标恢复共享 Conversation 的原消息树、阅读锚点和展开。保留的已验证事实按最多 12 项、合计 64 MiB 估算载荷和单项 16 MiB 管理。后台使用该目标自身的持久游标补入变化，连续稳定前缀可接增量尾部校准，游标失效时重新对齐。当前根、连接和权限继续由 Main 校验。generation、history epoch 或 bridge 替换退役旧读者，操作入口按当前身份重新准入。显式刷新仍可完整校准。
+
+子详情沿活动标签管理读者，准确选择使用子 Session 与派发身份。切出取消原目录、正文和文件读取，已核快照和消息树按原预算缓存。回访使用原阅读锚点与展开状态，迟到数据仍受当前读代次约束。子详情与父会话共享按轮次扩展的首屏窗口、消息投影和工具归组。可覆盖的当前轮次在同一 SQLite 快照内提供原输入、过程正文和工具事实，较早历史沿原边界读取。 [子详情标签决定](../../.agents/notes/implemented/feature/2026-10-21-native-child-detail-tabs.md) · [首窗读取预算](../../packages/agent/src/storage/README.md) · [回切回归](test/isolated/native-environment-child-recovery-dom.test.tsx)
+
+窗口宽高变化与分隔线拖动沿同一布局更新实际会话视口。少量高轮次在确认自然高度后也进入 Message Scroller 窗口化，以实测行高保留离屏空间。阅读锚点、焦点及已展开工具沿原消息身份恢复。 [导航回归](test/isolated/native-session-navigation-dom.test.tsx) · [长轮次视口回归](../../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)
+
+2026-12-11 使用 Windows x64、Electron 44.3.0、配套 Service 和 SQLite 3.53.4 测试隔离桌面记录。在 1100×782 与 2560×1392 CSS 像素窗口的两个独立安装样本中，「Fork 测试版图」首窗直接包含原派发与两段过程正文，原生首帧保留两个工具组的顺序。三个子详情的首次进入各为 323–777 ms，八次已读回切为 72–215 ms，回切零子首窗请求。两轮均实点工具一次展开，重复点击当前子标签保持原激活。四组窗口宽高变化、右栏横拖和叠放后的纵拖保持同一阅读锚点及展开，实际槽位与子视图的最大偏差为 0.5 CSS 像素。实窗使用归档记录，后台游标合并另由[子详情恢复回归](test/isolated/native-environment-child-recovery-dom.test.tsx)核对。
 
 Main 自动刷新父元数据会暂时清空 controller snapshot，但不会因此撤销同一已准入根的 child lease或固定H的Job输出读取。普通元数据刷新、独立执行刷新及已排队的后继都可在同一 Store、Session、selection 与 history epoch 上沿用 Main 上次验证的根。每次读取继续核对后端绑定。Main 在刷新开始时通知 Renderer 更新写入资格。Renderer 等待同一已在途的读取，收到实际失败后才重新选中以恢复观察。换根、reset、根或 Workspace 移除、相关权限变化或刷新实际失败立即撤销原读取资格并中止相应请求。自动元数据刷新或显式权限刷新失败时，Main 主动释放 environment 的目录、子正文及输出 lease，清除观察与正文缓冲，不依赖 Renderer close；权限不可用时即使 controller 仍有旧快照也不能重新准入。恢复后旧 readId 与 observation 不复活，必须重新取得完整目录；Renderer 保留上次正文并对当前子页全量校准。[Main 回归](test/native-caller.test.ts)用 held 父 GET 核 child chunk／目录可独立完成，并让失败前的目录和 child GET 忽略 abort、跨过恢复后才返回，核旧结果拒绝、新观察可读及零业务取消；[Job输出回归](test/native-caller-job-output.test.ts)让SDK最新H从2推进至4，确认父刷新未结束仍只读原H2且可同scope重开。两者均核三种真实撤销拒绝迟到结果、零业务取消。主页面在子标签打开期间继续校准历史；父元数据或历史本身不可用时，发送／停止／权限仍等待当前新鲜资格，不因标签切换恢复旧 complete 状态。
 
@@ -3085,6 +3160,10 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 2026-12-08，macOS arm64／Bun 1.4.4。生产 Chrome 158 深浅主题回归覆盖同级标题、创建分区取消和失败重试、已确认草稿重挂、置顶往返、未读切换，以及当时的键盘子菜单操作。原会话操作流程的两种主题回归也通过。实际 Electron 窗口核对两个物理窗口、会话独立选择、跨窗置顶、打开后清除未读、关闭副窗保留原草稿、原 sender 拒绝和所属 Service 自然退出。[真实 HTTP／SQLite 回归](test/isolated/native-history-incremental-http.test.ts)核对非当前会话的分支、继承回复及 5,001 条历史和长正文的一次性 Markdown 写入，分支和复制没有增加模型调用。本轮使用隔离 Profile 和本机开发制品，Windows、Linux 和正式安装版未做实窗验收。
 
 「从此处创建分支」使用同一条顶层会话路径，分支自身的新 Run 和经服务核实的继承最终回复都可作为切点。Main 从当前已观察历史取得切点，本地轮次核对 Run 终态及历史位置。公开 Fork 的源 ID、选择和消息 ID 始终来自用户当前操作的会话。新会话的根身份是自己的 Session ID，当前分支的运行、草稿和目录管理各自独立。原消息、附件和封存产出的历史读取仍沿已核实的出处。
+
+侧栏与消息入口使用同一个 Service 运行状态判断。来源主会话或子会话存在活动 Run 时，同一错误回执提示等轮次结束。 [Store 边界](../../packages/agent/src/storage/sqlite/context/README.md) · [菜单回归](test/isolated/sidebar-actions-browser.test.ts)
+
+2026-12-11，Windows Electron 44.3.0、配套 Service 与 SQLite 3.53.4，在 `56837ded8be1…` 的隔离安装中复测。含历史未知 Tool 的「客户端发送耗时分析」从指定回复及侧栏均返回 200，持久切点分别为 556 和 584。本机受控 Provider 挂起 Shell 分支的活动轮次时，两入口均收到 409 并显示同一提示。放行后再次从侧栏创建返回 200，SQLite 仅保存这次新分支。父会话已经结束且子 Agent 仍在运行的情形由 [SQLite 子轮回归](../../packages/agent/test/isolated/context/store.test.ts)独立核对，子轮结束后仍运行的后台 Job 保持原状态。
 
 消息 Fork 冻结输入区已确认生效的模型和思考档位，读取时从分支的持久设置恢复。所有 Fork 都在同一事务写入自描述历史，只封存全部消息都进入分支的完整轮次。Main 的[统计读者](electron/tool-messages.ts)用分支选区核对继承回复的原请求。只有切点最终回复缺少结算值时，Core 才用封存的原请求和分支的固定切点重算。当前请求确认继承估算不可用后，输入区和摘要撤下旧数值，下一条可核实的回复恢复显示。分支累计用量使用独立会话身份。[配对冷读回归](test/isolated/native-fork-history.test.ts)覆盖缺少结算值的分支与二级分支、原结算证据丢失及零写入读取。[上下文 DOM 回归](test/isolated/native-context-usage-dom.test.tsx)核对等待期间、确认不可用以及后来恢复的显示。
 
@@ -4591,6 +4670,8 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 配对 Service 宣告 `web_search_settings` 时，状态页显示模型原生搜索的优先级，以及 Service 从模型配置派生的 DeepSeek 备用状态。已配置时显示默认备用提供商；实际执行优先使用本次明确选用的模型所属的可用 DeepSeek 提供商。多个提供商无法唯一确定时提示按当前或默认模型选择；旧 Service 缺少派生信息时显示未报告。打开状态页只读取本地配置，不探测网络、不创建搜索账户，也不接收或保存密钥。管理入口跳到已有的“提供商与模型”。
 
 Responses 会话使用当前连接的网页搜索，DeepSeek 备用状态反映 Chat Completions 的配置。展开普通搜索的来源详情时，搜索服务显示该次执行证据中的提供商，例如 `Codex`。
+
+历史回答附带的模型搜索来源在对应正文进入视口后读取。移出视口期间保留已核实的来源，回到视口仍按原会话及 Execution 核实。当前模型在正文出现前的搜索状态继续更新。[正文来源读取](src/native-model-output-message.tsx)
 
 会话中的普通 `web.search@1` 工具可以展开查看本次执行的检索来源：标题、域名和已有的有限摘要。站点图标来自本次应用运行中同一会话手动打开的 HTTPS 页面所内嵌的 PNG；缺失时显示地球，不为图标访问网站。普通搜索行直接显示经过核验的查询，不重复折叠层。来源标题按原顺序自然换行，链接说明包含域名；打开“来源详情”可同时查看域名和已有摘要，超出首批的来源按需展开。只在打开工具时读取已保存的本地证据，不重发查询；收起或切换会话后不再轮询，迟到的数据不能填入其他卡片。等待读取或没有可展示的来源时留空。旧服务不支持查看来源时在展开区说明，读取失败时显示错误提示。来源不产生回答中的引用标号。
 

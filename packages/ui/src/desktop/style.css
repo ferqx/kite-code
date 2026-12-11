@@ -869,11 +869,18 @@ body {
     overflow-anchor: none;
     scrollbar-gutter: stable;
   }
-  .conversation-viewport {
-    /* SessionPage measures the native reserved space, including overlay tracks. */
+  :is(.conversation-viewport, .conversation-scrollbar-probe) {
     scrollbar-width: auto;
-    /* The overlay viewport extends behind the header. Its default client region
-       preserves text input without subtracting the native header's drag area. */
+  }
+  .conversation-scrollbar-probe {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100px;
+    height: 100px;
+    overflow: scroll;
+    contain: strict;
+    visibility: hidden;
+    pointer-events: none;
   }
   .conversation-viewport[data-opening-layout-pending] {
     visibility: hidden;

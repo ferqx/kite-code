@@ -5,7 +5,7 @@ import {
   modelOutputReference,
 } from '../../model-output';
 import type { Store } from '../port';
-import type { StoredModelOutput, ToolCall } from '../types';
+import type { ArtifactReference, StoredModelOutput, ToolCall } from '../types';
 import { AgentError, type Json } from '../types';
 import { authorizationCheckCompletedResult } from './authorization-check';
 import { internalModelCompletedResult } from './internal-model';
@@ -49,6 +49,53 @@ export function modelOutputOf(value: Json): unknown {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value.modelOutput
     : undefined;
+}
+
+/** Bounded candidates only. The file reader must still verify the entire linked chain. */
+export function readModelOutputIndex(
+  db: SqliteOperations,
+  input: Parameters<Store['readModelOutputIndex']>[0],
+): ArtifactReference[] | null {
+  db.db.run('BEGIN');
+  try {
+    const session = sessionScope(db, input);
+    const execution = db.row('SELECT * FROM execution WHERE id=?', input.executionId);
+    if (!execution) throw new AgentError('execution_not_found');
+    const bound = identity(db, input, session, execution);
+    const kind = 'application/vnd.kite.model-output+json';
+    const rows = db.rows(
+      `SELECT r.id,r.blob_hash,b.size FROM blob_ref r JOIN blob b ON b.hash=r.blob_hash
+       WHERE r.owner_kind='execution' AND r.media_type='application/vnd.kite.model-output+json'
+       AND r.owner_id=? AND r.session_id=? AND r.subject_id=? AND r.origin_store_id=? LIMIT 513`,
+      bound.executionId,
+      bound.sessionId,
+      input.subjectId,
+      String(execution.origin_store_id),
+    );
+    const canBatch =
+      rows.length <= 512 &&
+      rows.reduce((bytes, row) => bytes + Number(row.size), 0) <= 12 * 1024 * 1024;
+    if (canBatch && !rows.some(({ id }) => id === input.headId))
+      throw new AgentError('model_output_invalid');
+    const refs = canBatch
+      ? rows.map(
+          (row): ArtifactReference => ({
+            id: String(row.id),
+            hash: String(row.blob_hash),
+            sessionId: bound.sessionId,
+            subjectId: input.subjectId,
+            storeId: String(execution.origin_store_id),
+            scope: { kind: 'execution', id: bound.executionId },
+            size: String(row.size),
+            mediaType: kind,
+          }),
+        )
+      : null;
+    db.db.run('COMMIT');
+    return refs;
+  } catch (error) {
+    return db.rollback(error);
+  }
 }
 
 export function getModelOutputSnapshot(

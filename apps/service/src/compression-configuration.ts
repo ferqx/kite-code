@@ -5,6 +5,7 @@ import {
   modelHistory,
 } from '@kite-ai/agent';
 import {
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
   estimateModelContext,
   modelInputCapacity,
   projectModelContext,
@@ -12,7 +13,7 @@ import {
 } from '@kite-ai/agent/context-estimate';
 import type { ModelTool } from '@kite-ai/ai';
 
-export const DEFAULT_CONTEXT_WINDOW_TOKENS = 256 * 1024;
+export { DEFAULT_CONTEXT_WINDOW_TOKENS } from '@kite-ai/agent/context-estimate';
 
 /** Host token/window policy; callbacks describe facts and perform no Provider or effect calls. */
 export interface SummaryCompressionOptions {
@@ -105,7 +106,11 @@ export function createSummaryCompressor(
               messages: input.messages,
               tools: input.tools ?? options.automatic!.tools ?? [],
             };
-            const projection = await projectModelContextAsync(request, input.tokenBaseline);
+            const projection = await projectModelContextAsync(
+              request,
+              input.tokenBaseline,
+              input.signal,
+            );
             if (!input.recoveringOverflow && projection.totalInputTokens < threshold) return false;
             const fixed = fixedContext(input);
             const retained = new Set((input.retainedMessages ?? []).map(retainedMessageKey));

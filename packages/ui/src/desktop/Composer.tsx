@@ -862,7 +862,9 @@ export function Composer(incoming: ComposerProps) {
         : '暂无缓存用量数据'
       : `缓存命中率 ${cacheHitPercentage}%，缓存命中 ${props.cacheMetrics!.cacheHitTokens} / ${cacheTokenTotal} tokens`;
   const fullPermissionPending = confirmingFull || props.fullPermissionRequest?.pending;
-  const permissionControl = (props.permission || props.sessionLoading) &&
+  const permissionControl = (props.permission ||
+    props.sessionLoading ||
+    props.readGate?.permission) &&
     props.onPermissionChange && (
       <PermissionSelector
         open={permissionMenuOpen}

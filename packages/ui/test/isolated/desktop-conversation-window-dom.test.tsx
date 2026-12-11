@@ -61,8 +61,9 @@ async function fixture(count = 220, holdAnimationFrames = false) {
   }
   const host = dom.window.document.getElementById('root')!;
   const rows = () => [...host.querySelectorAll<HTMLElement>('[data-conversation-entry-key]')];
+  let naturalRowHeight = 30;
   const rowHeight = (row: Element) =>
-    row.querySelector('[data-fixture-outputs], .turn-output-files') ? 85.25 : 30;
+    row.querySelector('[data-fixture-outputs], .turn-output-files') ? 85.25 : naturalRowHeight;
   let viewportHeight = 100;
   let viewportWidth = 800;
   if (holdAnimationFrames) {
@@ -74,6 +75,7 @@ async function fixture(count = 220, holdAnimationFrames = false) {
     (row.getAttribute('aria-hidden') === 'true' &&
       Number.parseFloat((row as HTMLElement).style.height)) ||
     rowHeight(row);
+  const readingColumnHeight = () => directRows().reduce((size, row) => size + occupied(row), 0);
   const isViewport = (node: HTMLElement) => node.classList.contains('conversation-viewport');
   const scrollPositions = new WeakMap<HTMLElement, number>();
   Object.defineProperties(dom.window.HTMLElement.prototype, {
@@ -86,7 +88,8 @@ async function fixture(count = 220, holdAnimationFrames = false) {
     clientHeight: {
       configurable: true,
       get() {
-        return isViewport(this) ? viewportHeight : 0;
+        if (isViewport(this)) return viewportHeight;
+        return this.classList.contains('reading-column') ? readingColumnHeight() : 0;
       },
     },
     clientWidth: { configurable: true, get: () => viewportWidth },
@@ -107,7 +110,7 @@ async function fixture(count = 220, holdAnimationFrames = false) {
     scrollHeight: {
       configurable: true,
       get() {
-        return isViewport(this) ? directRows().reduce((size, row) => size + occupied(row), 0) : 0;
+        return isViewport(this) ? readingColumnHeight() : 0;
       },
     },
     scrollTop: {
@@ -176,6 +179,9 @@ async function fixture(count = 220, holdAnimationFrames = false) {
     rows,
     render,
     viewport,
+    setRowHeight(height: number) {
+      naturalRowHeight = height;
+    },
     setViewportHeight(height: number) {
       viewportHeight = height;
     },
@@ -531,6 +537,7 @@ test('an in-progress return stages the saved rows and immediately follows its fr
 test('ordinary desktop history reserves all read row heights before the first wheel', async () => {
   const f = await fixture(60);
   try {
+    f.setViewportHeight(400);
     await f.render({ windowHistory: true });
     const viewport = f.viewport();
     const total = viewport.scrollHeight;
@@ -548,6 +555,36 @@ test('ordinary desktop history reserves all read row heights before the first wh
     await f.render({ messages: messages(61) });
     expect(viewport.scrollHeight).toBe(total + 30);
     expect(anchor.getBoundingClientRect().top).toBe(offset);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a few tall turns enter the viewport window at their measured heights and keep the reader', async () => {
+  const f = await fixture(12);
+  try {
+    f.setRowHeight(500);
+    await f.render({ windowHistory: true });
+    await f.scroll(2035);
+    const anchor = f.row('u-4')!;
+    expect(anchor.getBoundingClientRect().top).toBe(-35);
+    expect(f.rows()).toHaveLength(12);
+
+    await act(() => f.resize());
+    expect(f.row('u-4')).toBe(anchor);
+    expect(anchor.getBoundingClientRect().top).toBe(-35);
+    expect(f.viewport().scrollHeight).toBe(6000);
+    expect(f.row('u-0')).toBeUndefined();
+    expect(f.row('u-11')).toBeUndefined();
+
+    f.setViewportWidth(700);
+    f.setViewportHeight(175);
+    await act(() => f.resize());
+    expect(anchor.getBoundingClientRect().top).toBe(-35);
+    expect(f.viewport().scrollHeight).toBe(6000);
+    await f.scroll(f.viewport().scrollHeight);
+    expect(f.row('u-11')?.getBoundingClientRect().bottom).toBe(175);
+    expect(await f.selectAll()).toContain('History #0 marker.');
   } finally {
     await f.close();
   }

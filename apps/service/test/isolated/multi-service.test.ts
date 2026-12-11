@@ -3,11 +3,12 @@ import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime } from '@kite-ai/agent';
+import { AgentError, createRuntime } from '@kite-ai/agent';
 import { defineExtension } from '@kite-ai/agent/extensions';
 import { openSqliteStore, resolveProfile } from '@kite-ai/agent/sqlite';
 import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
 import { startService } from '../../src';
+import { createEventFeed } from '../../src/event-feed';
 import { createEventWatermark } from '../../src/event-watermark';
 
 async function assertBusinessInput(
@@ -268,10 +269,105 @@ test('a local write wakes every backed-off stream on the next timer turn', async
   }
 });
 
+test('the last closed stream cancels its shared watermark read', async () => {
+  jest.useFakeTimers();
+  const first = new AbortController();
+  const second = new AbortController();
+  const readSignal = Promise.withResolvers<AbortSignal>();
+  const watermark = createEventWatermark(
+    async (signal) => {
+      readSignal.resolve(signal);
+      return new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    },
+    () => false,
+  );
+  try {
+    const firstWait = watermark.next(first.signal);
+    const secondWait = watermark.next(second.signal);
+    jest.advanceTimersByTime(25);
+    const signal = await readSignal.promise;
+    first.abort();
+    expect(await firstWait).toBeUndefined();
+    expect(signal.aborted).toBe(false);
+    second.abort();
+    expect(await secondWait).toBeUndefined();
+    expect(signal.aborted).toBe(true);
+  } finally {
+    first.abort();
+    second.abort();
+    jest.useRealTimers();
+  }
+});
+
+test('disconnect and feed close cancel even an SSE read awaiting its baseline', async () => {
+  const inputs: AbortSignal[] = [];
+  const feed = createEventFeed(
+    {
+      async getChanges(_input, signal) {
+        inputs.push(signal!);
+        return new Promise<never>((_, reject) => {
+          signal!.addEventListener('abort', () => reject(signal!.reason), { once: true });
+        });
+      },
+      async getMetadata() {
+        throw new Error('unexpected metadata read');
+      },
+    },
+    () => false,
+  );
+  const url = 'http://127.0.0.1/v1/events?storeId=store';
+  const disconnected = new AbortController();
+  const reason = new Error('disconnected before SSE response');
+  const opening = feed.response(new Request(url, { signal: disconnected.signal }), () => {});
+  const shutdown = feed.response(new Request(url), () => {});
+  void shutdown.catch(() => {});
+  disconnected.abort(reason);
+  expect(inputs.map((signal) => signal.aborted)).toEqual([true, false]);
+  await expect(opening).rejects.toBe(reason);
+  await feed.close();
+  await expect(shutdown).rejects.toMatchObject({ code: 'service_draining' });
+  expect(inputs.map((signal) => signal.aborted)).toEqual([true, true]);
+  await expect(feed.response(new Request(url), () => {})).rejects.toMatchObject({
+    code: 'service_draining',
+  });
+  expect(inputs).toHaveLength(2);
+});
+
+test('a saturated SSE read closes at the last applied cursor without requesting a reset', async () => {
+  const metadata = {
+    storeId: 'store',
+    formatMajor: 1,
+    replayFloor: '0',
+    lastChangeCursor: '0',
+    engine: { version: 'fixture', sourceId: 'fixture' },
+  };
+  const feed = createEventFeed(
+    {
+      async getChanges() {
+        return { metadata, events: [] };
+      },
+      async getMetadata() {
+        throw new AgentError('storage_queue_full');
+      },
+    },
+    () => false,
+  );
+  const response = await feed.response(
+    new Request('http://127.0.0.1/v1/events?storeId=store'),
+    () => {},
+  );
+  const text = await response.text();
+  await feed.close();
+  expect(text).toContain('event: ready');
+  expect(text).not.toContain('event: reset');
+});
+
 test('idle streams share a watermark and resume scoped replay after a peer writes', async () => {
   const data = await pair();
   const pages = spyOn(data.runtimeB, 'getChanges');
-  const watermarks = spyOn(data.runtimeB, 'getMetadata');
+  const watermarks = spyOn(data.runtimeB, 'getEventWatermark');
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   try {
     const head = (await data.storeB.getMetadata()).lastChangeCursor;

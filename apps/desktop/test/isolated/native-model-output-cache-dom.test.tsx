@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Message, ModelOutputSnapshot } from '@kite-ai/client';
+import { parseDesktopMarkdown } from '@kite-ai/ui/desktop/markdown';
 import { JSDOM } from 'jsdom';
 import { act, useContext, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -24,6 +25,16 @@ test('resume-only context updates preserve the retained body while real read gat
   });
   const host = dom.window.document.getElementById('root')!;
   const root = createRoot(host);
+  let visibility: IntersectionObserverCallback | undefined;
+  Object.defineProperty(dom.window, 'IntersectionObserver', {
+    value: class {
+      constructor(callback: IntersectionObserverCallback) {
+        visibility = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  });
   const message: Message = {
     id: 'message',
     sessionId: 'session',
@@ -34,6 +45,16 @@ test('resume-only context updates preserve the retained body while real read gat
     content: 'Retained original body',
   };
   let bodyRenders = 0;
+  let sourceReads = 0;
+  const searchReader = {
+    scope: 'session/execution',
+    executionId: 'execution',
+    live: false,
+    async read() {
+      sourceReads++;
+      return undefined;
+    },
+  };
   const renderText = (text: string) => {
     bodyRenders++;
     return <p>{text}</p>;
@@ -46,7 +67,14 @@ test('resume-only context updates preserve the retained body while real read gat
       root.render(
         <ConversationActivityContext value={{ resume, readActive }}>
           <Resume />
-          <NativeModelOutputMessage message={current} storeId="store" renderText={renderText} />
+          <article className="message">
+            <NativeModelOutputMessage
+              message={current}
+              storeId="store"
+              renderText={renderText}
+              searchReader={searchReader}
+            />
+          </article>
         </ConversationActivityContext>,
       ),
     );
@@ -59,6 +87,25 @@ test('resume-only context updates preserve the retained body while real read gat
     expect(host.querySelector('[data-resume]')?.textContent).toBe('1');
     await render(2, true);
     expect(bodyRenders).toBeGreaterThan(initial);
+    expect(sourceReads).toBe(0);
+    await act(async () => {
+      const rect = new dom.window.DOMRect(0, 0, 100, 100);
+      visibility!(
+        [
+          {
+            boundingClientRect: rect,
+            intersectionRatio: 1,
+            intersectionRect: rect,
+            isIntersecting: true,
+            rootBounds: rect,
+            target: host.querySelector('article')!,
+            time: 0,
+          },
+        ],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(sourceReads).toBe(1);
     const readable = bodyRenders;
     await render(3, false);
     expect(bodyRenders).toBeGreaterThan(readable);
@@ -241,6 +288,145 @@ test('Native automatically renders the verified reply and retains exact copy DOM
   } finally {
     await act(async () => root.unmount());
     accounting.restore();
+    restoreLayout();
+    dom.window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('verified replies stay visible while the shared Agent Worker recovers formats for every row', async () => {
+  type FormatJob = { id: number; text: string };
+  const workers: FormatWorker[] = [];
+  class FormatWorker {
+    readonly messages: FormatJob[] = [];
+    onmessage?: (event: { data: unknown }) => void;
+    onerror?: () => void;
+    stopped = false;
+
+    constructor() {
+      workers.push(this);
+    }
+
+    postMessage(input: FormatJob) {
+      this.messages.push(input);
+    }
+
+    terminate() {
+      this.stopped = true;
+    }
+
+    finish(job: FormatJob) {
+      this.onmessage?.({ data: { ...job, tree: parseDesktopMarkdown(job.text) } });
+    }
+  }
+
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  const restoreLayout = prepareDesktopDom(dom);
+  const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT', 'Worker'] as const;
+  const previous = keys.map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    Worker: FormatWorker,
+  });
+  const host = dom.window.document.getElementById('root')!;
+  const root = createRoot(host);
+  const replies = [1, 2, 3].map((index) => {
+    const content = [
+      '|标题|内容|',
+      '|---|---|',
+      `|项目|正文 ${index}|`,
+      '',
+      '长内容 '.repeat(2200),
+    ].join('\n');
+    const contentBytes = String(new TextEncoder().encode(content).length);
+    const identity = {
+      storeId: 'format-recovery-store',
+      sessionId: 'format-recovery-child',
+      runId: `run-${index}`,
+      executionId: `reply-${index}`,
+    };
+    const message: Message = {
+      id: `message-${index}`,
+      sessionId: identity.sessionId,
+      runId: identity.runId,
+      seq: String(index),
+      role: 'assistant',
+      status: 'complete',
+      content: 'PREVIEW',
+      outputBody: {
+        kind: 'model_output',
+        executionId: identity.executionId,
+        complete: true,
+        contentBytes,
+        reasoningBytes: '0',
+        toolCallCount: 0,
+      },
+    };
+    const snapshot: ModelOutputSnapshot = {
+      ...identity,
+      rootSessionId: 'parent',
+      originCommandId: 'command',
+      rootWorkCommandId: 'command',
+      rootWorkSeq: '1',
+      attempt: 1,
+      status: 'succeeded',
+      bodyHash: 'a'.repeat(64),
+      bodyBytes: '1',
+      contentBytes,
+      reasoningBytes: '0',
+      snapshotCursor: '1',
+      output: { content, reasoning: '', toolCalls: [], complete: true },
+    };
+    return { message, snapshot };
+  });
+  try {
+    await act(async () =>
+      root.render(
+        replies.map(({ message, snapshot }) => (
+          <NativeModelOutputMessage
+            key={message.id}
+            message={message}
+            storeId={snapshot.storeId}
+            verifiedSnapshot={snapshot}
+          />
+        )),
+      ),
+    );
+    const boxes = [...host.querySelectorAll('.message-markdown')];
+    const rawText = replies.map(({ snapshot }) => snapshot.output.content);
+    expect(boxes.map((element) => element.textContent)).toEqual(rawText);
+    expect(workers[0]?.messages.map(({ text }) => text)).toEqual(rawText.slice(0, 1));
+    await act(async () => workers[0]!.onerror!());
+    expect(workers[0]?.stopped).toBe(true);
+    expect(boxes.map((element) => element.textContent)).toEqual(rawText);
+
+    const recovered = workers[1]!;
+    expect(recovered.messages.map(({ text }) => text)).toEqual(rawText.slice(1, 2));
+    await act(async () => recovered.finish(recovered.messages[0]!));
+    await act(async () => recovered.finish(recovered.messages[1]!));
+    expect(boxes.map((element) => !!element.querySelector('table'))).toEqual([false, true, true]);
+
+    await act(async () => {
+      const deadline = performance.now() + 1000;
+      while (recovered.messages.length < 3 && performance.now() < deadline) await Bun.sleep(10);
+      expect(recovered.messages[2]?.text).toBe(rawText[0]);
+      recovered.finish(recovered.messages[2]!);
+    });
+    expect(boxes.map((element) => element.querySelector('td:last-child')?.textContent)).toEqual([
+      '正文 1',
+      '正文 2',
+      '正文 3',
+    ]);
+    expect(host.textContent).not.toContain('PREVIEW');
+  } finally {
+    await act(async () => root.unmount());
     restoreLayout();
     dom.window.close();
     for (const [key, descriptor] of previous) {

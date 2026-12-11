@@ -1,5 +1,11 @@
 # 通用 Agent 新执行边界
 
+配套 Desktop 以 Run 为单位持有独立 Agent Loop Worker。模型上下文留在原 Service 所有者，Worker 通过作用域内事件推进模型、工具、检查点和取消。Windows 已授权的存档文件工作由所属 Run Worker 执行，登记仍由原 Store 核实并提交。主、子会话沿各自的只读 SQLite 队列读取，已核对的 Session 层级可直接路由后续游标。参与展示的 Agent 使用各自的 Web Worker 准备消息和 Markdown，主、子消息树由同一窗口 Renderer 提交布局和交互。子详情的已读正文、分组和锚点沿原会话身份展示。 [Service 调度](../../apps/service/README.md#配套桌面的会话执行与读取) · [Desktop 接入](../../apps/desktop/README.md#native-当前会话环境信息与子详情)
+
+Run Worker 退出会取消所属的在途主机效果，由原 Service 等结算并释放许可。只读 SQLite Worker 退出后，在确认终止和原租约释放后重建同 Store 的连接。SQLite 写入失联按原回执恢复。已绑定的子详情可以通过独立已提交事件宿主冷读窗口和按原游标续读。 [读取与回收](../../packages/agent/src/storage/README.md#桌面会话读队列) · [独立读宿主](../../apps/service/src/desktop-event-host.ts)
+
+展示 Worker 各自管理所属会话的有界等待、取消和空闲回收。主子模型历史准备使用独立 WAL 读队列。Service 在核实估算输入后，用共享有界计算 Worker 执行纯分词和分类，给压缩计算优先取得下一位置。事件读取消时，SQLite 已投递请求仍等待回执或线程退出。权限、Provider 和工具效果沿原宿主，写入由单一 SQLite writer 提交。 [Desktop 生命周期](../../apps/desktop/README.md#native-当前会话环境信息与子详情) · [Service 生命周期](../../apps/service/README.md#配套桌面的会话执行与读取)
+
 Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，完整权限／交互／活动目标准入仍由原完整 Snapshot 提供。两者不能混合成新的操作证明；Run／Execution 或相关控制变化必须撤销旧准确目标。投影按连接 generation、Store、Session、Workspace、viewSelection 和 historyEpoch 隔离，更高 cursor 可表达同 Run 的明确恢复；终态不等待辅助读取，活动动画仍需准确热 owner 资格。实现候选及当前有限验证归 [Desktop owner](../../apps/desktop/README.md#执行观察与操作准入)，不新增公开协议版本或业务 writer。
 
 本机目录不可用时，桌面项目行的灰显来自本机目录观察。已有根会话沿原身份提交普通输入、手动压缩和权限模式修改。已保存附件通过原会话绑定及摘要核验读取。网页审批沿原工具请求、审批和当前权限派发。冷恢复从同一已验证的原执行前沿读取未消费审批，只为原待派发的内置网页读取和独立搜索重建绑定。同一批次未派发的其他调用按原身份记录目录不可用，已派发的未结调用仍走原恢复校验。实际项目文件、Shell 和依赖工作区的 MCP 效果仍需验证原目录与权限。[Service owner](../../apps/service/README.md#配置准备清理交接)
@@ -49,9 +55,11 @@ Native 消息历史在完整基线之后，可按 `message_changes` 能力用持
 
 桌面配对 Service 以 `conversation_window` 提供同一 SQLite 读取事务中的有界消息页和关联展示证据。Client 校验原 Store、会话、选定上下文、父子身份、页游标和原消息与执行的关系。Main 仅把核实后的展示事实交给 Renderer。窗口的快照游标记录取数时点，完整基线和变更的覆盖仍由原持久游标负责。恢复、授权和操作分别使用各自的原入口。[Desktop](../../apps/desktop/README.md#大会话首次构建) · [Store](../../packages/agent/src/storage/README.md#消息历史变更读取)
 
-主、子会话共用窗口身份校验、持久变更批次校验和消息合并。窗口读取水位与续读游标来自同一会话状态。展示范围根据已核实的页边界和缓存连续前缀确定，随可读消息保存。首个主会话窗口已覆盖固定水位时直接发布完整基线。子详情先核实原派发及父子范围，可在控制复核期间发布已覆盖起点的只读窗口。正文续读发布已覆盖的变更批次，独立于完整历史、目录和工具权限复核。来自较早水位的完整快照接管时保留已应用的正文变更。游标失效保留已读内容并重新校准。[Desktop](../../apps/desktop/README.md#大会话首次构建)
+主、子会话共用窗口身份校验、持久变更批次校验和消息合并。窗口读取水位与续读游标来自同一会话状态。可基于已核实的目录项并行读取窗口及当前身份，发布前按原 View 的水位或准确子派发核实。展示范围根据已核实的页边界和缓存连续前缀确定，随可读消息保存。首个主会话窗口已覆盖固定水位时直接发布完整基线。子详情可在控制复核期间发布已覆盖起点的只读窗口。正文续读发布已覆盖的变更批次，独立于完整历史、目录和工具权限复核。来自较早水位的完整快照接管时保留已应用的正文变更。游标失效保留已读内容并重新校准。[Desktop](../../apps/desktop/README.md#大会话首次构建)
 
 主、子首窗可在固定消息水位按原 Run 的开场输入扩展连续读取范围。开场输入和连续页覆盖独立表达。父会话重新选择期间，Main 可为当前连接及当前选中根开放准确派发的子首窗和游标读取。每次申请都向 Service 核父会话与载体身份，跨代次的读取释放原作用域。原模型全文沿 Main 绑定派发、上下文选择及消息身份的有限读取接管。目录、文件、Fork 和执行权限沿各自当前观察核对。[Desktop](../../apps/desktop/README.md#大会话首次构建)
+
+Windows 配套 Service 的普通可搬移模型流可从原派发获得精确绑定的正文提交端口。该端口沿唯一 SQLite writer 核对当前 owner、原 Run、执行和已提交前缀，关闭和取消沿原身份失效。已提交通知和已绑定的子详情增量通过只读宿主续读。Run 终态提交和派生估算分别结算。模型历史和估算各自的只读队列核实所选原始分块与归档引用，文件读取沿原完整性校验。 [配套 Service](../../apps/service/README.md#配套桌面的会话执行与读取) · [未完设计](../plans/2026-12-11-desktop-conversation-critical-path.md)
 
 Web 经 Cookie 网关取得当前 View 并核实归属和读取资格后，可先展示该会话上次已核实的完整历史。随后读取有界变更，或在完整读取预计请求更少时重新建立基线。更新后的历史在核完全部分页后发布，失败或撤权按当前读取结果处理。旧网关沿用完整分页校验。TUI 保持原读取路径。完整合同和实际证据归[Store](../../packages/agent/src/storage/README.md#消息历史变更读取)、[Client](../../packages/client/README.md#消息历史增量)、[Native](../../apps/desktop/README.md)及[Web](../../apps/web/README.md)。
 
@@ -430,7 +438,7 @@ Context 只读准入核当前 Store，`resultSources.originStoreId` 则保留真
 
 每次 Fork 都建立独立根会话。新的 `session.create` 保存直接来源的 selection 和切点。来源可以是原会话或既有分支，历史不复制 Run、Execution、owner 或 grant；完整轮次的 Run 只按原身份封存为只读轨迹证据。SQL 出处链核 creator、subject、role、status、source 和 parts，公开 `originMessage` 与正文使用原范围。可信 omit/copy/rebuild 在构造时封存，最终同事务核 namespace 键集、revision、raw、origin、selection，并发布 Session、消息和回执。`readForkRecordSources` 仍是要求 live source stamps 的 records 观察。Native 的会话写入等待状态按 Store 和来源 Session 归属，其他会话可独立写入，未知结果只查原命令。[桌面入口](../../apps/desktop/README.md#native-会话管理与分支)
 
-显式`sourceReads:'declared'`可由纯rebuild规则声明有限actual execution/ref或已封存subset，Host自动核Tool实际Model闭包、全文/媒体EOF，Fork finalSQL核原完整group静止及metadata/ref proof。当前anchor的`openForkSourceProjection`只在callback生命周期内读精确原Execution/Run/Model/媒体与完整selected aliases，不依赖后来mutable source head，也不扩普通reader或授权。Action bindings由最终SQL自动复核，Ask后drift零adapter；业务完整snapshot与point资格归各leaf。预算和实际资格见[Fork owner](../../packages/agent/src/extensions/fork/README.md)及[实施取舍](../../.agents/notes/implemented/architecture/2026-10-03-sealed-readonly-fork-sources.md)。派生provenance普通CAS不能清除，不能取得原计划/义务/operation执行权；原Command GET不重跑规则。
+显式`sourceReads:'declared'`可由纯rebuild规则声明有限actual execution/ref或已封存subset。Host核Tool实际Model闭包、全文/媒体EOF，最终SQL核主／子会话的活动Run以及准确来源的终态、metadata与ref proof。未结算或未知的声明来源只省略依赖它的重建。当前anchor的`openForkSourceProjection`只在callback生命周期内读精确原Execution/Run/Model/媒体与完整selected aliases。Action bindings由最终SQL自动复核，Ask后drift零adapter。派生provenance普通CAS保留，执行资格仍由原权限规则决定。 [Fork owner](../../packages/agent/src/extensions/fork/README.md) · [实施取舍](../../.agents/notes/implemented/architecture/2026-12-11-fork-active-turn-admission.md)
 
 Session rename/delete 为原 root creator 的 Decimal64 控制 CAS。原命令返回保存的提交快照，不用当前标题替换旧回执。删除同事务保存整组 tombstone、真实 deletedAt、停止边界，Runtime 只通知其实际拥有对象停止。`delete_requested/stopConfirmed:false` 保留未确认与 unknown，目录隐藏不等于物理清理或撤回外部效果。Native 左栏按 Main 已核对的目录行和新鲜 view 接纳改名、删除，复用该 CAS；同窗口的未知回执只查询原 Command。第二 Runtime 删除及 HTTP 丢回复见 Agent/Client 证据。Workspace 批量移除现一次事务核所有根主体并保存整组 tombstone、停止边界与现有 metadata 中闭合原 receipt；目录隐藏、迟到新工作拒绝，不逐条等待。Native 默认保留的原生确认后先持久保存原申请，仅 POST 一次；冷申请与 unknown 只具原 Store／主体／Workspace／Command GET 资格。空间和单会话执行组的正文清理沿显式离线维护，存活Fork及其他未清理会话的真实关系依赖保留来源；安装维护和完整恢复资格仍未闭合，负责实现与证据见[Store owner](../../packages/agent/src/storage/sqlite/session-management/README.md)和[Native owner](../../apps/desktop/README.md#native-空间批量移除)。
 

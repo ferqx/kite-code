@@ -468,6 +468,8 @@ function directorySessionError(code?: string) {
       return '会话状态已变化，请重新核对。';
     case 'session_mutation_pending':
       return '请先查询上一项会话操作的结果。';
+    case 'context_execution_unsettled':
+      return '会话或子 Agent 正在运行，结束后可以创建分支。';
     case 'permission_denied':
       return '当前用户无权修改此会话。';
     default:
@@ -954,6 +956,11 @@ function NativeDesktopContent({
   >();
   const [childHistoryPresented, setChildHistoryPresented] = useState<typeof activeChildTab>();
   const requestedChildTab = useRef(activeChildTab);
+  const pendingChildOpen = useRef<{ key: string; requestId: number } | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (childTabRequest?.requestId === pendingChildOpen.current?.requestId)
+      pendingChildOpen.current = undefined;
+  }, [childTabRequest]);
   const [shellTabRequest, setShellTabRequest] = useState<
     SessionShellTabRequest & { parent: string }
   >();
@@ -2427,6 +2434,10 @@ function NativeDesktopContent({
           } else childReader.current.advanceChild(event);
           return;
         }
+        if (event.kind === 'context.estimateReady') {
+          updateContextEstimate(event);
+          return;
+        }
         const nonce = viewIntent.current,
           epoch = readLifecycle.current.epoch;
         void refresh().catch((cause) => {
@@ -2759,12 +2770,15 @@ function NativeDesktopContent({
     }),
     [browserDraft, browserRestoreScope],
   );
+  const draftViewReady =
+    !!displayedSelection && !!historyState.window && historyState.phase !== 'unavailable';
   const sessionLoading =
     selectionHandoff ||
     (!state?.callerUnavailable &&
       !state?.backgroundUnavailable &&
       !(state?.selection?.permissionUnavailable && !state.selection.viewLoading) &&
-      (!!state?.selection?.viewLoading || historyState.phase === 'loading'));
+      ((!!state?.selection?.viewLoading && !draftViewReady) ||
+        (historyState.phase === 'loading' && !historyState.window)));
   const sessionUnavailable =
     (state?.selection?.permissionUnavailable && !state.selection.viewLoading) ||
     state?.backgroundUnavailable ||
@@ -3083,12 +3097,52 @@ function NativeDesktopContent({
   }
   const childDisplay = childRoot.current;
   const childParent = JSON.stringify([childDisplay?.storeId, childDisplay?.rootSessionId]);
+  const openChildTab = (
+    sessionId: string,
+    executionId: string,
+    title: string,
+    childAgentIdentity?: string,
+    report?: { runId?: string },
+  ) => {
+    const matches = (tab?: SessionChildTarget & { parent: string }) =>
+      tab?.parent === childParent && tab.sessionId === sessionId && tab.executionId === executionId;
+    const visible = matches(requestedChildTab.current);
+    const key = JSON.stringify([childRootGeneration, childParent, sessionId, executionId]);
+    // Re-selecting the visible tab keeps its current reader and DOM.
+    if (!report && (visible || pendingChildOpen.current?.key === key)) return;
+    if (!visible) beginChildReading.current?.(sessionId, executionId);
+    const requestId = ++executionTabSequence.current;
+    pendingChildOpen.current = { key, requestId };
+    const reportFocus = report && { requestId, ...report };
+    setChildTabRequest({
+      parent: childParent,
+      requestId,
+      sessionId,
+      executionId,
+      title,
+      childAgentIdentity,
+      reportFocus,
+    });
+  };
   const pauseParentHistoryMetadata =
     !!selection?.canReadHistoryPreviews &&
     activeChildTab?.parent === childParent &&
     !activeChildTab.cached &&
     activeChildTab !== childHistoryPresented;
   const [environmentVisible, setEnvironmentVisible] = useState(false);
+  const usagePresentationScope =
+    displayedSelection?.canReadHistoryPreviews && !settingsOpen && !utilityView && !pendingReading
+      ? JSON.stringify([
+          state?.generation,
+          displayedSelection.storeId,
+          displayedSelection.session.id,
+          displayedSelection.viewSelection ?? displayedSelection.viewGeneration,
+          state?.historyEpoch ?? 0,
+        ])
+      : undefined;
+  const [usagePresentation, setUsagePresentation] = useState<string>();
+  const deferOpeningMetadata =
+    !!usagePresentationScope && usagePresentationScope !== usagePresentation;
   const outputFiles = useNativeOutputFiles({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -3100,8 +3154,9 @@ function NativeDesktopContent({
     pendingReading,
     display: state?.outputFilesDisplay,
     openingOutputs: historyState.window?.openingOutputs,
-    readBaselineOutputs: canReadSavedOutputs,
+    readBaselineOutputs: canReadSavedOutputs && !deferOpeningMetadata,
     referencesVisible: !!displayedSelection && environmentVisible && !settingsOpen,
+    deferSourceRead: deferOpeningMetadata,
     available:
       !state?.backgroundUnavailable &&
       !(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
@@ -3414,7 +3469,7 @@ function NativeDesktopContent({
     childPaused: settingsOpen || (!childReading && selectionHandoff),
     preview: environmentPreview,
     revision: state?.selectedEnvironmentRevision ?? state?.environmentRevision ?? 0,
-    holdDirectory: pauseParentHistoryMetadata,
+    holdDirectory: pauseParentHistoryMetadata || (!environmentVisible && deferOpeningMetadata),
     unavailable:
       state?.environmentReadUnavailable ??
       !!(
@@ -3441,17 +3496,7 @@ function NativeDesktopContent({
     onChanged: async () => {
       await refresh().catch(() => {});
     },
-    onOpenChild: (sessionId, executionId, title, childAgentIdentity) => {
-      beginChildReading.current?.(sessionId, executionId);
-      setChildTabRequest({
-        parent: childParent,
-        requestId: ++executionTabSequence.current,
-        sessionId,
-        executionId,
-        title,
-        childAgentIdentity,
-      });
-    },
+    onOpenChild: openChildTab,
     onOpenShell: (executionId, title) => {
       setShellTabRequest({
         parent: childParent,
@@ -4009,17 +4054,6 @@ function NativeDesktopContent({
       sessionRecovery.current.close();
     };
   }, []);
-  const usagePresentationScope =
-    displayedSelection?.canReadHistoryPreviews && !settingsOpen && !utilityView && !pendingReading
-      ? JSON.stringify([
-          state?.generation,
-          displayedSelection.storeId,
-          displayedSelection.session.id,
-          displayedSelection.viewSelection ?? displayedSelection.viewGeneration,
-          state?.historyEpoch ?? 0,
-        ])
-      : undefined;
-  const [usagePresentation, setUsagePresentation] = useState<string>();
   const onOpeningNeedsHistory = useCallback(
     (needed: boolean) => {
       if (usagePresentationScope)
@@ -4037,9 +4071,7 @@ function NativeDesktopContent({
       current = false;
     };
   }, [usagePresentationScope]);
-  const pauseUsageReads =
-    pauseParentHistoryMetadata ||
-    (!!usagePresentationScope && usagePresentationScope !== usagePresentation);
+  const pauseUsageReads = pauseParentHistoryMetadata || deferOpeningMetadata;
   const cacheMetrics = useNativeCacheMetrics({
     bridge,
     suspended: settingsOpen,
@@ -4084,6 +4116,7 @@ function NativeDesktopContent({
     modelBindingDigest: contextModel?.modelBindingDigest,
     modelContextWindow: contextModel?.contextWindowTokens,
   });
+  const updateContextEstimate = useEffectEvent(contextUsage.estimateReady);
   const usageLoadingAvailable =
     !state?.callerUnavailable &&
     !state?.backgroundUnavailable &&
@@ -5565,11 +5598,6 @@ function NativeDesktopContent({
         await readDirectory().catch(() => {});
         if (page === pageIntent.current && isCurrentRead(target.generation, target.epoch, nonce))
           await report(() => select(submission.newSessionId!), true, '打开新分支');
-      } else if (
-        submission.phase === 'failed' &&
-        submission.error === 'context_execution_unsettled'
-      ) {
-        showOperationMessage('会话还有未结算的任务，完成后可以创建分支。');
       } else {
         showSessionMutationResult(submission);
       }
@@ -10099,8 +10127,6 @@ function NativeDesktopContent({
     !selection.viewLoading &&
     historyState.phase === 'complete' &&
     !directory?.unavailable;
-  const messageActionsBlocked =
-    !messageReadAvailable || !!activeExecutionRun || executionUnconfirmed;
   const editBlockReason = useMemo(() => {
     if (!messageReadAvailable) return '会话记录暂不可用。请等记录恢复后再重发。';
     if (executionUnconfirmed) return '当前会话的执行状态待核实。请稍后再试。';
@@ -10138,12 +10164,10 @@ function NativeDesktopContent({
       showOperationMessage('分支创建结果待确认，可从原消息或项目栏查询。');
     else if (submission.phase === 'failed') {
       showOperationMessage(
-        submission.error === 'context_execution_unsettled'
-          ? '会话还有未结算的任务，完成后可以创建分支。'
-          : submission.error === 'context_boundary_invalid' ||
-              submission.error === 'context_boundary_unpaired'
-            ? '这条消息当前不能作为分支切点。'
-            : directorySessionError(submission.error),
+        submission.error === 'context_boundary_invalid' ||
+          submission.error === 'context_boundary_unpaired'
+          ? '这条消息当前不能作为分支切点。'
+          : directorySessionError(submission.error),
       );
     }
   }
@@ -10152,8 +10176,7 @@ function NativeDesktopContent({
     if (!scope || !forkScope || !canForkMessage || messageForkFlights.current.has(forkScope))
       return;
     const previous = forkToQuery(message.id);
-    if (!previous && (messageActionsBlocked || sessionMutationUnsettled || messageEditor.draft))
-      return;
+    if (!previous && sessionMutationUnsettled) return;
     const epoch = readLifecycle.current.epoch,
       nonce = viewIntent.current;
     const current = () =>
@@ -10349,16 +10372,8 @@ function NativeDesktopContent({
   ) => {
     if (!childNavigationAvailable || !selection || selected.current !== selection.session.id)
       return;
-    beginChildReading.current?.(sessionId, executionId);
-    const requestId = ++executionTabSequence.current;
-    setChildTabRequest({
-      parent: childParent,
-      requestId,
-      sessionId,
-      executionId,
-      title,
-      childAgentIdentity: JSON.stringify([selection.storeId, sessionId]),
-      reportFocus: { requestId, ...(runId ? { runId } : {}) },
+    openChildTab(sessionId, executionId, title, JSON.stringify([selection.storeId, sessionId]), {
+      ...(runId ? { runId } : {}),
     });
   };
   const openResultChild = (messageId: string, executionId: string) => {
@@ -11039,7 +11054,6 @@ function NativeDesktopContent({
       ? [
           ...sharedHistoryFacts,
           editBlockReason,
-          messageActionsBlocked,
           canForkMessage,
           plainPrefix,
           ...outputFiles.plainTurnFacts,
@@ -11057,8 +11071,6 @@ function NativeDesktopContent({
             sessionMutationUnsettled,
             messageForkPending,
             forkToQuery(row.id)?.intent.commandId,
-            messageActionsBlocked,
-            !!messageEditor.draft,
           );
         if (row.role === 'user' && editableUserMessage(original)) {
           facts.push(editBlockReason, editorScope?.sessionId, !!messageEditor.draft);
@@ -11530,11 +11542,7 @@ function NativeDesktopContent({
               <MessageForkButton
                 pending={pending}
                 querying={querying}
-                disabled={
-                  !!messageForkPending ||
-                  (!querying &&
-                    (messageActionsBlocked || sessionMutationUnsettled || !!messageEditor.draft))
-                }
+                disabled={!!messageForkPending || (!querying && sessionMutationUnsettled)}
                 onClick={() => void forkFromMessage(message)}
               />
             )}
@@ -11561,6 +11569,7 @@ function NativeDesktopContent({
           historyState.phase !== 'unavailable' &&
           !selection.permissionUnavailable;
         return renderNativeReasoning({
+          storeId: selection?.storeId,
           // Transport revalidation retires the reader, not the already verified display body.
           scope: JSON.stringify([replyDisplayScope, reasoningAccessEpoch]),
           readEpoch: state.historyEpoch,
@@ -11918,42 +11927,47 @@ function NativeDesktopContent({
           );
         },
       }}
-      renderChildSession={({ sessionId, executionId, onTitleChange }) => (
-        <NativeChildDetail
-          bridge={bridge}
-          imagePreviews={imageDrafts.previews}
-          child={environment.childForTab(sessionId, executionId)}
-          generation={state?.generation ?? generation.current}
-          storeId={childDisplay?.storeId ?? ''}
-          sessionId={sessionId}
-          executionId={executionId}
-          reportFocus={
-            childTabRequest?.parent === childParent &&
-            childTabRequest.sessionId === sessionId &&
-            childTabRequest.executionId === executionId
-              ? childTabRequest.reportFocus
-              : undefined
-          }
-          onReportFocused={completeChildReportFocus}
-          onOpeningNeedsHistory={environment.setChildOpeningNeedsHistory}
-          executionUnconfirmed={executionUnconfirmed}
-          readActive={
-            !settingsOpen &&
-            childReadAvailable &&
-            (!!childReading ||
-              (!!selection && selected.current === selection.session.id && !directory?.unavailable))
-          }
-          onTitleChange={onTitleChange}
-          readingCache={childReadings.current}
-          renderTurnOutputs={(turn, opening) =>
-            outputFiles.renderChildTurnOutputs(sessionId, turn, opening)
-          }
-          turnOutputFacts={(turnId, opening) =>
-            outputFiles.turnOutputFacts(sessionId, turnId, opening)
-          }
-          writeClipboardText={window.kiteNative?.writeClipboardText}
-        />
-      )}
+      renderChildSession={({ sessionId, executionId, onTitleChange }) => {
+        const requested =
+          childTabRequest?.parent === childParent &&
+          childTabRequest.sessionId === sessionId &&
+          childTabRequest.executionId === executionId
+            ? childTabRequest
+            : undefined;
+        const reportFocus = requested?.reportFocus;
+        return (
+          <NativeChildDetail
+            bridge={bridge}
+            imagePreviews={imageDrafts.previews}
+            child={environment.childForTab(sessionId, executionId)}
+            generation={state?.generation ?? generation.current}
+            storeId={childDisplay?.storeId ?? ''}
+            sessionId={sessionId}
+            executionId={executionId}
+            reportFocus={reportFocus}
+            onReportFocused={completeChildReportFocus}
+            onOpeningNeedsHistory={environment.setChildOpeningNeedsHistory}
+            executionUnconfirmed={executionUnconfirmed}
+            readActive={
+              !settingsOpen &&
+              childReadAvailable &&
+              (!!childReading ||
+                (!!selection &&
+                  selected.current === selection.session.id &&
+                  !directory?.unavailable))
+            }
+            onTitleChange={onTitleChange}
+            readingCache={childReadings.current}
+            renderTurnOutputs={(turn, opening) =>
+              outputFiles.renderChildTurnOutputs(sessionId, turn, opening)
+            }
+            turnOutputFacts={(turnId, opening) =>
+              outputFiles.turnOutputFacts(sessionId, turnId, opening)
+            }
+            writeClipboardText={window.kiteNative?.writeClipboardText}
+          />
+        );
+      }}
       fileChangesContent={
         retainedChangesPreview
           ? (closeButton) => (
@@ -12754,10 +12768,12 @@ function NativeDesktopContent({
                       permissionChanging ||
                       imageDrafts.blocked(imageScope(selection.storeId, selection.session.id)) ||
                       (!nextModelReady && !localWorktreeExit) ||
-                      historyState.phase !== 'complete' ||
+                      (historyState.phase !== 'complete' && !draftViewReady) ||
                       !!selection.viewLoading,
                     permission: !permissionHistoryReady,
-                    cancel: historyState.phase !== 'complete' || !!selection.viewLoading,
+                    cancel:
+                      (historyState.phase !== 'complete' && !draftViewReady) ||
+                      !!selection.viewLoading,
                   },
                   sessionLoading,
                   sending,

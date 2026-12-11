@@ -4,6 +4,10 @@ Shell最终文件沿[宿主输出收集](src/business/output-collection.README.m
 
 Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [原生平台端口](src/platform/README.md)
 
+配套桌面为每个活动 Run 持有一个执行共用 Loop 的 [Agent Loop Worker](src/run-loop-thread.ts)。模型请求及已恢复的原请求留在 Run 所有者，经事件交接长度续接、当前模型决策和准确工具调用身份。Tool 授权、批次准入和结算沿原绑定，已封存的回执按原身份交给恢复流程。取消会通知所属线程与在途批次，退出前等待已派发的效果结算。 [独立执行与恢复回归](test/isolated/execution/run-loop-thread.test.ts)
+
+Windows 配套桌面的 Run Worker 执行已核实引用的存档整读、在内存准入内的块发布及分段模型请求归档。ArtifactStore 持有准入预算和原 Store 作用域，线程核对物理路径、安全描述符、完整字节及摘要，整读以可转移字节返回。SQLite 写入端拿到原物理发布结果后独立核验并登记引用。线程丢失时拒绝未确认的文件工作，受影响 Run 沿既有失败与清理门禁处理。流式读取及超过内存准入而落盘的发布仍由原 ArtifactStore 路径管理。 [ArtifactStore](src/artifacts.ts) · [文件执行](src/storage/worker/run-file-effects.ts) · [存档回归](test/isolated/artifacts/stream.test.ts)
+
 默认命名使用一个受管detached Job和[自动标题元数据事务](src/storage/README.md#session-标题写入)，独立于主Run完成和业务模型额度；标题写入不推进执行控制修订，未知、原收据和真实清理各沿准确来源收口。当前职责与验证见[入口与职责](#入口与职责)，持久取舍见[独立命名决定](../../.agents/notes/implemented/architecture/2026-11-09-detached-session-title-metadata.md)。
 
 [Trajectory owner](src/trajectory/README.md)已接原业务事务的不可变历史事实、固定上界的无状态分页及 typed Evidence；模型输入／输出、Files 原 receipt、Job 有界预览均按原版本读取，恢复保原来源。Service 的独立 Trace 消费不进入业务 ExtensionHost；原生命周期通知与 Session Logs 保持各自合同。
@@ -209,6 +213,8 @@ Model 的 start/end 均绑定该次实际冻结 Step；Run 的 start/end 均绑�
 [真实 SQLite 回归](test/isolated/extensions/lifecycle-observers.test.ts)覆盖开始/结束 ACK 屏障、注册顺序、child 无业务钩子重入、成功/失败/取消/拒绝、模型重试、原 Run/Step 版本绑定、冻结与脱敏、慢/异常观察和冷读零重放；[真实进程退出后的恢复](test/isolated/extensions/lifecycle-recovery.test.ts)核原 Run start 与已结算 Model 不重发；[队列测试](test/lifecycle-observers.test.ts)核有限压力、交付顺序和关闭丢弃。旧 `runLifecycle.prepare` 迁移至两个 before 回调；曾使用的 `afterModel/afterRun` 统一为 `onModelEnd/onRunEnd`，不保留双入口。原 `before_start/before_complete` 持久 Command key 及 `model.settled/run.settled` 事实身份保持稳定。设计边界见[生命周期观察决定](../../.agents/notes/implemented/architecture/2026-10-18-settled-lifecycle-observers.md)。
 
 ## 当前执行与恢复边界
+
+配套桌面的模型历史页可以随选中消息携带同一 SQLite 读取快照中的有限执行事实。Core 按原序取回工具正文和模型输出，使用所属的历史或估算只读队列核原注册引用，文件读取继续核验完整分块链。同一个 Run 内，经过当次身份复核的原分段输出和工具正文可复用已经验证过的字节。终态用量估算从单独持久的原输入、选择和消息水位查回。 [组装与终态回填](src/runtime.ts) · [Store](src/storage/README.md#消息历史变更读取) · [Windows 模型流](../../apps/service/README.md#配套桌面的会话执行与读取)
 
 Runtime 的公共 admission 方法由同一个 `accountEntry` 同步封门并计入关闭等待；方法体不重复同一首行 `runtime_draining`。异步等待后的复核、控制与只读入口、私有回调及不同错误码保持各自职责。原生命周期、Fork 和恢复验收及保留理由见[默认主链精简决定](../../.agents/notes/implemented/simplification/2026-10-11-service-agent-default-composition.md)。
 

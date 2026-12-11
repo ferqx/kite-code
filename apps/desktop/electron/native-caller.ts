@@ -73,6 +73,7 @@ import {
 } from '../src/prompt-references-bridge';
 import { isNativeBuiltinSkill } from '../src/skills-bridge';
 import {
+  activeContextModel,
   type NativeToolExecution,
   nativeExecutionWindowLimit,
   nativeShellExitCode,
@@ -343,6 +344,7 @@ export class NativeCaller {
     epoch: number;
     abort: AbortController;
     opening?: { promise: Promise<DesktopSnapshot>; resolve(snapshot: DesktopSnapshot): void };
+    latest?: { contextSelectionId: string; window: Promise<ConversationWindow | undefined> };
     prepared?: {
       storeId: string;
       sessionId: string;
@@ -1319,6 +1321,43 @@ export class NativeCaller {
           ? { opening: Promise.withResolvers<DesktopSnapshot>() }
           : {}),
       };
+      const read = this.recentHistory;
+      const info = this.client.serverInfo;
+      const session = this.directory?.sessions[this.directorySessionIndexes.get(sessionId) ?? -1];
+      if (
+        read.opening &&
+        info.capabilities.includes('conversation_window_latest') &&
+        this.directory?.storeId === info.storeId &&
+        !this.directoryUnavailable &&
+        session?.id === sessionId &&
+        session.parentSessionId === null &&
+        session.deletedAt === null &&
+        !this.historyResume.has(
+          JSON.stringify([
+            this.generation,
+            info.storeId,
+            session.workspaceId,
+            sessionId,
+            read.epoch,
+            true,
+          ]),
+        )
+      ) {
+        read.latest = {
+          contextSelectionId: session.contextSelectionId,
+          window: this.client
+            .readConversationWindow(
+              session.id,
+              {
+                storeId: info.storeId!,
+                contextSelectionId: session.contextSelectionId,
+                ...nativeConversationOpening(this.client),
+              },
+              { signal: AbortSignal.any([read.abort.signal, AbortSignal.timeout(8_000)]) },
+            )
+            .catch(() => undefined),
+        };
+      }
     }
     // Share the original activation outcome, including a lost reply or failure.
     // Current permissions still come from the Controller's fresh snapshot.
@@ -1372,6 +1411,28 @@ export class NativeCaller {
     previous?.abort.abort();
     const abort = new AbortController();
     const signal = AbortSignal.any([read.abort.signal, abort.signal, AbortSignal.timeout(8_000)]);
+    const readWindow = async () => {
+      const latest = read.latest;
+      if (latest?.contextSelectionId === session.contextSelectionId) {
+        const ahead = await latest.window;
+        signal.throwIfAborted();
+        if (
+          ahead?.highWaterSeq === session.nextSeq &&
+          BigInt(ahead.snapshotCursor) >= BigInt(view.snapshotCursor!)
+        )
+          return verifyNativeConversationWindow(ahead, session, view.storeId, view.snapshotCursor);
+      }
+      return this.client.readConversationWindow(
+        session.id,
+        {
+          storeId: view.storeId,
+          contextSelectionId: session.contextSelectionId,
+          upperSeq: session.nextSeq,
+          ...nativeConversationOpening(this.client),
+        },
+        { signal },
+      );
+    };
     // Adoption still requires the renderer's ordinary selection at this exact View.
     read.prepared = {
       storeId: view.storeId,
@@ -1382,20 +1443,7 @@ export class NativeCaller {
       afterSeq: afterSeq ?? '0',
       abort,
       ...(window
-        ? {
-            window: this.client
-              .readConversationWindow(
-                session.id,
-                {
-                  storeId: view.storeId,
-                  contextSelectionId: session.contextSelectionId,
-                  upperSeq: session.nextSeq,
-                  ...nativeConversationOpening(this.client),
-                },
-                { signal },
-              )
-              .catch(() => undefined),
-          }
+        ? { window: readWindow().catch(() => undefined) }
         : {
             messages: this.client
               .listMessages(session.id, {
@@ -2358,7 +2406,14 @@ export class NativeCaller {
       let reset = false,
         readySeen = false,
         resynchronize = false,
+        resumeCommitted = false,
         startAfter: AppliedCursor | undefined;
+      const canResumeCommitted = () =>
+        readySeen &&
+        !reset &&
+        this.client.hasCommittedEventHost &&
+        this.client.lastAppliedCursor?.storeId === originalStore &&
+        !!this.environmentChildScope();
       while (!signal.signal.aborted && !this.closed) {
         try {
           if (reset) {
@@ -2398,6 +2453,13 @@ export class NativeCaller {
             reconnect: false,
             ...(startAfter ? { startAfter } : acknowledged ? { cursor: acknowledged } : {}),
             onReady: async (ready) => {
+              if (resumeCommitted) {
+                resumeCommitted = false;
+                // The admitted sidecar validated the original Store and last applied cursor.
+                // Keep cached histories and let replay advance the child in its existing view.
+                this.scheduleDirectoryRefresh();
+                return;
+              }
               const replacement = readySeen || resynchronize;
               // Every replacement transport needs a fresh history baseline even
               // when replay did not expire; ready's head is not an ACK.
@@ -2516,6 +2578,20 @@ export class NativeCaller {
               }
             },
             onChange: async (change) => {
+              if (change.type === 'context.estimate_ready') {
+                if (
+                  change.sessionId &&
+                  change.sessionId === this.selected &&
+                  !this.observationUnavailable
+                )
+                  this.emit({
+                    kind: 'context.estimateReady',
+                    generation: this.generation,
+                    storeId: originalStore,
+                    sessionId: change.sessionId,
+                  });
+                return;
+              }
               if (change.type === 'command.rejected' && change.sessionId)
                 void this.context
                   .observeCompressionRejection(originalStore, change.sessionId, change.objectId)
@@ -2778,27 +2854,36 @@ export class NativeCaller {
                 this.selectedEnvironmentRevision++;
             },
             onReset: () => {
+              resumeCommitted = false;
               reset = true;
               invalidate();
             },
           });
           if (!signal.signal.aborted && !this.closed && !reset) {
-            invalidate();
-            reset = true;
+            resumeCommitted = canResumeCommitted();
+            if (!resumeCommitted) {
+              invalidate();
+              reset = true;
+            }
           }
         } catch (error) {
           if (signal.signal.aborted || this.closed) break;
-          invalidate();
-          if (
-            [
-              'store_identity_mismatch',
-              'bootstrap_identity_mismatch',
-              'profile_identity_mismatch',
-              'connection_identity_mismatch',
-            ].includes((error as { code?: string }).code ?? '')
-          )
-            break;
-          reset = true;
+          const code = (error as { code?: string }).code;
+          resumeCommitted =
+            canResumeCommitted() && (error instanceof TypeError || code === 'events_unavailable');
+          if (!resumeCommitted) {
+            invalidate();
+            if (
+              [
+                'store_identity_mismatch',
+                'bootstrap_identity_mismatch',
+                'profile_identity_mismatch',
+                'connection_identity_mismatch',
+              ].includes(code ?? '')
+            )
+              break;
+            reset = true;
+          }
         }
         if (!signal.signal.aborted && !this.closed)
           await new Promise<void>((resolve) => {
@@ -4317,9 +4402,21 @@ export class NativeCaller {
       case 'toolMessages.runs':
         result = await this.toolMessages.runs(request);
         break;
-      case 'toolMessages.contextUsage':
-        result = await this.toolMessages.contextUsage(request);
+      case 'toolMessages.contextUsage': {
+        const observation = this.executionObservation;
+        const active =
+          request.activeExecutionId &&
+          observation?.phase !== 'unavailable' &&
+          observation?.generation === this.generation &&
+          observation.sessionId === this.selected &&
+          observation.storeId === this.client.serverInfo?.storeId &&
+          observation.viewSelection === this.selection &&
+          observation.historyEpoch === this.historyEpoch
+            ? activeContextModel(observation)
+            : undefined;
+        result = await this.toolMessages.contextUsage(request, active);
         break;
+      }
       case 'toolMessages.usage':
         result = await this.toolMessages.usage(request);
         break;

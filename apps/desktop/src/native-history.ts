@@ -104,7 +104,6 @@ export class NativeHistory {
     this.bridge = bridge;
     this.changed = changed;
     this.presentRecent = presentRecent;
-    if (presentRecent) warmNativeHistoryWorker();
   }
   private publish(phase: HistoryState['phase'], highWaterSeq?: string, error?: string) {
     // A whole applied cursor is reusable even while newer batches keep the page loading.
@@ -263,6 +262,7 @@ export class NativeHistory {
     )
       return;
     if (!sameScope) {
+      if (this.presentRecent) warmNativeHistoryWorker(scope);
       const previous = this.scope;
       this.close();
       const sameObservation = previous?.generation === generation && previous.epoch === epoch;
@@ -449,7 +449,7 @@ export class NativeHistory {
             positions,
           );
           if (recent.window) {
-            const prepared = prepareNativeHistoryOpening(latest, run.prepare.signal, cold);
+            const prepared = prepareNativeHistoryOpening(scope, latest, run.prepare.signal, cold);
             if (prepared) await prepared;
             if (run.canceled || this.scope !== scope) return;
           }
@@ -469,9 +469,8 @@ export class NativeHistory {
           if (before !== null || resume) {
             this.observation = 'recent';
             this.publish('loading', upperSeq);
-            // On a cold window, older pages can establish the initial scroll range.
-            if (typeof window !== 'undefined' && (!readWindow || resume || !cold))
-              await afterNativePresentation(window);
+            // Measure the new viewport before serialized history pages compete with the opening.
+            if (typeof window !== 'undefined') await afterNativePresentation(window);
             if (run.canceled || this.scope !== scope) return;
           }
           if (recent.window && this.window && !resume) {
@@ -545,7 +544,7 @@ export class NativeHistory {
               for (const fact of older.window.executions) executions.set(fact.id, fact);
               for (const fact of older.window.reviews) reviews.set(fact.id, fact);
               const retained = older.messages.map((message) => this.retain(message, run.readId));
-              await prepareNativeHistoryPage(retained, run.prepare.signal);
+              await prepareNativeHistoryPage(scope, retained, run.prepare.signal);
               if (run.canceled || this.scope !== scope) return;
               pages.push(retained);
               snapshot = BigInt(older.window.snapshotCursor);

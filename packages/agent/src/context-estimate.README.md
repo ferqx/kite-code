@@ -22,6 +22,8 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 
 从旧历史重建统计时，消息投影已经核对准确原 Tool、终态、作用域及正文的封存结果。后续呈现校验复用这份证明，对原输入里没有相应独立封存结果的项目仍查原回执。 [工具结果冷读回归](../test/isolated/context/result-presentation-estimate.test.ts)
 
+旧工具在 owner 丢失后的对账记录有时只保存结果代码，历史消息保存的是相应解释文本。重建估算时，Core 比对原执行的终态、与写入共用的解释文本及同 Store、主体、根会话的已应用对账回执，并核实该回执记录了原执行。核对成功后可采用原模型已封存的工具正文和来源。[对账历史回归](../test/isolated/recovery/run-resume-store.test.ts)
+
 ## 回合结算
 
 普通 Run 的完成、失败或取消结算沿最后一个已派发且有可核实终态的业务 Model 生成统计。摘要、图像观察和独立内部 Model 不充当该回合的锚点。预先计算的投影随终态事务封存，事务再次核对原身份、选区及计算期间有无相关历史变更。缺少所需证据或同时发生了相关变更时，原回合照常结算。回合估算是展示数据，实际模型用量仍由原 Execution 保有。 [SQLite 记录与迁移](storage/README.md) [设计取舍](../../../.agents/notes/implemented/bug-fix/2026-12-08-save-turn-context-estimates.md)

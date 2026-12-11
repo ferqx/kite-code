@@ -235,7 +235,9 @@ export type NativeBackgroundChildOpen = {
   childRunId: string | null;
   wireBytes: string;
   wireHash: string;
+  inlineWire?: ArrayBuffer;
 };
+export const nativeChildInlineWireLimit = 2 * 1024 * 1024;
 export type NativeBackgroundChildChunk = {
   kind: 'background.child.chunk';
   readId: string;

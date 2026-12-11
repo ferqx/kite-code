@@ -4,6 +4,16 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 当前未投产版本按用户确认统一为 Store `formatMajor=1`、内部自动审核回执 `version=1`，公开 API 保持 `/v1`。当前 reviewed schema 与新版审批完整合同保持；既有 Tool／Job、Native 私库和备份清单版本不属于本次重编号。Profile 的 `schemaChecksum` 在打开 SQLite 前区分历史同编号旧结构，实际数据库仍完整核 schema/checksum。`0001-baseline` 保持原字节；新增的受支持迁移及只读／写入准入见下节。
 
+## 桌面会话读队列
+
+配套桌面的 Runtime 在 Service 启动时初始化主会话与子会话的只读 WAL 连接。两个连接各有 SQLite Worker 和队列。会话状态、历史页和变更按已核实的 Session 层级分流。窗口请求按有无子派发选择队列，所属层级、父子关系、派发、消息水位和上下文选择由窗口事务核实。窗口成功后，有界路由缓存保留当前 Store 内不可变的 Session 层级，游标读可直接进入对应只读 Worker。未识别的 Session 由原 Store 核对，实际读取仍验证原会话和水位。带父会话和准确执行 ID 的子详情来源查询进入子会话队列。窗口事务批量取得可用于公开正文投影的输入解释来源，Runtime 仍核对原命令摘要、会话与 Store 身份以及回执。SQLite 写入、归档登记和执行受理使用配套 Service 的原 Store。两条只读队列在 Service 退出时排空并关闭。 [读队列](../sqlite.ts) · [窗口事务](sqlite/operations.ts)
+
+窗口在同一只读事务核对 Fork 原消息，交付正文展示所需的最小出处和时间事实。超预算的工具只读取展示字段和关联 Model ID，完整内容由准确工具读取。Worker 退出时结算在途请求。只读连接在确认原线程退出、释放原租约并核对 Store 身份后重建，本次读取最多续试一次。写请求失联后沿原持久回执对账。
+
+主、子模型历史准备各有一条按需创建的只读队列，沿同一可信会话层级路由，统计和已提交事件各自使用独立读连接。事件重放、水位检查和子会话状态读取可随客户端断线或宿主关停取消。已投递的任务保留队列槽位至回执或确认退出，关停确认来自读连接实际关闭。 [事件读宿主](../../../../apps/service/src/desktop-event-host.ts) · [读队列隔离回归](../../test/isolated/storage/message-changes.test.ts)
+
+Host 发送队列分别为普通和控制任务保留 128／32 条等待容量及 14／16 MiB。已投递队列保留普通 224 条／14 MiB 与总量 256 条／16 MiB。每次只准入可投递的请求，等待的参数固定，投递前复核 owner 或 lease。窗口与增量取消会移除 Host 侧等待，已投递的读取收到取消后跳过未开始的 SQL。正在运行的事务正常结束，其回执释放队列槽位。计时分别报告 Host 等待、投递至回执以及 Worker 查询时间。 [线程退出回归](../../test/isolated/storage/worker-exit.test.ts) · [消息游标回归](../../test/isolated/storage/message-changes.test.ts)
+
 ## 当前会话执行根
 
 [桌面首发工作树](sqlite/startup-worktree.ts)由独立的[受支持迁移](migrations/0005-startup-worktrees.sql)保存尝试、目标根、启动意图和终态，Store major 仍为 1。预留事务保存实际 Session、准确尝试和无 Run 的用户消息，目录与公开历史随事务提交即可读取。受理事务核原 Store／主体、候选根与 epoch、取消和会话占用，原子写当前执行根、`run.start` 受理和移交回执。候选根的工作副本按准确尝试准备，移交前纳入删除占用保护。默认工作树目录保存在[当前 Store 的宿主偏好](sqlite/desktop-worktree-settings.ts)，Service 将实际采用的目录随原尝试封存，后续偏好变更只影响新提交。
@@ -61,6 +71,10 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 [首 Run 窄读](sqlite/session-first-run.ts)的 readFirstSessionRun 用单只读事务核当前 Store／Session 并返回 snapshotCursor 与原 rowid 首 Run，不物化消息／执行全集。恢复 Run 的 originStoreId 可不同于当前 Store，不能加同源假设。Service 协议检查已沿该端口，原配置／digest／processing wrapper 的严格解析保持；无 HTTP DTO、表或版本升级。[真实 Store 回归](../../test/isolated/storage/session-first-run.test.ts)核空记录、反序时间戳、恢复来源、错误 Store／Session、冷 readonly 和零事件；协议与耗时证据归[Service owner](../../../../apps/service/README.md#生命周期性能测量)。
 
 ## 消息历史变更读取
+
+配套桌面为消息窗口、模型历史、用量估算及事件扫描分配独立的 WAL 只读通道。端口收到已准入的模型内联正文时，唯一 writer 在原事务核对执行、owner、Run 活动和取消状态，并校验同一正文的已提交前缀。事件通知在事务确认后发出，读者以持久游标和 SQLite 事实决定进度。 [写入与唤醒](worker/main.ts) · [通道装配](../sqlite.ts)
+
+Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事件水位。后台用这些凭据取得选中历史，固定较早轮次的累计计量，原版本不可复原时继续返回估算不可用。估算准备和读者取消都不会挡住终态。模型上下文页可在读取快照中同批投影有限执行事实。模型与估算在各自的只读队列按原主体和执行查登记的分块候选和文件引用，并在文件读取时验证完整链。 [持久凭据迁移](migrations/0009-pending-turn-context.sql) · [终态估算](sqlite/turn-context-estimates.ts) · [分块索引](sqlite/model-output.ts)
 
 模型以思考开始、消息仍在流式输出时，公开消息可携带 `inlineReasoningBytes`。SQLite 在读取该内联记录时从已保存的思考前缀计算 UTF-8 字节数，无需迁移旧记录。思考正文仍通过原模型执行的输出读取。带产物引用的消息使用既有的 `outputBody.reasoningBytes` 公开投影。[内联思考回归](../../test/isolated/model-output/live-reasoning.test.ts)
 
@@ -214,7 +228,7 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 轻量会话状态在同一只读事务读取会话、执行观察水位和有界元数据。查询普通执行时省略结果正文，首尾 Run 只投影会话模型选择需要的事实。历史位置索引按原序号分组，索引读取不取消息正文，现有完整 View 仍独立提供。
 
-会话首窗沿同一 SQLite 快照从近期记录定位有原始应用证明的用户输入，包含封存分支的来源证明。输入落在连续页之外时，`anchor=turn` 以相邻记录位置扩展近期范围。已有近期输入时只扩展能在前 48 条内覆盖的原输入，其他首窗最多加 144 条。总量受 192 条和扩展前原始材料大小约束。随后按扩展范围批量投影公开消息和轮次事实。读取水位与续页边界仍使用原位置，长正文沿原条目取回。[窗口实现](sqlite/agent-result-display.ts) · [HTTP 预算](../../../../apps/service/README.md)
+会话首窗沿同一 SQLite 快照从近期记录定位有原始应用证明的用户输入，包含封存分支的来源证明。输入落在连续页之外时，`anchor=turn` 以相邻记录位置扩展近期范围。已有近期输入时，回看至多 48 条。需要连接首屏轮次与原输入时，可使用这一页的 192 条上限。扩展检查的原始材料预算为 6 MiB，随后按连续范围批量投影公开记录与对应轮次事实。读取水位与续页边界仍使用原位置，长正文沿原条目取回。[窗口实现](sqlite/agent-result-display.ts) · [HTTP 预算](../../../../apps/service/README.md)
 
 会话状态从本 Store 已成功的原 Model 提取按调用顺序相邻的内置 `task.spawn@1` 批次。已准备的 Tool 按原 Model、Run、Step 和调用标识精确绑定，尚未准备的调用可先保留批次位置。投影只提供调用和执行标识，在最近的执行观察范围内受 256 KiB 总预算约束。[SQLite 会话状态](sqlite/operations.ts)
 

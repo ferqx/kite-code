@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { canonicalJson } from './json';
 import {
   acquireExistingSharedFileLock,
@@ -9,10 +10,11 @@ import {
   type FileLock,
   LockBusyError,
 } from './platform/locks';
+import { NodeWorker } from './platform/process/node-worker';
 import { createOwnedWorker, ownedWorkerAssets } from './platform/process/owned-worker';
 import { acquireProfileAccess, acquireSessionLock, type ProfileOptions } from './platform/profile';
 import { initializeDefaultSqliteEngine } from './sqlite-engine';
-import type { Store } from './storage/port';
+import type { ConversationReadLanes, ModelPartialLane, Store } from './storage/port';
 import {
   AgentError,
   type JobRecoveryLease,
@@ -25,12 +27,214 @@ import { storeMethods } from './storage/worker/protocol';
 import type { DbTiming } from './storage/worker/timing';
 
 export type { StorePublicationIdleMcpCarrier } from './storage/sqlite/store-publication';
+export { storeEventNotificationName } from './storage/worker/event-notification';
 export type { DbTiming } from './storage/worker/timing';
 export interface OpenSqliteStoreOptions extends ProfileOptions {
   mode?: 'readwrite' | 'readonly';
   onTiming?: (observation: DbTiming) => void;
 }
 export type SqliteStorePreflight = import('./storage/sqlite/connection').StorePreflight;
+
+async function waitForRead<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  const cancelled = Promise.withResolvers<never>();
+  const abort = () => cancelled.reject(signal.reason);
+  signal.addEventListener('abort', abort, { once: true });
+  if (signal.aborted) abort();
+  try {
+    return await Promise.race([work, cancelled.promise]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+/** A fixed read lane can replace its connection after confirmed thread cleanup. */
+export function createSqliteReadLane(
+  options: Omit<OpenSqliteStoreOptions, 'mode'>,
+  expectedStoreId?: string,
+) {
+  type Generation = { store: Promise<Store>; lost: boolean; retirement?: Promise<void> };
+  let current: Generation | undefined;
+  let closed = false;
+  let storeId = expectedStoreId;
+
+  function retire(reader: Generation): Promise<void> {
+    if (reader.retirement) return reader.retirement;
+    const retirement = reader.store.then(
+      (store) => store.close(),
+      (error: { retryCleanup?: () => Promise<void> } | null) => error?.retryCleanup?.(),
+    );
+    reader.retirement = retirement;
+    void retirement.catch(() => {
+      if (reader.retirement === retirement) reader.retirement = undefined;
+    });
+    return retirement;
+  }
+
+  async function acquire(signal?: AbortSignal): Promise<Generation> {
+    signal?.throwIfAborted();
+    const prior = current;
+    if (prior?.lost) {
+      await waitForRead(retire(prior), signal);
+      if (current === prior) current = undefined;
+    }
+    if (closed) throw new AgentError('store_closed');
+    if (!current) {
+      const opened: Generation = {
+        store: connectSqliteStore(
+          { ...options, mode: 'readonly' },
+          {
+            unavailable() {
+              opened.lost = true;
+            },
+            opened(actual) {
+              if (storeId !== undefined && storeId !== actual)
+                throw new AgentError('store_changed');
+              storeId = actual;
+            },
+          },
+        ),
+        lost: false,
+      };
+      current = opened;
+      void opened.store.catch((error: { retryCleanup?: unknown } | null) => {
+        if (current === opened && !error?.retryCleanup) current = undefined;
+      });
+    }
+    return current;
+  }
+
+  const store = new Proxy(
+    {
+      async close() {
+        closed = true;
+        if (current) await retire(current);
+      },
+    },
+    {
+      get(target, method) {
+        if (method === 'close') return target.close;
+        if (typeof method !== 'string' || !storeMethods.includes(method as keyof Store))
+          return undefined;
+        return async (...args: unknown[]) => {
+          const tail = args.at(-1);
+          const signal = tail instanceof AbortSignal ? tail : undefined;
+          const reader = await acquire(signal);
+          const invoke = async (generation: Generation) => {
+            const original = (await waitForRead(generation.store, signal))[
+              method as keyof Store
+            ] as (...args: unknown[]) => Promise<unknown>;
+            return original(...args);
+          };
+          try {
+            return await invoke(reader);
+          } catch (error) {
+            if (
+              !reader.lost ||
+              !(error instanceof AgentError) ||
+              error.code !== 'worker_unavailable'
+            )
+              throw error;
+            // A side-effect-free read can be repeated once, after the old thread and lease close.
+            return invoke(await acquire(signal));
+          }
+        };
+      },
+    },
+  ) as Store;
+  return {
+    store,
+    async warm() {
+      await (await acquire()).store;
+    },
+  };
+}
+
+/** Conversation traffic has independent WAL readers; ownership and writes stay on the original Store. */
+export function createSqliteConversationReaders(
+  authority: Pick<Store, 'getSession'>,
+  options: ProfileOptions,
+): ConversationReadLanes {
+  type AgentLane = 'main' | 'child';
+  type Lane = AgentLane | `model-history:${AgentLane}` | 'events' | 'estimates';
+  const readers = new Map<Lane, ReturnType<typeof createSqliteReadLane>>();
+  const routes = new Map<string, AgentLane>();
+  let closed = false;
+  let closing: Promise<void> | undefined;
+  const open = (lane: Lane) => {
+    if (closed) throw new AgentError('store_closed');
+    let reader = readers.get(lane);
+    if (!reader) {
+      reader = createSqliteReadLane(options);
+      readers.set(lane, reader);
+      void reader.warm().catch(() => {});
+    }
+    return reader.store;
+  };
+  // Construction follows writer admission during paired Service startup. Start the
+  // reusable readers here so their first profile/Worker open isn't paid by navigation.
+  open('main');
+  open('child');
+  const remember = (session: NonNullable<Awaited<ReturnType<Store['getSession']>>>) => {
+    const lane = session.parentSessionId ? 'child' : 'main';
+    routes.set(session.id, lane);
+    if (routes.size > 256) routes.delete(routes.keys().next().value!);
+    return lane;
+  };
+  const laneForSession = async (sessionId: string) => {
+    // A trusted ancestry cache chooses a Worker. Its queries still verify their own scope.
+    const known = routes.get(sessionId);
+    if (known) return known;
+    const session = await authority.getSession(sessionId);
+    return session ? remember(session) : 'main';
+  };
+  return {
+    async forSession(sessionId) {
+      return open(await laneForSession(sessionId));
+    },
+    async readConversationWindow(input, signal) {
+      const store = open(input.childDispatchId !== undefined ? 'child' : 'main');
+      const window = await store.readConversationWindow(input, signal);
+      // Window SQL verifies ancestry and the dispatch in its own snapshot.
+      remember(window.session);
+      return window;
+    },
+    async children() {
+      return open('child');
+    },
+    async events() {
+      return open('events');
+    },
+    async modelHistory(sessionId) {
+      return open(`model-history:${await laneForSession(sessionId)}`);
+    },
+    async estimates() {
+      return open('estimates');
+    },
+    close() {
+      closed = true;
+      routes.clear();
+      if (closing) return closing;
+      closing = (async () => {
+        const reports = await Promise.allSettled(
+          [...readers.entries()].map(async ([lane, reader]) => {
+            await reader.store.close();
+            readers.delete(lane);
+          }),
+        );
+        const failures = reports.flatMap((report) =>
+          report.status === 'rejected' ? [report.reason] : [],
+        );
+        if (failures.length)
+          throw new AggregateError(failures, 'conversation_readers_close_failed');
+      })().catch((error) => {
+        closing = undefined;
+        throw error;
+      });
+      return closing;
+    },
+  };
+}
 
 // All externally supplied IDs that can create a Command contend with a new Stop.
 const commandAdmissions = new Set<keyof Store>([
@@ -102,6 +306,7 @@ export function sqliteStorageAssets() {
       new URL('./storage/migrations/0006-startup-worktree-failure-retry.sql', import.meta.url),
       new URL('./storage/migrations/0007-startup-worktree-cancellation-retry.sql', import.meta.url),
       new URL('./storage/migrations/0008-turn-context-estimates.sql', import.meta.url),
+      new URL('./storage/migrations/0009-pending-turn-context.sql', import.meta.url),
     ]),
     preload: observer.preload,
     observerModules: observer.modules,
@@ -263,7 +468,23 @@ async function publishUnderStoreWriter(
 }
 
 /** Explicit I/O entry. Root import never opens a database or launches this Worker. */
-export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<Store> {
+const modelPartialLanes = new WeakMap<
+  Store,
+  (input: ModelPartialLane) => Promise<MessagePort | null>
+>();
+
+export function openModelPartialLane(store: Store, input: ModelPartialLane) {
+  return modelPartialLanes.get(store)?.(input) ?? Promise.resolve(null);
+}
+
+export function openSqliteStore(options: OpenSqliteStoreOptions): Promise<Store> {
+  return connectSqliteStore(options);
+}
+
+async function connectSqliteStore(
+  options: OpenSqliteStoreOptions,
+  observer?: { unavailable(): void; opened(storeId: string): void },
+): Promise<Store> {
   const selectedEngine = initializeDefaultSqliteEngine();
   const engine = selectedEngine.qualification === 'selected' ? selectedEngine.selection : null;
   const access = acquireProfileAccess(options);
@@ -277,7 +498,13 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
   }
   const pending = new Map<
     number,
-    { resolve(value: unknown): void; reject(error: Error): void; bytes: number }
+    {
+      resolve(value: unknown): void;
+      reject(error: unknown): void;
+      bytes: number;
+      admittedAt: number;
+      postedAt: number;
+    }
   >();
   const owners = new Map<
     string,
@@ -322,6 +549,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
   let queuedBytes = 0;
   let closed = false;
   let failed = false;
+  let workerFailed = false;
   let failure: Error | undefined;
   let closing = false;
   let closePromise: Promise<void> | undefined;
@@ -330,18 +558,30 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
   let cleanupAfterClose: (() => void) | undefined;
   let activeRequests = 0;
   let drained: (() => void) | undefined;
-  const waiting = { ordinary: new Map<number, number>(), critical: new Map<number, number>() };
+  type Ticket = { id: number; bytes: number; post(): void; reject(error: unknown): void };
+  const ordinary = { tickets: new Map<number, Ticket>(), bytes: 0, maxTickets: 128, maxMiB: 14 };
+  const control = { tickets: new Map<number, Ticket>(), bytes: 0, maxTickets: 32, maxMiB: 16 };
   let criticalAdmissions = 0;
-  let capacityChanged: () => void;
-  let capacity = new Promise<void>((resolve) => {
-    capacityChanged = resolve;
-  });
-  const wakeCapacity = () => {
-    const wake = capacityChanged;
-    capacity = new Promise<void>((resolve) => {
-      capacityChanged = resolve;
-    });
-    wake();
+  const removeTicket = (lane: typeof ordinary, ticket: Ticket) => {
+    if (!lane.tickets.delete(ticket.id)) return false;
+    lane.bytes -= ticket.bytes;
+    return true;
+  };
+  const admit = () => {
+    while (!failed) {
+      const nextOrdinary = ordinary.tickets.values().next().value;
+      const nextControl = control.tickets.values().next().value;
+      const normalReady =
+        nextOrdinary && pending.size < 224 && queuedBytes + nextOrdinary.bytes <= 14 * 1024 * 1024;
+      const controlReady =
+        nextControl && pending.size < 256 && queuedBytes + nextControl.bytes <= 16 * 1024 * 1024;
+      const useControl = controlReady && (!normalReady || criticalAdmissions < 4);
+      const chosen = useControl ? nextControl : normalReady ? nextOrdinary : undefined;
+      if (!chosen) break;
+      removeTicket(useControl ? control : ordinary, chosen);
+      criticalAdmissions = useControl ? Math.min(4, criticalAdmissions + 1) : 0;
+      chosen.post();
+    }
   };
   const rejectAll = (error: Error) => {
     failed = true;
@@ -349,7 +589,11 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
     for (const item of pending.values()) item.reject(error);
     pending.clear();
     queuedBytes = 0;
-    wakeCapacity();
+    for (const lane of [ordinary, control]) {
+      for (const ticket of lane.tickets.values()) ticket.reject(error);
+      lane.tickets.clear();
+      lane.bytes = 0;
+    }
   };
   worker.onmessage = (
     event: MessageEvent<{
@@ -363,24 +607,36 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
     if (!item) return;
     pending.delete(event.data.id);
     queuedBytes -= item.bytes;
-    wakeCapacity();
     if (event.data.error) item.reject(deserializeStorageError(event.data.error));
     else item.resolve(event.data.result);
     if (event.data.timing && options.onTiming) {
       try {
-        options.onTiming(Object.freeze(event.data.timing));
+        options.onTiming(
+          Object.freeze({
+            ...event.data.timing,
+            hostAdmissionMs: item.postedAt - item.admittedAt,
+            hostRoundTripMs: performance.now() - item.postedAt,
+          }),
+        );
       } catch {
         /* Observation cannot change committed business facts. */
       }
     }
+    admit();
   };
-  worker.onerror = () =>
+  const workerUnavailable = () => {
+    if (closed || workerFailed) return;
+    workerFailed = true;
     rejectAll(
       new AgentError(
         'worker_unavailable',
         'Database Worker failed; unacknowledged writes require lookup.',
       ),
     );
+    observer?.unavailable();
+  };
+  worker.onerror = workerUnavailable;
+  worker.addEventListener('close', workerUnavailable);
   const validateIdentity = (method: string, args: unknown[]): void => {
     if (failed) throw failure!;
     if (closed) throw new AgentError('store_closed');
@@ -415,20 +671,25 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
     method: string,
     args: unknown[],
     admitted = false,
+    port?: MessagePort,
+    signal?: AbortSignal,
   ): Promise<unknown> => {
     if (
       method !== 'open' &&
       method !== 'getRecoveryReceipt' &&
       method !== 'inspectSessionReconciliation' &&
+      method !== 'openModelPartialLane' &&
       !storeMethods.includes(method as keyof Store)
     )
       throw new AgentError('unsupported_store_operation');
     if (closing && method !== 'close' && !admitted) throw new AgentError('store_closed');
+    signal?.throwIfAborted();
     validateIdentity(method, args);
+    const admittedAt = performance.now();
     const id = ++sequence;
-    const message = { id, method, args };
-    const encoder = new TextEncoder();
-    let bytes = encoder.encode(JSON.stringify(message)).byteLength;
+    const cancelled = signal ? new Int32Array(new SharedArrayBuffer(4)) : undefined;
+    const frame = { id, method, args, cancelled };
+    const bytes = Buffer.byteLength(JSON.stringify(frame));
     const critical = [
       'close',
       'cancelCommand',
@@ -443,62 +704,73 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
       'recoverSession',
       'stopActionPreparation',
     ].includes(method);
-    const byteLimit = (critical ? 16 : 14) * 1024 * 1024;
-    if (bytes > byteLimit)
+    const lane = critical ? control : ordinary;
+    const byteLimit = lane.maxMiB * 1024 * 1024;
+    if (lane.tickets.size >= lane.maxTickets || lane.bytes + bytes > byteLimit)
       throw new AgentError('storage_queue_full', 'Database request exceeds queue capacity.', true);
-    const tickets = critical ? waiting.critical : waiting.ordinary;
-    activeRequests++;
-    tickets.set(id, bytes);
-    try {
-      // Producers retain their arguments; only ticket identities wait here. Capacity covers
-      // complete posted frames, with the original reservation for necessary control facts.
-      for (;;) {
-        validateIdentity(method, args);
-        const ordinary = waiting.ordinary.entries().next().value;
-        const control = waiting.critical.entries().next().value;
-        const ordinaryReady =
-          !!ordinary && pending.size < 224 && queuedBytes + ordinary[1] <= 14 * 1024 * 1024;
-        const controlReady =
-          !!control && pending.size < 256 && queuedBytes + control[1] <= 16 * 1024 * 1024;
-        if (
-          tickets.keys().next().value === id &&
-          (critical
-            ? !ordinaryReady || criticalAdmissions < 4
-            : !controlReady || criticalAdmissions >= 4) &&
-          pending.size < (critical ? 256 : 224) &&
-          queuedBytes + bytes <= byteLimit
-        )
-          break;
-        await capacity;
-        bytes = encoder.encode(JSON.stringify(message)).byteLength;
-        if (bytes > byteLimit)
-          throw new AgentError(
-            'storage_queue_full',
-            'Database request exceeds queue capacity.',
-            true,
-          );
-        tickets.set(id, bytes);
+    const reply = Promise.withResolvers<unknown>();
+    const complete = () => {
+      signal?.removeEventListener('abort', abort);
+      if (--activeRequests === 0) drained?.();
+    };
+    const reject = (error: unknown) => {
+      complete();
+      reply.reject(error);
+    };
+    const abort = () => {
+      if (removeTicket(lane, ticket)) {
+        reject(signal!.reason);
+        admit();
+      } else {
+        // The posted slot remains occupied until the Worker confirms it was skipped or finished.
+        Atomics.store(cancelled!, 0, 1);
+        reply.reject(signal!.reason);
       }
-      tickets.delete(id);
-      criticalAdmissions = critical ? Math.min(4, criticalAdmissions + 1) : 0;
-      queuedBytes += bytes;
-      // No await between capacity reservation and posting, and no retry after posting.
-      return await new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject, bytes });
+    };
+    const ticket: Ticket = {
+      id,
+      bytes,
+      reject,
+      post() {
         try {
-          worker.postMessage(message);
+          validateIdentity(method, frame.args);
+          signal?.throwIfAborted();
+          pending.set(id, {
+            bytes,
+            admittedAt,
+            postedAt: performance.now(),
+            resolve(value) {
+              complete();
+              reply.resolve(value);
+            },
+            reject,
+          });
+          queuedBytes += bytes;
+          const message = { ...frame, wireBytes: bytes };
+          if (port && worker instanceof NodeWorker) worker.postPort(message, port);
+          else worker.postMessage(message);
         } catch (error) {
-          pending.delete(id);
-          queuedBytes -= bytes;
+          if (pending.delete(id)) queuedBytes -= bytes;
           reject(error);
         }
-        wakeCapacity();
-      });
-    } finally {
-      tickets.delete(id);
-      wakeCapacity();
-      if (--activeRequests === 0) drained?.();
+      },
+    };
+    activeRequests++;
+    lane.tickets.set(id, ticket);
+    lane.bytes += bytes;
+    signal?.addEventListener('abort', abort, { once: true });
+    admit();
+    if (lane.tickets.has(id)) {
+      try {
+        // Waiting requests own a fixed frame. Callers cannot change its size or scope afterward.
+        frame.args = port ? [structuredClone(args[0]), port] : structuredClone(args);
+      } catch (error) {
+        removeTicket(lane, ticket);
+        reject(error);
+        admit();
+      }
     }
+    return reply.promise;
   };
   const request = async (
     method: string,
@@ -592,9 +864,10 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
         }
       }
     }
-    await request('open', [
+    const opened = (await request('open', [
       { access: { ...access, lock: undefined }, readOnly: options.mode === 'readonly', engine },
-    ]);
+    ])) as Awaited<ReturnType<Store['getMetadata']>>;
+    observer?.opened(opened.storeId);
     migration?.release();
     migration = undefined;
   } catch (error) {
@@ -637,7 +910,40 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
       if (held.releasing === attempt) held.releasing = undefined;
     }
   };
+  async function openModelLane(input: ModelPartialLane) {
+    if (!(worker instanceof NodeWorker) || options.mode === 'readonly') return null;
+    const { port1, port2 } = new MessageChannel();
+    try {
+      await requestWorker('openModelPartialLane', [input, port2], false, port2);
+      return port1;
+    } catch (error) {
+      port1.close();
+      port2.close();
+      throw error;
+    }
+  }
   const special = {
+    getMetadata(signal?: AbortSignal) {
+      return requestWorker('getMetadata', [], false, undefined, signal);
+    },
+    getChanges(input: Parameters<Store['getChanges']>[0], signal?: AbortSignal) {
+      return requestWorker('getChanges', [input], false, undefined, signal);
+    },
+    getSession(id: string, signal?: AbortSignal) {
+      return requestWorker('getSession', [id], false, undefined, signal);
+    },
+    getSessionState(id: string, signal?: AbortSignal) {
+      return requestWorker('getSessionState', [id], false, undefined, signal);
+    },
+    readConversationWindow(
+      input: Parameters<Store['readConversationWindow']>[0],
+      signal?: AbortSignal,
+    ) {
+      return requestWorker('readConversationWindow', [input], false, undefined, signal);
+    },
+    listMessageChanges(input: Parameters<Store['listMessageChanges']>[0], signal?: AbortSignal) {
+      return requestWorker('listMessageChanges', [input], false, undefined, signal);
+    },
     async cancelCommand(
       input: Parameters<Store['cancelCommand']>[0],
       beforeWrite?: () => Promise<void>,
@@ -950,7 +1256,8 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
           await owned.terminate();
           // DB ACK and the macOS original thread/right are separate closure facts.
           // Deferred platforms retain their existing, explicitly unqualified path.
-          if (acknowledged) {
+          const lostReadConnection = workerFailed && options.mode === 'readonly';
+          if (acknowledged || lostReadConnection) {
             cleanupAfterClose = () => {
               for (const [sessionId, held] of owners) {
                 held.lock.release();
@@ -964,6 +1271,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
               access.lock.release();
             };
             cleanupAfterClose();
+            if (lostReadConnection) failedClose = false;
           }
         } catch (cleanup) {
           if (failedClose)
@@ -981,7 +1289,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
       return attempt;
     },
   };
-  return new Proxy(special, {
+  const store = new Proxy(special, {
     get(target, key) {
       if (typeof key !== 'string' || key === 'then') return undefined;
       if (key in target) return target[key as keyof typeof target];
@@ -989,6 +1297,9 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
       return (...args: unknown[]) => request(key, args);
     },
   }) as Store;
+  modelPartialLanes.set(store, openModelLane);
+  return store;
 }
+
 export { acquireProfileAccess, resolveProfile } from './platform/profile';
 export { type ProfileSelection, type ProfileSelectionOptions, selectProfile } from './profile';

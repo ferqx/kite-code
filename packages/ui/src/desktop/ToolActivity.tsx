@@ -18,7 +18,16 @@ import {
   Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ChildAgentIcon, useChildAgentAppearance } from './ApprovalHeader';
 import {
   CodeBlock,
@@ -34,7 +43,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './comp
 import {
   Trace,
   TraceCollapsible,
-  TraceCollapsibleContent,
   TraceCollapsibleTrigger,
   TraceDescription,
   TraceIcon,
@@ -1409,6 +1417,7 @@ export function ToolActivity({
   metadataPending?: boolean;
 }) {
   const diagnostics = useDesktopDiagnostics();
+  const panelId = useId();
   const [approvalFocused, setApprovalFocused] = useState(false);
   const message = messages[0]!;
   const messageOpenFile = openFileForMessage ? openFileForMessage(message) : openFile;
@@ -1765,7 +1774,7 @@ export function ToolActivity({
           </TraceLine>
         ) : childDetail ? (
           <div className="tool-activity-heading-row">
-            <TraceCollapsibleTrigger asChild>
+            <TraceCollapsibleTrigger asChild aria-controls={panelId}>
               <TraceLine asChild status={summaryTraceStatus} className="tool-activity-summary">
                 <Button variant="ghost" {...preheat}>
                   {heading}
@@ -1804,6 +1813,7 @@ export function ToolActivity({
                   variant="ghost"
                   className="tool-file-disclosure tool-diff-toggle"
                   aria-expanded={open}
+                  aria-controls={panelId}
                   aria-label={`${open ? '收起' : '展开'}${ownSummaryTitle ?? '已编辑的文件'}${!ownSummaryTitle && target ? `：${target}` : ''}`}
                   title={ownSummaryTitle ? undefined : target}
                   {...preheat}
@@ -1837,7 +1847,7 @@ export function ToolActivity({
             </div>
           </TraceLine>
         ) : canExpand ? (
-          <TraceCollapsibleTrigger asChild>
+          <TraceCollapsibleTrigger asChild aria-controls={panelId}>
             <TraceLine asChild status={summaryTraceStatus} className="tool-activity-summary">
               <Button variant="ghost" {...preheat}>
                 {heading}
@@ -1851,7 +1861,8 @@ export function ToolActivity({
         )}
         {!agent && !summaryOnly && (
           <DeferredProcessContent
-            component={TraceCollapsibleContent}
+            trace
+            id={panelId}
             className="tool-activity-content"
             open={Boolean(open && canExpand)}
             render={() => {

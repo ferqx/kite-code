@@ -1,5 +1,24 @@
+import { canonicalJson } from '../json';
 import type { ModelOutputReference } from '../model-output';
-import type { ToolCall } from './types';
+import type { Json, ToolCall } from './types';
+
+export function reconciledToolHistoryText(
+  status: 'cancelled' | 'outcome_unknown',
+  result: Record<string, Json>,
+): string {
+  return canonicalJson(
+    status === 'outcome_unknown'
+      ? {
+          ...result,
+          outcome: 'outcome_unknown',
+          content:
+            typeof result.content === 'string'
+              ? result.content
+              : 'The original tool outcome could not be confirmed after interruption. Verify the original effect before repeating the operation.',
+        }
+      : result,
+  );
+}
 
 /** Private Core observation; neither a recovery decision nor permission to dispatch. */
 export interface RecoveryToolHistory {

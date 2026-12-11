@@ -1330,6 +1330,68 @@ test('submitted user messages render reference names as labels, without internal
   expect(rendered).not.toMatch(/skill-key|plugin-key/);
 });
 
+test('long messages share one size observer and do not force layout on mount', async () => {
+  const view = dom.window;
+  const style = document.createElement('style');
+  style.textContent = '.prompt-markdown-controls { max-height: 200px; }';
+  document.head.append(style);
+  const previous = Object.getOwnPropertyDescriptor(view, 'ResizeObserver');
+  const prototype = view.HTMLElement.prototype;
+  const bounds = prototype.getBoundingClientRect;
+  const observed = new Set<Element>();
+  let deliver: ResizeObserverCallback | undefined;
+  let observers = 0;
+  let textMeasures = 0;
+  Object.defineProperty(view, 'ResizeObserver', {
+    configurable: true,
+    value: class {
+      constructor(callback: ResizeObserverCallback) {
+        deliver = callback;
+        observers++;
+      }
+      observe(element: Element) {
+        observed.add(element);
+      }
+      unobserve(element: Element) {
+        observed.delete(element);
+      }
+    },
+  });
+  prototype.getBoundingClientRect = function () {
+    if (this.matches('.typeset-chat')) textMeasures++;
+    return bounds.call(this);
+  };
+  try {
+    await render(
+      <>
+        <PromptMarkdown text={'第一条长消息。'.repeat(120)} />
+        <PromptMarkdown text={'第二条长消息。'.repeat(120)} />
+      </>,
+    );
+    expect(observers).toBe(1);
+    expect(observed.size).toBe(2);
+    expect(textMeasures).toBe(0);
+    await act(async () => {
+      const size = [{ inlineSize: 300, blockSize: 350 }];
+      const entries: ResizeObserverEntry[] = [...observed].map((target) => ({
+        target,
+        borderBoxSize: size,
+        contentBoxSize: size,
+        devicePixelContentBoxSize: size,
+        contentRect: new view.DOMRect(0, 0, 300, 350),
+      }));
+      deliver!(entries, {} as ResizeObserver);
+    });
+    expect(document.querySelectorAll('.prompt-markdown-toggle')).toHaveLength(2);
+    expect(textMeasures).toBe(0);
+  } finally {
+    prototype.getBoundingClientRect = bounds;
+    if (previous) Object.defineProperty(view, 'ResizeObserver', previous);
+    else Reflect.deleteProperty(view, 'ResizeObserver');
+    style.remove();
+  }
+});
+
 test('new plugin and skill references stay at their original positions in sent Markdown', async () => {
   const text =
     '先用 @文档插件 再用 **@文档编写**。邮件 user@文档插件 不算引用。' +

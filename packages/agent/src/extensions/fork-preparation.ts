@@ -173,6 +173,7 @@ export async function prepareNamespaceFork(
         ),
       );
       if (!Array.isArray(output)) throw new AgentError('fork_namespace_invalid');
+      const groupWrites: ForkNamespacePlan['writes'] = [];
       for (const record of output) {
         if (
           !record ||
@@ -192,13 +193,26 @@ export async function prepareNamespaceFork(
         const readonlyProof =
           record.readonlySources === undefined
             ? undefined
-            : await store.prepareForkReadonlySources({
-                expectedStoreId: input.expectedStoreId,
-                subjectId: input.subjectId,
-                sessionId: input.sourceSessionId,
-                extensionId: extension.id,
-                declarations: record.readonlySources,
-              });
+            : await store
+                .prepareForkReadonlySources({
+                  expectedStoreId: input.expectedStoreId,
+                  subjectId: input.subjectId,
+                  sessionId: input.sourceSessionId,
+                  extensionId: extension.id,
+                  declarations: record.readonlySources,
+                })
+                .catch((error: unknown) => {
+                  if (error instanceof AgentError && error.code === 'fork_source_unsettled')
+                    return null;
+                  throw error;
+                });
+        if (readonlyProof === null) {
+          // This rebuild may produce interdependent records. Keep the history
+          // and omit the entire rebuild when any declared original is unsettled.
+          groupWrites.length = 0;
+          entry.omitted += known.length;
+          break;
+        }
         if (readonlyProof)
           await verifyForkReadonlyBodies(
             store,
@@ -207,7 +221,7 @@ export async function prepareNamespaceFork(
             input.expectedStoreId,
             input.subjectId,
           );
-        writes.push({
+        groupWrites.push({
           ...(readonlyProof ? { readonlyProof } : {}),
           extensionId: extension.id,
           key: record.key,
@@ -220,13 +234,12 @@ export async function prepareNamespaceFork(
           sourceKeys: (namespaceRecords ?? known).map((r) => r.key),
           schema: target.schema,
         });
-        entry.rebuilt++;
       }
+      entry.rebuilt = groupWrites.length;
+      writes.push(...groupWrites);
     }
   }
   const plan: ForkNamespacePlan = {
-    snapshotCursor: first!.snapshotCursor,
-    dataVersion: first!.dataVersion,
     sourceUpperSeq: first!.sourceUpperSeq,
     selectedMessagesDigest: createHash('sha256')
       .update(canonicalJson(first!.selectedMessages as unknown as Json))

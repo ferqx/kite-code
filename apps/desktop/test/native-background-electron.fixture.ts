@@ -7,7 +7,7 @@ import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
-import { nativeRootPage } from './native-root-page.fixture';
+import { nativeRootPage, nativeRootWithChild } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -312,15 +312,16 @@ try {
   if (await showEnvironment.isVisible()) await showEnvironment.click();
   const environment = page.getByRole('region', { name: '会话摘要', exact: true });
   await environment.locator(`[data-execution-id="${completed.id}"]`).getByRole('button').click();
-  await page.getByRole('region', { name: '子 Agent 详情', exact: true }).waitFor();
-  await page.getByText(/^已完整读取子日志至固定序号 /).waitFor();
+  const childPane = await nativeRootWithChild(page);
+  await childPane.getByRole('region', { name: '子 Agent 详情', exact: true }).waitFor();
+  await childPane.getByText(/^已完整读取子日志至固定序号 /).waitFor();
   assert.equal(
     (await state()).selection!.session.id,
     'original-root',
     'child navigation retains original control target',
   );
   assert.equal(
-    await page
+    await childPane
       .locator('.session-tab-child')
       .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
       .count(),
@@ -331,7 +332,7 @@ try {
     1,
     'parent composer remains available beside readonly child',
   );
-  const childDetail = page.locator('.session-tab-child');
+  const childDetail = childPane.locator('.session-tab-child');
   await childDetail.locator('.model-output-message .message-markdown').first().waitFor();
   assert.equal(
     await childDetail.getByRole('button', { name: '查看完整回复', exact: true }).count(),

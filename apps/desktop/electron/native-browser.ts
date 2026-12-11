@@ -77,22 +77,21 @@ type BrowserTab = {
   presentation?: {
     bounds: NativeBrowserBounds;
     layout?: NativeBrowserLayout;
+    scope?: NativeBrowserRestoreScope;
+    token: string;
   };
-  presentationScope?: NativeBrowserRestoreScope;
   nativeProjection?: {
     source: NonNullable<BrowserTab['presentation']>;
     bounds: NativeBrowserBounds;
     layout: NativeBrowserLayout;
   };
   resume?: {
-    token: string;
     root: Electron.WebFrameMain;
     contents: Electron.WebContents;
     frame: Electron.WebFrameMain;
     document: number;
     geometry: string;
     presentation: NonNullable<BrowserTab['presentation']>;
-    scope?: NativeBrowserRestoreScope;
     confirmed: boolean;
   };
   drawable?: { frame: Electron.WebFrameMain; document: number };
@@ -109,6 +108,17 @@ type BrowserTab = {
 };
 function sameRectangle(a: Electron.Rectangle, b: Electron.Rectangle): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+function matchesSelection(
+  selected: (BrowserPageScope & { generation?: number; viewSelection?: number }) | undefined,
+  scope: NativeBrowserRestoreScope,
+): selected is NativeBrowserRestoreScope {
+  return (
+    selected?.storeId === scope.storeId &&
+    selected.sessionId === scope.sessionId &&
+    selected.generation === scope.generation &&
+    selected.viewSelection === scope.viewSelection
+  );
 }
 function httpUrl(value: string): boolean {
   try {
@@ -188,7 +198,7 @@ export function registerNativeBrowserIpc(options: {
     !tab.view.webContents.isDestroyed();
   const scopeCurrent = (
     tab: BrowserTab,
-    scope = tab.presentationScope,
+    scope = tab.presentation?.scope,
     kind: 'presentation' | 'input' = 'presentation',
   ) => {
     if (tab.draft) return draftCurrent(tab, tab.draft.key);
@@ -197,13 +207,10 @@ export function registerNativeBrowserIpc(options: {
     )?.();
     return (
       !!scope &&
-      !!selected &&
       !!tab.scope &&
       tab.scope.storeId === scope.storeId &&
       tab.scope.sessionId === scope.sessionId &&
-      (['storeId', 'sessionId', 'generation', 'viewSelection'] as const).every(
-        (key) => selected[key] === scope[key],
-      )
+      matchesSelection(selected, scope)
     );
   };
   const inputBlocked = (id: string) => {
@@ -220,7 +227,7 @@ export function registerNativeBrowserIpc(options: {
     scopeCurrent(tab);
   const canAllowPopup = (tab: BrowserTab) =>
     popupContext(tab) &&
-    scopeCurrent(tab, tab.presentationScope, 'input') &&
+    scopeCurrent(tab, tab.presentation?.scope, 'input') &&
     (automation?.state(tab.state.id)?.phase ?? 'human') === 'human';
   const setPopupStatus = (tab: BrowserTab, popup: NativeBrowserState['popup']) => {
     if (tab.state.popup !== popup) tab.state = { ...tab.state, popup };
@@ -381,7 +388,6 @@ export function registerNativeBrowserIpc(options: {
     tab.sizeEpoch++;
     delete tab.presentation;
     delete tab.nativeProjection;
-    delete tab.presentationScope;
     delete tab.resume;
     if (tab.view.webContents?.isFocused() && !owner.isDestroyed()) owner.focus();
     tab.view.setVisible(false);
@@ -416,23 +422,19 @@ export function registerNativeBrowserIpc(options: {
       // The hidden parent already removes this native surface from the screen.
       // Retire the live binding and screenshot basis, preserving only an exact
       // candidate until this hidden Root confirms its current display intent.
-      const presentation = tab.presentation,
-        scope = tab.presentationScope;
+      const presentation = tab.presentation;
       cancelPaint(tab);
       cancelMenu(tab.state.id);
       tab.sizeEpoch++;
       delete tab.presentation;
-      delete tab.presentationScope;
       delete tab.nativeProjection;
       tab.resume = {
-        token: pageToken(tab),
         root: owner.mainFrame,
         contents,
         frame: contents.mainFrame,
         document: tab.documentGeneration,
         geometry: JSON.stringify([...window.getContentSize(), owner.getZoomFactor()]),
         presentation,
-        scope,
         confirmed: false,
       };
       automation?.present(tab.state.id, false);
@@ -1715,23 +1717,12 @@ export function registerNativeBrowserIpc(options: {
     if (tab.scope && replacedPresentation.get(scopeKey(tab.scope)) === id)
       replacedPresentation.delete(scopeKey(tab.scope));
   };
-  const present = (
-    id: string,
-    bounds: NativeBrowserBounds | null,
-    layout?: NativeBrowserLayout,
-    scope?: NativeBrowserRestoreScope,
-  ) => {
-    const tab = tabs.get(id);
-    if (!tab) return;
-    if (!bounds) {
-      withdraw(tab);
-      return;
-    }
+  const present = (tab: BrowserTab, presentation: NonNullable<BrowserTab['presentation']>) => {
+    const id = tab.state.id;
     if (active !== id) cancelMenu();
     active = id;
     delete tab.resume;
-    tab.presentation = { bounds, layout };
-    tab.presentationScope = scope;
+    tab.presentation = presentation;
     delete tab.nativeProjection;
     rememberPresentation(tab);
     applyCurrentLayout(tab);
@@ -1763,28 +1754,27 @@ export function registerNativeBrowserIpc(options: {
       if (request.bounds) throw Error('browser_page_scope_denied');
       return null;
     }
-    if (request.pageToken !== pageToken(tab)) throw Error('browser_page_scope_denied');
+    // Root can retire an admitted placement during a selection or document change.
+    // Only that placement's owner may withdraw it while the next view is unverified.
+    const retiring = request.bounds ? undefined : (tab.presentation ?? tab.resume?.presentation);
+    const token = pageToken(tab);
+    if (request.pageToken !== token && (!retiring || request.pageToken !== retiring.token))
+      throw Error('browser_page_scope_denied');
     if (
       request.draft
         ? !draftCurrent(tab, request.draft) || !!request.scope
         : tab.draft || !request.scope
     )
       throw Error('browser_page_scope_denied');
-    const selected = (options.grantScope ?? options.selectedScope)?.();
-    // Cleanup from the old selection may withdraw only its exact original page.
-    if (
-      request.scope &&
-      (!tab.scope ||
-        tab.scope.storeId !== request.scope.storeId ||
+    if (request.scope) {
+      const current = retiring ? retiring.scope : (options.grantScope ?? options.selectedScope)?.();
+      if (
+        tab.scope?.storeId !== request.scope.storeId ||
         tab.scope.sessionId !== request.scope.sessionId ||
-        !selected ||
-        selected.generation !== request.scope.generation ||
-        (request.bounds &&
-          !(['storeId', 'sessionId', 'generation', 'viewSelection'] as const).every(
-            (key) => selected[key] === request.scope![key],
-          )))
-    )
-      throw Error('browser_page_scope_denied');
+        !matchesSelection(current, request.scope)
+      )
+        throw Error('browser_page_scope_denied');
+    }
     if (
       !Number.isSafeInteger(request.presentationRevision) ||
       request.presentationRevision! <= layoutRevision
@@ -1808,39 +1798,42 @@ export function registerNativeBrowserIpc(options: {
         throw Error('invalid_browser_request');
     }
     layoutRevision = request.presentationRevision!;
-    if (request.bounds && !window.isVisible()) {
+    if (!request.bounds) {
+      if (tab.scope && replacedPresentation.get(scopeKey(tab.scope)) === request.id)
+        replacedPresentation.delete(scopeKey(tab.scope));
+      withdraw(tab);
+      return tab.state;
+    }
+    const presentation = {
+      bounds: request.bounds,
+      layout: request.layout,
+      scope: request.scope,
+      token,
+    };
+    if (!window.isVisible()) {
       // An accurate hidden Root can change its intent, but cannot display or
       // operate a page by doing so. Reopening rechecks this exact record first.
       for (const other of tabs.values())
         if (other !== tab && (other.presentation || other.resume)) withdraw(other);
       cancelPaint(tab);
       delete tab.presentation;
-      delete tab.presentationScope;
       delete tab.nativeProjection;
       active = undefined;
       paneFrame.hide();
       tab.resume = {
-        token: pageToken(tab),
         root: owner.mainFrame,
         contents: tab.view.webContents,
         frame: tab.view.webContents.mainFrame,
         document: tab.documentGeneration,
         geometry: JSON.stringify([...window.getContentSize(), owner.getZoomFactor()]),
-        presentation: { bounds: request.bounds, layout: request.layout },
-        scope: request.scope,
+        presentation,
         confirmed: true,
       };
       automation?.present(tab.state.id, false);
       inputShield.hide();
       return tab.state;
     }
-    if (
-      !request.bounds &&
-      tab.scope &&
-      replacedPresentation.get(scopeKey(tab.scope)) === request.id
-    )
-      replacedPresentation.delete(scopeKey(tab.scope));
-    present(request.id, request.bounds, request.layout, request.scope);
+    present(tab, presentation);
     return tab.state;
   };
   const applyLayout = (
@@ -2071,9 +2064,6 @@ export function registerNativeBrowserIpc(options: {
             // proofs retire; the actual documents are never navigated or armed.
             withdraw(tab);
             tab.draft = { key: request.draft, frame: owner.mainFrame, epoch: rootEpoch };
-            delete tab.presentation;
-            delete tab.nativeProjection;
-            delete tab.presentationScope;
             publish(tab);
           }
           const selected = pages.find(
@@ -2089,14 +2079,7 @@ export function registerNativeBrowserIpc(options: {
         }
         if (request.action === 'restore') {
           const selected = (options.grantScope ?? options.selectedScope)?.();
-          if (
-            !selected ||
-            selected.storeId !== request.scope.storeId ||
-            selected.sessionId !== request.scope.sessionId ||
-            selected.generation !== request.scope.generation ||
-            selected.viewSelection !== request.scope.viewSelection
-          )
-            throw Error('browser_page_scope_denied');
+          if (!matchesSelection(selected, request.scope)) throw Error('browser_page_scope_denied');
           const pages = [...tabs.values()].filter((tab) => {
             if (
               tab.scope?.storeId !== selected.storeId ||
@@ -2305,12 +2288,12 @@ export function registerNativeBrowserIpc(options: {
         contents !== intent.contents ||
         contents.isDestroyed() ||
         owner.mainFrame !== intent.root ||
-        pageToken(tab) !== intent.token ||
+        pageToken(tab) !== intent.presentation.token ||
         contents.mainFrame !== intent.frame ||
         tab.documentGeneration !== intent.document ||
         tab.drawable?.frame !== intent.frame ||
         tab.drawable.document !== intent.document ||
-        !scopeCurrent(tab, intent.scope) ||
+        !scopeCurrent(tab, intent.presentation.scope) ||
         !root?.getVisible() ||
         !sameRectangle(root.getBounds(), {
           x: 0,
@@ -2327,8 +2310,7 @@ export function registerNativeBrowserIpc(options: {
       }
       delete tab.resume;
       active = tab.state.id;
-      tab.presentation = { ...intent.presentation };
-      tab.presentationScope = intent.scope;
+      tab.presentation = intent.presentation;
       try {
         applyCurrentLayout(tab, true);
         if (active === tab.state.id && tab.presentation) rememberPresentation(tab);

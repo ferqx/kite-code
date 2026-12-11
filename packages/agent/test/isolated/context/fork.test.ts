@@ -690,7 +690,7 @@ test('Fork retains only currently selected consumed result provenance; empty and
   }
 });
 
-test('Fork refuses live and actual unknown group effects without creating a Session or command', async () => {
+test('both Fork entry points refuse an active source turn and accept a settled turn with an unknown Job', async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-unsettled-fork-')));
   const store = await openSqliteStore({ dataRoot: join(directory, 'data'), profile: 'test' });
   const storeId = (await store.getMetadata()).storeId;
@@ -710,6 +710,9 @@ test('Fork refuses live and actual unknown group effects without creating a Sess
       async *stream() {
         models++;
         if (models === 1) {
+          yield { type: 'text_delta', text: 'A saved reply before the next turn.' };
+          yield finish;
+        } else if (models === 2) {
           entered();
           await gate;
           yield { type: 'tool_call', id: 'launch', name: 'launch', arguments: '{}' };
@@ -802,6 +805,22 @@ test('Fork refuses live and actual unknown group effects without creating a Sess
       subjectId: 'owner',
       title: 'no takeover',
     };
+    const receipt = await runtime.submitCommand({
+      expectedStoreId: storeId,
+      sessionId: 'source',
+      subjectId: 'owner',
+      commandId: 'first',
+      request: { kind: 'run.start', content: 'first question' },
+    });
+    await runtime.waitForCommand(receipt.id, { timeoutMs: 5000 });
+    const reply = (await store.listMessages('source')).at(-1)!;
+    expect(reply).toMatchObject({ role: 'assistant', status: 'complete' });
+    const fromReply = {
+      ...base,
+      newSessionId: 'from-reply',
+      commandId: 'from-reply',
+      boundary: { messageId: reply.id, seq: reply.seq },
+    };
     await runtime.submitCommand({
       expectedStoreId: storeId,
       sessionId: 'source',
@@ -810,21 +829,27 @@ test('Fork refuses live and actual unknown group effects without creating a Sess
       request: { kind: 'run.start', content: 'original' },
     });
     await reached;
-    expect((await runtime.forkSession(base).catch((error) => error)).code).toBe(
-      'context_execution_unsettled',
-    );
-    expect(await store.getSession('fork')).toBeNull();
-    expect(await store.getCommand('fork')).toBeNull();
+    for (const input of [base, fromReply]) {
+      expect((await runtime.forkSession(input).catch((error) => error)).code).toBe(
+        'context_execution_unsettled',
+      );
+      expect(await store.getSession(input.newSessionId)).toBeNull();
+      expect(await store.getCommand(input.commandId)).toBeNull();
+    }
     release();
     await runtime.waitForCommand('work', { timeoutMs: 5000 });
     expect((await store.getView('source')).executions.find((e) => e.kind === 'job')!.status).toBe(
       'outcome_unknown',
     );
-    expect((await runtime.forkSession(base).catch((error) => error)).code).toBe(
-      'context_execution_unsettled',
+    for (const input of [base, fromReply]) {
+      const branch = await runtime.forkSession(input);
+      expect(branch.session.id).toBe(input.newSessionId);
+      expect(await store.listExecutions(input.newSessionId)).toEqual([]);
+    }
+    expect((await store.listMessages(fromReply.newSessionId)).at(-1)?.content).toBe(reply.content);
+    expect((await store.getView('source')).executions.find((e) => e.kind === 'job')?.status).toBe(
+      'outcome_unknown',
     );
-    expect(await store.getSession('fork')).toBeNull();
-    expect(await store.getCommand('fork')).toBeNull();
     expect(starts).toBe(1);
   } finally {
     release();

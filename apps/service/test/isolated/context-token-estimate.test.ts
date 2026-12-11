@@ -1,21 +1,30 @@
-import { expect, test } from 'bun:test';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { expect, spyOn, test } from 'bun:test';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { AgentError, type CompressionInput, createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
+import {
+  computeContextProjection,
+  projectContextObservationAsync,
+  projectModelContextAsync,
+  registerBackgroundContextProjection,
+} from '@kite-ai/agent/context-estimate';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { type ModelAdapter, ModelAttemptError } from '@kite-ai/ai';
 import { createClient } from '@kite-ai/client';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createSummaryCompressor } from '../../src/compression-configuration';
+import { startBackgroundContextProjection } from '../../src/context-projection-worker';
 import { apiSchemas } from '../../src/http/schema';
 
 for (const mode of ['high', 'zero', 'missing', 'many'] as const)
   test(`measured context projection, actual accounting and cold read remain separate: ${mode}`, async () => {
-    const parent = realpathSync(tmpdir()),
-      root = realpathSync(mkdtempSync(join(parent, 'kite-token-projection-')));
+    const root = temporaryDirectory('kite-token-projection-');
     const profile = { dataRoot: join(root, 'data'), profile: 'test' };
     const store = await openSqliteStore(profile),
       expectedStoreId = (await store.getMetadata()).storeId;
@@ -284,13 +293,15 @@ for (const mode of ['high', 'zero', 'missing', 'many'] as const)
     } finally {
       if (service) await service.close();
       else await runtime.close();
-      expect(dirname(root).toLowerCase()).toBe(parent.toLowerCase());
-      rmSync(root, { recursive: true, force: true });
+      removeTemporaryDirectory(root);
     }
   }, 90000);
 
-test('turn estimates keep their own settlement cut through later turns, failures, cancellation and rewind', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-turn-context-')));
+test.each([
+  false,
+  true,
+])('turn estimates keep their settlement cut through failures, cancellation and rewind, deferred=%s', async (deferTurnContext) => {
+  const root = temporaryDirectory('kite-turn-context-');
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
   const store = await openSqliteStore(profile);
   const scope = {
@@ -324,6 +335,7 @@ test('turn estimates keep their own settlement cut through later turns, failures
     store,
     model,
     modelId: 'fixed',
+    deferTurnContext,
     permissions: { authorize: async () => ({ allowed: true, revision: 'owned' }) },
   });
   const submit = (id: string) =>
@@ -448,6 +460,315 @@ test('turn estimates keep their own settlement cut through later turns, failures
     expect(modelIds).toHaveLength(6);
   } finally {
     await runtime.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
+  }
+}, 15000);
+
+test('the context endpoint can estimate a dispatched request before its first reply', async () => {
+  const root = temporaryDirectory('kite-active-turn-context-');
+  const profile = { dataRoot: join(root, 'data'), profile: 'test' };
+  const store = await openSqliteStore(profile);
+  const scope = {
+    expectedStoreId: (await store.getMetadata()).storeId,
+    sessionId: 's',
+    subjectId: 'owner',
+  };
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const runtime = createRuntime({
+    store,
+    modelId: 'custom/no-window',
+    deferTurnContext: true,
+    permissions: { authorize: async () => ({ allowed: true, revision: 'owned' }) },
+    model: {
+      async *stream() {
+        started.resolve();
+        await finish.promise;
+        yield { type: 'text_delta', text: 'Finished.' };
+        yield { type: 'finish', reason: 'stop', usage: { inputTokens: 200, outputTokens: 2 } };
+      },
+    },
+  });
+  const target = { dataRoot: profile.dataRoot, name: profile.profile, accessKey: 'fixture' };
+  let service: Awaited<ReturnType<typeof startService>> | undefined;
+  try {
+    await runtime.createWorkspace({
+      expectedStoreId: scope.expectedStoreId,
+      id: 'w',
+      name: 'w',
+      rootUri: pathToFileURL(root).href,
+    });
+    await runtime.createSession({
+      ...scope,
+      commandId: 'session',
+      workspaceId: 'w',
+      title: 'first',
+    });
+    service = await startService({
+      runtime,
+      profile: target,
+      buildId: 'active-context',
+      subjectId: 'owner',
+    });
+    const client = createClient({
+      endpoint: service.endpoint,
+      token: service.bootstrap.token,
+      expected: { profile: target, apiMajor: 1, requiredCapabilities: ['context'] },
+    });
+    await client.connect();
+    await runtime.submitCommand({
+      ...scope,
+      commandId: 'turn',
+      request: { kind: 'run.start', content: 'Estimate this already dispatched model input.' },
+    });
+    await started.promise;
+    const view = await runtime.getView(scope.sessionId);
+    const active = view.executions.find((execution) => execution.kind === 'model')!;
+    expect(['dispatching', 'running']).toContain(active.status);
+    expect(view.messages.some((message) => message.role === 'assistant')).toBe(false);
+    const estimate = await client.getContextEstimate(scope.sessionId, {
+      storeId: scope.expectedStoreId,
+      executionId: active.id,
+      includeBreakdown: 'true',
+    });
+    expect(estimate.runId).toBe(active.runId!);
+    expect(estimate.totalInputTokens).toBeGreaterThan(0);
+    expect(estimate.breakdown?.messages).toBeGreaterThan(0);
+    expect(estimate.contextWindowTokens).toBeUndefined();
+    finish.resolve();
+    await runtime.waitForCommand('turn');
+  } finally {
+    finish.resolve();
+    await service?.close();
+    await runtime.close();
+    removeTemporaryDirectory(root);
+  }
+}, 15000);
+
+test('the estimator cancels queued observations and gives the next slot to model work', async () => {
+  const request = {
+    modelId: 'model',
+    messages: [
+      { role: 'system' as const, content: 'Project instructions.', sourceIds: ['project:w:notes'] },
+      { role: 'user' as const, content: 'Observed question.' },
+    ],
+    tools: [],
+  };
+  const input = {
+    request,
+    breakdown: {
+      sourceIds: new Set(['project:w:notes']),
+      workspaceId: 'w',
+      toolBindings: [],
+      publicToolOrder: true,
+    },
+  };
+  const expected = computeContextProjection(input);
+  const stop = startBackgroundContextProjection();
+  const order: string[] = [];
+  const count = () => {
+    throw new Error('Observation must be computed off the Service thread');
+  };
+  const observe = (name: string, signal?: AbortSignal) =>
+    projectContextObservationAsync(input, count, signal).then((result) => {
+      order.push(name);
+      return result;
+    });
+  try {
+    const first = observe('first');
+    const observer = new AbortController();
+    const cancelled = observe('cancelled', observer.signal);
+    const reason = new Error('view switched');
+    observer.abort(reason);
+    const second = observe('second');
+    const compression = projectModelContextAsync(request).then((result) => {
+      order.push('compression');
+      return result;
+    });
+    await expect(cancelled).rejects.toBe(reason);
+    expect(await Promise.all([first, second, compression])).toEqual([
+      expected,
+      expected,
+      expected.projection,
+    ]);
+    expect(order).toEqual(['first', 'compression', 'second']);
+  } finally {
+    await stop();
+  }
+});
+
+for (const end of ['deadline', 'cancel'] as const)
+  test(`the estimator replaces a silent active Worker after ${end}`, async () => {
+    let firstThread: number | undefined;
+    let nextThread: number | undefined;
+    const post = Worker.prototype.postMessage;
+    const intercepted = spyOn(Worker.prototype, 'postMessage').mockImplementation(function (
+      this: Worker,
+      message: Parameters<Worker['postMessage']>[0],
+    ) {
+      if (firstThread === undefined) {
+        firstThread = this.threadId;
+        return;
+      }
+      nextThread = this.threadId;
+      post.call(this, message);
+    });
+    const stop = startBackgroundContextProjection(1500);
+    const request = {
+      modelId: 'model',
+      messages: [{ role: 'user' as const, content: 'Observed question.' }],
+      tools: [],
+    };
+    const count = () => {
+      throw new Error('Failed observations must not occupy the Service thread');
+    };
+    const signal = new AbortController();
+    try {
+      const first = projectContextObservationAsync({ request }, count, signal.signal);
+      const second = projectContextObservationAsync({ request }, count);
+      if (end === 'cancel') {
+        const reason = new Error('run cancelled');
+        signal.abort(reason);
+        await expect(first).rejects.toBe(reason);
+      } else expect(await first).toBeUndefined();
+      expect(await second).toEqual(computeContextProjection({ request }));
+      expect(firstThread).toBeDefined();
+      expect(nextThread).toBeDefined();
+      expect(nextThread).not.toBe(firstThread);
+    } finally {
+      await stop();
+      intercepted.mockRestore();
+    }
+  });
+
+test('paired desktop commits terminal state while estimation is unavailable and restarts the same estimation once', async () => {
+  const root = temporaryDirectory('kite-pending-turn-context-');
+  const profile = { dataRoot: join(root, 'data'), profile: 'test' };
+  const options = {
+    model: {
+      async *stream() {
+        yield { type: 'text_delta', text: 'Stored answer' };
+        yield { type: 'finish', reason: 'stop', usage: { inputTokens: 100, outputTokens: 20 } };
+      },
+    } satisfies ModelAdapter,
+    modelId: 'fixed',
+    deferTurnContext: true,
+    permissions: { authorize: async () => ({ allowed: true, revision: 'owned' }) },
+  };
+  const store = await openSqliteStore(profile);
+  const initial = createRuntime({ ...options, store });
+  let reopened: typeof initial | undefined;
+  let unregister: (() => void) | undefined;
+  let stopWorker: (() => Promise<void>) | undefined;
+  const firstObservation = Promise.withResolvers<void>();
+  const calculate = Promise.withResolvers<void>();
+  try {
+    const scope = {
+      expectedStoreId: (await store.getMetadata()).storeId,
+      sessionId: 's',
+      subjectId: 'owner',
+    };
+    await initial.createWorkspace({
+      expectedStoreId: scope.expectedStoreId,
+      id: 'w',
+      name: 'w',
+      rootUri: pathToFileURL(root).href,
+    });
+    await initial.createSession({
+      ...scope,
+      commandId: 'session',
+      workspaceId: 'w',
+      title: 'pending',
+    });
+    const originalReader = store.getModelInputSnapshot.bind(store);
+    store.getModelInputSnapshot = async () => {
+      throw new AgentError('storage_queue_full');
+    };
+    await initial.submitCommand({
+      ...scope,
+      commandId: 'turn',
+      request: { kind: 'run.start', content: 'Stored question' },
+    });
+    await initial.waitForCommand('turn');
+    const [seed] = await store.listPendingTurnContexts({
+      expectedStoreId: scope.expectedStoreId,
+      afterCursor: '0',
+    });
+    expect(seed).toBeDefined();
+    const original = {
+      ...scope,
+      executionId: seed!.executionId,
+      atTurnEnd: true,
+      includeBreakdown: true,
+    };
+    expect((await store.getRun(seed!.runId))?.status).toBe('completed');
+    expect(await store.readSavedTurnContext(original)).toBeNull();
+    const storageFailure = await initial.readContextEstimate(original).catch((error) => error);
+    expect(storageFailure).toMatchObject({ code: 'storage_queue_full' });
+    store.getModelInputSnapshot = originalReader;
+    unregister = registerBackgroundContextProjection(async () => undefined);
+    const projectionFailure = await initial.readContextEstimate(original).catch((error) => error);
+    expect(projectionFailure).toMatchObject({
+      code: 'context_estimate_unavailable',
+      retryable: true,
+    });
+    expect(
+      await store.readPendingTurnContext({ ...scope, executionId: seed!.executionId }),
+    ).toMatchObject({
+      snapshotCursor: seed!.snapshotCursor,
+    });
+    const rewind = await initial.selectContext({
+      ...scope,
+      commandId: 'rewind-before-estimate',
+      expectedContextSelectionId: seed!.contextSelectionId,
+      boundary: null,
+    });
+    expect(rewind.selection.id).not.toBe(seed!.contextSelectionId);
+    await initial.close();
+
+    unregister?.();
+    stopWorker = startBackgroundContextProjection();
+    const restoredStore = await openSqliteStore(profile);
+    const getOriginal = restoredStore.getModelInputSnapshot.bind(restoredStore);
+    let projections = 0;
+    restoredStore.getModelInputSnapshot = async (...args) => {
+      projections++;
+      firstObservation.resolve();
+      await calculate.promise;
+      return getOriginal(...args);
+    };
+    reopened = createRuntime({ ...options, store: restoredStore });
+    reopened.startDesktopRecovery(scope.subjectId);
+    await firstObservation.promise;
+    const observer = new AbortController();
+    const interrupted = reopened
+      .readContextEstimate({ ...original, signal: observer.signal })
+      .catch((error: Error) => error.message);
+    const joined = reopened.readContextEstimate(original);
+    observer.abort(new Error('view switched'));
+    expect(await interrupted).toBe('view switched');
+    calculate.resolve();
+    const result = await joined;
+    expect(result).toMatchObject({
+      snapshotCursor: seed!.snapshotCursor,
+      contextSelectionId: seed!.contextSelectionId,
+      highWaterSeq: seed!.highWaterSeq,
+      measuredInputTokens: 100,
+    });
+    expect(await reopened.readContextEstimate(original)).toEqual(result);
+    expect(
+      await restoredStore.listPendingTurnContexts({
+        expectedStoreId: scope.expectedStoreId,
+        afterCursor: '0',
+      }),
+    ).toEqual([]);
+    expect(projections).toBe(1);
+  } finally {
+    calculate.resolve();
+    if (reopened) await reopened.close();
+    else await initial.close();
+    await stopWorker?.();
+    unregister?.();
+    removeTemporaryDirectory(root);
   }
 }, 15000);

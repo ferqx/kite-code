@@ -166,7 +166,11 @@ export class PairedServiceError extends Error {
 }
 const bootstrapSchema = z.intersection(
   schemas.ServerInfo,
-  z.object({ endpoint: z.string().url(), token: z.string().min(32).max(256) }),
+  z.object({
+    endpoint: z.string().url(),
+    eventEndpoint: z.string().url().optional(),
+    token: z.string().min(32).max(256),
+  }),
 );
 
 async function bootstrapFrom(
@@ -464,6 +468,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       });
     client = createClient({
       endpoint: bootstrap.endpoint,
+      eventEndpoint: bootstrap.eventEndpoint,
       token,
       bootstrap,
       expected: {

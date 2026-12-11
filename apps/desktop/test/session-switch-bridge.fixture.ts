@@ -328,6 +328,12 @@ export function sessionSwitchBridge(
           sessionSubmissions.push(entry);
           send();
           return wait('session-mutation', () => {
+            if (mutation.kind === 'fork' && row.id === selected && run().isActive) {
+              entry.phase = 'failed';
+              entry.error = 'context_execution_unsettled';
+              send();
+              return { kind: 'session.directory.result', submission: { ...entry } };
+            }
             if (mutation.kind === 'rename') row.title = mutation.title;
             if (mutation.kind === 'delete') row.deletedAt = 1;
             if (mutation.kind === 'fork') {

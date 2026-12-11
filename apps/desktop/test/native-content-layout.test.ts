@@ -12,6 +12,7 @@ test('shared content projection scales CSS bounds inward and clips to native vie
   expect(nativeContentBounds({ x: 0, y: 0, width: 0, height: 10 }, 1, 100, 100)).toBeUndefined();
   expect(nativeContentBounds({ x: NaN, y: 0, width: 10, height: 10 }, 1, 100, 100)).toBeUndefined();
 });
+
 test('shared window lifetime subscribes and retires resize zoom root and visibility callbacks', () => {
   const owner = new EventEmitter(),
     root = new EventEmitter(),

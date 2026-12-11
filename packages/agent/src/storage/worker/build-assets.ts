@@ -10,6 +10,7 @@ export async function buildStorageAssets(outdir: string, desktop = false): Promi
   const result = await Bun.build({
     entrypoints: [
       fileURLToPath(new URL('./main.ts', import.meta.url)),
+      fileURLToPath(new URL('./agent-loop.ts', import.meta.url)),
       fileURLToPath(new URL('./observer-preload.ts', import.meta.url)),
     ],
     outdir: workerDirectory,
@@ -28,6 +29,7 @@ export async function buildStorageAssets(outdir: string, desktop = false): Promi
     '0006-startup-worktree-failure-retry.sql',
     '0007-startup-worktree-cancellation-retry.sql',
     '0008-turn-context-estimates.sql',
+    '0009-pending-turn-context.sql',
   ])
     copyFileSync(new URL(`../migrations/${name}`, import.meta.url), join(migrations, name));
 }

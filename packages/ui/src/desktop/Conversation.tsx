@@ -56,7 +56,6 @@ import { Spinner } from './components/ui/spinner';
 import {
   Trace,
   TraceCollapsible,
-  TraceCollapsibleContent,
   TraceCollapsibleTrigger,
   TraceDescription,
   TraceIcon,
@@ -371,9 +370,10 @@ function AgentNoticeDisclosure({
   expanded: boolean;
   renderDetails: () => ReactNode;
 }) {
+  const panelId = useId();
   return (
     <>
-      <TraceCollapsibleTrigger asChild>
+      <TraceCollapsibleTrigger asChild aria-controls={panelId}>
         <TraceLine asChild className="tool-activity-summary">
           <Button variant="ghost" aria-label={ariaLabel} title={title}>
             <TraceIcon className="tool-activity-marker-icon">
@@ -388,7 +388,8 @@ function AgentNoticeDisclosure({
         </TraceLine>
       </TraceCollapsibleTrigger>
       <DeferredProcessContent
-        component={TraceCollapsibleContent}
+        trace
+        id={panelId}
         className="tool-activity-content"
         open={expanded}
         render={renderDetails}
@@ -414,6 +415,7 @@ function AgentResultNotice({
   onToggle: (open: boolean) => void;
   onOpenChild?: (messageId: string, executionId: string) => void;
 }) {
+  const panelId = useId();
   const receiptLabel = '报告已接收';
   const members =
     result.members &&
@@ -505,7 +507,7 @@ function AgentResultNotice({
         />
       ) : children ? (
         <>
-          <TraceCollapsibleTrigger asChild>
+          <TraceCollapsibleTrigger asChild aria-controls={panelId}>
             <NativeButton
               type="button"
               className="conversation-trace-trigger"
@@ -527,7 +529,8 @@ function AgentResultNotice({
             </NativeButton>
           </TraceCollapsibleTrigger>
           <DeferredProcessContent
-            component={TraceCollapsibleContent}
+            trace
+            id={panelId}
             open={expanded}
             render={() => (
               <Trace className="conversation-trace-steps" data-grouped>
@@ -1306,7 +1309,7 @@ export function Conversation({
     initialReading ? { ...initialReading } : { top: 0, follow: true, expanded: {} },
   );
   // A manual disclosure may grow later when its body reader finishes.
-  const traceDisclosure = useRef(false);
+  const traceDisclosure = useRef<ConversationScrollAnchor | boolean>(false);
   const writtenScrollTop = useRef<number | undefined>(undefined);
   const markerTargets = useRef<HTMLElement[]>([]);
   const jumpedMarker = useRef<string | undefined>(undefined);
@@ -1531,6 +1534,25 @@ export function Conversation({
     },
     [windowHistory, writeScroll],
   );
+  const preserveOpenDisclosure = useCallback(
+    (element: HTMLElement) => {
+      const disclosure = traceDisclosure.current;
+      if (
+        !disclosure ||
+        !reading.current.follow ||
+        element.scrollHeight - element.clientHeight - element.scrollTop <= 1
+      )
+        return;
+      traceDisclosure.current = false;
+      reading.current.follow = false;
+      reading.current.top = element.scrollTop;
+      if (preserveReadingAnchor)
+        reading.current.anchor =
+          disclosure === true ? captureConversationScrollAnchor(element) : disclosure;
+      setFollowing(false);
+    },
+    [preserveReadingAnchor],
+  );
   useLayoutEffect(
     () => () => {
       restore.current = true;
@@ -1555,19 +1577,7 @@ export function Conversation({
       return;
     }
     if (restore.current) return;
-    if (
-      traceDisclosure.current &&
-      reading.current.follow &&
-      element.scrollHeight - element.clientHeight - element.scrollTop > 1
-    ) {
-      traceDisclosure.current = false;
-      reading.current.follow = false;
-      reading.current.top = element.scrollTop;
-      reading.current.anchor = preserveReadingAnchor
-        ? captureConversationScrollAnchor(element)
-        : undefined;
-      setFollowing(false);
-    }
+    preserveOpenDisclosure(element);
     if (reading.current.follow) writeFollowing(element);
     else if (
       preserveReadingAnchor &&
@@ -1584,20 +1594,16 @@ export function Conversation({
     loading,
     measureOpening,
     openingLayoutPending,
+    preserveOpenDisclosure,
     writeFollowing,
     writeScroll,
     preserveReadingAnchor,
     syncMessageNavigation,
   ]);
+  const scrollAfterResize = useRef(synchronizeScroll);
   useLayoutEffect(() => {
-    const element = viewport.current;
-    if (!element || loading || typeof ResizeObserver === 'undefined') return;
-    // Also cover child-local body reads and collapse animations.
-    const observer = new ResizeObserver(synchronizeScroll);
-    observer.observe(element);
-    if (content.current) observer.observe(content.current);
-    return () => observer.disconnect();
-  }, [loading, synchronizeScroll]);
+    scrollAfterResize.current = synchronizeScroll;
+  }, [synchronizeScroll]);
   const activeTurnId = turnActivity?.turnId;
   const streamingTail = useMemo(() => {
     if (!activeTurnId) return undefined;
@@ -1637,6 +1643,7 @@ export function Conversation({
     if (restore.current && restoreRows && !reading.current.follow)
       element.scrollTop = reading.current.top;
     let anchorVisible = false;
+    preserveOpenDisclosure(element);
     if (reading.current.follow) {
       // A streamed paragraph can commit between the last observer delivery and paint.
       // Settle the new tail in this commit while a manual reader retains its own anchor.
@@ -1676,6 +1683,7 @@ export function Conversation({
     loading,
     messages,
     openingLayoutPending,
+    preserveOpenDisclosure,
     preserveReadingAnchor,
     readingResume,
     restoreRows,
@@ -1688,10 +1696,17 @@ export function Conversation({
     restoredExpanded.current.delete(id);
     setExpanded((values) => (values[id] === open ? values : { ...values, [id]: open }));
   }).current;
-  const onTraceToggle = useRef((id: string, open: boolean) => {
-    traceDisclosure.current = open && reading.current.follow;
-    onToggle(id, open);
-  }).current;
+  const onTraceToggle = useCallback(
+    (id: string, open: boolean) => {
+      const element = viewport.current;
+      traceDisclosure.current =
+        open &&
+        reading.current.follow &&
+        ((preserveReadingAnchor && element && captureConversationScrollAnchor(element)) || true);
+      onToggle(id, open);
+    },
+    [onToggle, preserveReadingAnchor],
+  );
   const restoredMarkerSignature = JSON.stringify([...restoredExpanded.current].sort());
   // biome-ignore lint/correctness/useExhaustiveDependencies: Marker ref contents and the loading-driven restore lifecycle both invalidate the retained projection.
   const projection = useMemo(() => {
@@ -2974,6 +2989,7 @@ export function Conversation({
                     <TurnSummary
                       label={finishedDuration === undefined ? label : finishedLabel}
                       open={open}
+                      contentIds={`${traceContentId}-${encodeURIComponent(entry.key)}`}
                     >
                       {statusContent}
                     </TurnSummary>
@@ -2988,6 +3004,7 @@ export function Conversation({
                     </div>
                   )}
                   <DeferredProcessContent
+                    id={`${traceContentId}-${encodeURIComponent(entry.key)}`}
                     open={open}
                     className="agent-turn-content"
                     render={() => (
@@ -3177,8 +3194,14 @@ export function Conversation({
     return index < 0 ? -1 : index + 1;
   }, [forkAfter, visibleEntries]);
   const forkLayoutKey = forkIndex < 0 ? undefined : JSON.stringify(['fork-divider', forkAfter]);
-  const windowed =
-    windowHistory && !loading && !showAllHistory && !focusMessage && visibleEntries.length >= 96;
+  const [tallHistory, setTallHistory] = useState(() => {
+    const layout = initialReading?.rowLayout;
+    return !!layout && layout.viewportHeight > 0 && layout.rowEnd >= layout.viewportHeight * 6;
+  });
+  const canWindow = windowHistory && !loading && !showAllHistory && !focusMessage;
+  const windowed = canWindow && (tallHistory || visibleEntries.length >= 96);
+  const measureLongTurns =
+    canWindow && preserveReadingAnchor && !openingLayoutPending && !restoringRows;
   const measuredWindow = useRef<{
     geometry: Pick<ConversationRowLayout, 'width' | 'viewportHeight' | 'columnTop' | 'pixelRatio'>;
     heights: Map<string, number>;
@@ -3230,14 +3253,26 @@ export function Conversation({
   useLayoutEffect(() => {
     const element = viewport.current;
     const column = content.current;
-    if (!windowed || !element || !column || typeof ResizeObserver === 'undefined') return;
+    if (!element || loading || typeof ResizeObserver === 'undefined') return;
     const view = element.ownerDocument.defaultView!;
     const measure = () => {
-      if (!element.isConnected || !column.clientWidth || !element.clientHeight) return;
-      const saved = measuredWindow.current;
+      if (!column || (!windowed && !measureLongTurns) || !element.isConnected) return;
       const width = column.clientWidth;
-      const pixelRatio = view.devicePixelRatio;
       const viewportHeight = element.clientHeight;
+      if (!width || !viewportHeight) return;
+      if (!windowed) {
+        // Grouped transcripts can occupy many screens with only a few turns.
+        if (column.childElementCount < 2 || column.clientHeight < viewportHeight * 6) return;
+        const document = element.ownerDocument;
+        const selection = document.getSelection();
+        if (
+          element.contains(document.activeElement) ||
+          (selection && !selection.isCollapsed && selection.containsNode(column, true))
+        )
+          return;
+      }
+      const saved = measuredWindow.current;
+      const pixelRatio = view.devicePixelRatio;
       const columnTop =
         column.getBoundingClientRect().top -
         element.getBoundingClientRect().top +
@@ -3266,6 +3301,13 @@ export function Conversation({
           changed = true;
         }
       }
+      if (!windowed) {
+        // Seed the window with the natural row heights before replacing offscreen DOM.
+        if (!reading.current.follow && !reading.current.anchor)
+          reading.current.anchor = captureConversationScrollAnchor(element);
+        setTallHistory(true);
+        return;
+      }
       if (!changed) return;
       // A late attachment can already have moved the DOM when ResizeObserver runs.
       // Keep the anchor recorded before the change while recalculating the spacers.
@@ -3273,10 +3315,22 @@ export function Conversation({
         reading.current.anchor = captureConversationScrollAnchor(element);
       setMeasurementRevision((revision) => revision + 1);
     };
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => {
+      // Read the viewport and row sizes before restoring the scroll position.
+      measure();
+      scrollAfterResize.current();
+    });
+    const observeViewport = () => {
+      observer.observe(element);
+      if (column) observer.observe(column);
+    };
+    if (!windowed || !column) {
+      observeViewport();
+      return () => observer.disconnect();
+    }
     const sync = () => {
       observer.disconnect();
-      observer.observe(element);
+      observeViewport();
       for (const row of column.children)
         if (row.hasAttribute('data-conversation-layout-row')) observer.observe(row);
       measure();
@@ -3288,7 +3342,7 @@ export function Conversation({
       children.disconnect();
       observer.disconnect();
     };
-  }, [windowed]);
+  }, [loading, measureLongTurns, windowed]);
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!virtualRows || !element || openingLayoutPending) return;
@@ -3979,7 +4033,7 @@ export function Conversation({
                                 className="conversation-fork-divider my-5 flex items-center gap-4"
                                 data-fork-divider=""
                                 data-conversation-layout-row={
-                                  virtualRows ? forkLayoutKey : undefined
+                                  windowHistory ? forkLayoutKey : undefined
                                 }
                               >
                                 <span aria-hidden="true" className="h-px flex-1 bg-border" />

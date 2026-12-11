@@ -6,7 +6,6 @@ import { NativeButton } from './components/ui/button';
 import {
   Trace,
   TraceCollapsible,
-  TraceCollapsibleContent,
   TraceDescription,
   TraceIcon,
   TraceLine,
@@ -254,7 +253,7 @@ export function ChildAgentOperationGroup({
         </NativeButton>
         {renderDetails && (
           <DeferredProcessContent
-            component={TraceCollapsibleContent}
+            trace
             id={panelId}
             open={expanded}
             render={() => (

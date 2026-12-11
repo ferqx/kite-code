@@ -116,25 +116,6 @@ function NavigationSidebarToggleIcon({ expanded }: { expanded: boolean }) {
   );
 }
 
-/** Overlay and classic native scrollbars reserve different amounts of space. */
-function syncConversationScrollbarGutter(element: HTMLElement) {
-  if (!element.getBoundingClientRect().width) return;
-  const probe = element.ownerDocument.createElement('div');
-  probe.className = 'conversation-viewport';
-  probe.setAttribute('aria-hidden', 'true');
-  probe.style.cssText =
-    'position:absolute;visibility:hidden;pointer-events:none;contain:strict;width:100px;height:100px;overflow:scroll;border:0;padding:0';
-  element.append(probe);
-  const width = probe.offsetWidth;
-  const gutter = Math.max(0, width - probe.clientWidth);
-  probe.remove();
-  // A hidden or unmeasurable tree cannot distinguish an overlay track from no layout.
-  if (!width) return;
-  const value = `${gutter}px`;
-  if (element.style.getPropertyValue('--conversation-scrollbar-width') !== value)
-    element.style.setProperty('--conversation-scrollbar-width', value);
-}
-
 /** Stable event delegates use only the latest committed host operations. */
 function useNavigationCallbacks(
   props: Pick<SessionPageProps, 'actions' | 'onOpen' | 'onExpand'>,
@@ -350,6 +331,11 @@ function PrepareConversationLayout({ prepare }: { prepare: () => void }) {
 
 function composerInFooter(footer: HTMLElement | null) {
   return footer?.querySelector(':scope > .bottom-controls > form.composer');
+}
+
+function setLayoutSize(style: CSSStyleDeclaration, property: string, pixels?: number) {
+  const value = pixels === undefined ? '' : `${pixels}px`;
+  if (style.getPropertyValue(property) !== value) style.setProperty(property, value);
 }
 
 export interface SessionPageProps {
@@ -606,6 +592,7 @@ function SessionPageContent({
     return layout;
   }, [dockArrangement, retainTabsPane, retainTrajectory]);
   const [sessionViewElement, setSessionViewElement] = useState<HTMLDivElement | null>(null);
+  const scrollbarProbe = useRef<HTMLDivElement>(null);
   const environmentInformation = props.outputLibraryPage ? undefined : props.environmentInformation;
   const hasSummary = !!environmentInformation;
   const newConversationContext = props.newConversation?.sessionBound
@@ -641,6 +628,17 @@ function SessionPageContent({
     [summaryScope],
   );
   const [environmentFits, setEnvironmentFits] = useState(false);
+  const latestEnvironmentFit = useRef(false);
+  const updateEnvironmentFit = useCallback(
+    (width: number) => {
+      if (width <= 0) return;
+      const fits = Math.round(width) >= summaryDockMinWidth;
+      if (latestEnvironmentFit.current === fits) return;
+      latestEnvironmentFit.current = fits;
+      setEnvironmentFits(fits);
+    },
+    [summaryDockMinWidth],
+  );
   const environmentToggle = useRef<HTMLButtonElement>(null);
   const environmentMode = !hasSummary
     ? 'closed'
@@ -772,6 +770,9 @@ function SessionPageContent({
     dockOpen && hasOpenTool && !props.covered && (!props.loading || props.fileChangesPreview);
   const wideTool = toolDockVisible && !tabsDocked;
   const activeChanges = toolDockVisible && activeDock === 'changes';
+  const selectedExactChild = tabModel.tabs.some(
+    (tab) => tab.id === tabModel.active && tab.kind === 'child' && !!tab.executionId,
+  );
   const dockLayout = useRef({
     open: dockOpen,
     maxSize: detailsSizing.maxSize,
@@ -825,11 +826,8 @@ function SessionPageContent({
     return true;
   }, []);
   const detailsPending = !!(props.loading || props.browserPending || tabModel.restoring);
-  const exactChildActive =
-    !props.loading &&
-    tabModel.tabs.some(
-      (tab) => tab.id === tabModel.active && tab.kind === 'child' && !!tab.executionId,
-    );
+  const childReadingReady = props.childConversationCache?.interactive === true;
+  const exactChildActive = (!props.loading || childReadingReady) && selectedExactChild;
   const tabReaders = useRef({ scope: tabsScopeKey, ready: !detailsPending });
   if (tabReaders.current.scope !== tabsScopeKey || (!tabReaders.current.ready && !detailsPending))
     tabReaders.current = { scope: tabsScopeKey, ready: !detailsPending };
@@ -842,8 +840,35 @@ function SessionPageContent({
     !rightSidebarOpen &&
     !props.covered;
   const tabsVisible =
-    canShowDetails && (tabsDocked || closingTabsVisible) && detailsCollapsed !== true;
+    canShowDetails &&
+    (tabsDocked || closingTabsVisible) &&
+    // An exact child slot reports its measured bounds. A delayed split-state
+    // callback must not keep it unmounted when the dock already has space.
+    (exactChildActive || detailsCollapsed !== true);
   const tabsPresented = tabsVisible && !props.covered && !hostDetailsOpen;
+  const exactChildDockOpen = dockOpen && tabsDocked && exactChildActive;
+  useLayoutEffect(() => {
+    const group = contentGroupElement.current;
+    if (!exactChildDockOpen || !group) return;
+    const allocate = () => {
+      const panel = detailsPanel.current;
+      if (
+        group.clientWidth >= SESSION_DOCK_MIN_WIDTH &&
+        panel?.getSize().inPixels === 0 &&
+        !restoreDockWidth()
+      )
+        panel.resize(`${RIGHT_SIDEBAR_MIN_WIDTH}px`);
+    };
+    // Size the split during the commit. Its first registration may still
+    // describe the closed dock, so also respond to its measured size.
+    allocate();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(allocate);
+    observer?.observe(group);
+    const panel = group.querySelector(':scope > #details');
+    if (panel) observer?.observe(panel);
+    return () => observer?.disconnect();
+  }, [exactChildDockOpen, restoreDockWidth]);
   useLayoutEffect(() => {
     presentedTabsKey.current = tabsVisible ? tabsScopeKey : undefined;
   }, [tabsVisible, tabsScopeKey]);
@@ -1319,7 +1344,7 @@ function SessionPageContent({
       !hasTabs ||
       !request ||
       !tabsScopeKey ||
-      props.loading ||
+      (props.loading && (!request.executionId || !childReadingReady)) ||
       (!request.executionId && (tabModel.restoring || tabModel.restoreIssue))
     )
       return;
@@ -1341,6 +1366,7 @@ function SessionPageContent({
     hasTabs,
     tabsScopeKey,
     props.loading,
+    childReadingReady,
     changeTabsOpen,
     tabModel.restoring,
     tabModel.restoreIssue,
@@ -1434,53 +1460,54 @@ function SessionPageContent({
     };
   }, [sidebarOpen]);
   useLayoutEffect(() => {
+    const probe = scrollbarProbe.current;
+    const element = sessionViewElement;
+    if (!element || !probe) return;
+    // The fixed probe's client box changes when the track changes, independently of the panel.
+    const syncGutter = () => {
+      const width = probe.offsetWidth;
+      // A hidden tree has no layout and cannot tell us the native gutter.
+      if (!width) return;
+      const gutter = `${Math.max(0, width - probe.clientWidth)}px`;
+      if (element.style.getPropertyValue('--conversation-scrollbar-width') !== gutter)
+        element.style.setProperty('--conversation-scrollbar-width', gutter);
+    };
+    syncGutter();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncGutter);
+    observer.observe(probe);
+    return () => observer.disconnect();
+  }, [sessionViewElement]);
+  useLayoutEffect(() => {
     const element = sessionViewElement;
     const panel = mainPanelElement.current;
-    if (!element || !panel) return;
-    const update = () => {
-      if (!hasSummary) return;
-      const bounds = panel.getBoundingClientRect();
-      if (bounds.width <= 0) return;
-      panel.style.setProperty(
-        '--environment-overlay-block-start',
-        `${element.getBoundingClientRect().top - bounds.top}px`,
+    if (!hasSummary || !element || !panel) return;
+    const update = (width?: number) => {
+      if (environmentMode === 'overlay') {
+        const bounds = panel.getBoundingClientRect();
+        if (bounds.width > 0)
+          setLayoutSize(
+            panel.style,
+            '--environment-overlay-block-start',
+            element.getBoundingClientRect().top - bounds.top,
+          );
+      }
+      // The panel is the undivided area. Width notifications already carry its border box.
+      if (width !== undefined) updateEnvironmentFit(width);
+    };
+    update(panel.getBoundingClientRect().width);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const panelBox = entries.find(({ target }) => target === panel);
+      update(
+        panelBox &&
+          (panelBox.borderBoxSize?.[0]?.inlineSize ?? panel.getBoundingClientRect().width),
       );
-      // Measure the undivided main area so showing the summary cannot revoke its own space.
-      setEnvironmentFits(Math.round(bounds.width) >= summaryDockMinWidth);
-    };
-    const measure = () => {
-      syncConversationScrollbarGutter(element);
-      update();
-    };
-    let frame: number | undefined;
-    const measureAfterLayout = () => {
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        frame = undefined;
-        measure();
-      });
-    };
-    measure();
-    const observer =
-      typeof ResizeObserver === 'undefined'
-        ? undefined
-        : new ResizeObserver((entries) => {
-            const entry = entries[0];
-            if (entry?.contentRect.width) {
-              if (!element.style.getPropertyValue('--conversation-scrollbar-width'))
-                syncConversationScrollbarGutter(element);
-              update();
-            } else measureAfterLayout();
-          });
-    observer?.observe(element);
-    if (hasSummary) observer?.observe(panel);
-    window.addEventListener('resize', measureAfterLayout);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', measureAfterLayout);
-      if (frame !== undefined) cancelAnimationFrame(frame);
-    };
-  }, [sessionViewElement, hasSummary, summaryDockMinWidth]);
+    });
+    observer.observe(panel, { box: 'border-box' });
+    if (environmentMode === 'overlay') observer.observe(element, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [sessionViewElement, hasSummary, environmentMode, updateEnvironmentFit]);
   useLayoutEffect(() => {
     const previouslyFit = previousEnvironmentFits.current;
     const previousMode = previousEnvironmentMode.current;
@@ -1764,7 +1791,7 @@ function SessionPageContent({
     props.composer?.promptHidden ||
     (props.interaction && props.interactionHidesPrompt !== false)
   );
-  const alignSummaryToComposer = hasSummary && hasComposer && !promptHidden;
+  const alignSummaryToComposer = environmentMode === 'overlay' && hasComposer && !promptHidden;
   const headerSessionLabel = sessionHeaderLabel(props.sessionLabel);
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
   const [scheduledBackLinkHost, setScheduledBackLinkHost] = useState<HTMLDivElement | null>(null);
@@ -1783,19 +1810,18 @@ function SessionPageContent({
     const composer = alignSummaryToComposer ? composerInFooter(footer) : undefined;
     // Capture all geometry before writing the styles consumed by the message viewport.
     const composerTop = composer?.getBoundingClientRect().top;
-    if (!showSessionHeader || headerInWindow || height > 0)
-      panel.style.setProperty('--session-header-height', `${height}px`);
-    else panel.style.removeProperty('--session-header-height');
-    panel.style.setProperty('--conversation-footer-height', `${footerBounds?.height ?? 0}px`);
-    if (composerTop !== undefined && footerBounds) {
-      // The footer ends at the bottom of the session view in both layouts.
-      panel.style.setProperty(
-        '--conversation-composer-top-inset',
-        `${footerBounds.bottom - composerTop}px`,
-      );
-    } else {
-      panel.style.removeProperty('--conversation-composer-top-inset');
-    }
+    setLayoutSize(
+      panel.style,
+      '--session-header-height',
+      !showSessionHeader || headerInWindow || height > 0 ? height : undefined,
+    );
+    setLayoutSize(panel.style, '--conversation-footer-height', footerBounds?.height ?? 0);
+    // The footer ends at the bottom of the session view in both layouts.
+    setLayoutSize(
+      panel.style,
+      '--conversation-composer-top-inset',
+      composerTop !== undefined && footerBounds ? footerBounds.bottom - composerTop : undefined,
+    );
   }, [historyVisible, hasComposer, headerInWindow, showSessionHeader, alignSummaryToComposer]);
   useLayoutEffect(() => {
     const header = headerElement.current;
@@ -2074,16 +2100,12 @@ function SessionPageContent({
               onLayoutChange={(layout) => {
                 const collapsed = (layout.details ?? 0) === 0;
                 if (!hasSummary && collapsed === detailsCollapsed) return;
-                const group = contentGroupElement.current;
-                if (!group || group.offsetWidth <= 0) return;
-                const width = group.getBoundingClientRect().width;
+                const width = contentGroupElement.current?.getBoundingClientRect().width ?? 0;
                 if (width <= 0) return;
                 // Match the measured fit at whole-pixel precision; split percentages are rounded.
                 // Apply it with the split so the next observer notification cannot shift the column again.
                 if (hasSummary && layout.content !== undefined)
-                  setEnvironmentFits(
-                    Math.round((width * layout.content) / 100) >= summaryDockMinWidth,
-                  );
+                  updateEnvironmentFit((width * layout.content) / 100);
                 if (collapsed !== detailsCollapsed) setDetailsCollapsed(collapsed);
               }}
               onLayoutChanged={(layout, meta) => {
@@ -2259,6 +2281,11 @@ function SessionPageContent({
                             <Spinner aria-hidden="true" size={16} />
                           </div>
                         )}
+                        <div
+                          ref={scrollbarProbe}
+                          className="conversation-scrollbar-probe"
+                          aria-hidden="true"
+                        />
                       </div>
                     </div>
                   </main>

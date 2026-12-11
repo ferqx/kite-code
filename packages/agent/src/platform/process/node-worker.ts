@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Worker as Thread } from 'node:worker_threads';
+import { type MessagePort, Worker as Thread } from 'node:worker_threads';
 import { developmentWorkspaceLoader } from '../runtime';
 
 export class NodeWorker extends EventTarget {
@@ -56,6 +56,10 @@ export class NodeWorker extends EventTarget {
 
   postMessage(message: unknown) {
     this.#thread.postMessage(message);
+  }
+
+  postPort(message: unknown, port: MessagePort) {
+    this.#thread.postMessage(message, [port]);
   }
 
   async terminate(): Promise<void> {

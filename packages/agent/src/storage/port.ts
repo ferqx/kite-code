@@ -112,6 +112,24 @@ export interface TurnContextEstimate extends TurnContextProjection {
   };
 }
 
+/** Private replay boundary written by the same transaction as the Run outcome. */
+export interface PendingTurnContext {
+  expectedStoreId: string;
+  sessionId: string;
+  subjectId: string;
+  runId: string;
+  executionId: string;
+  contextSelectionId: string;
+  initialSelection: boolean;
+  highWaterSeq: string;
+  snapshotCursor: string;
+}
+export interface ContextObservationCut {
+  revision: string;
+  highWaterSeq: string;
+  snapshotCursor: string;
+}
+
 export interface ForkContextSource {
   originStoreId: string;
   originSessionId: string;
@@ -122,6 +140,13 @@ export interface ForkContextSource {
 }
 export interface OwnedWrite extends WriteContext {
   owner: OwnerRef;
+}
+
+/** Private continuation of one already dispatched Model, owned by the Store writer. */
+export interface ModelPartialLane extends OwnedWrite {
+  executionId: string;
+  sessionId: string;
+  runId: string;
 }
 export interface AcceptCommandInput extends WriteContext {
   commandId: string;
@@ -364,7 +389,28 @@ export interface PersistAuthorizationCheckPartialInput extends OwnedWrite {
   modelOutput?: import('../model-output').ModelOutputReference;
 }
 
+export type ConversationMessageOrigin = { id: string } & (
+  | { unsupported: true }
+  | {
+      storeId: string;
+      message: Pick<MessageRecord, 'id' | 'sessionId' | 'runId' | 'createdAt' | 'compression'>;
+      completedReply?: true;
+      turnTiming?: { startedAtMs: number; finishedAtMs: number };
+    }
+);
+
 /** Host/adapter boundary. Ordinary extensions never receive this port. */
+/** Per-desktop-profile conversation readers on separate read-only connections. */
+export interface ConversationReadLanes {
+  forSession(sessionId: string): Promise<Store>;
+  readConversationWindow: Store['readConversationWindow'];
+  children(): Promise<Store>;
+  events(): Promise<Store>;
+  modelHistory(sessionId: string): Promise<Store>;
+  estimates(): Promise<Store>;
+  close(): Promise<void>;
+}
+
 export interface Store {
   registerHumanInput(
     input: import('./human-work-control').RegisterHumanInput,
@@ -668,6 +714,11 @@ export interface Store {
     subjectId: string;
     executionId: string;
   }): Promise<import('./types').StoredModelOutput>;
+  readModelOutputIndex(
+    input: Parameters<Store['getModelOutputSnapshot']>[0] & {
+      headId: string;
+    },
+  ): Promise<import('./types').ArtifactReference[] | null>;
   getModelInputSnapshot(
     input: WriteContext & { sessionId: string; executionId: string; subjectId: string },
   ): Promise<StoredModelInput>;
@@ -680,7 +731,7 @@ export interface Store {
       limit?: number;
     },
   ): Promise<ModelInputPage>;
-  getMetadata(): Promise<StoreMetadata>;
+  getMetadata(signal?: AbortSignal): Promise<StoreMetadata>;
   readExecutionGroupSafety(
     input: WriteContext & {
       subjectId: string;
@@ -818,7 +869,7 @@ export interface Store {
   readSessionDesktopShell(
     rootSessionId: string,
   ): Promise<import('./types').DesktopShellBackend | null>;
-  getSession(id: string): Promise<SessionRecord | null>;
+  getSession(id: string, signal?: AbortSignal): Promise<SessionRecord | null>;
   listSessions(options?: { limit?: number; afterId?: string }): Promise<SessionRecord[]>;
   listStartupRecoveryTargets(input: {
     expectedStoreId: string;
@@ -1001,6 +1052,22 @@ export interface Store {
     sessionId: string;
   }): Promise<import('../token-usage').RecordedTokenUsage>;
   getTurnContextModel(input: { expectedStoreId: string; runId: string }): Promise<string | null>;
+  listPendingTurnContexts(input: {
+    expectedStoreId: string;
+    afterCursor: string;
+  }): Promise<(PendingTurnContext & { historyAvailable: boolean })[]>;
+  readPendingTurnContext(
+    input: Omit<Parameters<Store['readSavedTurnContext']>[0], 'atTurnEnd'>,
+  ): Promise<PendingTurnContext | null>;
+  settlePendingTurnContext(input: {
+    seed: PendingTurnContext;
+    projection?: TurnContextProjection;
+  }): Promise<void>;
+  getContextObservationRevision(input: {
+    expectedStoreId: string;
+    sessionId: string;
+    subjectId: string;
+  }): Promise<ContextObservationCut>;
   readSavedTurnContext(input: {
     expectedStoreId: string;
     sessionId: string;
@@ -1014,6 +1081,7 @@ export interface Store {
   persistModelPartial(
     input: OwnedWrite & {
       executionId: string;
+      admittedLane?: Pick<ModelPartialLane, 'sessionId' | 'runId'>;
       content: string;
       /** Optional small prefix; unfinished Tool arguments are never published here. */
       reasoning?: string;
@@ -1025,18 +1093,22 @@ export interface Store {
     sessionId: string,
     options?: { limit?: number; afterSeq?: string; upperSeq?: string; newestFirst?: boolean },
   ): Promise<MessageRecord[]>;
-  readConversationWindow(input: {
-    expectedStoreId: string;
-    sessionId: string;
-    contextSelectionId: string;
-    upperSeq?: string;
-    beforeSeq?: string;
-    anchor?: 'turn';
-    limit: number;
-    childDispatchId?: string;
-    parentSessionId?: string;
-    outputSubjectId?: string;
-  }): Promise<{
+  readConversationWindow(
+    input: {
+      expectedStoreId: string;
+      sessionId: string;
+      contextSelectionId: string;
+      upperSeq?: string;
+      beforeSeq?: string;
+      anchor?: 'turn';
+      limit: number;
+      childDispatchId?: string;
+      parentSessionId?: string;
+      outputSubjectId?: string;
+      messageSubjectId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
     storeId: string;
     snapshotCursor: string;
     highWaterSeq: string;
@@ -1044,23 +1116,28 @@ export interface Store {
     hasEarlier: boolean;
     messages: MessageRecord[];
     openingInputs: MessageRecord[];
+    origins?: ConversationMessageOrigin[];
     runs: RunRecord[];
     tools: ExecutionRecord[];
     deferredTools: ExecutionRecord[];
     models: SessionStateExecution[];
+    humanInputModels: ExecutionRecord[];
     reviews: InteractionRecord[];
     outputs?: import('../output-files').ConversationOutputPage[];
   }>;
   /** Durable change cursor, independent of Message.seq (which does not advance for partials). */
-  listMessageChanges(input: {
-    expectedStoreId: string;
-    sessionId: string;
-    afterCursor: string;
-    upperCursor: string;
-    upperSeq?: string;
-    afterSeq?: string;
-    limit?: number;
-  }): Promise<{
+  listMessageChanges(
+    input: {
+      expectedStoreId: string;
+      sessionId: string;
+      afterCursor: string;
+      upperCursor: string;
+      upperSeq?: string;
+      afterSeq?: string;
+      limit?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
     storeId: string;
     sessionId: string;
     afterCursor: string;
@@ -1072,7 +1149,7 @@ export interface Store {
     removedIds: string[];
   }>;
   getView(sessionId: string, options?: { includeMessages?: false }): Promise<SessionView>;
-  getSessionState(sessionId: string): Promise<SessionState>;
+  getSessionState(sessionId: string, signal?: AbortSignal): Promise<SessionState>;
   listSessionHistoryEntries(
     sessionId: string,
     upperSeq: string,
@@ -1192,6 +1269,7 @@ export interface Store {
       inputHandoffCommandId?: string;
       stoppedModelOutput?: import('./recovery-history').StoppedModelProof;
       turnContext?: TurnContextProjection;
+      deferTurnContext?: boolean;
       requirements: RequirementEvaluation[];
     },
   ): Promise<RunRecord>;
@@ -1225,11 +1303,10 @@ export interface Store {
       value: Json;
     };
   }>;
-  getChanges(input: {
-    after: string;
-    limit?: number;
-    sessionIds?: string[];
-  }): Promise<{ metadata: StoreMetadata; events: ChangeEvent[] }>;
+  getChanges(
+    input: { after: string; limit?: number; sessionIds?: string[] },
+    signal?: AbortSignal,
+  ): Promise<{ metadata: StoreMetadata; events: ChangeEvent[] }>;
   registerArtifact(
     input: WriteContext & {
       refId: string;
@@ -1514,11 +1591,14 @@ export interface Store {
     input: Parameters<Store['getSelectedContext']>[0] & {
       retainedInputRunIds?: readonly string[];
       boundRetainedInputs?: true;
+      includeExecutionFacts?: true;
+      replayTurnContext?: PendingTurnContext;
     },
   ): Promise<
     SelectedContextPage & {
       verifiedInputMessageIds: string[];
       retainedInputMessageIds: string[];
+      executionFacts?: ExecutionRecord[];
     }
   >;
   /** Original selected Tool messages for dispatched, successful Skill reads in one Run. */

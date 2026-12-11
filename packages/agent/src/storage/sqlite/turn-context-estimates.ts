@@ -1,10 +1,20 @@
 import { canonicalJson } from '../../json';
-import type { ForkContextSource, Store, TurnContextEstimate, TurnContextProjection } from '../port';
+import type {
+  ForkContextSource,
+  PendingTurnContext,
+  Store,
+  TurnContextEstimate,
+  TurnContextProjection,
+} from '../port';
 import { AgentError, type Json } from '../types';
 import { forkHistory } from './fork-history';
 import { sealedCompletedReply } from './fork-operations';
 import { identity, sessionScope } from './model-input-operations';
 import type { SqliteOperations } from './operations';
+
+const contextChanges = `('message.updated','context.selected','context.compressed',
+  'context.compression.reset','context.result_applied','context.result_included',
+  'execution.reconciled','execution.recovered','execution.superseded')`;
 
 export function turnContextModel(
   db: SqliteOperations,
@@ -26,18 +36,230 @@ export function turnContextModel(
   return model ? String(model.id) : null;
 }
 
-function contextChanged(db: SqliteOperations, sessionId: string, afterCursor: string) {
+function contextChanged(
+  db: SqliteOperations,
+  sessionId: string,
+  afterCursor: string,
+  upperSeq?: string,
+) {
   // Message updates also cover streaming rows finalized in place at the same sequence.
   // A command or an internal title completion can advance the session sequence by itself.
   return db.row(
-    `SELECT 1 FROM change_event WHERE scope_session_id=? AND cursor>?
-       AND type IN ('message.updated','context.selected','context.compressed',
-         'context.compression.reset','context.result_applied','context.result_included',
-         'execution.reconciled','execution.recovered','execution.superseded')
+    `SELECT 1 FROM change_event c WHERE scope_session_id=? AND cursor>?
+       AND type IN ${contextChanges}
+       ${
+         upperSeq === undefined
+           ? ''
+           : `AND c.type<>'context.selected' AND (c.type<>'message.updated' OR NOT EXISTS (
+         SELECT 1 FROM message m WHERE m.id=c.object_id AND m.session_id=c.scope_session_id AND m.seq>?
+       ))`
+}
      LIMIT 1`,
     sessionId,
     BigInt(afterCursor),
+    ...(upperSeq === undefined ? [] : [BigInt(upperSeq)]),
   );
+}
+
+export function recordPendingTurnContext(
+  db: SqliteOperations,
+  expectedStoreId: string,
+  runId: string,
+  sessionId: string,
+  selectionId: string,
+) {
+  const executionId = turnContextModel(db, { expectedStoreId, runId });
+  if (!executionId) return;
+  db.run(
+    `INSERT INTO pending_turn_context(run_id,execution_id,selection_id,initial_selection,upper_seq,snapshot_cursor)
+     SELECT ?,?,s.context_selection_id,NOT EXISTS (
+       SELECT 1 FROM context_snapshot WHERE id=s.context_selection_id AND session_id=s.id AND kind='selection'
+     ),s.next_seq,m.last_change_cursor
+     FROM session s CROSS JOIN storage_meta m
+     WHERE s.id=? AND s.context_selection_id=? AND s.delete_requested=0 AND m.singleton=1`,
+    runId,
+    executionId,
+    sessionId,
+    selectionId,
+  );
+}
+
+type PendingRow = NonNullable<ReturnType<SqliteOperations['row']>>;
+const pendingContextQuery = `SELECT p.*,r.session_id,r.origin_store_id,c.subject_id
+  FROM pending_turn_context p JOIN run r ON r.id=p.run_id
+  JOIN command c ON c.id=r.origin_command_id AND c.session_id=r.session_id
+    AND c.origin_store_id=r.origin_store_id
+  WHERE r.is_active=0 AND r.origin_store_id=?`;
+
+function pendingTurnContext(row: PendingRow): PendingTurnContext {
+  return {
+    expectedStoreId: String(row.origin_store_id),
+    sessionId: String(row.session_id),
+    subjectId: String(row.subject_id),
+    runId: String(row.run_id),
+    executionId: String(row.execution_id),
+    contextSelectionId: String(row.selection_id),
+    initialSelection: row.initial_selection === 1n,
+    highWaterSeq: String(row.upper_seq),
+    snapshotCursor: String(row.snapshot_cursor),
+  };
+}
+
+function canReplayTurnContext(db: SqliteOperations, seed: PendingTurnContext) {
+  const session = db.row(
+    'SELECT context_selection_id,delete_requested FROM session WHERE id=?',
+    seed.sessionId,
+  );
+  return (
+    session?.delete_requested === 0n &&
+    (seed.initialSelection ||
+      !!db.row(
+        "SELECT 1 FROM context_snapshot WHERE id=? AND session_id=? AND kind='selection'",
+        seed.contextSelectionId,
+        seed.sessionId,
+      )) &&
+    BigInt(db.metadata().replayFloor) <= BigInt(seed.snapshotCursor) &&
+    !contextChanged(db, seed.sessionId, seed.snapshotCursor, seed.highWaterSeq)
+  );
+}
+
+export function assertTurnContextReplay(db: SqliteOperations, seed: PendingTurnContext) {
+  const row = db.row(
+    `${pendingContextQuery} AND p.execution_id=?`,
+    db.identity(seed.expectedStoreId),
+    seed.executionId,
+  );
+  if (
+    !row ||
+    canonicalJson(pendingTurnContext(row) as unknown as Json) !==
+      canonicalJson(seed as unknown as Json) ||
+    !canReplayTurnContext(db, seed)
+  )
+    throw new AgentError('context_estimate_unavailable');
+}
+
+export function listPendingTurnContexts(
+  db: SqliteOperations,
+  input: Parameters<Store['listPendingTurnContexts']>[0],
+) {
+  db.identity(input.expectedStoreId);
+  if (!db.hasPendingTurnContext) return [];
+  return db
+    .rows(
+      `${pendingContextQuery} AND p.snapshot_cursor>? ORDER BY p.snapshot_cursor LIMIT 8`,
+      input.expectedStoreId,
+      BigInt(input.afterCursor),
+    )
+    .map((row) => {
+      const seed = pendingTurnContext(row);
+      return { ...seed, historyAvailable: canReplayTurnContext(db, seed) };
+    });
+}
+
+export function readPendingTurnContext(
+  db: SqliteOperations,
+  input: Parameters<Store['readPendingTurnContext']>[0],
+) {
+  db.identity(input.expectedStoreId);
+  if (!db.hasPendingTurnContext) return null;
+  const row = db.row(
+    `${pendingContextQuery} AND p.execution_id=? AND r.session_id=?`,
+    input.expectedStoreId,
+    input.executionId,
+    input.sessionId,
+  );
+  if (!row) return null;
+  const session = sessionScope(db, input);
+  if (session.delete_requested !== 0n) throw new AgentError('session_not_found');
+  const execution = db.row('SELECT * FROM execution WHERE id=?', input.executionId);
+  if (!execution || identity(db, input, session, execution).runId !== row.run_id)
+    throw new AgentError('context_estimate_unavailable');
+  return pendingTurnContext(row);
+}
+
+export function settlePendingTurnContext(
+  db: SqliteOperations,
+  input: Parameters<Store['settlePendingTurnContext']>[0],
+) {
+  const { seed, projection } = input;
+  const row = db.row(
+    `${pendingContextQuery} AND p.execution_id=?`,
+    db.identity(seed.expectedStoreId),
+    seed.executionId,
+  );
+  if (
+    !row ||
+    canonicalJson(pendingTurnContext(row) as unknown as Json) !==
+      canonicalJson(seed as unknown as Json)
+  )
+    return;
+  if (projection && canReplayTurnContext(db, seed)) {
+    const model = db.row(
+      'SELECT adapter_id,completed_cursor FROM execution WHERE id=?',
+      seed.executionId,
+    );
+    if (
+      projection.storeId !== seed.expectedStoreId ||
+      projection.sessionId !== seed.sessionId ||
+      projection.runId !== seed.runId ||
+      projection.modelInputExecutionId !== seed.executionId ||
+      projection.contextSelectionId !== seed.contextSelectionId ||
+      projection.highWaterSeq !== seed.highWaterSeq ||
+      projection.snapshotCursor !== seed.snapshotCursor ||
+      projection.modelId !== model?.adapter_id ||
+      model.completed_cursor == null ||
+      BigInt(model.completed_cursor) > BigInt(seed.snapshotCursor) ||
+      seed.executionId !==
+        turnContextModel(db, { expectedStoreId: seed.expectedStoreId, runId: seed.runId })
+    )
+      throw new AgentError('context_estimate_changed');
+    const estimate: TurnContextEstimate = {
+      ...projection,
+      cumulativeUsage: db.sessionTokenUsage(
+        seed.expectedStoreId,
+        seed.sessionId,
+        seed.snapshotCursor,
+      ),
+    };
+    db.run(
+      'INSERT INTO turn_context_estimate(run_id,execution_id,estimate_json) VALUES(?,?,?)',
+      seed.runId,
+      seed.executionId,
+      canonicalJson(estimate as unknown as Json),
+    );
+    db.event(seed.sessionId, seed.executionId, 'context.estimate_ready');
+  }
+  db.run('DELETE FROM pending_turn_context WHERE run_id=?', seed.runId);
+}
+
+export function contextObservationRevision(
+  db: SqliteOperations,
+  input: Parameters<Store['getContextObservationRevision']>[0],
+) {
+  db.db.run('BEGIN');
+  try {
+    const session = sessionScope(db, input);
+    if (session.delete_requested !== 0n) throw new AgentError('session_not_found');
+    const { replayFloor, lastChangeCursor } = db.metadata();
+    const revision = db.row(
+      `SELECT cursor FROM change_event WHERE scope_session_id=? AND
+      (type IN ${contextChanges} OR type IN ('execution.finished','execution.completed','run.finished'))
+      ORDER BY cursor DESC LIMIT 1`,
+      input.sessionId,
+    )?.cursor;
+    db.db.run('COMMIT');
+    return {
+      revision: canonicalJson([
+        String(session.context_selection_id),
+        String(revision ?? ''),
+        replayFloor,
+      ]),
+      highWaterSeq: String(session.next_seq),
+      snapshotCursor: lastChangeCursor,
+    };
+  } catch (error) {
+    return db.rollback(error);
+  }
 }
 
 /** A copied final reply can authorize a numerical projection of the branch's original cut. */

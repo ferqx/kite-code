@@ -1,5 +1,6 @@
 import { ModelOutputMessage, type ModelOutputMessageProps } from '@kite-ai/ui';
 import {
+  getDesktopMarkdownParse,
   MessageContent,
   PromptMarkdown,
   useConversationReadActive,
@@ -9,7 +10,12 @@ import {
 } from '@kite-ai/ui/desktop';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNativeDiagnostics } from './native-diagnostics';
-import { nativePreparedMarkdown } from './native-markdown';
+import { prepareAgentMarkdown } from './native-history-preparation';
+import {
+  canPrepareNativeModelMarkdown,
+  NativeMarkdownOwner,
+  nativePreparedMarkdown,
+} from './native-markdown';
 
 import {
   type NativeSearchReader,
@@ -35,15 +41,18 @@ export function NativeModelOutputMessage({
   readVerifiedLiveWindow?: boolean;
   prioritizeViewport?: boolean;
 }) {
-  const evidence = useNativeSearchEvidence(searchReader);
   const diagnostics = useNativeDiagnostics();
   const admitted = useConversationReadActive();
   const retention = useConversationResourceRetention();
   const readActive = admitted || (readVerifiedLiveWindow && !retention?.isPaused());
   const marker = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
+  const observeVisibility = prioritizeViewport || !!searchReader;
+  // Archived Sources belong to the row a person is reading. Offscreen rows can
+  // retain an earlier verified result without starting another Service request.
+  const evidence = useNativeSearchEvidence(searchReader, visible);
   useEffect(() => {
-    if (!prioritizeViewport) return;
+    if (!observeVisibility) return;
     const row = marker.current?.closest('.message');
     const observer = row?.ownerDocument.defaultView?.IntersectionObserver;
     if (!row || !observer) {
@@ -59,7 +68,7 @@ export function NativeModelOutputMessage({
     );
     watch.observe(row);
     return () => watch.disconnect();
-  }, [prioritizeViewport]);
+  }, [observeVisibility]);
   const current = useRef({ readActive, onContent: props.onContent });
   current.current = { readActive, onContent: props.onContent };
   const resource = useRef<{ release: () => void; unregister: () => void } | undefined>(undefined);
@@ -115,7 +124,7 @@ export function NativeModelOutputMessage({
   );
   return (
     <>
-      {prioritizeViewport && <span hidden ref={marker} />}
+      {observeVisibility && <span hidden ref={marker} />}
       <RetainedModelOutput
         {...props}
         autoRead={autoRead}
@@ -172,6 +181,7 @@ function NativeMarkdownBody({
         scope: string;
         text: string;
         hasVerified: boolean;
+        plain: boolean;
         prepared: ReturnType<typeof nativePreparedMarkdown>;
       }
     | undefined
@@ -186,20 +196,60 @@ function NativeMarkdownBody({
     previous?.hasVerified &&
     previous.text.startsWith(text);
   const displayed = retained ? previous.text : text;
+  const allowPreparation = useConversationReadActive();
+  const asynchronous = !!verified && canPrepareNativeModelMarkdown(verified, displayed);
+  const [formatted, setFormatted] = useState<{
+    snapshot: NonNullable<typeof verified>;
+    markdown: NonNullable<ReturnType<typeof nativePreparedMarkdown>>;
+  }>();
+  useEffect(() => {
+    if (
+      !verified ||
+      !asynchronous ||
+      !allowPreparation ||
+      suspended ||
+      getDesktopMarkdownParse(displayed)
+    )
+      return;
+    const cancellation = new AbortController();
+    const owner = new NativeMarkdownOwner(cancellation.signal, (text, signal) =>
+      prepareAgentMarkdown({ storeId, sessionId: message.sessionId }, text, signal),
+    );
+    void owner
+      .prepare(verified)
+      .then(() => {
+        const markdown = nativePreparedMarkdown(verified, displayed);
+        if (markdown && !cancellation.signal.aborted)
+          setFormatted({ snapshot: verified, markdown });
+      })
+      .catch(() => {
+        // The complete, verified text remains readable even when formatting is unavailable.
+      });
+    return () => cancellation.abort();
+  }, [verified, asynchronous, allowPreparation, suspended, displayed, storeId, message.sessionId]);
   const webSearchAnchors = useNativeSearchAnchors(
     displayed,
     !retained && verified?.output.complete ? verified.executionId : undefined,
     evidence,
   );
-  const prepared = retained ? previous.prepared : nativePreparedMarkdown(verified, displayed);
+  const cached = asynchronous ? getDesktopMarkdownParse(displayed) : undefined;
+  const prepared = retained
+    ? previous.prepared
+    : formatted && formatted.snapshot === verified
+      ? formatted.markdown
+      : cached
+        ? { text: displayed, tree: cached }
+        : undefined;
+  const plain = retained ? previous.plain : asynchronous && !prepared;
   useLayoutEffect(() => {
     committed.current = {
       scope,
       text: displayed,
       prepared,
+      plain,
       hasVerified: !!verified || !!previous?.hasVerified,
     };
-  }, [scope, displayed, prepared, verified, previous?.hasVerified]);
+  }, [scope, displayed, prepared, plain, verified, previous?.hasVerified]);
   useLayoutEffect(
     () => () => {
       committed.current = undefined;
@@ -214,6 +264,15 @@ function NativeMarkdownBody({
         openFile={retained ? undefined : openFile}
         fileRootUri={fileRootUri}
       />
+    );
+  if (plain)
+    return (
+      <div
+        className="typeset typeset-chat"
+        style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+      >
+        {displayed}
+      </div>
     );
   return (
     <MessageContent

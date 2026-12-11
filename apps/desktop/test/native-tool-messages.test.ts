@@ -3394,6 +3394,7 @@ test('current context uses the original request forecast and full window, indepe
   let failure: ClientError | undefined;
   let legacy = false;
   let source = 'reported_baseline';
+  let window: number | undefined = 500;
   const breakdown = {
     mcpTools: 4,
     systemTools: 6,
@@ -3408,7 +3409,7 @@ test('current context uses the original request forecast and full window, indepe
     projectFileNames: [],
   };
   const matchingModel = { id: 'route', modelCapabilities: { contextWindowTokens: 500 } };
-  let fallbackRun = {
+  let fallbackRun: Pick<Run, 'id' | 'sessionId' | 'originStoreId' | 'configuration'> = {
     id: 'run',
     sessionId: 's',
     originStoreId: 'store',
@@ -3436,7 +3437,7 @@ test('current context uses the original request forecast and full window, indepe
           ? { modelBindingDigest: 'a'.repeat(64) }
           : {}),
         totalInputTokens: 340,
-        contextWindowTokens: 500,
+        contextWindowTokens: window,
         usableInputTokens: 100,
         utilization: 3.4,
         cumulativeUsage: { inputTokens: 1000000, cachedInputTokens: 990000 },
@@ -3534,6 +3535,29 @@ test('current context uses the original request forecast and full window, indepe
   failure = new ClientError('network_outcome_unknown');
   await expect(read()).rejects.toMatchObject({ code: 'network_outcome_unknown' });
   expect(runReads).toEqual(['run', 'run', 'run']);
+
+  failure = undefined;
+  window = undefined;
+  const model = { id: 'route', provider: 'compatible', model: 'custom' };
+  fallbackRun = {
+    ...originalRun,
+    configuration: { snapshot: { configuration: { models: [model] } } },
+  };
+  f.messages.clear();
+  const active = { ...f.executions.get('model')!, status: 'dispatching' as const };
+  f.executions.set(active.id, active);
+  const activeRequest = { ...request, messageIds: [], activeExecutionId: active.id };
+  expect(decodeNativeRequest(activeRequest)).toEqual(activeRequest);
+  expect(() => decodeNativeRequest({ ...request, activeExecutionId: active.id })).toThrow();
+  expect((await f.manager.contextUsage(activeRequest)).context).toBeUndefined();
+  expect(
+    (await f.manager.contextUsage(activeRequest, { ...active, originStoreId: 'foreign' })).context,
+  ).toBeUndefined();
+  const activeResult = await f.manager.contextUsage(activeRequest, active);
+  expect(activeResult.context).toMatchObject({
+    totalInputTokens: 340,
+    contextWindowTokens: 262144,
+  });
 });
 
 test('a context forecast can use the latest saved reply without waiting for the full history read', async () => {
@@ -3667,6 +3691,7 @@ test('context forecasts reject changed selections, departed reads, foreign recei
   let next: Record<string, unknown> = estimate;
   Object.assign(f.client, {
     getContextEstimate: async () => next,
+    getRun: async () => ({ id: 'run', sessionId: 's', originStoreId: 'store' }),
     getSessionState: async () => ({
       storeId: 'store',
       session: { id: 's', workspaceId: 'w', contextSelectionId: 'selected', deletedAt: null },

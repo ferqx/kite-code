@@ -6,6 +6,7 @@ import { _electron, type Page } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeRootWithChild } from './native-root-page.fixture';
 
 export const livePermissionExpected = {
   main: {
@@ -787,7 +788,7 @@ async function openChild(carrierId: string, final = false) {
     .locator(`li[data-execution-id="${carrierId}"]`)
     .getByRole('button', { name: /^查看子 Agent 详情：/ })
     .click();
-  const detail = page!.locator('.session-tab-child');
+  const detail = (await nativeRootWithChild(page!)).locator('.session-tab-child');
   if (final)
     await detail.getByText(livePermissionExpected.child.finalReply, { exact: true }).waitFor();
   else {

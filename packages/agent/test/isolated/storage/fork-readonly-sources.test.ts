@@ -606,7 +606,7 @@ test('exact sealed ref subset does not expand to later media; physical incomplet
     await f.close();
   }
 });
-test('source group with accepted future work or outcome unknown cannot seal new delegation', async () => {
+test('pending work permits Fork; an unknown declared source is omitted from the branch', async () => {
   const f = await fixture();
   try {
     await f.store.acceptCommand({
@@ -615,10 +615,25 @@ test('source group with accepted future work or outcome unknown cannot seal new 
       sessionId: 's',
       request: { kind: 'run.start', content: 'future' },
     });
-    expect(await code(f.fork('s', 'blocked'))).toBe('execution_group_not_quiescent');
-    f.physical.run("UPDATE command SET status='rejected' WHERE id='future'");
+    const queuedFork = await f.fork('s', 'work-pending');
+    expect(queuedFork.session.id).toBe('work-pending');
+    expect((await f.store.getCommand('future'))?.status).toBe('accepted');
+    expect(
+      (await f.read('work-pending')).proof.sources.some(
+        (source) => source.executionId === f.toolId(),
+      ),
+    ).toBe(true);
     f.physical.run("UPDATE execution SET state='outcome_unknown' WHERE id=?", [f.toolId()]);
-    expect(await code(f.fork('s', 'blocked-unknown'))).toBe('context_execution_unsettled');
+    const branch = await f.fork('s', 'without-unknown-proof');
+    expect(branch.session.id).toBe('without-unknown-proof');
+    expect(branch.omittedExtensionState).toBe(true);
+    expect(branch.namespaceReport?.find(({ mode }) => mode === 'rebuild')).toMatchObject({
+      rebuilt: 0,
+      omitted: 1,
+    });
+    expect(await code(f.read(branch.session.id))).toBe('fork_source_unverifiable');
+    expect((await f.store.getExecution(f.toolId()))?.status).toBe('outcome_unknown');
+    expect(f.counts()).toEqual({ calls: 2, effects: 0 });
   } finally {
     await f.close();
   }

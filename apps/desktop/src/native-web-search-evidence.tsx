@@ -13,7 +13,7 @@ export type NativeSearchReader = {
   read(): Promise<WebSearchDisplay | undefined>;
 };
 /** Observation only: reads at most one request at a time, never a probe, and drops out-of-scope completions. */
-function useNativeSearchReading(reader?: NativeSearchReader) {
+function useNativeSearchReading(reader?: NativeSearchReader, relevant = true) {
   const active = useConversationReadActive(),
     current = useRef(reader);
   current.current = reader;
@@ -23,7 +23,7 @@ function useNativeSearchReading(reader?: NativeSearchReader) {
   const [saved, setSaved] = useState<{ scope: string; data: WebSearchDisplay }>();
   const [failedScope, setFailedScope] = useState<string>();
   useEffect(() => {
-    if (!active || !scope || !executionId) return;
+    if (!active || !relevant || !scope || !executionId) return;
     let done = false,
       timer: ReturnType<typeof setTimeout> | undefined,
       delay = 1000;
@@ -53,7 +53,7 @@ function useNativeSearchReading(reader?: NativeSearchReader) {
       done = true;
       clearTimeout(timer);
     };
-  }, [scope, executionId, live, active]);
+  }, [scope, executionId, live, active, relevant]);
   // Ordinary search has its own tool status. Only model search needs a fallback here.
   const evidence =
     saved && saved.scope === scope && saved.data.executionId === executionId
@@ -66,8 +66,8 @@ function useNativeSearchReading(reader?: NativeSearchReader) {
     unavailable: failedScope !== undefined && failedScope === scope,
   };
 }
-export function useNativeSearchEvidence(reader?: NativeSearchReader) {
-  return useNativeSearchReading(reader).evidence;
+export function useNativeSearchEvidence(reader?: NativeSearchReader, relevant = true) {
+  return useNativeSearchReading(reader, relevant).evidence;
 }
 /** Only mounted when the original, verified tool's own disclosure and its parent are open. */
 export function NativeWebSearchToolDetails({

@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import {
   bootstrapLimitBytes,
@@ -8,6 +9,12 @@ import {
   startupLimitBytes,
 } from './bootstrap';
 import { startBackgroundContextProjection } from './context-projection-worker';
+import {
+  type DesktopEventWorkerData,
+  openDesktopEventHost,
+  serveDesktopEvents,
+} from './desktop-event-host';
+import { type DesktopModelWorkerData, streamDesktopModel } from './desktop-model-host';
 import { retainFailedProcess } from './process-failure';
 import {
   assembleProcessService,
@@ -85,6 +92,7 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
   let service: Awaited<ReturnType<typeof assembleProcessService>> | undefined;
   let parentWatch: Awaited<ReturnType<typeof startupChannel>> | undefined;
   let closeContextProjection: (() => Promise<void>) | undefined;
+  let eventHost: Awaited<ReturnType<typeof openDesktopEventHost>> | undefined;
   const stop = new AbortController();
   const stopReason = new Error('service_stop_requested');
   let requestStop!: () => void;
@@ -102,9 +110,30 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
     parentWatch = await startupChannel(stop.signal);
     const { startup, parentEnded } = parentWatch;
     stop.signal.throwIfAborted();
-    service = await assembleProcessService(startup, options);
+    service = await assembleProcessService(startup, {
+      ...options,
+      desktopWorkerEntrypoint: new URL(import.meta.url),
+      beforeResourceClose: async () => {
+        await eventHost?.close();
+        await options.beforeResourceClose?.();
+      },
+    });
     if (!stop.signal.aborted) {
-      const bootstrap = `${JSON.stringify(service.bootstrap)}\n`;
+      if (
+        process.platform === 'win32' &&
+        !process.versions.bun &&
+        isDesktopPairedStartup(startup) &&
+        service.bootstrap.storeId
+      ) {
+        eventHost = await openDesktopEventHost(new URL(import.meta.url), {
+          kind: 'desktop-event-feed',
+          profile: startup.profile,
+          storeId: service.bootstrap.storeId,
+          token: startup.token,
+          subjectId: options.subjectId ?? 'local-user',
+        }).catch(() => undefined);
+      }
+      const bootstrap = `${JSON.stringify({ ...service.bootstrap, eventEndpoint: eventHost?.endpoint })}\n`;
       if (Buffer.byteLength(bootstrap) > bootstrapLimitBytes)
         throw new Error('bootstrap_too_large');
       process.stdout.write(bootstrap);
@@ -143,6 +172,7 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
     // keeps the failed child alive while its parent is waiting for bootstrap.
     try {
       await closeContextProjection?.();
+      await eventHost?.close();
     } finally {
       try {
         await parentWatch?.stopParentWatch();
@@ -155,4 +185,8 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
 }
 
 // Bun folds import.meta.main for inlined imports. The URL also guards separately built modules.
-if (import.meta.main && isRuntimeEntrypoint(import.meta.url)) await runServiceProcess();
+if (!isMainThread && parentPort && workerData?.kind === 'desktop-event-feed')
+  await serveDesktopEvents(parentPort, workerData as DesktopEventWorkerData);
+else if (!isMainThread && parentPort && workerData?.kind === 'desktop-model-stream')
+  await streamDesktopModel(parentPort, workerData as DesktopModelWorkerData);
+else if (import.meta.main && isRuntimeEntrypoint(import.meta.url)) await runServiceProcess();

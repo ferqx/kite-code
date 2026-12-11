@@ -74,7 +74,7 @@ test('Root preload exposes byte-only render/cancel, rejects extra authority and 
     { ...request, source: { path: '/secret' } },
     { ...request, url: 'https://example.com' },
     { ...request, edge: 100000 },
-    { ...request, mediaType: 'image/svg+xml' },
+    { ...request, mediaType: 'image/example-unsupported' },
   ]) {
     await expect(bridge.render(invalid as never)).rejects.toThrow('native_image_display_invalid');
   }

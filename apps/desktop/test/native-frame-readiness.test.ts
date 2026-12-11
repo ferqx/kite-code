@@ -4,7 +4,7 @@ import {
   waitForNativeFrame,
 } from '../electron/native-frame-readiness';
 
-function fixture() {
+function fixture(bounds = { width: 100, height: 80 }) {
   let callback: (image: {
     isEmpty(): boolean;
     getSize(): { width: number; height: number };
@@ -28,7 +28,7 @@ function fixture() {
         invalidates++;
       },
     },
-    bounds: { width: 100, height: 80 },
+    bounds,
     signal: controller.signal,
     cancelled: Error('cancelled'),
     current: () => current,
@@ -85,6 +85,21 @@ test('owner geometry/frame/permission replacement cancels without promotion', as
     { stage: 'frame', result: 'stale' },
     { stage: 'cancelled' },
   ]);
+});
+
+test('fractional DPI accepts the independently rounded frame of a tall child pane', async () => {
+  const f = fixture({ width: 319, height: 1310 });
+  f.emit(479, 1956);
+  expect(f.ends()).toBe(0);
+  f.emit(479, 1965);
+  await f.promise;
+  expect(f.ends()).toBe(1);
+  expect(f.observations.at(-1)).toEqual({
+    stage: 'frame',
+    width: 479,
+    height: 1965,
+    result: 'accepted',
+  });
 });
 
 function controlled(

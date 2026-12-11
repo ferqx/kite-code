@@ -10,11 +10,15 @@ Status: implemented
 
 在现有 SessionTabs 增加只读子详情标签，以准确子 Session／Execution 去重，与网页和变更共用右侧栏。重复打开选择已有标签。[桌面标签数量决定](../architecture/2026-11-27-desktop-tab-count.md)替代原共享上限。父会话保持原 readingKey、标题、正文、输入、审批和环境卡，其原有读取与操作门禁继续运行。
 
-[NativeChildDetail](../../../../apps/desktop/src/native-child-detail.tsx)复用 Conversation、轮次／工具投影和已核实的 ModelOutput 快照。[环境 owner](../../../../apps/desktop/src/native-environment.tsx)继续拥有唯一活动子 reader 与有界已验证数据缓存。仅当前可见子标签激活该 reader；切换、关闭、收起、覆盖或换根释放读取和消息树，不停止业务任务。隐藏子标签只保存元数据、已验证数据和有界阅读状态，不保活监听或全文组件。父／子同时显示时，全选快捷键按事件目标、焦点与选区确定唯一所属阅读区。
+[NativeChildDetail](../../../../apps/desktop/src/native-child-detail.tsx)复用 Conversation、轮次／工具投影和已核实的 ModelOutput 快照。[环境 owner](../../../../apps/desktop/src/native-environment.tsx)拥有当前活动子 reader 和有界已验证数据缓存。主、子标签共享窗口 UI 线程，沿 ConversationCache 的预算保留各自的已读消息树，切出同步释放其活动 reader。回切根据相同目标的持久游标校准。父／子同时显示时，全选快捷键按事件目标、焦点与选区确定所属阅读区。
 
 标签归属固定稳定的 Store／父 Session；generation、history epoch 和 viewSelection 仍属于环境读取 scope，变化时释放旧读取并重新核准当前目标。两种身份不能混用，否则同一活动标签在 reset 后不会再次报告选择，可能永久停在加载。子正文保留与操作资格分开：ConversationActivityContext 接入当前父读取门禁、准确子事实及校准状态，权限丢失时保留展示但撤销复制／正文读取；仅轮次或工具元数据失败不遮住已核正文。
 
-本决定部分替代[原主子阅读生命周期](../architecture/2026-10-15-native-session-reading-lifecycle.md)中进入子详情暂停父页与仅一个可见阅读区的选择。原准确 carrier、固定水位、完整校准、取消、迟到隔离和缓存／解析预算继续适用。[DOM KeepAlive 决定](../architecture/2026-10-19-native-conversation-dom-cache.md)的父会话缓存保留，子标签本轮使用数据和阅读状态缓存，不接入其 DOM 保活。
+独立原生子视图曾让父 Renderer 挂起时的子视图继续绘制，代价是另设一个页面进程，并向 Main 交接视口、目标令牌和首帧回执。隐藏 WebContentsView 一度因拿不到布局尺寸而无法交接。用户澄清隔离边界在 Agent 的执行、读取和展示计算线程。现在展示准备按 Agent 分配 [Web Worker](../../../../apps/desktop/src/native-history-preparation.ts)，交互和合成留在同一 Renderer。共享的 UI 线程被占住时，两棵消息树都要等它恢复。
+
+窄窗首次打开子标签时，[SessionPage](../../../../packages/ui/src/desktop/SessionPage.tsx)在空间足够且详情栏仍为零宽时请求原最小分栏宽度。主、子视口在同一分栏布局中按实际宽高重排。长轮次的离屏空间沿实测行高保留，切换和缩放使用同一消息锚点。
+
+本决定部分替代[原主子阅读生命周期](../architecture/2026-10-15-native-session-reading-lifecycle.md)中进入子详情暂停父页与仅一个可见阅读区的选择。准确 carrier、固定水位、取消、迟到隔离和缓存／解析预算继续适用。主、子会话复用 [DOM KeepAlive 决定](../architecture/2026-10-19-native-conversation-dom-cache.md)的有界树和阅读状态。
 
 ## Alternatives considered
 

@@ -596,15 +596,7 @@ const SessionRow = memo(function SessionRow({
                   />
                 )}
                 {sessionMenu?.fork && (
-                  <DropdownMenuItem
-                    disabled={
-                      runBusy ||
-                      awaitingInteraction ||
-                      !!worktreeLabel ||
-                      session.status === 'recovery_required'
-                    }
-                    onSelect={() => sessionMenu.fork?.(session.sessionId)}
-                  >
+                  <DropdownMenuItem onSelect={() => sessionMenu.fork?.(session.sessionId)}>
                     <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
                     从当前会话创建分支
                   </DropdownMenuItem>

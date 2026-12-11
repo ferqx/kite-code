@@ -124,6 +124,27 @@ function readBarrier() {
     },
   };
 }
+test('a verified full body is returned even without a working Markdown Worker', async () => {
+  const value = snapshot('## 已核实正文\n\n'.repeat(1500));
+  const native = fixture(value);
+  const original = globalThis.Worker;
+  let starts = 0;
+  globalThis.Worker = class {
+    constructor() {
+      starts++;
+      throw Error('unavailable presentation worker');
+    }
+  } as unknown as typeof Worker;
+  try {
+    expect((await readNativeModelOutput(readInput(native.bridge))).output.content).toBe(
+      value.output.content,
+    );
+    expect(starts).toBe(0);
+    expect(native.reads).toBe(1);
+  } finally {
+    globalThis.Worker = original;
+  }
+});
 test('a live original body may append or finish while its deferred full-body GET is in flight', async () => {
   for (const kind of ['content', 'reasoning', 'complete', 'tool_calls'] as const) {
     const prefix = kind === 'tool_calls' ? '' : '原回复🙂',

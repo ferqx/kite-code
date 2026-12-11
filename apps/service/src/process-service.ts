@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   AgentError,
   createRuntime,
+  openAgentLoopThread,
   prepareOutputDirectory,
   prepareOutputStaging,
 } from '@kite-ai/agent';
@@ -35,6 +36,7 @@ import { type ProfileSelection, selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { bundledOfficeSkillDirectory } from '@kite-ai/agent/skills';
 import {
+  createSqliteConversationReaders,
   openSqliteStore,
   publishWithIdleSqliteStore,
   publishWithVerifiedSqliteStore,
@@ -49,6 +51,7 @@ import {
   privateStartupSchema,
 } from './bootstrap';
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
+import { desktopModelHost } from './desktop-model-host';
 import { createDesktopShellEnvironments } from './desktop-shell';
 import { createDesktopStartupWorktreeCoordinator } from './desktop-startup-worktree-coordinator';
 import { createDesktopWorktreeSettings } from './desktop-worktree-settings';
@@ -142,6 +145,7 @@ export interface ProcessServiceOptions {
   /** Trusted observer identity; never read from startup/configuration JSON. */
   subjectId?: string;
   beforeResourceClose?: () => Promise<void>;
+  desktopWorkerEntrypoint?: URL;
 }
 
 /** Standard development hosts share one service module and protect both actual entries. */
@@ -363,7 +367,11 @@ export async function assembleProcessService(
     try {
       await measureServiceStartup('runtime', () => {
         try {
-          artifacts = createArtifactStore({ profile: selected, store });
+          artifacts = createArtifactStore({
+            profile: selected,
+            store,
+            runFileWorkers: isDesktopPairedStartup(startup) && process.platform === 'win32',
+          });
         } catch (error) {
           if (!(error instanceof AgentError) || error.code !== 'artifact_platform_unsupported')
             throw error;
@@ -385,6 +393,21 @@ export async function assembleProcessService(
             prepare: (context, identity) => prepareOutputDirectory(runtime!, context, identity),
           },
           store,
+          ...(isDesktopPairedStartup(startup)
+            ? {
+                openRunLoop: openAgentLoopThread,
+                deferTurnContext: process.platform === 'win32',
+                ...(options.desktopWorkerEntrypoint &&
+                process.platform === 'win32' &&
+                !process.versions.bun
+                  ? { openModelStream: desktopModelHost(options.desktopWorkerEntrypoint, store!) }
+                  : {}),
+                conversationReads: createSqliteConversationReaders(store!, {
+                  dataRoot: selected.dataRoot,
+                  profile: selected.profile,
+                }),
+              }
+            : {}),
           instanceId: startup.instanceId,
           permissions: configuration.permissions ?? {
             async authorize() {

@@ -2316,9 +2316,15 @@ async function verifySessionSidebarOrganization(
       page.locator('.session-heading').getByRole('button', { name: /更多操作/u }),
     ).toHaveCount(0);
     await open('Session A');
-    await expect(menuItem('从当前会话创建分支')).toBeDisabled();
-    await page.keyboard.press('Escape');
+    await menuItem('从当前会话创建分支').click();
     await expect(contextMenu).toBeHidden();
+    const forkDenied = page.getByRole('status').filter({
+      hasText: '会话或子 Agent 正在运行，结束后可以创建分支。',
+    });
+    await expect(forkDenied).toBeVisible();
+    await forkDenied.getByRole('button', { name: '关闭提示' }).click();
+    await expect(row('Session A（分支）')).toHaveCount(0);
+    await keepOriginalView();
     await open('Session B');
     assert.deepEqual(await contextMenu.getByRole('menuitem').allTextContents(), primaryActions);
     await expect(contextMenu.locator('[aria-haspopup="menu"]')).toHaveCount(0);

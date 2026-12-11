@@ -392,6 +392,33 @@ test('registration snapshot cannot be replaced by caller edits; source/CAS or tr
   }
 }, 20000);
 
+test('changes outside a prepared Fork source do not invalidate the read set', async () => {
+  const barrier = gate(),
+    f = await fixture({ barrier });
+  try {
+    const fork = f.runtime.forkSession(f.input);
+    await f.entered.promise;
+    await f.runtime.createSession({
+      expectedStoreId: f.storeId,
+      subjectId: f.input.subjectId,
+      sessionId: 'unrelated',
+      workspaceId: 'w',
+      commandId: 'create-unrelated',
+      title: 'Unrelated conversation',
+    });
+    barrier.release();
+    expect((await fork).namespaceReport).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ mode: 'copy', copied: 1 }),
+        expect.objectContaining({ mode: 'rebuild', rebuilt: 1 }),
+      ]),
+    );
+  } finally {
+    barrier.release();
+    await f.close();
+  }
+}, 15000);
+
 test('future content is preserved in source and safely omitted; exact unsupported known version may reject with zero Session', async () => {
   const f = await fixture({ rejectUnknown: true });
   try {

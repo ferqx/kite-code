@@ -214,6 +214,8 @@ export interface ConnectionExpectation {
 }
 export interface ClientOptions {
   readonly endpoint: string;
+  /** Private paired-host transport for committed events, with control-endpoint fallback. */
+  readonly eventEndpoint?: string;
   readonly token: string;
   readonly expected: ConnectionExpectation;
   readonly bootstrap?: ServerInfo;
@@ -273,6 +275,7 @@ export class AgentClient {
     },
   });
   private readonly endpoint: string;
+  private readonly eventEndpoint?: string;
   private readonly expected: ConnectionExpectation;
   private readonly maximum: number;
   private readonly controllers = new Set<AbortController>();
@@ -296,6 +299,21 @@ export class AgentClient {
     )
       throw new ClientError('invalid_endpoint');
     this.endpoint = endpoint.href.replace(/\/$/, '');
+    if (options.eventEndpoint) {
+      const events = new URL(options.eventEndpoint);
+      if (
+        endpoint.hostname !== '127.0.0.1' ||
+        events.hostname !== endpoint.hostname ||
+        events.protocol !== 'http:' ||
+        events.username ||
+        events.password ||
+        events.pathname !== '/' ||
+        events.search ||
+        events.hash
+      )
+        throw new ClientError('invalid_endpoint');
+      this.eventEndpoint = events.origin;
+    }
     this.token = options.token;
     this.expected = structuredClone(options.expected);
     this.bootstrap = options.bootstrap ? structuredClone(options.bootstrap) : undefined;
@@ -309,6 +327,9 @@ export class AgentClient {
   }
   get lastAppliedCursor(): AppliedCursor | undefined {
     return this.applied ? { ...this.applied } : undefined;
+  }
+  get hasCommittedEventHost() {
+    return this.eventEndpoint !== undefined;
   }
 
   /** Every fresh connection is checked against the choice made before startup, never against itself. */
@@ -385,6 +406,7 @@ export class AgentClient {
       rawBody?: ReadableStream<Uint8Array> | Uint8Array;
       token?: string;
       signal?: AbortSignal;
+      committedChild?: true;
     } = {},
   ): Promise<Responses[K]> {
     const controller = new AbortController();
@@ -393,22 +415,49 @@ export class AgentClient {
     options.signal?.addEventListener('abort', abort, { once: true });
     this.controllers.add(controller);
     try {
-      const response = await fetch(`${this.endpoint}${path}`, {
-        method: options.method ?? 'GET',
-        redirect: 'error',
-        signal: controller.signal,
-        headers: {
-          authorization: `Bearer ${options.token ?? this.token}`,
-          accept: 'application/json',
-          ...(shape === 'ConversationWindow' ? { 'x-kite-conversation-output-files': '1' } : {}),
-          ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
-          ...(options.rawBody === undefined ? {} : { 'content-type': 'application/octet-stream' }),
-        },
-        ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-        ...(options.rawBody === undefined
-          ? {}
-          : { body: options.rawBody as BodyInit, duplex: 'half' }),
-      });
+      const send = (endpoint: string) =>
+        fetch(`${endpoint}${path}`, {
+          method: options.method ?? 'GET',
+          redirect: 'error',
+          signal: controller.signal,
+          headers: {
+            authorization: `Bearer ${options.token ?? this.token}`,
+            accept: 'application/json',
+            ...(shape === 'ConversationWindow' ? { 'x-kite-conversation-output-files': '1' } : {}),
+            ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+            ...(options.rawBody === undefined
+              ? {}
+              : { 'content-type': 'application/octet-stream' }),
+          },
+          ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+          ...(options.rawBody === undefined
+            ? {}
+            : { body: options.rawBody as BodyInit, duplex: 'half' }),
+        });
+      const response =
+        options.committedChild && this.eventEndpoint
+          ? await send(this.eventEndpoint).then(
+              async (candidate) => {
+                const olderWindowHost =
+                  candidate.status === 404 &&
+                  shape === 'ConversationWindow' &&
+                  (
+                    await candidate
+                      .clone()
+                      .json()
+                      .catch(() => null)
+                  )?.code === 'not_found';
+                if (candidate.status !== 503 && !olderWindowHost) return candidate;
+                controller.signal.throwIfAborted();
+                await candidate.body?.cancel().catch(() => {});
+                return send(this.endpoint);
+              },
+              () => {
+                controller.signal.throwIfAborted();
+                return send(this.endpoint);
+              },
+            )
+          : await send(this.endpoint);
       if (response.ok && shape === 'ModelInputSnapshot')
         return (await readModelInputResponse(response, controller.signal)) as Responses[K];
       if (response.ok && shape === 'ModelOutputSnapshot')
@@ -2531,7 +2580,10 @@ export class AgentClient {
     if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
     return result;
   }
-  getSessionState(sessionId: string, options: { signal?: AbortSignal } = {}) {
+  getSessionState(
+    sessionId: string,
+    options: { signal?: AbortSignal; committedChild?: true } = {},
+  ) {
     this.requireConnection();
     if (!this.serverInfo?.capabilities.includes('session_state'))
       return this.getView(sessionId, options);
@@ -3765,7 +3817,10 @@ export class AgentClient {
     const page = await this.fetchJSON(
       `/v1/sessions/${encodeURIComponent(sessionId)}/conversation-window?${params}`,
       'ConversationWindow',
-      options,
+      {
+        ...options,
+        ...(query.childDispatchId && query.parentSessionId ? { committedChild: true } : {}),
+      },
     );
     if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
     if (
@@ -3927,7 +3982,7 @@ export class AgentClient {
   async listMessageChanges(
     sessionId: string,
     input: import('./generated/api').MessageChangesQuery,
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; committedChild?: true } = {},
   ) {
     this.requireCapability('message_changes');
     const generation = this.connectionGeneration,
@@ -4598,11 +4653,26 @@ export class AgentClient {
         for (const sessionId of sessions) query.append('sessionId', sessionId);
         let ready = false;
         try {
-          const response: Response = await fetch(`${this.endpoint}/v1/events?${query}`, {
-            redirect: 'error',
-            signal: controller.signal,
-            headers: { authorization: `Bearer ${this.token}`, accept: 'text/event-stream' },
-          });
+          const subscribe = (endpoint: string) =>
+            fetch(`${endpoint}/v1/events?${query}`, {
+              redirect: 'error',
+              signal: controller.signal,
+              headers: { authorization: `Bearer ${this.token}`, accept: 'text/event-stream' },
+            });
+          const response = this.eventEndpoint
+            ? await subscribe(this.eventEndpoint).then(
+                async (candidate) => {
+                  if (candidate.status !== 503) return candidate;
+                  await candidate.body?.cancel().catch(() => {});
+                  controller.signal.throwIfAborted();
+                  return subscribe(this.endpoint);
+                },
+                () => {
+                  controller.signal.throwIfAborted();
+                  return subscribe(this.endpoint);
+                },
+              )
+            : await subscribe(this.endpoint);
           if (!response.ok) {
             const problem = decodeResponse('Problem', await this.responseJSON(response));
             if (response.status === 410) {

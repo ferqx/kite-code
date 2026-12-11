@@ -8,6 +8,7 @@ import {
   type AfterTurnPolicy,
   AgentError,
   type AgentRuntime,
+  agentLoopThreadAsset,
   ConfigurationPreparationCleanupError,
   type ContextCompressor,
   type ContextSource,
@@ -95,6 +96,7 @@ import {
   createConversationSkillRegistration,
 } from './conversation-skill-registration';
 import type { DesktopBrowserEndpoint } from './desktop-browser';
+import { rememberDesktopModelBinding } from './desktop-model-host';
 import { createDefaultFileCheckpointConfiguration } from './file-checkpoint-configuration';
 import { readHostState } from './host-read';
 import { createDefaultHostStatusSource } from './host-status';
@@ -660,6 +662,7 @@ export function createDefaultProcessConfiguration(options: {
       ...filesNativeAssets().map((asset) => fileURLToPath(asset)),
       fileURLToPath(storage.module),
       fileURLToPath(storage.worker),
+      fileURLToPath(agentLoopThreadAsset()),
       ...storage.migrations.map((migration) => fileURLToPath(migration)),
       fileURLToPath(storage.preload),
       ...storage.observerModules.map((module) => fileURLToPath(module)),
@@ -1092,13 +1095,16 @@ export function createDefaultProcessConfiguration(options: {
       selected.credentialRef === undefined
         ? undefined
         : await modelVault.resolve(selected.credentialRef);
-    const binding = createCompatibleModelBinding({
+    const provider = {
       name: selected.provider,
       protocol: modelProtocol(selected.provider, selected.protocol),
       baseURL: selected.baseURL!,
       modelId: selected.model,
       apiKey,
       ...(selected.provider === 'deepseek' ? { accountId: providerConnectionId(selected) } : {}),
+    };
+    const binding = createCompatibleModelBinding({
+      ...provider,
       fetch: modelRequestCompression(
         {
           provider: selected.provider,
@@ -1117,13 +1123,27 @@ export function createDefaultProcessConfiguration(options: {
       ),
     });
     const preset = parseModelPreset(selected.options);
-    return createRunModelAdapters({
+    const adapters = createRunModelAdapters({
       modelId: selected.id,
       models: new Map([[selected.id, binding]]),
       preset,
       limitCheckOutput: !defaultShellReview,
       supportsCheckReasoning: preset.reasoningEffort !== undefined,
     });
+    if (
+      !(
+        options.openAIResponsesFetch &&
+        selected.provider === 'openai' &&
+        provider.protocol === 'responses' &&
+        /^https:\/\/api\.openai\.com\/v1\/?$/.test(provider.baseURL)
+      )
+    )
+      rememberDesktopModelBinding(adapters.model, {
+        provider,
+        preset,
+        transport: transport.workerBinding,
+      });
+    return adapters;
   };
   type ResolveInput = Parameters<NonNullable<RuntimeOptions['resolveRunConfiguration']>>[0];
   const resolveConfigurationBinding = async (

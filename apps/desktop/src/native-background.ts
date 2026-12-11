@@ -2,12 +2,14 @@ import { type BackgroundExecutionItem, ClientError } from '@kite-ai/client';
 import {
   type NativeBackgroundChild,
   nativeBackgroundPageBytes,
+  nativeChildInlineWireLimit,
   nativeChildSteeringSource,
 } from './background-bridge';
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
 import { decodeNativeChildHistory } from './native-child-history-decode';
 import { nativeHistoryStart } from './native-history-pages';
+import { NativeAgentReadWorkers, type NativeReadWorkerScope } from './native-read-worker';
 import { nativeToolMessagePageBytes, presentableRun } from './tool-messages-bridge';
 
 const decimal = (value: string) => {
@@ -24,63 +26,45 @@ export type BackgroundRead = {
   environment?: { rootSessionId: string; viewSelection: number };
 };
 
-type ChildHistoryDecoder = { worker: Worker; failed: Promise<void> };
-
-function startChildHistoryWorker(bytes: number): ChildHistoryDecoder | undefined {
-  if (bytes >= 256 * 1024 && typeof window !== 'undefined' && window.Worker) {
-    try {
-      const worker = new Worker(new URL('./native-child-history-worker.ts', import.meta.url), {
-        type: 'module',
-      });
-      const failed = new Promise<void>((resolve) => {
-        worker.onerror = () => resolve();
-      });
-      return { worker, failed };
-    } catch {
-      // Keep the same decoder available if the browser cannot create a Worker.
-    }
-  }
-  return undefined;
-}
+const childHistory = new NativeAgentReadWorkers<
+  { bytes: ArrayBuffer; hash: string },
+  { id: number; history?: NativeBackgroundChild; error?: string }
+>(
+  () =>
+    new Worker(new URL('./native-child-history-worker.ts', import.meta.url), {
+      type: 'module',
+      name: 'kite-agent-history-decode',
+    }),
+  64 * 1024 * 1024,
+);
 
 async function readChildHistory(
+  scope: NativeReadWorkerScope,
   bytes: ArrayBuffer,
   hash: string,
   signal: AbortSignal,
-  decoder?: ChildHistoryDecoder,
 ) {
   signal.throwIfAborted();
-  if (!decoder) return decodeNativeChildHistory(bytes, hash, signal);
-  const { worker: reader, failed } = decoder;
-  return new Promise<NativeBackgroundChild>((resolve, reject) => {
-    const dispose = () => {
-      signal.removeEventListener('abort', abort);
-    };
-    const abort = () => {
-      dispose();
-      reject(signal.reason);
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    reader.onmessage = (
-      event: MessageEvent<{ history?: NativeBackgroundChild; error?: string }>,
-    ) => {
-      dispose();
-      if (event.data.history) resolve(event.data.history);
-      else reject(new ClientError(event.data.error ?? 'background_child_invalid'));
-    };
-    const invalid = () => {
-      dispose();
-      reject(new ClientError('background_child_invalid'));
-    };
-    reader.onmessageerror = invalid;
-    void failed.then(invalid);
-    try {
-      reader.postMessage({ bytes, hash }, [bytes]);
-    } catch (error) {
-      dispose();
-      reject(error);
-    }
-  });
+  if (bytes.byteLength < 256 * 1024 || typeof Worker === 'undefined')
+    return decodeNativeChildHistory(bytes, hash, signal);
+  try {
+    const result = await childHistory.run(scope, { bytes, hash }, signal, 8000, {
+      bytes: bytes.byteLength,
+      transfer: [bytes],
+    });
+    if (!result.history) throw new ClientError(result.error ?? 'background_child_invalid');
+    return result.history;
+  } catch (error) {
+    signal.throwIfAborted();
+    // If the Worker never took ownership, the same verifier can still use these bytes.
+    if (
+      bytes.byteLength &&
+      error instanceof ClientError &&
+      error.code === 'native_read_worker_unavailable'
+    )
+      return decodeNativeChildHistory(bytes, hash, signal);
+    throw error;
+  }
 }
 
 export async function readNativeBackground(input: BackgroundRead) {
@@ -222,7 +206,7 @@ export async function readNativeBackgroundChild(
     !input.changes &&
     input.incremental &&
     previous &&
-    !previous.preview &&
+    (!previous.preview || previous.historyStart === 'included') &&
     input.environment &&
     !previous.presentation?.unavailable
   );
@@ -283,7 +267,6 @@ export async function readNativeBackgroundChild(
   const abort = () => {
     void close();
   };
-  let decoder: ChildHistoryDecoder | undefined;
   input.signal.addEventListener('abort', abort, { once: true });
   try {
     check();
@@ -337,24 +320,40 @@ export async function readNativeBackgroundChild(
     )
       throw new ClientError('background_child_invalid');
     const byteLength = Number(opened.wireBytes);
-    decoder = startChildHistoryWorker(byteLength);
-    const bytes = await readNativeBodyChunks({
-      byteLength,
-      readId,
-      kind: 'background.child.chunk',
-      read: (offset, limit) =>
-        input.bridge.request({
-          method: 'background.child.read',
-          generation: input.generation,
+    const inline = opened.inlineWire;
+    if (
+      inline !== undefined &&
+      (!(inline instanceof ArrayBuffer) ||
+        inline.byteLength !== byteLength ||
+        inline.byteLength > nativeChildInlineWireLimit)
+    )
+      throw new ClientError('background_child_invalid');
+    const bytes =
+      inline ??
+      (
+        await readNativeBodyChunks({
+          byteLength,
           readId,
-          offset,
-          limit,
-          ...surface,
-        }),
-      check,
-      invalid: () => new ClientError('background_child_chunk_invalid'),
-    });
-    const body = await readChildHistory(bytes.buffer, opened.wireHash, input.signal, decoder);
+          kind: 'background.child.chunk',
+          read: (offset, limit) =>
+            input.bridge.request({
+              method: 'background.child.read',
+              generation: input.generation,
+              readId,
+              offset,
+              limit,
+              ...surface,
+            }),
+          check,
+          invalid: () => new ClientError('background_child_chunk_invalid'),
+        })
+      ).buffer;
+    const body = await readChildHistory(
+      { storeId: input.storeId, sessionId: childId },
+      bytes,
+      opened.wireHash,
+      input.signal,
+    );
     check();
     const item = body.item;
     if (
@@ -879,7 +878,6 @@ export async function readNativeBackgroundChild(
     if (!changes) body.historyStart = preview ? nativeHistoryStart(body.beforeSeq) : 'included';
     return body;
   } finally {
-    decoder?.worker.terminate();
     input.signal.removeEventListener('abort', abort);
     await close();
   }

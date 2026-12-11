@@ -14,6 +14,7 @@ import {
   type NativeBackgroundPage,
   type NativeChildTarget,
   nativeBackgroundPageBytes,
+  nativeChildInlineWireLimit,
   nativeChildSteeringEnvelope,
   nativeChildSteeringSource,
 } from '../src/background-bridge';
@@ -188,6 +189,7 @@ export class NativeBackground {
   private readonly shellCommands = new Map<string, AbortController>();
   private readonly children = new Map<string, DetailRead>();
   private childWindows: ChildWindows | undefined;
+  private childBinding?: Pick<Detail, 'scope' | 'item'>;
   private readonly childReceipts = new Map<string, ChildReceipt>();
   private readonly childTextReads = new Set<AbortController>();
   private childModel: { lease: Detail; reader: NativeModelOutputReads } | undefined;
@@ -264,7 +266,7 @@ export class NativeBackground {
     try {
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
-      const items = await this.client.listAllBackgroundExecutions({
+      const directory = await this.client.listAllBackgroundExecutions({
         signal: lease.abort.signal,
         rootSessionId: lease.scope.rootSessionId,
         ...(lease.scope.rootSessionId
@@ -274,10 +276,11 @@ export class NativeBackground {
       this.check(lease);
       if (
         lease.scope.rootSessionId &&
-        items.some((item) => item.rootSession.id !== lease.scope.rootSessionId)
+        directory.some((item) => item.rootSession.id !== lease.scope.rootSessionId)
       )
         throw new ClientError('background_identity_mismatch');
       if (this.directory !== lease) throw new ClientError('background_observation_changed');
+      const items = directory;
       lease.items = items;
       this.observed = {
         id: lease.observationId,
@@ -357,6 +360,21 @@ export class NativeBackground {
       ) &&
       known.ids.has(sessionId)
     );
+  }
+  /** A provisional opening hint from the root's verified directory. */
+  private childOpeningHint(scope: Scope, target: NativeChildTarget, executionId: string) {
+    for (const observation of [this.observed, this.previousChildObservation]) {
+      if (
+        !observation ||
+        !Object.keys(scope).every(
+          (key) => observation.scope[key as keyof Scope] === scope[key as keyof Scope],
+        )
+      )
+        continue;
+      const item = observation.items.get(executionId);
+      if (item?.childSession?.id === target.childSessionId) return item;
+    }
+    return undefined;
   }
   private target(observationId: number, executionId: string, childRead = false): Detail {
     const scope = this.scope();
@@ -650,14 +668,13 @@ export class NativeBackground {
     deferredBodies?: true;
   }): Promise<NativeBackgroundChildOpen> {
     if (this.children.has(input.readId)) throw new ClientError('background_read_busy');
+    const { changes, target } = input;
     const observed =
       input.observationId === undefined
         ? undefined
         : this.target(input.observationId, input.executionId, true);
-    const independentChild =
-      !!input.target && (input.preview === true || input.changes !== undefined);
+    const independentChild = !!target && (input.preview === true || !!changes);
     const scope = observed?.scope ?? this.scope(independentChild);
-    const target = input.target;
     if (
       !observed &&
       (!target ||
@@ -675,7 +692,6 @@ export class NativeBackground {
     };
     this.children.set(open.readId, open);
     try {
-      const { changes } = input;
       const lightweight = this.client.serverInfo?.capabilities.includes('session_state');
       const canReadChanges =
         lightweight && this.client.serverInfo?.capabilities.includes('message_changes');
@@ -692,23 +708,57 @@ export class NativeBackground {
         input.deferredBodies === true &&
         this.client.serverInfo?.capabilities.includes('model_outputs') === true;
       const passive = (input.preview === true && canReadWindow) || !!changes;
-      const item = observed
-        ? passive
-          ? observed.item
-          : await this.freshChild(observed)
-        : await this.readExact(open, input.executionId, passive);
-      const lease: Detail = { ...open, item };
-      const childId = item.execution.childSessionId;
-      if (!childId || !item.childSession || (target && childId !== target.childSessionId))
-        throw new ClientError('background_child_unavailable');
       const preview = input.preview === true;
-      if (preview && (!lease.scope.rootSessionId || !lightweight || input.cursor))
-        throw new ClientError('background_child_unavailable');
       const latestWindow =
         preview &&
         !input.earlier &&
         canReadWindow &&
         this.client.serverInfo?.capabilities.includes('conversation_window_latest') === true;
+      const opening =
+        latestWindow && target && !observed
+          ? this.childOpeningHint(scope, target, input.executionId)
+          : undefined;
+      const hintSession = opening?.childSession;
+      // Submit the narrowly scoped SQLite read alongside exact-carrier revalidation.
+      // Its result is provisional until the fresh carrier confirms the same child and context.
+      const openingRead =
+        opening && hintSession
+          ? this.client
+              .readConversationWindow(
+                hintSession.id,
+                {
+                  storeId: scope.storeId,
+                  contextSelectionId: hintSession.contextSelectionId,
+                  childDispatchId: input.executionId,
+                  parentSessionId: opening.session.id,
+                  ...nativeConversationOpening(this.client),
+                },
+                { signal: open.abort.signal },
+              )
+              .catch(() => undefined)
+          : undefined;
+      const binding = independentChild && changes ? this.childBinding : undefined;
+      const boundChildId = target?.childSessionId ?? observed?.item.childSession?.id;
+      // A cursor read can reuse the admitted carrier for this target. The live
+      // child State and the message page still prove visibility, ancestry and watermarks.
+      const boundItem =
+        binding &&
+        binding.item.execution.id === input.executionId &&
+        binding.item.childSession?.id === boundChildId &&
+        this.valid({ scope: binding.scope, abort: open.abort, independentChild: true })
+          ? binding.item
+          : undefined;
+      const item = observed
+        ? passive
+          ? observed.item
+          : await this.freshChild(observed)
+        : (boundItem ?? (await this.readExact(open, input.executionId, passive)));
+      const lease: Detail = { ...open, item };
+      const childId = item.execution.childSessionId;
+      if (!childId || !item.childSession || (target && childId !== target.childSessionId))
+        throw new ClientError('background_child_unavailable');
+      if (preview && (!lease.scope.rootSessionId || !lightweight || input.cursor))
+        throw new ClientError('background_child_unavailable');
       const signal = lease.abort.signal,
         parents: Awaited<ReturnType<AgentClient['getExecution']>>[] = [],
         seen = new Set<string>([item.execution.id]);
@@ -733,7 +783,10 @@ export class NativeBackground {
         preview && (!canReadWindow || input.earlier || latestWindow)
           ? undefined
           : await (lightweight
-              ? this.client.getSessionState(childId, { signal })
+              ? this.client.getSessionState(childId, {
+                  signal,
+                  ...(changes && boundItem ? { committedChild: true } : {}),
+                })
               : this.client.getView(childId, { signal, includeMessages: false }));
       const session = view?.session ?? item.childSession;
       const valid = (candidate: typeof session) =>
@@ -797,9 +850,20 @@ export class NativeBackground {
           ? chain.pages
           : undefined;
       if (!preview && chain) this.childWindows = undefined;
+      const prefetched =
+        openingRead &&
+        hintSession?.id === childId &&
+        hintSession.contextSelectionId === session.contextSelectionId &&
+        opening?.session.id === item.session.id
+          ? await openingRead
+          : undefined;
+      this.check(lease);
       const window =
         canReadWindow && baseSeq === '0'
-          ? (reuse?.[0] ?? (await readWindow(input.earlier?.beforeSeq)))
+          ? (reuse?.[0] ??
+            (prefetched
+              ? verifyNativeConversationWindow(prefetched, session, scope.storeId)
+              : await readWindow(input.earlier?.beforeSeq)))
           : undefined;
       if (latestWindow && window) upperSeq = window.highWaterSeq;
       if (preview && window && chainKey) {
@@ -1545,11 +1609,13 @@ export class NativeBackground {
       };
       const bytes = new TextEncoder().encode(JSON.stringify(body));
       this.check(lease);
+      if (target && !changes) this.childBinding = { scope, item: confirmed };
       const known = this.knownSessions;
       if (!known || !this.valid({ ...lease, scope: known.scope }))
         this.knownSessions = { scope: lease.scope, ids: new Set([childId]) };
       else known.ids.add(childId);
-      open.bytes = bytes;
+      const inline = !!target && passive && bytes.length <= nativeChildInlineWireLimit;
+      if (!inline) open.bytes = bytes;
       return {
         kind: 'background.child.opened',
         viewGeneration: lease.scope.generation,
@@ -1564,6 +1630,7 @@ export class NativeBackground {
         childRunId: confirmed.childRun?.id ?? null,
         wireBytes: String(bytes.length),
         wireHash: createHash('sha256').update(bytes).digest('hex'),
+        ...(inline ? { inlineWire: bytes.buffer } : {}),
       };
     } catch (error) {
       this.childClose(input.readId);
@@ -1598,7 +1665,7 @@ export class NativeBackground {
             previews: 'true',
             limit: 96,
           },
-          { signal: lease.abort.signal },
+          { signal: lease.abort.signal, committedChild: true },
         );
         this.check(lease);
         return { ...page, changes: page };
@@ -1908,9 +1975,10 @@ export class NativeBackground {
     this.previousChildObservation = undefined;
     this.knownSessions = undefined;
     this.childWindows = undefined;
-    if (this.directory) this.close(this.directory.readId);
+    this.childBinding = undefined;
     for (const id of this.outputs.keys()) this.outputClose(id);
     for (const id of this.shellCommands.keys()) this.closeShellCommand(id);
+    if (this.directory) this.close(this.directory.readId);
     for (const id of this.children.keys()) this.childClose(id);
     for (const id of this.childFileReads.keys()) this.childFileClose(id);
     for (const id of this.childImageReads.keys()) this.childImageClose(id);

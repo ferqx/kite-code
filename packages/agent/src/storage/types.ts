@@ -1217,8 +1217,6 @@ export interface ForkNamespacePage {
   nextAfterSeq: string | null;
 }
 export interface ForkNamespacePlan {
-  snapshotCursor: string;
-  dataVersion: string;
   sourceUpperSeq: string;
   selectedMessagesDigest: string;
   sources: Omit<ForkNamespacePage['records'][number], 'rawText'>[];

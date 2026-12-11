@@ -79,6 +79,7 @@ export function useNativeOutputFiles(input: {
   /** The current, verified history baseline may read saved outputs before catchup ends. */
   readBaselineOutputs?: boolean;
   referencesVisible?: boolean;
+  deferSourceRead?: boolean;
   available?: boolean;
   onError?: (message: string) => void;
   onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => Promise<void>;
@@ -252,7 +253,14 @@ export function useNativeOutputFiles(input: {
     observedSources !== undefined ||
     (failedSourceRead?.key === sourceReadKey && failedSourceRead.cache === cache);
   useEffect(() => {
-    if (input.available === false || !input.bridge || !input.storeId || !input.sessionId) return;
+    if (
+      input.available === false ||
+      input.deferSourceRead ||
+      !input.bridge ||
+      !input.storeId ||
+      !input.sessionId
+    )
+      return;
     const cached = cache.get<Versioned<NativeOutputSource[]>>(sourcesKey);
     if (cached?.revision === sourceRevision) {
       setSourceState({ key: rootKey, cache, sources: cached.value });
@@ -312,6 +320,7 @@ export function useNativeOutputFiles(input: {
     rootKey,
     cache,
     input.available,
+    input.deferSourceRead,
     sourceRevision,
     sourceReadKey,
     sourcesKey,

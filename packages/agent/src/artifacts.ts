@@ -11,7 +11,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import type { ArtifactReferenceReadInput } from './artifact-port';
+import type { ArtifactContentStore } from './artifact-port';
 import { artifactPrivateDirectory, publishPhysicalArtifact } from './artifact-publication';
 import {
   artifactChunkBytes,
@@ -21,11 +21,13 @@ import {
 import { canonicalJson } from './json';
 import { publishModelBodyParts, streamModelBody } from './model-body/archive-storage';
 import { archivedModelBodyId } from './model-body/parts';
+import { readIndexedModelOutput } from './model-output';
 import { acquireProfileAccess, assertNoSymlinkPath, type ProfileOptions } from './platform/profile';
 import {
   createWindowsArtifactTemporary,
   WindowsArtifactSnapshotCleanupUnknownError,
 } from './platform/windows-artifact-files';
+import { runFileEffects } from './run-file-effects';
 import type { Store } from './storage/port';
 import { AgentError, type ArtifactReference, type ArtifactScope, type Json } from './storage/types';
 
@@ -54,7 +56,8 @@ export interface ArtifactStore {
     },
   ): Promise<ArtifactReference>;
   read(input: ArtifactReadInput): Promise<Uint8Array>;
-  readReference(input: ArtifactReferenceReadInput): Promise<Uint8Array>;
+  readReference: NonNullable<ArtifactContentStore['readReference']>;
+  readModelOutputChain: NonNullable<ArtifactContentStore['readModelOutputChain']>;
   /** Successful EOF verifies full hash and identity; cancellation/partial bytes are not a complete body. */
   readStream(input: ArtifactReadInput & { signal?: AbortSignal }): AsyncIterable<Uint8Array>;
   close(): Promise<void>;
@@ -63,8 +66,10 @@ export interface ArtifactStore {
 export function createArtifactStore(options: {
   profile: ProfileOptions;
   store: Store;
+  runFileWorkers?: boolean;
 }): ArtifactStore {
   const access = acquireProfileAccess(options.profile);
+  const fileWork = () => (options.runFileWorkers ? runFileEffects.getStore()?.() : undefined);
   let closing = false;
   let active = 0;
   let activeReads = 0;
@@ -384,33 +389,63 @@ export function createArtifactStore(options: {
       signal?.throwIfAborted();
       if ((await options.store.getMetadata()).storeId !== sealed.expectedStoreId)
         throw new AgentError('store_identity_mismatch');
-      const blob = await publishPhysicalArtifact(access.profilePath, content, signal);
+      const bytes = Array.isArray(content) && content.length === 1 ? content[0] : undefined;
+      const worker = bytes instanceof Uint8Array ? fileWork() : undefined;
+      const blob =
+        worker && bytes instanceof Uint8Array
+          ? await worker(
+              { kind: 'publish-artifact', profilePath: access.profilePath, content: bytes },
+              signal,
+            )
+          : await publishPhysicalArtifact(access.profilePath, content, signal);
+      signal?.throwIfAborted();
       return options.store.registerArtifact({ ...sealed, ...blob });
     });
   }
+  const partsFor = (ref: ArtifactReference, storeId: string) =>
+    options.store.getModelBodyParts({
+      expectedStoreId: storeId,
+      sessionId: ref.sessionId,
+      subjectId: ref.subjectId,
+      scope: ref.scope,
+      refId: ref.id,
+      hash: ref.hash,
+    });
   async function* archivedBody(ref: ArtifactReference, storeId: string, signal?: AbortSignal) {
-    if (archivedModelBodyId.test(ref.id)) {
-      const parts = await options.store.getModelBodyParts({
-        expectedStoreId: storeId,
-        sessionId: ref.sessionId,
-        subjectId: ref.subjectId,
-        scope: ref.scope,
-        refId: ref.id,
-        hash: ref.hash,
-      });
-      signal?.throwIfAborted();
-      if (parts.length) {
-        yield* streamModelBody(access.profilePath, ref.hash, ref.size, parts, signal);
-        return;
-      }
+    const parts = archivedModelBodyId.test(ref.id) ? await partsFor(ref, storeId) : undefined;
+    signal?.throwIfAborted();
+    if (parts?.length) {
+      yield* streamModelBody(access.profilePath, ref.hash, ref.size, parts, signal);
+      return;
     }
     yield* readPublishedArtifactChunksAsync(access.profilePath, ref.hash, ref.size, signal);
   }
   async function readBody(ref: ArtifactReference, storeId: string, signal?: AbortSignal) {
-    if (!archivedModelBodyId.test(ref.id))
+    const parts = archivedModelBodyId.test(ref.id) ? await partsFor(ref, storeId) : undefined;
+    signal?.throwIfAborted();
+    const worker = fileWork();
+    if (worker)
+      return worker(
+        {
+          kind: 'read-artifact',
+          profilePath: access.profilePath,
+          hash: ref.hash,
+          size: ref.size,
+          parts,
+        },
+        signal,
+      );
+    if (!parts?.length)
       return readPublishedArtifactAsync(access.profilePath, ref.hash, ref.size, signal);
     const chunks: Uint8Array[] = [];
-    for await (const chunk of archivedBody(ref, storeId, signal)) chunks.push(chunk);
+    for await (const chunk of streamModelBody(
+      access.profilePath,
+      ref.hash,
+      ref.size,
+      parts,
+      signal,
+    ))
+      chunks.push(chunk);
     return Buffer.concat(chunks);
   }
   return {
@@ -427,7 +462,14 @@ export function createArtifactStore(options: {
       return use(enter('publish', metadataBytes(sealed) + content.byteLength, signal), async () => {
         if ((await options.store.getMetadata()).storeId !== sealed.expectedStoreId)
           throw new AgentError('store_identity_mismatch');
-        const blob = await publishModelBodyParts(access.profilePath, content, images, signal);
+        const worker = fileWork();
+        const blob = worker
+          ? await worker(
+              { kind: 'publish-model-body', profilePath: access.profilePath, content, images },
+              signal,
+            )
+          : await publishModelBodyParts(access.profilePath, content, images, signal);
+        signal?.throwIfAborted();
         try {
           return await options.store.registerArtifact({ ...sealed, ...blob });
         } catch (error) {
@@ -489,7 +531,7 @@ export function createArtifactStore(options: {
         return readBody(ref, input.expectedStoreId, signal);
       });
     },
-    async readReference(input) {
+    async readReference(input, reader = options.store) {
       const expectedStoreId = input.expectedStoreId;
       const reference = { ...input.reference, scope: { ...input.reference.scope } };
       const signal = input.signal;
@@ -507,7 +549,7 @@ export function createArtifactStore(options: {
         ),
         async () => {
           signal?.throwIfAborted();
-          const original = await options.store.getArtifactReference({
+          const original = await reader.getArtifactReference({
             expectedStoreId,
             sessionId: reference.sessionId,
             subjectId: reference.subjectId,
@@ -524,6 +566,36 @@ export function createArtifactStore(options: {
           return readBody(original, expectedStoreId, signal);
         },
       );
+    },
+    async readModelOutputChain({ expectedStoreId, output, signal }, reader = options.store) {
+      const head = output.head;
+      if (!options.runFileWorkers || !output.complete || head.scope.kind !== 'execution')
+        return null;
+      return use(enter('read', 1024, signal), async () => {
+        signal?.throwIfAborted();
+        const candidates = await reader.readModelOutputIndex({
+          expectedStoreId,
+          sessionId: head.sessionId,
+          subjectId: head.subjectId,
+          executionId: head.scope.id,
+          headId: head.id,
+        });
+        signal?.throwIfAborted();
+        if (!candidates) return null;
+        const worker = fileWork();
+        if (worker)
+          return worker(
+            { kind: 'read-model-output', profilePath: access.profilePath, output, candidates },
+            signal,
+          );
+        return readIndexedModelOutput(
+          output,
+          candidates,
+          (reference) =>
+            readPublishedArtifactAsync(access.profilePath, reference.hash, reference.size, signal),
+          signal,
+        );
+      });
     },
     async *readStream(input) {
       const { signal, ...request } = input;

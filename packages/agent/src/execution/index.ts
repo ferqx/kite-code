@@ -310,6 +310,16 @@ export interface ExecutionOptions {
   onModelStart?: (scope: ExecutionScope, execution: ExecutionRecord) => void;
   /** Internal post-commit observation; never a gate or an extension execution context. */
   onModelSettled?: (scope: ExecutionScope, execution: ExecutionRecord) => void;
+  /** Host-owned transport for a dispatched ordinary Model. Tool and terminal semantics remain here. */
+  openModelStream?: (
+    model: ModelAdapter,
+    request: ModelRequest,
+    lane: import('../storage/port').ModelPartialLane,
+    signal: AbortSignal,
+  ) => Promise<null | {
+    events: AsyncIterable<import('@kite-ai/ai').ModelEvent>;
+    writesInline(): boolean;
+  }>;
   authorizeParent?: (
     scope: ToolScope,
     request: AuthorizationRequest,
@@ -1402,6 +1412,8 @@ export class UnifiedExecution {
       | { reason: string; usage: Json; continuation?: Json; webSearchTruncated: boolean }
       | undefined;
     let recordedUsage: Json | undefined;
+    let remote: Awaited<ReturnType<NonNullable<ExecutionOptions['openModelStream']>>> = null;
+    let localPartialsStarted = false;
     try {
       const actualRequest = this.options.openModelInput
         ? await this.options.openModelInput(scope, input)
@@ -1484,10 +1496,25 @@ export class UnifiedExecution {
       modelInvoked = true;
       const boundRequest = await boundModelHistory(modelRequest, model);
       scope.signal.throwIfAborted();
-      for await (const event of model.stream(boundRequest, {
-        signal: scope.signal,
-        session: { storeId: scope.run.originStoreId, sessionId: scope.run.sessionId },
-      })) {
+      if (!nativeSent && !windowScope && !scope.imageAvailabilityProjection && !scope.compressionId)
+        remote =
+          (await this.options.openModelStream?.(
+            model,
+            boundRequest,
+            {
+              expectedStoreId: scope.run.originStoreId,
+              owner: scope.owner,
+              sessionId: scope.run.sessionId,
+              runId: scope.run.id,
+              executionId,
+            },
+            scope.signal,
+          )) ?? null;
+      for await (const event of remote?.events ??
+        model.stream(boundRequest, {
+          signal: scope.signal,
+          session: { storeId: scope.run.originStoreId, sessionId: scope.run.sessionId },
+        })) {
         if (finish) throw new AgentError('model_event_after_finish');
         const contentStarted =
           event.type === 'text_delta' && event.text.length > 0 && content.length === 0;
@@ -1534,11 +1561,13 @@ export class UnifiedExecution {
           await activateOutput();
         if (
           !output &&
+          !remote?.writesInline() &&
           (contentStarted ||
             (savedLength === 0 && content.length + reasoning.length > 0) ||
             content.length + reasoning.length - savedLength >= 32768 ||
             Date.now() - savedAt >= 100)
         ) {
+          localPartialsStarted = true;
           await this.options.store.persistModelPartial({
             expectedStoreId: scope.run.originStoreId,
             owner: scope.owner,
@@ -1713,7 +1742,9 @@ export class UnifiedExecution {
           : attemptFailure?.providerMessage;
       if (unsafeSearch) await search?.interrupted().catch(() => {});
       if (desktopParentLost && !dispatched && !modelInvoked && !unsafeSearch) throw error;
-      if (dispatched && (content || reasoning) && !output)
+      // An inline writer can have committed text ahead of its forwarded event. Wait for an
+      // actual local checkpoint before taking over final partial persistence.
+      if (dispatched && (content || reasoning) && !output && (!remote || localPartialsStarted))
         await this.options.store
           .persistModelPartial({
             expectedStoreId: scope.run.originStoreId,

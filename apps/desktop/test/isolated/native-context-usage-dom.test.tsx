@@ -146,6 +146,55 @@ function fixture() {
   };
 }
 
+test('an estimate notification during an in-flight read refreshes only the original scope', async () => {
+  const f = fixture();
+  const requests: Request[] = [];
+  const pending = Promise.withResolvers<NativeContextUsagePage>();
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      return requests.length === 1 ? pending.promise : page(request, 's');
+    },
+  } as NativeBridge;
+  let estimateReady: ReturnType<typeof useNativeContextUsage>['estimateReady'];
+  function Usage() {
+    const facts = useNativeContextUsage({
+      bridge,
+      generation: 1,
+      selection: selected(),
+      historyEpoch: 0,
+      messages: [message()],
+      historyComplete: true,
+    });
+    estimateReady = facts.estimateReady;
+    return <output>{facts.metrics?.totalInputTokens}</output>;
+  }
+  const notice = {
+    kind: 'context.estimateReady',
+    generation: 1,
+    storeId: 'store',
+    sessionId: 's',
+  } as const;
+  try {
+    await act(async () => f.root.render(<Usage />));
+    await act(async () => estimateReady(notice));
+    expect(requests).toHaveLength(1);
+    await act(async () =>
+      pending.resolve({
+        ...page(requests[0]!, 's'),
+        context: undefined,
+        historicalEstimateUnavailable: true,
+      }),
+    );
+    expect(f.host.querySelector('output')?.textContent).toBe('340');
+    await act(async () => estimateReady({ ...notice, sessionId: 'other' }));
+    expect(requests.map((request) => request.messageIds)).toEqual([['message-s'], ['message-s']]);
+  } finally {
+    await f.close();
+  }
+});
+
 test('the ring uses the publication value from the latest scoped observation until new context arrives', async () => {
   const f = fixture();
   const session = { ...selected(), historyCursor: '10' };
@@ -899,6 +948,90 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     expect(skillTokens()?.textContent).toBe('200');
     await render([first, next, tool(9)], selected(), 1);
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a dispatched Model supplies the same summary and ring before history or its first reply', async () => {
+  const f = fixture();
+  const selection = selected();
+  const execution = {
+    id: 'active-model',
+    sessionId: 's',
+    originStoreId: 'store',
+    runId: 'active-run',
+    kind: 'model',
+    status: 'dispatching',
+    definitionId: 'route',
+    definitionVersion: '1',
+    resultRevision: '0',
+    cancelRequestedAt: null,
+    parentExecutionId: null,
+  } as const;
+  const observation: NativeExecutionObservation = {
+    phase: 'fresh',
+    generation: 1,
+    storeId: 'store',
+    sessionId: 's',
+    workspaceId: 'w',
+    viewSelection: 2,
+    historyEpoch: 0,
+    observedCursor: '6',
+    session: selection.session,
+    runs: [
+      {
+        id: 'active-run',
+        sessionId: 's',
+        originStoreId: 'store',
+        originCommandId: 'start',
+        status: 'running',
+        isActive: true,
+        createdAt: 1,
+        finishedAt: null,
+        reason: null,
+      },
+    ],
+    executions: [execution],
+  };
+  const requests: Request[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      const estimate = page(request, 's');
+      return requests.length === 1
+        ? { ...estimate, context: { ...estimate.context!, totalInputTokens: undefined } }
+        : estimate;
+    },
+  } as NativeBridge;
+  const render = (executionObservation: NativeExecutionObservation) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          {...{
+            bridge,
+            selection,
+            executionObservation,
+            messages: [],
+            complete: false,
+            showSummary: true,
+          }}
+        />,
+      ),
+    );
+  const ring = () => f.host.querySelector('.composer-context-usage');
+  try {
+    await render(observation);
+    expect(requests[0]).toMatchObject({ messageIds: [], activeExecutionId: execution.id });
+    expect(ring()?.getAttribute('aria-description')).toContain('未知 / 500 tokens');
+    await act(async () => {
+      await Bun.sleep(650);
+    });
+    expect(ring()?.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    expect(f.host.textContent).toContain('估算 340 / 总量 500 tokens');
+    await render({ ...observation, executions: [{ ...execution, status: 'succeeded' }] });
+    expect(requests).toHaveLength(2);
   } finally {
     await f.close();
   }

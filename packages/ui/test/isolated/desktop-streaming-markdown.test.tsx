@@ -13,7 +13,7 @@ type Fiber = {
   sibling?: Fiber;
 };
 
-async function fixture() {
+async function fixture({ assistant = false } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({
@@ -96,21 +96,24 @@ async function fixture() {
     hidden = false,
     openWebLink?: (url: string) => void,
   ) =>
-    act(async () =>
+    act(async () => {
+      const content = (
+        <MessageContent
+          text={text}
+          streaming={streaming === 'static' ? undefined : streaming}
+          openFile={openFile}
+        />
+      );
       root.render(
         <ConversationActivityContext value={{ readActive: active, resume: 0 }}>
           <Activity mode={hidden ? 'hidden' : 'visible'}>
             <WebLinkContext.Provider value={openWebLink}>
-              <MessageContent
-                text={text}
-                streaming={streaming === 'static' ? undefined : streaming}
-                openFile={openFile}
-              />
+              {assistant ? <article className="message assistant">{content}</article> : content}
             </WebLinkContext.Provider>
           </Activity>
         </ConversationActivityContext>,
-      ),
-    );
+      );
+    });
   const textProps = () => {
     const result = new Map<string, object>();
     const walk = (fiber?: Fiber) => {
@@ -668,6 +671,38 @@ test('native web links dispatch separately, prevent external windows and respect
     });
     expect(suspended.defaultPrevented).toBe(true);
     expect(opened).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a long settled reply keeps its measured blocks, links and text mounted during resize', async () => {
+  const f = await fixture({ assistant: true });
+  try {
+    const view = f.dom.window;
+    Object.assign(view.CSS, { supports: () => true });
+    Object.defineProperty(view.HTMLElement.prototype, 'offsetWidth', { get: () => 420 });
+    view.HTMLElement.prototype.getBoundingClientRect = () => new view.DOMRect(0, 0, 420, 40);
+    const text = Array.from({ length: 28 }, (_, i) => `已核实段落 ${i}`)
+      .concat('[查看](https://example.test/)')
+      .join('\n\n');
+    await f.render(text, 'static');
+    const paragraphs = [...f.host.querySelectorAll('p')];
+    const opening = paragraphs[0]!;
+    opening.style.paddingBlockStart = '5px';
+    expect(opening.style.contentVisibility).toBe('');
+    await act(() => f.tick(16));
+    expect(opening.style.containIntrinsicBlockSize).toBe('auto 35px');
+    expect(opening.style.overflowClipMargin).toBe('var(--conversation-clip-margin, 6px)');
+    expect(paragraphs.every((node) => node.style.contentVisibility === 'auto')).toBe(true);
+    const link = f.host.querySelector('a');
+    expect(link?.getAttribute('href')).toBe('https://example.test/');
+    expect(f.host.textContent).toContain('已核实段落 27');
+    expect(f.host.querySelector('p')).toBe(opening);
+    await f.render(`${text}\n\n续写`, true);
+    expect(opening.style.contentVisibility).toBe('');
+    expect(opening.style.overflowClipMargin).toBe('');
+    expect(f.host.textContent).toContain('续写');
   } finally {
     await f.close();
   }

@@ -1,5 +1,5 @@
-import { canonicalJson } from '../../json';
 import type { AcceptCommandInput } from '../port';
+import { reconciledToolHistoryText } from '../recovery-history';
 import { AgentError } from '../types';
 import { recordStoppedTools } from './cancel-operations';
 import type { SqliteOperations } from './operations';
@@ -54,17 +54,7 @@ export function closeReconciledHistory(db: SqliteOperations, input: AcceptComman
       history.sessionId,
       history.runId,
       {
-        content:
-          tool.state === 'outcome_unknown'
-            ? canonicalJson({
-                ...result,
-                outcome: 'outcome_unknown',
-                content:
-                  typeof result.content === 'string'
-                    ? result.content
-                    : 'The original tool outcome could not be confirmed after interruption. Verify the original effect before repeating the operation.',
-              })
-            : canonicalJson(result),
+        content: reconciledToolHistoryText(tool.state, result),
         toolCallId: history.callId,
         sourceIds: [history.executionId],
       },

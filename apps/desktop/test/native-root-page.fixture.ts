@@ -19,6 +19,14 @@ export async function nativeRootPage(
   }
 }
 
+/** The open child transcript shares the parent window's DOM and reads its own data. */
+export async function nativeRootWithChild(root: Page, timeout = 15000): Promise<Page> {
+  await root
+    .locator('.session-tab-child:visible .native-child-detail:visible')
+    .waitFor({ timeout });
+  return root;
+}
+
 /** Wait for the Main-selected session, including the original view becoming available. */
 export async function selectNativeFixtureSession(page: Page, title: string, sessionId: string) {
   await page

@@ -55,6 +55,9 @@ test('native builds retain fixed renderer entries while development uses only Vi
       const preload = readFileSync(join(output, 'global-dialog-preload.cjs'), 'utf8');
       expect(preload).toContain('kiteGlobalDialog');
       expect(preload).not.toContain('kiteNative');
+      expect(existsSync(join(output, 'child-pane-preload.cjs'))).toBe(false);
+      expect(existsSync(join(output, 'child-pane.html'))).toBe(false);
+      expect(existsSync(join(output, 'child-pane-renderer.js'))).toBe(false);
       expect(JSON.parse(readFileSync(join(output, 'package.json'), 'utf8')).main).toBe('main.cjs');
       if (development) {
         for (const file of [

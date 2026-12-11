@@ -3,6 +3,9 @@ import type { Json, ModelMessage, ModelRequest, ModelTool } from '@kite-ai/ai';
 import { skillCatalogueSourceIds } from './context';
 import { canonicalJson } from './json';
 
+/** Default presentation and compression window when a configured model declares none. */
+export const DEFAULT_CONTEXT_WINDOW_TOKENS = 256 * 1024;
+
 type CountTokenChunk = (text: string) => number;
 let tokenizer: CountTokenChunk | undefined;
 
@@ -19,9 +22,29 @@ export function prewarmModelTokenizer(): void {
   if (!tokenizer) countTokenChunk('ready');
 }
 
-type ProjectionInput = Parameters<typeof projectModelContext>;
+export interface ContextProjectionInput {
+  request: Pick<ModelRequest, 'modelId' | 'messages' | 'tools'>;
+  baseline?: ContextTokenBaseline;
+  breakdown?: {
+    sourceIds: ReadonlySet<string>;
+    toolBindings: Parameters<typeof estimateContextBreakdown>[2];
+    workspaceId: string;
+    publicToolOrder: boolean;
+    skillResultIds?: ReadonlySet<string>;
+    runtimeState?: ModelMessage;
+  };
+}
 
-type BackgroundProjection = (input: ProjectionInput) => Promise<ContextTokenProjection | undefined>;
+export interface ContextProjectionResult {
+  projection: ContextTokenProjection;
+  breakdown?: ReturnType<typeof estimateContextBreakdown>;
+}
+
+type BackgroundProjection = (
+  input: ContextProjectionInput,
+  priority: 'execution' | 'observation',
+  signal?: AbortSignal,
+) => Promise<ContextProjectionResult | undefined>;
 let backgroundProjection: BackgroundProjection | undefined;
 
 /** A paired host can supply an async transport for the same pure estimate. */
@@ -34,12 +57,49 @@ export function registerBackgroundContextProjection(project: BackgroundProjectio
 
 /** Use the exact same calculation on demand when no background estimator is available. */
 export async function projectModelContextAsync(
-  request: ProjectionInput[0],
+  request: ContextProjectionInput['request'],
   baseline?: ContextTokenBaseline,
+  signal?: AbortSignal,
 ): Promise<ContextTokenProjection> {
-  return (
-    (await backgroundProjection?.([request, baseline])) ?? projectModelContext(request, baseline)
-  );
+  signal?.throwIfAborted();
+  const result = await backgroundProjection?.({ request, baseline }, 'execution', signal);
+  signal?.throwIfAborted();
+  return result?.projection ?? projectModelContext(request, baseline);
+}
+
+/** A configured host handles optional observations without a synchronous fallback. */
+export async function projectContextObservationAsync(
+  input: ContextProjectionInput,
+  countChunk: CountTokenChunk,
+  signal?: AbortSignal,
+): Promise<ContextProjectionResult | undefined> {
+  signal?.throwIfAborted();
+  const result = backgroundProjection
+    ? await backgroundProjection(input, 'observation', signal)
+    : computeContextProjection(input, countChunk);
+  signal?.throwIfAborted();
+  return result;
+}
+
+export function computeContextProjection(
+  { request, baseline, breakdown }: ContextProjectionInput,
+  countChunk?: CountTokenChunk,
+): ContextProjectionResult {
+  const projection = projectModelContext(request, baseline, countChunk);
+  if (!breakdown) return { projection };
+  return {
+    projection,
+    breakdown: estimateContextBreakdown(
+      request,
+      breakdown.sourceIds,
+      breakdown.toolBindings,
+      breakdown.workspaceId,
+      breakdown.publicToolOrder,
+      countChunk,
+      breakdown.skillResultIds,
+      breakdown.runtimeState,
+    ),
+  };
 }
 
 /** A bounded Runtime-local cache of numeric counts, keyed without retaining input text. */

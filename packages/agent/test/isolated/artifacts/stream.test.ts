@@ -8,37 +8,54 @@ import {
   temporaryDirectory,
 } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
+import { runFileEffects } from '../../../src/run-file-effects';
+import { openAgentLoopThread } from '../../../src/run-loop-thread';
 import { openSqliteStore } from '../../../src/sqlite';
 
-test('bounded Artifact streams publish and verify more than the old whole-blob limit without truncating or granting a foreign scope', async () => {
+async function fixture(runFileWorkers = false) {
   const root = temporaryDirectory('kite-artifact-stream-');
   const profile = { dataRoot: root, profile: 'new' };
   const store = await openSqliteStore(profile);
-  const artifacts = createArtifactStore({ profile, store });
+  const artifacts = createArtifactStore({ profile, store, runFileWorkers });
+  const expectedStoreId = (await store.getMetadata()).storeId;
+  await store.createWorkspace({
+    expectedStoreId,
+    id: 'w',
+    name: 'w',
+    rootUri: pathToFileURL(root).href,
+  });
+  await store.createSession({
+    expectedStoreId,
+    sessionId: 's',
+    commandId: 'create',
+    workspaceId: 'w',
+    title: 's',
+    subjectId: 'owner',
+  });
+  const input = {
+    expectedStoreId,
+    sessionId: 's',
+    subjectId: 'owner',
+    scope: { kind: 'session' as const, id: 's' },
+    refId: 'large',
+    mediaType: 'text/plain',
+  };
+  return {
+    store,
+    artifacts,
+    input,
+    root,
+    async close() {
+      await artifacts.close();
+      await store.close();
+      removeTemporaryDirectory(root);
+    },
+  };
+}
+
+test('bounded Artifact streams publish and verify more than the old whole-blob limit without truncating or granting a foreign scope', async () => {
+  const { artifacts, input, root, store, close } = await fixture();
   try {
-    const expectedStoreId = (await store.getMetadata()).storeId;
-    await store.createWorkspace({
-      expectedStoreId,
-      id: 'w',
-      name: 'w',
-      rootUri: pathToFileURL(root).href,
-    });
-    await store.createSession({
-      expectedStoreId,
-      sessionId: 's',
-      commandId: 'create',
-      workspaceId: 'w',
-      title: 's',
-      subjectId: 'owner',
-    });
-    const input = {
-      expectedStoreId,
-      sessionId: 's',
-      subjectId: 'owner',
-      scope: { kind: 'session' as const, id: 's' },
-      refId: 'large',
-      mediaType: 'text/plain',
-    };
     const chunk = Buffer.from('完整 body\n'.repeat(4096));
     const expected = createHash('sha256');
     let bytes = 0;
@@ -88,8 +105,70 @@ test('bounded Artifact streams publish and verify more than the old whole-blob l
       readdirSync(join(root, 'new', 'blobs')).filter((name) => name.startsWith('.publish-')),
     ).toEqual([]);
   } finally {
-    await artifacts.close();
-    await store.close();
-    removeTemporaryDirectory(root);
+    await close();
+  }
+});
+
+test('Run file work round trips bytes while SQL retains scoped admission and registration', async () => {
+  const { artifacts, input, store, root, close } = await fixture(true);
+  const worker = openAgentLoopThread({ sessionId: input.sessionId, runId: 'fixture-run' });
+  let reader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
+  const content = Buffer.from('UTF-8 存档\n'.repeat(9_000));
+  const cancellation = new AbortController();
+  const reason = new Error('cancel the in-flight publication');
+  const effects: string[] = [];
+  try {
+    reader = await openSqliteStore({ dataRoot: root, profile: 'new', mode: 'readonly' });
+    const registryRead = reader.getArtifactReference.bind(reader);
+    let registryReads = 0;
+    const registry = {
+      async getArtifactReference(request: Parameters<typeof registryRead>[0]) {
+        registryReads++;
+        return registryRead(request);
+      },
+    };
+    await runFileEffects.run(
+      () => (effect, signal) => {
+        effects.push(effect.kind);
+        const work = worker.fileWork(effect, signal);
+        if (signal === cancellation.signal) cancellation.abort(reason);
+        return work;
+      },
+      async () => {
+        const reference = await artifacts.publish({ ...input, content });
+        expect(await store.getArtifactReference(input)).toEqual(reference);
+        const bytes = await artifacts.readReference(
+          { expectedStoreId: input.expectedStoreId, reference },
+          registry,
+        );
+        expect(Buffer.from(bytes)).toEqual(content);
+        const wrongOwner = await artifacts
+          .readReference(
+            {
+              expectedStoreId: input.expectedStoreId,
+              reference: { ...reference, subjectId: 'intruder' },
+            },
+            registry,
+          )
+          .catch((error: unknown) => error);
+        expect(wrongOwner).toMatchObject({ code: 'artifact_scope_denied' });
+        expect(registryReads).toBe(2);
+        await expect(artifacts.read({ ...input, subjectId: 'intruder' })).rejects.toMatchObject({
+          code: 'artifact_scope_denied',
+        });
+        expect(effects).toEqual(['publish-artifact', 'read-artifact']);
+        const cancelled = { ...input, refId: 'cancelled', content, signal: cancellation.signal };
+        const result = await artifacts.publish(cancelled).catch((error: unknown) => error);
+        expect(result).toBe(reason);
+        expect(effects.at(-1)).toBe('publish-artifact');
+        expect(await store.getArtifactReference({ ...input, refId: cancelled.refId })).toBeNull();
+      },
+    );
+  } finally {
+    try {
+      await Promise.all([worker.close(), reader?.close()]);
+    } finally {
+      await close();
+    }
   }
 });

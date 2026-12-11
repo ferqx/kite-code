@@ -22,6 +22,7 @@ import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
 import { readPendingInputQueue } from './pending-input-queue';
 import { retireReconciliationForRewind } from './session-reconciliation';
+import { assertTurnContextReplay } from './turn-context-estimates';
 
 type Row = Record<string, string | number | bigint | null>;
 const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -854,12 +855,27 @@ export function callContextSelection(
     try {
       db.identity(input.expectedStoreId);
       const current = session(db, input.sessionId);
+      const replay = method === 'getModelContext' ? input.replayTurnContext : undefined;
+      if (replay) {
+        if (
+          input.expectedStoreId !== replay.expectedStoreId ||
+          input.sessionId !== replay.sessionId ||
+          input.contextSelectionId !== replay.contextSelectionId ||
+          input.upperSeq !== replay.highWaterSeq
+        )
+          throw new AgentError('context_estimate_unavailable');
+        assertTurnContextReplay(db, replay);
+      }
       if (
+        !replay &&
         input.contextSelectionId !== undefined &&
         input.contextSelectionId !== current.context_selection_id
       )
         throw new AgentError('context_selection_changed');
-      const selection = selected(db, current);
+      const selection = selected(
+        db,
+        replay ? { ...current, context_selection_id: replay.contextSelectionId } : current,
+      );
       const after = input.afterSeq ?? '0';
       const upper = input.upperSeq ?? String(current.next_seq);
       decimal(upper);
@@ -1043,8 +1059,36 @@ export function callContextSelection(
             : null,
         snapshotCursor: db.metadata().lastChangeCursor,
       };
+      const executionFacts = [];
+      if (
+        modelContext &&
+        (input as Parameters<Store['getModelContext']>[0]).includeExecutionFacts
+      ) {
+        const ids = [
+          ...new Set(
+            messages.flatMap((message) =>
+              message.runId && (message.role === 'tool' || message.modelOutput)
+                ? (message.sourceIds ?? [])
+                : [],
+            ),
+          ),
+        ].slice(0, 400);
+        if (ids.length) {
+          let factBytes = 0;
+          for (const row of db.rows(
+            `SELECT * FROM execution WHERE session_id=? AND id IN (${ids.map(() => '?').join(',')})`,
+            input.sessionId,
+            ...ids,
+          )) {
+            const fact = db.execution(row);
+            factBytes += Buffer.byteLength(JSON.stringify(fact));
+            if (factBytes > 2 * 1024 * 1024) break;
+            executionFacts.push(fact);
+          }
+        }
+      }
       db.db.run('COMMIT');
-      return value;
+      return executionFacts.length ? { ...value, executionFacts } : value;
     } catch (error) {
       return db.rollback(error);
     }

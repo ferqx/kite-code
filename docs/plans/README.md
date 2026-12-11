@@ -4,6 +4,8 @@
 
 ## 正在实施
 
+[Windows 桌面会话关键路径](2026-12-11-desktop-conversation-critical-path.md)跟踪终态估算、模型历史、独立提交与通知以及可操作首帧的实施与验收。
+
 [Kite 桌面端新对话工作树](2026-12-05-native-new-conversation-worktree.md)记录首发界面、创建与取消、后台清理和平台过程验收。
 
 [Kite Marketplace V1](2026-12-02-marketplace-v1.md)采用统一插件生命周期，覆盖 MCP Registry、ClawHub、skills.sh、自定义市场与 Agent Plugins 原生包。方案已确认，当前行为与平台验收仍分别由负责文档及实际证据说明。

@@ -259,7 +259,7 @@ test('closing retires descendants and further closed updates remain lazy while r
   try {
     await f.render(true, 'first reading');
     await f.render(false, 'closed update');
-    // Radix keeps children for the closing commit / optional exit animation.
+    // The closing commit keeps the children until any exit animation finishes.
     // Its current facts still replace old reader identities before unmount.
     expect(f.released).toEqual(['first reading', 'closed update']);
     expect(f.projections).toEqual(['first reading', 'closed update']);

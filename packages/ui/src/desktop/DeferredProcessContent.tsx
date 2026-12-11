@@ -1,14 +1,12 @@
 import {
   type ComponentProps,
-  type ComponentType,
   type FocusEvent,
   type PointerEvent,
   type ReactNode,
+  useLayoutEffect,
+  useRef,
   useState,
 } from 'react';
-import { AnimatedCollapsibleContent } from './components/ui/collapsible';
-
-type ContentProps = ComponentProps<typeof AnimatedCollapsibleContent>;
 
 const PREHEAT_DWELL_MS = 150;
 const preheatIntents = new WeakMap<
@@ -66,21 +64,63 @@ function DeferredProcessBody({ render }: { render: () => ReactNode }) {
 export function DeferredProcessContent({
   open,
   render,
-  component: Content = AnimatedCollapsibleContent,
+  trace,
+  className,
   ...props
-}: Omit<ContentProps, 'children' | 'forceMount'> & {
+}: Omit<ComponentProps<'div'>, 'children' | 'ref'> & {
   /** Inline content is visible before a separate group disclosure exists. */
   open: boolean | 'inline';
   render: () => ReactNode;
-  component?: ComponentType<ContentProps>;
+  trace?: true;
 }) {
-  const [visited, setVisited] = useState(open === true);
-  if (open === true && !visited) setVisited(true);
-  if (open === 'inline' && visited) setVisited(false);
+  const expanded = open !== false;
+  const panel = useRef<HTMLDivElement>(null);
+  const [visited, setVisited] = useState(expanded);
+  const [showBody, setShowBody] = useState(expanded);
+  if (expanded && !visited) setVisited(true);
+  if (expanded && !showBody) setShowBody(true);
+  useLayoutEffect(() => {
+    if (expanded || !showBody) return;
+    // Opening and restoring do not need a style or size read. Only an actual
+    // exit animation can keep the closing descendants mounted.
+    const exits = panel.current
+      ?.getAnimations?.()
+      .filter(
+        (animation) =>
+          'animationName' in animation && animation.animationName === 'collapsible-motion-collapse',
+      );
+    if (!exits?.length) {
+      setShowBody(false);
+      return;
+    }
+    let closing = true;
+    void Promise.allSettled(exits.map((animation) => animation.finished)).then(() => {
+      if (closing) setShowBody(false);
+    });
+    return () => {
+      closing = false;
+    };
+  }, [expanded, showBody]);
   if (open === false && !visited) return null;
   return (
-    <Content {...props}>
-      <DeferredProcessBody render={render} />
-    </Content>
+    <div
+      {...props}
+      ref={panel}
+      data-slot={trace ? 'trace-collapsible-content' : undefined}
+      data-state={expanded ? 'open' : 'closed'}
+      className={['collapsible-motion-content', trace && 'min-w-0', className]
+        .filter(Boolean)
+        .join(' ')}
+      hidden={!showBody}
+      inert={!expanded || undefined}
+    >
+      {showBody && (
+        <div className="collapsible-motion-reveal">
+          <div className="collapsible-motion-reveal-inner">
+            <DeferredProcessBody render={render} />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

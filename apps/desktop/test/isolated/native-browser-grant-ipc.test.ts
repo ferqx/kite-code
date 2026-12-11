@@ -1527,6 +1527,98 @@ test('presentation and restoration reject a switched or invalidated trusted sele
   }
 });
 
+test('switching before the next view is ready withdraws the exact original browser placement', async () => {
+  const scope = { storeId: 'store', sessionId: 'session', generation: 1, viewSelection: 1 };
+  let selected: BrowserGrantScope | undefined = scope;
+  const f = fixture(
+    () => selected,
+    () => selected,
+  );
+  const root = {
+    webContents: f.owner,
+    getVisible: () => true,
+    getBounds: () => ({ x: 0, y: 0, width: 1200, height: 900 }),
+  } as View;
+  f.window.contentView.addChildView(root);
+  const invoke = (request: unknown) =>
+    f.handlers.get(nativeBrowserChannel)!(
+      { sender: f.owner, senderFrame: f.owner.mainFrame } as unknown as IpcMainInvokeEvent,
+      request,
+    );
+  const id = 'manual-page';
+  const bounds = { x: 800, y: 80, width: 390, height: 810, radius: 0 };
+  const present = (pageToken: string, presentationRevision: number) => ({
+    action: 'present',
+    id,
+    scope,
+    bounds,
+    pageToken,
+    presentationRevision,
+  });
+  try {
+    expect(invoke({ action: 'navigate', id, input: 'https://example.test/' })).toMatchObject({
+      ok: true,
+    });
+    const view = views[0]!;
+    const contents = view.webContents;
+    await Bun.sleep(0);
+    const pageToken = readPageToken(invoke, id);
+    expect(invoke(present(pageToken, 1))).toMatchObject({ ok: true });
+    const deadline = Date.now() + 1000;
+    while (
+      !view.getVisible() ||
+      f.window.contentView.children.indexOf(view) < f.window.contentView.children.indexOf(root)
+    ) {
+      if (Date.now() >= deadline) throw Error('browser_fixture_display_not_ready');
+      await Bun.sleep(0);
+    }
+    expect(view.getVisible()).toBe(true);
+    contents.formValue = 'unsaved on original page';
+    // A hash change can rotate the live page token before its notification reaches Root.
+    contents.emit('did-navigate-in-page', {}, 'https://example.test/#details', true);
+    const nextToken = readPageToken(invoke, id);
+    expect(nextToken).not.toBe(pageToken);
+
+    selected = undefined;
+    expect(invoke(present(nextToken, 2))).toMatchObject({
+      ok: false,
+      code: 'browser_page_scope_denied',
+    });
+    const hide = { ...present(pageToken, 2), bounds: null };
+    expect(invoke({ ...hide, scope: { ...scope, viewSelection: 2 } })).toMatchObject({
+      ok: false,
+      code: 'browser_page_scope_denied',
+    });
+    expect(view.getVisible()).toBe(true);
+    expect(invoke(hide)).toMatchObject({ ok: true });
+    expect(view.getVisible()).toBe(false);
+
+    const other = { ...scope, sessionId: 'other', viewSelection: 2 };
+    selected = other;
+    expect(invoke({ action: 'restore', scope: other })).toMatchObject({
+      ok: true,
+      value: { pages: [] },
+    });
+    const returned = { ...scope, viewSelection: 3 };
+    selected = returned;
+    expect(invoke({ action: 'restore', scope: returned })).toMatchObject({
+      ok: true,
+      value: { page: { id }, activeId: id },
+    });
+    expect(invoke({ ...present(nextToken, 3), scope: returned })).toMatchObject({ ok: true });
+    expect(invoke({ ...hide, pageToken: nextToken, presentationRevision: 4 })).toMatchObject({
+      ok: false,
+      code: 'browser_page_scope_denied',
+    });
+    expect(view.getVisible()).toBe(true);
+    expect(view.webContents).toBe(contents);
+    expect(contents.formValue).toBe('unsaved on original page');
+    expect(contents.loads).toBe(1);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('Native grant context is passive until consent, initializes one blank renderer before arming and closes only that unused page', async () => {
   const { host, owner, children, handlers, scope, dispose } = fixture();
   try {

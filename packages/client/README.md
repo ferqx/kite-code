@@ -26,6 +26,8 @@ V1 bundle 保留新 `tool_input` 引用、有限压缩字段及缺少新字段�
 
 Cookie 调用者使用同一组游标和分页核验。BrowserClient 在读取服务信息时声明支持 `message_changes`，收到能力后可通过 `listMessageChanges(sessionId, input, { signal })` 读取固定游标区间。网关绑定当前 Store，浏览器传入 `afterCursor`、`upperCursor` 及可选的消息分页边界。
 
+Windows 配套桌面可以通过私有启动帧向 AgentClient 提供同一主体的回环事件端点。事件订阅及已核实子详情的状态、首窗和增量使用该端点。首窗请求需要原父会话和派发身份。选定的 Store、连接代次、游标、分页和消息范围仍沿既有校验。专用端点不可用，或旧版专用端点不提供首窗时，读取沿控制端点继续。操作准入继续由原配套 Service 裁决。 [Service 装配](../../apps/service/README.md#配套桌面的会话执行与读取) · [桌面子详情](../../apps/desktop/README.md#大会话首次构建)
+
 [AgentClient.readConversationWindow](src/index.ts) 使用配对 Service 的 `conversation_window` 能力。调用方提供选定上下文和固定消息上界，并可持 `nextBeforeSeq` 继续向前读。Client 检查连接代次、原 Store、会话及父会话、消息顺序与工具来源。Run、已结算审阅和创建批次均核对所属范围。该页用于构建桌面展示。完整基线仍按 `message_changes` 的持久游标追赶。
 
 Client 用兼容请求头接收可选的首屏文件页。核对文件的 Store、来源会话和原 Run，以及展示用父 Run 与已返回消息窗口的关系。身份不符时丢弃该可选投影，正文仍按原窗口交付。旧 Service 缺少该字段时，文件继续通过独立的查阅与操作接口处理。

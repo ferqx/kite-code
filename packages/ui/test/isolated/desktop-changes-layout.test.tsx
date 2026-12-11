@@ -134,6 +134,7 @@ function fixture(nativeChanges = true) {
       covered?: boolean;
       pending?: boolean;
       trajectory?: boolean;
+      child?: boolean;
     } = {},
   ) =>
     act(async () =>
@@ -149,6 +150,14 @@ function fixture(nativeChanges = true) {
           loading={options.pending ?? false}
           fileChangesPreview={options.pending}
           trajectoryPreview={options.pending && options.trajectory}
+          childTabRequest={
+            options.child
+              ? { requestId: 1, title: 'Archived child', sessionId: 'child', executionId: 'job' }
+              : undefined
+          }
+          renderChildSession={
+            options.child ? () => <div data-child-slot>Archived child transcript</div> : undefined
+          }
           renderTrajectory={
             options.trajectory
               ? ({ visible }) => <div data-trajectory-reader={visible}>Trajectory reader</div>
@@ -386,6 +395,28 @@ test('dragging the dock closed dismisses the most recently opened pane and resto
     await f.frame();
     expect(f.width()).toBeCloseTo(48, 5);
     expect(f.host.querySelector('.right-sidebar')?.id).toBe('session-tabs');
+  } finally {
+    await f.close();
+  }
+});
+
+test('an exact child keeps its slot through a delayed collapsed-layout notification', async () => {
+  const f = fixture();
+  try {
+    await f.show();
+    await f.groupWidth(1000);
+    await f.show({ child: true });
+    await f.frame();
+    const width = f.width();
+    expect(width).toBeGreaterThan(0);
+    const slot = f.host.querySelector('[data-child-slot]');
+    expect(slot).not.toBeNull();
+    // A late notification describes the closed split from before the child
+    // opened, while the actual panel already has its allocated width.
+    await act(() => contentLayout?.onLayoutChange?.({ content: 100, details: 0 }));
+    expect(f.width()).toBe(width);
+    expect(f.host.querySelector('#session-tabs')?.hasAttribute('hidden')).toBe(false);
+    expect(f.host.querySelector('[data-child-slot]')).toBe(slot);
   } finally {
     await f.close();
   }

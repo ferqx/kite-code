@@ -3,10 +3,13 @@ import type { AgentRuntime } from '@kite-ai/agent';
 type Watermark = Awaited<ReturnType<AgentRuntime['getMetadata']>>;
 
 /** One durable watermark read wakes all local streams, including for writes by other processes. */
-export function createEventWatermark(read: () => Promise<Watermark>, busy: () => boolean) {
+export function createEventWatermark(
+  read: (signal: AbortSignal) => Promise<Watermark>,
+  busy: () => boolean,
+) {
   const waiters = new Map<(head?: Watermark) => void, (error: unknown) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let reading = false;
+  let reading: AbortController | undefined;
   let urgent = false;
   let previous: Watermark | undefined;
   let interval = 25;
@@ -17,10 +20,12 @@ export function createEventWatermark(read: () => Promise<Watermark>, busy: () =>
       async () => {
         timer = undefined;
         urgent = false;
-        reading = true;
+        const controller = new AbortController();
+        reading = controller;
         const batch = [...waiters];
         try {
-          const head = await read();
+          const head = await read(controller.signal);
+          if (controller.signal.aborted) return;
           interval =
             previous?.storeId === head.storeId &&
             previous.lastChangeCursor === head.lastChangeCursor &&
@@ -32,7 +37,7 @@ export function createEventWatermark(read: () => Promise<Watermark>, busy: () =>
         } catch (error) {
           for (const [, fail] of batch) fail(error);
         } finally {
-          reading = false;
+          reading = undefined;
           schedule();
         }
       },
@@ -59,6 +64,7 @@ export function createEventWatermark(read: () => Promise<Watermark>, busy: () =>
           urgent = false;
           previous = undefined;
           interval = 25;
+          reading?.abort();
         }
       };
       waiters.set(finish, (error) => {

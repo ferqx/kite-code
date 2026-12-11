@@ -18,7 +18,7 @@ export class WorkerQueue {
   private bytes = 0;
   push(request: WorkerRequest): void {
     const category = categoryOf(request.method);
-    const bytes = new TextEncoder().encode(JSON.stringify(request)).byteLength;
+    const bytes = request.wireBytes ?? Buffer.byteLength(JSON.stringify(request));
     if (
       this.count >= (category === 'control' ? 256 : 224) ||
       this.bytes + bytes > (category === 'control' ? 16 : 14) * 1024 * 1024
@@ -37,7 +37,7 @@ export class WorkerQueue {
   }
   private defer(request: WorkerRequest, readyAt: number): void {
     // Called synchronously after next(), before another message can consume its slot.
-    const bytes = new TextEncoder().encode(JSON.stringify(request)).byteLength;
+    const bytes = request.wireBytes ?? Buffer.byteLength(JSON.stringify(request));
     this.queues[categoryOf(request.method)].unshift({
       request,
       bytes,
@@ -81,6 +81,7 @@ function categoryOf(method: WorkerRequest['method']): Category {
     method === 'resolveOutputFile' ||
     method === 'readRunResumeExecutionPage' ||
     method === 'readExecutionEvidence' ||
+    method === 'readModelOutputIndex' ||
     method === 'readFirstSessionRun' ||
     method === 'readAutomaticSessionTitlePublication' ||
     method.startsWith('get') ||

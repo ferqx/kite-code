@@ -6,7 +6,7 @@ export function messageResponse(
   message: MessageRecord,
   origin?: {
     storeId: string;
-    message: MessageRecord;
+    message: Pick<MessageRecord, 'id' | 'sessionId' | 'runId' | 'createdAt' | 'compression'>;
     completedReply?: true;
     turnTiming?: { startedAtMs: number; finishedAtMs: number };
   },

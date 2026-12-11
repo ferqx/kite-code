@@ -18,6 +18,10 @@ Windows 构建预检和运行清单均要求 Chromium 的 `chrome_100_percent.pa
 
 图片原图浮层另有固定 `image-gallery.html`／renderer／专用 preload；它与权限确认复用原生模态底座，但只有当前图片展示和组内切换通道，没有通用应用、文件或网络读取桥。普通构建包含该入口及共享 CSS／字体，显式开发入口由同一受限 Vite 地址加载；旧 preload 需完整重启后取得新展示端口。构建闭包回归见 [全局浮层构建检查](../test/isolated/native-global-dialog-build.test.ts)，窗口行为与实际资格归 [Desktop owner](../README.md#markdown-与附件输入)。
 
+配套窗口的主、子会话沿同一 Root 入口、构建样式和 preload。子详情的消息准备 Worker 由生产 Renderer 构建打包，开发构建使用受限 Vite 的 Worker 入口。 [构建回归](../test/isolated/native-global-dialog-build.test.ts) · [子详情读取](../README.md#native-当前会话环境信息与子详情)
+
+Windows 子详情随实际右侧分栏排版并复用主会话的消息视口。首次打开和回切沿准确子目标的缓存、布局与读取准入交接。 [子详情布局](../src/native-child-detail.tsx)
+
 图片解码资产随 `image-display-codec` 打包。HEIC 所用的 libheif WASM 保存在单独的 `assets/libheif.cjs`，只从固定子进程目录按构建时摘要验证后加载。包内第三方声明记录锁定版本、来源和许可证。目标机离线解码沿用现有资源库存。 [构建入口](../scripts/build-image-display.ts) · [搬迁回归](../test/isolated/native-image-display-bundle.test.ts)
 
 交付图片的缩放浮层使用固定的 `preview-menu.html`、renderer 和专用 preload。它复用原生浮层底座，专用桥仅交换菜单展示状态和选项结果。普通构建打包入口与共享样式，开发构建通过受限 Vite 地址加载同一入口。 [浮层构建检查](../test/isolated/native-global-dialog-build.test.ts) · [预览工具栏](../README.md#预览工具栏与修改请求)
@@ -114,6 +118,12 @@ macOS 普通 Native 启动直接读取外层和 Service 清单，核对所用入
 ### Windows x64 离线安装
 
 Windows x64 离线 `.exe` 接受 `--desktop-only true` 生成的 Native 归档。构建包含桌面 Main、renderer 和本地 Service。原生绑定、辅助程序、PDF 字体和 WASM 分别计入完整清单。安装包只接受携带一份外层 Electron 的桌面专用 Node 制品，并拒绝 `node_modules` 和旧 Bun 运行文件。桌面窗口、候选验证器和配套 Service 使用同一份分发内的 Electron。旧桌面包仍按原清单核验，以便替换和移除。
+
+2026-12-11，Windows x64／Electron 44.3.0／SQLite 3.53.4，用「客户端发送耗时分析」的隔离数据从原生前门复现并对照子详情持续空白。故障候选 `dcb91ffe6b8c…` 已返回正文，三次进入子详情约 4.5 秒仍无绘制回执。桌面修复候选 `5e5de2b0df46…` 使用同一份 Service 运行时，依次点击「Web发送等待」「桌面调用链」「Web发送等待」后，在 413、155、86 ms 收到当前子页的绘制回执并解除遮罩。此组时间来自私有诊断副本。修复包使用同一已验证 Native 归档生成，验证范围为隔离安装与子详情读取，安装向导和原安装的替换另行验证。
+
+同日在隔离安装中对照 `5e5de2b0df46…` 与 `ff75467630ca…`。打开「Web发送等待」后连续点击同一摘要项三次，原生激活从 4 次降至 1 次，修复版子 Renderer 的 170 次动画帧取样中，正文可见、展开组和阅读位置稳定。「客户端发送耗时分析」的同一已完成回复 Fork 从 HTTP 409 变为 200，SQLite 新分支切点为 556。该主会话的上下文估算从 HTTP 503 恢复，界面显示约 34K／265.6K。「Shell并发槽检查（分支）（分支）」的已保存样本显示约 118.9K／256K。验证使用正式构建字节及单独加入只读观测和交互驱动的安装副本。
+
+在同一候选中向 Shell 分支发送受控输入，将本机 Provider 挂起在首字前。发送至 Provider 接到请求为 18.65 秒，Provider 收到请求至两处桌面统计均显示 `121954／262144` 为 6.66 秒，其中本轮估算 HTTP 请求为 6.50 秒。随后放行首字，SQLite 核对原 Run 已完成并保存一条回复。该窗口采用未声明模型容量时的 256K 本地呈现值。另核对从旧回复创建的新分支，原轮含内部压缩回复，所选历史未形成可继承的完整轮次统计，该分支仍显示未知。
 
 2026-11-30，Windows x64 在 `38eb928bf` 加修复工作树上构建了 Electron 44.3.0、Node 24.20.0 的桌面候选和离线 `.exe`。同一 Native 归档的验证安装器使用独立 Windows 登记、快捷方式和仓库 `dist` 下的私有安装目录。实窗观察到安装完成页、首次启动首屏、原生前门／Main／renderer／配套 Service，以及正常退出后本次所属进程结束。受控本地模型先返回 404，桌面显示原失败，同会话再次提交后显示完整回复。冷重开从侧栏打开原会话，两条用户消息、失败和成功回复各保留一份，成功请求未重放。
 

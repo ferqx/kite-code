@@ -5,7 +5,6 @@ import { NativeButton } from './components/ui/button';
 import {
   Trace,
   TraceCollapsible,
-  TraceCollapsibleContent,
   TraceCollapsibleTrigger,
   TraceIcon,
   TraceLine,
@@ -227,7 +226,7 @@ export function ConversationTrace({
       )}
       {grouped && notice}
       <DeferredProcessContent
-        component={TraceCollapsibleContent}
+        trace
         id={panelId}
         data-direct-step={!grouped || undefined}
         open={grouped ? open : 'inline'}
@@ -250,6 +249,7 @@ export function ConversationTrace({
                   </Fragment>
                 );
               const canRead = !!step.reasoningSource && !!renderReasoning;
+              const reasoningPanelId = `${panelId}-${encodeURIComponent(stepKey)}`;
               const stepOpen = expanded[stepKey];
               const reasoningOpen = canRead && (stepOpen ?? (!grouped && open));
               const thinking = step === activeReasoning;
@@ -293,7 +293,7 @@ export function ConversationTrace({
                   }}
                 >
                   {canRead ? (
-                    <TraceCollapsibleTrigger asChild>
+                    <TraceCollapsibleTrigger asChild aria-controls={reasoningPanelId}>
                       <NativeButton
                         type="button"
                         className="conversation-trace-trigger"
@@ -328,7 +328,8 @@ export function ConversationTrace({
                   )}
                   {canRead && (
                     <DeferredProcessContent
-                      component={TraceCollapsibleContent}
+                      trace
+                      id={reasoningPanelId}
                       open={reasoningOpen}
                       className="conversation-reasoning-body"
                       data-instant-open={

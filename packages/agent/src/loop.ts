@@ -53,17 +53,15 @@ export interface LoopContext {
   readonly modelId: string;
   readonly signal: AbortSignal;
   toolFailureStreak?: ToolFailureStreak;
-  getMessages(): Promise<ModelMessage[]>;
+  getMessages(signal: AbortSignal): Promise<ModelMessage[]>;
   getTools(): readonly ModelTool[];
-  executeModel(request: ModelRequest, stepId: string): Promise<ModelResponse>;
+  executeModel(request: ModelRequest, stepId: string, signal: AbortSignal): Promise<ModelResponse>;
   prepareToolCalls?(calls: readonly ToolCall[]): Promise<void>;
   beginToolBatch?(
     calls: readonly ToolCall[],
     signal: AbortSignal,
     cancel: (reason: unknown) => void,
-  ):
-    | { settled(callId: string, result: ToolResult, dispatched?: boolean): void; finish(): void }
-    | undefined;
+  ): ToolBatch | undefined | Promise<ToolBatch | undefined>;
   executeTool(
     call: ToolCall,
     stepId: string,
@@ -81,6 +79,30 @@ export interface LoopContext {
       };
 }
 
+interface ToolBatch {
+  settled(callId: string, result: ToolResult, dispatched?: boolean): void | Promise<void>;
+  finish(): void | Promise<void>;
+}
+
+export type LoopDecision = Pick<
+  ModelResponse,
+  'toolCalls' | 'stepId' | 'executionId' | 'finishReason'
+>;
+export type LoopSteps = Pick<
+  LoopContext,
+  | 'signal'
+  | 'toolFailureStreak'
+  | 'prepareToolCalls'
+  | 'beginToolBatch'
+  | 'executeTool'
+  | 'restoreToolCall'
+>;
+type RestoredResponse = {
+  kind: 'response';
+  response: LoopDecision;
+  settledCalls: readonly (ToolExecutionResult & { callId: string })[];
+};
+
 /** A transient loop-owned instruction, tied only to an actual length result. */
 export function outputLengthContinuation(executionId: string): ModelMessage {
   return {
@@ -91,13 +113,49 @@ export function outputLengthContinuation(executionId: string): ModelMessage {
   };
 }
 
+export async function executeNextLoopModel(
+  context: LoopContext,
+  continuation?: string,
+  signal = context.signal,
+) {
+  signal.throwIfAborted();
+  const request = {
+    messages: [
+      ...(await context.getMessages(signal)),
+      ...(continuation ? [outputLengthContinuation(continuation)] : []),
+    ],
+    modelId: context.modelId,
+    requestId: crypto.randomUUID(),
+    tools: context.getTools(),
+  };
+  signal.throwIfAborted();
+  return context.executeModel(request, crypto.randomUUID(), signal);
+}
+
+export function defaultLoop(context: LoopContext): Promise<void> {
+  const checkpoint = context.checkpoint;
+  context.checkpoint = undefined;
+  return driveLoop(
+    context,
+    (continuation) => executeNextLoopModel(context, continuation),
+    checkpoint?.kind === 'model'
+      ? {
+          kind: 'model',
+          resume: () => context.executeModel(checkpoint.request, checkpoint.stepId, context.signal),
+        }
+      : checkpoint,
+  );
+}
+
 /** The single model/tool loop for root and child Sessions. */
-export async function defaultLoop(context: LoopContext): Promise<void> {
+export async function driveLoop(
+  context: LoopSteps,
+  nextModel: (continuation?: string) => Promise<LoopDecision>,
+  checkpoint?: RestoredResponse | { kind: 'model'; resume: () => Promise<LoopDecision> },
+): Promise<void> {
   context.toolFailureStreak ??= { signature: null, count: 0 };
   const streak = context.toolFailureStreak;
-  let checkpoint = context.checkpoint;
   let continuation: string | undefined;
-  context.checkpoint = undefined;
   while (true) {
     context.signal.throwIfAborted();
     const initial = checkpoint;
@@ -105,20 +163,7 @@ export async function defaultLoop(context: LoopContext): Promise<void> {
     const response =
       initial?.kind === 'response'
         ? initial.response
-        : await context.executeModel(
-            initial?.kind === 'model'
-              ? initial.request
-              : {
-                  messages: [
-                    ...(await context.getMessages()),
-                    ...(continuation ? [outputLengthContinuation(continuation)] : []),
-                  ],
-                  modelId: context.modelId,
-                  requestId: crypto.randomUUID(),
-                  tools: context.getTools(),
-                },
-            initial?.stepId ?? crypto.randomUUID(),
-          );
+        : await (initial?.kind === 'model' ? initial.resume() : nextModel(continuation));
     if (!response.toolCalls.length) {
       if (response.finishReason === 'length') {
         continuation = response.executionId;
@@ -132,14 +177,15 @@ export async function defaultLoop(context: LoopContext): Promise<void> {
     const abort = () => batch.abort(context.signal.reason);
     context.signal.addEventListener('abort', abort, { once: true });
     if (context.signal.aborted) abort();
-    const admission = context.beginToolBatch?.(response.toolCalls, batch.signal, (reason) =>
-      batch.abort(reason),
-    );
+    let admission: ToolBatch | undefined;
     let failed = false,
       failure: unknown;
     let outcomes: PromiseSettledResult<void>[] = [];
     const results = new Map<string, ToolExecutionResult>();
     try {
+      admission = await context.beginToolBatch?.(response.toolCalls, batch.signal, (reason) =>
+        batch.abort(reason),
+      );
       // executeTool returns only after the original result and message are durable.
       // Unknown effects stop this batch's successors before the next Model.
       // A rejection is a Core/Store failure whose missing result cannot be fabricated here.
@@ -161,7 +207,7 @@ export async function defaultLoop(context: LoopContext): Promise<void> {
             const { result } = outcome;
             results.set(call.id, outcome);
             if (settled) await context.restoreToolCall?.(call);
-            if (settled) admission?.settled(call.id, result, settled.dispatched);
+            if (settled) await admission?.settled(call.id, result, settled.dispatched);
             if (result.outcome === 'outcome_unknown')
               batch.abort(new AgentError('tool_batch_stopped'));
           } catch (error) {
@@ -176,7 +222,7 @@ export async function defaultLoop(context: LoopContext): Promise<void> {
       );
     } finally {
       context.signal.removeEventListener('abort', abort);
-      admission?.finish();
+      await admission?.finish();
     }
     if (failed) {
       const failures = [

@@ -1,6 +1,7 @@
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { type CSSProperties, memo, useId, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useConversationActivity } from '../conversation-activity';
 import { MessageContent } from './MessageContent';
 import { PromptReferenceIcon } from './PromptEditor';
@@ -37,6 +38,63 @@ function completeLineTrim(content: Element, cutoff: number) {
   return cutoff - end;
 }
 
+type PromptMeasurement = (height: number) => (() => void) | undefined;
+const measurements = new WeakMap<
+  Window,
+  { observe(element: Element, measure: PromptMeasurement): () => void }
+>();
+
+function observePromptLayout(element: Element, measure: PromptMeasurement) {
+  const view = element.ownerDocument.defaultView!;
+  if (!view.ResizeObserver) {
+    const resize = () => measure(element.getBoundingClientRect().height)?.();
+    resize();
+    view.addEventListener('resize', resize);
+    return () => view.removeEventListener('resize', resize);
+  }
+  let observer = measurements.get(view);
+  if (!observer) {
+    const prompts = new Map<Element, { measure: PromptMeasurement; height?: number }>();
+    function publish(updates: ((() => void) | undefined)[]) {
+      if (updates.some(Boolean))
+        flushSync(() => {
+          for (const apply of updates) apply?.();
+        });
+    }
+    const resize = () =>
+      publish(
+        Array.from(prompts.values(), ({ height, measure: update }) =>
+          height ? update(height) : undefined,
+        ),
+      );
+    const sizes = new view.ResizeObserver((entries) => {
+      publish(
+        entries.map((entry) => {
+          const prompt = prompts.get(entry.target);
+          if (!prompt) return undefined;
+          const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+          prompt.height = height;
+          return height ? prompt.measure(height) : undefined;
+        }),
+      );
+    });
+    observer = {
+      observe(element, measure) {
+        if (!prompts.size) view.addEventListener('resize', resize);
+        prompts.set(element, { measure });
+        sizes.observe(element);
+        return () => {
+          sizes.unobserve(element);
+          prompts.delete(element);
+          if (!prompts.size) view.removeEventListener('resize', resize);
+        };
+      },
+    };
+    measurements.set(view, observer);
+  }
+  return observer.observe(element, measure);
+}
+
 /** Submitted prompts share the complete renderer used by Agent replies. */
 export const PromptMarkdown = memo(function PromptMarkdown({
   text,
@@ -55,6 +113,7 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   const root = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const [lineTrim, setLineTrim] = useState<number>();
+  const measuredTrim = useRef<number | undefined>(undefined);
   const overflow = lineTrim !== undefined;
   const [expanded, setExpanded] = useState(false);
   const collapsing = useRef(false);
@@ -81,48 +140,30 @@ export const PromptMarkdown = memo(function PromptMarkdown({
     // geometry, even when the surrounding history reader is catching up.
     if (!element || !content || !viewport || !toggle) return;
     if (!text) {
+      measuredTrim.current = undefined;
       setLineTrim(undefined);
       return;
     }
-    const measure = (height: number) => {
+    // The CSS cap already reserves the collapsed height. Read all actual text
+    // sizes after browser layout, then commit disclosure controls together.
+    return observePromptLayout(content, (height) => {
       // The controls retain the CSS crop limit even while the prose is expanded.
-      const style = getComputedStyle(toggle);
+      const style = element.ownerDocument.defaultView!.getComputedStyle(toggle);
       const limit = Number.parseFloat(style.maxHeight);
-      if (!(height > limit + 1)) {
-        setLineTrim(undefined);
-        return;
-      }
-      const button = Number.parseFloat(style.getPropertyValue('--prompt-toggle-height')) || 0;
-      const gap = Number.parseFloat(style.getPropertyValue('--prompt-toggle-gap')) || 0;
-      const available = limit - button - gap;
-      setLineTrim(
-        Math.min(
+      let next: number | undefined;
+      if (height > limit + 1) {
+        const button = Number.parseFloat(style.getPropertyValue('--prompt-toggle-height')) || 0;
+        const gap = Number.parseFloat(style.getPropertyValue('--prompt-toggle-gap')) || 0;
+        const available = limit - button - gap;
+        next = Math.min(
           available,
           completeLineTrim(content, viewport.getBoundingClientRect().top + available),
-        ),
-      );
-    };
-    const resize = () => {
-      if (content.checkVisibility?.({ contentVisibilityAuto: true }) === false) return;
-      measure(content.getBoundingClientRect().height);
-    };
-    const view = element.ownerDocument.defaultView!;
-    const observer =
-      view.ResizeObserver &&
-      new view.ResizeObserver(([entry]) => {
-        if (entry) measure(entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height);
-      });
-    if (observer) {
-      observer.observe(content);
-      // Measure a likely long prompt before its first paint. ResizeObserver still
-      // catches changes after scrolling, resizing or a late font becoming available.
-      if (text.length >= 240 || text.split('\n', 9).length === 9) resize();
-    } else resize();
-    view.addEventListener('resize', resize);
-    return () => {
-      observer?.disconnect();
-      view.removeEventListener('resize', resize);
-    };
+        );
+      }
+      if (next === measuredTrim.current) return undefined;
+      measuredTrim.current = next;
+      return () => setLineTrim(next);
+    });
   }, [text]);
   useLayoutEffect(() => {
     if (expanded && revealing.current) {

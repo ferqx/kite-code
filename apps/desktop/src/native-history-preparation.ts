@@ -1,84 +1,104 @@
-import type { Message } from '@kite-ai/client';
+import { ClientError, estimateSnapshotBytes, type Message } from '@kite-ai/client';
 import { rememberDesktopMarkdownParse } from '@kite-ai/ui/desktop';
-import type { PreparedHistory } from './native-history-preparation-worker';
+import type {
+  AgentPresentationInput,
+  AgentPresentationReply,
+} from './native-history-preparation-worker';
 import { rememberDesktopHistoryMessages } from './native-presentation';
 import { nativeReadDeadline } from './native-read-deadline';
+import {
+  NativeAgentReadWorkers,
+  type NativeReadWorkerScope,
+  nativeReadWorkerQueuedBytes,
+} from './native-read-worker';
 
-let worker: Worker | undefined;
-let requestId = 0;
-const pending = new Map<number, (result?: PreparedHistory) => void>();
+const presentation = new NativeAgentReadWorkers<AgentPresentationInput, AgentPresentationReply>(
+  () =>
+    new Worker(new URL('./native-history-preparation-worker.ts', import.meta.url), {
+      type: 'module',
+      name: 'kite-agent-presentation',
+    }),
+);
 
-function historyWorker() {
-  if (worker) return worker;
-  const current = new Worker(new URL('./native-history-preparation-worker.ts', import.meta.url), {
-    type: 'module',
-  });
-  current.onmessage = (event: MessageEvent<{ id: number; result?: PreparedHistory }>) => {
-    pending.get(event.data.id)?.(event.data.result);
-  };
-  current.onerror = () => {
-    current.terminate();
-    if (worker === current) worker = undefined;
-    for (const finish of pending.values()) finish();
-  };
-  worker = current;
-  return current;
+export function warmNativeHistoryWorker(scope: NativeReadWorkerScope) {
+  if (typeof Worker !== 'undefined') presentation.warm(scope);
 }
 
-export function warmNativeHistoryWorker() {
-  if (typeof Worker === 'undefined') return;
-  try {
-    historyWorker();
-  } catch {
-    // Preparation remains optional when the Worker cannot be started.
+function isRetryableWorkerFailure(error: unknown) {
+  return (
+    error instanceof Error &&
+    (error.name === 'TimeoutError' ||
+      (error instanceof ClientError &&
+        (error.code === 'native_read_worker_unavailable' ||
+          error.code === 'native_read_worker_busy')))
+  );
+}
+
+export async function prepareAgentMarkdown(
+  scope: NativeReadWorkerScope,
+  text: string,
+  signal: AbortSignal,
+) {
+  const delays = [60, 180, 540];
+  let result: AgentPresentationReply;
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      result = await presentation.run(scope, { kind: 'markdown', text }, signal, 1500, {
+        bytes: text.length * 2,
+      });
+      break;
+    } catch (error) {
+      const delay = delays[attempt];
+      if (delay === undefined || signal.aborted || !isRetryableWorkerFailure(error)) throw error;
+      const next = AbortSignal.any([signal, AbortSignal.timeout(delay)]);
+      if (!next.aborted)
+        await new Promise<void>((resolve) =>
+          next.addEventListener('abort', () => resolve(), { once: true }),
+        );
+    }
   }
+  signal.throwIfAborted();
+  if (
+    result.text !== text ||
+    result.tree?.type !== 'root' ||
+    !('children' in result.tree) ||
+    !Array.isArray(result.tree.children)
+  )
+    throw new ClientError('native_markdown_identity_mismatch');
+  return result.tree;
 }
 
-/** Transfer only a bounded page to the Worker. Failure leaves the normal renderer available. */
-export function prepareNativeHistoryPage(messages: readonly Message[], signal: AbortSignal) {
-  if (typeof Worker === 'undefined' || signal.aborted || !messages.length || pending.size >= 2)
-    return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    let current: Worker;
-    try {
-      current = historyWorker();
-    } catch {
-      resolve();
-      return;
+/** Transfer one bounded page. Optional projection must never make verified history unreadable. */
+export async function prepareNativeHistoryPage(
+  scope: NativeReadWorkerScope,
+  messages: readonly Message[],
+  signal: AbortSignal,
+) {
+  if (typeof Worker === 'undefined' || signal.aborted || !messages.length) return;
+  try {
+    const { result } = await presentation.run(scope, { kind: 'history', messages }, signal, 1500, {
+      bytes: estimateSnapshotBytes(messages, nativeReadWorkerQueuedBytes),
+    });
+    if (signal.aborted || !result) return;
+    rememberDesktopHistoryMessages(messages, result.rows);
+    for (const { index, tree } of result.markdown) {
+      const message = messages[index];
+      if (message) rememberDesktopMarkdownParse(message.content, tree);
     }
-    const id = ++requestId;
-    const finish = (result?: PreparedHistory) => {
-      clearTimeout(deadline);
-      pending.delete(id);
-      signal.removeEventListener('abort', abort);
-      if (!signal.aborted && result) {
-        rememberDesktopHistoryMessages(messages, result.rows);
-        for (const { index, tree } of result.markdown) {
-          const message = messages[index];
-          if (message) rememberDesktopMarkdownParse(message.content, tree);
-        }
-      }
-      resolve();
-    };
-    const abort = () => finish();
-    const deadline = setTimeout(abort, 1500);
-    pending.set(id, finish);
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      current.postMessage({ id, messages });
-    } catch {
-      finish();
-    }
-  });
+  } catch {
+    // The renderer can use the original verified messages.
+  }
 }
 
 /** Give the already-running worker a brief head start before rendering a substantial opening. */
 export function prepareNativeHistoryOpening(
+  scope: NativeReadWorkerScope,
   messages: readonly Message[],
   signal: AbortSignal,
   waitForMarkdown = true,
 ) {
-  const work = prepareNativeHistoryPage(messages, signal);
+  const work = prepareNativeHistoryPage(scope, messages, signal);
   if (
     waitForMarkdown &&
     messages.some(

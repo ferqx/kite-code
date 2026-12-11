@@ -767,7 +767,7 @@ test('consumption before Rewind retains only selected consumed sources, repeated
     await f.cleanup();
   }
 });
-test('active whole group/unknown cannot rewind, include requires the exact active target, original scope and exact revisions/Store reject with zero sources', async () => {
+test('Fork waits for active child turns while Rewind still checks pending and unknown group effects', async () => {
   const f = await fixture();
   try {
     const child = await f.store.ensureOperation({
@@ -801,6 +801,12 @@ test('active whole group/unknown cannot rewind, include requires the exact activ
       freshness: { checked: true, source: f.source },
     });
     const job = await f.job('background');
+    const runningJob = await f.job('running');
+    await f.store.markRunning({
+      ...f.write,
+      executionId: runningJob,
+      reference: { started: true },
+    });
     const unknownJob = await f.job('uncertain');
     await f.store.finishExecution({
       ...f.write,
@@ -847,6 +853,18 @@ test('active whole group/unknown cannot rewind, include requires the exact activ
     );
     expect((await f.read()).resultSources).toHaveLength(0);
     await rejected(f.rewind('child-active', f.initial, null), 'context_execution_unsettled');
+    const fork = () =>
+      f.store.forkSession({
+        expectedStoreId: f.expectedStoreId,
+        subjectId: f.base.subjectId,
+        sourceSessionId: 's',
+        expectedContextSelectionId: f.initial,
+        commandId: 'fork-current',
+        newSessionId: 'fork-current',
+        title: 'after child',
+      });
+    await rejected(fork(), 'context_execution_unsettled');
+    expect(await f.store.getCommand('fork-current')).toBeNull();
     await f.store.finishRun({
       ...f.write,
       runId: activeChild.run.id,
@@ -855,6 +873,11 @@ test('active whole group/unknown cannot rewind, include requires the exact activ
     });
     await f.settle(child.executionId!);
     await rejected(f.rewind('unknown', f.initial, null), 'context_execution_unsettled');
+    expect((await fork()).session.id).toBe('fork-current');
+    expect((await f.store.getExecution(runningJob))?.status).toBe('running');
+    expect((await f.store.getExecution(unknownJob))?.status).toBe('outcome_unknown');
+    expect(await f.store.listExecutions('fork-current')).toEqual([]);
+    await f.settle(runningJob);
   } finally {
     await f.cleanup();
   }

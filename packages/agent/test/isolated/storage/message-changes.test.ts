@@ -3,12 +3,13 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { semanticDigest } from '../../../src/json';
-import { openSqliteStore } from '../../../src/sqlite';
+import { createSqliteConversationReaders, openSqliteStore } from '../../../src/sqlite';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 
 async function fixture() {
   const dataRoot = temporaryDirectory('kite-message-changes-');
-  const store = await openSqliteStore({ dataRoot, profile: 'isolated' });
+  const profile = { dataRoot, profile: 'isolated' };
+  const store = await openSqliteStore(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
   await store.createWorkspace({
     expectedStoreId,
@@ -72,6 +73,7 @@ async function fixture() {
     store,
     db,
     ops,
+    profile,
     owner,
     expectedStoreId,
     run,
@@ -82,6 +84,116 @@ async function fixture() {
     },
   };
 }
+
+test('a verified window routes subsequent cursor reads without waiting for the writer', async () => {
+  const f = await fixture();
+  const readers = createSqliteConversationReaders(
+    {
+      getSession: async () => {
+        throw Error('writer queue held');
+      },
+    },
+    f.profile,
+  );
+  try {
+    const { session } = await f.store.getView('s');
+    await expect(readers.forSession('unverified')).rejects.toThrow('writer queue held');
+    const window = await readers.readConversationWindow({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: session.id,
+      contextSelectionId: session.contextSelectionId,
+      limit: 24,
+    });
+    await f.store.persistModelPartial({
+      expectedStoreId: f.expectedStoreId,
+      owner: f.owner,
+      executionId: 'model',
+      content: 'Committed after the conversation window',
+    });
+    const reader = await readers.forSession('s');
+    const current = await f.store.getView('s');
+    const changes = await reader.listMessageChanges({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: session.id,
+      afterCursor: window.snapshotCursor,
+      upperCursor: current.snapshotCursor,
+      upperSeq: current.session.nextSeq,
+    });
+    expect(changes.messages).toMatchObject([
+      { id: 'partial_model', content: 'Committed after the conversation window' },
+    ]);
+  } finally {
+    try {
+      await readers.close();
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test('main and child model history own separate WAL readers and close both', async () => {
+  const f = await fixture();
+  const session = (await f.store.getSession('s'))!;
+  let authorityCalls = 0;
+  const readers = createSqliteConversationReaders(
+    {
+      async getSession(id) {
+        authorityCalls++;
+        if (id === session.id) return session;
+        return id === 'child' ? { ...session, id, parentSessionId: session.id } : null;
+      },
+    },
+    f.profile,
+  );
+  const original = Worker.prototype.postMessage;
+  const parked = Promise.withResolvers<void>();
+  const workers: Worker[] = [];
+  const closed = new Set<Worker>();
+  let releaseMainRead: (() => void) | undefined;
+  try {
+    const main = await readers.modelHistory(session.id);
+    const child = await readers.modelHistory('child');
+    expect(await readers.modelHistory(session.id)).toBe(main);
+    expect(await readers.modelHistory('child')).toBe(child);
+    expect(authorityCalls).toBe(2);
+    Worker.prototype.postMessage = function (message, options) {
+      const forward = () =>
+        original.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+      if (message?.method === 'getMetadata') {
+        workers.push(this);
+        if (workers.length === 1) {
+          releaseMainRead = forward;
+          parked.resolve();
+          return;
+        }
+      } else if (message?.method === 'close') closed.add(this);
+      forward();
+    };
+
+    const mainRead = main.getMetadata();
+    void mainRead.catch(() => {});
+    await parked.promise;
+    expect((await child.getMetadata()).storeId).toBe(f.expectedStoreId);
+    expect(workers).toHaveLength(2);
+    expect(workers[0]).not.toBe(workers[1]);
+    releaseMainRead!();
+    releaseMainRead = undefined;
+    expect((await mainRead).storeId).toBe(f.expectedStoreId);
+
+    await readers.close();
+    expect(workers.every((worker) => closed.has(worker))).toBe(true);
+    await expect(main.getMetadata()).rejects.toMatchObject({ code: 'store_closed' });
+    await expect(child.getMetadata()).rejects.toMatchObject({ code: 'store_closed' });
+  } finally {
+    Worker.prototype.postMessage = original;
+    releaseMainRead?.();
+    try {
+      await readers.close();
+    } finally {
+      await f.close();
+    }
+  }
+});
 
 test('durable changes read only same-seq partial updates beyond 5000 historical messages, including replay and worker reopen', async () => {
   const f = await fixture();
@@ -203,6 +315,46 @@ test('metadata changes re-project old dependent rows and cursor pages advance ev
       batches++;
     }
     expect(batches).toBe(3);
+  } finally {
+    await f.close();
+  }
+});
+
+test('admitted inline checkpoints enforce the one active execution and its committed prefix', async () => {
+  const f = await fixture();
+  const input = {
+    expectedStoreId: f.expectedStoreId,
+    owner: f.owner,
+    executionId: 'model',
+    content: 'Original prefix',
+    admittedLane: { sessionId: 's', runId: f.run.id },
+  };
+  try {
+    const checkpointError = async (frame: typeof input) => {
+      try {
+        await f.store.persistModelPartial(frame);
+        return null;
+      } catch (error) {
+        return error;
+      }
+    };
+    await f.store.persistModelPartial(input);
+    expect(await checkpointError({ ...input, content: 'Earlier' })).toMatchObject({
+      code: 'model_output_conflict',
+    });
+    expect(
+      await checkpointError({
+        ...input,
+        admittedLane: { ...input.admittedLane, runId: 'foreign' },
+      }),
+    ).toMatchObject({ code: 'execution_not_active' });
+    await f.store.persistModelPartial({ ...input, content: 'Original prefix and next' });
+    f.ops.tx(() => f.ops.run("UPDATE execution SET cancel_requested=1 WHERE id='model'"));
+    expect(
+      await checkpointError({ ...input, content: 'Original prefix and next and late' }),
+    ).toMatchObject({ code: 'execution_not_active' });
+    const final = (await f.store.getView('s')).messages.find(({ id }) => id === 'partial_model');
+    expect(final?.content).toBe('Original prefix and next');
   } finally {
     await f.close();
   }

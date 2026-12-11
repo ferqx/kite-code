@@ -30,6 +30,7 @@ export class NativeMarkdownPreparation {
 
   prepare(text: string, signal: AbortSignal): Promise<DesktopMarkdownTree> {
     signal.throwIfAborted();
+    signal = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
     if (
       this.active &&
       (this.queued.length >= 8 || this.queuedBytes + text.length * 2 > 16 * 1024 * 1024)
@@ -131,6 +132,17 @@ const prepared = new WeakMap<
   ModelOutputSnapshot,
   { owner: NativeMarkdownOwner; value: PreparedDesktopMarkdown }
 >();
+function minimumMarkdownLength(snapshot: ModelOutputSnapshot) {
+  return snapshot.output.complete ? 8192 : 32768;
+}
+
+export function canPrepareNativeModelMarkdown(snapshot: ModelOutputSnapshot, text: string) {
+  return (
+    typeof Worker !== 'undefined' &&
+    snapshot.output.content === text &&
+    text.length >= minimumMarkdownLength(snapshot)
+  );
+}
 let preparation: NativeMarkdownPreparation | undefined;
 function defaultPrepare(text: string, signal: AbortSignal) {
   preparation ??= new NativeMarkdownPreparation(
@@ -168,9 +180,8 @@ export class NativeMarkdownOwner {
   async prepare(snapshot: ModelOutputSnapshot): Promise<void> {
     this.check();
     const text = snapshot.output.content;
-    const minimumLength = snapshot.output.complete ? 8192 : 32768;
     if (
-      text.length < minimumLength ||
+      text.length < minimumMarkdownLength(snapshot) ||
       (typeof Worker === 'undefined' && this.parse === defaultPrepare)
     )
       return;

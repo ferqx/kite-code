@@ -1622,18 +1622,16 @@ test('exact child previews use the paired root identity while parent detail admi
     await expect(owner.open('parent')).rejects.toThrow('background_unavailable');
     await expect(owner.childOpen(request)).rejects.toThrow('background_unavailable');
     const opened = await owner.childOpen({ ...request, preview: true, deferredBodies: true });
-    const chunk = owner.childRead({ readId: opened.readId, offset: 0, limit: 65536 });
-    expect(chunk.eof).toBe(true);
-    expect(JSON.parse(Buffer.from(chunk.data, 'base64').toString())).toMatchObject({
+    const bytes = Buffer.from(opened.inlineWire!);
+    expect(String(bytes.length)).toBe(opened.wireBytes);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(opened.wireHash);
+    expect(JSON.parse(bytes.toString())).toMatchObject({
       preview: true,
       beforeSeq: null,
       messages: f.rows,
       historyCursor: '10',
     });
     f.selected.viewSelection++;
-    expect(() => owner.childRead({ readId: opened.readId, offset: 0, limit: 65536 })).toThrow(
-      'background_observation_changed',
-    );
     await expect(owner.childOpen({ ...request, readId: 'retired', preview: true })).rejects.toThrow(
       'background_observation_changed',
     );

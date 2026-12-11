@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 import { createNativeImageDisplayHost } from '../../electron/image-display-host';
 import type { ImageDisplayInput } from '../../electron/image-display-service';
+import { createNativeModalIpc } from '../../electron/native-modal-ipc';
 import type { NativeRootWindow } from '../../electron/native-root-window';
 import {
   type NativeImageDisplayReply,
@@ -14,11 +15,15 @@ import {
 class Ipc extends EventEmitter {
   handlers = new Map<
     string,
-    (event: IpcMainInvokeEvent, input: unknown) => Promise<NativeImageDisplayReply>
+    (event: IpcMainInvokeEvent, input: unknown, token?: unknown) => Promise<NativeImageDisplayReply>
   >();
   handle(
     channel: string,
-    handler: (event: IpcMainInvokeEvent, input: unknown) => Promise<NativeImageDisplayReply>,
+    handler: (
+      event: IpcMainInvokeEvent,
+      input: unknown,
+      token?: unknown,
+    ) => Promise<NativeImageDisplayReply>,
   ) {
     if (this.handlers.has(channel)) throw Error('duplicate_handler');
     this.handlers.set(channel, handler);
@@ -76,6 +81,44 @@ const result: NativeImageDisplayResult = {
   frame: 'static',
 };
 
+test('auxiliary native views cannot submit image bytes through the conversation host', async () => {
+  const rootUrl = 'file:///app/index.html';
+  const root = Object.assign(new EventEmitter(), {
+    ipc: new Ipc(),
+    mainFrame: { url: rootUrl },
+    isDestroyed: () => false,
+  });
+  const other = Object.assign(new EventEmitter(), {
+    ipc: new Ipc(),
+    mainFrame: { url: 'file:///app/settings.html' },
+  });
+  const window = Object.assign(new EventEmitter(), { webContents: root, isDestroyed: () => false });
+  const modal = createNativeModalIpc(root as unknown as WebContents);
+  const host = createNativeImageDisplayHost({
+    window: window as unknown as NativeRootWindow,
+    ipcMain: modal.ipc,
+    rootUrl,
+    render() {
+      throw Error('wrong sender was allowed to decode');
+    },
+  });
+  try {
+    modal.add(other as unknown as WebContents);
+    const invoke = other.ipc.handlers.get(nativeImageDisplayChannel)!;
+    const event = { sender: other, senderFrame: other.mainFrame } as unknown as IpcMainInvokeEvent;
+    expect(await invoke(event, request())).toEqual({
+      ok: false,
+      code: 'native_image_display_unavailable',
+    });
+    expect(await invoke(event, request(), 'old-placement')).toEqual({
+      ok: false,
+      code: 'native_image_display_unavailable',
+    });
+  } finally {
+    host.dispose();
+  }
+});
+
 test('host admits only exact Root mainFrame URL and byte-only request, never paths URLs tokens or arbitrary options', async () => {
   const f = fixture();
   for (const event of [
@@ -94,7 +137,7 @@ test('host admits only exact Root mainFrame URL and byte-only request, never pat
     { ...request(), url: 'https://example.com' },
     { ...request(), token: 'secret' },
     { ...request(), edge: 65536 },
-    { ...request(), mediaType: 'image/svg+xml' },
+    { ...request(), mediaType: 'image/example-unsupported' },
     { ...request(), bytes: [1, 2] },
     { ...request(), bytes: new Uint16Array([1]) },
     { ...request(), id: '../bad' },

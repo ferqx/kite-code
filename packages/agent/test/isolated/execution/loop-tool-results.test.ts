@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
-import { createRuntime } from '../../../src';
+import { createRuntime, openAgentLoopThread } from '../../../src';
 import type { ToolDefinition, ToolResult } from '../../../src/extensions';
 import { openSqliteStore } from '../../../src/sqlite';
 
@@ -14,7 +14,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   reason: 'stop',
   usage: { inputTokens: 1, outputTokens: 1 },
 };
-async function fixture(execute: ToolDefinition['execute'], sibling = false) {
+async function fixture(execute: ToolDefinition['execute'], sibling = false, threaded = false) {
   const root = mkdtempSync(join(tmpdir(), 'kite-loop-results-'));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
   let siblingEffects = 0;
@@ -30,6 +30,7 @@ async function fixture(execute: ToolDefinition['execute'], sibling = false) {
   ]);
   const runtime = createRuntime({
     store,
+    ...(threaded ? { openRunLoop: openAgentLoopThread } : {}),
     model,
     processConcurrency: 1,
     permissions: { authorize: async () => ({ allowed: true, revision: 'owned' }) },
@@ -320,13 +321,17 @@ test('a Tool terminal persistence failure cannot be replaced with an invented re
   }
 });
 
-test('unknown result stops queued successor effects while both original calls reach the next Model', async () => {
+test.each([
+  ['in-process Loop', false] as const,
+  ['Run Worker', true] as const,
+])('unknown result stops queued successor effects in the %s', async (_mode, threaded) => {
   const f = await fixture(
     async () => ({
       outcome: 'outcome_unknown',
       content: 'Original effect is unknown; do not replay it',
     }),
     true,
+    threaded,
   );
   try {
     await f.run();

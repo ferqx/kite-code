@@ -19,6 +19,7 @@ export interface ModelOutputScope {
   subjectId: string;
   executionId: string;
 }
+export type DecodedModelOutput = Awaited<ReturnType<typeof readModelOutput>>;
 const semanticDigestBytes = async (bytes: Uint8Array) =>
   Buffer.from(await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes))).toString('hex');
 type Delta =
@@ -319,4 +320,47 @@ export async function readModelOutput(
     complete: output.complete,
     ...(output.complete && continuationComplete ? { continuation } : {}),
   };
+}
+
+/** Registry rows are candidates. A missing or corrupt unused publication cannot break the chain. */
+export async function readIndexedModelOutput(
+  output: ModelOutputReference,
+  candidates: readonly ArtifactReference[],
+  read: (reference: ArtifactReference) => Promise<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<DecodedModelOutput> {
+  const verified = new Map<
+    string,
+    { reference: ArtifactReference; body: PromiseSettledResult<Uint8Array> }
+  >();
+  for (let offset = 0; offset < candidates.length; offset += 4) {
+    signal?.throwIfAborted();
+    const batch = candidates.slice(offset, offset + 4);
+    const bodies = await Promise.allSettled(batch.map(read));
+    batch.forEach((reference, index) => {
+      verified.set(reference.id, { reference, body: bodies[index]! });
+    });
+  }
+  const head = output.head;
+  return readModelOutput(
+    output,
+    {
+      storeId: head.storeId,
+      sessionId: head.sessionId,
+      subjectId: head.subjectId,
+      executionId: head.scope.id,
+    },
+    async (reference) => {
+      const entry = verified.get(reference.id);
+      if (
+        !entry ||
+        canonicalJson(entry.reference as unknown as Json) !==
+          canonicalJson(reference as unknown as Json)
+      )
+        throw new AgentError('model_body_invalid');
+      if (entry.body.status === 'rejected') throw entry.body.reason;
+      return entry.body.value;
+    },
+    signal,
+  );
 }

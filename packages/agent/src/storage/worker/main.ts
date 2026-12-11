@@ -1,3 +1,4 @@
+import { BroadcastChannel, type MessagePort } from 'node:worker_threads';
 import { workerChannel } from '../../platform/process/worker-channel';
 import type { ProfileAccess } from '../../platform/profile';
 import { assertSelectedSqliteEngine, type SqliteEngineSelection } from '../../sqlite-engine';
@@ -21,14 +22,19 @@ import { UnstartedSqliteWrite } from '../sqlite/write-lock';
 import { isStorageTransactionUnconfirmed, markStorageRequestSettled } from '../transaction-state';
 import { AgentError, type OwnerRef } from '../types';
 import { deserializeStorageError, type StorageWorkerError, serializeStorageError } from './error';
+import { storeEventNotificationName } from './event-notification';
 import type { WorkerRequest } from './protocol';
 import { WorkerQueue } from './queue';
 import type { DbTiming } from './timing';
 
 let operations: SqliteOperations | undefined;
+let notifications: BroadcastChannel | undefined;
 const queue = new WorkerQueue();
 let scheduled = false;
 const arrivals = new Map<number, number>();
+const modelLanes = new Map<string, MessagePort>();
+const modelAcks = new Map<number, (error?: StorageWorkerError) => void>();
+let modelRequestId = 0;
 function pump(): void {
   scheduled = false;
   const request = queue.next();
@@ -39,14 +45,17 @@ function pump(): void {
     else setTimeout(pump, 25);
   }
 }
+function enqueue(request: WorkerRequest) {
+  queue.push(request);
+  arrivals.set(request.id, performance.now());
+  if (!scheduled) {
+    scheduled = true;
+    setImmediate(pump);
+  }
+}
 workerChannel.receive((event: MessageEvent<WorkerRequest>) => {
   try {
-    queue.push(event.data);
-    arrivals.set(event.data.id, performance.now());
-    if (!scheduled) {
-      scheduled = true;
-      setImmediate(pump);
-    }
+    enqueue(event.data);
   } catch (error) {
     workerChannel.postMessage({
       id: event.data.id,
@@ -57,8 +66,70 @@ workerChannel.receive((event: MessageEvent<WorkerRequest>) => {
     });
   }
 });
+
+function openModelLane(input: Extract<WorkerRequest, { method: 'openModelPartialLane' }>['args']) {
+  const [lane, port] = input;
+  const db = operations!;
+  if (db.readonly || modelLanes.has(lane.executionId) || modelLanes.size >= 32) {
+    port.close();
+    throw new AgentError('model_stream_lane_unavailable');
+  }
+  db.identity(lane.expectedStoreId);
+  db.owner(lane.owner, lane.sessionId);
+  modelLanes.set(lane.executionId, port);
+  port.once('close', () => modelLanes.delete(lane.executionId));
+  let awaiting = false;
+  port.on(
+    'message',
+    (frame: {
+      content: string;
+      reasoning: string;
+      firstOutput?: 'content' | 'reasoning' | 'tool_calls';
+    }) => {
+      if (
+        awaiting ||
+        typeof frame?.content !== 'string' ||
+        typeof frame.reasoning !== 'string' ||
+        Buffer.byteLength(frame.content) + Buffer.byteLength(frame.reasoning) > 64 * 1024 ||
+        (frame.firstOutput !== undefined &&
+          !['content', 'reasoning', 'tool_calls'].includes(frame.firstOutput))
+      ) {
+        port.close();
+        return;
+      }
+      const id = --modelRequestId;
+      awaiting = true;
+      const acknowledge = (error?: StorageWorkerError) => {
+        modelAcks.delete(id);
+        awaiting = false;
+        port.postMessage(error ? { error } : {});
+      };
+      modelAcks.set(id, acknowledge);
+      try {
+        enqueue({
+          id,
+          method: 'persistModelPartial',
+          args: [
+            {
+              owner: lane.owner,
+              expectedStoreId: lane.expectedStoreId,
+              executionId: lane.executionId,
+              admittedLane: { sessionId: lane.sessionId, runId: lane.runId },
+              content: frame.content,
+              reasoning: frame.reasoning,
+              firstOutput: frame.firstOutput,
+            },
+          ],
+        });
+      } catch (error) {
+        acknowledge(serializeStorageError(error));
+      }
+    },
+  );
+}
 function execute(request: WorkerRequest): void {
   const { id, method, args } = request;
+  const cancelled = () => request.cancelled && Atomics.load(request.cancelled, 0) !== 0;
   const arrived = arrivals.get(id) ?? performance.now();
   const began = performance.now();
   const tracked = operations;
@@ -126,11 +197,21 @@ function execute(request: WorkerRequest): void {
       totalMs: performance.now() - arrived,
       outcome: message.error ? 'failed' : 'succeeded',
     };
-    workerChannel.postMessage({ ...message, timing });
+    const direct = modelAcks.get(id);
+    if (direct) direct(message.error);
+    else workerChannel.postMessage({ ...message, timing });
+    if (!message.error && tracked?.eventWritten && timing.commitMs !== undefined) {
+      try {
+        notifications?.postMessage(null);
+      } catch {
+        /* Readers also poll the committed watermark. */
+      }
+    }
   };
   try {
     if (method === 'close') tracked?.resetTiming();
     else tracked?.beginRequest(id);
+    if (cancelled()) throw new AgentError('storage_read_cancelled');
     if (method === 'open') {
       const input = args[0] as {
         access: ProfileAccess;
@@ -146,7 +227,12 @@ function execute(request: WorkerRequest): void {
       // Live requests yield between short native waits. Startup retains its own
       // bounded format/initialization checks before any request is admitted.
       if (!input.readOnly) operations.db.run('PRAGMA busy_timeout=25');
-      post({ id, result: operations.metadata() });
+      const metadata = operations.metadata();
+      if (!input.readOnly && process.platform === 'win32' && !process.versions.bun) {
+        notifications = new BroadcastChannel(storeEventNotificationName(metadata.storeId));
+        notifications.unref();
+      }
+      post({ id, result: metadata });
       return;
     }
     if (!operations) throw new AgentError('store_not_open');
@@ -155,11 +241,16 @@ function execute(request: WorkerRequest): void {
       // Release outstanding prepared statements and the SQLite handle before close ACK.
       // close(false) can leave a zombie connection until Worker garbage collection.
       closeFinalizationAttempted = true;
+      for (const port of modelLanes.values()) port.close();
+      modelLanes.clear();
+      notifications?.close();
+      notifications = undefined;
       operations.releaseStatements();
       operations.db.close(true);
       operations = undefined;
       result = null;
-    } else if (method === 'getRecoveryReceipt') result = getRecoveryReceipt(operations, args[0]);
+    } else if (method === 'openModelPartialLane') result = openModelLane(args);
+    else if (method === 'getRecoveryReceipt') result = getRecoveryReceipt(operations, args[0]);
     else if (method === 'inspectSessionReconciliation')
       result = inspectSessionReconciliation(operations, args[0]);
     else if (method === 'readRecoveryToolHistory')
@@ -285,6 +376,7 @@ function execute(request: WorkerRequest): void {
       });
     else result = operations.call(method, args);
     if (method !== 'close') operations?.assertRequestSettled();
+    if (cancelled()) throw new AgentError('storage_read_cancelled');
     post({ id, result });
   } catch (error) {
     if (error instanceof ArtifactVerificationPending) {

@@ -4,9 +4,8 @@ import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type ForkNamespacePlan, type Json } from '../types';
 import { historyOnlyCompression } from './compression-operations';
-import { filter, selected } from './context-ranges';
-import { resolveHistoryCut } from './context-selection-operations';
-import { readExecutionGroupSafety } from './execution-group-safety';
+import { filter } from './context-ranges';
+import { checkedForkHistoryCut } from './fork-operations';
 import { assertReadonlyProof } from './fork-readonly-sources';
 import type { SqliteOperations } from './operations';
 
@@ -24,20 +23,9 @@ export function namespaceSource(db: SqliteOperations, input: Input) {
   if (creator?.subject_id !== input.subjectId) throw new AgentError('permission_denied');
   if (source.context_selection_id !== input.expectedContextSelectionId)
     throw new AgentError('context_selection_changed');
-  if (
-    db.row(
-      'SELECT id FROM run WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND is_active=1',
-      source.id!,
-    ) ||
-    db.row(
-      "SELECT id FROM execution WHERE root_session_id=? AND state IN('planned','dispatching','running','outcome_unknown')",
-      source.id!,
-    )
-  )
-    throw new AgentError('context_execution_unsettled');
-  const selection = selected(db, source),
-    f = filter(selection, 'seq');
-  const upper = String(resolveHistoryCut(db, source, selection, input.boundary));
+  const cut = checkedForkHistoryCut(db, source, input.boundary);
+  const f = filter(cut.selection, 'seq');
+  const upper = String(cut.upper);
   const messages = db
     .rows(
       `SELECT id,seq,source_json FROM message WHERE session_id=? AND seq<=? AND ${f.sql} AND ${historyOnlyCompression()} ORDER BY seq`,
@@ -133,12 +121,9 @@ export function applyNamespacePlan(
 ) {
   const plan = input.namespacePlan;
   if (!plan) return;
-  if (
-    plan.snapshotCursor !== db.metadata().lastChangeCursor ||
-    plan.dataVersion !== String(db.row('PRAGMA data_version')!.data_version) ||
-    plan.sourceUpperSeq !== upper
-  )
-    throw new AgentError('fork_namespace_changed');
+  // Recheck what the rules actually read. Background writes outside the source
+  // history and namespace do not change the prepared result.
+  if (plan.sourceUpperSeq !== upper) throw new AgentError('fork_namespace_changed');
   const source = namespaceSource(db, input);
   if (plan.selectedMessagesDigest !== hash(canonicalJson(source.messages as unknown as Json)))
     throw new AgentError('fork_namespace_changed');
@@ -185,8 +170,6 @@ export function applyNamespacePlan(
         sessionId: input.sourceSessionId,
         extensionId: write.extensionId,
       };
-      if (!readExecutionGroupSafety(db, scope).quiescent)
-        throw new AgentError('execution_group_not_quiescent');
       assertReadonlyProof(db, scope, write.readonlyProof);
     }
     const origin = write.mode === 'copy' ? originals[0]!.origin_store_id : null;

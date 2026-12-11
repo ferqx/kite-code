@@ -197,7 +197,13 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
     'actionIndex',
   ],
   'extensions.lookup': ['commandId'],
-  'toolMessages.contextUsage': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
+  'toolMessages.contextUsage': [
+    'readId',
+    'messageIds',
+    'viewSelection',
+    'historyEpoch',
+    'activeExecutionId',
+  ],
   'toolMessages.usage': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
   'toolMessages.list': [
     'readId',
@@ -1451,7 +1457,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       new Set(input.executionIds).size !== input.executionIds.length)
   )
     throw Error('invalid_native_request');
-  if (method === 'toolMessages.contextUsage' && (input.messageIds as unknown[]).length > 1)
+  if (
+    method === 'toolMessages.contextUsage' &&
+    ((input.messageIds as unknown[]).length > 1 ||
+      (input.activeExecutionId !== undefined &&
+        (!resourceId(input.activeExecutionId) || (input.messageIds as unknown[]).length !== 0)))
+  )
     throw Error('invalid_native_request');
   if (
     method === 'toolMessages.list' &&

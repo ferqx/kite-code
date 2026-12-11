@@ -6,7 +6,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import type { NativeState } from '../src/native-bridge';
-import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import {
+  nativeRootPage,
+  nativeRootWithChild,
+  selectNativeFixtureSession,
+} from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
 const [outdir, root, executablePath, control, protocol, mode] = process.argv.slice(2) as string[];
@@ -79,7 +83,8 @@ try {
     }, kind);
   }
   phase = 'instrument';
-  await page.evaluate(() => {
+  const observeChild = () => {
+    if (!location.pathname.endsWith('/index.html')) return;
     const host = globalThis as typeof globalThis & {
       childStreamProcess?: {
         observations: number;
@@ -88,6 +93,7 @@ try {
         stages: { phase: string; text: string; busy: string | null }[];
       };
     };
+    if (host.childStreamProcess) return;
     const process = {
       observations: 0,
       welcomeFrames: 0,
@@ -108,15 +114,18 @@ try {
       )
         process.duplicateFrames++;
     };
-    new MutationObserver(observe).observe(document.body, {
+    observe();
+    new MutationObserver(observe).observe(document.documentElement, {
       subtree: true,
       childList: true,
       attributes: true,
       characterData: true,
     });
-  });
+  };
+  await page.context().addInitScript(observeChild);
   const capture = async (stage: 'first' | 'live' | 'complete') => {
-    const result = await page.evaluate((phase) => {
+    const childPane = await nativeRootWithChild(page);
+    const result = await childPane.evaluate((phase) => {
       const child = document.querySelector('.session-tab-child .conversation');
       const process = (
         globalThis as typeof globalThis & {
@@ -146,7 +155,7 @@ try {
       0,
       'streamed child messages do not duplicate across handoff',
     );
-    await page.screenshot({ path: join(root!, `child-stream-${stage}.png`) });
+    await childPane.screenshot({ path: join(root!, `child-stream-${stage}.png`) });
     writeFileSync(
       join(root!, 'child-stream-process.json'),
       JSON.stringify({ protocol, ...result }, null, 2),
@@ -332,18 +341,20 @@ try {
   };
   const parentContent = () => page.locator('.history-panel .conversation').innerText();
   const content = async () =>
-    (await page.locator('.session-tab-child .conversation').count())
-      ? page.locator('.session-tab-child .conversation').innerText()
+    (await page.locator('.session-tab-child:visible').count())
+      ? (await nativeRootWithChild(page)).locator('.session-tab-child .conversation').innerText()
       : parentContent();
   const appended = new Map<string, string[]>();
   const open = async (index: number) => {
     await (await childButton(index)).click();
-    await page
+    const childPane = await nativeRootWithChild(page);
+    await childPane.evaluate(observeChild);
+    await childPane
       .locator('.session-tab-child')
       .getByRole('region', { name: '子 Agent 详情', exact: true })
       .waitFor();
     assert.equal(
-      await page.locator('.session-tab-child .native-child-detail-heading').count(),
+      await childPane.locator('.session-tab-child .native-child-detail-heading').count(),
       0,
       'child detail has no refresh or read-only notice heading',
     );
@@ -353,7 +364,7 @@ try {
       'child navigation never creates an unrelated empty browser tab',
     );
     assert.equal(
-      await page.locator('.conversation').count(),
+      await page.locator('.conversation:visible').count(),
       2,
       'parent and active child are the only connected conversations',
     );
@@ -372,12 +383,12 @@ try {
     if (viaSidebar) await selectNativeFixtureSession(page, 'Stream Parent', 'parent');
     await page.getByRole('button', { name: '浏览面板', exact: true }).click();
     await until(
-      () => page.locator('.session-tab-child').count(),
+      () => page.locator('.session-tab-child:visible').count(),
       (value) => value === 0,
       'child tab reader unmounted',
     );
     assert.equal(
-      await page.locator('.conversation').count(),
+      await page.locator('.conversation:visible').count(),
       1,
       'collapsing the child retains only parent conversation',
     );
@@ -501,7 +512,43 @@ try {
       'actual same-parent full directory HTTP200 held; exact executionId GETs remain unheld',
     );
     const firstOpenedAt = Date.now();
+    await page.evaluate(() => {
+      const probe = { frame: undefined as { width: number; height: number } | undefined };
+      const deadline = performance.now() + 15000;
+      const sample = () => {
+        const detail = document.querySelector('.session-tab-child .native-child-detail');
+        const reply = detail?.querySelector('.conversation article.assistant');
+        const bounds = detail?.getBoundingClientRect();
+        if (
+          bounds &&
+          bounds.width >= 200 &&
+          bounds.height >= 160 &&
+          reply &&
+          getComputedStyle(reply).visibility === 'visible'
+        ) {
+          probe.frame = { width: bounds.width, height: bounds.height };
+        } else if (performance.now() < deadline) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      Object.assign(window, { nativeChildOpeningFrame: probe });
+    });
     await open(0);
+    const frame = await until(
+      () =>
+        page.evaluate(
+          () =>
+            Reflect.get(window, 'nativeChildOpeningFrame').frame as
+              | { width: number; height: number }
+              | undefined,
+        ),
+      (frame) => !!frame && frame.width >= 200 && frame.height >= 160,
+      'Root draws the child transcript at the actual dock size',
+    );
+    const dock = await page
+      .locator('.session-tab-child:visible .native-child-detail')
+      .boundingBox();
+    assert.ok(frame && dock);
+    assert.ok(Math.abs(frame.width - dock.width) <= 2 && Math.abs(frame.height - dock.height) <= 2);
     await page.getByRole('tab', { name: firstTitle, exact: true }).waitFor();
     assert.equal(await page.getByRole('tab').count(), 1, 'first child opens only its detail tab');
     const firstOpenMs = Date.now() - firstOpenedAt;

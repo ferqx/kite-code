@@ -27,6 +27,7 @@ export {
   Conversation,
   ConversationTurnElementContext,
 } from './Conversation';
+export { ConversationCache } from './ConversationCache';
 export { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
 export {
   AlertDialog,

@@ -76,13 +76,17 @@ export function waitForNativeFrame(input: {
         }
         const size = image.getSize(),
           bounds = input.bounds;
+        const aspect = bounds.height / bounds.width;
+        // Fractional DPI rounds each raster dimension independently. A pixel
+        // of width rounding can span several rows in a tall, narrow pane.
+        const rasterTolerance = Math.max(2, 1 + aspect);
         const result = image.isEmpty()
           ? 'empty'
           : ![size.width, size.height].every(Number.isFinite) ||
               size.width < bounds.width ||
               size.height < bounds.height
             ? 'size'
-            : !(Math.abs(size.height - (size.width / bounds.width) * bounds.height) <= 2)
+            : !(Math.abs(size.height - size.width * aspect) <= rasterTolerance)
               ? 'aspect'
               : 'accepted';
         input.observe?.({ stage: 'frame', ...size, result });

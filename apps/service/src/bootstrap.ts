@@ -53,6 +53,7 @@ export const isDesktopPairedStartup = (startup: PrivateStartup): boolean =>
   startup.windowsDesktop === true || startup.desktopBrowser !== undefined;
 export type PrivateBootstrap = z.infer<typeof schemas.ServerInfo> & {
   endpoint: string;
+  eventEndpoint?: string;
   token: string;
 };
 export type SelectedProfile = Pick<ProfileSelection, 'dataRoot' | 'profile' | 'profileAccessKey'>;

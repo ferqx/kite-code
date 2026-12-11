@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { ClientError, type Message } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
-import { act, useLayoutEffect } from 'react';
+import { act, useEffect, useLayoutEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { NativeBackgroundChild } from '../../src/background-bridge';
 import type { NativeBridge, NativeSelection } from '../../src/native-bridge';
@@ -10,6 +10,185 @@ import { NativeChildDetail } from '../../src/native-child-detail';
 import { useNativeEnvironment } from '../../src/native-environment';
 import { backgroundItem } from '../background-item.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
+
+test('sibling-only directory reads preserve each cached child and resume its own cursor', async () => {
+  const dom = new JSDOM('<div id="root"/>', { pretendToBeVisual: true });
+  const restoreLayout = prepareDesktopDom(dom);
+  const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+  const prior = keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  const facts = [1, 2].map((index): NativeBackgroundChild => {
+    const item = backgroundItem(index, true);
+    const sessionId = `child-${index}`;
+    const runId = `run-${index}`;
+    item.execution.childSessionId = sessionId;
+    const session = { ...item.childSession!, id: sessionId, nextSeq: '2' };
+    item.childSession = session;
+    item.childRun = { ...item.childRun!, id: runId, sessionId };
+    return {
+      item,
+      session,
+      upperSeq: '2',
+      historyCursor: String(index * 10),
+      messages: [
+        {
+          id: `assignment-${index}`,
+          seq: '1',
+          sessionId,
+          runId,
+          role: 'user',
+          status: 'complete',
+          content: `Assignment ${index}`,
+        },
+        {
+          id: `reply-${index}`,
+          seq: '2',
+          sessionId,
+          runId,
+          role: 'assistant',
+          status: 'incomplete',
+          content: `Reply ${index}`,
+        },
+      ],
+      modelOutputs: [],
+      presentation: { runs: [], executions: [], tools: [] },
+    };
+  });
+  const reading = { rootSessionId: 'root', storeId: 'store', viewSelection: 1 };
+  const releaseDelta = Promise.withResolvers<void>();
+  const previews: string[] = [];
+  const cursors: string[] = [];
+  let selected = 0;
+  let returning = false;
+  const bridge: NativeBridge = {
+    watch: () => () => {},
+    async request(request) {
+      if (request.method === 'background.open') {
+        const index = selected;
+        return {
+          kind: 'background.page',
+          viewGeneration: 1,
+          viewSelection: 1,
+          storeId: 'store',
+          rootSessionId: 'root',
+          readId: request.readId,
+          observationId: index + 1,
+          startIndex: 0,
+          nextIndex: 1,
+          total: 1,
+          complete: true,
+          entries: [facts[index]!.item],
+        };
+      }
+      if (request.method !== 'background.child.open') return null;
+      const index = facts.findIndex(({ item }) => item.execution.id === request.executionId);
+      const original = facts[index]!;
+      let body = original;
+      if (request.preview) {
+        previews.push(original.session.id);
+        body = {
+          ...original,
+          preview: true,
+          beforeSeq: null,
+          presentation: { ...original.presentation!, window: true },
+        };
+      } else if (request.changes) {
+        const after = request.changes.afterCursor;
+        const advance = returning && after === '10' && index === 0;
+        if (advance) {
+          cursors.push(after);
+          await releaseDelta.promise;
+        }
+        body = {
+          ...original,
+          historyCursor: advance ? '11' : after,
+          changes: { afterCursor: after, upperCursor: advance ? '11' : after, removedIds: [] },
+          messages: advance ? [{ ...original.messages[1]!, content: 'Reply 1 while away' }] : [],
+        };
+      } else if (request.cursor) {
+        const afterSeq = request.cursor.afterSeq;
+        body = {
+          ...original,
+          afterSeq,
+          messages: original.messages.filter((message) => BigInt(message.seq) > BigInt(afterSeq)),
+        };
+      }
+      const bytes = new TextEncoder().encode(JSON.stringify(body));
+      return {
+        kind: 'background.child.opened',
+        ...reading,
+        viewGeneration: 1,
+        readId: request.readId,
+        observationId: index + 1,
+        executionId: request.executionId,
+        childSessionId: original.session.id,
+        childRunId: original.item.childRun!.id,
+        wireBytes: String(bytes.length),
+        wireHash: createHash('sha256').update(bytes).digest('hex'),
+        inlineWire: bytes.buffer,
+      };
+    },
+  };
+  let environment!: ReturnType<typeof useNativeEnvironment>;
+  function Harness({ index }: { index: number }) {
+    const { session, item } = facts[index]!;
+    environment = useNativeEnvironment({
+      bridge,
+      generation: 1,
+      revision: 1,
+      unavailable: false,
+      childReading: reading,
+      childDisplay: reading,
+      onChanged: async () => {},
+    });
+    const current = useRef(environment);
+    current.current = environment;
+    useEffect(
+      () => current.current.openChild(session.id, item.execution.id),
+      [session.id, item.execution.id],
+    );
+    const detail = environment.childForTab(session.id, item.execution.id);
+    return <output>{detail?.facts?.messages.at(-1)?.content}</output>;
+  }
+  const until = async (condition: () => boolean) => {
+    for (let i = 0; i < 100 && !condition(); i++)
+      await act(async () => {
+        await Bun.sleep(10);
+      });
+    expect(condition()).toBe(true);
+  };
+  const shown = () => dom.window.document.querySelector('output')?.textContent;
+  try {
+    await act(async () => root.render(<Harness index={0} />));
+    await until(() => shown() === 'Reply 1' && environment.child?.loading === false);
+    selected = 1;
+    await act(async () => root.render(<Harness index={1} />));
+    await until(() => shown() === 'Reply 2' && environment.child?.loading === false);
+    selected = 0;
+    returning = true;
+    await act(async () => root.render(<Harness index={0} />));
+    expect(shown()).toBe('Reply 1');
+    await until(() => cursors.length > 0);
+    expect(cursors).toEqual(['10']);
+    expect(previews).toEqual(['child-1', 'child-2']);
+    await act(async () => releaseDelta.resolve());
+    await until(() => shown() === 'Reply 1 while away');
+    expect(previews).toEqual(['child-1', 'child-2']);
+  } finally {
+    releaseDelta.resolve();
+    await act(async () => root.unmount());
+    restoreLayout();
+    for (const [key, descriptor] of prior)
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    dom.window.close();
+  }
+});
 
 test('an exact child opens during parent re-selection and keeps cursor updates through older reads', async () => {
   const dom = new JSDOM('<div id="root"/>', { pretendToBeVisual: true });
@@ -100,6 +279,12 @@ test('an exact child opens during parent re-selection and keeps cursor updates t
             presentation: { ...baseline.presentation!, window: true },
           };
         } else if (request.changes) {
+          expect(request.observationId).toBeUndefined();
+          expect(request.target).toEqual({
+            rootSessionId: 'root',
+            viewSelection: 1,
+            childSessionId: 'child',
+          });
           const afterCursor = request.changes.afterCursor;
           cursors.push(afterCursor);
           if (afterCursor === expireCursor) throw new ClientError('cursor_expired');
@@ -239,6 +424,7 @@ test('an exact child opens during parent re-selection and keeps cursor updates t
     parentReady = true;
     await act(async () => root.render(<Harness />));
     await until(() => environment.child?.loading === false);
+    await until(() => environment.approvalOwners.some(({ sessionId }) => sessionId === 'child'));
     expect(fullReads).toBe(1);
     expect(userRow()).toBe(initialInput);
     latest = '12';
@@ -336,13 +522,17 @@ test('a failed first child read recovers the exact dispatch without inserting an
     release = resolve;
   });
   let opens = 0;
+  let directoryOpens = 0;
+  const directoryResult = Promise.withResolvers<void>();
   const targets: string[] = [];
   const closed: string[] = [];
   let retriedReadId = '';
   const bridge: NativeBridge = {
     watch: () => () => {},
     async request(request) {
-      if (request.method === 'background.open')
+      if (request.method === 'background.open') {
+        directoryOpens++;
+        await directoryResult.promise;
         return {
           kind: 'background.page',
           viewGeneration: 1,
@@ -357,6 +547,7 @@ test('a failed first child read recovers the exact dispatch without inserting an
           complete: true,
           entries: [item, later],
         };
+      }
       if (request.method === 'background.child.open') {
         targets.push(request.executionId);
         opens++;
@@ -412,6 +603,7 @@ test('a failed first child read recovers the exact dispatch without inserting an
         interactionsAfterId: null,
       } as unknown as NativeSelection,
       revision: 1,
+      holdDirectory: true,
       unavailable: false,
       onChanged: async () => {},
     });
@@ -445,9 +637,11 @@ test('a failed first child read recovers the exact dispatch without inserting an
     });
   try {
     await act(async () => root.render(<Harness />));
+    expect(directoryOpens).toBe(0);
     expect(dom.window.document.querySelector('[aria-label="正在加载聊天"]')).not.toBeNull();
     await act(async () => environment.openChild('child', item.execution.id));
     expect(environment.child?.error).toBe('fixture_child_read_failed');
+    expect(directoryOpens).toBe(1);
     expect(dom.window.document.querySelector('.native-child-detail [role="alert"]')).toBeNull();
     expect(dom.window.document.querySelector('.welcome')).toBeNull();
     expect(dom.window.document.querySelector('[aria-label="正在加载聊天"]')).toBeNull();
@@ -482,6 +676,7 @@ test('a failed first child read recovers the exact dispatch without inserting an
     expect(dom.window.document.body.textContent).not.toContain('fixture_child_read_failed');
   } finally {
     release();
+    directoryResult.resolve();
     await act(async () => root.unmount());
     restoreLayout();
     dom.window.close();

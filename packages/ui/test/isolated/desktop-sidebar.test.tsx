@@ -627,6 +627,45 @@ test('the title toggle and sidebar state change in the panel animation frame wit
   }
 });
 
+test('window resize leaves the fixed scrollbar probe alone while a track change realigns the footer', async () => {
+  await render({});
+  const view = document.querySelector<HTMLElement>('.session-view')!;
+  const probe = view.querySelector<HTMLElement>('.conversation-scrollbar-probe')!;
+  let width = 100;
+  let clientWidth = 92;
+  let measured = 0;
+  Object.defineProperties(probe, {
+    offsetWidth: {
+      get() {
+        measured++;
+        return width;
+      },
+    },
+    clientWidth: { get: () => clientWidth },
+  });
+  const trackChanged = TestResizeObserver.observed.get(probe)!;
+  const gutter = () => view.style.getPropertyValue('--conversation-scrollbar-width');
+  await act(() => trackChanged([], {} as ResizeObserver));
+  expect(gutter()).toBe('8px');
+
+  const beforeResize = measured;
+  await act(async () => {
+    window.dispatchEvent(new Event('resize'));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+  expect(view.querySelector('.conversation-scrollbar-probe')).toBe(probe);
+  expect(measured).toBe(beforeResize);
+  expect(gutter()).toBe('8px');
+
+  width = 0;
+  await act(() => trackChanged([], {} as ResizeObserver));
+  expect(gutter()).toBe('8px');
+  width = 100;
+  clientWidth = 100;
+  await act(() => trackChanged([], {} as ResizeObserver));
+  expect(gutter()).toBe('0px');
+});
+
 test('the summary uses the undivided main width to dock and respects manual toggles', async () => {
   const originalRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
   let width = 1140;

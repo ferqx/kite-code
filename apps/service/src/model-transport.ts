@@ -103,6 +103,12 @@ export async function resolveModelTransport(
   let closing: Promise<void> | undefined;
   return {
     snapshot,
+    workerBinding: {
+      environment: Object.fromEntries(
+        Object.entries(environment).map(([key, value]) => [key, value ?? undefined]),
+      ),
+      proxy,
+    },
     close() {
       closed = true;
       // Run disposal happens after Model settlement; aborting active requests remains

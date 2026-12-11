@@ -49,13 +49,12 @@ import {
 import {
   type ContextTokenBaseline,
   createContextObservationCounter,
-  estimateContextBreakdown,
   estimateModelContext,
   frozenModelInputLimit,
   frozenTokenModel,
   frozenTokenModelBinding,
   modelInputCapacity,
-  projectModelContext,
+  projectContextObservationAsync,
   projectModelContextAsync,
 } from './context-estimate';
 import {
@@ -92,7 +91,7 @@ import {
 } from './execution/host-control';
 import { type ImageWindowScope, imageWindowScope } from './execution/image-window';
 import type { WorkspaceSerialLocks } from './execution/resource-port';
-import { ExecutionResources } from './execution/resources';
+import { ExecutionResources, Semaphore } from './execution/resources';
 import { resolveExecutionRun } from './execution/task-origin';
 import { createToolDispatchBatch } from './execution/tool-dispatch-admission';
 import {
@@ -192,7 +191,7 @@ import {
   modelHistory,
 } from './model-context';
 import { modelExecutionId } from './model-identifier';
-import { modelOutputReference, readModelOutput } from './model-output';
+import { type DecodedModelOutput, modelOutputReference, readModelOutput } from './model-output';
 import { modelReference } from './model-reference';
 import {
   contextRefreshCancellation,
@@ -222,6 +221,7 @@ import { autoCheckOptions } from './permissions/auto-check';
 import { intersectPermissionPolicies } from './permissions/inheritance';
 import { sealWorktreeDecision } from './permissions/worktree-authorization';
 import { childDeadlineMessage, isChildDeadlineMessage } from './run-budget-context';
+import { type RunFileExecutor, runFileEffects } from './run-file-effects';
 import { formatShellResult } from './shell-result-presentation';
 import { readSourceRequestJournal, sourceRequestJournalNode } from './source-request-journal';
 import { reportAuthorizedAtDispatch } from './storage/agent-collaboration';
@@ -234,11 +234,13 @@ import type {
   CancelWorkBase,
   CancelWorkInput,
   ForkContextSource,
+  PendingTurnContext,
   ReadAuthorizationCheckInput,
   Store,
   TurnContextEstimate,
   TurnContextProjection,
 } from './storage/port';
+import { reconciledToolHistoryText } from './storage/recovery-history';
 import { isStorageTransactionUnconfirmed } from './storage/transaction-state';
 import {
   AgentError,
@@ -279,6 +281,7 @@ import {
   interactionEvidence,
   toolResultEvidence,
 } from './trajectory/evidence-projection';
+import { observeTurnContext, TurnContextWork } from './turn-context-work';
 import {
   readWebSearchEvidence,
   type WebSearchEvidenceBlock,
@@ -560,6 +563,33 @@ interface RunHistorySnapshot extends CompressionHistory {
   skillReceiptCursor?: SkillReceiptCursor;
   executionRoot?: Json;
   agentInterrupts?: Map<string, ExecutionRecord>;
+  decodedOutputs?: ModelHistoryCache<DecodedModelOutput>;
+  toolBodies?: ModelHistoryCache<string>;
+}
+
+class ModelHistoryCache<T> {
+  private readonly values = new Map<string, { body: T; bytes: number }>();
+  private bytes = 0;
+
+  get(key: string) {
+    const cached = this.values.get(key);
+    if (cached) {
+      this.values.delete(key);
+      this.values.set(key, cached);
+    }
+    return cached?.body;
+  }
+
+  remember(key: string, body: T, bytes: number) {
+    if (bytes > 1024 * 1024 || this.values.has(key)) return;
+    while (this.bytes + bytes > 8 * 1024 * 1024 || this.values.size >= 1024) {
+      const [oldest, entry] = this.values.entries().next().value!;
+      this.values.delete(oldest);
+      this.bytes -= entry.bytes;
+    }
+    this.values.set(key, { body, bytes });
+    this.bytes += bytes;
+  }
 }
 
 type RunBinding = {
@@ -647,6 +677,16 @@ export interface RuntimeOptions {
   authorizationCheck?: AuthorizationCheckBinding;
   toolBehaviors?: readonly TrustedToolBehavior[];
   store: Store;
+  /** Paired Desktop owns these isolated readers and keeps the original Store for effects. */
+  conversationReads?: import('./storage/port').ConversationReadLanes;
+  /** Paired desktop can recover optional projections after committing Run outcomes. */
+  deferTurnContext?: boolean;
+  openModelStream?: import('./execution').ExecutionOptions['openModelStream'];
+  openRunLoop?(identity: { sessionId: string; runId: string }): {
+    run(context: LoopContext): Promise<void>;
+    fileWork?: RunFileExecutor;
+    close(): Promise<void>;
+  };
   model?: ModelAdapter;
   modelId?: string;
   permissions: Permissions;
@@ -764,6 +804,8 @@ export type RuntimeShutdownResult =
 export class AgentRuntime {
   private readonly lifecycleObservers = new LifecycleObservers();
   private readonly countContextObservationChunk = createContextObservationCounter();
+  // Preparing histories can materialize multiple large bodies before a model slot is acquired.
+  private readonly desktopModelPreparation = { main: new Semaphore(2), child: new Semaphore(2) };
   readonly supportsSelectedSkills: boolean;
   readonly supportsInputImages: boolean;
   readonly supportsInputFiles: boolean;
@@ -821,6 +863,7 @@ export class AgentRuntime {
   private jobReconcileCleanupFailed = false;
   private readonly runResumeControllers = new Map<string, AbortController>();
   private runResumeCleanupFailed = false;
+  private runLoopCleanupFailed = false;
   private readonly active = new Map<
     string,
     {
@@ -866,6 +909,13 @@ export class AgentRuntime {
   private readonly wakeups = new Set<string>();
   private readonly pendingSessions = new Map<string, 'ordinary' | 'output-collections'>();
   private startupRecovery?: Promise<void>;
+  private readonly contextWork = new TurnContextWork();
+  private readonly contextForecasts = new Map<
+    string,
+    { revision: string; estimate: TurnContextEstimate }
+  >();
+  private pendingContextDrain?: Promise<void>;
+  private pendingContextWake = false;
   private readonly dispatchFailures = new Map<string, { code: string; instanceId: string }>();
   private readonly ownerReleaseFailures = new Map<string, { owner: OwnerRef; error: unknown }>();
   private readonly nextDispatchPoll = new Map<string, number>();
@@ -1013,6 +1063,7 @@ export class AgentRuntime {
           throw new AgentError('service_shutdown');
         }),
       artifacts: options.artifacts,
+      openModelStream: options.openModelStream,
       toolBehaviors: this.options.toolBehaviors,
       sealModelInput: (scope, request) => this.sealModelInput(scope, request),
       sealModelMetadata: (scope, metadata, request, sealedInput) =>
@@ -4951,14 +5002,67 @@ export class AgentRuntime {
     },
   ): Promise<TurnContextEstimate> {
     const { signal, includeBreakdown, atTurnEnd, ...scope } = input;
+    const present = ({ breakdown, ...estimate }: TurnContextEstimate) =>
+      includeBreakdown && breakdown ? { ...estimate, breakdown } : estimate;
     signal?.throwIfAborted();
-    const estimate = await this.options.store.readSavedTurnContext({ ...scope, atTurnEnd });
+    const store = (await this.options.conversationReads?.estimates()) ?? this.options.store;
+    const saved = await store.readSavedTurnContext({ ...scope, atTurnEnd });
     signal?.throwIfAborted();
-    if (estimate) {
-      const { breakdown, ...usage } = estimate;
-      return includeBreakdown && breakdown ? { ...usage, breakdown } : usage;
+    if (saved) return present(saved);
+    if (!this.options.deferTurnContext) {
+      if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
+      return this.forecastContextEstimate(scope, includeBreakdown, signal);
+    }
+    const pending = await store.readPendingTurnContext(scope);
+    signal?.throwIfAborted();
+    if (pending) {
+      await observeTurnContext(this.materializeTurnContext(pending), signal);
+      signal?.throwIfAborted();
+      const estimate = await store.readSavedTurnContext({ ...scope, atTurnEnd });
+      if (estimate) return present(estimate);
     }
     if (atTurnEnd) throw new AgentError('context_estimate_unavailable');
+    const key = canonicalJson([
+      scope.expectedStoreId,
+      scope.sessionId,
+      scope.subjectId,
+      scope.executionId,
+    ]);
+    const result = await observeTurnContext(
+      this.contextWork.run(`forecast:${key}`, async (workSignal) => {
+        const before = await store.getContextObservationRevision(scope);
+        const cached = this.contextForecasts.get(key);
+        if (cached?.revision === before.revision) {
+          return {
+            ...cached.estimate,
+            highWaterSeq: before.highWaterSeq,
+            snapshotCursor: before.snapshotCursor,
+          };
+        }
+        const projection = await this.forecastContextEstimate(scope, true, workSignal);
+        const after = await store.getContextObservationRevision(scope);
+        if (before.revision !== after.revision) throw new AgentError('context_estimate_changed');
+        if (projection.origin) return projection;
+        const estimate = {
+          ...projection,
+          highWaterSeq: after.highWaterSeq,
+          snapshotCursor: after.snapshotCursor,
+        };
+        this.contextForecasts.delete(key);
+        this.contextForecasts.set(key, { revision: after.revision, estimate });
+        if (this.contextForecasts.size > 64)
+          this.contextForecasts.delete(this.contextForecasts.keys().next().value!);
+        return estimate;
+      }),
+      signal,
+    );
+    return present(result);
+  }
+  private async forecastContextEstimate(
+    scope: Parameters<Store['readForkContextSource']>[0],
+    includeBreakdown?: boolean,
+    signal?: AbortSignal,
+  ): Promise<TurnContextEstimate> {
     const fork = await this.options.store.readForkContextSource(scope);
     const projection = await this.projectContextEstimate(
       { ...scope, includeBreakdown, signal },
@@ -4983,8 +5087,8 @@ export class AgentRuntime {
       throw error;
     });
     const cumulativeUsage = await this.options.store.getSessionTokenUsage({
-      expectedStoreId: input.expectedStoreId,
-      sessionId: input.sessionId,
+      expectedStoreId: scope.expectedStoreId,
+      sessionId: scope.sessionId,
     });
     if (fork) {
       const current = await this.options.store.readForkContextSource(scope);
@@ -5001,19 +5105,120 @@ export class AgentRuntime {
               storeId: fork.originStoreId,
               sessionId: fork.originSessionId,
               runId: fork.originRunId,
-              executionId: input.executionId,
+              executionId: scope.executionId,
               cutSeq: fork.cutSeq,
             },
           }
         : {}),
     };
   }
+
+  private async matchesReconciledToolHistory(
+    execution: ExecutionRecord,
+    content: string,
+    subjectId: string | undefined,
+  ) {
+    if (execution.status !== 'outcome_unknown' && execution.status !== 'cancelled') return false;
+    const result = evidenceObject(execution.result);
+    const unknown = execution.status === 'outcome_unknown';
+    if (
+      result.code !== (unknown ? 'recovery_outcome_unknown' : 'owner_lost_before_dispatch') ||
+      result.evidenceSource !== 'owner_lost' ||
+      typeof result.reconciliationCommandId !== 'string' ||
+      reconciledToolHistoryText(execution.status, result) !== content
+    )
+      return false;
+    const [command, session] = await Promise.all([
+      this.options.store.getCommand(result.reconciliationCommandId),
+      this.options.store.getSession(execution.sessionId),
+    ]);
+    const receipt = evidenceObject(command?.receipt ?? null);
+    const ids = unknown ? receipt.unknownExecutionIds : receipt.cancelledExecutionIds;
+    return (
+      command?.kind === 'session.reconcile' &&
+      command.status === 'applied' &&
+      command.originStoreId === execution.originStoreId &&
+      command.subjectId === subjectId &&
+      command.sessionId === session?.rootSessionId &&
+      receipt.storeId === command.originStoreId &&
+      receipt.sessionId === command.sessionId &&
+      Array.isArray(ids) &&
+      ids.includes(execution.id)
+    );
+  }
+  private materializeTurnContext(seed: PendingTurnContext, historyAvailable = true) {
+    const { expectedStoreId, sessionId, subjectId, executionId } = seed;
+    const scope = { expectedStoreId, sessionId, subjectId, executionId };
+    return this.contextWork.run(
+      `terminal:${canonicalJson([expectedStoreId, seed.snapshotCursor])}`,
+      async (signal) => {
+        if (!(await this.options.store.readPendingTurnContext(scope))) return;
+        let projection: TurnContextProjection | undefined;
+        if (historyAvailable) {
+          try {
+            projection = await this.projectContextEstimate(
+              { ...scope, signal, includeBreakdown: true },
+              null,
+              seed,
+            );
+          } catch (error) {
+            signal.throwIfAborted();
+            if (
+              !(error instanceof AgentError) ||
+              (error.code === 'context_estimate_unavailable' && error.retryable) ||
+              ![
+                'context_estimate_changed',
+                'context_estimate_unavailable',
+                'context_selection_changed',
+                'cursor_ahead',
+                'model_input_unavailable',
+                'model_input_scope_denied',
+                'session_not_found',
+              ].includes(error.code)
+            )
+              throw error;
+          }
+        }
+        await this.options.store.settlePendingTurnContext({ seed, projection });
+      },
+    );
+  }
+  private schedulePendingTurnContexts() {
+    if (!this.options.deferTurnContext || this.closing) return;
+    this.pendingContextWake = true;
+    if (this.pendingContextDrain) return;
+    this.pendingContextDrain = (async () => {
+      while (this.pendingContextWake && !this.closing) {
+        this.pendingContextWake = false;
+        const { storeId: expectedStoreId } = await this.options.store.getMetadata();
+        let afterCursor = '0';
+        while (!this.closing) {
+          const page = await this.options.store.listPendingTurnContexts({
+            expectedStoreId,
+            afterCursor,
+          });
+          if (!page.length) break;
+          for (const { historyAvailable, ...seed } of page) {
+            if (this.closing) return;
+            // An unavailable worker leaves the seed for a later wake or startup.
+            await this.materializeTurnContext(seed, historyAvailable).catch(() => {});
+            afterCursor = seed.snapshotCursor;
+          }
+        }
+      }
+    })()
+      .catch(() => {})
+      .finally(() => {
+        this.pendingContextDrain = undefined;
+        if (this.pendingContextWake) this.schedulePendingTurnContexts();
+      });
+  }
   private async captureTurnContext(
     run: RunRecord,
     command: CommandRecord,
     signal?: AbortSignal,
   ): Promise<TurnContextProjection | undefined> {
-    if (this.closing || signal?.aborted) return;
+    if (this.options.deferTurnContext || this.closing || signal?.aborted) return;
     try {
       const executionId = await this.options.store.getTurnContextModel({
         expectedStoreId: run.originStoreId,
@@ -5039,6 +5244,7 @@ export class AgentRuntime {
       signal?: AbortSignal;
     },
     fork: ForkContextSource | null = null,
+    seed?: PendingTurnContext,
   ): Promise<TurnContextProjection> {
     const { includeBreakdown, ...modelInput } = input;
     const originSessionId = fork?.originSessionId ?? input.sessionId;
@@ -5067,7 +5273,13 @@ export class AgentRuntime {
       sessionId: input.sessionId,
       messageLimit: 1,
       sourceLimit: 1,
-      ...(fork ? { contextSelectionId: fork.contextSelectionId, upperSeq: fork.upperSeq } : {}),
+      ...(fork || seed
+        ? {
+            contextSelectionId: seed?.contextSelectionId ?? fork?.contextSelectionId,
+            upperSeq: seed?.highWaterSeq ?? fork?.upperSeq,
+          }
+        : {}),
+      ...(seed ? { replayTurnContext: seed } : {}),
     };
     const before = await this.options.store.getModelContext(query);
     const contextCommand = await this.options.store.getCommand(run.originCommandId);
@@ -5110,7 +5322,7 @@ export class AgentRuntime {
       input.signal,
       input.subjectId,
       false,
-      fork?.upperSeq ?? before.highWaterSeq,
+      seed?.highWaterSeq ?? fork?.upperSeq ?? before.highWaterSeq,
       fork ||
         (contextCommand &&
           ['context.compress', 'context.compression.reset'].includes(contextCommand.kind))
@@ -5122,6 +5334,9 @@ export class AgentRuntime {
       { recordedTools, skillResultIds },
       frozenModelInputLimit(run.configuration, saved.request.modelId),
       estimateImages,
+      undefined,
+      undefined,
+      seed,
     );
     // Forecast only the sealed image projection. New images without a corresponding
     // sealed request cannot be assigned a fabricated zero-image/token baseline.
@@ -5217,18 +5432,35 @@ export class AgentRuntime {
         ? saved.metadata.adapter.settings.maxOutputTokens
         : undefined,
     );
-    const projection = projectModelContext(
-      request,
-      this.inputTokenBaseline(execution, saved.request),
+    const session = includeBreakdown
+      ? await this.options.store.getSession(input.sessionId)
+      : undefined;
+    const estimate = await projectContextObservationAsync(
+      {
+        request,
+        baseline: this.inputTokenBaseline(execution, saved.request),
+        ...(session && saved.metadata.assembly
+          ? {
+              breakdown: {
+                sourceIds,
+                toolBindings: saved.metadata.assembly.tools,
+                workspaceId: session.workspaceId,
+                publicToolOrder: saved.metadata.context.transformationVersion === '2',
+                skillResultIds,
+                runtimeState: childCapacity,
+              },
+            }
+          : {}),
+      },
       this.countContextObservationChunk,
+      input.signal,
     );
+    if (!estimate) throw new AgentError('context_estimate_unavailable', undefined, true);
+    const { projection, breakdown } = estimate;
     const modelBindingDigest =
       projection.source === 'reported_baseline' && settledRun
         ? frozenTokenModelBinding(settledRun.configuration, request.modelId)
         : undefined;
-    const session = includeBreakdown
-      ? await this.options.store.getSession(input.sessionId)
-      : undefined;
     return {
       storeId: input.expectedStoreId,
       sessionId: input.sessionId,
@@ -5236,24 +5468,11 @@ export class AgentRuntime {
       modelId: request.modelId,
       modelInputExecutionId: execution.id,
       contextSelectionId: before.selection.id,
-      highWaterSeq: fork?.upperSeq ?? before.highWaterSeq,
-      snapshotCursor: before.snapshotCursor,
+      highWaterSeq: seed?.highWaterSeq ?? fork?.upperSeq ?? before.highWaterSeq,
+      snapshotCursor: seed?.snapshotCursor ?? before.snapshotCursor,
       ...projection,
       ...(modelBindingDigest ? { modelBindingDigest } : {}),
-      ...(session && saved.metadata.assembly
-        ? {
-            breakdown: estimateContextBreakdown(
-              request,
-              sourceIds,
-              saved.metadata.assembly.tools,
-              session.workspaceId,
-              saved.metadata.context.transformationVersion === '2',
-              this.countContextObservationChunk,
-              skillResultIds,
-              childCapacity,
-            ),
-          }
-        : {}),
+      ...(breakdown ? { breakdown } : {}),
       ...(capacity.contextWindowTokens === undefined
         ? {}
         : { contextWindowTokens: capacity.contextWindowTokens }),
@@ -5528,8 +5747,12 @@ export class AgentRuntime {
       inputs,
     });
   }
-  listBackgroundExecutions(input: Parameters<Store['listBackgroundExecutions']>[0]) {
-    return this.options.store.listBackgroundExecutions(input);
+  async listBackgroundExecutions(input: Parameters<Store['listBackgroundExecutions']>[0]) {
+    const store =
+      input.executionId && input.rootSessionId && this.options.conversationReads
+        ? await this.options.conversationReads.children()
+        : this.options.store;
+    return store.listBackgroundExecutions(input);
   }
   listSessionDirectory(input: Parameters<Store['listSessionDirectory']>[0]) {
     return this.options.store.listSessionDirectory(input);
@@ -5580,27 +5803,45 @@ export class AgentRuntime {
     return this.options.store.listExecutionOutput(input);
   }
   async listMessages(id: string, options?: Parameters<Store['listMessages']>[1]) {
+    const store = await this.conversationReader(id);
     return Promise.all(
-      (await this.options.store.listMessages(id, options)).map((message) =>
-        this.publicMessage(message),
-      ),
+      (await store.listMessages(id, options)).map((message) => this.publicMessage(message)),
     );
   }
-  async listMessageChanges(input: Parameters<Store['listMessageChanges']>[0]) {
-    const page = await this.options.store.listMessageChanges(input);
+  async listMessageChanges(
+    input: Parameters<Store['listMessageChanges']>[0],
+    signal?: AbortSignal,
+  ) {
+    const store = await this.conversationReader(input.sessionId);
+    const page = await store.listMessageChanges(input, signal);
+    signal?.throwIfAborted();
     return {
       ...page,
       messages: await Promise.all(page.messages.map((message) => this.publicMessage(message))),
     };
   }
-  async readConversationWindow(input: Parameters<Store['readConversationWindow']>[0]) {
-    const window = await this.options.store.readConversationWindow(input);
+  async readConversationWindow(
+    input: Parameters<Store['readConversationWindow']>[0],
+    signal?: AbortSignal,
+  ) {
+    const { humanInputModels, ...window } = await (
+      this.options.conversationReads ?? this.options.store
+    ).readConversationWindow(input, signal);
+    signal?.throwIfAborted();
+    const sources = new Map(humanInputModels.map((execution) => [execution.id, execution]));
     return {
       ...window,
-      messages: await Promise.all(window.messages.map((message) => this.publicMessage(message))),
+      messages: await Promise.all(
+        window.messages.map((message) =>
+          this.publicMessage(message, sources.get(message.sourceIds?.[0] ?? '') ?? null),
+        ),
+      ),
     };
   }
-  private async publicMessage(message: MessageRecord, known?: ExecutionRecord) {
+  private async conversationReader(sessionId: string) {
+    return this.options.conversationReads?.forSession(sessionId) ?? this.options.store;
+  }
+  private async publicMessage(message: MessageRecord, known?: ExecutionRecord | null) {
     return this.publicAgentMailMessage(await this.publicHumanInputMessage(message, known));
   }
   /** Resolve presentation from the original mailbox receipt, without publishing another input. */
@@ -5741,10 +5982,11 @@ export class AgentRuntime {
   }
   private async publicHumanInputMessage(
     message: import('./storage/types').MessageRecord,
-    known?: ExecutionRecord,
+    known?: ExecutionRecord | null,
   ) {
     if (message.role !== 'assistant' || message.sourceIds?.length !== 1) return message;
-    const execution = known ?? (await this.options.store.getExecution(message.sourceIds[0]!));
+    const execution =
+      known === undefined ? await this.options.store.getExecution(message.sourceIds[0]!) : known;
     const marker = (
       execution?.decisionSource as {
         humanInputInterpretation?: { inputCommandId?: string; inputDigest?: string };
@@ -5785,8 +6027,13 @@ export class AgentRuntime {
         : '输入解释已保存，等待核实原输入的关联。';
     return { ...message, content, modelOutput: undefined };
   }
-  getChanges(input: Parameters<Store['getChanges']>[0]) {
-    return this.options.store.getChanges(input);
+  async getChanges(input: Parameters<Store['getChanges']>[0]) {
+    const events = await this.options.conversationReads?.events();
+    return (events ?? this.options.store).getChanges(input);
+  }
+  async getEventWatermark() {
+    const events = await this.options.conversationReads?.events();
+    return (events ?? this.options.store).getMetadata();
   }
   async getView(
     id: string,
@@ -5806,7 +6053,7 @@ export class AgentRuntime {
     // neither its in-flight row nor the just-committed compression Message.
     const enteringProgress = this.compressionProgress.get(id);
     const observedProgress = enteringProgress && { ...enteringProgress };
-    const original = await this.options.store.getView(id, options);
+    const original = await (await this.conversationReader(id)).getView(id, options);
     if (options?.includeMessages === false)
       return this.withCompressionProgress(
         original,
@@ -5828,11 +6075,11 @@ export class AgentRuntime {
   async getSessionState(id: string) {
     const entering = this.compressionProgress.get(id);
     const progress = entering && { ...entering };
-    const state = await this.options.store.getSessionState(id);
+    const state = await (await this.conversationReader(id)).getSessionState(id);
     return this.withCompressionProgress(state, progress ?? this.compressionProgress.get(id));
   }
-  listSessionHistoryEntries(id: string, upperSeq: string, afterSeq: string) {
-    return this.options.store.listSessionHistoryEntries(id, upperSeq, afterSeq);
+  async listSessionHistoryEntries(id: string, upperSeq: string, afterSeq: string) {
+    return (await this.conversationReader(id)).listSessionHistoryEntries(id, upperSeq, afterSeq);
   }
   private withCompressionProgress<
     T extends { runs: readonly Pick<RunRecord, 'id' | 'originStoreId' | 'isActive'>[] },
@@ -5866,6 +6113,7 @@ export class AgentRuntime {
   /** Trusted desktop startup, independent of the selected view and ordinary history reads. */
   startDesktopRecovery(subjectId: string): void {
     if (this.closing || this.startupRecovery) return;
+    this.schedulePendingTurnContexts();
     this.startupRecovery = this.recoverDesktopWork(subjectId).finally(() => {
       this.startupRecovery = undefined;
     });
@@ -9951,13 +10199,44 @@ export class AgentRuntime {
       throw error;
     }
   }
-  private async executeRun(
+  private executeRun(
     command: CommandRecord,
     owner: OwnerRef,
     run: RunRecord,
     binding: RunBinding,
     controller = new AbortController(),
     resumed?: RunExecutionCheckpoint,
+  ): Promise<void> {
+    let thread: ReturnType<NonNullable<RuntimeOptions['openRunLoop']>> | undefined;
+    let closed = false;
+    const open = () => {
+      if (closed) return undefined;
+      thread ??= this.options.openRunLoop?.({ sessionId: run.sessionId, runId: run.id });
+      return thread;
+    };
+    return runFileEffects.run(
+      () => open()?.fileWork,
+      () =>
+        this.executeRunWithThread(command, owner, run, binding, controller, resumed, {
+          open,
+          async close() {
+            closed = true;
+            await thread?.close();
+          },
+        }),
+    );
+  }
+  private async executeRunWithThread(
+    command: CommandRecord,
+    owner: OwnerRef,
+    run: RunRecord,
+    binding: RunBinding,
+    controller: AbortController,
+    resumed: RunExecutionCheckpoint | undefined,
+    thread: {
+      open(): ReturnType<NonNullable<RuntimeOptions['openRunLoop']>> | undefined;
+      close(): Promise<void>;
+    },
   ): Promise<void> {
     let { model, modelId } = binding;
     const orderedToolAdmission =
@@ -10698,7 +10977,9 @@ export class AgentRuntime {
         originalMessages: ModelMessage[],
         trigger: 'manual' | 'automatic',
         overflow?: ContextOverflowRecovery,
+        signal = controller.signal,
       ) => {
+        signal.throwIfAborted();
         const compressor = selectedCompressor;
         if (
           !compressor ||
@@ -10731,12 +11012,7 @@ export class AgentRuntime {
           if (imageScope) {
             if ((await windowQuery()).route !== imageScope.route)
               throw new AgentError('capability_refresh_required');
-            await verifyImageSources(
-              this.options.store,
-              imageScope,
-              imageSources,
-              controller.signal,
-            );
+            await verifyImageSources(this.options.store, imageScope, imageSources, signal);
           }
         };
         const focus =
@@ -10757,9 +11033,9 @@ export class AgentRuntime {
           modelId,
           projected,
           command.subjectId,
-          controller.signal,
+          signal,
         );
-        const inputProjection = await projectModelContextAsync(presented, tokenBaseline);
+        const inputProjection = await projectModelContextAsync(presented, tokenBaseline, signal);
         const conversation = modelHistory(captured, projected);
         let retainImagesFrom: bigint | undefined;
         if (trigger === 'automatic') {
@@ -10888,7 +11164,7 @@ export class AgentRuntime {
           sources: freeze(structuredClone(captured)),
           trigger,
           focus,
-          signal: controller.signal,
+          signal,
         };
         const fingerprint =
           trigger === 'automatic'
@@ -11054,7 +11330,7 @@ export class AgentRuntime {
           };
           await defaultLoop({
             modelId,
-            signal: controller.signal,
+            signal,
             getTools: () => [],
             getMessages: async () => summaryMessages,
             executeTool: async () => {
@@ -11067,6 +11343,7 @@ export class AgentRuntime {
               const response = await this.execution.model(
                 {
                   ...scope,
+                  signal,
                   compressionId: pending.id,
                   ...(overflow ? { overflowRecovery: overflow } : {}),
                   ...(preserveDirectory ? { imageArchiveDirectory: true as const } : {}),
@@ -11142,7 +11419,7 @@ export class AgentRuntime {
             if (reason) throw new AgentError(`model_${reason}`);
             throw error;
           }
-          controller.signal.throwIfAborted();
+          signal.throwIfAborted();
           const safeCode =
             error instanceof AgentError &&
             ([
@@ -11191,7 +11468,7 @@ export class AgentRuntime {
             )
               throw error;
           }
-          controller.signal.throwIfAborted();
+          signal.throwIfAborted();
           lastAutomaticFailure = fingerprint;
           if (
             overflow &&
@@ -11210,6 +11487,12 @@ export class AgentRuntime {
       // This map is an assembly product, not authorization or evidence of delivery.
       // Reading history, estimates or UI state never starts a Model execution.
       const localImages = new Map<string, LocalImageSource>();
+      const decodedOutputs = this.options.conversationReads
+        ? new ModelHistoryCache<DecodedModelOutput>()
+        : undefined;
+      const toolBodies = this.options.conversationReads
+        ? new ModelHistoryCache<string>()
+        : undefined;
       const windowQuery = async () => {
         const probe = { requestId: 'image-route', modelId, messages: [], tools: [] };
         const described = model?.describeRequest?.(probe);
@@ -11232,10 +11515,16 @@ export class AgentRuntime {
         };
       };
       const imageGuidance: ImageObservationGuidance = {};
-      const readSelectedModelHistory = async (compressionOnly: boolean, upperSeq?: string) => {
+      const readSelectedModelHistory = async (
+        compressionOnly: boolean,
+        upperSeq?: string,
+        signal = controller.signal,
+      ) => {
         retainedInputMessages = [];
         compressionSummaryMessages = [];
         historySnapshot = {
+          decodedOutputs,
+          toolBodies,
           ...(windowBudget ? { boundInputs: true } : {}),
           ...(command.kind === 'context.compress' ? { archiveImages: true } : {}),
           skillReceiptCursor,
@@ -11245,7 +11534,7 @@ export class AgentRuntime {
         selectedHistory = await this.modelMessages(
           run.sessionId,
           run.originStoreId,
-          controller.signal,
+          signal,
           command.subjectId,
           false,
           upperSeq,
@@ -11261,10 +11550,27 @@ export class AgentRuntime {
         );
         return selectedHistory;
       };
+      const prepareModelHistory = async (compressionOnly: boolean, signal: AbortSignal) => {
+        const preparation =
+          session.parentSessionId === null
+            ? this.desktopModelPreparation.main
+            : this.desktopModelPreparation.child;
+        const release = this.options.openRunLoop ? await preparation.acquire(signal) : undefined;
+        try {
+          const history = await readSelectedModelHistory(compressionOnly, undefined, signal);
+          captured = await captureModelSources(!compressionOnly);
+          signal.throwIfAborted();
+          return assembleModelContext(captured, history, historySnapshot.skillProjection);
+        } finally {
+          release?.();
+        }
+      };
       const messages = async (
         overflow?: ContextOverflowRecovery,
         skipAutomatic = false,
+        signal = controller.signal,
       ): Promise<ModelMessage[]> => {
+        signal.throwIfAborted();
         localImages.clear();
         imageGuidance.latest = undefined;
         if (pendingResumeSelection) {
@@ -11275,7 +11581,7 @@ export class AgentRuntime {
           const prepared = await this.prepareSteeredModel(command, session, run, modelSelection);
           let applied: RunRecord;
           try {
-            controller.signal.throwIfAborted();
+            signal.throwIfAborted();
             applied = await this.options.store.applyResumeModelConfiguration({
               expectedStoreId: run.originStoreId,
               owner,
@@ -11292,31 +11598,27 @@ export class AgentRuntime {
           await activateModelBinding(applied, prepared.binding);
         }
         const intake = await receivePendingInputs(true);
-        await this.consumeJobResults(run, owner, controller.signal, intake.jobResults);
+        await this.consumeJobResults(run, owner, signal, intake.jobResults);
         await selectCapabilities();
         capturedInputVersion = inputVersion;
         capturedInboxVersion = inboxVersion;
         const compressionOnly = ['context.compress', 'context.compression.reset'].includes(
           command.kind,
         );
-        const history = await readSelectedModelHistory(compressionOnly);
-        captured = await captureModelSources(!compressionOnly);
-        const assembled = assembleModelContext(captured, history, historySnapshot.skillProjection);
+        const assembled = await prepareModelHistory(compressionOnly, signal);
         if (compressionOnly || skipAutomatic || !selectedCompressor?.shouldCompress)
           return assembled;
-        const compressed = await compress(assembled, 'automatic', overflow);
+        const compressed = await compress(assembled, 'automatic', overflow, signal);
         // An admitted input invalidates the old summary, not the one reduced
         // business dispatch. Rebuild from the persisted correction.
-        if (compressed === 'refresh') return messages(overflow);
+        if (compressed === 'refresh') return messages(overflow, false, signal);
         if (!compressed) {
           if (overflow) throw new AgentError('model_context_overflow');
           return assembled;
         }
         localImages.clear();
         imageGuidance.latest = undefined;
-        const nextHistory = await readSelectedModelHistory(false);
-        captured = await captureModelSources(true);
-        return assembleModelContext(captured, nextHistory, historySnapshot.skillProjection);
+        return prepareModelHistory(false, signal);
       };
       const checkFreshness = async () => {
         if (inputVersion !== capturedInputVersion) throw new AgentError('superseded_by_user_input');
@@ -11437,17 +11739,18 @@ export class AgentRuntime {
           return modelId;
         },
         signal: controller.signal,
-        getMessages: async () => {
+        getMessages: async (signal) => {
           if (recoveredOverflow?.stage === 'finished')
             throw new AgentError('model_context_overflow');
           if (recoveredOverflow?.stage === 'compress') {
-            const rebuilt = await messages(recoveredOverflow.recovery);
+            const rebuilt = await messages(recoveredOverflow.recovery, false, signal);
             recoveredOverflow = { ...recoveredOverflow, stage: 'dispatch' };
             return rebuilt;
           }
           return messages(
             undefined,
             recoveredOverflow?.stage === 'dispatch' || recoveredContextRefreshOf !== undefined,
+            signal,
           );
         },
         getTools: modelTools,
@@ -11492,7 +11795,8 @@ export class AgentRuntime {
             },
           };
         },
-        executeModel: async (request, stepId) => {
+        executeModel: async (request, stepId, signal) => {
+          signal.throwIfAborted();
           const tail = request.messages.at(-1);
           const lengthSourceId =
             tail?.sourceIds?.length === 1 &&
@@ -11503,7 +11807,7 @@ export class AgentRuntime {
           const retryMessages = async (overflow?: ContextOverflowRecovery) => {
             // Refresh persisted history, current human input, capabilities and Sources
             // normally. Only the loop's non-persistent length suffix is restored.
-            const fresh = await messages(overflow);
+            const fresh = await messages(overflow, false, signal);
             if (!lengthSourceId) return fresh;
             const source = await this.options.store.getExecution(lengthSourceId);
             const result = source?.result;
@@ -11527,7 +11831,7 @@ export class AgentRuntime {
               sessionId: run.sessionId,
               subjectId: command.subjectId,
               executionId: source.id,
-              signal: controller.signal,
+              signal,
             });
             const originals = fresh.filter(
               (message) =>
@@ -11560,7 +11864,7 @@ export class AgentRuntime {
                 sessionId: origin.originSessionId,
                 subjectId: command.subjectId,
                 executionId: origin.modelExecutionId,
-                signal: controller.signal,
+                signal,
               });
               const summaryExecution = await this.options.store.getExecution(
                 origin.modelExecutionId,
@@ -11589,7 +11893,7 @@ export class AgentRuntime {
               let covered = 0;
               let afterSeq: string | undefined;
               do {
-                controller.signal.throwIfAborted();
+                signal.throwIfAborted();
                 const page = await this.options.store.getExpandedContext({
                   ...query,
                   contextSelectionId: selected.selection.id,
@@ -11697,7 +12001,7 @@ export class AgentRuntime {
             await this.modelMessages(
               run.sessionId,
               run.originStoreId,
-              controller.signal,
+              signal,
               command.subjectId,
               false,
               undefined,
@@ -11723,12 +12027,7 @@ export class AgentRuntime {
               if (query) {
                 if ((await windowQuery()).route !== query.route)
                   throw new AgentError('capability_refresh_required');
-                await verifyImageSources(
-                  this.options.store,
-                  query,
-                  selectedForRequest,
-                  controller.signal,
-                );
+                await verifyImageSources(this.options.store, query, selectedForRequest, signal);
               }
             };
             const callModel = async (
@@ -11776,7 +12075,7 @@ export class AgentRuntime {
                     requestForAttempt.requestId,
                     retry?.attempt ?? initialAttempt,
                     error,
-                    controller.signal,
+                    signal,
                   );
                   // Keep the verified image members and request together across attempts.
                   // The execution rechecks the route and sources at each dispatch.
@@ -11818,14 +12117,15 @@ export class AgentRuntime {
                   await imagePayload(
                     localImages,
                     [member],
-                    (r) => this.readBody(r, controller.signal, run.originStoreId),
-                    controller.signal,
+                    (r) => this.readBody(r, signal, run.originStoreId),
+                    signal,
                   );
                 wireWindow = savedWindow;
                 if (savedWindow.kind === 'observation') {
                   await callModel(
                     {
                       ...scope,
+                      signal,
                       decisionSources: captured,
                       checkFreshness: freshImageScope,
                       imageWindow: savedWindow,
@@ -11864,8 +12164,8 @@ export class AgentRuntime {
                   const pixels = await imagePayload(
                     localImages,
                     members,
-                    (r) => this.readBody(r, controller.signal, run.originStoreId),
-                    controller.signal,
+                    (r) => this.readBody(r, signal, run.originStoreId),
+                    signal,
                   );
                   if (!fragment) {
                     actual = businessProjection(
@@ -11911,6 +12211,7 @@ export class AgentRuntime {
                   const observation = await callModel(
                     {
                       ...scope,
+                      signal,
                       decisionSources: captured,
                       checkFreshness: freshImageScope,
                       imageWindow: wireWindow,
@@ -11938,7 +12239,7 @@ export class AgentRuntime {
                   actual.messages,
                   historySnapshot.agentInterrupts,
                   command.subjectId,
-                  controller.signal,
+                  signal,
                 );
                 if (refreshed !== actual.messages) actual = { ...actual, messages: refreshed };
                 if (childNaming && this.options.readMaxConcurrentSubagents) {
@@ -11966,15 +12267,17 @@ export class AgentRuntime {
                     modelId,
                     actual.messages,
                     command.subjectId,
-                    controller.signal,
+                    signal,
                   );
-                  if (projectModelContext(sizedRequest, baseline).totalInputTokens > usableInput)
+                  const projection = await projectModelContextAsync(sizedRequest, baseline, signal);
+                  if (projection.totalInputTokens > usableInput)
                     throw new AgentError('compression_insufficient_space');
                 }
               }
               const response = await callModel(
                 {
                   ...scope,
+                  signal,
                   decisionSources: captured,
                   checkFreshness: query ? freshImageScope : checkFreshness,
                   ...(wireWindow ? { imageWindow: wireWindow } : {}),
@@ -12000,13 +12303,14 @@ export class AgentRuntime {
               recoveredContextRefreshOf = undefined;
               return response;
             } catch (error) {
+              signal.throwIfAborted();
               if (
                 recoveredContextRefreshOf &&
                 (await this.options.store.getExecution(actual.requestId))
               )
                 recoveredContextRefreshOf = undefined;
               if (ModelContextOverflowError.isInstance(error)) {
-                controller.signal.throwIfAborted();
+                signal.throwIfAborted();
                 if (wireWindow || overflowRecovery) throw new AgentError('model_context_overflow');
                 const failed = await this.options.store.getExecution(actual.requestId);
                 if (
@@ -12045,7 +12349,7 @@ export class AgentRuntime {
                 if (wireWindow.members.length === 1 && wireWindow.kind === 'observation')
                   throw new AgentError('image_member_provider_limit');
                 if (++imageReplans > 8) throw new AgentError('image_delivery_limit');
-                controller.signal.throwIfAborted();
+                signal.throwIfAborted();
                 current = {
                   ...current,
                   requestId: crypto.randomUUID(),
@@ -12072,7 +12376,7 @@ export class AgentRuntime {
                   current.requestId,
                   modelRetry?.attempt ?? 1,
                   error,
-                  controller.signal,
+                  signal,
                 );
                 current = {
                   ...current,
@@ -12101,12 +12405,12 @@ export class AgentRuntime {
                 (await this.options.store.getExecution(actual.requestId))?.authorization?.dispatched
               )
                 throw error;
-              await waitForModelRetry(attempt + 2, controller.signal, 'refresh');
-              controller.signal.throwIfAborted();
+              await waitForModelRetry(attempt + 2, signal, 'refresh');
+              signal.throwIfAborted();
               current = {
                 ...request,
                 requestId: crypto.randomUUID(),
-                messages: await messages(undefined, overflowRecovery !== undefined),
+                messages: await messages(undefined, overflowRecovery !== undefined, signal),
                 tools: modelTools(),
               };
               attempt++;
@@ -12772,7 +13076,12 @@ export class AgentRuntime {
           runId: run.id,
           executionIds: [],
         });
-        await defaultLoop(loopContext);
+        const loop = thread.open();
+        if (loop) {
+          await loop.run(loopContext);
+        } else {
+          await defaultLoop(loopContext);
+        }
         if (
           (await receivePendingInputs()).applied > 0 ||
           inputVersion !== capturedInputVersion ||
@@ -12815,8 +13124,10 @@ export class AgentRuntime {
                 runId: run.id,
                 status: 'completed',
                 requirements: evaluations,
+                deferTurnContext: this.options.deferTurnContext,
                 ...(turnContext ? { turnContext } : {}),
               });
+              this.schedulePendingTurnContexts();
               break complete;
             } catch (error) {
               if (
@@ -13174,8 +13485,10 @@ export class AgentRuntime {
           await this.options.store.finishRun({
             ...finish,
             stoppedModelOutput,
+            deferTurnContext: this.options.deferTurnContext,
             ...(turnContext ? { turnContext } : {}),
           });
+          this.schedulePendingTurnContexts();
           break;
         } catch (error) {
           if (
@@ -13188,6 +13501,11 @@ export class AgentRuntime {
       }
     } finally {
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      try {
+        await thread.close();
+      } catch {
+        this.runLoopCleanupFailed = true;
+      }
       await expiry?.catch(() => {});
       const extensions = binding.extensions ?? this.extensions;
       if (extensions.some((extension) => extension.lifecycle?.onRunEnd)) {
@@ -13513,6 +13831,8 @@ export class AgentRuntime {
     for (const pending of this.deferredReports.values())
       pending.controller.abort(new AgentError('runtime_draining'));
     this.changeWaits.close();
+    await this.contextWork.close();
+    await this.pendingContextDrain;
     await Promise.allSettled([...this.deferredReports.values()].map((pending) => pending.task));
     if (this.controlTimer) clearTimeout(this.controlTimer);
     this.controlTimer = undefined;
@@ -13555,6 +13875,7 @@ export class AgentRuntime {
       this.reportRecoveryCleanupFailed ||
       this.jobReconcileCleanupFailed ||
       this.runResumeCleanupFailed ||
+      this.runLoopCleanupFailed ||
       this.preparationCleanupFailed ||
       this.titleCleanupFailures.size
     )
@@ -13575,6 +13896,7 @@ export class AgentRuntime {
     if (this.resourceUsers) await new Promise<void>((resolve) => this.resourceWaiters.add(resolve));
     this.lifecycleObservers.close();
     await this.options.artifacts?.close();
+    await this.options.conversationReads?.close();
     await this.options.store.close();
     // A poisoned transaction cannot commit an owner-release write. Only the exact
     // strict Store/Worker close above may finish its lock cleanup; the original
@@ -13659,6 +13981,7 @@ export class AgentRuntime {
     reference: import('./storage/types').ArtifactReference,
     signal?: AbortSignal,
     expectedStoreId?: string,
+    reader: Pick<Store, 'getArtifactReference'> = this.options.store,
   ): Promise<Uint8Array> {
     if (!this.options.artifacts) throw new AgentError('artifact_content_unavailable');
     signal?.throwIfAborted();
@@ -13673,18 +13996,17 @@ export class AgentRuntime {
     let content: Uint8Array;
     if (this.options.artifacts.readReference) {
       try {
-        content = await this.options.artifacts.readReference({
-          expectedStoreId: storeId,
-          reference,
-          signal,
-        });
+        content = await this.options.artifacts.readReference(
+          { expectedStoreId: storeId, reference, signal },
+          reader,
+        );
       } catch (error) {
         if (error instanceof AgentError && error.code === 'artifact_reference_mismatch')
           throw new AgentError('model_body_invalid');
         throw error;
       }
     } else {
-      const original = await this.options.store.getArtifactReference(input);
+      const original = await reader.getArtifactReference(input);
       if (
         !original ||
         canonicalJson(original as unknown as Json) !== canonicalJson(reference as unknown as Json)
@@ -14227,6 +14549,8 @@ export class AgentRuntime {
     result: Record<string, Json>,
     storeId: string,
     signal?: AbortSignal,
+    history?: ModelHistoryCache<string>,
+    reader: Pick<Store, 'getArtifactReference'> = this.options.store,
   ): Promise<string> {
     const descriptor = result.modelContent as unknown as {
       kind: string;
@@ -14247,7 +14571,7 @@ export class AgentRuntime {
       !descriptor.reference.scope
     )
       throw new AgentError('model_content_invalid');
-    const reference = await this.options.store.getArtifactReference({
+    const reference = await reader.getArtifactReference({
       expectedStoreId: storeId,
       sessionId: execution.sessionId,
       subjectId: command.subjectId,
@@ -14261,7 +14585,20 @@ export class AgentRuntime {
       reference.mediaType !== descriptor.reference.mediaType
     )
       throw new AgentError('model_content_invalid');
-    return utf8Body(await this.readBody(reference, signal, storeId));
+    const key = history
+      ? canonicalJson([
+          storeId,
+          execution.id,
+          execution.resultRevision,
+          reference as unknown as Json,
+        ])
+      : undefined;
+    const saved = key === undefined ? undefined : history?.get(key);
+    if (saved !== undefined) return saved;
+    const bytes = await this.readBody(reference, signal, storeId, reader);
+    const text = utf8Body(bytes);
+    if (key !== undefined) history?.remember(key, text, text.length * 2);
+    return text;
   }
   /** Presentation runs before snapshots, context budgeting and compression. No authority
    * or durable result changes; malformed/unsupported owner output keeps the original. */
@@ -14689,8 +15026,13 @@ export class AgentRuntime {
     localImages?: Map<string, LocalImageSource>,
     imageGuidance?: ImageObservationGuidance,
     historySnapshot?: RunHistorySnapshot,
+    replayTurnContext?: PendingTurnContext,
   ): Promise<ModelMessage[]> {
-    const storeId = expectedStoreId ?? (await this.options.store.getMetadata()).storeId;
+    const contextStore =
+      (await (observation
+        ? this.options.conversationReads?.estimates()
+        : this.options.conversationReads?.modelHistory(sessionId))) ?? this.options.store;
+    const storeId = expectedStoreId ?? (await contextStore.getMetadata()).storeId;
     const retainedInputRunIds = resultWork ? [resultWork.id] : [];
     if (resultWork && !expanded) {
       const command = await this.options.store.getCommand(resultWork.originCommandId);
@@ -14711,10 +15053,93 @@ export class AgentRuntime {
     const retainedInputIds = new Set<string>();
     const historyRuns = new Map<string, RunRecord | null>();
     const historyCommands = new Map<string, CommandRecord | null>();
+    const readSelectedOutput = async (
+      message: MessageRecord,
+      execution: ExecutionRecord | undefined | null,
+      selectionId: string,
+    ) => {
+      const output = modelOutputReference(message.modelOutput);
+      if (execution && !historyCommands.has(execution.originCommandId))
+        historyCommands.set(
+          execution.originCommandId,
+          await this.options.store.getCommand(execution.originCommandId),
+        );
+      const command = execution && historyCommands.get(execution.originCommandId);
+      if (
+        !output?.complete ||
+        message.status !== 'complete' ||
+        message.role !== 'assistant' ||
+        message.sourceIds?.length !== 1 ||
+        !execution ||
+        !command ||
+        execution.kind !== 'model' ||
+        execution.status !== 'succeeded' ||
+        execution.originStoreId !== command.originStoreId ||
+        execution.sessionId !== message.sessionId ||
+        command.sessionId !== message.sessionId ||
+        execution.runId !== message.runId ||
+        !execution.result ||
+        typeof execution.result !== 'object' ||
+        Array.isArray(execution.result) ||
+        canonicalJson(execution.result.modelOutput!) !== canonicalJson(output as unknown as Json)
+      )
+        throw new AgentError('model_output_invalid');
+      const sealed = await contextStore.getModelOutputSnapshot({
+        expectedStoreId: storeId,
+        sessionId: message.sessionId,
+        executionId: execution.id,
+        subjectId: command.subjectId,
+      });
+      if (
+        !sealed.output ||
+        canonicalJson(sealed.output as unknown as Json) !== canonicalJson(output as unknown as Json)
+      )
+        throw new AgentError('model_output_invalid');
+      // Each step rechecks the selected message and the current sealed execution.
+      // The same immutable chain can reuse bytes already verified within this Run.
+      const key = canonicalJson([
+        storeId,
+        selectionId,
+        sealed.originStoreId,
+        message.sessionId,
+        command.subjectId,
+        execution.id,
+        output as unknown as Json,
+      ]);
+      const decoded = historySnapshot?.decodedOutputs;
+      let full = decoded?.get(key);
+      if (!full) {
+        full =
+          (await this.options.artifacts?.readModelOutputChain?.(
+            { expectedStoreId: storeId, output, signal },
+            contextStore,
+          )) ??
+          (await readModelOutput(
+            output,
+            {
+              storeId: sealed.originStoreId,
+              sessionId: message.sessionId,
+              subjectId: command.subjectId,
+              executionId: execution.id,
+            },
+            (reference) => this.readBody(reference, signal, storeId, contextStore),
+            signal,
+          ));
+        decoded?.remember(
+          key,
+          full,
+          (full.content.length +
+            full.reasoning.length +
+            JSON.stringify([full.toolCalls, full.continuation]).length) *
+            2,
+        );
+      }
+      return full;
+    };
     let localImageBytes = 0;
     let afterSeq = '0';
     let afterSourceId = '';
-    let contextSelectionId: string | undefined;
+    let contextSelectionId = replayTurnContext?.contextSelectionId;
     let upperSeq: string | undefined = fixedUpperSeq;
     let compressionThroughSeq: string | undefined;
     let boundedCheckpoint = false;
@@ -14724,18 +15149,21 @@ export class AgentRuntime {
       const page: import('./storage/types').SelectedContextPage & {
         verifiedInputMessageIds?: string[];
         retainedInputMessageIds?: string[];
+        executionFacts?: ExecutionRecord[];
       } = await (expanded
-        ? this.options.store.getExpandedContext.bind(this.options.store)
-        : this.options.store.getModelContext.bind(this.options.store))({
+        ? contextStore.getExpandedContext.bind(contextStore)
+        : contextStore.getModelContext.bind(contextStore))({
         expectedStoreId: storeId,
         sessionId,
         afterSeq,
         afterSourceId,
         ...(contextSelectionId === undefined ? {} : { contextSelectionId }),
         ...(upperSeq === undefined ? {} : { upperSeq }),
+        ...(replayTurnContext ? { replayTurnContext } : {}),
         ...(!expanded
           ? {
               retainedInputRunIds,
+              ...(this.options.conversationReads ? { includeExecutionFacts: true as const } : {}),
               ...(historySnapshot?.boundInputs ? { boundRetainedInputs: true as const } : {}),
             }
           : {}),
@@ -14744,6 +15172,67 @@ export class AgentRuntime {
         byteLimit: 8 * 1024 * 1024,
       });
       contextSelectionId ??= page.selection.id;
+      const executionFacts = new Map(page.executionFacts?.map((fact) => [fact.id, fact]));
+      const modelBodies = new Map<string, PromiseSettledResult<DecodedModelOutput>>();
+      const modelOwners = page.messages.flatMap((message) => {
+        const id = message.sourceIds?.length === 1 ? message.sourceIds[0] : undefined;
+        const execution = id ? executionFacts.get(id) : undefined;
+        return message.role === 'assistant' &&
+          message.status === 'complete' &&
+          message.modelOutput &&
+          execution?.kind === 'model' &&
+          execution.runId === message.runId
+          ? [{ message, execution }]
+          : [];
+      });
+      for (let offset = 0; offset < modelOwners.length; offset += 4) {
+        signal?.throwIfAborted();
+        const batch = modelOwners.slice(offset, offset + 4);
+        const bodies = await Promise.allSettled(
+          batch.map(({ message, execution }) =>
+            readSelectedOutput(message, execution, page.selection.id),
+          ),
+        );
+        batch.forEach(({ message }, index) => {
+          modelBodies.set(message.id, bodies[index]!);
+        });
+      }
+      const toolBodies = new Map<string, PromiseSettledResult<string>>();
+      const bodyOwners = page.messages.flatMap((message) => {
+        const id = message.sourceIds?.length === 1 ? message.sourceIds[0] : undefined;
+        const execution = id ? executionFacts.get(id) : undefined;
+        const value = execution?.result;
+        return message.role === 'tool' &&
+          message.status === 'complete' &&
+          execution?.kind === 'tool' &&
+          execution.runId === message.runId &&
+          execution.callId === message.toolCallId &&
+          value &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          value.modelContent
+          ? [{ execution, value }]
+          : [];
+      });
+      for (let offset = 0; offset < bodyOwners.length; offset += 6) {
+        signal?.throwIfAborted();
+        const batch = bodyOwners.slice(offset, offset + 6);
+        const bodies = await Promise.allSettled(
+          batch.map(({ execution, value }) =>
+            this.resultModelBody(
+              execution,
+              value,
+              storeId,
+              signal,
+              historySnapshot?.toolBodies,
+              contextStore,
+            ),
+          ),
+        );
+        batch.forEach(({ execution }, index) => {
+          toolBodies.set(execution.id, bodies[index]!);
+        });
+      }
       upperSeq ??= page.highWaterSeq;
       for (const id of page.verifiedInputMessageIds ?? page.retainedInputMessageIds ?? [])
         verifiedInputIds.add(id);
@@ -14799,7 +15288,7 @@ export class AgentRuntime {
               subjectId,
               executionId: execution.id,
             },
-            (reference) => this.readBody(reference, signal, storeId),
+            (reference) => this.readBody(reference, signal, storeId, contextStore),
             signal,
           );
           summary = full.content;
@@ -14908,7 +15397,7 @@ export class AgentRuntime {
             mail.body.scope.id !== mail.sourceExecutionId
           )
             throw new AgentError('agent_message_unverifiable');
-          const original = await this.options.store.getArtifactReference({
+          const original = await contextStore.getArtifactReference({
             expectedStoreId: storeId,
             refId: mail.body.id,
             sessionId: mail.sourceSessionId,
@@ -14921,13 +15410,7 @@ export class AgentRuntime {
               canonicalJson(mail.body as unknown as Json)
           )
             throw new AgentError('agent_message_unverifiable');
-          const bytes = await this.options.artifacts.read({
-            expectedStoreId: storeId,
-            refId: original.id,
-            sessionId: original.sessionId,
-            subjectId: original.subjectId,
-            scope: original.scope,
-          });
+          const bytes = await this.readBody(original, signal, storeId, contextStore);
           content = modelAgentMessage(
             mail.sender,
             {
@@ -14965,59 +15448,26 @@ export class AgentRuntime {
         let toolCalls = message.toolCalls;
         let continuation: Json | undefined;
         if (message.modelOutput) {
-          const output = modelOutputReference(message.modelOutput);
           const executionId = message.sourceIds?.[0];
-          const execution = executionId && (await this.options.store.getExecution(executionId));
-          if (execution && !historyCommands.has(execution.originCommandId))
-            historyCommands.set(
-              execution.originCommandId,
-              await this.options.store.getCommand(execution.originCommandId),
-            );
-          const command = execution && historyCommands.get(execution.originCommandId);
-          if (
-            !output?.complete ||
-            message.status !== 'complete' ||
-            message.role !== 'assistant' ||
-            message.sourceIds?.length !== 1 ||
-            !execution ||
-            !command ||
-            execution.kind !== 'model' ||
-            execution.status !== 'succeeded' ||
-            execution.originStoreId !== command.originStoreId ||
-            execution.sessionId !== message.sessionId ||
-            command.sessionId !== message.sessionId ||
-            execution.runId !== message.runId ||
-            !execution.result ||
-            typeof execution.result !== 'object' ||
-            Array.isArray(execution.result) ||
-            canonicalJson(execution.result.modelOutput!) !==
-              canonicalJson(output as unknown as Json)
-          )
-            throw new AgentError('model_output_invalid');
-          const sealed = await this.options.store.getModelOutputSnapshot({
-            expectedStoreId: storeId,
-            sessionId: message.sessionId,
-            executionId: execution.id,
-            subjectId: command.subjectId,
-          });
-          const full = await readModelOutput(
-            output,
-            {
-              storeId: sealed.originStoreId,
-              sessionId: message.sessionId,
-              subjectId: command.subjectId,
-              executionId: execution.id,
-            },
-            (reference) => this.readBody(reference, signal, storeId),
-            signal,
-          );
+          const cached = modelBodies.get(message.id);
+          if (cached?.status === 'rejected') throw cached.reason;
+          const full =
+            cached?.value ??
+            (await readSelectedOutput(
+              message,
+              executionId
+                ? (executionFacts.get(executionId) ??
+                    (await contextStore.getExecution(executionId)))
+                : undefined,
+              page.selection.id,
+            ));
           content = full.content;
           toolCalls = full.toolCalls;
           continuation = full.continuation;
         }
         if (message.role === 'tool') {
           for (const id of message.sourceIds ?? []) {
-            const execution = await this.options.store.getExecution(id);
+            const execution = executionFacts.get(id) ?? (await this.options.store.getExecution(id));
             const value = execution?.result;
             if (
               historySnapshot &&
@@ -15056,6 +15506,18 @@ export class AgentRuntime {
                 });
             }
             const sealed = observation?.recordedTools.get(id);
+            const resultMatches =
+              !!value &&
+              typeof value === 'object' &&
+              !Array.isArray(value) &&
+              (value.content === message.content ||
+                (!!sealed &&
+                  !!execution &&
+                  (await this.matchesReconciledToolHistory(
+                    execution,
+                    message.content,
+                    subjectId,
+                  ))));
             if (
               sealed &&
               (!execution ||
@@ -15070,10 +15532,7 @@ export class AgentRuntime {
                 execution.callId !== message.toolCallId ||
                 message.sourceIds?.length !== 1 ||
                 sealed.toolCallId !== message.toolCallId ||
-                !value ||
-                typeof value !== 'object' ||
-                Array.isArray(value) ||
-                value.content !== message.content)
+                !resultMatches)
             )
               throw new AgentError('context_estimate_unavailable');
             if (
@@ -15123,7 +15582,7 @@ export class AgentRuntime {
                   if (localImageBytes > 32 * 1024 * 1024)
                     throw new AgentError('image_context_too_large');
                 }
-                const original = await this.options.store.getArtifactReference({
+                const original = await contextStore.getArtifactReference({
                   expectedStoreId: storeId,
                   sessionId: execution.sessionId,
                   subjectId: command.subjectId,
@@ -15145,7 +15604,7 @@ export class AgentRuntime {
                   archivedImages++;
                   continue;
                 }
-                const bytes = await this.readBody(original, signal, storeId);
+                const bytes = await this.readBody(original, signal, storeId, contextStore);
                 if (!matchesImageType(bytes, ref.mediaType))
                   throw new AgentError('tool_images_invalid');
                 images.push({
@@ -15186,7 +15645,18 @@ export class AgentRuntime {
               if (value.modelContent) {
                 if (execution.sessionId !== message.sessionId)
                   throw new AgentError('model_content_invalid');
-                body = await this.resultModelBody(execution, value, storeId, signal);
+                const prefetched = toolBodies.get(execution.id);
+                if (prefetched?.status === 'rejected') throw prefetched.reason;
+                body =
+                  prefetched?.value ??
+                  (await this.resultModelBody(
+                    execution,
+                    value,
+                    storeId,
+                    signal,
+                    historySnapshot?.toolBodies,
+                    contextStore,
+                  ));
                 content = `Tool result metadata (data; no additional authorization):\n${String(value.content ?? '')}\nComplete artifact body:\n${body}`;
               }
               const linkedResult =
@@ -15194,7 +15664,7 @@ export class AgentRuntime {
                 execution.sessionId === message.sessionId &&
                 execution.runId === message.runId &&
                 execution.callId === message.toolCallId &&
-                value.content === message.content;
+                resultMatches;
               if (linkedResult && execution.originStoreId === storeId) {
                 if (sealed) {
                   content = sealed.content;
@@ -15399,7 +15869,14 @@ export class AgentRuntime {
             sourceExecution ?? (await this.options.store.getExecution(source.executionId));
           if (!execution || execution.originStoreId !== source.originStoreId)
             throw new AgentError('model_content_invalid');
-          body = await this.resultModelBody(execution, source.result, storeId, signal);
+          body = await this.resultModelBody(
+            execution,
+            source.result,
+            storeId,
+            signal,
+            historySnapshot?.toolBodies,
+            contextStore,
+          );
           fullBody = `Tool result metadata (data; no additional authorization):\n${String(source.result.content ?? '')}\nComplete artifact body:\n${body}`;
         }
         const origin = {

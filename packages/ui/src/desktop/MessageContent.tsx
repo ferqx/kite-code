@@ -415,6 +415,7 @@ const MarkdownContent = memo(function MarkdownContent({
   readActive: boolean;
 }) {
   const prefix = `md-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-`;
+  const body = useRef<HTMLDivElement>(null);
   const [reveal] = useState(() => new StreamingTextReveal());
   const committed = useRef<{ text: string; streaming?: boolean } | undefined>(undefined);
   const previous = committed.current;
@@ -440,8 +441,72 @@ const MarkdownContent = memo(function MarkdownContent({
       reveal.clear();
     else if (previous?.text !== text) reveal.finishAppend();
   }, [previous?.text, reveal, revealAfter, streaming, text]);
+  // The row window can still contain one very tall reply. Let the browser skip
+  // distant blocks only after their natural sizes are available. Keep every
+  // block mounted so links, search and text selection retain the complete reply.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new parsed document invalidates the measured blocks even when its wrapper is reused.
+  useLayoutEffect(() => {
+    const element = body.current;
+    const view = element?.ownerDocument.defaultView;
+    if (
+      !element ||
+      !view?.CSS?.supports?.('content-visibility', 'auto') ||
+      streaming ||
+      element.childElementCount < 24 ||
+      !element.closest('article.message.assistant')
+    )
+      return;
+    const blocks: HTMLElement[] = [];
+    let observer: ResizeObserver | undefined;
+    const prepare = () => {
+      if (
+        !element.isConnected ||
+        element.checkVisibility?.({ contentVisibilityAuto: true }) === false ||
+        !element.offsetWidth
+      )
+        return false;
+      observer?.disconnect();
+      const measured = [...element.children].flatMap((node) => {
+        if (
+          !(node instanceof view.HTMLElement) ||
+          !node.matches('p, ul, ol, blockquote, pre, .markdown-table-scroll, .markdown-code-block')
+        )
+          return [];
+        const style = view.getComputedStyle(node);
+        const blockInsets = [
+          style.paddingBlockStart,
+          style.paddingBlockEnd,
+          style.borderBlockStartWidth,
+          style.borderBlockEndWidth,
+        ].reduce((sum, value) => sum + (Number.parseFloat(value) || 0), 0);
+        return [{ node, height: node.getBoundingClientRect().height - blockInsets }];
+      });
+      for (const { node, height } of measured) {
+        if (height <= 0) continue;
+        node.style.containIntrinsicBlockSize = `auto ${height}px`;
+        node.style.overflowClipMargin = 'var(--conversation-clip-margin, 6px)';
+        node.style.contentVisibility = 'auto';
+        blocks.push(node);
+      }
+      return true;
+    };
+    const frame = view.requestAnimationFrame(() => {
+      if (prepare() || !view.ResizeObserver) return;
+      observer = new view.ResizeObserver(prepare);
+      observer.observe(element);
+    });
+    return () => {
+      view.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      for (const block of blocks) {
+        block.style.containIntrinsicBlockSize = '';
+        block.style.overflowClipMargin = '';
+        block.style.contentVisibility = '';
+      }
+    };
+  }, [streaming, text, prepared, inlineMentions, webSearchAnchors]);
   return (
-    <div className="typeset typeset-chat">
+    <div ref={body} className="typeset typeset-chat">
       <StreamingTextRevealContext value={reveal}>
         <MarkdownDocument
           webSearchAnchors={webSearchAnchors}

@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import type { z } from 'zod';
 import { createArtifactStream } from './artifact-stream';
 import type { ConfigurationManagementPort } from './configuration-management';
+import { conversationWindowResponse } from './conversation-window';
 import {
   type DesktopShellSettingsPort,
   desktopShellSaveSchema,
@@ -23,9 +24,10 @@ import {
   desktopWorktreeSettingsPath,
   desktopWorktreeSettingsSchema,
 } from './desktop-worktree-settings';
-import { createEventWatermark } from './event-watermark';
+import { createEventFeed, EventFeedFailure } from './event-feed';
 import { listenFetch } from './fetch-listener';
 import { type HostStatusSource, unavailableHostStatus } from './host-status';
+import { HttpFailure, sessionExportQuery } from './http/request-validation';
 import {
   apiSchemas,
   CommandRequestSchema,
@@ -68,6 +70,7 @@ import {
   marketplacePublicationPath,
   marketplacePublicationRequestSchema,
 } from './marketplace-publication';
+import { deferredHistoryText } from './message-preview';
 import { executionResponse, messageResponses } from './message-response';
 import { modelInputResponse, modelOutputResponse } from './model-input-response';
 import {
@@ -161,16 +164,6 @@ export interface ServiceOptions {
   sseMaxBufferedBytes?: number;
 }
 
-class HttpFailure extends Error {
-  readonly code: string;
-  readonly status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 429 | 503;
-  constructor(code: string, status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 429 | 503) {
-    super(code);
-    this.code = code;
-    this.status = status;
-  }
-}
-
 /** Public history and POST receipts use the same projection; internal recovery fences stay private. */
 function publicCommand(command: NonNullable<Awaited<ReturnType<AgentRuntime['getCommand']>>>) {
   if (
@@ -244,41 +237,6 @@ function sequence(value: string | undefined): string {
   if (!value || !/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
     throw new HttpFailure('invalid_cursor', 400);
   return value;
-}
-
-function deferredHistoryText<T extends { content: string; outputBody?: unknown }>(message: T) {
-  const bytes = Buffer.byteLength(message.content);
-  if (message.outputBody || bytes <= 64 * 1024) return message;
-  let preview = message.content.slice(0, 2048);
-  if (/[\uD800-\uDBFF]$/.test(preview)) preview = preview.slice(0, -1);
-  return {
-    ...message,
-    content: preview,
-    deferredText: {
-      bytes: String(bytes),
-      sha256: createHash('sha256').update(message.content).digest('hex'),
-    },
-  };
-}
-
-function sessionExportQuery<T>(queries: Record<string, string[]>, schema: z.ZodType<T>): T {
-  const raw: Record<string, unknown> = {};
-  for (const [key, values] of Object.entries(queries)) {
-    if (values.length !== 1) throw new HttpFailure('invalid_request', 400);
-    const value = values[0]!;
-    if (key === 'manifest') {
-      if (new TextEncoder().encode(value).byteLength > 32768)
-        throw new HttpFailure('request_too_large', 413);
-      try {
-        raw[key] = JSON.parse(value);
-      } catch {
-        throw new HttpFailure('invalid_request', 400);
-      }
-    } else raw[key] = ['limit', 'byteLimit', 'limitBytes'].includes(key) ? Number(value) : value;
-  }
-  const checked = schema.safeParse(raw);
-  if (!checked.success) throw new HttpFailure('invalid_request', 400);
-  return checked.data;
 }
 
 async function readBody<T>(
@@ -383,10 +341,15 @@ export async function startService(options: ServiceOptions) {
     return input;
   };
   const subscribers = new Set<AbortController>();
-  const eventWatermark = createEventWatermark(
-    () => runtime.getMetadata(),
+  const eventFeed = createEventFeed(
+    {
+      getChanges: (input) => runtime.getChanges(input),
+      getMetadata: () => runtime.getEventWatermark(),
+    },
     () => lifecycle.state().busy,
+    options.sseMaxBufferedBytes,
   );
+  let eventFeedDrain: Promise<void> | undefined;
   const streaming = new Set<Promise<void>>();
   const artifactCleanupErrors = new Set<unknown>();
   const capabilities = (
@@ -596,24 +559,28 @@ export async function startService(options: ServiceOptions) {
           }
         })();
     try {
-      if (mutation) eventWatermark.wake();
+      if (mutation) eventFeed.wake();
       await next();
-      if (mutation && context.res.ok) eventWatermark.wake();
+      if (mutation && context.res.ok) eventFeed.wake();
     } finally {
       finish();
     }
   });
   app.onError((error, context) => {
     const code =
-      error instanceof HttpFailure || error instanceof AgentError
+      error instanceof HttpFailure ||
+      error instanceof EventFeedFailure ||
+      error instanceof AgentError
         ? error.code
         : 'service_unavailable';
     const status =
-      error instanceof HttpFailure
+      error instanceof HttpFailure || error instanceof EventFeedFailure
         ? error.status
         : code === 'interaction_too_large'
           ? 413
-          : code === 'interaction_limit' || code === 'trajectory_evidence_busy'
+          : code === 'interaction_limit' ||
+              code === 'trajectory_evidence_busy' ||
+              code === 'storage_queue_full'
             ? 429
             : [
                   'permission_denied',
@@ -1854,13 +1821,14 @@ export async function startService(options: ServiceOptions) {
       mode,
       () => {
         closing = true;
+        eventFeedDrain = eventFeed.close();
         trajectory?.evidence?.dispose();
         void closeTrace().catch(() => {});
         for (const subscriber of subscribers) subscriber.abort();
         for (const reader of bodyReaders) void reader.cancel().catch(() => {});
       },
       async () => {
-        await Promise.allSettled(streaming);
+        await Promise.allSettled([...streaming, eventFeedDrain]);
         if (artifactCleanupErrors.size)
           throw new AggregateError(
             [...artifactCleanupErrors],
@@ -2684,181 +2652,9 @@ export async function startService(options: ServiceOptions) {
       ),
     );
   });
-  app.get('/v1/sessions/:id/conversation-window', async (context) => {
-    if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
-    const {
-      storeId,
-      limit = 48,
-      ...query
-    } = sessionExportQuery(context.req.queries(), apiSchemas.ConversationWindowQuery);
-    if (
-      (query.beforeSeq !== undefined &&
-        (query.anchor !== undefined ||
-          query.upperSeq === undefined ||
-          query.beforeSeq === '0' ||
-          BigInt(query.beforeSeq) > BigInt(query.upperSeq))) ||
-      (query.childDispatchId === undefined) !== (query.parentSessionId === undefined)
-    )
-      throw new HttpFailure('invalid_page', 400);
-    const snapshot = await runtime.readConversationWindow({
-      ...query,
-      expectedStoreId: storeId,
-      sessionId: context.req.param('id'),
-      limit,
-      ...(query.beforeSeq === undefined &&
-      context.req.header('x-kite-conversation-output-files') === '1'
-        ? { outputSubjectId: subjectId }
-        : {}),
-    });
-    context.req.raw.signal.throwIfAborted();
-    const pageIds = new Set(snapshot.messages.map(({ id }) => id));
-    const openingIds = new Set(snapshot.openingInputs.map(({ id }) => id));
-    const projected = await messageResponses(
-      runtime,
-      [...snapshot.messages, ...snapshot.openingInputs.filter(({ id }) => !pageIds.has(id))],
-      storeId,
-      subjectId,
-    );
-    const tools = new Map(snapshot.tools.map((tool) => [tool.id, tool]));
-    const deferred = new Map(snapshot.deferredTools.map((tool) => [tool.id, tool]));
-    const runs = new Map(snapshot.runs.map((run) => [run.id, run]));
-    const pageByteLimit = (query.anchor && snapshot.messages.length > limit ? 2304 : 1536) * 1024;
-    const page = {
-      storeId,
-      session: schemas.Session.parse(snapshot.session),
-      snapshotCursor: snapshot.snapshotCursor,
-      highWaterSeq: snapshot.highWaterSeq,
-      nextBeforeSeq: null as string | null,
-      messages: [] as z.infer<typeof schemas.Message>[],
-      runs: [] as z.infer<typeof schemas.Run>[],
-      models: [] as z.infer<typeof schemas.Execution>[],
-      reviews: [] as z.infer<typeof schemas.Interaction>[],
-      tools: [] as z.infer<typeof apiSchemas.ConversationWindow>['tools'],
-    };
-    const includedRuns = new Set<string>();
-    const runKey = (message: (typeof page.messages)[number]) => {
-      const origin = message.originMessage;
-      const runId = origin ? origin.runId : message.runId;
-      return (
-        runId &&
-        JSON.stringify([origin?.storeId ?? storeId, origin?.sessionId ?? message.sessionId, runId])
-      );
-    };
-    const openingByRun = new Map(
-      projected.flatMap((raw) => {
-        if (!openingIds.has(raw.id)) return [];
-        const input = schemas.Message.parse(deferredHistoryText(raw));
-        const key = runKey(input);
-        return key && input.contentFormat !== 'unsupported' ? [[key, input] as const] : [];
-      }),
-    );
-    const openingInputs = new Map<
-      string,
-      { message: (typeof page.messages)[number]; bytes: number }
-    >();
-    const reviewsByExecution = new Map<string, typeof page.reviews>();
-    for (const raw of snapshot.reviews) {
-      if (raw.subjectId !== subjectId) continue;
-      const review = schemas.Interaction.parse(raw);
-      const previous = reviewsByExecution.get(review.executionId);
-      if (previous) previous.push(review);
-      else reviewsByExecution.set(review.executionId, [review]);
-    }
-    let bytes = 0;
-    for (const raw of projected.slice(0, snapshot.messages.length)) {
-      const message = schemas.Message.parse(deferredHistoryText(raw));
-      const origin = message.originMessage;
-      const source = message.sourceIds?.[0] ?? '';
-      const candidate = tools.get(source) ?? deferred.get(source);
-      const execution =
-        message.role === 'tool' &&
-        message.status === 'complete' &&
-        message.contentFormat !== 'unsupported' &&
-        message.sourceIds?.length === 1 &&
-        candidate?.originStoreId === (origin?.storeId ?? storeId) &&
-        candidate.sessionId === (origin?.sessionId ?? message.sessionId) &&
-        candidate.runId === (origin ? origin.runId : message.runId)
-          ? candidate
-          : undefined;
-      const tool = execution
-        ? {
-            messageId: message.id,
-            execution: schemas.Execution.parse(executionResponse(execution)),
-            ...(deferred.has(source) ? { deferred: true as const } : {}),
-          }
-        : undefined;
-      const runId = execution?.runId ?? message.runId;
-      const run = runId && !includedRuns.has(runId) ? runs.get(runId) : undefined;
-      const runView =
-        run &&
-        run.sessionId === (origin?.sessionId ?? message.sessionId) &&
-        run.originStoreId === (origin?.storeId ?? storeId)
-          ? schemas.Run.parse({
-              ...run,
-              configuration:
-                Buffer.byteLength(JSON.stringify(run.configuration ?? null)) <= 32 * 1024
-                  ? run.configuration
-                  : undefined,
-            })
-          : undefined;
-      const reviews = tool && !origin ? reviewsByExecution.get(tool.execution.id) : undefined;
-      const size = Buffer.byteLength(JSON.stringify([message, tool, runView, reviews]));
-      const key = runKey(message);
-      const input = key ? openingByRun.get(key) : undefined;
-      const reserve =
-        input && BigInt(input.seq) < BigInt(message.seq) && !openingInputs.has(input.id)
-          ? { message: input, bytes: Buffer.byteLength(JSON.stringify(input)) + 1 }
-          : undefined;
-      // The input stays in the same byte budget when it moves into the contiguous page.
-      const nextBytes =
-        bytes + size + (reserve?.bytes ?? 0) - (openingInputs.get(message.id)?.bytes ?? 0);
-      if (nextBytes > pageByteLimit) {
-        if (!page.messages.length) throw new HttpFailure('response_too_large', 413);
-        break;
-      }
-      bytes = nextBytes;
-      openingInputs.delete(message.id);
-      if (reserve) openingInputs.set(reserve.message.id, reserve);
-      page.messages.push(message);
-      if (tool) page.tools.push(tool);
-      if (reviews) page.reviews.push(...reviews);
-      if (runView) {
-        includedRuns.add(runView.id);
-        page.runs.push(runView);
-      }
-    }
-    if (page.messages.length < snapshot.messages.length || snapshot.hasEarlier)
-      page.nextBeforeSeq = page.messages.at(-1)?.seq ?? null;
-    page.messages.reverse();
-    const visiblePage = openingInputs.size
-      ? {
-          ...page,
-          openingInputs: [...openingInputs.values()]
-            .map(({ message }) => message)
-            .sort((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : 1)),
-        }
-      : page;
-    for (const model of snapshot.models) {
-      if (!model.runId || !includedRuns.has(model.runId)) continue;
-      const view = schemas.Execution.parse(executionResponse(model));
-      bytes += Buffer.byteLength(JSON.stringify(view));
-      if (bytes > pageByteLimit) break;
-      page.models.push(view);
-    }
-    const outputs =
-      snapshot.outputs === undefined
-        ? undefined
-        : apiSchemas.ConversationWindow.shape.outputs.safeParse(
-            snapshot.outputs.filter((source) => includedRuns.has(source.turnRunId)),
-          ).data;
-    const outputBytes = outputs ? Buffer.byteLength(JSON.stringify(outputs)) : 0;
-    context.header('cache-control', 'no-store');
-    return context.json(
-      outputs && outputBytes <= 48 * 1024 && bytes + outputBytes <= pageByteLimit
-        ? { ...visiblePage, outputs }
-        : visiblePage,
-    );
-  });
+  app.get('/v1/sessions/:id/conversation-window', (context) =>
+    conversationWindowResponse(runtime, subjectId, context.req.param('id'), context.req.raw),
+  );
   app.get('/v1/sessions/:id/messages/:messageId/text', async (context) => {
     const raw = context.req.queries();
     if (Object.values(raw).some((values) => values.length !== 1))
@@ -2920,11 +2716,14 @@ export async function startService(options: ServiceOptions) {
     );
     if (!query.success) throw new HttpFailure('invalid_request', 400);
     const { storeId, previews, ...pagination } = query.data;
-    const page = await runtime.listMessageChanges({
-      expectedStoreId: storeId,
-      sessionId: context.req.param('id'),
-      ...pagination,
-    });
+    const page = await runtime.listMessageChanges(
+      {
+        expectedStoreId: storeId,
+        sessionId: context.req.param('id'),
+        ...pagination,
+      },
+      context.req.raw.signal,
+    );
     return context.json(
       apiSchemas.MessageChangesPage.parse({
         ...page,
@@ -3412,132 +3211,9 @@ export async function startService(options: ServiceOptions) {
       ),
     );
   });
-  app.get('/v1/events', async (context) => {
-    if (closing) throw new HttpFailure('service_draining', 503);
-    const storeId = context.req.query('storeId');
-    if (!storeId) throw new HttpFailure('store_id_required', 400);
-    let scanCursor = sequence(context.req.query('after') ?? '0');
-    const sessionIds = context.req.queries('sessionId');
-    if (
-      sessionIds &&
-      (sessionIds.length > 32 ||
-        sessionIds.some((id) => !schemas.Session.shape.id.safeParse(id).success))
-    )
-      throw new HttpFailure('invalid_scope', 400);
-    const scope = sessionIds ? { sessionIds } : {};
-    const baseline = await runtime.getChanges({ after: scanCursor, limit: 100, ...scope });
-    if (baseline.metadata.storeId !== storeId) throw new HttpFailure('store_changed', 410);
-    server.noIdleTimeout(context.req.raw);
-    const abort = new AbortController();
-    subscribers.add(abort);
-    const onDisconnect = () => abort.abort();
-    context.req.raw.signal.addEventListener('abort', onDisconnect, { once: true });
-    if (context.req.raw.signal.aborted) abort.abort();
-    const budget = options.sseMaxBufferedBytes ?? 256 * 1024;
-    const stream = new ReadableStream<Uint8Array>(
-      {
-        start(controller) {
-          const send = (event: string, data: unknown, id?: string) => {
-            const frame = new TextEncoder().encode(
-              `${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
-            );
-            if (frame.byteLength > budget || (controller.desiredSize ?? 0) < frame.byteLength) {
-              abort.abort();
-              return false;
-            }
-            controller.enqueue(frame);
-            return true;
-          };
-          const task = (async () => {
-            try {
-              if (
-                !send(
-                  'ready',
-                  schemas.StreamReady.parse({
-                    storeId,
-                    replayFloor: baseline.metadata.replayFloor,
-                    highWaterCursor: baseline.metadata.lastChangeCursor,
-                  }),
-                )
-              )
-                return;
-              let page = baseline;
-              let heartbeatAt = Date.now();
-              while (!abort.signal.aborted) {
-                if (page.metadata.storeId !== storeId) {
-                  send('reset', { code: 'store_changed' });
-                  break;
-                }
-                for (const change of page.events) {
-                  if (
-                    abort.signal.aborted ||
-                    !send('change', schemas.Change.parse(change), change.cursor)
-                  )
-                    break;
-                  scanCursor = change.cursor;
-                }
-                if (abort.signal.aborted) break;
-                if (Date.now() - heartbeatAt >= 15_000) {
-                  if (!send('heartbeat', {})) break;
-                  heartbeatAt = Date.now();
-                }
-                if (page.events.length < 100) {
-                  if (scanCursor !== page.metadata.lastChangeCursor) {
-                    if (
-                      !send(
-                        'checkpoint',
-                        schemas.StreamCheckpoint.parse({
-                          storeId,
-                          cursor: page.metadata.lastChangeCursor,
-                        }),
-                        page.metadata.lastChangeCursor,
-                      )
-                    )
-                      break;
-                    scanCursor = page.metadata.lastChangeCursor;
-                  }
-                  const head = await eventWatermark.next(abort.signal);
-                  if (!head) break;
-                  if (head.storeId !== storeId || head.lastChangeCursor === scanCursor) {
-                    page = { metadata: head, events: [] };
-                    continue;
-                  }
-                }
-                if (!abort.signal.aborted)
-                  page = await runtime.getChanges({ after: scanCursor, limit: 100, ...scope });
-              }
-            } catch (error) {
-              if (!abort.signal.aborted)
-                send('reset', {
-                  code: error instanceof AgentError ? error.code : 'events_unavailable',
-                });
-            } finally {
-              subscribers.delete(abort);
-              context.req.raw.signal.removeEventListener('abort', onDisconnect);
-              try {
-                controller.close();
-              } catch {
-                /* Consumer already cancelled. */
-              }
-            }
-          })();
-          streaming.add(task);
-          void task.finally(() => streaming.delete(task));
-        },
-        cancel() {
-          abort.abort();
-        },
-      },
-      { highWaterMark: budget, size: (chunk) => chunk?.byteLength ?? 0 },
-    );
-    return new Response(stream, {
-      headers: {
-        'content-type': 'text/event-stream',
-        'cache-control': 'no-cache',
-        'x-accel-buffering': 'no',
-      },
-    });
-  });
+  app.get('/v1/events', (context) =>
+    eventFeed.response(context.req.raw, () => server.noIdleTimeout(context.req.raw)),
+  );
   const server = await listenFetch({ fetch: (request) => app.fetch(request) });
   endpoint = `http://127.0.0.1:${server.port}`;
   const info = await serverInfo().catch(async (error) => {

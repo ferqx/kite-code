@@ -1,3 +1,4 @@
+import { DEFAULT_CONTEXT_WINDOW_TOKENS, frozenTokenModel } from '@kite-ai/agent/context-estimate';
 import {
   type AgentClient,
   ClientError,
@@ -11,6 +12,7 @@ import {
   modelUsageMessageKey,
   type NativeContextUsagePage,
   type NativeModelUsagePage,
+  type NativeToolExecution,
   type NativeToolMessagePage,
   type NativeToolMessageRequest,
   type NativeToolMessageScope,
@@ -54,12 +56,14 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
     ? (value as Record<string, unknown>)
     : undefined;
 function frozenContextWindow(run: Run, modelId: string): number | undefined {
-  const binding = object(run.configuration);
-  const models = object(object(binding?.snapshot)?.configuration ?? binding?.configuration)?.models;
-  if (!Array.isArray(models)) return;
-  const matching = models.map(object).filter((model) => model?.id === modelId);
-  if (matching.length !== 1) return;
-  const capacity = object(matching[0]?.modelCapabilities)?.contextWindowTokens;
+  const model = frozenTokenModel(run.configuration, modelId);
+  const capacity = object(model?.modelCapabilities)?.contextWindowTokens;
+  if (
+    capacity === undefined &&
+    typeof model?.provider === 'string' &&
+    typeof model.model === 'string'
+  )
+    return DEFAULT_CONTEXT_WINDOW_TOKENS;
   return typeof capacity === 'number' && Number.isSafeInteger(capacity) && capacity > 0
     ? capacity
     : undefined;
@@ -265,6 +269,7 @@ export class NativeToolMessages {
   /** Numeric forecast of the current selected context, separate from cumulative cache receipts. */
   async contextUsage(
     input: Extract<NativeToolMessageRequest, { method: 'toolMessages.contextUsage' }>,
+    active?: NativeToolExecution,
   ): Promise<NativeContextUsagePage> {
     if (input.messageIds.length > 1) throw new ClientError('invalid_native_request');
     const lease = this.open(input),
@@ -277,7 +282,14 @@ export class NativeToolMessages {
       };
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
-      const readLatest = input.messageIds.length === 0;
+      if (
+        input.activeExecutionId &&
+        (input.activeExecutionId !== active?.id ||
+          active.sessionId !== scope.sessionId ||
+          active.originStoreId !== scope.storeId)
+      )
+        return page;
+      const readLatest = !active && input.messageIds.length === 0;
       const options = { signal: lease.abort.signal };
       const before = readLatest
         ? await this.client.getSessionState(scope.sessionId, options)
@@ -311,32 +323,38 @@ export class NativeToolMessages {
           upper = seq;
         }
       }
-      const message = tail
+      const candidate = tail
         ? tail.find((entry) => contextUsageCandidate(entry, true))
-        : this.messages().get(input.messageIds[0]!);
-      if (!message && before) return page;
-      if (!message || message.sessionId !== scope.sessionId)
+        : input.messageIds[0] && this.messages().get(input.messageIds[0]);
+      if (!active && !candidate && before) return page;
+      if (!active && (!candidate || candidate.sessionId !== scope.sessionId))
         throw new ClientError('tool_message_unavailable');
-      if (!contextUsageCandidate(message, true)) return page;
-      const original = source(message);
-      if (!original.runId) return page;
-      const key = modelUsageMessageKey(message),
-        content = message.content;
-      const execution = await this.client.getExecution(message.sourceIds[0], {
+      const message = candidate && contextUsageCandidate(candidate, true) ? candidate : undefined;
+      const original = message ? source(message) : active;
+      const executionId = message?.sourceIds[0] ?? active?.id;
+      if (!original?.runId || !executionId) return page;
+      const key = message && modelUsageMessageKey(message);
+      const content = message?.content;
+      const execution = await this.client.getExecution(executionId, {
         signal: lease.abort.signal,
       });
       this.check(lease);
       if (
-        execution.id !== message.sourceIds[0] ||
+        execution.id !== executionId ||
         execution.sessionId !== original.sessionId ||
-        execution.originStoreId !== (message.originMessage?.storeId ?? scope.storeId) ||
+        execution.originStoreId !== (message?.originMessage?.storeId ?? scope.storeId) ||
         execution.runId !== original.runId
       )
         throw new ClientError('model_usage_identity_mismatch');
       if (
         execution.kind !== 'model' ||
-        execution.status !== 'succeeded' ||
-        !nativeMessageMatchesStoredText(message, object(execution.result)?.content)
+        (message &&
+          (execution.status !== 'succeeded' ||
+            !nativeMessageMatchesStoredText(message, object(execution.result)?.content))) ||
+        (active &&
+          (execution.definitionId !== active.definitionId ||
+            execution.parentExecutionId ||
+            !['running', 'dispatching', 'succeeded'].includes(execution.status)))
       )
         return page;
       const query = { storeId: scope.storeId, executionId: execution.id };
@@ -360,7 +378,7 @@ export class NativeToolMessages {
         .catch(fallback({}))
         .catch((error: unknown) => {
           if (
-            message.originMessage &&
+            message?.originMessage &&
             error instanceof ClientError &&
             error.code === 'model_input_scope_denied'
           )
@@ -373,7 +391,7 @@ export class NativeToolMessages {
         });
       this.check(lease);
       let contextWindowTokens = estimate?.contextWindowTokens;
-      if (!estimate && !message.originMessage) {
+      if (contextWindowTokens === undefined && !message?.originMessage) {
         const run = await this.client.getRun(original.runId, { signal: lease.abort.signal });
         this.check(lease);
         if (
@@ -391,7 +409,7 @@ export class NativeToolMessages {
       });
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
-      if (before) {
+      if (before && key) {
         if (
           before.session.nextSeq !== view.session.nextSeq ||
           before.session.contextSelectionId !== view.session.contextSelectionId ||
@@ -404,7 +422,7 @@ export class NativeToolMessages {
           snapshotCursor: before.snapshotCursor!,
           messageKey: key,
         };
-      } else {
+      } else if (message) {
         const current = this.messages().get(message.id);
         if (
           !current ||
@@ -429,7 +447,7 @@ export class NativeToolMessages {
             estimate.contextSelectionId !== view.session.contextSelectionId))
       )
         throw new ClientError('context_selection_changed');
-      if (message.originMessage && !estimate)
+      if (message?.originMessage && !estimate)
         return { ...page, historicalEstimateUnavailable: true };
       const breakdown = estimate?.breakdown;
       const totalInputTokens = estimate?.totalInputTokens;

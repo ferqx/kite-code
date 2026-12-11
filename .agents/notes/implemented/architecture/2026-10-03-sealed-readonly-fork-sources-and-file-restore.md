@@ -22,7 +22,7 @@ Files leaf的有限current selected boundary/trigger aliases、Native四类固�
 
 可信 `RecordForkRule.rebuild` 可显式 opt-in `sourceReads:'declared'`，默认没有新的 source 权限。纯规则除已验证、冻结的 namespace snapshot 外，不得到 Store、I/O 或批准能力。它返回有限 `readonlySources`，只声明实际原 execution ID、kind 与精确 ArtifactRef ID；继承则只能从现有 sealed anchor 取同原 execution/ref 的子集。模型、JSONC、HTTP、普通 record value 或扩展自报 hash 不能创建 source 权限。
 
-Host 准备期核原 Execution/Command/Session/Run/subject/Workspace/decisionSource、known terminal result/revision；Tool 的原 Model 关系和完整 input/output ref/metadata 由既有可信 reader 推导，不用声明字符串替代 authority。ArtifactRef 必须是实际注册、精确同 execution scope、原 origin、size/hash/mediaType。Fork 的最终 SQL 同时检查完整 source execution group quiescence、namespace/read-set/selection、原 metadata/ref 与 private proof，在新 Session 和 records 的同事务封存版本化 provenance；未结算、accepted work、unknown 或缺媒体不能静默得到可用 Fork source。
+Host 准备期核原 Execution/Command/Session/Run/subject/Workspace/decisionSource、known terminal result/revision。Tool 的原 Model 关系和完整 input/output ref/metadata 由既有可信 reader 推导。ArtifactRef 必须是实际注册、精确同 execution scope、原 origin、size/hash/mediaType。最终 SQL 核命名空间、选择读集、metadata 和 private proof，连同新 Session 和记录封存版本化 provenance。原整组静止规则由[活动轮次与声明来源核验](2026-12-11-fork-active-turn-admission.md)替代。恢复执行前的权限和文件基线仍按以下规则核验。
 
 `ReadContext.openForkSourceProjection(localKey)` 仅从当前 Session/namespace 实际封存 anchor 打开有限 callback-lifetime reader。它保原 IDs/scope/current Store observation，只允许 sealed exact sources 的 Execution/Run、原 Model full input/output 和精确 Artifact 读取，不能调用执行、写入、grant 或一般 foreign reader。callback 与 in-flight 返回后均检查关闭；共用有限读集、source graph 与完整性预算，不截断后声称完整。最终当前 Action SQL 自动复核实际 anchor、原 immutable Execution/Model/ref proof 及当前 context/group；不以 Fork 时的 mutable source head revision 约束后来读取。
 

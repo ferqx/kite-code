@@ -46,6 +46,8 @@ Windows x64 的 Electron 隔离窗口核对了文件操作菜单和设置 Select
 
 `MessageForkButton` 使用相同的消息操作尺寸和焦点样式。请求期间在原位置显示公共加载图标，宿主选择「从此处创建分支」或「查询分支创建结果」。`SessionPage` 在这两个操作期间保留已打开的摘要浮层。 [桌面手册](../../docs/handbook/clients/desktop/README.md#提示词与附件)
 
+会话菜单的 Fork 入口交给宿主核对来源会话及其子会话的活动轮次。 [桌面会话管理](../../apps/desktop/README.md#native-会话管理与分支)
+
 共享 `Conversation` 用宿主提供的封存轮次标记显示静态的「处理过程」折叠。思考与工具沿用原过程组件，聊天正文沿用原消息组件。已核实的封存最终回复与本地最终回复共用复制和时间栏，复制读取当前已验证的原文。
 
 普通文字历史可由宿主提供整段共用的读取与展示依据。依据、消息身份和展开状态一致时，只有正在生成的轮次重新计算条目；读取权限、输出来源或展开状态改变时重新核对。跟随末尾的视口在流式文字提交时同步贴底，手动上滚保留阅读位置。
@@ -138,6 +140,8 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 [RightSidebar](src/desktop/RightSidebar.tsx)导出的 `RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH` 定义420px默认宽度。会话两侧栏及轨迹详情的可调宽分隔线在悬停、拖动和键盘聚焦时整条高亮。悬停绘制以分栏库的指针状态为准，嵌入预览接管指针时沿离开处理清除高亮。Desktop 入口导出[公共分栏组件](src/desktop/components/ui/resizable.tsx)供变更页复用，宿主指定排版方向、尺寸约束和分隔线名称。
 
 项目侧栏和会话详情栏的方向键调宽控件各有独立的无障碍名称。`SessionPage` 将浏览、变更和执行轨迹按打开顺序排列在右栏，面板组合变化时均分可用高度，可拖动相邻面板的分隔线，也可在分隔线上用方向键调整高度。同一组面板保留手动调整的比例。每个入口独立切换，保留其他面板的节点与读取。[浏览器工具栏](src/desktop/SessionTabs.tsx)接收 Desktop 提供的地址错误并关联到输入字段。
+
+选中有准确派发身份的子详情时，已打开的详情栏为它保留槽位。可用空间满足最小分栏要求时，仍为零宽的详情栏按既有最小宽度分配；已保存的分栏宽度优先。Desktop 原生宿主根据实际槽位及其祖先容器的几何变化完成显示交接。较早的折叠回调到达时，子槽位保持挂载。[侧栏布局回归](test/isolated/desktop-changes-layout.test.tsx)
 
 Desktop 入口导出公共 shadcn Input、Textarea、Select 和 Switch 供 Native 设置复用。变更页搜索使用公共 Command 的输入、结果和键盘选择，并复用文件树的类型图标。[File Tree](src/desktop/components/ui/file-tree.tsx)沿用 [shadcn AI Elements File Tree](https://ui.shadcn.com/docs/ai-elements/base/file-tree)的组合方式，目录复用公共 Collapsible，文件行复用公共 Button。共享组件负责目录组、展开语义和图标。文件按 Material Icon Theme 的路径和文件名、最长后缀顺序匹配；目录按路径／名称和展开状态匹配，浅色主题采用上游提供的变体。未知类型使用通用图标。[共享资源构建](scripts/desktop-file-icon-assets.ts)从锁定依赖复制 SVG 和 MIT 许可证到 renderer 页面同级的 `file-tree-icons/`。调用方提供可见项、焦点、选择状态和行尾内容。办公文件预览在宿主 DOM 使用公共 shadcn Select。交付图片的独立透明浮层通过 `@kite-ai/ui/desktop/select` 加载同一组件。Select使用Radix触发器、选项和可指定容器的Portal，Switch保留受控的`checked`／`onCheckedChange`及无障碍语义；共享样式的旧设置按钮兜底避开带`data-slot`的公共组件，防止覆盖开关几何和状态底色。`SessionPage`导出的`NAVIGATION_MIN_WIDTH`同时提供设置导航宽度，数值只在共享布局中维护。定时任务弹窗和Native配置表单共用`.right-sidebar-editor`、`-body`、`-footer`结构：标题和底栏固定，中段收缩并独立滚动，内容与底栏留白分别为12px和8px／12px；正文也是绝对定位辅助控件的包含块，隐藏表单控件不撑开外层栏体。设置页的布局与实际验证归[Desktop owner](../../apps/desktop/README.md#复用原桌面展示层)。
 
@@ -269,6 +273,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 桌面 [MessageContent](src/desktop/MessageContent.tsx) 在 GFM 上支持以下展示；Web 的 `SafeMessageMarkdown` 和独立 TUI renderer 保持各自范围。
 
+[用户消息 Markdown](src/desktop/PromptMarkdown.tsx) 由 CSS 先确定折叠高度。同一文档的用户消息共享尺寸观察，浏览器完成布局后成批确定折叠行边界和展开控件。长消息在展开前留出控件的等高空间，展开、窗口尺寸变化和异步附件继续使用会话阅读锚点修正位置。
+
 桌面正文的网页链接和已确认的输出文件动作默认显示下划线。输出链接只向宿主提交解析出的单个文件名。宿主用原轮次的已核实产物提供另存动作，未绑定的标签按普通文字排版。Markdown 原文、选中复制和流式语法处理沿用现有路径。
 
 文件引用展示由 `MessageContent` 负责。反引号内的路径保留为行内代码。显式 Markdown 文件链接沿用作者标签，并按目标路径的扩展名复用附件列表的 [FileTypeIcon](src/desktop/FileTypeIcon.tsx)。普通状态无下划线，悬停或键盘聚焦时显示细虚线。带行号的引用额外显示行号与悬停或焦点提示。宿主可提供当前项目的 `fileRootUri` 供提示展示，原相对路径和可选行号仍独立交给 `openFile`。读权限暂停时关闭提示并禁止激活。未提供 `openFile` 时带行号的链接保留标签文本。具体排版、打开资格与验证见 [Desktop owner](../../apps/desktop/README.md#markdown-与附件输入)。
@@ -377,6 +383,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 [新对话](src/desktop/NewConversation.tsx)在宿主为当前 Git 项目提供工作树选项时显示「更多设置」。工具栏分支和设置中的起始分支共用选择器，各自保留所选值。起始分支菜单将实际检出的分支合并到顶部的「当前分支」项，收起时显示分支名。设置内的悬停底色只绘制在可操作的选择框上，开关所在行保持透明，键盘聚焦显示描边。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题并收起输入框上方的新对话设置。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的创建进度、取消进度或结果，并在展开内容提供「取消」。后台资源回收阶段沿用该次取消或失败结果。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/README.md#native-新对话准备与首次发送)负责。
 
 [Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，Conversation 测量已挂载的行并管理滚动留白，沿原消息身份恢复阅读位置。其他历史继续使用 Message Scroller 自带的内容容器，可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/README.md#大会话首次构建)。
+
+会话工具、思考和轮次详情共用按展开状态挂载的内容。首开和恢复只为实际展开的内容建立 DOM，避免挂载时同步查询折叠动画样式。触发器关联同一内容 ID。打开短会话中的工具时保存当时的阅读位置，后续正文首次撑满视口也保持原位置，用户回到底部可恢复跟随。 [折叠内容](src/desktop/DeferredProcessContent.tsx) · [桌面回归](test/isolated/desktop-deferred-process.test.tsx)
 
 历史边界变化和 [输出文件卡](src/desktop/OutputFiles.tsx) 增减在各自的布局提交中校正阅读视口。尺寸观察负责其他布局变化，例如媒体加载和折叠展开时的高度变化。
 
@@ -796,7 +804,7 @@ Desktop 的子任务行按准确 carrier 显示状态并原位更新。创建组
 
 `Sidebar` 在空间、空间标题和单条会话分别使用默认memo；标题仅接收实际展示字段和当前操作，行接收原SessionSummary、选中布尔值和导航回调。选中变化只更新旧、新两行，真实摘要、回调替换和授权撤销照常更新；排序、分页、展开和键盘导航仍由原空间owner管理。[侧栏渲染回归](test/isolated/desktop-sidebar-render.test.tsx)核实际render／字段读取次数和原节点、状态、键盘与最新／撤销回调。
 
-`SessionPage` 的薄入口持有原 `useSessionTabs`；会话scope改变时，标签页原有状态重置只重跑该入口，页面内容组件保持同一挂载位置。浏览器关闭、child读取与最后标签页收栏仍走原生命周期，避免为性能改写标签页所有权。
+`SessionPage` 的薄入口持有原 `useSessionTabs`；会话scope改变时，标签页原有状态重置只重跑该入口，页面内容组件保持同一挂载位置。浏览器关闭、child读取与最后标签页收栏仍走原生命周期，避免为性能改写标签页所有权。父阅读准备期间，带准确派发 ID 且宿主已确认可读取的子标签可以自行打开或恢复；其余标签沿各自的准备条件展示。 [分栏回归](test/isolated/desktop-session-page-render.test.tsx)
 
 `Conversation` 将消息分组与 entry JSX 投影按原消息、Turn、renderer、展开状态和恢复标记复用。`SessionPage` 的缓存直接向其会话根组件交付恢复序号，用于恢复滚动和展开项。读取资格改变时，叶组件在同一轮渲染中从原 Context 取得最新门禁。已提交投影另保留当前实际挂载并展开的轮次过程ID，resume时补齐默认展开但未显式选择的活动轮次标记；只有缺失标记才重新投影，已标记页面反复返回仍命中原投影。`loading` 往返会刷新恢复标记，外层滚动、选择和 observer 生命周期仍独立执行。[投影回归](test/isolated/desktop-conversation-presentation.test.tsx)核40条原消息的 renderer 调用次数、真实消息／回调／Turn更新、普通及220条历史窗口中初始及后来新增的默认展开轮次在实际缓存往返后的原DOM与标记、重复恢复零重投影、手动开合和仅loading往返后的原阅读位置。
 

@@ -5,10 +5,15 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type ModelAdapter, ModelAttemptError, ModelRequestLimitError } from '@kite-ai/ai';
 import { waitForModelRetry } from '../../../src/model-attempt';
-import { createRuntime } from '../../../src/runtime';
+import { openAgentLoopThread } from '../../../src/run-loop-thread';
+import { createRuntime, type RuntimeOptions } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
+import { AgentError } from '../../../src/storage/types';
 
-async function fixture(model: ModelAdapter) {
+async function fixture(
+  model: ModelAdapter,
+  options: Pick<RuntimeOptions, 'openRunLoop' | 'openModelStream'> = {},
+) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-model-attempt-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
   const expectedStoreId = (await store.getMetadata()).storeId;
@@ -18,6 +23,7 @@ async function fixture(model: ModelAdapter) {
   const runtime = createRuntime({
     store,
     model,
+    ...options,
     permissions: {
       async authorize(request) {
         authorizations++;
@@ -75,6 +81,75 @@ async function fixture(model: ModelAdapter) {
       rmSync(root, { recursive: true, force: true });
     },
   };
+}
+
+for (const end of ['failed', 'cancelled'] as const) {
+  test(`a desktop stream keeps its last local text after handoff and ${end}`, async () => {
+    const reachedTail = Promise.withResolvers<string>();
+    const f = await fixture(
+      {
+        stream() {
+          throw new Error('Unexpected local Provider request');
+        },
+      },
+      {
+        openRunLoop: openAgentLoopThread,
+        async openModelStream(_model, _request, lane, signal) {
+          let writesInline = true;
+          return {
+            writesInline: () => writesInline,
+            events: {
+              async *[Symbol.asyncIterator]() {
+                const { expectedStoreId, owner, executionId, runId, sessionId } = lane;
+                await f.store.persistModelPartial({
+                  expectedStoreId,
+                  owner,
+                  executionId,
+                  admittedLane: { runId, sessionId },
+                  content: 'Worker prefix.',
+                  firstOutput: 'content',
+                });
+                yield { type: 'text_delta', text: 'Worker prefix.' };
+                writesInline = false;
+                yield { type: 'text_delta', text: ' First local checkpoint.' };
+                yield { type: 'text_delta', text: ' Local tail.' };
+                if (end === 'failed') throw new AgentError('controlled_provider_failure');
+                await new Promise<void>((_resolve, reject) => {
+                  signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                  reachedTail.resolve(runId);
+                  if (signal.aborted) reject(signal.reason);
+                });
+              },
+            },
+          };
+        },
+      },
+    );
+    try {
+      await f.runtime.submitCommand({
+        ...f.input,
+        commandId: 'work',
+        request: { kind: 'run.start', content: 'Observe the interrupted output.' },
+      });
+      if (end === 'cancelled') {
+        const runId = await reachedTail.promise;
+        await f.runtime.cancelRun({ ...f.input, commandId: 'stop', runId });
+      }
+      await f.runtime.waitForCommand('work');
+      const models = (await f.store.listExecutions(f.input.sessionId)).filter(
+        ({ kind }) => kind === 'model',
+      );
+      expect(models).toHaveLength(1);
+      expect(models[0]).toMatchObject({ status: end });
+      const read = await f.store.getModelOutputSnapshot({ ...f.input, executionId: models[0]!.id });
+      expect(read).toMatchObject({
+        complete: false,
+        content: 'Worker prefix. First local checkpoint. Local tail.',
+      });
+    } finally {
+      await f.close();
+    }
+  });
 }
 
 test('an explicit 413 without an image window preserves the Run reason and does not resend', async () => {

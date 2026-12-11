@@ -6,10 +6,29 @@ export type PreparedHistory = {
   rows: ReturnType<typeof desktopMessages>;
   markdown: { index: number; tree: ReturnType<typeof parseDesktopMarkdown> }[];
 };
+export type AgentPresentationInput =
+  | { kind: 'history'; messages: readonly Message[] }
+  | { kind: 'markdown'; text: string };
+export type AgentPresentationReply = {
+  id: number;
+  result?: PreparedHistory;
+  text?: string;
+  tree?: ReturnType<typeof parseDesktopMarkdown>;
+};
 
-self.onmessage = (event: MessageEvent<{ id: number; messages: readonly Message[] }>) => {
-  const { id, messages } = event.data;
+self.onmessage = (event: MessageEvent<AgentPresentationInput & { id: number }>) => {
+  const { id } = event.data;
   try {
+    if (event.data.kind === 'markdown') {
+      const { text } = event.data;
+      self.postMessage({
+        id,
+        text,
+        tree: parseDesktopMarkdown(text),
+      } satisfies AgentPresentationReply);
+      return;
+    }
+    const { messages } = event.data;
     const markdown: PreparedHistory['markdown'] = [];
     for (let index = messages.length - 1; index >= 0 && markdown.length < 4; index--) {
       const message = messages[index]!;
@@ -22,7 +41,7 @@ self.onmessage = (event: MessageEvent<{ id: number; messages: readonly Message[]
         markdown.push({ index, tree: parseDesktopMarkdown(message.content) });
     }
     const result = { rows: desktopMessages(messages), markdown } satisfies PreparedHistory;
-    self.postMessage({ id, result });
+    self.postMessage({ id, result } satisfies AgentPresentationReply);
   } catch {
     self.postMessage({ id });
   }

@@ -563,6 +563,7 @@ console.log(JSON.stringify({storeId:meta.storeId,pending:pending.status,backupSt
           '0006-startup-worktree-failure-retry.sql',
           '0007-startup-worktree-cancellation-retry.sql',
           '0008-turn-context-estimates.sql',
+          '0009-pending-turn-context.sql',
         ],
       });
     } finally {

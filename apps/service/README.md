@@ -17,6 +17,34 @@
 
 新建 Terminal 将 Electron、Node 版本及 SQLite 动态库封存在同一清单。配套 Service 和共享 daemon 启动时核对当前进程与候选的绑定。Native 的 Service 使用外层清单锁定的 Electron，独立 Terminal 的 Service 使用自身的 Electron。Windows 新候选已接入 Electron Node 安装前门，Windows x64 原机验收仍待完成。 [发布控制](../../docs/active/release-control.md)
 
+## 配套桌面的会话执行与读取
+
+配套 Electron 的 Service 为主、子每个活动 Run 持有独立的 Agent Loop Worker。Loop 通过事件驱动模型和工具。模型请求在原 Run 所有者中组装和调用，往返 Worker 的模型事件只带续接、执行身份和工具决策所需的数据。Agent 间的派发、输入和结果仍经原命令及持久事件传递。
+
+Windows 配套 Service 将 Run 的已授权存档整块读取、内存正文块发布和模型请求归档文件 I/O 交给所属 Run Worker。Service 在派发前核对存档和作用域，SQLite 原写入 Worker 继续核实发布内容并成为唯一登记者。取消传到所属操作，退出前等待在途效果结算。Node 各线程复用首次加载成功的 FFI 绑定，逐次文件、ACL 和内容验证沿原检查。Provider 接入、工具授权和持久效果仍由原 Run 所有者调度。 [Core 执行与文件边界](../../packages/agent/README.md) · [FFI 绑定](../../packages/agent/src/platform/native-ffi.ts)
+
+会话窗口、历史消息、状态及变更游标由 [SQLite 只读队列](../../packages/agent/src/storage/README.md#桌面会话读队列)读取。配套 Service 启动时初始化主、子各自的连接及 Worker。会话窗口在相应只读事务中核实会话层级、派发与水位，同批取得窗口所需的输入解释来源，并将已证实的层级用于后续游标读路由。执行写入和变更发布由原 Store 持有。 [配套装配](src/process-service.ts) · [客户端子详情](../desktop/README.md#native-当前会话环境信息与子详情)
+
+Windows 配套 Node Service 另外持有已提交事件的回环只读宿主。私有配对管道交付其地址，SDK 校验环回身份并使用原配对凭证。事件扫描、背压和重放使用原 SSE 协议。已绑定的子详情通过同一宿主读取持久状态和消息变化，仍沿原子派发、Store、会话和游标复核。writer 提交后发出唤醒，读者以 SQLite 持久记录及轮询恢复漏掉的通知。只读宿主断开时 SDK 沿原端点续读。 [已提交事件宿主](src/desktop-event-host.ts) · [事件响应](src/event-feed.ts)
+
+带准确父会话和派发身份的子详情首窗也可由已提交事件宿主读取。主、子使用同一窗口投影和预算，Fork 来源在窗口事务内核实。已绑定子详情遇到普通 SSE 传输结束时，Native 可先从已应用游标向独立宿主续接。游标失效或 Store 身份变化按原基线重新核对。 [窗口响应](src/conversation-window.ts) · [Native 观察与续接](../desktop/electron/native-caller.ts)
+
+Run Worker 退出会取消所属模型和工具效果。由 Service 等待已派发效果结算并释放许可，故障沿原 Run 身份结算。工具内部交接只传循环决策字段，持久回执保留正文及来源。桌面主、子各有两个模型历史准备名额和各自的只读 WAL 队列，准备结束即释放许可，网络派发另走原模型槽。长流交还 Service 写入后，失败或停止时收尾提交已收到的尾段。 [Run Worker](../../packages/agent/src/run-loop-thread.ts) · [执行宿主](../../packages/agent/src/runtime.ts) · [流式提交](../../packages/agent/src/execution/index.ts)
+
+Windows 配套 Node Service 的普通、可搬移 SDK 模型连接把已封存请求交给独立 Worker。原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、Codex OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
+
+Windows 配套 Run 的可选用量估算在终态之后生成。读取同一版本的估算请求共享后台工作。Service 核对快照并组装输入后，把纯分词及分类交给有界计算 Worker。压缩计算优先取得下一执行位置，统计取消或失败保留待估算事实，供后续读取或重启恢复。已准入请求的统计快照、分块索引和文件引用沿各自的只读队列核实。 [计算调度](src/context-projection-worker.ts) · [凭据事务及重放条件](../../packages/agent/src/storage/sqlite/turn-context-estimates.ts) · [设计剩余范围](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
+
+统计 Worker 同时运行一项工作。活跃任务取消或超过 15 秒后，宿主等原 Worker 退出，再接续等待的请求。压缩在 Worker 饱和或不可用时保留同步估算。Windows Node 24 的隔离对照使用约 698 KB 历史，统计结果一致，主线程定时器实际等待为 65.75 → 2.01 ms。这组数据只覆盖纯计算和线程往返。 [估算回归](test/isolated/context-token-estimate.test.ts)
+
+2026-12-12，Windows Electron 44.3.0 配套的 Node Service 和 SQLite 隔离验证中，断开已就绪的事件流并取消另 32 次并发订阅后，从原持久游标约 3.8 ms 读到断线期间写入的变更。保留活跃订阅关停 Service 的两轮用时为 100.2 和 109.7 ms，均以退出码 0 结束，并重新取得原隔离 Profile 的排他锁。读 Worker 可按原 Store 重建。独立事件宿主整个退出时，客户端回到主端点，独立地址的重新认证和恢复仍是后续边界。 [事件宿主](src/desktop-event-host.ts) · [事件回归](test/isolated/multi-service.test.ts)
+
+已封存并派发的 Model 请求也可通过现有 `context/estimate` 只读估算。桌面可以在首字之前请求该估算。估算与终态结算、累计 Provider 用量及模型窗口分别提供。 [首字前 HTTP 回归](test/isolated/context-token-estimate.test.ts)
+
+2026-12-11，在 Windows Electron 44.3.0 配套 Service、SQLite、两份隔离日志与本机受控 Provider 中，Service 控制线程各暂停约 4.4 秒。Fork 和 Shell 的子 Runner 在此期间各提交 10 次正文检查点，两个子窗口各采到 10 和 11 个新正文版本。暂停唯一 SQLite writer 时两边保留当前内容，释放约 65 和 63 毫秒后分别采到正文续读。四个 Run 最后一个模型效果返回至持久终态为 68–422 毫秒，终态事务为 8–25 毫秒。原版 Shell 单份任务的收尾对照为 25.27 秒，其中同步估算约 25.11 秒。两次运行负载不同，数据用于核实收尾的依赖移除。 [估算与终态回归](test/isolated/context-token-estimate.test.ts) · [桌面实测范围](../desktop/README.md#大会话首次构建)
+
+同两份日志再次以五种边界分开暂停复验。分块索引在改前全部进入 writer，本轮 805 次均由模型历史和估算的只读线程执行。其他存档引用路径仍使用原登记读取，整段样本中的 writer 引用查询数有所上升。四个目标 Run 均持久化为完成，最后一个模型效果返回到终态为 93–431 毫秒。
+
 ## 会话执行工作树
 
 支持受管 Git 进程生命周期的 Native 配套 Service 暴露私有 `desktop_startup_worktree` 能力。收到首次发送时，预留事务创建并发布会话，同时保存该会话的用户消息。提交原输入会补齐附件引用、冻结起始提交并预留独占目标。Service 从已登记、可信的来源项目创建分离 HEAD 工作树，核对实际 Git 登记与物理目录，再将候选根交给附件准备和首轮受理。SQLite 在同一写事务裁决取消、执行根移交与首条 `run.start` 受理。Runtime 创建首轮时沿用原用户消息 ID 并将消息绑定到该轮。工作树移交后，已受理的输入或轮次沿普通停止路径处理。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
@@ -88,6 +116,8 @@ Files 写入检查点从原成功模型请求确定触发消息。带文件的�
 带文件工作副本的会话通过现有 Service Fork 接口保留所选消息和原附件引用，并重建 Files 检查点。准备工作副本的内部记录在回执中标记省略。源会话删除后，分支仍可按自身权限读取保留的所选附件。继承的检查点经所选消息、封存模型调用及原附件绑定核对，并按当前分支独立审批恢复。覆盖入口见[真实配对分叉回归](test/isolated/file-checkpoint-fork.test.ts)。
 
 Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息的历史切点交给 Core 核验。响应及已保存回执仍报告实际包含上界 `sourceUpperSeq`。所有 Fork 都在同一事务写入自描述历史并封存完整轮次；可选 `desktop` 只提供初始模型／思考档位，不决定是否封存。分支的上下文和轨迹接口核该封存边界，原主体仍由 Service 注入。 [Store 边界](../../packages/agent/src/storage/sqlite/context/README.md)
+
+创建 Fork 的运行状态由 Store 的同一事务判定。来源会话及其子会话有活动 Run 时，公共接口返回 `context_execution_unsettled`。后台 Job 和已结束轮次的执行结果按原身份保留。 [真实 SQLite 回归](../../packages/agent/test/isolated/context/fork.test.ts)
 
 完整会话 View 和轻量状态可返回 `forkOrigin`，供客户端展示继承历史的分界和直接来源。[Store 投影](../../packages/agent/src/storage/sqlite/context-lineage.ts)从同一只读快照中的已应用创建请求与回执取得 `sourceSessionId` 和 `sourceUpperSeq`。软删除来源后仍保留已保存的切点，导航继续由当前会话目录准入。[公开 HTTP 冷读回归](../../tests/isolated/unified-agent/client-fork.test.ts)
 

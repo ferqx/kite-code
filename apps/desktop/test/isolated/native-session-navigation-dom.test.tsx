@@ -487,14 +487,13 @@ function fixture(
       }
     },
   };
-  Object.defineProperty(dom.window, 'kiteNative', {
-    value: {
-      ...bridge,
-      writeClipboardText: async (text: string) => {
-        copied.push(text);
-      },
+  const nativeBridge = {
+    ...bridge,
+    writeClipboardText: async (text: string) => {
+      copied.push(text);
     },
-  });
+  };
+  Object.defineProperty(dom.window, 'kiteNative', { value: nativeBridge });
   const host = dom.window.document.getElementById('root')!,
     root = createRoot(host);
   // WebCrypto completes on a later event-loop turn; wait for the actual committed text.
@@ -1279,6 +1278,17 @@ test('live child tabs retain the parent title, transcript, draft and active hist
     await f.render();
     await f.click('Original');
     expect(f.listeners.size).toBe(1);
+    const observations = f.requests.filter((request) => request.method === 'state').length;
+    await act(async () => {
+      for (const listener of f.listeners)
+        listener({
+          kind: 'context.estimateReady',
+          generation: 1,
+          storeId: 'store',
+          sessionId: 'root',
+        });
+    });
+    expect(f.requests.filter((request) => request.method === 'state')).toHaveLength(observations);
     expect(f.host.textContent).toContain('Parent transcript');
     expect(promptValue(f.host.querySelector('textarea.prompt-editor'))).toBe(
       'Original private draft',
@@ -1398,6 +1408,106 @@ test('the same child reuses its sidebar tab and switching to the browser retires
     ).toBe(false);
   } finally {
     await f.close();
+  }
+});
+
+test('reselecting the visible child keeps its transcript and current reader in the parent document', async () => {
+  const f = fixture();
+  try {
+    await f.render();
+    await f.click('Original');
+    await f.open();
+    await f.waitForText('Child prefix');
+    const parent = f.host.querySelector('.history-panel .conversation')!;
+    const child = f.host.querySelector('.session-tab-child .conversation')!;
+    expect(child.ownerDocument).toBe(parent.ownerDocument);
+    const opens = f.requests.filter(({ method }) => method === 'background.child.open').length;
+    await f.open();
+    await f.open();
+    expect(f.host.querySelector('.session-tab-child .conversation')).toBe(child);
+    expect(f.requests.filter(({ method }) => method === 'background.child.open')).toHaveLength(
+      opens,
+    );
+    await f.click('关闭标签页：Live child');
+    expect(child.isConnected).toBe(false);
+    expect(parent.isConnected).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the summary opens its exact child during a paused parent handoff with independent read authority', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  const restoreLayout = prepareDesktopDom(dom);
+  const previous = { window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document });
+  const host = dom.window.document.getElementById('root')!;
+  const root = createRoot(host);
+  const item = backgroundItem(1, true);
+  const directoryReads: string[] = [];
+  const opens: [string, string][] = [];
+  const reading = { storeId: 'store', rootSessionId: item.rootSession.id, viewSelection: 1 };
+  const bridge: NativeBridge = {
+    watch: () => () => {},
+    async request(request) {
+      if (request.method !== 'background.open') return null;
+      directoryReads.push(request.readId);
+      return {
+        ...reading,
+        kind: 'background.page',
+        viewGeneration: 1,
+        readId: request.readId,
+        observationId: 1,
+        startIndex: 0,
+        nextIndex: 1,
+        total: 1,
+        complete: true,
+        entries: [item],
+      };
+    },
+  };
+  function Harness({ paused, childPaused }: { paused: boolean; childPaused: boolean }) {
+    const environment = useNativeEnvironment({
+      bridge,
+      generation: 1,
+      selection: {
+        storeId: reading.storeId,
+        viewGeneration: 1,
+        viewSelection: reading.viewSelection,
+        session: item.rootSession,
+        runs: [],
+        executions: [],
+        interactions: [],
+        interactionsAfterId: null,
+        canReadModelOutput: false,
+      },
+      childReading: reading,
+      childPaused,
+      revision: 0,
+      unavailable: paused,
+      paused,
+      onChanged: async () => {},
+      onOpenChild: (sessionId, executionId) => opens.push([sessionId, executionId]),
+    });
+    return environment.card();
+  }
+  try {
+    await act(async () => root.render(<Harness paused={false} childPaused={false} />));
+    const button = () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label^="查看子 Agent 详情"]')!;
+    expect(button()).not.toBeNull();
+    await act(async () => root.render(<Harness paused={true} childPaused={true} />));
+    await act(async () => button().click());
+    expect(opens).toEqual([]);
+    await act(async () => root.render(<Harness paused={true} childPaused={false} />));
+    await act(async () => button().click());
+    expect(opens).toEqual([[item.childSession!.id, item.execution.id]]);
+    expect(directoryReads).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    restoreLayout();
+    Object.assign(globalThis, previous);
+    dom.window.close();
   }
 });
 

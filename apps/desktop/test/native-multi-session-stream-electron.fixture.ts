@@ -20,7 +20,7 @@ import type { NativeState } from '../src/native-bridge';
 import { exerciseLiveSessionSwitches } from './live-session-switch.fixture';
 import { collectNativeGpuMemory } from './native-gpu-memory.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
-import { nativeRootPage } from './native-root-page.fixture';
+import { nativeRootPage, nativeRootWithChild } from './native-root-page.fixture';
 
 type ProviderStatus = {
   calls: string[];
@@ -269,12 +269,13 @@ try {
         .locator(`[data-execution-id="${target.id}"]`)
         .getByRole('button', { name: /^查看子 Agent 详情/ })
         .click();
-      await page
+      const childPane = await nativeRootWithChild(page);
+      await childPane
         .locator('.session-tab-child')
         .getByRole('region', { name: '子 Agent 详情', exact: true })
         .waitFor();
       assert.equal(
-        await page.locator('.conversation').count(),
+        await page.locator('.conversation:visible').count(),
         2,
         'one parent plus exactly one active child conversation',
       );
@@ -286,8 +287,8 @@ try {
       return target;
     }
     const content = async () =>
-      (await page.locator('.session-tab-child .conversation').count())
-        ? page.locator('.session-tab-child .conversation').innerText()
+      (await page.locator('.session-tab-child:visible').count())
+        ? (await nativeRootWithChild(page)).locator('.session-tab-child .conversation').innerText()
         : page.locator('.history-panel .conversation').innerText();
     async function close(index: number) {
       try {
@@ -323,7 +324,7 @@ try {
         throw cause;
       }
       await until(
-        () => page.locator('.session-tab-child').count(),
+        () => page.locator('.session-tab-child:visible').count(),
         (value) => value === 0,
         'child tab unmounted',
       );
@@ -1281,7 +1282,7 @@ try {
       if (measurement === 'profile' && round === 19) await startNavigationTrace();
       if (round === 39) await saveNavigationTrace();
     }
-    if (await page.locator('.session-tab-child').count()) await close(3);
+    if (await page.locator('.session-tab-child:visible').count()) await close(3);
     if (measurement === 'profile') {
       const { profile } = await cdp.send('Profiler.stop');
       writeFileSync(

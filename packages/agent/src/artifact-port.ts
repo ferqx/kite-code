@@ -1,3 +1,5 @@
+import type { DecodedModelOutput, ModelOutputReference } from './model-output';
+import type { Store } from './storage/port';
 import type { ArtifactReference, ArtifactScope } from './storage/types';
 
 export interface ArtifactReadInput {
@@ -33,6 +35,18 @@ export interface ArtifactContentStore {
   /** Successful EOF verifies full bytes; partial consumption is not a complete file. */
   readStream?(input: ArtifactReadInput): AsyncIterable<Uint8Array>;
   /** Fresh scope lookup must match the complete original reference before verified full-body I/O. */
-  readReference?(input: ArtifactReferenceReadInput): Promise<Uint8Array>;
+  readReference?(
+    input: ArtifactReferenceReadInput,
+    reader?: Pick<Store, 'getArtifactReference'>,
+  ): Promise<Uint8Array>;
+  /** A bounded registry batch for an already verified, complete output descriptor. */
+  readModelOutputChain?(
+    input: {
+      expectedStoreId: string;
+      output: ModelOutputReference;
+      signal?: AbortSignal;
+    },
+    reader?: Pick<Store, 'readModelOutputIndex'>,
+  ): Promise<DecodedModelOutput | null>;
   close(): Promise<void>;
 }

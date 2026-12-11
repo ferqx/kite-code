@@ -1,4 +1,4 @@
-import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
+import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import {
   isNativeImageDisplayId,
   isNativeImageDisplayRequest,
@@ -7,32 +7,39 @@ import {
   nativeImageDisplayChannel,
 } from '../src/native-image-display-bridge';
 import { type ImageDisplayInput, renderImageDisplay } from './image-display-service';
+import type { NativeModalIpc } from './native-modal-ipc';
 import type { NativeRootWindow } from './native-root-window';
 
+type DisplayEvent = IpcMainEvent | IpcMainInvokeEvent;
 type DisplayHost = {
-  accepts(event: IpcMainEvent | IpcMainInvokeEvent): boolean;
-  render(event: IpcMainInvokeEvent, input: unknown): Promise<NativeImageDisplayReply>;
-  cancel(event: IpcMainEvent, id: unknown): void;
+  accepts(event: DisplayEvent, token: unknown): boolean;
+  render(
+    event: IpcMainInvokeEvent,
+    input: unknown,
+    token: unknown,
+  ): Promise<NativeImageDisplayReply>;
+  cancel(event: IpcMainEvent, id: unknown, token: unknown): void;
 };
 const registries = new WeakMap<
-  IpcMain,
-  { hosts: Set<DisplayHost>; cancel(event: IpcMainEvent, id: unknown): void }
+  NativeModalIpc,
+  { hosts: Set<DisplayHost>; cancel(event: IpcMainEvent, id: unknown, token: unknown): void }
 >();
-function register(ipc: IpcMain, host: DisplayHost) {
+function register(ipc: NativeModalIpc, host: DisplayHost) {
   let registry = registries.get(ipc);
   if (!registry) {
     const hosts = new Set<DisplayHost>();
-    const cancel = (event: IpcMainEvent, id: unknown) => {
+    const cancel = (event: IpcMainEvent, id: unknown, token: unknown) => {
       for (const current of hosts)
-        if (current.accepts(event)) {
-          current.cancel(event, id);
+        if (current.accepts(event, token)) {
+          current.cancel(event, id, token);
           return;
         }
     };
     registry = { hosts, cancel };
     registries.set(ipc, registry);
-    ipc.handle(nativeImageDisplayChannel, (event, input) => {
-      for (const current of hosts) if (current.accepts(event)) return current.render(event, input);
+    ipc.handle(nativeImageDisplayChannel, (event, input, token) => {
+      for (const current of hosts)
+        if (current.accepts(event, token)) return current.render(event, input, token);
       return { ok: false, code: 'native_image_display_unavailable' };
     });
     ipc.on(nativeImageDisplayCancelChannel, cancel);
@@ -47,20 +54,20 @@ function register(ipc: IpcMain, host: DisplayHost) {
   };
 }
 
-/** Root-only byte transforms. No read path, URL, token, or attachment authority crosses IPC. */
+/** Decode submitted bytes from the conversation window's main frame. */
 export function createNativeImageDisplayHost(options: {
   window: NativeRootWindow;
   rootUrl: string;
-  ipcMain: IpcMain;
+  ipcMain: NativeModalIpc;
   render?: typeof renderImageDisplay;
 }) {
   const root = options.window.webContents;
   const requests = new Map<string, AbortController>();
   let disposed = false;
-  const accepts = (event: IpcMainEvent | IpcMainInvokeEvent) =>
-    !disposed &&
-    !options.window.isDestroyed() &&
-    !root.isDestroyed() &&
+  const available = () => !disposed && !options.window.isDestroyed() && !root.isDestroyed();
+  const accepts = (event: DisplayEvent, token: unknown) =>
+    available() &&
+    token === undefined &&
     event.sender === root &&
     event.senderFrame === root.mainFrame &&
     event.senderFrame?.url.split('#')[0] === options.rootUrl;
@@ -72,12 +79,15 @@ export function createNativeImageDisplayHost(options: {
   const render = async (
     event: IpcMainInvokeEvent,
     input: unknown,
+    token: unknown,
   ): Promise<NativeImageDisplayReply> => {
-    if (!accepts(event)) return { ok: false, code: 'native_image_display_unavailable' };
-    if (!isNativeImageDisplayRequest(input) || requests.has(input.id))
+    if (!accepts(event, token)) return { ok: false, code: 'native_image_display_unavailable' };
+    if (!isNativeImageDisplayRequest(input))
       return { ok: false, code: 'native_image_display_invalid' };
+    if (requests.has(input.id)) return { ok: false, code: 'native_image_display_invalid' };
     if (requests.size >= 9) return { ok: false, code: 'native_image_display_queue_full' };
     const controller = new AbortController();
+    const { signal } = controller;
     requests.set(input.id, controller);
     try {
       const request: ImageDisplayInput = {
@@ -86,11 +96,11 @@ export function createNativeImageDisplayHost(options: {
         edge: input.edge,
         ...(input.region === undefined ? {} : { region: input.region }),
         ...(input.animateGif ? { animateGif: true } : {}),
-        signal: controller.signal,
+        signal,
       };
       const value = await (options.render ?? renderImageDisplay)(request);
-      controller.signal.throwIfAborted();
-      if (!accepts(event)) throw Error('native_image_display_unavailable');
+      signal.throwIfAborted();
+      if (!accepts(event, token)) throw Error('native_image_display_unavailable');
       return { ok: true, value };
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
@@ -106,8 +116,8 @@ export function createNativeImageDisplayHost(options: {
       requests.delete(input.id);
     }
   };
-  const cancel = (event: IpcMainEvent, id: unknown) => {
-    if (accepts(event) && isNativeImageDisplayId(id))
+  const cancel = (event: IpcMainEvent, id: unknown, token: unknown) => {
+    if (accepts(event, token) && isNativeImageDisplayId(id))
       requests.get(id)?.abort(Error('native_image_display_cancelled'));
   };
   const navigation = (_event: unknown, _url: string, _inPlace: boolean, mainFrame: boolean) => {

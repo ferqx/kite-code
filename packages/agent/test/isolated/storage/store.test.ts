@@ -257,7 +257,7 @@ describe('real unified SQLite Store', () => {
     await rejects(reader.acquireSessionOwner('s', 'reader'), 'read_only');
     const db = new Database(join(options.dataRoot, options.profile, 'core.db'), { readonly: true });
     try {
-      // Closed baseline: grants, input imports, pending queue versions and the host journal share this Store.
+      // Check the closed table inventory after applying the supported migrations.
       // Check names, including SQLite's AUTOINCREMENT helper, rather than a stale table count.
       expect(
         db
@@ -282,6 +282,7 @@ describe('real unified SQLite Store', () => {
         'message_part',
         'model_body_part',
         'pending_input_queue_revision',
+        'pending_turn_context',
         'permission_grant',
         'permission_grant_change',
         'recovery_audit',

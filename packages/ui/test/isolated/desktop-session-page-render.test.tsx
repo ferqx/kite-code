@@ -567,7 +567,7 @@ test('an exact child opens during browser recovery and returning reuses its moun
   const browser = new Promise<{ id: string; title: string }>((resolve) => {
     finishBrowser = resolve;
   });
-  const show = (sessionId: string, requestId: number) =>
+  const show = (sessionId: string, requestId: number, loading = false, childReady?: true) =>
     act(async () =>
       root.render(
         <SessionPage
@@ -577,7 +577,7 @@ test('an exact child opens during browser recovery and returning reuses its moun
           messages={[]}
           connected
           connectionLabel=""
-          loading={false}
+          loading={loading}
           actions={{}}
           renderBrowser={() => <div>Browser page</div>}
           restoreBrowser={() => browser}
@@ -591,6 +591,7 @@ test('an exact child opens during browser recovery and returning reuses its moun
             parent: 'parent',
             scope: 'store',
             revision: '1',
+            interactive: childReady,
             readActive: () => true,
           }}
           renderChildSession={({ sessionId }) => <div data-child-body={sessionId}>{sessionId}</div>}
@@ -602,7 +603,9 @@ test('an exact child opens during browser recovery and returning reuses its moun
     const original = host.querySelector('[data-child-body="child-a"]');
     expect(original).not.toBeNull();
     await act(async () => Bun.sleep(30));
-    await show('child-b', 2);
+    await show('child-b', 2, true);
+    expect(host.querySelector('[data-child-body="child-b"]')).toBeNull();
+    await show('child-b', 2, true, true);
     expect(host.querySelector('[data-child-body="child-a"]')).toBeNull();
     expect(host.querySelector('[data-child-body="child-b"]')).not.toBeNull();
     for (const tab of host.querySelectorAll('[role="tab"]')) {
@@ -611,7 +614,7 @@ test('an exact child opens during browser recovery and returning reuses its moun
       expect(panel?.hasAttribute('hidden')).toBe(tab.getAttribute('aria-selected') !== 'true');
     }
     await act(async () => Bun.sleep(30));
-    await show('child-a', 3);
+    await show('child-a', 3, true, true);
     expect(host.querySelector('[data-child-body="child-a"]')).toBe(original);
     await act(async () => finishBrowser({ id: 'restored-web', title: 'Restored browser' }));
     expect(host.querySelector('[data-child-body="child-a"]')).toBe(original);

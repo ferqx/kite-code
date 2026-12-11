@@ -32,9 +32,9 @@ import {
 import {
   prepareNativeHistoryOpening,
   prepareNativeHistoryPage,
+  warmNativeHistoryWorker,
 } from './native-history-preparation';
 import { readNativeShellCommand } from './native-job-output';
-import { NativeMarkdownOwner } from './native-markdown';
 import { afterNativePresentation } from './native-presentation-frame';
 import { NativeSessionRecovery } from './native-session-recovery';
 import { NativeShellDetail } from './native-shell-detail';
@@ -534,7 +534,7 @@ export function useNativeEnvironment({
   generation: number;
   selection?: NativeSelection;
   childReading?: NativeState['environmentChildReading'];
-  /** Identifies only the already displayed child tree during transport recovery. */
+  /** Identifies the displayed child tree during transport recovery. */
   childDisplay?: { storeId: string; rootSessionId: string };
   /** Display identity only; it never supplies an observation, read scope or control permission. */
   preview?: { storeId: string; sessionId: string };
@@ -572,18 +572,15 @@ export function useNativeEnvironment({
     storeId = childReading?.storeId ?? root?.storeId,
     rootSessionId = childReading?.rootSessionId ?? root?.session.id,
     viewSelection = childReading?.viewSelection ?? root?.viewSelection;
+  const directoryOwner = [generation, historyEpoch, storeId, rootSessionId];
   const scope =
-    rootSessionId && viewSelection
-      ? JSON.stringify([generation, historyEpoch, storeId, rootSessionId, viewSelection])
-      : undefined;
+    rootSessionId && viewSelection ? JSON.stringify([...directoryOwner, viewSelection]) : undefined;
   const childDisplayOwner = childDisplay
     ? JSON.stringify([generation, childDisplay.storeId, childDisplay.rootSessionId])
     : scope
       ? JSON.stringify([generation, storeId, rootSessionId])
       : undefined;
-  const cacheKey = rootSessionId
-    ? JSON.stringify([generation, historyEpoch, storeId, rootSessionId])
-    : undefined;
+  const cacheKey = rootSessionId ? JSON.stringify(directoryOwner) : undefined;
   const previewKey = preview
     ? JSON.stringify([generation, historyEpoch, preview.storeId, preview.sessionId])
     : undefined;
@@ -618,7 +615,10 @@ export function useNativeEnvironment({
   >(undefined);
   const awaitingFreshRead = !!rawView && pausedObservation.current?.view === rawView;
   const view = rawView && (paused || awaitingFreshRead) ? { ...rawView, busy: true } : rawView;
-  const deferDirectory = holdDirectory && !awaitingFreshRead;
+  // A failed exact opening needs the directory to revalidate the target, even
+  // before the detail has appeared and can schedule visible retries.
+  const childOpeningFailed = child?.scope === scope && !!child?.error;
+  const deferDirectory = holdDirectory && !awaitingFreshRead && !childOpeningFailed;
   useLayoutEffect(() => {
     if (paused) pausedObservation.current = { view: rawView, read: pendingRead.current };
     // A replacement read/error owns the new raw object. Its preceding effect
@@ -643,7 +643,6 @@ export function useNativeEnvironment({
     facts?: NativeBackgroundChild;
     observedAt?: number;
     cached?: ObservedChild;
-    markdown?: NativeMarkdownOwner;
     changesRunning?: boolean;
     changesStarted?: boolean;
     changesQueued?: boolean;
@@ -660,6 +659,7 @@ export function useNativeEnvironment({
   const readable = useRef(!unavailable && !paused && !awaitingFreshRead);
   readable.current = !unavailable && !paused && !awaitingFreshRead;
   const independentChildReading = !!childReading && !childPaused;
+  const childNavigationAvailable = !!bridge && !!scope && (!paused || independentChildReading);
   const independent = useRef(independentChildReading);
   independent.current = independentChildReading;
   const canReadChild = (executionId?: string) =>
@@ -979,7 +979,11 @@ export function useNativeEnvironment({
                 : recent;
               const reading = advanceChildPreview(preview, job.facts);
               if (reading !== job.facts) {
-                const prepared = prepareNativeHistoryOpening(preview.messages, job.abort.signal);
+                const prepared = prepareNativeHistoryOpening(
+                  { storeId, sessionId: job.sessionId },
+                  preview.messages,
+                  job.abort.signal,
+                );
                 if (prepared) await prepared;
                 if (!childRequest.isCurrent()) return;
                 job.facts = reading;
@@ -1041,6 +1045,7 @@ export function useNativeEnvironment({
                   hasOpeningInput,
                 );
                 const prepared = prepareNativeHistoryOpening(
+                  { storeId, sessionId: job.sessionId },
                   page.messages,
                   job.abort.signal,
                   publish && job.openingNeedsHistory,
@@ -1093,31 +1098,13 @@ export function useNativeEnvironment({
           );
           const observedAt = Date.now();
           job.title = verified.session.title;
-          const owner =
-            verified.modelOutputs !== previousDisplay?.modelOutputs
-              ? new NativeMarkdownOwner(job.abort.signal)
-              : undefined;
-          try {
-            if (owner)
-              for (const entry of verified.modelOutputs) await owner.prepare(entry.snapshot);
-            job.abort.signal.throwIfAborted();
-          } catch (cause) {
-            owner?.dispose();
-            throw cause;
-          }
           if (
             !readable.current ||
             job.abort.signal.aborted ||
             live.current !== job.scope ||
             childJob.current !== job
-          ) {
-            owner?.dispose();
+          )
             return;
-          }
-          if (owner) {
-            job.markdown?.dispose();
-            job.markdown = owner;
-          }
           job.removedDuringRead = undefined;
           const currentDisplay = job.facts;
           let reading = verified;
@@ -1230,7 +1217,7 @@ export function useNativeEnvironment({
           environment: { rootSessionId, viewSelection },
         };
         const observed =
-          readable.current && latest.current?.scope === job.scope
+          !independent.current && readable.current && latest.current?.scope === job.scope
             ? latest.current.facts
             : undefined;
         const item = observed?.items.find(
@@ -1244,7 +1231,7 @@ export function useNativeEnvironment({
             item && observed ? { item, observationId: observed.observationId } : undefined,
           );
           if (!isCurrent()) return;
-          void prepareNativeHistoryPage(delta.messages, job.abort.signal);
+          void prepareNativeHistoryPage({ storeId, sessionId }, delta.messages, job.abort.signal);
           const nextCursor = delta.historyCursor!;
           if (delta.changes!.upperCursor !== nextCursor) job.changesQueued = true;
           const current = job.facts;
@@ -1346,6 +1333,7 @@ export function useNativeEnvironment({
         : undefined;
     childNavigation.current = { scope, sessionId, executionId };
     childRead.current?.abort();
+    warmNativeHistoryWorker({ storeId, sessionId });
     const abort = new AbortController();
     childRead.current = abort;
     const job: ChildJob = {
@@ -1813,7 +1801,7 @@ export function useNativeEnvironment({
     childScope: scope,
     childDisplayAvailable: !!scope && (readable.current || independentChildReading),
     childReadAvailable: !!bridge && !!scope && (readable.current || independentChildReading),
-    childNavigationAvailable: !!bridge && !!scope && (!paused || independentChildReading),
+    childNavigationAvailable,
     childObservationUnavailable: unavailable && !independentChildReading,
     openChild,
     closeChild,
@@ -1896,7 +1884,12 @@ export function useNativeEnvironment({
               error: diagnostics ? current?.error : undefined,
               onOpen: (sessionId, executionId) => {
                 if (!onOpenChild) return void openChild(sessionId, executionId);
-                if (!bridge || !scope || paused || !executionId) return;
+                if (
+                  !childNavigationAvailable ||
+                  !executionId ||
+                  display?.children.get(executionId) !== sessionId
+                )
+                  return;
                 const row = display?.rows.find((row) => row.executionId === executionId);
                 onOpenChild(
                   sessionId,

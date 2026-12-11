@@ -4,7 +4,7 @@
 
 copy 的语义是受理时已提交的 Session 业务快照，不承诺任意旧消息边界对应的旧业务版本。copy 保原 JSON 文本、content type/version、originStoreId 与合法原引用，不复制 blob 授权或 remap scope。需要按上下文边界选择的业务状态使用 rebuild：输入仅有实际原 Session/目标 Session/selection/upperSeq、当前已提交记录与准确 selected message identities/source IDs；没有 Store、Provider、Tool 或文件端口。输出只能是自有 namespace、当前登记 schema 支持的 key/type/version/value，以及可信规则显式开启的有限只读来源声明。纯函数返回新的派生记录，原记录不改写。
 
-[准备实现](../fork-preparation.ts)在写事务外读取具名有界页、校验当前可信 schema 并运行纯规则。每个读页及最终事务核业务 cursor、同 SQLite 连接可观察的数据版本；最终核全部源 key 集合、revision、raw hash、原 origin/provenance 与准确选择读集。输出 schema 在进入写事务前编译/验证。new Session、复制历史、命令回执和所有业务记录同事务；源/CAS/选择变化、重复输出 key、未知输出 schema 或触发器失败均回滚，不留下半 copy。
+[准备实现](../fork-preparation.ts)在写事务外读取具名有界页、校验当前可信 schema 并运行纯规则。续页核对同一读取游标和数据版本。最终事务重新核对消息切点、准确选择读集及源记录的 key、revision、raw hash、origin 和 provenance。其他范围的提交可以与准备并行。输出 schema 在进入写事务前编译/验证。new Session、复制历史、命令回执和所有业务记录同事务；源/CAS/选择变化、重复输出 key、未知输出 schema 或触发器失败均回滚。
 
 回执 `namespaceReport` 列出 namespace/content版本、模式、ruleVersion 和 copied/rebuilt/omitted 数量；`omittedExtensionState` 是布尔值，存在省略时明确 true。没有生命周期规则的旧调用保持默认省略说明。未知/无效记录由规则选择 omit（默认）或 reject；原 raw 内容保留供只读导出。准备页和最终内部计划使用明确 1MiB 安全边界，超过可读取/处理范围不得截断成完整 copy；无法处理的单条原内容按 unsupported 处置，完整原数据仍可通过导出分块读取。此项不宣称无限大小 namespace rebuild 资格。
 
@@ -32,7 +32,7 @@ Host 在自己拥有的 Action prepare/execute、Query 与 context capture callb
 
 `rebuild.sourceReads: 'declared'` 显式允许纯输出 `readonlySources`。direct 声明只有 executionId、executionKind 与 artifactRefIds，限定当时实际原 Session 的已知终态 Model/Tool/Job；inherited 声明只有当前同 namespace 的 anchorKey、原 executionId 与封存 ref 的子集。没有 foreign Session/Store/namespace 参数，没有写/执行/审批继承。Model Tool 自动闭包实际 model_decision 的原成功 Model，同 Session/Run/origin/rootWork 必须一致；宿主以现有 typed reader 完整读取实际 Model input/output、校验 Tool call id/name/arguments 与实际 Tool input，再验证每个声明媒体完整 bytes/hash/EOF。声明不能携带 proof/hash 替代实际读取。
 
-Fork 最终 SQL 在原实际 source group 已静止且没有 accepted work 时，独立核原 Execution/Run/Command/assistant Message、Model body metadata、声明 refs 和原 stamps，连同新 Session/记录/回执同事务封存 versioned private proof。不扫描未来 Execution/ref，也不要求 mutable 原 namespace/head 之后仍未变化；inherited 输出不扩已封存范围。若 Fork 等待期间来源变化、unknown/活动工作出现，拒绝整个 Fork。copy 和未 opt-in rebuild 不获得媒体/执行来源观察。
+Fork 最终 SQL 独立核对已声明的原 Execution/Run/Command/assistant Message、Model body metadata、声明 refs 和原 stamps，连同新 Session、记录、回执同事务封存 versioned private proof。可封存的原执行须有已核实的终态。声明的原执行仍在进行或结果未知时，省略依赖它的整组重建，并在回执报告。其他 Job 或待处理命令期间仍可保留已核实的来源。主会话或子会话出现活动 Run 时拒绝 Fork。读取权限和证据无法核实时沿原失败边界处理。
 
 派生业务输入的原 `originCommandId` 与人类工作的 `rootWorkCommandId/seq` 是两条独立因果：Run 的业务 origin 必须等于 Execution 的实际 origin，原 Command、Run 与 Execution 的 rootWork ID 和序号必须一致；不要求业务 Command ID 等于公开人类工作 ID。原 version 1 stamp 字段与摘要保持，读取历史证明不重新要求该工作仍是当前选择。真实新工作经公开输入、业务 Model/Tool、Fork 与冷只读的[回归](../../../test/isolated/storage/fork-readonly-sources.test.ts)同时核合法派生链和 origin、rootWork ID/序号漂移拒绝。
 
@@ -46,4 +46,4 @@ aliases 按当前完整 selected Message 与每层真实 applied Fork receipt/se
 
 projection 与 live observer 同 callback lifetime；闭合后及 inflight 晚回都不能交付来源值。Action prepare 自动收集三字段 forkSourceBindings，与旧 observer 共用最多 64 bindings、32KiB record/stamp/binding 预算；原 records 独立保最多 64。final owned dispatch SQL 重建 current anchor、完整 aliases 与 sealed immutable source proof，Ask 不刷新旧摘要。该 proof 不把信息阅读变为文件写、恢复、grant 或原义务的执行资格。1MiB graph/proof、最多 64 sources/refs 声明、8192 stamps 与 64 层祖先保持 failclosed，不截断。
 
-[sealed source 实际测试](../../../test/isolated/storage/fork-readonly-sources.test.ts)验证两层 Fork、null/0 后像 evidence、Tool 自动 Model/full reader、原 head 后变不扩大读取、精确媒体子集/EOF、subject/namespace/伪 anchor、legal User ID 碰撞、callback/inflight 关闭、真实 Ask 正例与 drift、最终 SQL 的 Execution/Model/ref/anchor 变化零效果，以及 accepted/unknown group 与声明预算拒绝、sealed inherited 来源和当前新 Model 的混合封存。它证明通用只读来源合同，完整 Files checkpoint/Fork 产品链不在此测试范围。
+[sealed source 实际测试](../../../test/isolated/storage/fork-readonly-sources.test.ts)验证两层 Fork、null/0 后像 evidence、Tool 自动 Model/full reader、原 head 后变不扩大读取、精确媒体子集/EOF、subject/namespace/伪 anchor、legal User ID 碰撞、callback/inflight 关闭、真实 Ask 正例与 drift、最终 SQL 的 Execution/Model/ref/anchor 变化零效果，以及排队工作下保留已核实来源、未知原执行省略、声明预算拒绝和混合封存。 [共享状态规则](../../../../../docs/handbook/features/sessions.md)

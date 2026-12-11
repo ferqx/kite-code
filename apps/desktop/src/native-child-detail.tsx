@@ -756,6 +756,7 @@ export function NativeChildDetail({
             const handle = original && modelHandles.get(original.id);
             const runId = original?.originMessage ? original.originMessage.runId : original?.runId;
             return renderNativeReasoning({
+              storeId,
               scope: readingKey,
               original,
               open,

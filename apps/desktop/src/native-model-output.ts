@@ -1,7 +1,6 @@
 import { ClientError, type ModelOutputSnapshot, verifyModelOutputSnapshot } from '@kite-ai/client';
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge, NativeModelBodyOpen } from './native-bridge';
-import { NativeMarkdownOwner } from './native-markdown';
 
 /** Complete public snapshot over finite IPC; cancellation releases only the view read. */
 export type NativeModelBodyRead = {
@@ -61,16 +60,9 @@ export async function readNativeModelOutput(
   input: NativeModelBodyRead,
 ): Promise<ModelOutputSnapshot> {
   const snapshot = await readNativeModelBody(input, 'modelOutput', verifyModelOutputSnapshot);
-  const owner = new NativeMarkdownOwner(input.signal);
-  try {
-    await owner.prepare(snapshot);
-    input.signal.throwIfAborted();
-    if (!input.isCurrent()) throw new ClientError('model_output_view_changed');
-    return snapshot;
-  } catch (cause) {
-    owner.dispose();
-    throw cause;
-  }
+  input.signal.throwIfAborted();
+  if (!input.isCurrent()) throw new ClientError('model_output_view_changed');
+  return snapshot;
 }
 
 /** Inline public Model output uses the same scoped reader as artifact-backed bodies. */

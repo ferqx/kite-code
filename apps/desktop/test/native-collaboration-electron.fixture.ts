@@ -10,7 +10,7 @@ import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-
 import type { NativeBackgroundPage } from '../src/background-bridge';
 import type { NativeReply, NativeRequest, NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
-import { nativeRootPage } from './native-root-page.fixture';
+import { nativeRootPage, nativeRootWithChild } from './native-root-page.fixture';
 
 const [candidate, home, control, storeId, desktopPackage, electron, serviceEntry] =
   process.argv.slice(2) as [string, string, string, string, string, string, string];
@@ -600,7 +600,7 @@ try {
     .locator(`li[data-execution-id="${a.id}"]`)
     .getByRole('button', { name: /^查看子 Agent 详情：/ })
     .click();
-  await page
+  await (await nativeRootWithChild(page))
     .locator('.session-tab-child')
     .getByText('等待你的批准', { exact: false })
     .first()
@@ -673,7 +673,7 @@ try {
   await firstResultCard.getByRole('button', { name: '复制子 Agent 报告', exact: true }).waitFor();
   await photographReport(firstResultCard, '03a-child-result-open.png');
   await firstResultCard.getByRole('button', { name: '打开子会话', exact: true }).click();
-  await page.locator('.session-tab-child').getByText('CHILD_A_DONE_1', { exact: true }).waitFor();
+  await (await nativeRootWithChild(page)).getByText('CHILD_A_DONE_1', { exact: true }).waitFor();
   await page.getByRole('button', { name: '浏览面板', exact: true }).click();
   log('child_result_visible_before_parent_reply', {
     sourceId: firstResultId,
@@ -1077,11 +1077,12 @@ try {
   await activeProcess
     .getByRole('button', { name: '查看子 Agent 详情：CHILD_A', exact: true })
     .click();
-  await page
+  const activeChildPane = await nativeRootWithChild(page);
+  await activeChildPane
     .locator('.session-tab-child')
     .getByText('CHILD_A_ACTIVE_DONE_1', { exact: true })
     .waitFor();
-  await page.screenshot({ path: join(home, '03ca-active-result-detail.png') });
+  await activeChildPane.screenshot({ path: join(home, '03ca-active-result-detail.png') });
   await page.getByRole('button', { name: '浏览面板', exact: true }).click();
   assert.equal(
     (await state()).selection!.runs.find((run) => run.id === activeRun.id)!.isActive,
@@ -1525,7 +1526,7 @@ try {
     .getByRole('article', { name: '界面检查 · 已完成', exact: true })
     .getByRole('button', { name: '查看子 Agent 详情：界面检查', exact: true })
     .click();
-  await page
+  await (await nativeRootWithChild(page))
     .locator('.session-tab-child')
     .getByText('GROUP_CHILD_B_DONE_1', { exact: true })
     .waitFor();

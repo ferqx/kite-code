@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-可信 rebuild 规则显式声明 `sourceReads:'declared'`，返回有限原 execution kind/ID 与准确 refs，或现有同 namespace anchor 的封存子集。纯规则没有 Store、I/O 或审批能力。Host 从实际 Tool decisionSource 自动封闭原成功 Model，通过可信完整 input/output 与 Artifact reader 核实际调用和媒体 EOF/hash；最终 Fork SQL 核完整原 root group 静止、namespace、选择、原 metadata/ref 与版本化 private proof，再同事务建立新 Session/records/receipt。未知、accepted 或未结算工作不能形成可用来源。
+可信 rebuild 规则显式声明 `sourceReads:'declared'`，返回有限原 execution kind/ID 与准确 refs，或现有同 namespace anchor 的封存子集。纯规则没有 Store、I/O 或审批能力。Host 从实际 Tool decisionSource 自动封闭原成功 Model，通过可信完整 input/output 与 Artifact reader 核实际调用和媒体 EOF/hash。最终 Fork SQL 复核选区、命名空间和确切来源的 proof，再同事务建立新 Session、记录和回执。原整组静止规则已由[活动轮次与声明来源核验](2026-12-11-fork-active-turn-admission.md)替代。
 
 `openForkSourceProjection(localKey)` 只由当前实际 anchor 打开 callback 生命周期内的有限 Execution/Run、Model 全文与准确 refs reader。原 Store/Session/IDs 保持，当前 Store 另作观察身份；普通 foreign reader 和授权语义不变。原 mutable head 后变不污染已经封存的 immutable 来源，继承不能收集后续新增 effects/refs。Action prepare 自动登记 bindings，最后 SQL 复核实际 anchor、原 immutable 元数据与当前 context/group；关闭及 in-flight 结束各自复核生命周期。
 

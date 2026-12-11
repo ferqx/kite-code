@@ -453,7 +453,8 @@ export function readPublicMessageWindow(
     // An already included input anchors the recent view. Keep its lookbehind
     // bounded even when an older turn in the same suffix started much farther back.
     const hasRecentInput = BigInt(inputs.at(-1)!.seq) >= oldestSeq;
-    const maximum = Math.min(192 - limit, (hasRecentInput ? 1 : 3) * block);
+    const available = 192 - limit;
+    const maximum = hasRecentInput ? Math.min(available, block) : available;
     const older = db.rows(
       ...publicMessagePositions(
         db,
@@ -476,8 +477,8 @@ export function readPublicMessageWindow(
     const ids = (wanted ? [...positions, ...candidates] : [])
       .filter((row) => row.display_kind === 'message')
       .map((row) => row.id!);
-    // Earlier pages can contain full stored bodies or receipts. Limit raw reads
-    // before projecting them for the independently enforced HTTP byte budget.
+    // Stored tool records include private execution data that the public page
+    // projects away. Keep the raw work bounded independently of the wire budget.
     const sizes = new Map(
       ids.length
         ? db
@@ -493,11 +494,12 @@ export function readPublicMessageWindow(
             .map((row) => [row.id, Number(row.bytes ?? 0)] as const)
         : [],
     );
+    const rawByteLimit = 6 * 1024 * 1024;
     let bytes = positions.reduce((sum, row) => sum + (sizes.get(row.id) ?? 0), 0);
     let admitted = 0;
     for (const row of candidates) {
       bytes += sizes.get(row.id) ?? 0;
-      if (bytes > 4352 * 1024) break;
+      if (bytes > rawByteLimit) break;
       positions.push(row);
       admitted++;
     }

@@ -12,17 +12,15 @@ const bun = process.versions.bun ? (require('bun:ffi') as typeof import('bun:ffi
 declare const __KITE_DESKTOP_ASSETS__: boolean;
 declare const __KITE_NATIVE_ACCESS_HELPER__: 'desktop' | 'terminal' | 'windows-bootstrap';
 
-let packagedFfi: typeof import('koffi') | undefined;
+let ffiBinding: typeof import('koffi') | undefined;
 
 function loadPackagedFfi(path: string): typeof import('koffi') {
-  if (packagedFfi) return packagedFfi;
   const addon = { exports: {} };
   process.dlopen(addon, path);
-  packagedFfi = addon.exports as typeof import('koffi');
-  return packagedFfi;
+  return addon.exports as typeof import('koffi');
 }
 
-export function nodeFfi(): typeof import('koffi') {
+function resolveNodeFfi(): typeof import('koffi') {
   if (typeof __KITE_NATIVE_ACCESS_HELPER__ !== 'undefined') {
     if (__KITE_NATIVE_ACCESS_HELPER__ === 'windows-bootstrap')
       return loadPackagedFfi(join(dirname(process.execPath), windowsBootstrapFfi));
@@ -41,6 +39,12 @@ export function nodeFfi(): typeof import('koffi') {
   } else {
     return require('koffi');
   }
+}
+
+export function nodeFfi(): typeof import('koffi') {
+  // Pointer conversion is on every native file check. Keep the resolved binding in this isolate.
+  ffiBinding ??= resolveNodeFfi();
+  return ffiBinding;
 }
 
 export function nodeFfiAsset(): string {

@@ -9,5 +9,9 @@ export interface DbTiming {
   /** Actual COMMIT call duration. Missing when no COMMIT was attempted. */
   commitMs?: number;
   totalMs: number;
+  /** Time retained by the host before posting an admitted frame. */
+  hostAdmissionMs?: number;
+  /** Host-side duration from post to acknowledgement, including the Worker duration. */
+  hostRoundTripMs?: number;
   outcome: 'succeeded' | 'failed';
 }

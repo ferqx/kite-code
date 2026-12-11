@@ -9,9 +9,9 @@ export const workerChannel = {
       parentPort.on('message', (data: Data) => receive(new MessageEvent('message', { data })));
     else throw Error('worker_channel_unavailable');
   },
-  postMessage(value: unknown): void {
-    if (process.versions.bun) self.postMessage(value);
-    else if (parentPort) parentPort.postMessage(value);
+  postMessage(value: unknown, transfer?: ArrayBuffer[]): void {
+    if (process.versions.bun) self.postMessage(value, { transfer });
+    else if (parentPort) parentPort.postMessage(value, { transfer });
     else throw Error('worker_channel_unavailable');
   },
 };

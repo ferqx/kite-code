@@ -6,6 +6,10 @@
 
 ## 行为变更与现有测试
 
+Worker 故障回归覆盖 [Run 退出取消及结算](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)、[SQLite 读 Worker 重建](../packages/agent/test/isolated/storage/worker-exit.test.ts)、[渲染任务撤销](../apps/desktop/test/native-read-worker.test.ts)和[已核实全文交付](../apps/desktop/test/native-model-output.test.ts)。读窗口出处、旧历史和增量续接继续由[真实 HTTP／SQLite 回归](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对。
+
+配套桌面的执行与读队列隔离复用会话历史、子详情恢复、真实 Native 权限及工具回执测试。[独立执行回归](../packages/agent/test/isolated/execution/run-loop-thread.test.ts)核对父 Run 悬置时子 Run 完成，以及保存的模型请求、续接、已恢复回执、取消和批次清理。[存档回归](../packages/agent/test/isolated/artifacts/stream.test.ts)核对 Worker 读写字节、原 Store 作用域和登记，以及只读队列校验原主体和拒绝跨主体引用。实窗分别阻塞父 Renderer、SQLite 历史查询及父轮的文件发布，记录子正文的实际 SQLite 提交、可见帧、分组、一次点击、展开状态和消息锚点。环境、测量范围及结果由 [Desktop owner](../apps/desktop/README.md#native-当前会话环境信息与子详情)维护。
+
 变更用户操作或公开契约前，按新旧入口、操作或参数定位相关测试，并沿共享夹具找出受影响的用例。对照产品手册和本次确认的行为，核对用例实际触发的操作、前置状态、模拟回执和断言。随实现更新仍用旧方式验证当前行为的测试与夹具。
 
 仍受支持的旧用法保留兼容覆盖。入口退役时，按现行契约保留适用的拒绝、历史读取或恢复断言。
@@ -60,6 +64,14 @@ macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolate
 
 [会话读取回归](../apps/desktop/test/native-history.test.ts)悬置较早的分页，核对回切和读取代次变化时当前正文与原用户行持续存在。[子详情接管](../apps/desktop/test/native-background.test.ts)覆盖最新用户消息晚于目录、原派发的首个 Run 以及分批同序号变更。[子详情渲染回归](../apps/desktop/test/isolated/native-environment-child-recovery-dom.test.tsx)冻结完整读者，核对连续游标更新、原用户行、较早读取迟到及游标过期后的恢复。[工具行回归](../apps/desktop/test/isolated/native-tool-messages-dom.test.tsx)核对已开始的子 Agent 直接显示名称和工作状态，保存回执接管后保留同一按钮及焦点。
 
+同一子详情渲染回归还在两个子 Agent 共用父会话选择时切换 A、B、A。两个目录各只返回自身目标，返回 A 时立即可读原正文，待变化到达后从 A 的游标更新原消息。
+
+[子详情导航回归](../apps/desktop/test/isolated/native-session-navigation-dom.test.tsx)核对切出中的标签继续使用原定位令牌、重复点击已显示详情保留原生激活和展示实例。[普通 Electron 子详情夹具](../apps/desktop/test/native-child-stream-electron.fixture.ts)在父目录尚未返回时验证子 Renderer 以真实分栏尺寸完成布局，并收到 Main 的展示回执。Windows 安装版的空白复现和实窗验证归 [Native 发行](../apps/desktop/docs/native-release.md#windows-x64-离线安装)。
+
+[上下文 HTTP 回归](../apps/service/test/isolated/context-token-estimate.test.ts)在真实 SQLite 中将模型挂起在首字前，校验同一已派发请求的估算。[桌面上下文回归](../apps/desktop/test/isolated/native-context-usage-dom.test.tsx)核摘要与圆环在此阶段共享读数及窗口容量。[恢复回归](../packages/agent/test/isolated/recovery/run-resume-store.test.ts)验证对账后的只读估算及当前会话与指定回复 Fork。
+
+[主轮与未知 Job](../packages/agent/test/isolated/context/fork.test.ts)及[子轮与运行中后台 Job](../packages/agent/test/isolated/context/store.test.ts)用真实 SQLite 验证 Fork 的活动轮次条件。[命名空间回归](../packages/agent/test/isolated/extensions/fork-lifecycle.test.ts)核准备期间无关提交和来源变更，[来源回归](../packages/agent/test/isolated/storage/fork-readonly-sources.test.ts)核排队时保留已验证来源以及省略未知的声明来源。
+
 [活动工具回归](../apps/desktop/test/isolated/native-live-tool-aggregation-dom.test.tsx)错开子 Agent 受理和工具回执，核对首个子 Agent 行的名称与状态，以及两侧工具行、展开与运行标记。 [过程呈现回归](../packages/ui/test/isolated/desktop-conversation-presentation.test.tsx)分批补入分支轮次开头和工具事实，核对最初打开过程时正文可读、组形态一次出现以及已读工具的节点原位保留。
 
 停止轮次的首屏复现使用先到的回复后缀和后到的原用户行。[会话读取回归](../apps/desktop/test/native-history.test.ts)核对用户行及其轮次在较早分页完成前接管，[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)核对无需滚动即可挂载气泡，原有回复行保持身份。
@@ -74,7 +86,7 @@ macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolate
 
 [真实 HTTP 历史](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对当前水位、跨页开场输入在主会话和封存分支上的原身份及连续页游标。[桌面历史](../apps/desktop/test/native-history.test.ts)核对首窗输入和其连续历史页合并时保留原消息身份。[子全文回归](../apps/desktop/test/native-background.test.ts)核对正文按行读取及选中范围撤销。[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)检查带开场输入的短首窗在补页期间保持阅读锚点。
 
-轮次锚点沿[真实 HTTP 历史](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对在同一固定水位扩大首窗覆盖，续页拒绝叠加首窗锚点。[子详情恢复回归](../apps/desktop/test/isolated/native-environment-child-recovery-dom.test.tsx)覆盖父会话复核未完成时读取原始用户消息，断线时保留同一消息节点，恢复后按已应用游标原位更新。[子读取准入](../apps/desktop/test/native-background.test.ts)核对准确派发、旧代次失效及父目录和控制准入。[宿主事件回归](../apps/desktop/test/native-caller.test.ts)核对父会话权限复核期间已开始重放通知。
+轮次锚点沿[真实 HTTP 历史](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对在同一固定水位扩大首窗覆盖，续页拒绝叠加首窗锚点。[子详情恢复回归](../apps/desktop/test/isolated/native-environment-child-recovery-dom.test.tsx)覆盖父会话复核未完成时读取原始用户消息，断线时保留同一消息节点，恢复后按已应用游标原位更新。[共享分栏回归](../packages/ui/test/isolated/desktop-session-page-render.test.tsx)核对父会话读取期间按子标签自身资格打开和恢复已缓存的原消息节点。[子读取准入](../apps/desktop/test/native-background.test.ts)核对准确派发、旧代次失效及父目录和控制准入。[宿主事件回归](../apps/desktop/test/native-caller.test.ts)核对父会话权限复核期间已开始重放通知。[用户消息布局回归](../packages/ui/test/isolated/prompt-editor.test.tsx)核对长用户消息合用尺寸观察、挂载时不逐条同步量测，收到布局批次后两条消息都有展开入口。
 
 [跨页轮次首窗回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)先卸载一个空载视口和一个尚未显示的短窗口，核对它们均没有写入可回切的阅读状态。连续页覆盖原始输入时，原工具控件随正文进入同一可读视口。[工具顺序回归](../apps/desktop/test/native-tool-messages.test.ts)核对先读较新的工具回执再补较早页时，整组按持久记录排列，缓存恢复得到同一顺序。
 

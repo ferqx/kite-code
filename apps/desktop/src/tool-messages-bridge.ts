@@ -302,6 +302,32 @@ export function contextUsageCandidate(
     message.sourceIds?.length === 1
   );
 }
+
+export function activeContextModel(scope: {
+  sessionId: string;
+  storeId: string;
+  runs: readonly Run[];
+  executions: readonly NativeToolExecution[];
+}): NativeToolExecution | undefined {
+  const active = scope.runs.find(
+    (run) =>
+      run.isActive && run.sessionId === scope.sessionId && run.originStoreId === scope.storeId,
+  );
+  if (!active) return undefined;
+  for (let i = scope.executions.length - 1; i >= 0; i--) {
+    const row = scope.executions[i]!;
+    if (
+      row.kind === 'model' &&
+      row.sessionId === scope.sessionId &&
+      row.originStoreId === scope.storeId &&
+      row.runId === active.id &&
+      !row.parentExecutionId &&
+      (row.status === 'running' || row.status === 'dispatching' || row.status === 'succeeded')
+    )
+      return row;
+  }
+  return undefined;
+}
 export function modelUsageMessageKey(message: Message): string {
   return JSON.stringify([
     message.id,
@@ -513,6 +539,7 @@ export type NativeToolMessageRequest =
       historyEpoch: number;
       readId: string;
       messageIds: string[];
+      activeExecutionId?: string;
     }
   | {
       method: 'toolMessages.usage';

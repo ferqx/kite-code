@@ -864,6 +864,7 @@ async function openSessionWindow(
   );
   const client = createClient({
     endpoint: admittedService.bootstrap.endpoint,
+    eventEndpoint: admittedService.bootstrap.eventEndpoint,
     token: admittedService.bootstrap.token,
     bootstrap: admittedService.bootstrap,
     expected: {
@@ -1103,7 +1104,11 @@ function createDesktopRoot(
     });
     if (!secondary) globalDialogOwner = globalDialog;
     globalDialog.prewarm();
-    createNativeImageDisplayHost({ window, ipcMain, rootUrl: rendererUrl });
+    createNativeImageDisplayHost({
+      window,
+      ipcMain: modalIpc.ipc,
+      rootUrl: rendererUrl,
+    });
     const imageGallery = createNativeImageGalleryHost({
       window,
       ipcMain: modalIpc.ipc,

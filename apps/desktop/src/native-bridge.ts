@@ -733,6 +733,12 @@ export type NativeEvent =
       readonly storeId: string;
       readonly sessionId: string;
     }
+  | {
+      readonly kind: 'context.estimateReady';
+      readonly generation: number;
+      readonly storeId: string;
+      readonly sessionId: string;
+    }
   | { readonly generation: number; readonly kind: 'changed' }
   | { readonly kind: 'lifecycle'; readonly phase: 'quitting' | 'active' };
 
@@ -740,8 +746,12 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   if ('kind' in value && value.kind === 'settings.plugins.progress')
     return decodePluginProgress(value);
-  if ('kind' in value && value.kind === 'planMode.closed') {
-    const event = value as Partial<Extract<NativeEvent, { kind: 'planMode.closed' }>>;
+  if (
+    'kind' in value &&
+    (value.kind === 'planMode.closed' || value.kind === 'context.estimateReady')
+  ) {
+    type ScopedEvent = Extract<NativeEvent, { kind: 'planMode.closed' | 'context.estimateReady' }>;
+    const event = value as Partial<ScopedEvent>;
     const id = /^[A-Za-z0-9_.:/-]{1,128}$/;
     if (
       Object.keys(event).length === 4 &&
@@ -752,7 +762,7 @@ export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
       typeof event.sessionId === 'string' &&
       id.test(event.sessionId)
     )
-      return event as Extract<NativeEvent, { kind: 'planMode.closed' }>;
+      return event as ScopedEvent;
     return;
   }
   if ('kind' in value && value.kind === 'messages.changed') {

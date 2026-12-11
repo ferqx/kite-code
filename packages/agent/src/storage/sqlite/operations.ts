@@ -126,7 +126,7 @@ import {
 } from './execution-group-safety';
 import { callExtension } from './extension-operations';
 import { readForkNamespacePage } from './fork-namespaces';
-import { forkSession, getMessageOrigin } from './fork-operations';
+import { forkSession, getMessageOrigin, readConversationOrigins } from './fork-operations';
 import {
   prepareForkReadonlySources,
   readForkSourceMessage,
@@ -189,7 +189,12 @@ import { prepareMessageEditAttachments } from './message-edit-attachments';
 import { verifyModelBody } from './model-body';
 import { modelFirstOutput } from './model-first-output';
 import { getModelInputSnapshot, listModelInputs } from './model-input-operations';
-import { getModelOutputSnapshot, modelOutputOf, verifyModelOutput } from './model-output';
+import {
+  getModelOutputSnapshot,
+  modelOutputOf,
+  readModelOutputIndex,
+  verifyModelOutput,
+} from './model-output';
 import {
   assertMutationIntent,
   commitMutationCheck,
@@ -268,9 +273,14 @@ import {
 import { recordTrajectoryFact, type VerificationTrajectoryFact } from './trajectory-facts';
 import { openTrajectory, readTrajectoryBinding, readTrajectoryEvents } from './trajectory-reader';
 import {
+  contextObservationRevision,
+  listPendingTurnContexts,
   readForkContextSource,
+  readPendingTurnContext,
   readSavedTurnContext,
+  recordPendingTurnContext,
   saveTurnContext,
+  settlePendingTurnContext,
   turnContextModel,
 } from './turn-context-estimates';
 import {
@@ -410,6 +420,7 @@ export class SqliteOperations {
   readonly outputFileIndex: OutputFileIndex;
   readonly hasStartupWorktrees: boolean;
   readonly hasTurnContextEstimates: boolean;
+  readonly hasPendingTurnContext: boolean;
   constructor(db: Database, readOnly: boolean) {
     this.db = this.timedDatabase(db);
     this.readonly = readOnly;
@@ -419,6 +430,9 @@ export class SqliteOperations {
     this.hasTurnContextEstimates = !!this.row(
       "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_context_estimate'",
     );
+    this.hasPendingTurnContext = !!this.row(
+      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pending_turn_context'",
+    );
     this.recoveryAudit = new RecoveryAudit(this);
     this.outputFileIndex = new OutputFileIndex(this);
     if (!readOnly && this.recoveryAudit.available) this.tx(() => {});
@@ -426,6 +440,7 @@ export class SqliteOperations {
   }
   private sqlDurationMs = 0;
   private commitMs: number | undefined;
+  eventWritten = false;
   private mayWaitForWriter = false;
   private transactionFailure: Error | undefined;
   assertAvailable(): void {
@@ -484,6 +499,7 @@ export class SqliteOperations {
   resetTiming(): void {
     this.sqlDurationMs = 0;
     this.commitMs = undefined;
+    this.eventWritten = false;
   }
   getTiming(): { sqlDurationMs: number; commitMs?: number } {
     return {
@@ -838,6 +854,7 @@ export class SqliteOperations {
       recordTrajectoryFact(this, session, object, type, occurredAt, verification),
     );
     this.outputFileIndex.note(session, object, type);
+    this.eventWritten = true;
   }
   metadata() {
     const selected = drizzle(this.db)
@@ -1436,6 +1453,8 @@ export class SqliteOperations {
           this,
           args[0] as Parameters<Store['getModelOutputSnapshot']>[0],
         );
+      case 'readModelOutputIndex':
+        return readModelOutputIndex(this, args[0] as Parameters<Store['readModelOutputIndex']>[0]);
       case 'getModelInputSnapshot':
         return getModelInputSnapshot(
           this,
@@ -3071,6 +3090,28 @@ export class SqliteOperations {
         return this.sessionTokenUsage(input.expectedStoreId, input.sessionId);
       case 'getTurnContextModel':
         return turnContextModel(this, args[0] as Parameters<Store['getTurnContextModel']>[0]);
+      case 'listPendingTurnContexts':
+        return listPendingTurnContexts(
+          this,
+          args[0] as Parameters<Store['listPendingTurnContexts']>[0],
+        );
+      case 'readPendingTurnContext':
+        return readPendingTurnContext(
+          this,
+          args[0] as Parameters<Store['readPendingTurnContext']>[0],
+        );
+      case 'settlePendingTurnContext':
+        return this.tx(() =>
+          settlePendingTurnContext(
+            this,
+            args[0] as Parameters<Store['settlePendingTurnContext']>[0],
+          ),
+        );
+      case 'getContextObservationRevision':
+        return contextObservationRevision(
+          this,
+          args[0] as Parameters<Store['getContextObservationRevision']>[0],
+        );
       case 'readSavedTurnContext':
         return readSavedTurnContext(this, args[0] as Parameters<Store['readSavedTurnContext']>[0]);
       case 'readForkContextSource':
@@ -3209,6 +3250,20 @@ export class SqliteOperations {
           this.owner(input.owner, String(execution.session_id));
           if (String(execution.owner_generation) !== input.owner.generation)
             throw new AgentError('owner_changed');
+          const lane = (input as Parameters<Store['persistModelPartial']>[0]).admittedLane;
+          if (lane) {
+            if (
+              execution.run_id !== lane.runId ||
+              execution.session_id !== lane.sessionId ||
+              !['dispatching', 'running'].includes(String(execution.state)) ||
+              execution.cancel_requested ||
+              execution.dispatched !== 1n ||
+              execution.origin_store_id !== input.expectedStoreId ||
+              input.modelOutput !== undefined
+            )
+              throw new AgentError('execution_not_active');
+            this.active(input.owner, String(execution.origin_command_id), lane.runId);
+          }
           if (input.modelOutput !== undefined) {
             const output = verifyModelOutput(this, input.modelOutput, execution);
             if (output.complete) throw new AgentError('model_output_invalid');
@@ -3227,6 +3282,14 @@ export class SqliteOperations {
               : undefined
             : this.row('SELECT * FROM message WHERE id=?', id);
           const previousSource = prior ? (parse(prior.source_json) as Record<string, Json>) : null;
+          if (
+            lane &&
+            previousSource &&
+            (previousSource.modelOutput ||
+              !input.content.startsWith(String(previousSource.content ?? '')) ||
+              !(input.reasoning ?? '').startsWith(String(previousSource.reasoning ?? '')))
+          )
+            throw new AgentError('model_output_conflict');
           const firstOutput = modelFirstOutput(previousSource, input.firstOutput);
           const messageBody = {
             content: input.content,
@@ -3344,13 +3407,25 @@ export class SqliteOperations {
           ];
           const toolRows = toolIds.length
             ? this.rows(
-                `SELECT execution.*,
-              CASE WHEN COALESCE(length(CAST(result_json AS BLOB)), 0)
+                `WITH candidates AS (
+               SELECT execution.*, CASE WHEN COALESCE(length(CAST(result_json AS BLOB)), 0)
                 + COALESCE(length(CAST(intent_json AS BLOB)), 0)
-                + COALESCE(length(CAST(decision_source_json AS BLOB)), 0) > ? THEN 1 END AS deferred,
-              CASE WHEN length(CAST(result_json AS BLOB)) > ? THEN NULL ELSE result_json END AS bounded_result
-             FROM execution WHERE kind='tool' AND id IN (${toolIds.map(() => '?').join(',')})`,
-                96 * 1024,
+                 + COALESCE(length(CAST(decision_source_json AS BLOB)), 0) > ? THEN 1 END AS deferred
+               FROM execution WHERE kind='tool' AND id IN (${toolIds.map(() => '?').join(',')})
+               ) SELECT id, session_id, run_id, origin_command_id, origin_store_id,
+                 root_work_command_id, root_work_seq, parent_execution_id, child_session_id,
+                 cancel_with_parent, step_id, call_id, attempt, kind, adapter_id,
+                 definition_version, state, owner_generation, cancel_requested_at, result_revision,
+                 interaction_binding_json, dispatched, dispatch_authorization_json,
+                 after_turn_json, child_configuration_json, reference_json, recovery_manifest_json,
+                 requirements_json, delivery, delivery_reason, delivery_target_session_id,
+                 context_selection_id, deferred,
+                 CASE WHEN NOT deferred OR deferred IS NULL THEN intent_json ELSE 'null' END AS intent_json,
+                 CASE WHEN NOT deferred OR deferred IS NULL THEN decision_source_json ELSE 'null' END AS decision_source_json,
+                 CASE WHEN NOT deferred OR deferred IS NULL THEN result_json END AS result_json,
+                 CASE WHEN json_type(decision_source_json,'$.modelExecutionId')='text'
+                   THEN json_extract(decision_source_json,'$.modelExecutionId') END AS source_model_id
+               FROM candidates`,
                 96 * 1024,
                 ...toolIds,
               )
@@ -3358,37 +3433,27 @@ export class SqliteOperations {
           const tools: ExecutionRecord[] = [];
           const deferredTools: ExecutionRecord[] = [];
           for (const row of toolRows) {
-            if (row.deferred) {
-              deferredTools.push(
-                this.execution({
-                  ...row,
-                  intent_json: 'null',
-                  result_json: null,
-                  decision_source_json: 'null',
-                }),
-              );
-            } else tools.push(this.execution({ ...row, result_json: row.bounded_result ?? null }));
+            (row.deferred ? deferredTools : tools).push(this.execution(row));
           }
+          const assistantSources = messages.flatMap((message) =>
+            message.role === 'assistant' && message.sourceIds?.length === 1
+              ? message.sourceIds
+              : [],
+          );
           const modelIds = [
             ...new Set([
-              ...messages.flatMap((message) =>
-                message.role === 'assistant' && message.sourceIds?.length === 1
-                  ? message.sourceIds
-                  : [],
+              ...assistantSources,
+              ...toolRows.flatMap(({ source_model_id }) =>
+                typeof source_model_id === 'string' ? [source_model_id] : [],
               ),
-              ...toolRows.flatMap((row) => {
-                const decision = parse(row.decision_source_json) as {
-                  modelExecutionId?: unknown;
-                } | null;
-                return typeof decision?.modelExecutionId === 'string'
-                  ? [decision.modelExecutionId]
-                  : [];
-              }),
             ]),
           ];
           const models = modelIds.length
             ? this.rows(
-                `SELECT execution.*, ${agentSpawnCalls}
+                `SELECT id, session_id, run_id, origin_store_id, root_work_command_id,
+                  root_work_seq, parent_execution_id, child_session_id, cancel_with_parent,
+                  call_id, kind, adapter_id, definition_version, state, cancel_requested_at,
+                  result_revision, delivery, delivery_reason, ${agentSpawnCalls}
               FROM execution WHERE kind='model' AND session_id=?
               AND id IN (${modelIds.map(() => '?').join(',')}) ORDER BY rowid`,
                 read.expectedStoreId,
@@ -3398,6 +3463,16 @@ export class SqliteOperations {
                 const batches = agentSpawnBatches(row.agent_spawn_calls);
                 return batches ? [this.executionState(row, { agentSpawnBatches: batches })] : [];
               })
+            : [];
+          const humanInputSources = [...new Set(assistantSources)];
+          const humanInputModels = humanInputSources.length
+            ? this.rows(
+                `SELECT * FROM execution WHERE session_id=?
+                  AND id IN (${humanInputSources.map(() => '?').join(',')})
+                  AND json_type(decision_source_json, '$.humanInputInterpretation') IS NOT NULL`,
+                selected.id,
+                ...humanInputSources,
+              ).map((row) => this.execution(row))
             : [];
           const runIds = [
             ...new Set(
@@ -3429,6 +3504,18 @@ export class SqliteOperations {
               ).map(interactionRecord)
             : [];
           const { storeId, lastChangeCursor: snapshotCursor } = this.metadata();
+          const origins =
+            read.messageSubjectId === undefined
+              ? undefined
+              : readConversationOrigins(
+                  this,
+                  {
+                    expectedStoreId: storeId,
+                    sessionId: selected.id,
+                    subjectId: read.messageSubjectId,
+                  },
+                  [...messages, ...openingInputs],
+                );
           const outputs =
             read.outputSubjectId === undefined
               ? undefined
@@ -3442,10 +3529,12 @@ export class SqliteOperations {
             hasEarlier,
             messages,
             openingInputs,
+            ...(origins === undefined ? {} : { origins }),
             runs,
             tools,
             deferredTools,
             models,
+            humanInputModels,
             reviews,
             ...(outputs ? { outputs } : {}),
           };
@@ -3867,12 +3956,16 @@ export class SqliteOperations {
         throw new AgentError('unsupported_store_operation');
     }
   }
-  sessionTokenUsage(expectedStoreId: string, sessionId: string) {
+  sessionTokenUsage(expectedStoreId: string, sessionId: string, throughCursor?: string) {
     this.identity(expectedStoreId);
     const rows = this.rows(
-      "SELECT json_extract(result_json,'$.usage') AS usage_json FROM execution WHERE session_id=? AND origin_store_id=? AND kind='model' AND state IN ('succeeded','failed','cancelled','outcome_unknown') ORDER BY rowid",
+      `SELECT json_extract(result_json,'$.usage') AS usage_json FROM execution
+       WHERE session_id=? AND origin_store_id=? AND kind='model'
+       AND state IN ('succeeded','failed','cancelled','outcome_unknown')
+       ${throughCursor === undefined ? '' : 'AND (completed_cursor IS NULL OR completed_cursor<=?)'} ORDER BY rowid`,
       sessionId,
       expectedStoreId,
+      ...(throughCursor === undefined ? [] : [BigInt(throughCursor)]),
     );
     return recordedTokenUsage(
       rows.map((row) => (row.usage_json ? parse(row.usage_json) : undefined)),
@@ -3943,6 +4036,14 @@ export class SqliteOperations {
     const turnContext = input.turnContext;
     if (turnContext && turnContext.contextSelectionId === run.context_selection_id)
       saveTurnContext(this, input.expectedStoreId, input.runId, turnContext);
+    else if (input.deferTurnContext)
+      recordPendingTurnContext(
+        this,
+        input.expectedStoreId,
+        input.runId,
+        String(run.session_id),
+        String(run.context_selection_id),
+      );
     return this.runRecord(this.row('SELECT * FROM run WHERE id=?', input.runId)!);
   }
   /** Shared by ordinary and provisional creation. Callers own the write transaction. */

@@ -46,14 +46,6 @@ import {
 } from '../src/native-draft-flush-bridge';
 import { nativeGlobalDialogActiveChannel } from '../src/native-global-dialog-bridge';
 import {
-  isNativeImageDisplayId,
-  isNativeImageDisplayRequest,
-  isNativeImageDisplayResultForRequest,
-  type NativeImageDisplayBridge,
-  nativeImageDisplayCancelChannel,
-  nativeImageDisplayChannel,
-} from '../src/native-image-display-bridge';
-import {
   isNativeImageGalleryAction,
   isNativeImageGalleryPresentation,
   type NativeImageGalleryBridge,
@@ -124,6 +116,7 @@ import {
   type NativeTrajectoryFileReply,
   nativeTrajectoryFileChannel,
 } from '../src/native-trajectory-file-bridge';
+import { nativeImageDisplayBridge } from './image-display-client';
 
 type BrowserLayoutReply = NativeBrowserReply;
 let modalRoot: HTMLElement | undefined;
@@ -246,25 +239,7 @@ const previewMenu: PreviewMenuBridge = {
   close: (id) => ipcRenderer.send(previewMenuCloseChannel, id),
 };
 contextBridge.exposeInMainWorld('kitePreviewMenu', previewMenu);
-const imageDisplay: NativeImageDisplayBridge = {
-  async render(request) {
-    if (!isNativeImageDisplayRequest(request)) throw Error('native_image_display_invalid');
-    const reply = await ipcRenderer.invoke(nativeImageDisplayChannel, request);
-    if (
-      reply?.ok === false &&
-      typeof reply.code === 'string' &&
-      /^native_image_display_[a-z_]+$/.test(reply.code)
-    )
-      return reply;
-    if (reply?.ok !== true || !isNativeImageDisplayResultForRequest(reply.value, request))
-      throw Error('native_image_display_output_invalid');
-    return reply;
-  },
-  cancel(id) {
-    if (isNativeImageDisplayId(id)) ipcRenderer.send(nativeImageDisplayCancelChannel, id);
-  },
-};
-contextBridge.exposeInMainWorld('kiteNativeImageDisplay', imageDisplay);
+contextBridge.exposeInMainWorld('kiteNativeImageDisplay', nativeImageDisplayBridge());
 function readBrowserLayoutReply(reply: BrowserLayoutReply) {
   if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });
   if (reply.value !== null && !isNativeBrowserState(reply.value))

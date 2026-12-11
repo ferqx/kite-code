@@ -1071,7 +1071,7 @@ for (const preaccepted of [false, true]) {
         request: { kind: 'run.start' as const, content: 'New independent task' },
       };
       if (preaccepted) await f.store.acceptCommand(input);
-      f.db.run("UPDATE execution SET state='outcome_unknown' WHERE id='tool'");
+      f.db.run("UPDATE execution SET state='running',dispatched=1 WHERE id='tool'");
       await f.store.reconcileSession({ ...f.input, commandId: 'reconcile' });
       const original = await f.store.getExecution('tool');
       expect(original?.status).toBe('outcome_unknown');
@@ -1089,6 +1089,41 @@ for (const preaccepted of [false, true]) {
       );
       expect(added.map(({ kind }) => kind)).toEqual(['model']);
       expect(added[0]?.runId).not.toBe(f.run.id);
+      const view = await runtime.getView('s');
+      const reply = view.messages.find((message) => message.sourceIds?.includes(added[0]!.id))!;
+      expect(reply).toMatchObject({ role: 'assistant', status: 'complete' });
+      const request = {
+        expectedStoreId: input.expectedStoreId,
+        sessionId: 's',
+        subjectId: 'owner',
+      };
+      const estimate = await runtime.readContextEstimate({
+        ...request,
+        executionId: added[0]!.id,
+        includeBreakdown: true,
+      });
+      expect(estimate.breakdown?.messages).toBeGreaterThan(0);
+      const fork = {
+        expectedStoreId: input.expectedStoreId,
+        expectedContextSelectionId: view.session.contextSelectionId,
+        sourceSessionId: 's',
+        subjectId: 'owner',
+        newSessionId: 'current-fork',
+        commandId: 'fork',
+        title: 'historical-fork',
+      };
+      const current = await runtime.forkSession(fork);
+      expect(current.session.id).toBe(fork.newSessionId);
+      const branch = await runtime.forkSession({
+        ...fork,
+        commandId: 'fork-reply',
+        newSessionId: 'historical-fork',
+        boundary: { messageId: reply.id, seq: reply.seq },
+      });
+      expect(branch.session.id).toBe('historical-fork');
+      expect((await f.store.listMessages(branch.session.id)).at(-1)?.content).toBe('new');
+      expect(await f.store.getExecution('tool')).toEqual(original);
+      expect(calls).toBe(1);
     } finally {
       await runtime.close();
       await f.close();
