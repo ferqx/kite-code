@@ -1,3 +1,5 @@
+import { ArrowLeft01Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 import { useId, useLayoutEffect, useRef } from 'react';
 import { ScrollArea } from './components/ui/scroll-area';
 import { ScheduledTaskHistory } from './ScheduledTaskHistory';
@@ -38,6 +40,7 @@ export function ScheduledTaskDetails({
             onBack();
           }}
         >
+          <HugeiconsIcon icon={ArrowLeft01Icon} size={14} aria-hidden="true" />
           返回定时任务
         </a>
         <header className="scheduled-detail-header">

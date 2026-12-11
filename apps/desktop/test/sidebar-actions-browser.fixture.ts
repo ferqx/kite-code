@@ -904,9 +904,14 @@ export async function verifyPageNavigation(
       await forward.click();
       await expect(detailHeading).toBeFocused();
       const returnToTasks = details.getByRole('link', { name: '返回定时任务' });
+      const returnArrow = returnToTasks.locator('svg');
       await expect(returnToTasks).toHaveCSS('padding-inline-start', '0px');
-      await expect(returnToTasks).toHaveCSS('text-decoration-line', 'underline');
-      assert.equal((await horizontalBounds(returnToTasks)).left, listEdges.left);
+      await expect(returnToTasks).toHaveCSS('text-decoration-line', 'none');
+      await expect(returnArrow).toBeVisible();
+      await expect(returnArrow).toHaveAttribute('aria-hidden', 'true');
+      const returnEdges = await horizontalBounds(returnToTasks);
+      assert.equal(returnEdges.left, (await horizontalBounds(detailHeading)).left);
+      assert.equal((await horizontalBounds(returnArrow)).left, returnEdges.left);
       await page.screenshot({ path: path.join(artifact, `scheduled-detail-${platform}.png`) });
       await page.keyboard.press('Shift+Tab');
       await expect(returnToTasks).toBeFocused();

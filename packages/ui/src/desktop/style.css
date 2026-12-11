@@ -2914,12 +2914,12 @@ body {
 .kite-client .scheduled-back-link {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   min-block-size: 32px;
   color: var(--foreground);
   font-size: 13px;
   line-height: 18px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 .kite-client .scheduled-back-link:focus-visible {
   outline: 2px solid var(--ring);
