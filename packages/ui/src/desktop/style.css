@@ -2911,6 +2911,20 @@ body {
   padding-block: 20px 32px;
   overflow-wrap: anywhere;
 }
+.kite-client .scheduled-back-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 32px;
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 18px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.kite-client .scheduled-back-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 .kite-client .scheduled-detail-header {
   display: flex;
   flex-wrap: wrap;

@@ -40,6 +40,10 @@ export type ScheduledTaskMutation = void | Promise<void>;
 export interface ScheduledTasksProps {
   readonly tasks: readonly ScheduledTaskSummary[];
   readonly workspaces: readonly WorkspaceSummary[];
+  readonly detailNavigation?: {
+    readonly taskId?: string;
+    readonly onChange: (taskId: string | undefined) => void;
+  };
   readonly loading?: boolean;
   readonly error?: string;
   readonly modelError?: string;

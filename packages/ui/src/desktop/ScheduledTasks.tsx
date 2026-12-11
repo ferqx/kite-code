@@ -34,6 +34,7 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
   const searchId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLElement>(null);
   const [dialogHost, setDialogHost] = useState<HTMLElement | null>(null);
   const attachSurface = useCallback((node: HTMLDivElement | null) => {
     setDialogHost(
@@ -44,19 +45,28 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
   }, []);
   const [editor, setEditor] = useState<Editor>();
   const editorFocusOwner = useRef<Editor>(undefined);
-  const [taskId, setTaskId] = useState<string>();
-  const detailTrigger = useRef<HTMLButtonElement>(null);
+  const [localTaskId, setLocalTaskId] = useState<string>();
+  const { detailNavigation } = props;
+  const taskId = detailNavigation ? detailNavigation.taskId : localTaskId;
+  const changeTask = detailNavigation?.onChange ?? setLocalTaskId;
+  const controlledDetail = detailNavigation !== undefined;
+  const previousDetail = useRef<string>(undefined);
   const selectedTask = props.tasks.find((task) => task.id === taskId);
-  const restoreFocus = useCallback((origin: HTMLButtonElement | null) => {
+  const selectedId = selectedTask?.id;
+  const restoreFocus = useCallback((origin?: HTMLButtonElement) => {
     (origin?.isConnected ? origin : title.current)?.focus({ preventScroll: true });
   }, []);
   useLayoutEffect(() => {
-    if (selectedTask || !detailTrigger.current) return;
-    const origin = detailTrigger.current;
-    detailTrigger.current = null;
-    setTaskId(undefined);
-    if (!editorFocusOwner.current) restoreFocus(origin);
-  }, [selectedTask, restoreFocus]);
+    const previousId = previousDetail.current;
+    previousDetail.current = selectedId;
+    if (selectedId !== undefined || previousId === undefined) return;
+    if (!controlledDetail) setLocalTaskId(undefined);
+    if (editorFocusOwner.current) return;
+    const origin = Array.from(
+      list.current?.querySelectorAll<HTMLButtonElement>('[data-scheduled-task-id]') ?? [],
+    ).find((button) => button.dataset.scheduledTaskId === previousId);
+    restoreFocus(origin);
+  }, [selectedId, controlledDetail, restoreFocus]);
   const [filter, setFilter] = useState<'all' | 'active' | 'paused'>('all');
   const [search, setSearch] = useState('');
   const query = search.trim().toLocaleLowerCase();
@@ -85,17 +95,14 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
         </p>
       )}
       {visible.length ? (
-        <section className="scheduled-list" aria-label="定时任务列表">
+        <section ref={list} className="scheduled-list" aria-label="定时任务列表">
           {visible.map((task) => (
             <ScheduledTaskCard
               key={task.id}
               task={task}
               props={props}
               onEditTask={(task, trigger) => openEditor(trigger, task)}
-              onOpenTask={(task, trigger) => {
-                detailTrigger.current = trigger;
-                setTaskId(task.id);
-              }}
+              onOpenTask={changeTask}
             />
           ))}
         </section>
@@ -209,7 +216,8 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
           <ScheduledTaskDetails
             key={selectedTask.id}
             task={selectedTask}
-            onBack={() => setTaskId(undefined)}
+            backHref={`#${titleId}`}
+            onBack={() => changeTask(undefined)}
             onEdit={
               props.onUpdate && selectedTask.draft
                 ? (trigger) => openEditor(trigger, selectedTask)

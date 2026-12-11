@@ -3,7 +3,8 @@ import { useLayoutEffect, useState } from 'react';
 type NativePageRoute =
   | { kind: 'conversation'; id: string }
   | { kind: 'new'; id: string }
-  | { kind: 'scheduled' | 'plugins' | 'outputLibrary'; id?: undefined };
+  | { kind: 'scheduled'; id?: string }
+  | { kind: 'plugins' | 'outputLibrary'; id?: undefined };
 
 type Entry = { route: NativePageRoute; intent: number };
 type PageHistory = { storeId?: string; entries: Entry[]; index: number };
@@ -22,11 +23,13 @@ export function useNativePageHistory(
   useLayoutEffect(() => {
     if (!storeId) return;
     const route =
-      kind === 'scheduled' || kind === 'plugins' || kind === 'outputLibrary'
-        ? { kind }
-        : id !== undefined
-          ? { kind, id }
-          : undefined;
+      kind === 'scheduled'
+        ? { kind, id }
+        : kind === 'plugins' || kind === 'outputLibrary'
+          ? { kind }
+          : id !== undefined
+            ? { kind, id }
+            : undefined;
     if (!route) return;
     const entry = { route, intent };
     setHistory((current) => {
@@ -36,10 +39,12 @@ export function useNativePageHistory(
       if (samePage && previous.intent === intent) return current;
       // Project selection updates the new-conversation page. Its first submission
       // replaces that page when the saved conversation takes over the same intent.
+      // A schedule refresh can also replace a removed task detail with its list.
       if (
         samePage ||
         (previous.route.kind === 'new' &&
-          (kind === 'new' || (kind === 'conversation' && previous.intent === intent)))
+          (kind === 'new' || (kind === 'conversation' && previous.intent === intent))) ||
+        (previous.route.kind === 'scheduled' && kind === 'scheduled' && previous.intent === intent)
       ) {
         return {
           ...current,

@@ -110,7 +110,9 @@ async function render(element: React.ReactNode) {
 }
 async function click(label: string) {
   const button = [
-    ...document.querySelectorAll<HTMLElement>('button, [role="menuitem"], [role="menuitemradio"]'),
+    ...document.querySelectorAll<HTMLElement>(
+      'button, a[href], [role="menuitem"], [role="menuitemradio"]',
+    ),
   ].find((item) => item.textContent === label || item.getAttribute('aria-label') === label);
   expect(button).toBeDefined();
   await act(async () => {

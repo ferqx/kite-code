@@ -584,6 +584,7 @@ function NativeDesktopContent({
   const browserDrafts = useRef(new Map<string, string>());
   const agentBrowserPresentation = useRef(new AgentBrowserPresentation());
   const [primaryUtility, setPrimaryUtility] = useState<'scheduled' | 'plugins' | 'outputLibrary'>();
+  const [scheduledDetail, setScheduledDetail] = useState<{ storeId: string; taskId: string }>();
   const marketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
   const focusMarketplaceSearch = useRef(false);
   const [libraryView, setLibraryView] = useState<LibraryView>({
@@ -2687,18 +2688,6 @@ function NativeDesktopContent({
     frame.pendingSessionId === selected.current
       ? { storeId: directory.storeId, sessionId: frame.pendingSessionId }
       : undefined);
-  const pageHistory = useNativePageHistory(
-    nativeWindow && startup === 'ready' ? searchStore : undefined,
-    primaryUtility ?? (preparationPage ? 'new' : 'conversation'),
-    utilityView
-      ? undefined
-      : preparationPage
-        ? newWorkspace
-        : (worktreeInSession?.sessionId ??
-          frame.pendingSessionId ??
-          (selection?.storeId === searchStore ? selection?.session.id : undefined)),
-    pageIntent.current,
-  );
   const verifiedBrowserRestore = useRef('');
   const freshBrowserRestore = useRef('');
   const browserRestoreCandidate =
@@ -4910,13 +4899,26 @@ function NativeDesktopContent({
     }
   }
   function openScheduledTasks() {
-    guardPluginNavigation(showScheduledTasks);
+    guardPluginNavigation(() => showScheduledTasks());
   }
-  function showScheduledTasks() {
+  function changeScheduledDetail(taskId: string | undefined) {
+    if (taskId === undefined) {
+      const list = pageHistory.destination(
+        -1,
+        (route) => route.kind === 'scheduled' && route.id === undefined,
+      );
+      if (list) pageHistory.move(list.index);
+    }
+    showScheduledTasks(taskId);
+  }
+  function showScheduledTasks(taskId?: string) {
     pageIntent.current++;
     setPreparedModels(undefined);
     setToolsOpen(false);
     setAgentBrowserOpen(false);
+    setScheduledDetail(
+      taskId !== undefined && searchStore ? { storeId: searchStore, taskId } : undefined,
+    );
     setPrimaryUtility('scheduled');
   }
   function openPlugins() {
@@ -5076,6 +5078,8 @@ function NativeDesktopContent({
           (route.id === projectlessDraftWorkspace && !!directory.canStartProjectless) ||
           directory.workspaces.some((workspace) => workspace.id === route.id)
         );
+      if (route.kind === 'scheduled' && route.id !== undefined)
+        return scheduledTaskProps.tasks.some((task) => task.id === route.id);
       return true;
     });
     if (!destination) return;
@@ -5087,7 +5091,7 @@ function NativeDesktopContent({
         else if (route.kind === 'new') beginConversation(route.id || undefined);
         else if (route.kind === 'plugins') openPlugins();
         else if (route.kind === 'outputLibrary') openOutputLibrary();
-        else showScheduledTasks();
+        else showScheduledTasks(route.id);
       });
   }
   async function acceptWorkspaceRemoval(value: NativeResult) {
@@ -9817,6 +9821,31 @@ function NativeDesktopContent({
       }
     },
   });
+  const scheduledDetailId =
+    primaryUtility === 'scheduled' &&
+    scheduledDetail &&
+    scheduledDetail.storeId === searchStore &&
+    scheduledTaskProps.tasks.some((task) => task.id === scheduledDetail.taskId)
+      ? scheduledDetail.taskId
+      : undefined;
+  useLayoutEffect(() => {
+    if (primaryUtility === 'scheduled' && scheduledDetail && scheduledDetailId === undefined) {
+      scheduledOpenPage.current = undefined;
+      setScheduledDetail(undefined);
+    }
+  }, [primaryUtility, scheduledDetail, scheduledDetailId]);
+  const pageHistory = useNativePageHistory(
+    nativeWindow && startup === 'ready' ? searchStore : undefined,
+    primaryUtility ?? (preparationPage ? 'new' : 'conversation'),
+    utilityView
+      ? scheduledDetailId
+      : preparationPage
+        ? newWorkspace
+        : (worktreeInSession?.sessionId ??
+          frame.pendingSessionId ??
+          (selection?.storeId === searchStore ? selection?.session.id : undefined)),
+    pageIntent.current,
+  );
   const isEditingMessage = (id: string) => messageEditor.draft?.messageId === id;
   const renderNativeAttachments: NonNullable<SessionPageProps['renderMessageAttachments']> = (
     model,
@@ -11859,7 +11888,14 @@ function NativeDesktopContent({
             }
           : undefined
       }
-      scheduledTasks={primaryUtility === 'scheduled' ? scheduledTaskProps : undefined}
+      scheduledTasks={
+        primaryUtility === 'scheduled'
+          ? {
+              ...scheduledTaskProps,
+              detailNavigation: { taskId: scheduledDetailId, onChange: changeScheduledDetail },
+            }
+          : undefined
+      }
       outputLibraryPage={
         primaryUtility === 'outputLibrary' ? (
           <NativeOutputLibrary

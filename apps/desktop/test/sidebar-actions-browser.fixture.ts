@@ -615,6 +615,7 @@ export async function verifyPageNavigation(
 
       await page.evaluate(() => {
         const scheduledBorders: string[] = [];
+        const taskViewIssues: string[] = [];
         const frames: {
           title: string;
           x: number;
@@ -646,6 +647,12 @@ export async function verifyPageNavigation(
           const windowContent = document.querySelector('.native-window-content');
           const searches = document.querySelectorAll('button[aria-label="搜索会话"]');
           if (document.querySelector('main.scheduled-tasks-page') && toolbar && windowContent) {
+            const taskTitles = document.querySelectorAll(
+              '.scheduled-scroll:not([inert]) .scheduled-page h1, .scheduled-detail h1',
+            );
+            if (taskTitles.length !== 1) taskViewIssues.push(`Task views: ${taskTitles.length}`);
+            const toast = document.querySelector('.native-toast-card')?.textContent;
+            if (toast) taskViewIssues.push(toast);
             if (document.documentElement.dataset.platform === 'macos') {
               const header = document.querySelector('.client-main-panel > .session-header');
               scheduledBorders.push(header ? getComputedStyle(header).boxShadow : 'missing header');
@@ -713,7 +720,7 @@ export async function verifyPageNavigation(
         Reflect.set(window, 'navigationFrames', () => {
           cancelAnimationFrame(frame);
           clearTimeout(timer);
-          return { frames, scheduledBorders };
+          return { frames, scheduledBorders, taskViewIssues };
         });
       });
       if (platform === 'windows') {
@@ -868,6 +875,7 @@ export async function verifyPageNavigation(
       await page.screenshot({ path: path.join(artifact, `scheduled-titlebar-${platform}.png`) });
 
       await pausedTasks.click();
+      await taskSearch.fill('整理每周进展');
       const task = taskList.getByRole('button', { name: '每周报告', exact: true });
       const horizontalBounds = (element: Locator) =>
         element.evaluate((node) => {
@@ -875,20 +883,66 @@ export async function verifyPageNavigation(
           return { left, right };
         });
       const listEdges = await horizontalBounds(taskList);
+      const taskViewport = page.locator(
+        '.scheduled-surface > .scheduled-scroll [data-slot="scroll-area-viewport"]',
+      );
+      await task.scrollIntoViewIfNeeded();
+      const listScroll = await taskViewport.evaluate((viewport) => viewport.scrollTop);
+      assert.ok(listScroll > 0);
       await task.press('Enter');
       const details = page.getByRole('region', { name: '每周报告', exact: true });
-      await expect(details.getByRole('heading', { name: '每周报告' })).toBeFocused();
+      const detailHeading = details.getByRole('heading', { name: '每周报告', exact: true });
+      await expect(detailHeading).toBeFocused();
       assert.deepEqual(await horizontalBounds(details), listEdges);
-      const returnToTasks = details.getByRole('button', { name: '返回定时任务' });
-      await expect(returnToTasks).toHaveAttribute('data-slot', 'button');
-      await expect(returnToTasks).toHaveAttribute('data-variant', 'ghost');
-      await expect(returnToTasks).toHaveCSS('padding-inline-start', '10px');
-      await expectNavigationAlignment(returnToTasks);
-      await returnToTasks.press('Enter');
+      await expect(forward).toBeDisabled();
+      await back.click();
+      await expect(task).toBeFocused();
+      await expect(taskSearch).toHaveValue('整理每周进展');
+      await expect(taskViewport).toHaveJSProperty('scrollTop', listScroll);
+      await expect(pausedTasks).toHaveAttribute('aria-selected', 'true');
+      await expect(details).toHaveCount(0);
+      await forward.click();
+      await expect(detailHeading).toBeFocused();
+      const returnToTasks = details.getByRole('link', { name: '返回定时任务' });
+      await expect(returnToTasks).toHaveCSS('padding-inline-start', '0px');
+      await expect(returnToTasks).toHaveCSS('text-decoration-line', 'underline');
+      assert.equal((await horizontalBounds(returnToTasks)).left, listEdges.left);
+      await page.screenshot({ path: path.join(artifact, `scheduled-detail-${platform}.png`) });
+      await page.keyboard.press('Shift+Tab');
+      await expect(returnToTasks).toBeFocused();
+      await expect(returnToTasks).toHaveCSS('outline-style', 'solid');
+      await page.keyboard.press('Enter');
       await expect(details).toHaveCount(0);
       await expect(task).toBeFocused();
       await expect(pausedTasks).toHaveAttribute('aria-selected', 'true');
+      await expect(taskSearch).toHaveValue('整理每周进展');
+      await expect(taskViewport).toHaveJSProperty('scrollTop', listScroll);
+      await expect(forward).toBeEnabled();
+
+      await taskSearch.fill('整理每月进展');
+      const monthlyTask = taskList.getByRole('button', { name: '每月报告', exact: true });
+      const monthlyHeading = page.getByRole('heading', { name: '每月报告', exact: true });
+      await monthlyTask.click();
+      await expect(monthlyHeading).toBeFocused();
+      await expect(forward).toBeDisabled();
+      await back.click();
+      await expect(monthlyTask).toBeFocused();
+      await forward.click();
+      await expect(monthlyHeading).toBeFocused();
+      await back.click();
+      await expect(forward).toBeEnabled();
+      await taskList.getByRole('button', { name: '每月报告的更多操作' }).click();
+      await page.getByRole('menuitem', { name: '删除', exact: true }).click();
+      await page
+        .getByRole('group', { name: '确认删除定时任务' })
+        .getByRole('button', { name: '删除', exact: true })
+        .click();
+      await expect(monthlyTask).toHaveCount(0);
+      await expect(forward).toBeDisabled();
+      await taskSearch.clear();
       await allTasks.click();
+      await task.click();
+      await returnToTasks.click();
 
       const create = page.getByRole('button', { name: '新建', exact: true });
       const dialog = page.getByRole('dialog', { name: '新建定时任务' });
@@ -986,12 +1040,30 @@ export async function verifyPageNavigation(
       await forward.click();
       await expect(taskTitle).toBeVisible();
       await expect(title).toHaveCount(0);
+      await forward.click();
+      await expect(detailHeading).toBeFocused();
       await expect(forward).toBeDisabled();
-      const { frames: capturedFrames, scheduledBorders } = await page.evaluate(() =>
-        Reflect.get(window, 'navigationFrames')(),
-      );
+      await page.evaluate(() => window.sessionShellFixture.hold());
+      const openRun = details.getByRole('button', { name: '打开会话' });
+      await openRun.click();
+      await page.waitForFunction(() => window.sessionShellFixture.pending('selection') === 1);
+      await expect(detailHeading).toBeVisible();
+      await expect(openRun).toBeDisabled();
+      await page.evaluate(() => window.sessionShellFixture.resume());
+      await expect(content('b')).toBeVisible();
+      await back.click();
+      await expect(detailHeading).toBeFocused();
+      await expect(forward).toBeEnabled();
+      await returnToTasks.click();
+      await expect(taskTitle).toBeVisible();
+      const {
+        frames: capturedFrames,
+        scheduledBorders,
+        taskViewIssues,
+      } = await page.evaluate(() => Reflect.get(window, 'navigationFrames')());
       assert.ok(scheduledBorders.length > 0);
       assert.deepEqual([...new Set(scheduledBorders)], [platform === 'macos' ? 'none' : '0px']);
+      assert.deepEqual([...new Set(taskViewIssues)], []);
       const frames = capturedFrames as {
         title: string;
         x: number;

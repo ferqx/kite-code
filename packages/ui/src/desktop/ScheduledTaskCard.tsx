@@ -38,7 +38,7 @@ export function ScheduledTaskCard({
   task: ScheduledTaskSummary;
   props: ScheduledTasksProps;
   onEditTask: (task: ScheduledTaskSummary, trigger: HTMLButtonElement) => void;
-  onOpenTask: (task: ScheduledTaskSummary, trigger: HTMLButtonElement) => void;
+  onOpenTask: (id: string) => void;
 }) {
   const { onRunNow, onToggle, onDelete } = props;
   const canEdit = !!props.onUpdate && !!task.draft;
@@ -79,8 +79,9 @@ export function ScheduledTaskCard({
             <NativeButton
               type="button"
               className="scheduled-card-open"
+              data-scheduled-task-id={task.id}
               title={task.name}
-              onClick={(event) => onOpenTask(task, event.currentTarget)}
+              onClick={() => onOpenTask(task.id)}
             >
               {task.name}
             </NativeButton>

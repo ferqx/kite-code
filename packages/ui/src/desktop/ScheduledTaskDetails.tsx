@@ -1,7 +1,4 @@
-import { ArrowLeft01Icon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
 import { useId, useLayoutEffect, useRef } from 'react';
-import { Button as ShadcnButton } from './components/ui/button';
 import { ScrollArea } from './components/ui/scroll-area';
 import { ScheduledTaskHistory } from './ScheduledTaskHistory';
 import type { ScheduledTaskSummary, ScheduledTasksProps } from './scheduled-task-types';
@@ -9,11 +6,13 @@ import { Button } from './ui';
 
 export function ScheduledTaskDetails({
   task,
+  backHref,
   onBack,
   onEdit,
   onOpenRun,
 }: {
   task: ScheduledTaskSummary;
+  backHref: string;
   onBack: () => void;
   onEdit?: (trigger: HTMLButtonElement) => void;
   onOpenRun?: ScheduledTasksProps['onOpenRun'];
@@ -31,10 +30,16 @@ export function ScheduledTaskDetails({
       viewportClassName="utility-page-scrollbar"
     >
       <section className="scheduled-detail utility-page-content" aria-labelledby={headingId}>
-        <ShadcnButton variant="ghost" size="sm" onClick={onBack}>
-          <HugeiconsIcon icon={ArrowLeft01Icon} data-icon="inline-start" aria-hidden="true" />
+        <a
+          className="scheduled-back-link"
+          href={backHref}
+          onClick={(event) => {
+            event.preventDefault();
+            onBack();
+          }}
+        >
           返回定时任务
-        </ShadcnButton>
+        </a>
         <header className="scheduled-detail-header">
           <h1 id={headingId} ref={heading} tabIndex={-1}>
             {task.name}

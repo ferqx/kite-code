@@ -34,6 +34,7 @@ export function sessionSwitchBridge(
     ) => Promise<void>;
     initialSelection?: boolean;
     holdDraft?: boolean;
+    saveDrafts?: boolean;
     worktreeNavigation?: boolean;
     manageSessions?: boolean;
     sessionSidebar?: boolean;
@@ -530,7 +531,8 @@ export function sessionSwitchBridge(
           return options.holdDraft ? wait('draft', () => draft) : draft;
         }
         case 'draft.write': {
-          if (!options.manageSessions && !options.worktreeNavigation) return null;
+          if (!options.saveDrafts && !options.manageSessions && !options.worktreeNavigation)
+            return null;
           const prior = savedDrafts.get(request.sessionId);
           if (request.revision !== (prior?.revision ?? 1)) throw Error('draft_revision_conflict');
           const draft: NativeDraft = {

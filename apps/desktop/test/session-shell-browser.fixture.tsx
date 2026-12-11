@@ -60,6 +60,7 @@ export const control = sessionSwitchBridge({
     ? { a: 'high', b: 'low' }
     : undefined,
   holdDraft: new URL(location.href).searchParams.has('model-navigation'),
+  saveDrafts: pageNavigation,
   protocol: 'chat-completions',
   modelNames: { b: 'Model B Extended Reasoning Route' },
   replyParagraphs:
@@ -119,6 +120,28 @@ Object.defineProperty(window, 'kiteNative', { value: control.bridge });
 window.sessionShellFixture = control;
 if (new URL(location.href).searchParams.has('utility-layout')) {
   const request = control.bridge.request.bind(control.bridge);
+  const weeklyReport = {
+    id: 'weekly-report',
+    name: '每周报告',
+    prompt: '整理每周进展',
+    workspaceId: 'w',
+    modelId: 'a',
+    storeId: 'store',
+    enabled: false,
+    nextRunAt: null,
+    createdAt: 1,
+    updatedAt: 1,
+    schedule: { frequency: 'weekdays' as const, time: '09:00', timeZone: 'UTC' },
+  };
+  let tasks = [
+    ...Array.from({ length: 8 }, (_, index) => ({
+      ...weeklyReport,
+      id: `weekly-archive-${index + 1}`,
+      name: `每周归档 ${index + 1}`,
+    })),
+    weeklyReport,
+    { ...weeklyReport, id: 'monthly-report', name: '每月报告', prompt: '整理每月进展' },
+  ];
   control.bridge.request = async (input) => {
     if (input.method === 'outputs.library') {
       await request(input);
@@ -191,25 +214,25 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
         total: entries.length,
       };
     }
-    if (input.method === 'scheduled.list') {
+    if (input.method === 'scheduled.list' || input.method === 'scheduled.delete') {
+      if (input.method === 'scheduled.delete') tasks = tasks.filter((task) => task.id !== input.id);
       return {
         kind: 'scheduled.tasks',
-        tasks: [
+        tasks,
+        runs: [
           {
-            id: 'weekly-report',
-            name: '每周报告',
-            prompt: '整理每周进展',
-            workspaceId: 'w',
-            modelId: 'a',
-            storeId: 'store',
-            enabled: false,
-            nextRunAt: null,
+            id: 'weekly-run',
+            taskId: weeklyReport.id,
+            occurrenceAt: 1,
+            sessionId: 'b',
+            createCommandId: 'weekly-create',
+            startCommandId: 'weekly-start',
+            status: 'completed',
             createdAt: 1,
-            updatedAt: 1,
-            schedule: { frequency: 'weekdays', time: '09:00', timeZone: 'UTC' },
+            finishedAt: 2,
+            updatedAt: 2,
           },
         ],
-        runs: [],
       };
     }
     return request(input);
