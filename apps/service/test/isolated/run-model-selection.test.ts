@@ -20,8 +20,12 @@ import { createPermissionManagement } from '../../src/permission-management';
 import { encodeFrames, responseFrames } from '../fixtures/responses-wire';
 import { userConfigurationPath } from '../fixtures/user-configuration-fixture';
 
-async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> {
-  const deadline = Date.now() + 8000;
+async function until<T>(
+  read: () => Promise<T>,
+  ready: (value: T) => boolean,
+  timeoutMs = 8000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const result = await read();
     if (ready(result)) return result;
@@ -71,7 +75,7 @@ async function fixture(
       if (rejectReasoningEffort && body.reasoning_effort !== undefined)
         return Response.json(
           { error: { message: 'fixture rejects reasoning_effort' } },
-          { status: 400 },
+          { status: requests.length === 6 ? 402 : 400 },
         );
       if (new URL(request.url).pathname.endsWith('/responses'))
         return new Response(
@@ -321,6 +325,7 @@ async function fixture(
       request:
         | Omit<StartCommandRequest, 'expectedStoreId' | 'commandId'>
         | Omit<FollowUpCommandRequest, 'expectedStoreId' | 'commandId'>,
+      timeoutMs?: number,
     ) {
       const identity = { expectedStoreId, commandId };
       if (request.kind === 'run.start')
@@ -339,6 +344,7 @@ async function fixture(
             view.runs.some((run) => run.id === receipt.runId && !run.isActive)
           );
         },
+        timeoutMs,
       );
       const receipt = completed.command!.receipt as { runId: string; businessCommandId?: string };
       const commandRun = completed.view.runs.find((run) => run.id === receipt.runId)!;
@@ -832,16 +838,21 @@ test('every provider sends configured and temporary effort regardless of model c
   }
 }, 60000);
 
-test('a remote effort rejection exhausts reconnects with the same model and effort, without fallback', async () => {
+test('remote effort rejections retry the same model and effort until a definitive payment failure', async () => {
   const f = await fixture(false, false, true);
   try {
-    const view = await f.submit('remote-effort-rejection', {
-      kind: 'run.start',
-      content: 'New task: hello',
-      modelId: 'deepseek',
-      reasoningEffort: 'high',
-    });
+    const view = await f.submit(
+      'remote-effort-rejection',
+      {
+        kind: 'run.start',
+        content: 'New task: hello',
+        modelId: 'deepseek',
+        reasoningEffort: 'high',
+      },
+      35_000,
+    );
     expect(view.runs[0]!.status).toBe('failed');
+    expect(view.runs[0]!.reason).toBe('model_payment_required');
     expect(view.executions.find((execution) => execution.kind === 'model')?.status).toBe('failed');
     expect(f.requests).toHaveLength(6);
     for (const request of f.requests)
@@ -852,7 +863,7 @@ test('a remote effort rejection exhausts reconnects with the same model and effo
   } finally {
     await f.close();
   }
-});
+}, 40_000);
 
 test('public spawn selects the trusted default child model without inheriting the root temporary effort', async () => {
   const f = await fixture(true);

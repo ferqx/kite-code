@@ -210,7 +210,7 @@ for (const scenario of ['window', 'provider-413', 'observer-reconnect', 'unknown
         expect(failed?.result).toMatchObject({ modelFailure: { detail: 'rate_limited' } });
         expect(failed?.result).not.toHaveProperty('imageWindow');
         expect(retried?.decisionSource).toMatchObject({
-          retry: { previousExecutionId: failed?.id, attempt: 2, maxAttempts: 6 },
+          retry: { previousExecutionId: failed?.id, attempt: 2, maxAttempts: null },
           imageWindow: { kind: 'observation' },
         });
         expect(requests[failedIndex + 1]!.messages).toEqual(requests[failedIndex]!.messages);

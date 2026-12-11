@@ -202,7 +202,7 @@ for (const window of [70000, undefined])
     }
   }, 20000);
 
-test('public HTTP and generated Client retain the fifth reconnection with a finite maximum', async () => {
+test('public HTTP and generated Client retain the fifth reconnection with no hard limit', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-public-long-retry-')));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
@@ -261,17 +261,17 @@ test('public HTTP and generated Client retain the fifth reconnection with a fini
       kind: 'run.start',
       content: 'New task: Continue through temporary failure',
     });
-    await runtime.waitForCommand('work');
+    await runtime.waitForCommand('work', { timeoutMs: 35_000 });
     const view = await client.getView('s');
     expect(view.runs[0]!.status).toBe('completed');
     expect(attempts).toBe(6);
     expect(
       view.executions.find((execution) => execution.modelRetry?.attempt === 6)?.modelRetry,
-    ).toMatchObject({ maxAttempts: 6, reason: 'provider_unavailable' });
+    ).toMatchObject({ maxAttempts: null, reason: 'provider_unavailable' });
     expect(view.runs).toHaveLength(1);
   } finally {
     client.disposeNetwork();
     await service.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 10000);
+}, 40_000);

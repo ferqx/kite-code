@@ -11,8 +11,8 @@ import type { Store } from '../../../src/storage/port';
 import type { CommandRecord, RunRecord } from '../../../src/storage/types';
 import { binding } from './run-resume-fixture';
 
-async function until(check: () => Promise<boolean>) {
-  const deadline = Date.now() + 5000;
+async function until(check: () => Promise<boolean>, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
   while (!(await check())) {
     if (Date.now() > deadline) throw Error('resume_fixture_timeout');
     await Bun.sleep(5);
@@ -82,7 +82,10 @@ for (const mode of [
     let runtime: ReturnType<typeof createRuntime> | undefined;
     let releaseHeld = () => {};
     try {
-      await until(async () => existsSync(join(directory, 'ready.json')));
+      await until(
+        async () => existsSync(join(directory, 'ready.json')),
+        mode === 'retry_lineage' ? 22_000 : mode.startsWith('retry_') ? 9_000 : undefined,
+      );
       const ready = JSON.parse(readFileSync(join(directory, 'ready.json'), 'utf8')) as {
         expectedStoreId: string;
         runId: string;
@@ -354,7 +357,10 @@ for (const mode of [
         runId: ready.runId,
         originalCommandId: 'work',
       });
-      await until(async () => !(await store!.getRun(ready.runId))!.isActive);
+      await until(
+        async () => !(await store!.getRun(ready.runId))!.isActive,
+        mode.startsWith('retry_') ? 9_000 : undefined,
+      );
       await until(async () => disposals === 1);
       if (mode === 'follow_up') {
         expect(recoveryInputs).toHaveLength(1);
@@ -493,7 +499,7 @@ for (const mode of [
         expect(
           after.filter((execution) => execution.kind === 'model').at(-1)!.decisionSource,
         ).toMatchObject({
-          retry: { previousExecutionId: ready.executionId, attempt: 5, maxAttempts: 6 },
+          retry: { previousExecutionId: ready.executionId, attempt: 5, maxAttempts: null },
         });
       }
       if (
@@ -586,7 +592,7 @@ for (const mode of [
       // Windows correctly refuses deleting that still-held directory.
       if (mode !== 'cleanup') rmSync(directory, { recursive: true, force: true });
     }
-  }, 15000);
+  }, 35_000);
 
 for (const mode of [
   'prior_refresh',

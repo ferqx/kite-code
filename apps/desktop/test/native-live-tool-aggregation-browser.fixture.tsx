@@ -7,7 +7,12 @@ import {
   type ModelSettingsView,
   type Run,
 } from '@kite-ai/client';
-import { SessionPage, type Message as ToolMessage } from '@kite-ai/ui/desktop';
+import {
+  ChildAgentCreationLine,
+  SessionPage,
+  ToolActivity,
+  type Message as ToolMessage,
+} from '@kite-ai/ui/desktop';
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -1605,7 +1610,60 @@ function ToolScrollIslandPage() {
     />
   );
 }
-const toolDetailsIsland = new URL(location.href).searchParams.get('island') === 'tool-details';
+function ConversationSpacingPage() {
+  const row = (id: string, fields: Partial<ToolMessage>): ToolMessage => ({
+    id,
+    turnId: 'spacing-turn',
+    role: 'system',
+    text: '',
+    settled: true,
+    ...fields,
+  });
+  const messages = [
+    row('input', { role: 'user', text: '检查工具行的间距' }),
+    row('timing', {
+      systemKind: 'turn_timing',
+      turnStartedAtMs: 1000,
+      turnFinishedAtMs: 5000,
+    }),
+    row('read', { role: 'tool', toolName: 'read_file', status: 'completed' }),
+    row('retry', {
+      systemKind: 'model_connection',
+      title: '模型已返回回复',
+      text: '第 1/5 次重试',
+      status: 'completed',
+    }),
+    row('child', { role: 'tool', toolName: 'spawn_agent', status: 'completed' }),
+    row('next-read', { role: 'tool', toolName: 'read_file', status: 'completed' }),
+    row('next-edit', { role: 'tool', toolName: 'edit_file', status: 'completed' }),
+    row('reply', { role: 'assistant', text: '已核对工具行。', finalReply: true }),
+  ];
+  return (
+    <SessionPage
+      workspaces={[]}
+      selected="spacing"
+      sessionLabel="工具行间距"
+      readingKey="spacing"
+      messages={messages}
+      traceTurns
+      loading={false}
+      connected
+      connectionLabel="isolated"
+      actions={{}}
+      renderToolActivity={(items, options) =>
+        items[0]?.toolName === 'spawn_agent' ? (
+          <ChildAgentCreationLine
+            creations={[{ key: 'spacing-child', name: '检查间距', status: 'succeeded' }]}
+          />
+        ) : (
+          <ToolActivity {...options} messages={items} renderChildren={() => null} />
+        )
+      }
+    />
+  );
+}
+
+const island = new URL(location.href).searchParams.get('island');
 if (new URL(location.href).searchParams.get('cold-shell') === 'execute-live') {
   window.liveAggregationFixture.startNativeShell('execute-live');
   window.liveAggregationFixture.phaseNativeShell('execute-live', 'running');
@@ -1615,10 +1673,16 @@ if (new URL(location.href).searchParams.get('cold-shell') === 'execute-live') {
   run.isActive = false;
   run.finishedAt = Date.now();
 }
-if (toolDetailsIsland)
+if (island)
   document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches
     ? 'dark'
     : 'light';
 createRoot(document.getElementById('root')!).render(
-  toolDetailsIsland ? <ToolScrollIslandPage /> : <NativeDesktop nativeWindow />,
+  island === 'tool-details' ? (
+    <ToolScrollIslandPage />
+  ) : island === 'conversation-spacing' ? (
+    <ConversationSpacingPage />
+  ) : (
+    <NativeDesktop nativeWindow />
+  ),
 );

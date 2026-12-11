@@ -8,7 +8,7 @@ Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发
 
 [Trajectory owner](src/trajectory/README.md)已接原业务事务的不可变历史事实、固定上界的无状态分页及 typed Evidence；模型输入／输出、Files 原 receipt、Job 有界预览均按原版本读取，恢复保原来源。Service 的独立 Trace 消费不进入业务 ExtensionHost；原生命周期通知与 Session Logs 保持各自合同。
 
-默认 SDK 的普通模型请求与传输失败取得重连资格。明确 HTTP 401／402／403 分别以认证失败、计费失败或权限拒绝结束。失败分类与诊断净化归[AI owner](../ai/README.md)。自定义Adapter的未分类异常仍不能替代已确认关闭的重试证明。[模型重连](src/model-attempt.ts)由 Runtime 在原已确认失败、关闭和来源资格保持的 Model Execution 之后退避重试，同一连续故障最多重连5次（首次请求另计，共6次尝试）。新重试事实持久记录`maxAttempts:6`，第5次重连仍失败时以`model_reconnect_exhausted`结束原Run，不创建第7次请求；原部分正文、用量和工具事实保留，明确新任务独立计数。冷恢复沿原attempt继续计数，不扩大剩余次数；旧历史的`maxAttempts:null`仍按原值可读。失败的 Model Execution 保存 AI 边界提供的有限 `modelFailure.detail` 和可选 `providerMessage`。会话状态只投影有界诊断，客户端可在原轮次呈现最后一次真实失败。诊断属于执行显示事实。[模型回归](test/isolated/execution/model-attempt.test.ts)核最后一次成功、耗尽后新任务、原前驱与部分工具零效果；物理断流和公开投影归[Service回归](../../apps/service/test/isolated/responses-loop.test.ts)。带历史图片的业务请求与独立观察复用同一重试次数和关闭核验，可重试的明确拒绝及中断结果约束见[工具视觉结果](src/model-body/README.md#工具视觉结果)。
+默认 SDK 的普通模型请求与传输失败取得重连资格。明确 HTTP 401／402／403 分别以认证失败、计费失败或权限拒绝结束。失败分类与诊断净化归[AI owner](../ai/README.md)。自定义Adapter的未分类异常仍不能替代已确认关闭的重试证明。[模型重连](src/model-attempt.ts)由 Runtime 在原已确认失败、关闭和来源资格保持的 Model Execution 之后按固定间隔重试。首次请求另计，每次失败结算后等待 5 秒再派发下一次请求。重试记录使用 `maxAttempts:null`，携带实际次数和已失败的前驱。取消能中断等待和在途请求。空回复仍沿有限的回复重试结算，旧有限上界记录仍可读。显式冷恢复沿原计数继续，已准备的原尝试保持原执行身份。失败的 Model Execution 保存 AI 边界提供的有限 `modelFailure.detail` 和可选 `providerMessage`。会话状态只投影有界诊断，客户端可在原轮次呈现真实失败。诊断属于执行显示事实。[模型回归](test/isolated/execution/model-attempt.test.ts)核第五次恢复、固定间隔等待中停止、原前驱与部分工具零效果。物理断流和公开投影归[Service回归](../../apps/service/test/isolated/responses-loop.test.ts)。带历史图片的业务请求与独立观察复用同一重试次数和关闭核验，可重试的明确拒绝及中断结果约束见[工具视觉结果](src/model-body/README.md#工具视觉结果)。
 
 模型流的独立选项携带本次已准入执行的 Store 与会话身份。子 Agent 使用自己的会话，内部模型与审核重试使用各自原 Execution 的范围。这个范围由 [SDK Adapter](../ai/README.md) 用于本机 ChatGPT／Codex 的缓存路由，模型输入及执行授权继续各自封存。
 
@@ -268,7 +268,7 @@ Core 保存原 Session 的 `authorization.check` Command 和无 Run Model，复�
 
 扩展completion条件可等待准确Job的结果接纳；Job本身终态不等于原Run已收到该结果。nested Tool登记要求时沿可信实际父链定位原Run，Runtime与Store在等待事务重核同Store／Session／root work、namespace、记录revision与selection；不能拿当前active Run补绑。自定义业务记录不恢复已退役Task的operation_result消费，等待沿原change cursor／取消／期限，不新增Loop或公共字段。当前[Browser人工receipt](src/tools/browser/README.md#异步人工交接候选未发布)按此保持原任务直到实际相关回应接纳；当前Task默认仍沿 `agent_completion` 邮箱交付，不登记旧专用结果义务。本次合并的[准确receipt等待](test/isolated/storage/condition-result-wait.test.ts)与[人工交接Runtime](test/isolated/browser/human-async-runtime.test.ts)分别核不可变等待证明和同Run实际回应、取消与未知边界，真实Native范围另核。
 
-唯一 Loop 的主 Run 无总期限或累计额度，子 Run 激活后固定 30 分钟，包含等待后代的时间。暂时性 Model 失败沿本页模型重连边界最多重连5次，保留原失败 Execution 血缘并响应取消。长度截断的纯文本作为真实响应段保留并继续，截断工具批次零派发，摘要长度截断不发布。来源／能力变化可反复重新准备。完成治理不以重复诊断 key 代替当前必要条件核验。Shell 只有明确 `timeoutMs` 才有单次总期限。
+唯一 Loop 的主 Run 无总期限或累计额度，子 Run 激活后固定 30 分钟，包含等待后代的时间。暂时性 Model 失败沿本页模型重连规则继续等待和尝试，保留原失败 Execution 血缘并响应取消。长度截断的纯文本作为真实响应段保留并继续，截断工具批次零派发，摘要长度截断不发布。来源／能力变化可反复重新准备。完成治理不以重复诊断 key 代替当前必要条件核验。Shell 只有明确 `timeoutMs` 才有单次总期限。
 
 子轮次的持久期限到达时，Runtime 启动原 `deadline-${runId}` 取消并立即向该轮本地执行发送停止信号。轮次异常路径等待同一取消写入后再结算。停止的部分回复、已保存工具结果与仍未知的副作用保留原事实。[期限回归](test/isolated/child/deadline-runtime.test.ts)持有实际 SQLite 取消写入，核本地 Model 已退出，而原轮次仍等待取消事务；释放后核原请求和准确期限原因。
 

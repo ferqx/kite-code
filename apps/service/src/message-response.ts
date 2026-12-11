@@ -116,6 +116,9 @@ export function executionResponse(execution: ExecutionRecord | SessionStateExecu
     )
       ? {
           ...execution,
+          ...('modelDispatched' in execution && typeof execution.modelDispatched === 'boolean'
+            ? { authorization: { dispatched: execution.modelDispatched } }
+            : {}),
           modelRetry: {
             previousExecutionId: retry.previousExecutionId,
             attempt: retry.attempt,

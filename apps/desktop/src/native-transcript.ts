@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { compressionFailureReason } from './native-compression-status';
 import { nativeImageFailure } from './native-image-failure';
-import { nativeModelConnections } from './native-model-connections';
+import { modelReconnectInProgress, nativeModelConnections } from './native-model-connections';
 import { desktopMessages, nativeReasoningSource } from './native-presentation';
 import { nativeReadDeadline } from './native-read-deadline';
 import {
@@ -1173,24 +1173,24 @@ export function desktopTranscript({
   });
   const foldedShellReads = foldShellPages(modeled, displayMessages, shellPages);
   const active = [...conversationRuns.values()].find((run) => run.isActive);
+  const lastModel =
+    active &&
+    executions
+      .filter(
+        (execution) =>
+          execution.kind === 'model' &&
+          execution.parentExecutionId == null &&
+          execution.runId === active.id &&
+          execution.sessionId === sessionId &&
+          execution.originStoreId === storeId &&
+          execution.id !== compressionProgress?.executionId,
+      )
+      .at(-1);
   if (traceTurns) {
     const byId = new Map(executions.map((execution) => [execution.id, execution]));
     const activeTurn = active && identity(active.id);
     const reasoningKey = (turnId: string, executionId: string) =>
       JSON.stringify(['native-reasoning', turnId, executionId]);
-    const lastModel =
-      active &&
-      executions
-        .filter(
-          (execution) =>
-            execution.kind === 'model' &&
-            execution.parentExecutionId == null &&
-            execution.runId === active.id &&
-            execution.sessionId === sessionId &&
-            execution.originStoreId === active.originStoreId &&
-            execution.id !== compressionProgress?.executionId,
-        )
-        .at(-1);
     const currentModel =
       lastModel && ['dispatching', 'running'].includes(lastModel.status) ? lastModel : undefined;
     let lastModelSeen = false;
@@ -1490,6 +1490,11 @@ export function desktopTranscript({
       ? {
           turnActivity: {
             turnId: identity(active.id),
+            ...(active.status === 'running' &&
+            lastModel &&
+            modelReconnectInProgress(lastModel, messages)
+              ? { responsePhase: 'reconnecting' as const }
+              : {}),
             ...(compressing && active.id === compressionRun.id ? { hideRunningStatus: true } : {}),
             ...(traceTurns && continuationByRun.has(active.id)
               ? { automaticAgentSummary: true as const }

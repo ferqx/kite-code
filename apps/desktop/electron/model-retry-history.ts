@@ -118,6 +118,7 @@ export async function readNativeModelRetryHistory(
       status: execution.status,
       resultRevision: execution.resultRevision,
       cancelRequestedAt: execution.cancelRequestedAt,
+      authorization: execution.authorization,
       modelRetry: execution.modelRetry,
       result: modelFailure(execution),
     });

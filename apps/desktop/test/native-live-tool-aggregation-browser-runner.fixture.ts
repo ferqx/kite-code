@@ -1262,6 +1262,61 @@ try {
         path.join(artifact, `${label}-open-content-motion.json`),
         JSON.stringify(continuityFrames),
       );
+
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto(`${server.url}?island=conversation-spacing`);
+      const turn = page.locator('.conversation-trace-turn');
+      const time = turn.locator('.agent-turn-summary');
+      await time.click();
+      const group = turn.locator('.conversation-trace > .conversation-trace-trigger');
+      await group.waitFor();
+      const spacing = await turn.evaluate((entry) => {
+        const rows = [
+          ...entry.querySelectorAll(
+            '.agent-turn-summary, [data-direct-step] .tool-activity-step, ' +
+              '.model-connection > .tool-activity-summary, ' +
+              '.child-agent-creation-link > .tool-activity-summary, ' +
+              '.conversation-trace > .conversation-trace-trigger, .agent-turn-final .typeset-chat',
+          ),
+        ];
+        const bounds = rows.map((row) => row.getBoundingClientRect());
+        const style = getComputedStyle(rows[0]!);
+        const reconnect = entry.querySelector('.model-connection [data-slot="trace-title"]')!;
+        return {
+          gap: parseFloat(style.fontSize) * 0.8,
+          lineHeight: parseFloat(style.lineHeight),
+          text: reconnect.textContent,
+          textChildren: reconnect.childElementCount,
+          reconnectColor: getComputedStyle(reconnect).color,
+          toolColor: getComputedStyle(rows[1]!).color,
+          rows: rows.map((row, index) => ({
+            title: row.textContent,
+            height: bounds[index]!.height,
+            gapBefore: index ? bounds[index]!.top - bounds[index - 1]!.bottom : null,
+          })),
+        };
+      });
+      assert.equal(spacing.text, '模型已返回回复 · 第 1/5 次重试');
+      assert.equal(spacing.textChildren, 0);
+      assert.equal(spacing.reconnectColor, spacing.toolColor);
+      assert.equal(spacing.rows.length, 6, JSON.stringify(spacing));
+      for (const row of spacing.rows.slice(0, -1)) {
+        assert.ok(Math.abs(row.height - spacing.lineHeight) < 0.1, JSON.stringify(row));
+      }
+      for (const row of spacing.rows) {
+        if (row.gapBefore !== null)
+          assert.ok(Math.abs(row.gapBefore - spacing.gap) < 0.1, JSON.stringify(row));
+      }
+      await group.click();
+      await turn.locator('.conversation-trace-steps').waitFor();
+      const expandedGap = await turn.evaluate(
+        (entry) =>
+          entry.querySelector('.agent-turn-final .typeset-chat')!.getBoundingClientRect().top -
+          entry
+            .querySelector('.conversation-trace:has(> .conversation-trace-trigger)')!
+            .getBoundingClientRect().bottom,
+      );
+      assert.ok(Math.abs(expandedGap - spacing.gap) < 0.1, `expanded gap: ${expandedGap}`);
       assert.deepEqual(errors, []);
       await page.close();
       continue;

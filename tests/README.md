@@ -10,6 +10,8 @@
 
 仍受支持的旧用法保留兼容覆盖。入口退役时，按现行契约保留适用的拒绝、历史读取或恢复断言。
 
+模型重连沿[真实 HTTP 断流](../apps/service/test/isolated/responses-loop.test.ts)核对至少七次每 5 秒的固定间隔重连和原轮恢复。 [Runtime 重连回归](../packages/agent/test/isolated/execution/model-attempt.test.ts)核对固定间隔中停止以及原工具零效果。 [桌面转写回归](../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核对每次实际派发只产生一条「正在尝试重连」，等待和未派发的停止无额外消息，原轮次状态在重连中无秒数，恢复和停止后的记录及终态可重开读取。 [实际样式浏览器回归](../apps/desktop/test/native-live-tool-aggregation-browser-runner.fixture.ts)比较空回复通知与普通工具的文字颜色及会话间距。
+
 macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolated/shell-configuration.test.ts)核手动模式的原 Job 单次审批、Auto 拒绝／高风险／超时零派发，以及默认无网络和获准联网对本机监听的实际效果。[开发 Shell 回归](isolated/unified-agent/development-desktop-shell.test.ts)核实际开发配对 Service 中获准的原 Job 进入 Aqua、保存输出并清理。[Native Shell 制品](../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)核窗口中的申请应用名称、审核中至完成的原 Job、Electron 自身沙箱、原输出与确切停止凭证。[原审批卡回归](../apps/desktop/test/isolated/native-approval-dom.test.tsx)核应用审批卡的应用名、用途及空白行，历史布尔请求使用「图形执行」，缺少图形权限证据的请求沿普通审批显示原命令。
 
 2026-12-10，macOS arm64／Bun 1.4.4，Native Shell 制品整例 849 条断言通过。实窗看到审批前原 Job 为 planned，批准后 Electron 报告渲染进程自身沙箱已启用，原 Job 正常结束并移除 Aqua 登记。冷读核图形会话只有一次批准和一次 Shell Job；原普通 Shell 精确停止、Main／Service 强制退出与冷重开零重放回归通过。原流式渲染 Electron 和 Chrome 夹具经图形宿主 Job 各完成两项并确认全树停止。Service Shell 整文件 37 项通过。

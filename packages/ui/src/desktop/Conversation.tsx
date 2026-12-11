@@ -2183,7 +2183,8 @@ export function Conversation({
         )
           summary = {
             kind: 'running',
-            startedAtMs: timing?.turnStartedAtMs,
+            startedAtMs:
+              current.responsePhase === 'reconnecting' ? undefined : timing?.turnStartedAtMs,
             timerUntilMs: current.timerUntilMs,
             label: current.automaticAgentSummary ? agentSummaryTurnLabel : runningTurnLabel,
           };
@@ -2633,7 +2634,11 @@ export function Conversation({
         const statusContent = showRunning ? (
           <RunningTurnStatus
             startedAtMs={
-              sharedHeader?.kind === 'running' ? sharedHeader.startedAtMs : timing?.turnStartedAtMs
+              sharedHeader?.kind === 'running'
+                ? sharedHeader.startedAtMs
+                : activity?.responsePhase === 'reconnecting'
+                  ? undefined
+                  : timing?.turnStartedAtMs
             }
             timerUntilMs={
               sharedHeader?.kind === 'running' ? sharedHeader.timerUntilMs : activity?.timerUntilMs
@@ -2859,13 +2864,7 @@ export function Conversation({
               {content}
               {!finalGroup && turnOutputs}
               {separateWaitingLabel && !waitingInSummary && (
-                <small
-                  className={cn(
-                    'conversation-turn-notice',
-                    unsuccessful && 'conversation-turn-terminal',
-                  )}
-                  role="status"
-                >
+                <small className="conversation-turn-notice" role="status">
                   {separateWaitingLabel}
                 </small>
               )}
@@ -2932,13 +2931,15 @@ export function Conversation({
           role={active && label !== '处理过程' ? 'status' : undefined}
         >
           {label}
-          {lastTurnEntry && (!ended || finishedDuration !== undefined) && (
-            <TurnElapsed
-              startedAtMs={timing?.turnStartedAtMs}
-              finishedAtMs={timing?.turnFinishedAtMs}
-              prefix={finishedDuration !== undefined ? ' ' : ' · 用时 '}
-            />
-          )}
+          {lastTurnEntry &&
+            (activity?.status !== 'running' || activity.responsePhase !== 'reconnecting') &&
+            (!ended || finishedDuration !== undefined) && (
+              <TurnElapsed
+                startedAtMs={timing?.turnStartedAtMs}
+                finishedAtMs={timing?.turnFinishedAtMs}
+                prefix={finishedDuration !== undefined ? ' ' : ' · 用时 '}
+              />
+            )}
         </span>
       );
       return {

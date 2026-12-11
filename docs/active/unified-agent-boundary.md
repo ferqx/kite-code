@@ -37,7 +37,7 @@ Web 初始 DNS 复用只在一个 Tool Execution 内将已验证候选从同源 
 
 模型绑定的连接池按实际请求延迟创建，并限定在原绑定内。普通 Run、标题 model-only 绑定和模型目录查询由各自 owner 关闭连接池。关闭封住该绑定的新请求并复用原清理结果。原 AbortSignal 继续负责活跃请求取消，连接池关闭不冒充业务取消、成功或完整进程退出。代理选择、摘要字节和恢复拒绝仍用原规则；不共享其他绑定的连接，不因连接失败改出口或重放。具体接线与真实本地网络回归归[Service owner](../../apps/service/README.md#模型连接池与原取消恢复边界)。
 
-默认 SDK 模型请求失败的重连判断复用[AI 边界](../../packages/ai/README.md)的分类。明确 HTTP 401／402／403 的认证、计费或权限拒绝直接结算。未知网络错误不因缺少系统code而退出重连路径。Runtime仍必须核原Model Execution失败、关闭及来源资格，并限制同串故障最多5次重连。含历史工具图像的模型请求也沿用这条链，但只在明确限流拒绝或连接未建立且尚无输出时重连，每次派发复核原窗口。此分类不赋予客户端重发权，不把取消、本地历史校验、未知效果或未确认关闭转换为可重试证明，协议与持久格式保持。
+默认 SDK 模型请求失败的重连判断复用[AI 边界](../../packages/ai/README.md)的分类。明确 HTTP 401／402／403 的认证、计费或权限拒绝直接结算。未知网络错误不因缺少系统code而退出重连路径。Runtime 仍必须核原 Model Execution 已失败并关闭，以及来源与派发资格。重连的等待和终止语义见[共享恢复手册](../handbook/features/recovery.md)。含历史工具图像的模型请求也沿用这条链，但只在明确限流拒绝或连接未建立且尚无输出时重连，每次派发复核原窗口。此分类不赋予客户端重发权，不把取消、本地历史校验、未知效果或未确认关闭转换为可重试证明，协议与持久格式保持。
 
 Native异常提示沿已观察的原Run生成展示Alert，不写入聊天历史或补造Tool事实；具体原因不足时明确保留未知并给出检查建议。失败／异常中断且同Turn没有已核实最终回复时，过程默认展开且外层不设高度上限，用户阅读选择仍优先。Alert与折叠只是展示，不能覆盖原准确终态、签发重试或恢复权；执行／协议／持久格式保持，当前展示和验证归[UI owner](../../packages/ui/README.md)。
 
@@ -235,7 +235,7 @@ Core 使用内置 Shell Job 持久保存的原 Session ID 选择资源队列。�
 
 可信 runless Action/Tool 的 child 仍核宿主精确角色、模型与实际父工具上限。MCP 空目录只有在真实无 Run 祖先、原 Command/准备摘要和 child carrier/manifest 闭合时，才保存 `parentRunId:null` 血缘供后代验证；它不生成 source read-set、连接或凭据许可。省略真实父 Run 不能制造这种血缘，非空来源与篡改证明继续拒绝。装配与准确拒绝证据归[Service owner](../../apps/service/README.md)。
 
-长期执行不设主 Run 总期限、累计用量、来源数量或隐式 Shell 总超时。暂时性模型故障只在已确认关闭的原失败之后退避重连，同串故障最多5次，首次请求另计；新事实以`maxAttempts:6`和实际attempt／原失败前驱表达，第5次重连失败结束原Run，不新增请求。冷恢复保留原计数；旧历史的`maxAttempts:null`仍可读，不改写为新上限。AI只提供有限错误分类，Execution保存脱敏枚举，Desktop将其映射为原Turn内可展开的易读原因和建议，不发送原日志、地址或错误对象。子 Run 的 30 分钟期限从实际激活开始。完整纯文本的 Provider 长度分段继续同一 Run，截断工具批次不派发，截断摘要不发布。默认 Service 在原 Loop 安全边界进行可重复自动压缩，已知失败不永久关闭后续压缩；存储／来源／取消／unknown 不由重试机制放宽。实现与验证归[Agent](../../packages/agent/README.md)、[AI](../../packages/ai/README.md)和[Desktop](../../apps/desktop/README.md#普通客户端与测试诊断)。
+长期执行不设主 Run 总期限、累计用量、来源数量或隐式 Shell 总超时。暂时性模型故障只在已确认关闭的原失败之后重连。现有 `maxAttempts:null` 表示无本地次数上限，`attempt` 与 `previousExecutionId` 保留实际计数及原失败前驱。每次暂时性传输失败结算后，[Runtime](../../packages/agent/src/model-attempt.ts) 在原取消域内等待 5 秒再派发。显式冷恢复保留计数，已准备的原尝试按原身份接管，旧有限上界和空回复的有限重试记录继续可读。Service 通过既有授权观察字段提供 Model 重试是否已派发的证据。Desktop 根据派发事实在原轮次追加一条重连记录。失败原因仅来自已确认的实际失败。AI 提供有限错误分类，Execution 保存脱敏枚举，Desktop 将其映射为原 Turn 内的易读原因和建议。原日志、地址及错误对象留在诊断边界内。子 Run 的 30 分钟期限从实际激活开始。完整纯文本的 Provider 长度分段继续同一 Run，截断工具批次不派发，截断摘要不发布。默认 Service 在原 Loop 安全边界进行可重复自动压缩，已知失败不永久关闭后续压缩；存储／来源／取消／unknown 不由重试机制放宽。实现与验证归[Agent](../../packages/agent/README.md)、[AI](../../packages/ai/README.md)和[Desktop](../../apps/desktop/README.md#普通客户端与测试诊断)。
 
 原 Run 的冷恢复将持久意图、可替换 Model 尝试、已确认结果与进程监督分开。纯 Model 无派生效果时可关闭旧 running/failed 尝试并重试；自动压缩在发布前中断时，原 Run 接续跳过摘要重试，沿用上个已发布点或原窗口。已知原窗口超限且对应减量摘要未发布时以原超限结束。所选父子树在同一 root lease 下准备全部绑定并原子交接，只有提前封存的可信 Tool continuation 可接回原操作；普通外部未知效果仍需核实。原 ID、结果、审批、子期限与失败序列事实保持，失败序列不再作为 Run 取消条件。正常 Store 事务以闭合增量迁移维护恢复证明，首次冷读只核前沿/增量和必要来源；同格式恢复资产进入包内构建和 Service 文件保护。当前 Store 为 formatMajor 1，已有 Profile 的本轮 schemaChecksum 在打开 SQLite 前核验，数据库完整 schema/checksum 仍独立校验；历史 major 1 旧结构不能借相同编号通过，不迁移或清空原库；公开 HTTP 保持 `/v1`。协议、真实强杀与成本边界归[恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 

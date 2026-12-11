@@ -150,7 +150,7 @@ test('each safe transport attempt is a separate failed/successful execution with
       retry: {
         previousExecutionId: models[0]!.id,
         attempt: 2,
-        maxAttempts: 6,
+        maxAttempts: null,
         reason: 'stream_incomplete',
       },
     });
@@ -158,7 +158,7 @@ test('each safe transport attempt is a separate failed/successful execution with
   } finally {
     await f.close();
   }
-});
+}, 12_000);
 
 test('the fifth reconnection can succeed in the same Run and a new task starts its own request', async () => {
   let attempts = 0;
@@ -176,7 +176,7 @@ test('the fifth reconnection can succeed in the same Run and a new task starts i
       commandId: 'work',
       request: { kind: 'run.start', content: 'fail' },
     });
-    await f.runtime.waitForCommand('work');
+    await f.runtime.waitForCommand('work', { timeoutMs: 35_000 });
     const first = await f.runtime.getView('session');
     expect(attempts).toBe(6);
     expect(
@@ -185,7 +185,7 @@ test('the fifth reconnection can succeed in the same Run and a new task starts i
     expect(first.runs[0]!.status).toBe('completed');
     expect(first.runs).toHaveLength(1);
     expect(first.executions.at(-1)!.decisionSource).toMatchObject({
-      retry: { attempt: 6, maxAttempts: 6 },
+      retry: { attempt: 6, maxAttempts: null },
     });
     await f.runtime.submitCommand({
       ...f.input,
@@ -209,9 +209,9 @@ test('the fifth reconnection can succeed in the same Run and a new task starts i
   } finally {
     await f.close();
   }
-});
+}, 40_000);
 
-test('five failed reconnections end the Run with retained failures, no partial tool effects and no seventh request', async () => {
+test('stopping in the fixed retry interval preserves earlier failures without a third request', async () => {
   let attempts = 0;
   let recovered = false;
   const f = await fixture({
@@ -232,22 +232,31 @@ test('five failed reconnections end the Run with retained failures, no partial t
       commandId: 'work',
       request: { kind: 'run.start', content: 'fail' },
     });
+    const deadline = Date.now() + 8_000;
+    let waiting = await f.runtime.getView('session');
+    while (
+      waiting.executions.filter(({ kind, status }) => kind === 'model' && status === 'failed')
+        .length < 2
+    ) {
+      if (Date.now() >= deadline) throw Error('fixture_retry_wait_deadline');
+      await Bun.sleep(10);
+      waiting = await f.runtime.getView('session');
+    }
+    expect(waiting.runs[0]!.isActive).toBe(true);
+    expect(attempts).toBe(2);
+    await f.runtime.cancelRun({ ...f.input, commandId: 'stop-retry', runId: waiting.runs[0]!.id });
     await f.runtime.waitForCommand('work');
     const view = await f.runtime.getView('session');
-    expect(attempts).toBe(6);
+    expect(attempts).toBe(2);
     expect(f.effects).toBe(0);
-    expect(view.runs[0]).toMatchObject({
-      status: 'failed',
-      reason: 'model_reconnect_exhausted',
-      isActive: false,
-    });
+    expect(view.runs[0]).toMatchObject({ status: 'cancelled', isActive: false });
     const models = view.executions.filter((execution) => execution.kind === 'model');
-    expect(models).toHaveLength(6);
+    expect(models).toHaveLength(2);
     expect(models.every((execution) => execution.status === 'failed')).toBe(true);
-    expect(models[5]!.decisionSource).toMatchObject({
-      retry: { attempt: 6, maxAttempts: 6, previousExecutionId: models[4]!.id },
+    expect(models[1]!.decisionSource).toMatchObject({
+      retry: { attempt: 2, maxAttempts: null, previousExecutionId: models[0]!.id },
     });
-    expect(models[5]!.result).toMatchObject({
+    expect(models[1]!.result).toMatchObject({
       incomplete: true,
       content: 'Original partial',
       modelFailure: { detail: 'connection_timeout' },
@@ -258,12 +267,12 @@ test('five failed reconnections end the Run with retained failures, no partial t
       .resumeRun({
         ...f.input,
         runId: original.id,
-        commandId: 'resume-exhausted',
+        commandId: 'resume-stopped',
         expectedOwnerGeneration: session.ownerGeneration,
       })
       .catch((error) => error);
     expect(['owner_changed', 'run_not_active']).toContain(resumeError.code);
-    expect(attempts).toBe(6);
+    expect(attempts).toBe(2);
     recovered = true;
     await f.runtime.submitCommand({
       ...f.input,
@@ -271,14 +280,14 @@ test('five failed reconnections end the Run with retained failures, no partial t
       request: { kind: 'run.start', content: 'New explicit task' },
     });
     await f.runtime.waitForCommand('new-work');
-    expect(attempts).toBe(7);
+    expect(attempts).toBe(3);
     const after = await f.runtime.getView('session');
-    expect(after.runs.find((run) => run.id === view.runs[0]!.id)?.status).toBe('failed');
+    expect(after.runs.find((run) => run.id === view.runs[0]!.id)?.status).toBe('cancelled');
     expect(after.runs.some((run) => run.status === 'completed')).toBe(true);
   } finally {
     await f.close();
   }
-}, 10000);
+}, 12_000);
 
 test('unclassified model failure is retained and never retried', async () => {
   let attempts = 0;
@@ -305,7 +314,7 @@ test('unclassified model failure is retained and never retried', async () => {
 
 test('retry backoff observes cancellation before the next Provider attempt', async () => {
   const controller = new AbortController();
-  const wait = waitForModelRetry(5, controller.signal);
+  const wait = waitForModelRetry(7, controller.signal);
   controller.abort(new Error('cancel actual retry'));
   await expect(wait).rejects.toThrow('cancel actual retry');
 });

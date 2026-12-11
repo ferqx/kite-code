@@ -1,11 +1,11 @@
-import { ArrowDown01Icon, Globe02Icon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, Wifi01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AnimatedCollapsibleContent,
   Collapsible,
   CollapsibleTrigger,
 } from './components/ui/collapsible';
-import { TraceDescription, TraceIcon, TraceLine, TraceTitle } from './components/ui/trace';
+import { TraceIcon, TraceLine, TraceTitle } from './components/ui/trace';
 import { cn } from './lib/utils';
 import type { Message } from './types';
 import { Button } from './ui';
@@ -27,10 +27,11 @@ export function ModelConnection({
   const content = (
     <>
       <TraceIcon className="tool-activity-marker-icon">
-        <HugeiconsIcon className="tool-activity-kind-icon" icon={Globe02Icon} />
+        <HugeiconsIcon className="tool-activity-kind-icon" icon={Wifi01Icon} />
       </TraceIcon>
-      <TraceTitle className="tool-label">{message.title}</TraceTitle>
-      <TraceDescription className="tool-step-preview">{message.text}</TraceDescription>
+      <TraceTitle className="tool-label">
+        {[message.title, message.text].filter(Boolean).join(' · ')}
+      </TraceTitle>
       {failure && (
         <HugeiconsIcon
           className="tool-activity-chevron"
@@ -50,7 +51,7 @@ export function ModelConnection({
       >
         {failure ? (
           <CollapsibleTrigger asChild>
-            <TraceLine asChild className="tool-activity-summary" status="error">
+            <TraceLine asChild className="tool-activity-summary">
               <Button
                 variant="ghost"
                 aria-label={`${expanded ? '收起' : '展开'}${failureDetailsLabel}`}

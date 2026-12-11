@@ -151,7 +151,7 @@ import {
 } from './loop';
 import {
   type ModelRetrySource,
-  modelMaxAttempts,
+  modelRetryLimit,
   modelRetryReason,
   nextModelRetry,
   waitForModelRetry,
@@ -6562,6 +6562,20 @@ export class AgentRuntime {
         },
       };
     }
+    const previousRetry = source.retry as unknown as ModelRetrySource | undefined;
+    if (
+      previousRetry &&
+      (typeof previousRetry !== 'object' ||
+        Array.isArray(previousRetry) ||
+        !Number.isSafeInteger(previousRetry.attempt) ||
+        previousRetry.attempt < 2 ||
+        typeof previousRetry.previousExecutionId !== 'string' ||
+        !previousRetry.previousExecutionId ||
+        (previousRetry.maxAttempts !== null &&
+          (!Number.isSafeInteger(previousRetry.maxAttempts) ||
+            previousRetry.maxAttempts < previousRetry.attempt)))
+    )
+      throw new AgentError('run_continuation_invalid');
     if (freshModel) {
       if (cancellation === contextRefreshCancellation) result.contextRefreshOf = last.id;
       if (
@@ -6570,25 +6584,16 @@ export class AgentRuntime {
         !source.imageWindow &&
         last.status !== 'cancelled'
       ) {
-        const previousRetry = source.retry as unknown as ModelRetrySource | undefined;
-        if (
-          previousRetry &&
-          (typeof previousRetry !== 'object' ||
-            Array.isArray(previousRetry) ||
-            !Number.isSafeInteger(previousRetry.attempt) ||
-            previousRetry.attempt < 2 ||
-            typeof previousRetry.previousExecutionId !== 'string' ||
-            !previousRetry.previousExecutionId ||
-            (previousRetry.maxAttempts !== null &&
-              (!Number.isSafeInteger(previousRetry.maxAttempts) || previousRetry.maxAttempts < 1)))
-        )
-          throw new AgentError('run_continuation_invalid');
-        if ((previousRetry?.attempt ?? 1) >= modelMaxAttempts)
+        const detail = (last.result as { modelFailure?: { detail?: unknown } } | null)?.modelFailure
+          ?.detail;
+        const maxAttempts = modelRetryLimit(detail);
+        const attempt = (previousRetry?.attempt ?? 1) + 1;
+        if (maxAttempts !== null && attempt > maxAttempts)
           throw new AgentError('model_reconnect_exhausted');
         result.modelRetry = {
           previousExecutionId: last.id,
-          attempt: (previousRetry?.attempt ?? 1) + 1,
-          maxAttempts: modelMaxAttempts,
+          attempt,
+          maxAttempts,
           reason: 'stream_incomplete',
         };
       }
@@ -6596,6 +6601,7 @@ export class AgentRuntime {
     }
     if (last.status === 'planned') {
       result.plannedModel = last;
+      if (!source.imageWindow) result.modelRetry = previousRetry;
       result.loop = { kind: 'model', request: request!, stepId: last.stepId };
       return result;
     }
@@ -11665,6 +11671,12 @@ export class AgentRuntime {
           // reused for the subsequent ordinary step.
           const savedPlan =
             resumed?.plannedModel?.id === request.requestId ? resumed.plannedModel : undefined;
+          if (modelRetry && !savedPlan)
+            await waitForModelRetry(
+              modelRetry.attempt,
+              controller.signal,
+              modelRetry.maxAttempts === null ? 'reconnect' : 'empty_response',
+            );
           const savedWindow = savedPlan
             ? imageWindowScope(
                 resumed?.modelSource?.imageWindow as unknown as ImageWindowScope | undefined,
@@ -11735,8 +11747,7 @@ export class AgentRuntime {
                 savedRetry !== undefined &&
                 (typeof savedAttempt !== 'number' ||
                   !Number.isSafeInteger(savedAttempt) ||
-                  savedAttempt < 2 ||
-                  savedAttempt > modelMaxAttempts)
+                  savedAttempt < 2)
               )
                 throw new AgentError('run_continuation_invalid');
               const initialAttempt = typeof savedAttempt === 'number' ? savedAttempt : 1;
@@ -12090,7 +12101,7 @@ export class AgentRuntime {
                 (await this.options.store.getExecution(actual.requestId))?.authorization?.dispatched
               )
                 throw error;
-              await waitForModelRetry(attempt + 2, controller.signal);
+              await waitForModelRetry(attempt + 2, controller.signal, 'refresh');
               controller.signal.throwIfAborted();
               current = {
                 ...request,

@@ -1030,7 +1030,7 @@ test('actual business Provider retry waiting retains fallback and cancellation c
     'retrying',
   );
   const failedAttempts = async (count: number) => {
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 9000;
     while (Date.now() < deadline) {
       const view = await f.runtime.getView('session');
       const failed = view.executions.filter(
@@ -1055,7 +1055,7 @@ test('actual business Provider retry waiting retains fallback and cancellation c
       retry: {
         previousExecutionId: first.failed[0]!.id,
         attempt: 2,
-        maxAttempts: 6,
+        maxAttempts: null,
         reason: 'provider_unavailable',
       },
     });
@@ -1075,7 +1075,7 @@ test('actual business Provider retry waiting retains fallback and cancellation c
   } finally {
     await f.close();
   }
-});
+}, 12_000);
 
 async function publicInputSettled(f: Awaited<ReturnType<typeof fixture>>) {
   const deadline = Date.now() + 2000;

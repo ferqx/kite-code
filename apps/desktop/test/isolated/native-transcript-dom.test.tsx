@@ -681,7 +681,7 @@ test('a saved prompt takes over its submission DOM without changing Markdown, se
   }
 });
 
-test('model reconnection keeps its process history after the temporary failure notice expires', async () => {
+test('transport retries keep their dispatch rows and an actual failure keeps its notice', async () => {
   const f = fixture();
   const failed = (
     id: string,
@@ -704,7 +704,7 @@ test('model reconnection keeps its process history after the temporary failure n
           modelRetry: {
             previousExecutionId,
             attempt,
-            maxAttempts: 6,
+            maxAttempts: null,
             reason: 'connection_failed',
           },
         }
@@ -736,70 +736,51 @@ test('model reconnection keeps its process history after the temporary failure n
     return transcript;
   };
   try {
-    const waiting = await draw([first]);
-    expect(waiting.messages.some((model) => model.systemKind === 'model_connection')).toBe(false);
-    expect(f.host.querySelector('.model-connection')).toBeNull();
+    const expectRetries = ({ messages }: Awaited<ReturnType<typeof draw>>, count = 0) => {
+      expect(messages.filter((model) => model.systemKind === 'model_connection')).toHaveLength(
+        count,
+      );
+      expect(f.host.querySelector('.turn-failure')).toBeNull();
+    };
+    expectRetries(await draw([{ ...first, status: 'running', result: null }]));
+    expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toContain('进行中');
+    expectRetries(await draw([first]));
+    expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toBe('进行中');
     const planned = { ...second, status: 'planned' as const };
-    const plannedTurn = await draw([first, planned]);
-    const row = () => f.host.querySelector('.model-connection')!;
-    const rowId = plannedTurn.messages.find((model) => model.systemKind === 'model_connection')!.id;
-    expect(row().closest('.agent-turn-process')).not.toBeNull();
-    expect(row().classList.contains('is-running')).toBe(true);
-    expect(row().textContent).toBe('正在重新连接模型服务第 1/5 次重连');
-    expect(f.host.querySelector('.turn-failure')).toBeNull();
-    expect(f.host.querySelector('.response-status')).toBeNull();
+    expectRetries(await draw([first, planned]));
+    expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toBe('进行中');
     const partial = {
       ...message('original-partial', 'assistant', '2', '原尝试的部分正文'),
       sourceIds: ['initial'],
       status: 'incomplete' as const,
     };
-    const withPartial = await draw([first, planned], [partial]);
-    expect(withPartial.messages.findIndex((model) => model.id === partial.id)).toBeLessThan(
-      withPartial.messages.findIndex((model) => model.id === rowId),
+    expectRetries(await draw([first, planned], [partial]));
+    expectRetries(
+      await draw([first, planned], [partial], {
+        ...run(),
+        status: 'cancelling',
+        isActive: true,
+      }),
     );
-    const stopping = await draw([first, planned], [partial], {
-      ...run(),
-      status: 'cancelling',
-      isActive: true,
-    });
-    expect(stopping.messages.find((model) => model.id === rowId)).toMatchObject({
-      title: '正在停止重新连接',
-      text: '第 1/5 次重连',
-    });
+    expect(f.host.textContent).not.toContain('正在尝试重连');
     const stoppedRun = { ...run(), status: 'cancelled' as const, isActive: false };
     const stoppedBeforeDispatch = [first, { ...planned, status: 'cancelled' as const }];
-    const stopped = await draw(stoppedBeforeDispatch, [partial], stoppedRun);
-    const stoppedRow = stopped.messages.find((model) => model.id === rowId)!;
-    expect(stoppedRow).toMatchObject({
-      title: '重新连接已停止',
-      text: '第 1/5 次重连',
-      settled: true,
-    });
+    expectRetries(await draw(stoppedBeforeDispatch, [partial], stoppedRun));
+    expect(f.host.querySelector('[data-turn-status="cancelled"]')).not.toBeNull();
     await act(async () => f.root.render(null));
-    const reopened = await draw(stoppedBeforeDispatch, [partial], stoppedRun);
-    expect(reopened.messages.filter((model) => model.systemKind === 'model_connection')).toEqual([
-      stoppedRow,
-    ]);
-    const backoff = await draw([first, failed('second', 2)]);
-    expect(backoff.messages.find((model) => model.id === rowId)?.text).toBe('第 1/5 次重连');
-    await draw([first, second]);
-    expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
+    expectRetries(await draw(stoppedBeforeDispatch, [partial], stoppedRun));
+    expectRetries(await draw([first, failed('second', 2)]), 1);
+    expectRetries(await draw([first, second]), 1);
     const third = { ...failed('third', 3, 'second'), status: 'running' as const, result: null };
-    const retrying = await draw([first, failed('second', 2), third]);
-    expect(row().textContent).toContain('第 2/5 次重连');
-    expect(retrying.messages.find((model) => model.systemKind === 'model_connection')!.id).toBe(
-      rowId,
-    );
+    expectRetries(await draw([first, failed('second', 2), third]), 2);
     const recovered = {
       ...message('reply', 'assistant', '2', '恢复后的回复'),
       sourceIds: ['third'],
       status: 'incomplete' as const,
     };
-    await draw([first, failed('second', 2), third], [recovered]);
-    expect(row().textContent).toContain('已重新连接模型服务');
-    expect(row().getAttribute('data-status')).toBe('completed');
-    expect(row().classList.contains('is-running')).toBe(false);
-    expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toBe('进行中');
+    expectRetries(await draw([first, failed('second', 2), third], [recovered]), 2);
+    expect(f.host.textContent).toContain('恢复后的回复');
+    expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toContain('进行中');
     expect(f.host.querySelector('.response-status')).toBeNull();
     const completed: NativeRunFact = { ...run(), status: 'completed', isActive: false };
     const finished = await draw(
@@ -807,34 +788,16 @@ test('model reconnection keeps its process history after the temporary failure n
       [{ ...recovered, status: 'complete' }],
       completed,
     );
-    expect(f.host.querySelector('.agent-turn-summary')?.getAttribute('aria-expanded')).toBe(
-      'false',
-    );
+    expectRetries(finished, 2);
     expect(finished.messages.filter((model) => model.role === 'user')).toHaveLength(1);
-    await act(async () =>
-      (f.host.querySelector('.agent-turn-summary') as HTMLButtonElement).click(),
-    );
-    expect(row().closest('.agent-turn-process')).not.toBeNull();
-    expect(row().textContent).toContain('已重新连接模型服务');
     expect(f.host.querySelector('.agent-turn-final')?.textContent).toContain('恢复后的回复');
-    await draw([first, { ...second, status: 'cancelled' }], [], {
-      ...run(),
-      status: 'cancelled',
-      isActive: false,
-    });
-    expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
-    expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
-    expect(row().textContent).toContain('重新连接已停止');
-    expect(f.host.querySelector('.turn-failure')).toBeNull();
-    const receivedThenCancelled = await draw(
-      [first, { ...second, status: 'cancelled' }],
-      [{ ...recovered, sourceIds: ['second'] }],
-      { ...run(), status: 'cancelled', isActive: false },
+    expectRetries(
+      await draw(
+        [first, { ...second, status: 'cancelled' }],
+        [{ ...recovered, sourceIds: ['second'] }],
+        stoppedRun,
+      ),
     );
-    expect(
-      receivedThenCancelled.messages.find((model) => model.systemKind === 'model_connection')
-        ?.title,
-    ).toBe('已重新连接模型服务');
     const terminal = await draw([first, failed('second', 2)], [], {
       ...run(),
       status: 'failed',
@@ -1202,7 +1165,7 @@ test('image delivery advisories disappear on reload without a generic failure ro
   }
 });
 
-test('image failures show only reconnections with a recorded retry', () => {
+test('image outcome feedback remains visible without network retry rows', () => {
   const initial: NativeToolExecution = {
     id: 'model-first',
     originStoreId: 'store',
@@ -1254,24 +1217,17 @@ test('image failures show only reconnections with a recorded retry', () => {
     false,
   );
   const waiting = project(running, [initial, { ...blocked, status: 'planned', result: null }]);
-  expect(waiting.find((row) => row.systemKind === 'model_connection')).toMatchObject({
-    title: '正在重新连接模型服务',
-    text: '第 1/5 次重连',
-  });
+  expect(waiting.some((row) => row.systemKind === 'model_connection')).toBe(false);
   const resultUnknown = project(failed, [initial, blocked]);
-  expect(resultUnknown.filter((row) => row.systemKind === 'model_connection')).toHaveLength(1);
-  expect(resultUnknown.find((row) => row.systemKind === 'model_connection')).toMatchObject({
-    title: '重新连接未完成',
-    text: '第 1/5 次重连',
-  });
+  expect(resultUnknown.some((row) => row.systemKind === 'model_connection')).toBe(false);
+  expect(resultUnknown.find((row) => row.systemKind === 'turn_failure')?.text).toContain(
+    '已停止自动重发',
+  );
   const recovered = project(run(), [
     initial,
     { ...blocked, status: 'succeeded', result: { content: '你好！' } },
   ]);
-  expect(recovered.find((row) => row.systemKind === 'model_connection')).toMatchObject({
-    title: '已重新连接模型服务',
-    text: '第 1/5 次重连',
-  });
+  expect(recovered.some((row) => row.systemKind === 'model_connection')).toBe(false);
   expect(recovered.some((row) => row.systemKind === 'turn_failure')).toBe(false);
 });
 
@@ -1441,6 +1397,25 @@ test('empty Model replies show a stable retry result and the saved blank turn ha
     );
     expect(f.host.querySelector('.model-connection')).toBe(row);
     expect(row?.textContent).toContain('模型未返回回复，正在重试');
+    expect(f.host.textContent).not.toContain('正在尝试重连');
+    const disconnected: NativeToolExecution = {
+      ...attempts[1]!,
+      result: {
+        code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed',
+        incomplete: true,
+      },
+    };
+    await draw([input], running, [
+      attempts[0]!,
+      disconnected,
+      {
+        ...attempts[2]!,
+        status: 'running',
+        result: null,
+        modelRetry: { ...attempts[2]!.modelRetry!, maxAttempts: null },
+      },
+    ]);
+    expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
     await draw(
       [input],
       { ...completed, status: 'failed', reason: 'model_reconnect_exhausted' },
@@ -1459,7 +1434,154 @@ test('empty Model replies show a stable retry result and the saved blank turn ha
   }
 });
 
-test('retry rows follow their own source records when turns interleave and an original attempt is clipped', () => {
+test('each dispatched network retry adds one fixed line in the original Turn', async () => {
+  const f = fixture();
+  const attempts: NativeToolExecution[] = Array.from({ length: 8 }, (_, index) => ({
+    id: `attempt-${index + 1}`,
+    originStoreId: 'store',
+    sessionId: 's',
+    runId: 'r',
+    kind: 'model',
+    definitionId: 'model',
+    definitionVersion: '1',
+    status: 'failed',
+    resultRevision: '1',
+    cancelRequestedAt: null,
+    authorization: { dispatched: true },
+    result: { code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed', incomplete: true },
+    ...(index
+      ? {
+          modelRetry: {
+            previousExecutionId: `attempt-${index}`,
+            attempt: index + 1,
+            maxAttempts: null,
+            reason: 'connection_failed',
+          },
+        }
+      : {}),
+  }));
+  const fact = { ...run(), status: 'running' as const, isActive: true, finishedAt: null };
+  const input = message('input', 'user', '1', '原任务');
+  const reply = {
+    ...message('reply', 'assistant', '2', '恢复后的原轮回复'),
+    sourceIds: ['attempt-8'],
+  };
+  const draw = async (
+    executions: NativeToolExecution[],
+    current: NativeRunFact = fact,
+    messages = [input],
+  ) => {
+    const transcript = desktopTranscript({
+      messages,
+      runs: [current],
+      executions,
+      tools: [],
+      storeId: 'store',
+      sessionId: 's',
+      traceTurns: true,
+    });
+    await act(async () =>
+      f.root.render(
+        <Conversation
+          {...transcript}
+          traceTurns
+          loading={false}
+          selected
+          connected
+          saveReading={() => {}}
+        />,
+      ),
+    );
+    return transcript.messages;
+  };
+  const rows = () => [...f.host.querySelectorAll('.model-connection')];
+  const expectAttempts = (
+    messages: ReturnType<typeof desktopTranscript>['messages'],
+    count: number,
+  ) => {
+    expect(messages.filter((row) => row.systemKind === 'model_connection')).toHaveLength(count);
+    expect(rows().map((row) => row.textContent)).toEqual(
+      Array.from({ length: count }, () => '正在尝试重连'),
+    );
+    expect(f.host.querySelector('.turn-failure')).toBeNull();
+  };
+  const expectActive = () => {
+    expect(f.host.querySelectorAll('[data-turn-status="running"]')).toHaveLength(1);
+    expect(f.host.querySelector('.agent-turn-status-label')?.textContent).toBe('进行中');
+  };
+  try {
+    expectAttempts(await draw(attempts.slice(0, 1)), 0);
+    expectActive();
+    expectAttempts(await draw(attempts.slice(0, 2)), 1);
+    expectActive();
+    const first = rows()[0];
+    expectAttempts(await draw(attempts.slice(0, 6)), 5);
+    expectActive();
+    expect(rows()[0]).toBe(first);
+    const planned: NativeToolExecution = {
+      ...attempts[6]!,
+      status: 'planned',
+      authorization: { dispatched: false },
+      result: null,
+    };
+    expectAttempts(await draw([...attempts.slice(0, 6), planned]), 5);
+    expectAttempts(
+      await draw([
+        ...attempts.slice(0, 6),
+        { ...planned, status: 'dispatching', authorization: { dispatched: true } },
+      ]),
+      6,
+    );
+    const sixth = rows().at(-1);
+    expectAttempts(await draw(attempts.slice(0, 7)), 6);
+    expect(rows().at(-1)).toBe(sixth);
+    const reasoning: Message = {
+      ...reply,
+      content: '',
+      firstOutput: 'reasoning',
+      status: 'incomplete',
+    };
+    const receiving = await draw(
+      [...attempts.slice(0, 7), { ...attempts[7]!, status: 'running', result: null }],
+      fact,
+      [input, reasoning],
+    );
+    expectAttempts(receiving, 7);
+    const reasoningIndex = receiving.findIndex((row) => row.reasoningSource === reasoning.id);
+    expect(
+      receiving.slice(0, reasoningIndex).filter((row) => row.systemKind === 'model_connection'),
+    ).toHaveLength(7);
+    expect(receiving[reasoningIndex]?.role).toBe('thinking');
+    const final: NativeToolExecution = { ...attempts[7]!, status: 'succeeded', result: null };
+    const completed = { ...fact, status: 'completed' as const, isActive: false };
+    const saved = await draw([...attempts.slice(0, 7), final], completed, [input, reply]);
+    expectAttempts(saved, 7);
+    expect(saved.filter(({ role }) => role !== 'system').map(({ id }) => id)).toEqual([
+      input.id,
+      reply.id,
+    ]);
+    const replyIndex = saved.findIndex((row) => row.id === reply.id);
+    expect(
+      saved.slice(0, replyIndex).filter((row) => row.systemKind === 'model_connection'),
+    ).toHaveLength(7);
+    expect(f.host.querySelector('.agent-turn-final')?.textContent).toContain(reply.content);
+    await act(async () => f.root.render(null));
+    expectAttempts(await draw([...attempts.slice(0, 7), final], completed, [input, reply]), 7);
+    const stopped = { ...fact, status: 'cancelled' as const, isActive: false };
+    expectAttempts(
+      await draw([...attempts.slice(0, 7), { ...planned, status: 'cancelled' }], stopped),
+      6,
+    );
+    expect(f.host.textContent).toContain('你已停止');
+    await act(async () => f.root.render(null));
+    expectAttempts(await draw(attempts.slice(0, 7), stopped), 6);
+    expect(f.host.textContent).toContain('你已停止');
+  } finally {
+    await f.close();
+  }
+});
+
+test('hidden reconnects leave interleaved Turn output in its saved order with a clipped prefix', () => {
   const attempt = (
     runId: string,
     id: string,
@@ -1514,11 +1636,11 @@ test('retry rows follow their own source records when turns interleave and an or
   expect(
     transcript.messages
       .filter((row) => row.role === 'assistant' || row.systemKind === 'model_connection')
-      .map((row) => (row.systemKind === 'model_connection' ? row.id.split(':').at(-1) : row.id)),
-  ).toEqual(['a-partial', 'c-partial', 'c-first', 'b-clipped', 'b-result', 'a-first', 'a-result']);
+      .map((row) => row.id),
+  ).toEqual(['a-partial', 'c-partial', 'b-result', 'a-result']);
 });
 
-test('five failed reconnections keep the original row, failure detail and count on reopen', async () => {
+test('legacy exhausted connections keep one final failure in their original Turn on reopen', async () => {
   const f = fixture();
   const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
     id: `model-${index}`,
@@ -1572,11 +1694,9 @@ test('five failed reconnections keep the original row, failure detail and count 
     );
   try {
     const finishing = project({ ...run(), status: 'running', isActive: true });
-    const row = finishing.messages.find((model) => model.systemKind === 'model_connection')!;
-    expect(row.text).toBe('第 5/5 次重连');
-    expect(row.status).toBe('waiting');
-    expect(row.modelConnectionFailure).toBeUndefined();
-    expect(terminal.messages.some((model) => model.systemKind === 'turn_failure')).toBe(false);
+    expect(finishing.messages.some((row) => row.systemKind === 'model_connection')).toBe(false);
+    expect(finishing.messages.some((row) => row.systemKind === 'turn_failure')).toBe(false);
+    expect(terminal.messages.some((row) => row.systemKind === 'model_connection')).toBe(false);
     const later = desktopTranscript({
       messages: [
         message('input', 'user', '1', '原任务'),
@@ -1592,45 +1712,33 @@ test('five failed reconnections keep the original row, failure detail and count 
       storeId: 'store',
       sessionId: 's',
     });
-    expect(
-      later.messages.findIndex((model) => model.systemKind === 'model_connection'),
-    ).toBeLessThan(later.messages.findIndex((model) => model.id === 'next-input'));
-    await act(async () => draw());
-    expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
-    expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
-    expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
-    const button = () =>
-      f.host.querySelector<HTMLButtonElement>('[aria-label="展开重连失败详情"]')!;
-    expect(button().textContent).toContain('重连失败第 5/5 次重连');
-    expect(button().getAttribute('aria-expanded')).toBe('false');
-    await act(async () => button().click());
-    const detail = f.host.querySelector('[aria-label="重连失败详情"]')!;
-    expect(detail.closest('.agent-turn-process')).not.toBeNull();
-    expect(detail.textContent).toContain('连接模型服务超时');
-    expect(detail.textContent).toContain('网络和代理');
-    expect(f.host.textContent).not.toMatch(
-      /private-token|raw stack|ECONNREFUSED|http:\/\/private|MODEL_ATTEMPT/,
+    expect(later.messages.findIndex((model) => model.systemKind === 'turn_failure')).toBeLessThan(
+      later.messages.findIndex((model) => model.id === 'next-input'),
     );
-    expect(f.host.querySelector('.is-running')).toBeNull();
-    await act(async () => f.root.render(null));
+    const assertFailure = () => {
+      expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
+      expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
+      expect(f.host.querySelector('.model-connection')).toBeNull();
+      expect(f.host.querySelectorAll('.turn-failure')).toHaveLength(1);
+      const alert = f.host.querySelector('.turn-failure')!;
+      expect(alert.closest('.agent-turn-process')).not.toBeNull();
+      expect(alert.textContent).toContain('连接模型服务超时');
+      expect(alert.textContent).toContain('网络和代理');
+      expect(f.host.textContent).not.toMatch(
+        /private-token|raw stack|ECONNREFUSED|http:\/\/private|MODEL_ATTEMPT|次重连/,
+      );
+      expect(f.host.querySelector('.is-running')).toBeNull();
+    };
     await act(async () => draw());
-    expect(f.host.querySelectorAll('button.agent-turn-summary')).toHaveLength(0);
-    expect(f.host.querySelector('.agent-turn-process')?.getAttribute('data-state')).toBe('open');
-    await act(async () => button().click());
-    expect(f.host.querySelectorAll('[aria-label="重连失败详情"]')).toHaveLength(1);
+    assertFailure();
     await act(async () => f.root.render(null));
-    const partial = project(failed, attempts.slice(-2));
-    expect(partial.messages.some((row) => row.systemKind === 'model_connection')).toBe(false);
-    expect(partial.messages.some((row) => row.systemKind === 'turn_failure')).toBe(false);
+    await act(async () => draw(project(failed, attempts.slice(-2))));
+    assertFailure();
+    await act(async () => f.root.render(null));
     const reopened = project(failed);
     expect(reopened.messages).toEqual(terminal.messages);
     await act(async () => draw(reopened));
-    expect(button().textContent).toContain('重连失败第 5/5 次重连');
-    await act(async () => button().click());
-    expect(f.host.querySelector('[aria-label="重连失败详情"]')?.textContent).toBe(
-      detail.textContent,
-    );
-    expect(f.host.querySelector('.turn-failure')).toBeNull();
+    assertFailure();
     for (const [code, detail, expected] of [
       ['provider_unavailable', 'rate_limited', '限制了请求频率'],
       ['provider_unavailable', 'service_unavailable', '暂时不可用'],
@@ -1652,10 +1760,9 @@ test('five failed reconnections keep the original row, failure detail and count 
         { ...run(), status: 'failed', reason: 'model_reconnect_exhausted', isActive: false },
         [...attempts.slice(0, 5), last],
       );
-      expect(
-        mapped.messages.find((model) => model.systemKind === 'model_connection')
-          ?.modelConnectionFailure?.description,
-      ).toContain(expected!);
+      expect(mapped.messages.find((model) => model.systemKind === 'turn_failure')?.text).toContain(
+        expected!,
+      );
     }
   } finally {
     await f.close();
@@ -1713,7 +1820,7 @@ test('a payment failure appears once in the original running Turn without a reco
   }
 });
 
-test('private provider diagnostics survive the lightweight session state and appear once in the original Turn', async () => {
+test('private provider diagnostics remain private in live and restored retry rows', async () => {
   const { removeTemporaryDirectory, temporaryDirectory } = await import(
     '../../../../tests/fixtures/test-filesystem'
   );
@@ -1746,7 +1853,7 @@ test('private provider diagnostics survive the lightweight session state and app
         {
           error: {
             code: 'PRIVATE_WORKER_LIMIT',
-            message: attempt === 6 ? diagnostic : 'The request was rejected by this worker.',
+            message: attempt === 2 ? diagnostic : 'The request was rejected by this worker.',
             request: { key: 'local-provider-test-credential', messages: [original] },
           },
         },
@@ -1841,24 +1948,34 @@ test('private provider diagnostics survive the lightweight session state and app
     });
     await Promise.race([
       retryObserved.promise,
-      runtime.waitForCommand('work', { timeoutMs: 5000 }).then(() => {
+      runtime.waitForCommand('work', { timeoutMs: 12000 }).then(() => {
         throw Error('Retry did not start');
       }),
     ]);
     const pending = await draw();
     expect(pending.runs[0]?.isActive).toBe(true);
-    expect(f.host.querySelector('.model-connection')?.textContent).toContain(
-      '正在重新连接模型服务',
-    );
-    expect(f.host.querySelector('[aria-label="重连失败详情"]')).toBeNull();
+    expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
     releaseRetry.resolve();
-    await runtime.waitForCommand('work', { timeoutMs: 10000 });
+    const firstPhaseDeadline = Date.now() + 7000;
+    for (;;) {
+      const observed = await client.getSessionState('s');
+      if (observed.executions.filter(({ status }) => status === 'failed').length === 2) break;
+      if (Date.now() >= firstPhaseDeadline) throw Error('first_reconnect_phase_not_settled');
+      await Bun.sleep(10);
+    }
+    await client.cancelRun('s', {
+      expectedStoreId: storeId,
+      commandId: 'stop-after-backoff',
+      kind: 'run.cancel',
+      runId: pending.runs[0]!.id,
+    });
+    await runtime.waitForCommand('work');
     const terminal = await draw();
     expect(terminal.runs[0]).toMatchObject({
-      status: 'failed',
-      reason: 'model_reconnect_exhausted',
+      status: 'cancelled',
+      isActive: false,
     });
-    expect(terminal.executions).toHaveLength(6);
+    expect(terminal.executions).toHaveLength(2);
     expect(terminal.executions.at(-1)?.result).toMatchObject({
       code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:provider_unavailable',
       modelFailure: { providerMessage: `HTTP 422 · PRIVATE_WORKER_LIMIT · ${diagnostic}` },
@@ -1866,16 +1983,10 @@ test('private provider diagnostics survive the lightweight session state and app
     expect(JSON.stringify(terminal.executions)).not.toMatch(
       /local-provider-test-credential|compressionId|"messages"/,
     );
-    const open = async () => {
-      const trigger = f.host.querySelector<HTMLButtonElement>('[aria-label="展开重连失败详情"]')!;
-      await act(async () => trigger.click());
-      expect(f.host.querySelector('[aria-label="重连失败详情"]')?.textContent).toBe(
-        `模型服务返回 HTTP 422 · PRIVATE_WORKER_LIMIT · ${diagnostic}`,
-      );
-    };
-    await open();
     expect(f.host.textContent).toContain(original);
-    expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
+    expect(f.host.textContent).toContain('你已停止');
+    expect(f.host.textContent).not.toContain(diagnostic);
+    expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
     expect(f.host.querySelector('.is-running')).toBeNull();
     await act(async () => f.root.render(null));
     const history = await readNativeModelRetryHistory(
@@ -1884,6 +1995,7 @@ test('private provider diagnostics survive the lightweight session state and app
       new AbortController().signal,
     );
     expect(history.executions.map(({ id }) => id)).toEqual(terminal.executions.map(({ id }) => id));
+    expect(history.executions.at(-1)?.authorization).toEqual({ dispatched: true });
     const recent = Array.from(
       { length: 200 },
       (_, index): Execution => ({
@@ -1924,10 +2036,10 @@ test('private provider diagnostics survive the lightweight session state and app
       observed = caller.state().executionObservation;
     }
     await draw(observed!.executions);
-    expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
+    expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
+    expect(f.host.textContent).not.toContain(diagnostic);
     expect(f.host.textContent).not.toContain('本轮异常结束');
-    await open();
-    expect(calls).toBe(6);
+    expect(calls).toBe(2);
   } finally {
     releaseRetry.resolve();
     await f.close();
@@ -1944,8 +2056,8 @@ test.each([
   'cancelled',
   'connected',
   'retrying',
-  'new-row',
-] as const)('held metadata preserves body nodes while current execution updates model reconnection: %s', async (phase) => {
+  'first-retry',
+] as const)('held metadata preserves body nodes and exact dispatch rows: %s', async (phase) => {
   const f = fixture();
   const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
     id: `model-${index}`,
@@ -1975,7 +2087,7 @@ test.each([
     { ...message('later-input', 'user', '2', '后来的输入'), runId: 'later' },
   ];
   const project = (terminal: boolean) => {
-    const active = !terminal || phase === 'retrying';
+    const active = !terminal || phase === 'retrying' || phase === 'first-retry';
     return desktopTranscript({
       messages,
       runs: [
@@ -1994,24 +2106,30 @@ test.each([
         },
         run('later'),
       ],
-      executions: terminal
-        ? attempts.map((execution, index) =>
-            index === 5 && ['cancelled', 'connected', 'retrying'].includes(phase)
-              ? {
-                  ...execution,
-                  status:
-                    phase === 'connected'
-                      ? 'succeeded'
-                      : phase === 'cancelled'
-                        ? 'cancelled'
-                        : 'running',
-                  result: null,
-                }
-              : execution,
-          )
-        : phase === 'new-row'
-          ? [{ ...attempts[0]!, status: 'running', result: null }]
-          : attempts.slice(0, 2),
+      executions:
+        terminal && phase === 'first-retry'
+          ? [
+              attempts[0]!,
+              { ...attempts[1]!, modelRetry: { ...attempts[1]!.modelRetry!, maxAttempts: null } },
+            ]
+          : terminal
+            ? attempts.map((execution, index) =>
+                index === 5 && ['cancelled', 'connected', 'retrying'].includes(phase)
+                  ? {
+                      ...execution,
+                      status:
+                        phase === 'connected'
+                          ? 'succeeded'
+                          : phase === 'cancelled'
+                            ? 'cancelled'
+                            : 'running',
+                      result: null,
+                    }
+                  : execution,
+              )
+            : phase === 'first-retry'
+              ? [{ ...attempts[0]!, status: 'running', result: null }]
+              : attempts.slice(0, 2),
       tools: [],
       storeId: 'store',
       sessionId: 's',
@@ -2040,26 +2158,20 @@ test.each([
     const originalInput = [...f.host.querySelectorAll('article.message')].find((row) =>
       row.textContent?.includes('原任务正文保留'),
     );
-    const oldRow = f.host.querySelector('.model-connection');
+    expect(f.host.querySelector('.model-connection')).toBeNull();
     const fresh = project(true);
-    const expected = fresh.messages.find((row) => row.systemKind === 'model_connection')!;
+    const expected = fresh.messages.find((row) => row.systemKind === 'turn_failure');
     const current = display.project({ ...input, loading: true, transcript: fresh });
-    expect(current.messages.find((row) => row.systemKind === 'model_connection')).toEqual(expected);
-    await draw(current);
-    // A successful Turn can retain a collapsed process.
-    if (!f.host.querySelector('.model-connection')) {
-      const toggle = f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
-      expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      await act(async () => toggle.click());
-    }
-    const row = f.host.querySelector('.model-connection')!;
-    expect(row.textContent).toContain(expected.title!);
-    expect(row.textContent).toContain(expected.text);
-    expect(row.getAttribute('data-status')).toBe(expected.status!);
-    expect(!!f.host.querySelector('button[aria-label="展开重连失败详情"]')).toBe(
-      !!expected.modelConnectionFailure,
+    expect(current.messages.find((row) => row.systemKind === 'turn_failure')).toEqual(expected);
+    expect(current.messages.filter((row) => row.systemKind === 'model_connection')).toHaveLength(
+      phase === 'first-retry' ? 1 : 0,
     );
-    if (phase === 'retrying') expect(row === oldRow).toBe(true);
+    await draw(current);
+    expect(f.host.querySelector('.model-connection')?.textContent).toBe(
+      phase === 'first-retry' ? '正在尝试重连' : undefined,
+    );
+    const row = f.host.querySelector('.turn-failure');
+    expect(Boolean(row)).toBe(phase === 'failed');
     expect(
       [...f.host.querySelectorAll('article.message')].find((item) =>
         item.textContent?.includes('原任务正文保留'),
@@ -2068,8 +2180,7 @@ test.each([
     const laterInput = [...f.host.querySelectorAll('article.message')].find((item) =>
       item.textContent?.includes('后来的输入'),
     )!;
-    expect(row.compareDocumentPosition(laterInput) & 4).toBe(4);
-    expect(f.host.querySelectorAll('.model-connection')).toHaveLength(1);
+    if (row) expect(row.compareDocumentPosition(laterInput) & 4).toBe(4);
   } finally {
     await f.close();
   }

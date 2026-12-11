@@ -40,8 +40,12 @@ function barrier() {
   });
   return { promise, release };
 }
-async function until<T>(read: () => Promise<T>, predicate: (value: T) => boolean) {
-  const deadline = Date.now() + 10_000;
+async function until<T>(
+  read: () => Promise<T>,
+  predicate: (value: T) => boolean,
+  timeoutMs = 10_000,
+) {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
     if (predicate(value)) return value;
@@ -259,7 +263,12 @@ async function start(
     content,
   });
 }
-async function finished(client: AgentClient, commandId = 'work', sessionId = 's') {
+async function finished(
+  client: AgentClient,
+  commandId = 'work',
+  sessionId = 's',
+  timeoutMs?: number,
+) {
   const completed = await until(
     async () => ({
       command: await client.getCommand(commandId),
@@ -273,6 +282,7 @@ async function finished(client: AgentClient, commandId = 'work', sessionId = 's'
         view.runs.some((run) => run.id === receipt.runId && !run.isActive)
       );
     },
+    timeoutMs,
   );
   const receipt = completed.command.receipt as { runId: string; businessCommandId?: string };
   const commandRun = completed.view.runs.find((run) => run.id === receipt.runId)!;
@@ -988,7 +998,7 @@ for (const ending of ['eof', 'partial_call', 'partial_completed'] as const)
       expect(models[1]?.modelRetry).toMatchObject({
         previousExecutionId: models[0]!.id,
         attempt: 2,
-        maxAttempts: 6,
+        maxAttempts: null,
         reason: 'stream_incomplete',
       });
       expect(view.executions.filter((e) => e.kind === 'tool')).toHaveLength(0);
@@ -1039,7 +1049,7 @@ for (const failure of [
     const f = await fixture(provider.baseURL, { tools: [tool(counter)] });
     try {
       await start(f);
-      const view = await finished(f.client);
+      const view = await finished(f.client, 'work', 's', 35_000);
       expect(provider.errors).toEqual([]);
       expect(view.runs[0]?.status).toBe(retryable ? 'completed' : 'failed');
       expect(counter.effects).toBe(0);
@@ -1055,7 +1065,7 @@ for (const failure of [
           expect(models[index]!.modelRetry).toEqual({
             previousExecutionId: models[index - 1]!.id,
             attempt: index + 1,
-            maxAttempts: 6,
+            maxAttempts: null,
             reason: failure.startsWith('http')
               ? 'provider_unavailable'
               : ['incomplete', 'partial_incomplete'].includes(failure)
@@ -1072,7 +1082,7 @@ for (const failure of [
       await f.close();
       provider.close();
     }
-  }, 15_000);
+  }, 40_000);
 
 test('Responses live HTTP cancellation cannot execute a fragmented call or retry after cancel', async () => {
   const counter = { effects: 0 };
@@ -1395,18 +1405,20 @@ test('Responses HTTP 402 ends the Run after one payment failure and preserves th
   }
 }, 15_000);
 
-test('Responses physical socket loss stops after five reconnections without dispatching unfinished tools', async () => {
+test('Responses socket loss retries at five-second intervals beyond five reconnections and recovers', async () => {
   const counter = { effects: 0 };
   const requests: Body[] = [];
+  const started: number[] = [];
   let destroyed = 0;
   const server = createServer(async (request, response) => {
     const parts: Buffer[] = [];
     for await (const part of request) parts.push(Buffer.from(part));
     requests.push(JSON.parse(Buffer.concat(parts).toString('utf8')) as Body);
+    started.push(performance.now());
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.flushHeaders();
     validateHistory(requests.at(-1)!, [], []);
-    if (requests.length === 7) {
+    if (requests.length === 8) {
       response.end(encodeFrames(responseFrames({ id: 'socket-recovered', text: ['Recovered.'] })));
       return;
     }
@@ -1425,32 +1437,52 @@ test('Responses physical socket loss stops after five reconnections without disp
   const f = await fixture(`http://127.0.0.1:${address.port}/v1`, { tools: [tool(counter)] });
   try {
     await start(f);
+    await until(
+      async () => requests.length,
+      (count) => count === 8,
+      44_000,
+    );
     const view = await finished(f.client);
     expect(counter.effects).toBe(0);
     expect(view.runs[0]).toMatchObject({
-      status: 'failed',
-      reason: 'model_reconnect_exhausted',
+      status: 'completed',
+      reason: null,
       isActive: false,
     });
     expect(view.executions.filter((e) => e.kind === 'tool')).toHaveLength(0);
-    expect(destroyed).toBe(6);
-    expect(requests).toHaveLength(6);
+    expect(destroyed).toBe(7);
+    expect(requests).toHaveLength(8);
+    const intervals = started.slice(1).map((time, index) => time - started[index]!);
+    for (const interval of intervals) {
+      expect(interval).toBeGreaterThanOrEqual(4_995);
+      expect(interval).toBeLessThan(8_000);
+    }
     const executions = await f.store.listExecutions('s');
     expect(executions.map((e) => e.status)).toEqual([
-      ...Array.from({ length: 6 }, () => 'failed' as const),
+      ...Array.from({ length: 7 }, () => 'failed' as const),
+      'succeeded',
     ]);
-    expect(executions.map((e) => e.result)).toEqual(
-      Array.from({ length: 6 }, () =>
+    expect(executions.slice(0, -1).map((e) => e.result)).toEqual(
+      Array.from({ length: 7 }, () =>
         expect.objectContaining({
           code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:connection_failed',
           incomplete: true,
         }),
       ),
     );
-    expect(view.executions.at(-1)?.modelRetry).toMatchObject({ attempt: 6, maxAttempts: 6 });
+    for (const [index, execution] of view.executions.slice(1).entries())
+      expect(execution).toMatchObject({
+        modelRetry: {
+          attempt: index + 2,
+          previousExecutionId: view.executions[index]!.id,
+          maxAttempts: null,
+        },
+        authorization: { dispatched: true },
+      });
     saveEvidence('physical-socket-loss', {
       requests,
       destroyed,
+      intervals,
       view,
       executions,
       effects: counter.effects,
@@ -1462,7 +1494,7 @@ test('Responses physical socket loss stops after five reconnections without disp
       server.closeAllConnections();
     });
   }
-}, 15_000);
+}, 50_000);
 
 for (const action of [
   'deny',

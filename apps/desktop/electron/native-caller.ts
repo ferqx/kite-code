@@ -2066,6 +2066,9 @@ export class NativeCaller {
         resultRevision: execution.resultRevision,
         cancelRequestedAt: execution.cancelRequestedAt,
         parentExecutionId: execution.parentExecutionId,
+        ...(execution.kind === 'model' && execution.modelRetry && execution.authorization
+          ? { authorization: { dispatched: execution.authorization.dispatched } }
+          : {}),
         ...(execution.kind === 'job' &&
         execution.definitionId === 'shell.command' &&
         execution.definitionVersion === '1' &&

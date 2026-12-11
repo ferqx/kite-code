@@ -1163,6 +1163,7 @@ export class SqliteOperations {
       ...(graphicalShellReview
         ? { authorization: { dispatched: false, check: graphicalShellReview } }
         : row.kind === 'tool' ||
+            (row.kind === 'model' && row.retry != null) ||
             (row.kind === 'job' &&
               row.parent_execution_id !== null &&
               row.adapter_id === 'builtin.mcp.sources/mcp.auth.login' &&

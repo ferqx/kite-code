@@ -42,7 +42,7 @@ const failures = {
     suggestion: '可以重新发送，或切换模型后再试。',
   },
   connection_failed: {
-    description: '无法与模型服务建立连接，重连后仍未恢复。',
+    description: '无法与模型服务建立连接，本轮未能完成。',
     suggestion: '请检查网络、代理和模型服务地址，确认服务可以访问后再试。',
   },
 };
@@ -53,7 +53,10 @@ function modelFailureDetail(execution: NativeToolExecution | undefined) {
   return failure && typeof failure === 'object' && !Array.isArray(failure) ? failure.detail : null;
 }
 
-function readableFailure(execution: NativeToolExecution) {
+function readableFailure(execution: NativeToolExecution): {
+  description: string;
+  suggestion?: string;
+} {
   const result = execution.result;
   const message = providerFailureText(execution);
   if (message) return { description: `模型服务返回 ${message}` };
@@ -93,7 +96,40 @@ function retryable(execution: NativeToolExecution) {
   );
 }
 
-/** One process row per actual retry chain; no new attempt or failure inferred from elapsed time. */
+export function modelReconnectInProgress(
+  latest: NativeToolExecution,
+  messages: readonly Message[],
+) {
+  if (latest.status === 'failed')
+    return !!retryable(latest) && modelFailureDetail(latest) !== 'empty_response';
+
+  const retry = latest.modelRetry;
+  if (
+    !retry ||
+    retry.maxAttempts !== null ||
+    retry.previousExecutionId === latest.id ||
+    !['planned', 'dispatching', 'running'].includes(latest.status)
+  )
+    return false;
+  return !messages.some(
+    (message) =>
+      message.role === 'assistant' &&
+      !message.originMessage &&
+      !message.compression &&
+      message.sessionId === latest.sessionId &&
+      message.runId === latest.runId &&
+      message.sourceIds?.includes(latest.id) &&
+      (message.firstOutput ||
+        message.content ||
+        message.toolCalls?.length ||
+        (message.outputBody?.executionId === latest.id &&
+          (message.outputBody.contentBytes !== '0' ||
+            message.outputBody.reasoningBytes !== '0' ||
+            message.outputBody.toolCallCount > 0))),
+  );
+}
+
+/** Place actual reconnect attempts, empty replies and terminal failures in their original Turn. */
 export function nativeModelConnections(
   modeled: DesktopMessage[],
   messages: readonly Message[],
@@ -113,10 +149,14 @@ export function nativeModelConnections(
       runs.has(execution.runId),
   );
   const roots = new Map<string, string>();
-  const chains = new Map<
+  const retries = new Map<
     string,
-    { execution: NativeToolExecution; retry: NonNullable<NativeToolExecution['modelRetry']> }
+    {
+      execution: NativeToolExecution;
+      retry: NonNullable<NativeToolExecution['modelRetry']>;
+    }
   >();
+  const reconnects = new Map<string, NativeToolExecution>();
   const latestByRun = new Map<string, NativeToolExecution>();
   const byId = new Map(models.map((execution) => [execution.id, execution]));
   for (const execution of models) {
@@ -132,18 +172,34 @@ export function nativeModelConnections(
       (previous && (previous.runId !== execution.runId || previous.status !== 'failed'))
     )
       continue;
+    const dispatched =
+      execution.authorization?.dispatched ??
+      (execution.status === 'running' ||
+        execution.status === 'succeeded' ||
+        !!retryable(execution));
+    if (dispatched && retry.maxAttempts === null) reconnects.set(execution.id, execution);
     const root =
       retry.attempt === 2
         ? retry.previousExecutionId
         : previous?.modelRetry?.attempt === retry.attempt - 1
           ? roots.get(previous.id)
           : undefined;
-    // A clipped prefix can take away the original identity of the row.
-    if (!root) continue;
-    roots.set(execution.id, root);
-    chains.set(root, { execution, retry });
+    if (root) roots.set(execution.id, root);
+    if (root) retries.set(root, { execution, retry });
   }
-  if (!chains.size) return;
+  for (const [key, { retry }] of retries) {
+    if (modelFailureDetail(byId.get(retry.previousExecutionId)) !== 'empty_response')
+      retries.delete(key);
+  }
+  const terminalFailures = new Map(
+    [...runs.values()]
+      .filter(
+        (run) =>
+          !run.isActive && run.status === 'failed' && run.reason === 'model_reconnect_exhausted',
+      )
+      .map((run) => [run.id, latestByRun.get(run.id)]),
+  );
+  if (!retries.size && !reconnects.size && !terminalFailures.size) return;
 
   const firstExecution = new Map<string, number>(),
     lastExecution = new Map<string, number>(),
@@ -155,10 +211,9 @@ export function nativeModelConnections(
     if (root && execution.id !== root && !firstRetry.has(root)) firstRetry.set(root, index);
   }
   const originalPositions = new Map<string, number>();
-  const receiving = new Set<string>(),
-    receivingNonEmpty = new Set<string>();
-  const retryLeaves = new Map(
-    [...chains.values()].map(({ execution }) => [execution.id, execution.runId]),
+  const receivingNonEmpty = new Set<string>();
+  const displayAttempts = new Map(
+    [...retries.values()].map(({ execution }) => [execution.id, execution.runId]),
   );
   for (const message of messages) {
     let latestSource = -1;
@@ -167,10 +222,9 @@ export function nativeModelConnections(
       if (
         !message.originMessage &&
         message.sessionId === sessionId &&
-        retryLeaves.has(id) &&
-        retryLeaves.get(id) === message.runId
+        displayAttempts.has(id) &&
+        displayAttempts.get(id) === message.runId
       ) {
-        if (message.firstOutput || message.content) receiving.add(id);
         if (message.content.trim()) receivingNonEmpty.add(id);
       }
     }
@@ -182,7 +236,7 @@ export function nativeModelConnections(
     if (!message.turnId) continue;
     if (message.systemKind !== 'turn_timing' && message.systemKind !== 'turn_terminal')
       lastRowByTurn.set(message.turnId, { row: message, position: row * 2 + 1 });
-    const execution = originalPositions.get(message.id) ?? -1;
+    const execution = originalPositions.get(message.reasoningSource ?? message.id) ?? -1;
     if (execution < 0) continue;
     let sources = sourcesByTurn.get(message.turnId);
     if (!sources) {
@@ -197,11 +251,35 @@ export function nativeModelConnections(
   const before = new Map<number, DesktopMessage[]>();
   const after = new Map<DesktopMessage, DesktopMessage>();
   const unanchored: DesktopMessage[] = [];
-  for (const [root, { execution, retry }] of chains) {
+  const appendToTurn = (row: DesktopMessage, turnId: string) => {
+    const last = lastRowByTurn.get(turnId);
+    if (last) {
+      after.set(last.row, row);
+      lastRowByTurn.set(turnId, { row, position: last.position });
+    } else {
+      unanchored.push(row);
+      lastRowByTurn.set(turnId, { row, position: modeled.length * 2 });
+    }
+  };
+  const positioned: { row: DesktopMessage; turnId: string; firstFollowing: number }[] = [];
+  for (const execution of reconnects.values()) {
+    const turnId = identity(execution.runId!);
+    positioned.push({
+      row: {
+        id: `native-model-reconnect:${turnId}:${execution.id}`,
+        turnId,
+        role: 'system',
+        systemKind: 'model_connection',
+        title: '正在尝试重连',
+        text: '',
+        settled: true,
+      },
+      turnId,
+      firstFollowing: firstExecution.get(execution.id)!,
+    });
+  }
+  for (const [key, { execution, retry }] of retries) {
     const run = runs.get(execution.runId!)!;
-    const emptyResponse = [byId.get(root), byId.get(retry.previousExecutionId), execution].some(
-      (attempt) => modelFailureDetail(attempt) === 'empty_response',
-    );
     const result = execution.result;
     const imageOutcomeUnknown =
       imageRequestOutcomeUnknown(run.reason) ||
@@ -214,59 +292,42 @@ export function nativeModelConnections(
     const turnId = identity(run.id);
     const connected =
       execution.status === 'succeeded' ||
-      ((emptyResponse ? receivingNonEmpty : receiving).has(execution.id) &&
+      (receivingNonEmpty.has(execution.id) &&
         !retryable(execution) &&
         !(imageOutcomeUnknown && execution.status === 'failed'));
-    const cancelled = run.status === 'cancelled' || execution.status === 'cancelled';
+    const latest = latestByRun.get(run.id)?.id === execution.id;
+    const cancelled = execution.status === 'cancelled' || (latest && run.status === 'cancelled');
     const canRetry = maxRetries === null || attempt < maxRetries;
-    const exhausted =
-      !run.isActive &&
-      run.status === 'failed' &&
-      run.reason === 'model_reconnect_exhausted' &&
-      latestByRun.get(run.id)?.id === execution.id;
+    const failed = latest && terminalFailures.has(run.id);
+    if (failed) terminalFailures.delete(run.id);
     const finishing = run.isActive && run.status === 'running' && !canRetry && retryable(execution);
-    const stopping =
-      run.isActive &&
-      run.status === 'cancelling' &&
-      !connected &&
-      latestByRun.get(run.id)?.id === execution.id;
+    const stopping = run.isActive && run.status === 'cancelling' && !connected && !failed && latest;
     const pending =
       run.isActive &&
       run.status === 'running' &&
       !connected &&
-      latestByRun.get(run.id)?.id === execution.id &&
+      !failed &&
+      latest &&
       ((retryable(execution) && canRetry) ||
         ['planned', 'dispatching', 'running'].includes(execution.status));
     const row: DesktopMessage = {
-      id: `native-model-connection:${identity(run.id)}:${root}`,
+      id: `native-model-connection:${turnId}:${key}`,
       turnId,
       role: 'system',
       systemKind: 'model_connection',
-      title: emptyResponse
-        ? connected
-          ? '模型已返回回复'
-          : exhausted
-            ? '回复重试失败'
-            : pending
-              ? '模型未返回回复，正在重试'
-              : stopping
-                ? '正在停止回复重试'
-                : cancelled
-                  ? '回复重试已停止'
-                  : '回复重试未完成'
-        : connected
-          ? '已重新连接模型服务'
-          : exhausted
-            ? '重连失败'
-            : pending
-              ? '正在重新连接模型服务'
-              : stopping
-                ? '正在停止重新连接'
-                : cancelled
-                  ? '重新连接已停止'
-                  : '重新连接未完成',
-      text: `第 ${maxRetries === null ? attempt : `${attempt}/${maxRetries}`} 次${emptyResponse ? '重试' : '重连'}`,
-      ...(exhausted ? { modelConnectionFailure: readableFailure(execution) } : {}),
+      title: connected
+        ? '模型已返回回复'
+        : failed
+          ? '回复重试失败'
+          : pending
+            ? '模型未返回回复，正在重试'
+            : stopping
+              ? '正在停止回复重试'
+              : cancelled
+                ? '回复重试已停止'
+                : '回复重试未完成',
+      text: `第 ${maxRetries === null ? attempt : `${attempt}/${maxRetries}`} 次重试`,
+      ...(failed ? { modelConnectionFailure: readableFailure(execution) } : {}),
       settled: !pending && !stopping && !finishing,
       status: connected
         ? 'completed'
@@ -274,14 +335,18 @@ export function nativeModelConnections(
           ? 'running'
           : finishing
             ? 'waiting'
-            : cancelled
+            : !failed && cancelled
               ? 'cancelled'
               : 'failed',
     };
     // Keep the row before its retry output or subsequent work, after the original
     // attempt's partial text. The surrounding Turn owns collapse and reading state.
-    const rootIndex = firstExecution.get(root);
-    const firstFollowing = rootIndex === undefined ? firstRetry.get(root)! : rootIndex + 1;
+    const index = firstExecution.get(key);
+    const firstFollowing = index === undefined ? firstRetry.get(key)! : index + 1;
+    positioned.push({ row, turnId, firstFollowing });
+  }
+  positioned.sort((left, right) => left.firstFollowing - right.firstFollowing);
+  for (const { row, turnId, firstFollowing } of positioned) {
     const sources = sourcesByTurn.get(turnId);
     let low = 0,
       high = sources?.length ?? 0;
@@ -298,15 +363,34 @@ export function nativeModelConnections(
       if (atAnchor) atAnchor.push(row);
       else before.set(following.row, [row]);
       if (!last || position >= last.position) lastRowByTurn.set(turnId, { row, position });
-    } else if (last) {
+    } else {
       // Subsequent chains without a following source belong after this same
       // Turn's latest injected row, even when other Turns share its gap.
-      after.set(last.row, row);
-      lastRowByTurn.set(turnId, { row, position: last.position });
-    } else {
-      unanchored.push(row);
-      lastRowByTurn.set(turnId, { row, position: modeled.length * 2 });
+      appendToTurn(row, turnId);
     }
+  }
+  for (const [runId, execution] of terminalFailures) {
+    const turnId = identity(runId);
+    const failure = execution ? readableFailure(execution) : failures.connection_failed;
+    appendToTurn(
+      {
+        id: `failure:${turnId}`,
+        turnId,
+        role: 'system',
+        systemKind: 'turn_failure',
+        text: [failure.description, failure.suggestion].filter(Boolean).join(' '),
+        failure: {
+          summary:
+            modelFailureDetail(execution) === 'empty_response'
+              ? '模型未返回回复'
+              : '无法连接模型服务',
+          reasonCode: 'model_reconnect_exhausted',
+        },
+        settled: true,
+        status: 'failed',
+      },
+      turnId,
+    );
   }
   const originalRows = modeled.slice();
   modeled.length = 0;

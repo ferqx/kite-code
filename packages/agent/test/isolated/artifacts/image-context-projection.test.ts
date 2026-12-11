@@ -225,7 +225,7 @@ for (const scenario of ['delivered', 'unconfirmed', 'follow-up reconnect'] as co
           commandId: 'greeting',
           request: { kind: 'run.start', content: '你好' },
         });
-        await runtime.waitForCommand('greeting');
+        await runtime.waitForCommand('greeting', { timeoutMs: 20_000 });
         const view = await runtime.getView('s');
         expect(view.runs.find((run) => run.originCommandId === 'greeting')).toMatchObject({
           status: 'completed',
@@ -245,10 +245,10 @@ for (const scenario of ['delivered', 'unconfirmed', 'follow-up reconnect'] as co
         expect(first?.result).not.toHaveProperty('imageWindow');
         expect(second?.result).not.toHaveProperty('imageWindow');
         expect(second?.decisionSource).toMatchObject({
-          retry: { previousExecutionId: first?.id, attempt: 2, maxAttempts: 6 },
+          retry: { previousExecutionId: first?.id, attempt: 2, maxAttempts: null },
         });
         expect(third?.decisionSource).toMatchObject({
-          retry: { previousExecutionId: second?.id, attempt: 3, maxAttempts: 6 },
+          retry: { previousExecutionId: second?.id, attempt: 3, maxAttempts: null },
         });
         expect(third?.result).toHaveProperty('imageWindow');
         expect(view.messages.filter((message) => message.role === 'tool')).toHaveLength(1);

@@ -335,7 +335,7 @@ export interface TurnActivity {
   readonly agentWaitInGroup?: boolean;
   /** Original submission identity, shared with the confirmed Turn's timing marker. */
   readonly presentationKey?: string;
-  readonly responsePhase?: 'preparing' | 'thinking';
+  readonly responsePhase?: 'preparing' | 'thinking' | 'reconnecting';
   readonly unavailable?: boolean;
   /** Suppresses live activity without changing the persisted Turn status. */
   readonly executionUnconfirmed?: boolean;

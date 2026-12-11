@@ -701,8 +701,8 @@ async function launch(
         (command) => command.status === 'rejected' || command.status === 'applied',
       );
     },
-    async finished(commandId: string) {
-      const deadline = Date.now() + 5000;
+    async finished(commandId: string, timeoutMs = 5000) {
+      const deadline = Date.now() + timeoutMs;
       const command = await until(
         () => handle.client.getCommand(commandId),
         (command) =>
@@ -1321,7 +1321,11 @@ test('user provider Responses protocol reaches the real runtime endpoint and nev
         path: new URL(request.url).pathname,
         body: (await request.json()) as Record<string, unknown>,
       });
-      if (fail) return Response.json({ error: { message: 'fixture rejection' } }, { status: 400 });
+      if (fail)
+        return Response.json(
+          { error: { message: 'fixture rejection' } },
+          { status: requests.length === 8 ? 402 : 400 },
+        );
       if (requests.length === 1) {
         const reasoning = {
           type: 'reasoning',
@@ -1451,10 +1455,10 @@ test('user provider Responses protocol reaches the real runtime endpoint and nev
     expect(JSON.stringify(inspected)).not.toContain('owned-encrypted-reasoning');
     fail = true;
     expect(await child.run('responses-failure')).toMatchObject({ status: 'applied' });
-    const failed = await child.finished('responses-failure');
+    const failed = await child.finished('responses-failure', 35_000);
     expect(failed.commandRun.status).toBe('failed');
-    expect(failed.commandRun.reason).toBe('model_reconnect_exhausted');
-    // Two successful requests, then the original attempt plus five reconnections.
+    expect(failed.commandRun.reason).toBe('model_payment_required');
+    // The fifth reconnection returns a definitive payment refusal and ends the Run.
     expect(requests.map((request) => request.path)).toEqual(Array(8).fill('/v1/responses'));
     const failedAttempts = failed.executions.filter(
       (execution) => execution.runId === failed.commandRun.id && execution.kind === 'model',
@@ -1467,7 +1471,7 @@ test('user provider Responses protocol reaches the real runtime endpoint and nev
     provider.stop(true);
     f.close();
   }
-}, 15000);
+}, 45_000);
 
 test('ordinary paired host reads an external user-file reference through the unified read_file tool without external project instructions', async () => {
   const f = fixture();

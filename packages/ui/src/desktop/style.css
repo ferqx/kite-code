@@ -4493,7 +4493,7 @@ body {
     [data-slot="attachment-title"]
 ) {
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    [data-theme="dark"] &:not(:where(.model-connection *)) {
+    [data-theme="dark"] & {
       color: color-mix(in srgb, currentColor 76%, var(--background));
     }
   }
@@ -4800,18 +4800,38 @@ body {
   & > .agent-turn-summary-static,
   & > .conversation-turn-notice,
   &
+    :where([data-direct-trace-tool], .agent-turn-body, .agent-turn-body > .message-group)
+    > :where(.tool-activity, .context-compacted)
+    > :is(.tool-activity-summary, .tool-activity-step, .conversation-trace-line),
+  &
     :where([data-direct-trace-tool], .agent-turn-body)
     > :where(.tool-activity)
+    > :where(.tool-activity-heading-row, .child-agent-creation-link)
     > .tool-activity-summary,
   & [data-direct-step] :where(.conversation-reasoning) .conversation-trace-line,
   & :where(.conversation-trace) > .conversation-trace-trigger > .conversation-trace-line {
     min-height: 0;
     padding-block: 0;
     line-height: var(--conversation-line-height);
+
+    & .tool-step-heading {
+      line-height: inherit;
+    }
   }
 
   & > .conversation-turn-notice {
     display: block;
+  }
+
+  /* The turn or its open process segment supplies the space around each row. */
+  & > .conversation-trace,
+  & .agent-turn-body > .tool-activity,
+  & .agent-turn-body > .message-group > :is(.tool-activity, .context-compacted) {
+    margin-block: 0;
+  }
+
+  & > * + :is(.agent-turn-body, .conversation-trace, .conversation-turn-notice) {
+    margin-block-start: var(--conversation-block-gap);
   }
 }
 .kite-client .conversation-trace-process {
@@ -4821,7 +4841,6 @@ body {
   padding-block-start: var(--conversation-block-gap);
 
   & > :is(.agent-turn-body, .conversation-trace),
-  & > .agent-turn-body > .tool-activity,
   & > .agent-turn-body > .message-group > .message:not(:has(> .message-meta)) {
     margin-block: 0;
   }
@@ -4834,12 +4853,8 @@ body {
     margin-block-start: var(--conversation-block-gap);
   }
 }
-.kite-client .conversation-trace-turn > * + .agent-turn-body {
-  margin-block-start: var(--conversation-block-gap);
-
-  & .message.assistant {
-    margin-block-start: 0;
-  }
+.kite-client .conversation-trace-turn > * + .agent-turn-body .message.assistant {
+  margin-block-start: 0;
 }
 .kite-client .conversation-trace-turn > .agent-turn-body:has(.message.assistant) {
   & + .agent-turn-body:has(.message.user[data-input-kind="input.steer"]) {
@@ -4929,9 +4944,6 @@ body {
   > .agent-turn-body:not(:last-child)
   .message.assistant[data-final-reply="false"] {
   margin-block-end: 0;
-}
-.kite-client .conversation-trace-turn > * + .conversation-turn-terminal {
-  margin-block-start: var(--conversation-block-gap);
 }
 .kite-client
   .agent-turn:has(> .agent-turn-process[data-state="open"])
@@ -5629,23 +5641,6 @@ body {
   margin: 0 0 8px;
   white-space: pre-wrap;
 }
-.kite-client .model-connection > .tool-activity-summary,
-.kite-client
-  .model-connection
-  > .tool-activity-summary:is(:hover, :focus-visible, [aria-expanded="true"]),
-.kite-client .model-connection .turn-failure-details {
-  color: var(--destructive);
-}
-.kite-client .model-connection > .tool-activity-summary {
-  column-gap: 0;
-}
-.kite-client .model-connection .tool-activity-marker-icon {
-  margin-inline-end: 6px;
-}
-.kite-client .model-connection .tool-step-preview {
-  font-size: inherit;
-  line-height: inherit;
-}
 .kite-client .turn-failure-details dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -5847,11 +5842,6 @@ body {
 }
 .kite-client .context-compacted > .conversation-trace-line {
   color: inherit;
-}
-.kite-client .conversation-trace-process .context-compacted > .conversation-trace-line {
-  min-height: 0;
-  padding-block: 0;
-  line-height: var(--conversation-line-height);
 }
 .kite-client .context-compression-result {
   display: flex;
