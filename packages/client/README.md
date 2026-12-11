@@ -30,7 +30,7 @@ Cookie 调用者使用同一组游标和分页核验。BrowserClient 在读取�
 
 Client 用兼容请求头接收可选的首屏文件页。核对文件的 Store、来源会话和原 Run，以及展示用父 Run 与已返回消息窗口的关系。身份不符时丢弃该可选投影，正文仍按原窗口交付。旧 Service 缺少该字段时，文件继续通过独立的查阅与操作接口处理。
 
-支持 `conversation_window_latest` 的 Service 可为首窗确定原消息水位。客户端核对返回的水位和会话状态一致，续页继续核对请求使用原水位。首窗的 `openingInputs` 须是连续页之前的完整用户消息，按会话、原 Run 及封存来源与本页关联。续页位置取连续消息边界。
+支持 `conversation_window_latest` 的 Service 可为首窗确定原消息水位。支持 `conversation_window_anchor` 时，调用方可在首窗请求 `anchor: 'turn'`，由 Service 按已核实的轮次输入扩展近期连续范围。Client 核对返回水位与会话状态一致，续页沿原上界和连续消息边界读取。首窗 `openingInputs` 按会话、原 Run 及封存来源与本页关联，保留仍在连续页之外的完整用户消息。
 
 具备 `session_state` 能力时，桌面使用 `getSessionState`、`listSessionHistoryEntries` 和 `readMessageText`。轮次索引按同一序号水位翻页，正文读取按原消息序号和摘要定位。历史降级到旧能力时使用既有完整 View 与正序历史。
 

@@ -72,6 +72,8 @@ macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolate
 
 [真实 HTTP 历史](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对当前水位、跨页开场输入在主会话和封存分支上的原身份及连续页游标。[桌面历史](../apps/desktop/test/native-history.test.ts)核对首窗输入和其连续历史页合并时保留原消息身份。[子全文回归](../apps/desktop/test/native-background.test.ts)核对正文按行读取及选中范围撤销。[视口回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)检查带开场输入的短首窗在补页期间保持阅读锚点。
 
+轮次锚点沿[真实 HTTP 历史](../apps/desktop/test/isolated/native-history-incremental-http.test.ts)核对在同一固定水位扩大首窗覆盖，续页拒绝叠加首窗锚点。[子详情恢复回归](../apps/desktop/test/isolated/native-environment-child-recovery-dom.test.tsx)覆盖父会话复核未完成时读取原始用户消息，断线时保留同一消息节点，恢复后按已应用游标原位更新。[子读取准入](../apps/desktop/test/native-background.test.ts)核对准确派发、旧代次失效及父目录和控制准入。[宿主事件回归](../apps/desktop/test/native-caller.test.ts)核对父会话权限复核期间已开始重放通知。
+
 [跨页轮次首窗回归](../packages/ui/test/isolated/desktop-conversation-window-dom.test.tsx)先卸载一个空载视口和一个尚未显示的短窗口，核对它们均没有写入可回切的阅读状态。连续页覆盖原始输入时，原工具控件随正文进入同一可读视口。[工具顺序回归](../apps/desktop/test/native-tool-messages.test.ts)核对先读较新的工具回执再补较早页时，整组按持久记录排列，缓存恢复得到同一顺序。
 
 [子详情恢复](../apps/desktop/test/isolated/native-environment-child-recovery-dom.test.tsx)核对首次读取失败及重复刷新失败时，原子详情自动恢复且保留已读的原消息节点。未核实的空历史与读取反馈均不插入消息区。[正文恢复](../packages/ui/test/model-output.test.tsx)核对自动重试期间预览保持可读、消息区域不插入错误或重试控件，未核实的全文不能复制。

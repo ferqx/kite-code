@@ -448,7 +448,11 @@ export async function startService(options: ServiceOptions) {
     capabilities.push('session_reconciliation');
   if (typeof options.runtime?.getSessionState === 'function') capabilities.push('session_state');
   if (typeof options.runtime?.readConversationWindow === 'function')
-    capabilities.push('conversation_window', 'conversation_window_latest');
+    capabilities.push(
+      'conversation_window',
+      'conversation_window_latest',
+      'conversation_window_anchor',
+    );
   if (
     options.runtime &&
     typeof options.runtime.getPendingInputQueue === 'function' &&
@@ -2689,7 +2693,8 @@ export async function startService(options: ServiceOptions) {
     } = sessionExportQuery(context.req.queries(), apiSchemas.ConversationWindowQuery);
     if (
       (query.beforeSeq !== undefined &&
-        (query.upperSeq === undefined ||
+        (query.anchor !== undefined ||
+          query.upperSeq === undefined ||
           query.beforeSeq === '0' ||
           BigInt(query.beforeSeq) > BigInt(query.upperSeq))) ||
       (query.childDispatchId === undefined) !== (query.parentSessionId === undefined)
@@ -2717,7 +2722,7 @@ export async function startService(options: ServiceOptions) {
     const tools = new Map(snapshot.tools.map((tool) => [tool.id, tool]));
     const deferred = new Map(snapshot.deferredTools.map((tool) => [tool.id, tool]));
     const runs = new Map(snapshot.runs.map((run) => [run.id, run]));
-    const pageByteLimit = 1536 * 1024;
+    const pageByteLimit = (query.anchor && snapshot.messages.length > limit ? 2304 : 1536) * 1024;
     const page = {
       storeId,
       session: schemas.Session.parse(snapshot.session),

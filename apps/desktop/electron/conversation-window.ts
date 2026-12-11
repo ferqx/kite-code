@@ -1,4 +1,10 @@
-import { ClientError, type ConversationWindow, type Session } from '@kite-ai/client';
+import {
+  type AgentClient,
+  ClientError,
+  type ConversationWindow,
+  type Session,
+} from '@kite-ai/client';
+import { recentConversationWindowRows } from '../src/native-bridge';
 import {
   type NativeToolMessageFact,
   nativeRunFact,
@@ -6,6 +12,15 @@ import {
   presentableRun,
 } from '../src/tool-messages-bridge';
 import { nativeToolMessageFact } from './tool-message-fact';
+
+export function nativeConversationOpening(client: AgentClient) {
+  return {
+    limit: recentConversationWindowRows,
+    ...(client.serverInfo?.capabilities.includes('conversation_window_anchor')
+      ? { anchor: 'turn' as const }
+      : {}),
+  };
+}
 
 export function verifyNativeConversationWindow(
   page: ConversationWindow,

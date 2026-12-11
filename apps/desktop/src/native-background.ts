@@ -24,24 +24,37 @@ export type BackgroundRead = {
   environment?: { rootSessionId: string; viewSelection: number };
 };
 
-async function readChildHistory(bytes: ArrayBuffer, hash: string, signal: AbortSignal) {
-  signal.throwIfAborted();
-  let worker: Worker | undefined;
-  if (bytes.byteLength >= 256 * 1024 && typeof window !== 'undefined' && window.Worker) {
+type ChildHistoryDecoder = { worker: Worker; failed: Promise<void> };
+
+function startChildHistoryWorker(bytes: number): ChildHistoryDecoder | undefined {
+  if (bytes >= 256 * 1024 && typeof window !== 'undefined' && window.Worker) {
     try {
-      worker = new Worker(new URL('./native-child-history-worker.ts', import.meta.url), {
+      const worker = new Worker(new URL('./native-child-history-worker.ts', import.meta.url), {
         type: 'module',
       });
+      const failed = new Promise<void>((resolve) => {
+        worker.onerror = () => resolve();
+      });
+      return { worker, failed };
     } catch {
       // Keep the same decoder available if the browser cannot create a Worker.
     }
   }
-  if (!worker) return decodeNativeChildHistory(bytes, hash, signal);
-  const reader = worker;
+  return undefined;
+}
+
+async function readChildHistory(
+  bytes: ArrayBuffer,
+  hash: string,
+  signal: AbortSignal,
+  decoder?: ChildHistoryDecoder,
+) {
+  signal.throwIfAborted();
+  if (!decoder) return decodeNativeChildHistory(bytes, hash, signal);
+  const { worker: reader, failed } = decoder;
   return new Promise<NativeBackgroundChild>((resolve, reject) => {
     const dispose = () => {
       signal.removeEventListener('abort', abort);
-      reader.terminate();
     };
     const abort = () => {
       dispose();
@@ -55,10 +68,12 @@ async function readChildHistory(bytes: ArrayBuffer, hash: string, signal: AbortS
       if (event.data.history) resolve(event.data.history);
       else reject(new ClientError(event.data.error ?? 'background_child_invalid'));
     };
-    reader.onerror = reader.onmessageerror = () => {
+    const invalid = () => {
       dispose();
       reject(new ClientError('background_child_invalid'));
     };
+    reader.onmessageerror = invalid;
+    void failed.then(invalid);
     try {
       reader.postMessage({ bytes, hash }, [bytes]);
     } catch (error) {
@@ -268,6 +283,7 @@ export async function readNativeBackgroundChild(
   const abort = () => {
     void close();
   };
+  let decoder: ChildHistoryDecoder | undefined;
   input.signal.addEventListener('abort', abort, { once: true });
   try {
     check();
@@ -320,8 +336,10 @@ export async function readNativeBackgroundChild(
       !/^[a-f0-9]{64}$/.test(opened.wireHash)
     )
       throw new ClientError('background_child_invalid');
+    const byteLength = Number(opened.wireBytes);
+    decoder = startChildHistoryWorker(byteLength);
     const bytes = await readNativeBodyChunks({
-      byteLength: Number(opened.wireBytes),
+      byteLength,
       readId,
       kind: 'background.child.chunk',
       read: (offset, limit) =>
@@ -336,7 +354,7 @@ export async function readNativeBackgroundChild(
       check,
       invalid: () => new ClientError('background_child_chunk_invalid'),
     });
-    const body = await readChildHistory(bytes.buffer, opened.wireHash, input.signal);
+    const body = await readChildHistory(bytes.buffer, opened.wireHash, input.signal, decoder);
     check();
     const item = body.item;
     if (
@@ -861,6 +879,7 @@ export async function readNativeBackgroundChild(
     if (!changes) body.historyStart = preview ? nativeHistoryStart(body.beforeSeq) : 'included';
     return body;
   } finally {
+    decoder?.worker.terminate();
     input.signal.removeEventListener('abort', abort);
     await close();
   }

@@ -30,7 +30,11 @@ import {
   nativeToolMessagePageBytes,
   presentableRun,
 } from '../src/tool-messages-bridge';
-import { nativeConversationWindow, verifyNativeConversationWindow } from './conversation-window';
+import {
+  nativeConversationOpening,
+  nativeConversationWindow,
+  verifyNativeConversationWindow,
+} from './conversation-window';
 import {
   nativeFileOperationMetadata,
   nativeFileReceiptDetail,
@@ -66,6 +70,7 @@ type DetailRead = {
   readId: string;
   scope: Scope;
   abort: AbortController;
+  independentChild?: true;
   observationId: number;
   bytes?: Uint8Array;
   offset: number;
@@ -76,7 +81,7 @@ type ChildWindows = {
   pages: ConversationWindow[];
 };
 type ChildReceipt = {
-  lease: Pick<Detail, 'scope' | 'item' | 'observationId'>;
+  lease: Pick<Detail, 'scope' | 'item' | 'observationId' | 'independentChild'>;
   childId: string;
   selection: string;
   messageId: string;
@@ -194,6 +199,7 @@ export class NativeBackground {
   private readonly output: NativeJobOutputReads;
   private readonly client: AgentClient;
   private readonly current: () => Scope | undefined;
+  private readonly currentChild: () => Scope | undefined;
   private readonly openingOutputs?: (
     window: ConversationWindow,
     item: BackgroundExecutionItem,
@@ -212,9 +218,11 @@ export class NativeBackground {
     current: () => Scope | undefined,
     cancellation: NativeBackground['cancellation'],
     openingOutputs?: NativeBackground['openingOutputs'],
+    currentChild = current,
   ) {
     this.client = client;
     this.current = current;
+    this.currentChild = currentChild;
     this.cancellation = cancellation;
     this.openingOutputs = openingOutputs;
     this.output = new NativeJobOutputReads(client, (executionId, readId) => {
@@ -223,8 +231,8 @@ export class NativeBackground {
       return this.outputScope(lease);
     });
   }
-  private valid(lease: { scope: Scope; abort: AbortController }) {
-    const now = this.current();
+  private valid(lease: Pick<DetailRead, 'scope' | 'abort' | 'independentChild'>) {
+    const now = (lease.independentChild ? this.currentChild() : undefined) ?? this.current();
     return (
       !lease.abort.signal.aborted &&
       !!now &&
@@ -233,11 +241,11 @@ export class NativeBackground {
       )
     );
   }
-  private check(lease: { scope: Scope; abort: AbortController }) {
+  private check(lease: Pick<DetailRead, 'scope' | 'abort' | 'independentChild'>) {
     if (!this.valid(lease)) throw new ClientError('background_observation_changed');
   }
-  private scope() {
-    const scope = this.current();
+  private scope(independentChild = false) {
+    const scope = (independentChild ? this.currentChild() : undefined) ?? this.current();
     if (!scope) throw new ClientError('background_unavailable');
     return { ...scope };
   }
@@ -340,7 +348,7 @@ export class NativeBackground {
   /** Invalidation routing only. This retained index never grants read or stop admission. */
   includesSession(sessionId: string): boolean {
     const known = this.knownSessions;
-    const scope = this.current();
+    const scope = this.currentChild() ?? this.current();
     return !!(
       known &&
       scope &&
@@ -646,7 +654,9 @@ export class NativeBackground {
       input.observationId === undefined
         ? undefined
         : this.target(input.observationId, input.executionId, true);
-    const scope = observed?.scope ?? this.scope();
+    const independentChild =
+      !!input.target && (input.preview === true || input.changes !== undefined);
+    const scope = observed?.scope ?? this.scope(independentChild);
     const target = input.target;
     if (
       !observed &&
@@ -658,6 +668,7 @@ export class NativeBackground {
     const open: DetailRead = {
       readId: input.readId,
       scope,
+      ...(independentChild ? { independentChild: true } : {}),
       abort: observed?.abort ?? new AbortController(),
       observationId: observed?.observationId ?? ++this.observation,
       offset: 0,
@@ -761,7 +772,7 @@ export class NativeBackground {
             ...(!latestWindow ? { upperSeq } : {}),
             childDispatchId: item.execution.id,
             parentSessionId: item.session.id,
-            ...(beforeSeq ? { beforeSeq } : { limit: recentConversationWindowRows }),
+            ...(beforeSeq ? { beforeSeq } : nativeConversationOpening(this.client)),
           },
           { signal },
         );
@@ -1030,7 +1041,12 @@ export class NativeBackground {
       const childReceipt = (message: Message, kind: 'text' | 'image', hash: string) => ({
         messageId: message.id,
         handle: this.childReceiptHandle({
-          lease: { scope: lease.scope, item, observationId: lease.observationId },
+          lease: {
+            scope: lease.scope,
+            item,
+            observationId: lease.observationId,
+            ...(kind === 'text' ? { independentChild: lease.independentChild } : {}),
+          },
           childId,
           selection: session.contextSelectionId,
           messageId: message.id,
@@ -1394,7 +1410,12 @@ export class NativeBackground {
             {
               messageId: message.id,
               handle: this.childReceiptHandle({
-                lease: { scope: lease.scope, item, observationId: lease.observationId },
+                lease: {
+                  scope: lease.scope,
+                  item,
+                  observationId: lease.observationId,
+                  independentChild: lease.independentChild,
+                },
                 childId,
                 selection: session.contextSelectionId,
                 messageId: message.id,
@@ -1525,7 +1546,7 @@ export class NativeBackground {
       const bytes = new TextEncoder().encode(JSON.stringify(body));
       this.check(lease);
       const known = this.knownSessions;
-      if (!known || !this.valid({ scope: known.scope, abort: lease.abort }))
+      if (!known || !this.valid({ ...lease, scope: known.scope }))
         this.knownSessions = { scope: lease.scope, ids: new Set([childId]) };
       else known.ids.add(childId);
       open.bytes = bytes;

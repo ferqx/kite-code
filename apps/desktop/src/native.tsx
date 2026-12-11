@@ -3038,7 +3038,35 @@ function NativeDesktopContent({
       : undefined;
   const canReadSavedOutputs =
     !!savedHistorySelection && (historyObservation === 'baseline' || readableHistoryWindow);
-  const childParent = JSON.stringify([selection?.storeId, selection?.session.id]);
+  const childReading =
+    !preparationPage &&
+    !utilityView &&
+    state?.environmentChildReading &&
+    state.environmentChildReading.rootSessionId === selected.current
+      ? state.environmentChildReading
+      : undefined;
+  const childRootGeneration = state?.generation ?? generation.current;
+  const childRoot = useRef<
+    { generation: number; rootSessionId: string; storeId: string } | undefined
+  >(undefined);
+  if (childReading || displayedSelection?.session.parentSessionId === null) {
+    childRoot.current = {
+      generation: childRootGeneration,
+      rootSessionId: childReading?.rootSessionId ?? displayedSelection!.session.id,
+      storeId: childReading?.storeId ?? displayedSelection!.storeId,
+    };
+  } else if (
+    preparationPage ||
+    utilityView ||
+    childRoot.current?.generation !== childRootGeneration ||
+    childRoot.current?.rootSessionId !== selected.current ||
+    (directory?.storeId && directory.storeId !== childRoot.current?.storeId) ||
+    state?.removedSelection?.sessionId === selected.current
+  ) {
+    childRoot.current = undefined;
+  }
+  const childDisplay = childRoot.current;
+  const childParent = JSON.stringify([childDisplay?.storeId, childDisplay?.rootSessionId]);
   const pauseParentHistoryMetadata =
     !!selection?.canReadHistoryPreviews &&
     activeChildTab?.parent === childParent &&
@@ -3364,6 +3392,9 @@ function NativeDesktopContent({
     generation: state?.generation ?? generation.current,
     historyEpoch: state?.historyEpoch ?? 0,
     selection: displayedSelection ? state?.selection : undefined,
+    childReading,
+    childDisplay,
+    childPaused: settingsOpen || (!childReading && selectionHandoff),
     preview: environmentPreview,
     revision: state?.selectedEnvironmentRevision ?? state?.environmentRevision ?? 0,
     holdDirectory: pauseParentHistoryMetadata,
@@ -11616,16 +11647,20 @@ function NativeDesktopContent({
       trajectoryPreview={!!retainedChangesPreview?.canReadTrajectory}
       childConversationCache={{
         parent: childParent,
-        scope: JSON.stringify([conversationDomScope, reasoningAccessEpoch]),
+        scope: JSON.stringify([childRootGeneration, childDisplay?.storeId, reasoningAccessEpoch]),
         revision: JSON.stringify([state?.historyEpoch ?? 0, domMembership.current.revision]),
         restoreInteractive: !settingsOpen && environment.childDisplayAvailable,
         interactive: !settingsOpen && childReadAvailable,
         readActive: ({ sessionId, executionId }) => {
-          if (!selection || selected.current !== selection.session.id || directory?.unavailable)
-            return undefined;
           const detail = environment.childForTab(sessionId, executionId);
           if (!detail?.facts) return undefined;
-          return !settingsOpen && childReadAvailable && nativeChildReadingAvailable(detail);
+          return (
+            !settingsOpen &&
+            childReadAvailable &&
+            nativeChildReadingAvailable(detail) &&
+            (!!childReading ||
+              (!!selection && selected.current === selection.session.id && !directory?.unavailable))
+          );
         },
       }}
       renderChildSession={({ sessionId, executionId, onTitleChange }) => (
@@ -11634,7 +11669,7 @@ function NativeDesktopContent({
           imagePreviews={imageDrafts.previews}
           child={environment.childForTab(sessionId, executionId)}
           generation={state?.generation ?? generation.current}
-          storeId={selection?.storeId ?? ''}
+          storeId={childDisplay?.storeId ?? ''}
           sessionId={sessionId}
           executionId={executionId}
           reportFocus={
@@ -11650,9 +11685,8 @@ function NativeDesktopContent({
           readActive={
             !settingsOpen &&
             childReadAvailable &&
-            !!selection &&
-            selected.current === selection.session.id &&
-            !directory?.unavailable
+            (!!childReading ||
+              (!!selection && selected.current === selection.session.id && !directory?.unavailable))
           }
           onTitleChange={onTitleChange}
           readingCache={childReadings.current}

@@ -354685,8 +354685,8 @@ var schema699 = {
     snapshotCursor: { $ref: '#/$defs/__schema1' },
     highWaterSeq: { $ref: '#/$defs/__schema1' },
     nextBeforeSeq: { anyOf: [{ $ref: '#/$defs/__schema1' }, { type: 'null' }] },
-    messages: { maxItems: 48, type: 'array', items: { $ref: '#/$defs/__schema2' } },
-    openingInputs: { maxItems: 48, type: 'array', items: { $ref: '#/$defs/__schema2' } },
+    messages: { maxItems: 192, type: 'array', items: { $ref: '#/$defs/__schema2' } },
+    openingInputs: { maxItems: 192, type: 'array', items: { $ref: '#/$defs/__schema2' } },
     runs: {
       type: 'array',
       items: {
@@ -368313,14 +368313,14 @@ function validate370(
                     const _errs56 = errors;
                     if (errors === _errs56) {
                       if (Array.isArray(data15)) {
-                        if (data15.length > 48) {
+                        if (data15.length > 192) {
                           validate370.errors = [
                             {
                               instancePath: instancePath + '/messages',
                               schemaPath: '#/properties/messages/maxItems',
                               keyword: 'maxItems',
-                              params: { limit: 48 },
-                              message: 'must NOT have more than 48 items',
+                              params: { limit: 192 },
+                              message: 'must NOT have more than 192 items',
                             },
                           ];
                           return false;
@@ -368373,14 +368373,14 @@ function validate370(
                       const _errs59 = errors;
                       if (errors === _errs59) {
                         if (Array.isArray(data17)) {
-                          if (data17.length > 48) {
+                          if (data17.length > 192) {
                             validate370.errors = [
                               {
                                 instancePath: instancePath + '/openingInputs',
                                 schemaPath: '#/properties/openingInputs/maxItems',
                                 keyword: 'maxItems',
-                                params: { limit: 48 },
-                                message: 'must NOT have more than 48 items',
+                                params: { limit: 192 },
+                                message: 'must NOT have more than 192 items',
                               },
                             ];
                             return false;
@@ -374210,6 +374210,7 @@ function validate389(
               key0 === 'contextSelectionId' ||
               key0 === 'upperSeq' ||
               key0 === 'beforeSeq' ||
+              key0 === 'anchor' ||
               key0 === 'limit' ||
               key0 === 'childDispatchId' ||
               key0 === 'parentSessionId'
@@ -374421,116 +374422,87 @@ function validate389(
                   var valid0 = true;
                 }
                 if (valid0) {
-                  if (data.limit !== undefined) {
-                    let data4 = data.limit;
+                  if (data.anchor !== undefined) {
+                    let data4 = data.anchor;
                     const _errs10 = errors;
-                    if (
-                      !(
-                        typeof data4 == 'number' &&
-                        !(data4 % 1) &&
-                        !isNaN(data4) &&
-                        isFinite(data4)
-                      )
-                    ) {
+                    if (typeof data4 !== 'string') {
                       validate389.errors = [
                         {
-                          instancePath: instancePath + '/limit',
-                          schemaPath: '#/properties/limit/type',
+                          instancePath: instancePath + '/anchor',
+                          schemaPath: '#/properties/anchor/type',
                           keyword: 'type',
-                          params: { type: 'integer' },
-                          message: 'must be integer',
+                          params: { type: 'string' },
+                          message: 'must be string',
                         },
                       ];
                       return false;
                     }
-                    if (errors === _errs10) {
-                      if (typeof data4 == 'number' && isFinite(data4)) {
-                        if (data4 > 48 || isNaN(data4)) {
-                          validate389.errors = [
-                            {
-                              instancePath: instancePath + '/limit',
-                              schemaPath: '#/properties/limit/maximum',
-                              keyword: 'maximum',
-                              params: { comparison: '<=', limit: 48 },
-                              message: 'must be <= 48',
-                            },
-                          ];
-                          return false;
-                        } else {
-                          if (data4 < 1 || isNaN(data4)) {
-                            validate389.errors = [
-                              {
-                                instancePath: instancePath + '/limit',
-                                schemaPath: '#/properties/limit/minimum',
-                                keyword: 'minimum',
-                                params: { comparison: '>=', limit: 1 },
-                                message: 'must be >= 1',
-                              },
-                            ];
-                            return false;
-                          }
-                        }
-                      }
+                    if (data4 !== 'turn') {
+                      validate389.errors = [
+                        {
+                          instancePath: instancePath + '/anchor',
+                          schemaPath: '#/properties/anchor/const',
+                          keyword: 'const',
+                          params: { allowedValue: 'turn' },
+                          message: 'must be equal to constant',
+                        },
+                      ];
+                      return false;
                     }
                     var valid0 = _errs10 === errors;
                   } else {
                     var valid0 = true;
                   }
                   if (valid0) {
-                    if (data.childDispatchId !== undefined) {
-                      let data5 = data.childDispatchId;
+                    if (data.limit !== undefined) {
+                      let data5 = data.limit;
                       const _errs12 = errors;
+                      if (
+                        !(
+                          typeof data5 == 'number' &&
+                          !(data5 % 1) &&
+                          !isNaN(data5) &&
+                          isFinite(data5)
+                        )
+                      ) {
+                        validate389.errors = [
+                          {
+                            instancePath: instancePath + '/limit',
+                            schemaPath: '#/properties/limit/type',
+                            keyword: 'type',
+                            params: { type: 'integer' },
+                            message: 'must be integer',
+                          },
+                        ];
+                        return false;
+                      }
                       if (errors === _errs12) {
-                        if (typeof data5 === 'string') {
-                          if (func1(data5) > 128) {
+                        if (typeof data5 == 'number' && isFinite(data5)) {
+                          if (data5 > 48 || isNaN(data5)) {
                             validate389.errors = [
                               {
-                                instancePath: instancePath + '/childDispatchId',
-                                schemaPath: '#/properties/childDispatchId/maxLength',
-                                keyword: 'maxLength',
-                                params: { limit: 128 },
-                                message: 'must NOT have more than 128 characters',
+                                instancePath: instancePath + '/limit',
+                                schemaPath: '#/properties/limit/maximum',
+                                keyword: 'maximum',
+                                params: { comparison: '<=', limit: 48 },
+                                message: 'must be <= 48',
                               },
                             ];
                             return false;
                           } else {
-                            if (func1(data5) < 1) {
+                            if (data5 < 1 || isNaN(data5)) {
                               validate389.errors = [
                                 {
-                                  instancePath: instancePath + '/childDispatchId',
-                                  schemaPath: '#/properties/childDispatchId/minLength',
-                                  keyword: 'minLength',
-                                  params: { limit: 1 },
-                                  message: 'must NOT have fewer than 1 characters',
+                                  instancePath: instancePath + '/limit',
+                                  schemaPath: '#/properties/limit/minimum',
+                                  keyword: 'minimum',
+                                  params: { comparison: '>=', limit: 1 },
+                                  message: 'must be >= 1',
                                 },
                               ];
                               return false;
-                            } else {
-                              if (!pattern33.test(data5)) {
-                                validate389.errors = [
-                                  {
-                                    instancePath: instancePath + '/childDispatchId',
-                                    schemaPath: '#/properties/childDispatchId/pattern',
-                                    keyword: 'pattern',
-                                    params: { pattern: '^[A-Za-z0-9_-]+$' },
-                                    message: 'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
-                                  },
-                                ];
-                                return false;
-                              }
                             }
                           }
-                        } else {
-                          validate389.errors = [
-                            {
-                              instancePath: instancePath + '/childDispatchId',
-                              schemaPath: '#/properties/childDispatchId/type',
-                              keyword: 'type',
-                              params: { type: 'string' },
-                              message: 'must be string',
-                            },
-                          ];
-                          return false;
                         }
                       }
                       var valid0 = _errs12 === errors;
@@ -374538,16 +374510,16 @@ function validate389(
                       var valid0 = true;
                     }
                     if (valid0) {
-                      if (data.parentSessionId !== undefined) {
-                        let data6 = data.parentSessionId;
+                      if (data.childDispatchId !== undefined) {
+                        let data6 = data.childDispatchId;
                         const _errs14 = errors;
                         if (errors === _errs14) {
                           if (typeof data6 === 'string') {
                             if (func1(data6) > 128) {
                               validate389.errors = [
                                 {
-                                  instancePath: instancePath + '/parentSessionId',
-                                  schemaPath: '#/properties/parentSessionId/maxLength',
+                                  instancePath: instancePath + '/childDispatchId',
+                                  schemaPath: '#/properties/childDispatchId/maxLength',
                                   keyword: 'maxLength',
                                   params: { limit: 128 },
                                   message: 'must NOT have more than 128 characters',
@@ -374558,8 +374530,8 @@ function validate389(
                               if (func1(data6) < 1) {
                                 validate389.errors = [
                                   {
-                                    instancePath: instancePath + '/parentSessionId',
-                                    schemaPath: '#/properties/parentSessionId/minLength',
+                                    instancePath: instancePath + '/childDispatchId',
+                                    schemaPath: '#/properties/childDispatchId/minLength',
                                     keyword: 'minLength',
                                     params: { limit: 1 },
                                     message: 'must NOT have fewer than 1 characters',
@@ -374570,8 +374542,8 @@ function validate389(
                                 if (!pattern33.test(data6)) {
                                   validate389.errors = [
                                     {
-                                      instancePath: instancePath + '/parentSessionId',
-                                      schemaPath: '#/properties/parentSessionId/pattern',
+                                      instancePath: instancePath + '/childDispatchId',
+                                      schemaPath: '#/properties/childDispatchId/pattern',
                                       keyword: 'pattern',
                                       params: { pattern: '^[A-Za-z0-9_-]+$' },
                                       message: 'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
@@ -374584,8 +374556,8 @@ function validate389(
                           } else {
                             validate389.errors = [
                               {
-                                instancePath: instancePath + '/parentSessionId',
-                                schemaPath: '#/properties/parentSessionId/type',
+                                instancePath: instancePath + '/childDispatchId',
+                                schemaPath: '#/properties/childDispatchId/type',
                                 keyword: 'type',
                                 params: { type: 'string' },
                                 message: 'must be string',
@@ -374597,6 +374569,68 @@ function validate389(
                         var valid0 = _errs14 === errors;
                       } else {
                         var valid0 = true;
+                      }
+                      if (valid0) {
+                        if (data.parentSessionId !== undefined) {
+                          let data7 = data.parentSessionId;
+                          const _errs16 = errors;
+                          if (errors === _errs16) {
+                            if (typeof data7 === 'string') {
+                              if (func1(data7) > 128) {
+                                validate389.errors = [
+                                  {
+                                    instancePath: instancePath + '/parentSessionId',
+                                    schemaPath: '#/properties/parentSessionId/maxLength',
+                                    keyword: 'maxLength',
+                                    params: { limit: 128 },
+                                    message: 'must NOT have more than 128 characters',
+                                  },
+                                ];
+                                return false;
+                              } else {
+                                if (func1(data7) < 1) {
+                                  validate389.errors = [
+                                    {
+                                      instancePath: instancePath + '/parentSessionId',
+                                      schemaPath: '#/properties/parentSessionId/minLength',
+                                      keyword: 'minLength',
+                                      params: { limit: 1 },
+                                      message: 'must NOT have fewer than 1 characters',
+                                    },
+                                  ];
+                                  return false;
+                                } else {
+                                  if (!pattern33.test(data7)) {
+                                    validate389.errors = [
+                                      {
+                                        instancePath: instancePath + '/parentSessionId',
+                                        schemaPath: '#/properties/parentSessionId/pattern',
+                                        keyword: 'pattern',
+                                        params: { pattern: '^[A-Za-z0-9_-]+$' },
+                                        message: 'must match pattern "' + '^[A-Za-z0-9_-]+$' + '"',
+                                      },
+                                    ];
+                                    return false;
+                                  }
+                                }
+                              }
+                            } else {
+                              validate389.errors = [
+                                {
+                                  instancePath: instancePath + '/parentSessionId',
+                                  schemaPath: '#/properties/parentSessionId/type',
+                                  keyword: 'type',
+                                  params: { type: 'string' },
+                                  message: 'must be string',
+                                },
+                              ];
+                              return false;
+                            }
+                          }
+                          var valid0 = _errs16 === errors;
+                        } else {
+                          var valid0 = true;
+                        }
                       }
                     }
                   }

@@ -28265,6 +28265,10 @@
         "type": "string",
         "pattern": "^(0|[1-9][0-9]*)$"
       },
+      "anchor": {
+        "type": "string",
+        "const": "turn"
+      },
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -28372,14 +28376,14 @@
         ]
       },
       "messages": {
-        "maxItems": 48,
+        "maxItems": 192,
         "type": "array",
         "items": {
           "$ref": "#/$defs/__schema2"
         }
       },
       "openingInputs": {
-        "maxItems": 48,
+        "maxItems": 192,
         "type": "array",
         "items": {
           "$ref": "#/$defs/__schema2"

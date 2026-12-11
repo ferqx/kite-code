@@ -1031,6 +1031,7 @@ export interface Store {
     contextSelectionId: string;
     upperSeq?: string;
     beforeSeq?: string;
+    anchor?: 'turn';
     limit: number;
     childDispatchId?: string;
     parentSessionId?: string;

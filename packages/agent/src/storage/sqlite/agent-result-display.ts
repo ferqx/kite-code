@@ -425,30 +425,107 @@ export function readPublicMessageWindow(
   sessionId: string,
   upperSeq: string,
   limit: number,
+  { opening, anchor }: { opening: boolean; anchor?: 'turn' },
 ) {
   const positions = db.rows(
     ...publicMessagePositions(db, sessionId, '0', upperSeq, limit + 1, undefined, true),
   );
-  const hasEarlier = positions.length > limit;
+  let hasEarlier = positions.length > limit;
   if (hasEarlier) positions.pop();
-  return { messages: projectPublicMessages(db, sessionId, positions), hasEarlier };
+  const openingInputs = () =>
+    readConversationOpeningInputs(
+      db,
+      sessionId,
+      upperSeq,
+      positions.map(({ id }) => String(id)),
+    );
+  let inputs = opening ? openingInputs() : [];
+  const oldest = positions.at(-1);
+  const oldestSeq = oldest ? BigInt(String(oldest.seq)) : undefined;
+  const input =
+    oldestSeq === undefined
+      ? undefined
+      : inputs.filter((row) => BigInt(row.seq) < oldestSeq).at(-1);
+  if (anchor === 'turn' && limit < 192 && oldestSeq !== undefined && input) {
+    // Close the turn represented by the recent window using the same snapshot.
+    // Read whole continuation blocks so a short turn still has nearby rows for layout.
+    const block = 48;
+    // An already included input anchors the recent view. Keep its lookbehind
+    // bounded even when an older turn in the same suffix started much farther back.
+    const hasRecentInput = BigInt(inputs.at(-1)!.seq) >= oldestSeq;
+    const maximum = Math.min(192 - limit, (hasRecentInput ? 1 : 3) * block);
+    const older = db.rows(
+      ...publicMessagePositions(
+        db,
+        sessionId,
+        '0',
+        String(oldestSeq - 1n),
+        maximum + 1,
+        undefined,
+        true,
+      ),
+    );
+    const inputIndex = older.findIndex((position) => position.id === input.id);
+    const wanted =
+      inputIndex < 0
+        ? hasRecentInput
+          ? 0
+          : maximum
+        : Math.min(maximum, Math.ceil((inputIndex + 1) / block) * block);
+    const candidates = older.slice(0, wanted);
+    const ids = (wanted ? [...positions, ...candidates] : [])
+      .filter((row) => row.display_kind === 'message')
+      .map((row) => row.id!);
+    // Earlier pages can contain full stored bodies or receipts. Limit raw reads
+    // before projecting them for the independently enforced HTTP byte budget.
+    const sizes = new Map(
+      ids.length
+        ? db
+            .rows(
+              `SELECT m.id, length(CAST(m.source_json AS BLOB)) +
+         COALESCE(CASE WHEN e.kind='tool' THEN min(98304,
+           COALESCE(length(CAST(e.result_json AS BLOB)),0) + COALESCE(length(CAST(e.intent_json AS BLOB)),0) +
+           COALESCE(length(CAST(e.decision_source_json AS BLOB)),0)) END,0) AS bytes
+       FROM message m LEFT JOIN execution e ON e.id=json_extract(m.source_json,'$.sourceIds[0]')
+       WHERE m.id IN (${ids.map(() => '?').join(',')})`,
+              ...ids,
+            )
+            .map((row) => [row.id, Number(row.bytes ?? 0)] as const)
+        : [],
+    );
+    let bytes = positions.reduce((sum, row) => sum + (sizes.get(row.id) ?? 0), 0);
+    let admitted = 0;
+    for (const row of candidates) {
+      bytes += sizes.get(row.id) ?? 0;
+      if (bytes > 4352 * 1024) break;
+      positions.push(row);
+      admitted++;
+    }
+    hasEarlier = admitted < older.length;
+    if (admitted) inputs = openingInputs();
+  }
+  return {
+    messages: projectPublicMessages(db, sessionId, positions),
+    hasEarlier,
+    openingInputs: inputs,
+  };
 }
 
 /** Use the originating applied input for each represented Run, including sealed copies. */
-export function readConversationOpeningInputs(
+function readConversationOpeningInputs(
   db: SqliteOperations,
   sessionId: string,
   upperSeq: string,
-  messages: readonly MessageRecord[],
+  messageIds: readonly string[],
 ): MessageRecord[] {
-  if (!messages.length) return [];
+  if (!messageIds.length) return [];
   const visible = conversationHistoryWhere(db, sessionId, 'stored.seq');
   return db.messageRecords(
     db.rows(
       `WITH represented AS (
         SELECT DISTINCT coalesce(source.run_id, visible.run_id) AS run_id
         FROM message visible LEFT JOIN message source ON source.id=visible.fork_source_message_id
-        WHERE visible.session_id=? AND visible.id IN (${messages.map(() => '?').join(',')})
+        WHERE visible.session_id=? AND visible.id IN (${messageIds.map(() => '?').join(',')})
       ), openings AS (
         SELECT stored.*, row_number() OVER (PARTITION BY turn.id ORDER BY stored.seq) AS position
         FROM message stored
@@ -477,7 +554,7 @@ export function readConversationOpeningInputs(
               )))
       ) SELECT * FROM openings WHERE position=1 ORDER BY seq`,
       sessionId,
-      ...messages.map(({ id }) => id),
+      ...messageIds,
       sessionId,
       upperSeq,
       ...visible.args,
