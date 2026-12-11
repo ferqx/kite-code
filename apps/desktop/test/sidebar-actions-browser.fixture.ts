@@ -922,7 +922,7 @@ export async function verifyPageNavigation(
       await expect(returnArrow).toBeVisible();
       await expect(returnArrow).toHaveAttribute('aria-hidden', 'true');
       const returnEdges = await horizontalBounds(returnToTasks);
-      assert.ok(Math.abs(returnEdges.left - (await horizontalBounds(detailHeading)).left) < 0.5);
+      assert.equal(returnEdges.left, (expandedAlignment ?? macExpanded)?.title);
       assert.equal((await horizontalBounds(returnArrow)).left, returnEdges.left);
       const returnBounds = (await returnToTasks.boundingBox())!;
       assert.equal(returnBounds.y + returnBounds.height / 2, rowY);
@@ -983,9 +983,9 @@ export async function verifyPageNavigation(
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(layout).not.toHaveAttribute('data-animate-width', 'true');
-      assert.ok(
-        (await horizontalBounds(returnToTasks)).left >= (await horizontalBounds(search)).right,
-      );
+      const collapsedReturn = await horizontalBounds(returnToTasks);
+      assert.equal(collapsedReturn.left, (collapsedAlignment ?? macCollapsed)?.title);
+      assert.ok(collapsedReturn.left >= (await horizontalBounds(search)).right);
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(layout).not.toHaveAttribute('data-animate-width', 'true');

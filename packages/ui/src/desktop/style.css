@@ -2925,9 +2925,6 @@ body {
   outline: 2px solid var(--ring, var(--foreground));
   outline-offset: 2px;
 }
-.kite-client .scheduled-header-navigation > .scheduled-back-link {
-  margin-inline-start: var(--scheduled-back-inset, 0px);
-}
 .kite-client .scheduled-detail-header {
   display: flex;
   flex-wrap: wrap;

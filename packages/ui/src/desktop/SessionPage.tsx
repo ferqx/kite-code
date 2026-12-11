@@ -1888,7 +1888,7 @@ function SessionPageContent({
           <div className="session-sidebar-toggle" data-open={!sidebarOpen ? 'true' : undefined} />
         )}
         <div
-          className={props.scheduledTasks ? 'breadcrumb scheduled-header-navigation' : 'breadcrumb'}
+          className="breadcrumb"
           ref={props.scheduledTasks ? setScheduledBackLinkHost : undefined}
         >
           {props.scheduledTasks ? null : props.workbench ? (
