@@ -218,10 +218,11 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'interactionHistory.attachment.close': ['readId'],
   'fileChanges.list': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
   'fileTargets.list': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
-  'workspaceChanges.list': ['readId', 'viewSelection', 'review', 'knownReadId'],
-  'workspaceChanges.lineStats': ['readId'],
-  'workspaceChanges.detail': ['readId', 'changeId', 'listReadId'],
-  'workspaceChanges.close': ['readId'],
+  'workspaceChanges.worktrees': ['viewSelection'],
+  'workspaceChanges.list': ['readId', 'viewSelection', 'review', 'knownReadId', 'side'],
+  'workspaceChanges.lineStats': ['readId', 'side'],
+  'workspaceChanges.detail': ['readId', 'changeId', 'listReadId', 'side'],
+  'workspaceChanges.close': ['readId', 'side'],
   'fileChanges.detail': ['readId', 'changeId', 'offset', 'view'],
   'fileChanges.close': ['readId'],
   'fileChanges.open': ['changeId', 'editor'],
@@ -1351,8 +1352,17 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (method === 'draft.write' && typeof input.content !== 'string')
     throw Error('invalid_native_request');
   if (
-    (method === 'workspaceChanges.list' || method === 'workspace.openFolder') &&
+    (method === 'workspaceChanges.list' ||
+      method === 'workspaceChanges.worktrees' ||
+      method === 'workspace.openFolder') &&
     (!Number.isSafeInteger(input.viewSelection) || Number(input.viewSelection) < 1)
+  )
+    throw Error('invalid_native_request');
+  if (
+    method.startsWith('workspaceChanges.') &&
+    input.side !== undefined &&
+    input.side !== 'source' &&
+    input.side !== 'worktree'
   )
     throw Error('invalid_native_request');
   if (

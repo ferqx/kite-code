@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
+import { SessionSummaryOverview } from '@kite-ai/ui/desktop';
 import { JSDOM } from 'jsdom';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
   NativeBridge,
@@ -11,13 +12,18 @@ import type {
 } from '../../src/native-bridge';
 import {
   NativeWorkspaceChanges,
+  nativeWorktreeChangeError,
   useNativeWorkspaceChangeObservation,
+  useNativeWorkspaceChangePair,
   type WorkspaceChangeSelection,
+  workspaceChangeSummary,
 } from '../../src/native-workspace-changes';
 import type {
   NativeWorkspaceChange,
   NativeWorkspaceChangeDetail,
   NativeWorkspaceChangePage,
+  NativeWorkspaceChangePair,
+  NativeWorkspaceChangeSide,
 } from '../../src/workspace-changes-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
@@ -34,6 +40,7 @@ function change(index: number, path = `src/${index}.txt`): NativeWorkspaceChange
 async function fixture(
   entries = Array.from({ length: 65 }, (_, index) => change(index)),
   shared = false,
+  worktreeSupport = false,
 ) {
   const dom = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost',
@@ -88,6 +95,8 @@ async function fixture(
     refreshKey: '',
     detailVersion: '',
     showSummary: false,
+    worktreePair: undefined as NativeWorkspaceChangePair | undefined,
+    sourceEntries: [] as NativeWorkspaceChange[],
   };
   const bridge: NativeBridge = {
     watch: (listener) => {
@@ -98,10 +107,15 @@ async function fixture(
     },
     async request(input) {
       requests.push(input);
+      if (input.method === 'workspaceChanges.worktrees') {
+        return { kind: 'workspaceChanges.worktrees', pair: state.worktreePair };
+      }
       if (input.method === 'workspaceChanges.list') {
         if (state.legacyHost && input.knownReadId) throw Error('invalid_native_request');
         if (state.listMode === 'failure') throw Error('git_read_failed');
         if (state.listMode === 'filters') throw Error('workspace_changes_filters_unsupported');
+        const checkout = input.side && state.worktreePair?.[input.side];
+        const entries = input.side === 'source' ? state.sourceEntries : state.entries;
         const result: NativeResult = {
           kind: 'workspaceChanges.page',
           readId: input.readId,
@@ -115,11 +129,26 @@ async function fixture(
           },
           repository: state.listMode !== 'nonrepo',
           repositoryIdentity: state.repositoryIdentity,
-          executionRootUri: 'file:///repo',
-          executionRootRevision: state.rootRevision,
+          executionRootUri: checkout?.executionRootUri ?? 'file:///repo',
+          executionRootRevision: checkout?.executionRootRevision ?? state.rootRevision,
           truncated: state.truncated,
           lineTotals: state.lineTotals,
-          entries: state.listMode === 'nonrepo' ? [] : state.entries,
+          entries: state.listMode === 'nonrepo' ? [] : entries,
+          ...(input.side && {
+            side: input.side,
+            branch: input.side === 'source' ? 'el-refactor' : undefined,
+            detached: input.side === 'worktree' ? (true as const) : undefined,
+            ...(input.review && {
+              review: {
+                comparison: input.review.comparison,
+                branches: [],
+                commits: [],
+                historyHasMore: false,
+                historyTruncated: false,
+                branchesTruncated: false,
+              },
+            }),
+          }),
         };
         if (state.listMode === 'held')
           return new Promise((resolve) => heldLists.push(() => resolve(result)));
@@ -156,6 +185,7 @@ async function fixture(
   async function render(visible = true, wait = true) {
     const selection = {
       storeId: 'store',
+      workspaceChangePairSupported: worktreeSupport ? true : undefined,
       viewGeneration: 1,
       viewSelection: state.viewSelection,
       session: { id: state.sessionId, workspaceId: 'w' },
@@ -186,13 +216,70 @@ async function fixture(
     showTab: boolean;
     showSummary: boolean;
   }) {
+    const { pair, pending, refresh } = useNativeWorkspaceChangePair({
+      bridge,
+      generation: 1,
+      selection,
+      watching: showTab,
+      refreshKey: state.refreshKey,
+    });
+    const [choice, setChoice] = useState<{ session: string; side: NativeWorkspaceChangeSide }>();
+    const side = choice?.session === selection.session.id ? choice.side : undefined;
     const observation = useNativeWorkspaceChangeObservation({
       bridge,
       generation: 1,
       selection,
-      enabled: showTab,
+      enabled: showTab && !pair && !pending,
       verifiedRoot: { executionRootUri: 'file:///repo', executionRootRevision: state.rootRevision },
     });
+    const source = useNativeWorkspaceChangeObservation({
+      bridge,
+      generation: 1,
+      selection: pair ? selection : undefined,
+      enabled: showTab,
+      side: 'source',
+      verifiedRoot: pair?.source,
+      summaryOnly: !side,
+    });
+    const worktree = useNativeWorkspaceChangeObservation({
+      bridge,
+      generation: 1,
+      selection: pair ? selection : undefined,
+      enabled: showTab,
+      side: 'worktree',
+      verifiedRoot: pair?.worktree,
+      summaryOnly: !side,
+    });
+    const views = { source, worktree };
+    if (pair && showTab)
+      return (
+        <>
+          <SessionSummaryOverview
+            changeRows={(['worktree', 'source'] as const).map((target) => {
+              const summary = workspaceChangeSummary(views[target], undefined, true);
+              const error = nativeWorktreeChangeError(pair[target]);
+              return {
+                id: target,
+                label: target === 'worktree' ? '会话工作树' : '来源工作树',
+                changes: (!error && summary.changes) || { repository: true, truncated: false },
+                changesStatus: error,
+                active: side === target,
+                onOpenChanges: () => {
+                  if (side !== target) setChoice({ session: selection.session.id, side: target });
+                },
+              };
+            })}
+          />
+          {side && (
+            <NativeWorkspaceChanges
+              bridge={bridge}
+              generation={1}
+              selection={selection}
+              related={{ pair, side, views, refresh }}
+            />
+          )}
+        </>
+      );
     return (
       <>
         {showSummary && <output>1 个变更文件</output>}
@@ -322,6 +409,87 @@ async function fixture(
 function requestCount(requests: NativeRequest[], method: NativeRequest['method']) {
   return requests.filter((item) => item.method === method).length;
 }
+
+test('startup pair keeps the source usable when the worktree goes missing and discards its late diff', async () => {
+  const f = await fixture([change(1, 'same.ts'), change(2, 'worktree-only.ts')], true, true);
+  try {
+    const pair: NativeWorkspaceChangePair = {
+      current: 'worktree',
+      worktree: {
+        state: 'ready',
+        executionRootUri: 'file:///checkout',
+        executionRootRevision: 'checkout-1',
+      },
+      source: {
+        state: 'ready',
+        executionRootUri: 'file:///repo',
+        executionRootRevision: 'source-1',
+      },
+    };
+    f.state.worktreePair = pair;
+    f.state.sourceEntries = [change(3, 'same.ts')];
+    await f.render();
+    const tab = (index: number) =>
+      f.host.querySelectorAll<HTMLButtonElement>('.summary-change-row')[index]!;
+    expect(f.host.querySelector('.workspace-changes')).toBeNull();
+    expect(tab(0).getAttribute('aria-pressed')).toBe('false');
+    expect(tab(0).textContent).toContain('分离 HEAD');
+    expect(tab(1).textContent).toContain('el-refactor');
+    await act(async () => tab(0).click());
+    await f.settle();
+    expect(tab(0).getAttribute('aria-pressed')).toBe('true');
+    const opened = f.host.querySelector('.workspace-changes');
+    const reads = requestCount(f.requests, 'workspaceChanges.list');
+    await act(async () => tab(0).click());
+    expect(f.host.querySelector('.workspace-changes')).toBe(opened);
+    expect(requestCount(f.requests, 'workspaceChanges.list')).toBe(reads);
+    expect(
+      f.host.querySelector('[data-change-id="change-1"] .workspace-change-shared')?.textContent,
+    ).toBe('两边均有修改');
+    await f.select(1);
+    expect(f.host.textContent).toContain('current-change-1');
+    f.state.detailMode = 'held';
+    await f.select(2);
+    const pending = f.heldDetails.shift()!;
+
+    f.state.worktreePair = {
+      ...pair,
+      worktree: { state: 'missing', executionRootUri: pair.worktree.executionRootUri },
+    };
+    f.state.refreshKey = 'removed';
+    await f.render();
+    expect(tab(0).getAttribute('aria-pressed')).toBe('true');
+    expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('工作树目录不存在');
+    expect(tab(0).textContent).not.toContain('个文件');
+    expect(f.host.querySelector('.file-diff')).toBeNull();
+    await act(async () => pending.release());
+    expect(f.host.textContent).not.toContain('current-change-2');
+
+    f.state.detailMode = 'normal';
+    await act(async () => tab(1).click());
+    await f.select(3);
+    expect(f.host.textContent).toContain('current-change-3');
+    expect(f.host.textContent).not.toContain('两边均有修改');
+    f.state.worktreePair = pair;
+    f.state.refreshKey = 'restored';
+    await f.render();
+    expect(tab(0).textContent).toContain('2 个文件');
+    await act(async () => tab(0).click());
+    await f.select(2);
+    expect(f.host.textContent).toContain('current-change-2');
+
+    f.state.sessionId = 'ordinary';
+    f.state.viewSelection++;
+    f.state.worktreePair = undefined;
+    await f.render();
+    expect(f.host.querySelectorAll('.summary-change-row')).toHaveLength(0);
+    expect(
+      f.requests.filter(({ method }) => method === 'workspaceChanges.list').at(-1),
+    ).not.toHaveProperty('side');
+  } finally {
+    await f.cleanup();
+  }
+});
 
 test('the changes tab releases its scoped list while the project count remains visible', async () => {
   const f = await fixture([change(0)], true);

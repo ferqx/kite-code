@@ -52,6 +52,99 @@ function ContextItems({
   );
 }
 
+type SummaryChanges = {
+  repository: boolean;
+  branch?: string;
+  count?: number;
+  truncated: boolean;
+  lineTotals?: { added: number; removed: number };
+};
+
+type SummaryChangeRowProps = {
+  label?: string;
+  changes: SummaryChanges;
+  changesError?: boolean;
+  changesStatus?: string;
+  changesPending?: boolean;
+  active?: boolean;
+  onOpenChanges?: () => void;
+};
+
+function SummaryChangeRow({
+  label,
+  changes,
+  changesError,
+  changesStatus,
+  changesPending,
+  active,
+  onOpenChanges,
+}: SummaryChangeRowProps) {
+  const ChangeRow = onOpenChanges ? 'button' : 'div';
+  const { branch, count } = changes;
+  const fileLabel = label ? '个文件' : '个变更文件';
+  const status =
+    changesStatus ??
+    (changesError
+      ? '变更待核实'
+      : count === undefined
+        ? `— ${fileLabel}`
+        : count > 0
+          ? `${count} ${fileLabel}`
+          : branch
+            ? undefined
+            : '暂无变更');
+  const lineTotals =
+    count !== 0 && !changesError && !changesStatus ? changes.lineTotals : undefined;
+  const title = [label, branch].filter(Boolean).join(' · ');
+  return (
+    <ChangeRow
+      className="summary-change-row"
+      type={onOpenChanges ? 'button' : undefined}
+      aria-label={
+        onOpenChanges && (label || (branch && !status))
+          ? `查看变更 · ${[title, status].filter(Boolean).join(' · ')}`
+          : undefined
+      }
+      aria-pressed={onOpenChanges && label ? !!active : undefined}
+      aria-busy={changesPending || undefined}
+      onClick={onOpenChanges}
+    >
+      <HugeiconsIcon icon={label || branch ? GitBranchIcon : FileDiffIcon} aria-hidden="true" />
+      {title && (
+        <span className="summary-change-branch" title={title}>
+          {label && (
+            <span className="summary-secondary">
+              {label}
+              {branch && ' · '}
+            </span>
+          )}
+          {branch}
+        </span>
+      )}
+      {status && (
+        <span
+          className={count ? 'summary-change-status' : 'summary-change-status summary-secondary'}
+        >
+          {status}
+        </span>
+      )}
+      {lineTotals && (
+        <span className="summary-change-line-counts">
+          <span className="sr-only">
+            新增 {lineTotals.added} 行，删除 {lineTotals.removed} 行
+          </span>
+          <span aria-hidden="true" data-delta="added">
+            +{lineTotals.added}
+          </span>
+          <span aria-hidden="true" data-delta="removed">
+            −{lineTotals.removed}
+          </span>
+        </span>
+      )}
+    </ChangeRow>
+  );
+}
+
 /** Session facts supplied by the same authorized readers as the composer and Git tab. */
 export function SessionSummaryOverview({
   environment,
@@ -62,37 +155,21 @@ export function SessionSummaryOverview({
   changesError,
   changesPending,
   onOpenChanges,
+  changeRows,
 }: {
   environment?: { location?: string; project?: string; path?: string };
   onOpenFolder?: () => void;
   context?: ContextUsage;
   contextPending?: boolean;
-  changes?: {
-    repository: boolean;
-    branch?: string;
-    count?: number;
-    truncated: boolean;
-    lineTotals?: { added: number; removed: number };
-  };
+  changes?: SummaryChanges;
   changesError?: boolean;
   changesPending?: boolean;
   onOpenChanges?: () => void;
+  changeRows?: readonly (SummaryChangeRowProps & { id: string })[];
 }) {
-  const ChangeRow = onOpenChanges ? 'button' : 'div';
   const usage = describeContextUsage(context);
   const { capacity, meterValue } = usage;
   const breakdown = context?.breakdown;
-  const branch = changes?.branch;
-  const changeStatus = changesError
-    ? '变更待核实'
-    : changes?.count === undefined
-      ? '— 个变更文件'
-      : changes.count > 0
-        ? `${changes.count} 个变更文件`
-        : branch
-          ? undefined
-          : '暂无变更';
-  const lineTotals = changes?.count !== 0 && !changesError ? changes?.lineTotals : undefined;
   const projectLabel = environment?.project && (
     <span
       className="summary-folder-label"
@@ -196,48 +273,18 @@ export function SessionSummaryOverview({
           })}
         </dl>
       </section>
-      {changes?.repository && (
+      {(changeRows?.length || changes?.repository) && (
         <section className="summary-overview-section" aria-busy={changesPending || undefined}>
           <h3>变更</h3>
-          <ChangeRow
-            className="summary-change-row"
-            type={onOpenChanges ? 'button' : undefined}
-            aria-label={
-              onOpenChanges && branch && !changeStatus ? `查看变更 · ${branch}` : undefined
-            }
-            onClick={onOpenChanges}
-          >
-            <HugeiconsIcon icon={branch ? GitBranchIcon : FileDiffIcon} aria-hidden="true" />
-            {branch && (
-              <span className="summary-change-branch" title={branch}>
-                {branch}
-              </span>
-            )}
-            {changeStatus && (
-              <span
-                className={
-                  changes.count
-                    ? 'summary-change-status'
-                    : 'summary-change-status summary-secondary'
-                }
-              >
-                {changeStatus}
-              </span>
-            )}
-            {lineTotals && (
-              <span className="summary-change-line-counts">
-                <span className="sr-only">
-                  新增 {lineTotals.added} 行，删除 {lineTotals.removed} 行
-                </span>
-                <span aria-hidden="true" data-delta="added">
-                  +{lineTotals.added}
-                </span>
-                <span aria-hidden="true" data-delta="removed">
-                  −{lineTotals.removed}
-                </span>
-              </span>
-            )}
-          </ChangeRow>
+          {changeRows?.length
+            ? changeRows.map(({ id, ...row }) => <SummaryChangeRow key={id} {...row} />)
+            : changes?.repository && (
+                <SummaryChangeRow
+                  changes={changes}
+                  changesError={changesError}
+                  onOpenChanges={onOpenChanges}
+                />
+              )}
         </section>
       )}
     </div>

@@ -12,6 +12,7 @@ import {
   type NativeWorkspaceChangeLineStats,
   type NativeWorkspaceChangePage,
   type NativeWorkspaceChangeScope,
+  type NativeWorkspaceChangeSide,
   type NativeWorkspaceGitStatus,
   type NativeWorkspaceLineCounts,
   type NativeWorkspaceReview,
@@ -19,6 +20,7 @@ import {
   WORKSPACE_CHANGE_LIMIT,
   WORKSPACE_HISTORY_LIMIT,
 } from '../src/workspace-changes-bridge';
+import type { ExecutionRoot } from './git-thread-protocol';
 import { NativeProcessOwner } from './native-processes';
 import { canonicalProtectedPath } from './protected-path';
 
@@ -263,6 +265,8 @@ type RepositoryRead = {
   rootUri?: string;
   rootRevision?: string;
   boundWorktreeSource?: string;
+  checkout?: ExecutionRoot['checkout'];
+  comparedRef?: { ref: string; head: string };
   identity?: string;
   entries: Map<string, NativeWorkspaceChange>;
   comparison?: { base: string; commit?: string } | { base?: string; commit: string };
@@ -314,9 +318,9 @@ type OverviewSelection = {
 };
 type RepositoryStatus = Pick<
   NativeWorkspaceChangePage,
-  'repository' | 'repositoryIdentity' | 'branch' | 'detached' | 'entries'
+  'repository' | 'repositoryIdentity' | 'branch' | 'detached' | 'headUnavailable' | 'entries'
 > & { metadataTruncated: boolean };
-type RepositoryBranch = Pick<RepositoryStatus, 'branch' | 'detached'>;
+type RepositoryBranch = Pick<RepositoryStatus, 'branch' | 'detached' | 'headUnavailable'>;
 
 type WatchOptions = {
   watch?: typeof watch;
@@ -338,7 +342,11 @@ function sameChangeScope(left: NativeWorkspaceChangeScope, right: NativeWorkspac
 type ExecutionRootReader = (
   scope: NativeWorkspaceChangeScope,
   signal: AbortSignal,
-) => Promise<{ rootUri: string; revision: string }>;
+) => Promise<ExecutionRoot>;
+
+function checkoutIdentity(stat: { dev: bigint; ino: bigint; birthtimeNs: bigint }) {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
 
 /** Read-only, main-owned repository observations. No renderer supplied paths. */
 export class NativeWorkspaceChanges {
@@ -638,7 +646,8 @@ export class NativeWorkspaceChanges {
     if (
       previous?.repository &&
       previous.branch === branch.branch &&
-      previous.detached === branch.detached
+      previous.detached === branch.detached &&
+      previous.headUnavailable === branch.headUnavailable
     )
       return;
     this.publishProjectStatus(project, { repository: true, ...branch, truncated: false });
@@ -653,6 +662,7 @@ export class NativeWorkspaceChanges {
       repository: status.repository,
       branch: status.branch,
       detached: status.detached,
+      headUnavailable: status.repository ? project.status?.headUnavailable : undefined,
       count: Math.min(status.entries.length, WORKSPACE_CHANGE_LIMIT),
       totalCount: status.metadataTruncated ? undefined : status.entries.length,
       truncated: status.metadataTruncated || status.entries.length > WORKSPACE_CHANGE_LIMIT,
@@ -1005,13 +1015,58 @@ export class NativeWorkspaceChanges {
   private async checkExecutionRoot(lease: Lease) {
     this.check(lease);
     if (!this.executionRoot) return;
-    const root = await this.executionRoot(lease.scope, lease.abort.signal);
+    const root = await this.executionRoot(lease.scope, lease.abort.signal).catch(
+      (error: unknown) => {
+        this.invalidateRelatedRead(lease);
+        throw error;
+      },
+    );
     this.check(lease);
-    if (root.rootUri !== lease.rootUri || root.revision !== lease.rootRevision) {
+    if (
+      root.rootUri !== lease.rootUri ||
+      root.revision !== lease.rootRevision ||
+      root.checkout?.identity !== lease.checkout?.identity
+    ) {
       if (this.lease?.value === lease || [...this.details.values()].includes(lease))
         this.invalidateExecutionRoot();
       throw Error('workspace_changes_stale');
     }
+    if (lease.checkout && lease.root) {
+      const head = await this.git(
+        lease,
+        lease.root,
+        ['rev-parse', '--verify', '--quiet', 'HEAD'],
+        128,
+        true,
+      );
+      if (head.code !== (lease.head ? 0 : 1) || (lease.head && head.text.trim() !== lease.head)) {
+        this.invalidateRelatedRead(lease);
+        throw Error('workspace_changes_stale');
+      }
+      if (lease.comparedRef) {
+        const { ref, head } = lease.comparedRef;
+        const current = await this.git(
+          lease,
+          lease.root,
+          ['rev-parse', '--verify', '--quiet', ref],
+          128,
+          true,
+        );
+        if (current.code !== 0 || current.text.trim() !== head) {
+          this.invalidateRelatedRead(lease);
+          throw Error('workspace_changes_stale');
+        }
+      }
+    }
+  }
+  private invalidateRelatedRead(lease: Lease) {
+    const observed = this.lease?.value;
+    if (
+      lease.checkout &&
+      observed?.publishedPage &&
+      (observed === lease || [...this.details.values()].includes(lease))
+    )
+      this.invalidateExecutionRoot();
   }
   private async git(
     lease: RepositoryRead,
@@ -1375,6 +1430,7 @@ export class NativeWorkspaceChanges {
       readId: string;
       knownReadId?: string;
       review?: NativeWorkspaceReviewRequest;
+      side?: NativeWorkspaceChangeSide;
     },
     deferLargeStats = false,
   ): Promise<NativeWorkspaceChangePage> {
@@ -1406,11 +1462,12 @@ export class NativeWorkspaceChanges {
       if (!workspace) throw Error('workspace_changes_unavailable');
       const selected = this.executionRoot
         ? await this.executionRoot(scope, lease.abort.signal)
-        : workspace;
+        : { rootUri: workspace.rootUri, revision: undefined, checkout: undefined };
       this.check(lease);
       lease.rootUri = selected.rootUri;
-      if ('revision' in selected && typeof selected.revision === 'string') {
+      if (selected.revision !== undefined) {
         lease.rootRevision = selected.revision;
+        lease.checkout = selected.checkout;
         if (selected.rootUri !== workspace.rootUri) lease.boundWorktreeSource = workspace.rootUri;
         const previous = this.observedExecutionRoot;
         if (
@@ -1515,6 +1572,7 @@ export class NativeWorkspaceChanges {
       const workspaceStats =
         !workspaceStatsPending &&
         status.repository &&
+        !status.headUnavailable &&
         (compareWorkspace || (publishWorkspace && project && !status.metadataTruncated))
           ? await this.readLineStats(
               lease,
@@ -1560,7 +1618,7 @@ export class NativeWorkspaceChanges {
       if (lineStatsPending) lease.deferredLineStats = { view, publishWorkspace: compareWorkspace };
       const stats = compareWorkspace
         ? workspaceStats
-        : view.repository && !view.review?.error && !lineStatsPending
+        : view.repository && !view.headUnavailable && !view.review?.error && !lineStatsPending
           ? await this.readLineStats(lease, view.entries, retained)
           : undefined;
       if (comparison) await this.checkExecutionRoot(lease);
@@ -1582,6 +1640,7 @@ export class NativeWorkspaceChanges {
         observationBinding: true,
         readId: input.readId,
         scope: lease.scope,
+        ...(input.side && { side: input.side }),
         executionRootUri: selected.rootUri,
         executionRootRevision: lease.rootRevision,
       };
@@ -1698,7 +1757,11 @@ export class NativeWorkspaceChanges {
     }
     const page: RepositoryStatus = { repository: false, entries: [], metadataTruncated: false };
     this.check(lease);
-    if (!marker) return page;
+    if (!marker) {
+      if (lease.checkout) throw Error('workspace_changes_related_changed');
+      return page;
+    }
+    if (lease.checkout && marker !== path) throw Error('workspace_changes_related_changed');
     // A Service-bound checkout can live under the private home directory. Only
     // its exact checkout and ordinary .git pointer are part of this exception.
     const parent = dirname(marker);
@@ -1754,7 +1817,9 @@ export class NativeWorkspaceChanges {
           relative(dirname(metadata), join(common, 'worktrees')) !== ''
         )
           throw Error('workspace_changes_unsafe_root');
-        const sourceCommon = await this.readGitCommonDirectory(lease, fileURLToPath(managedSource));
+        const sourceCommon =
+          lease.checkout?.commonDir ??
+          (await this.readGitCommonDirectory(lease, fileURLToPath(managedSource)));
         if (relative(sourceCommon, common) !== '') throw Error('workspace_changes_unsafe_root');
         managedCommon = common;
       }
@@ -1773,6 +1838,14 @@ export class NativeWorkspaceChanges {
     lease.root = root;
     watchRepository?.(root, worktreeMetadata, metadataRoot);
     const identity = await lstat(root, { bigint: true });
+    if (
+      lease.checkout &&
+      (checkoutIdentity(identity) !== lease.checkout.identity ||
+        relative(metadataRoot, lease.checkout.commonDir) !== '' ||
+        checkoutIdentity(await lstat(metadataRoot, { bigint: true })) !==
+          lease.checkout.commonIdentity)
+    )
+      throw Error('workspace_changes_related_changed');
     lease.identity = `${identity.dev}:${identity.ino}`;
     const [head, branch] = await Promise.all([
       this.git(lease, root, ['rev-parse', '--verify', '--quiet', 'HEAD']),
@@ -1784,7 +1857,20 @@ export class NativeWorkspaceChanges {
       page.branch = branch.text.trim();
     else if (branch.code === 1 && lease.head) page.detached = true;
     this.check(lease);
-    showBranch?.({ branch: page.branch, detached: page.detached });
+    showBranch?.({
+      branch: page.branch,
+      detached: page.detached,
+      headUnavailable: lease.head ? undefined : true,
+    });
+    page.repository = true;
+    page.repositoryIdentity = createHash('sha256')
+      .update(JSON.stringify([lease.rootUri, lease.rootRevision, root, lease.identity]))
+      .digest('hex');
+    if (lease.checkout && !lease.head) {
+      page.headUnavailable = true;
+      page.metadataTruncated = true;
+      return page;
+    }
     await this.snapshotGit(
       lease,
       root,
@@ -1841,10 +1927,6 @@ export class NativeWorkspaceChanges {
       ),
       this.checkAttributes(lease, root),
     ]);
-    page.repository = true;
-    page.repositoryIdentity = createHash('sha256')
-      .update(JSON.stringify([lease.rootUri, lease.rootRevision, root, lease.identity]))
-      .digest('hex');
     page.metadataTruncated ||= status.truncated;
     return page;
   }
@@ -1963,6 +2045,7 @@ export class NativeWorkspaceChanges {
       if (base.code !== 0 || base.truncated || !objectId.test(base.text.trim()))
         return failure('comparison_unavailable');
       lease.comparison = { base: base.text.trim() };
+      if (lease.checkout) lease.comparedRef = { ref: comparison.ref, head: target };
     } else {
       if (!review.commits.some(({ id }) => id === comparison.id))
         return failure('commit_unavailable');

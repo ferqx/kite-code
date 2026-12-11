@@ -68,6 +68,9 @@ import {
   type NativeWorkspaceChange,
   type NativeWorkspaceChangeDetail,
   type NativeWorkspaceChangePage,
+  type NativeWorkspaceChangePair,
+  type NativeWorkspaceChangeRoot,
+  type NativeWorkspaceChangeSide,
   type NativeWorkspaceComparison,
   type NativeWorkspaceGitStatus,
   type NativeWorkspaceLineCounts,
@@ -85,6 +88,14 @@ const FILE_TREE_PADDING_TOP = 3;
 const FILE_TREE_VIRTUAL_THRESHOLD = 128;
 const FILE_SEARCH_RESULT_LIMIT = 200;
 const HISTORY_ROW_HEIGHT = 48;
+const worktreeReadErrors: Record<Exclude<NativeWorkspaceChangeRoot['state'], 'ready'>, string> = {
+  missing: '工作树目录不存在',
+  changed: '工作树目录或 Git 登记已更换',
+  unavailable: '暂时无法读取工作树',
+};
+export function nativeWorktreeChangeError(root: NativeWorkspaceChangeRoot | undefined) {
+  return root && root.state !== 'ready' ? worktreeReadErrors[root.state] : undefined;
+}
 type WorkspaceDetailCache = RefObject<
   { observationId: string; body: NativeWorkspaceChangeDetail } | undefined
 >;
@@ -117,6 +128,11 @@ function workspaceReadError(cause: unknown, fallback: string): string {
     workspace_changes_config_unsupported:
       '当前 Git 配置暂不支持安全预览，请使用本地 Git 工具查看。',
   };
+  if (code?.startsWith('workspace_changes_related_')) {
+    const state = code.slice('workspace_changes_related_'.length);
+    if (state === 'missing' || state === 'changed' || state === 'unavailable')
+      return worktreeReadErrors[state];
+  }
   return known[code ?? ''] ?? fallback;
 }
 
@@ -127,6 +143,7 @@ function WorkspaceChangeDetail({
   layout,
   observationId,
   observationBinding,
+  side,
   retainedReadId,
   detailCache,
   comparison,
@@ -140,6 +157,7 @@ function WorkspaceChangeDetail({
   layout: 'split' | 'unified';
   observationId: string;
   observationBinding?: true;
+  side?: NativeWorkspaceChangeSide;
   retainedReadId?: string;
   detailCache?: WorkspaceDetailCache;
   comparison?: NativeWorkspaceComparison;
@@ -176,6 +194,7 @@ function WorkspaceChangeDetail({
         method: 'workspaceChanges.detail',
         generation,
         changeId: entry.changeId,
+        ...(side && { side }),
         readId,
         ...(observationBinding && { listReadId: observationId }),
       })
@@ -206,7 +225,9 @@ function WorkspaceChangeDetail({
       });
     return () => {
       active = false;
-      void bridge.request({ method: 'workspaceChanges.close', generation, readId }).catch(() => {});
+      void bridge
+        .request({ method: 'workspaceChanges.close', generation, readId, ...(side && { side }) })
+        .catch(() => {});
     };
   }, [
     bridge,
@@ -214,6 +235,7 @@ function WorkspaceChangeDetail({
     entry.changeId,
     observationId,
     observationBinding,
+    side,
     retainedReadId,
     detailCache,
     refreshing,
@@ -415,11 +437,13 @@ function WorkspaceChangeFileTree({
   selectedPath,
   onSelectPath,
   presentation,
+  sharedPaths,
 }: {
   entries: readonly NativeWorkspaceChange[];
   selectedPath?: string;
   onSelectPath: (path: string) => void;
   presentation?: WorkspaceChangePresentation;
+  sharedPaths?: ReadonlySet<string>;
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => presentation?.collapsed ?? new Set(),
@@ -599,6 +623,7 @@ function WorkspaceChangeFileTree({
         );
       }
       const { entry } = node;
+      const shared = sharedPaths?.has(entry.path);
       return (
         <FileTreeFile
           key={node.id}
@@ -607,10 +632,15 @@ function WorkspaceChangeFileTree({
           data-change-id={workspacePathLabel(entry.changeId, 1_024)}
           aria-selected={selectedPath === entry.path}
           aria-label={`${node.title}，${workspaceChangeStatus(entry)}`}
-          aria-description={entry.lineCounts && lineCountDescription(entry.lineCounts)}
+          aria-description={
+            [shared && '两边均有修改', entry.lineCounts && lineCountDescription(entry.lineCounts)]
+              .filter(Boolean)
+              .join('，') || undefined
+          }
           onClick={() => onSelectPath(entry.path)}
         >
           <span className="workspace-change-tree-meta">
+            {shared && <span className="workspace-change-shared">两边均有修改</span>}
             {entry.lineCounts && <WorkspaceLineCounts counts={entry.lineCounts} />}
             <WorkspaceChangeStatusBadge entry={entry} />
           </span>
@@ -665,6 +695,7 @@ function WorkspaceChangeBrowser({
   history,
   presentation,
   detailCache,
+  sharedPaths,
 }: {
   bridge: NativeBridge;
   generation: number;
@@ -678,6 +709,7 @@ function WorkspaceChangeBrowser({
   history?: Omit<ComponentProps<typeof WorkspaceCommitHistory>, 'open' | 'onOpenChange'>;
   presentation?: WorkspaceChangePresentation;
   detailCache?: WorkspaceDetailCache;
+  sharedPaths?: ReadonlySet<string>;
 }) {
   const [filesOpen, setFilesOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(true);
@@ -752,6 +784,7 @@ function WorkspaceChangeBrowser({
                   layout={layout}
                   observationId={page.readId}
                   observationBinding={page.observationBinding}
+                  side={page.side}
                   retainedReadId={page.reusedReadId ?? page.retainedReadId}
                   detailCache={detailCache}
                   comparison={page.review?.comparison}
@@ -818,6 +851,7 @@ function WorkspaceChangeBrowser({
                     selectedPath={selectedPath}
                     onSelectPath={onSelectPath}
                     presentation={presentation}
+                    sharedPaths={sharedPaths}
                   />
                   {truncated && (
                     <p className="workspace-change-tree-notice" role="status">
@@ -867,6 +901,12 @@ type WorkspaceChangesProps = {
   refreshKey?: string;
   fileSelection?: { current: WorkspaceChangeSelection | undefined };
   observation?: WorkspaceChangeObservation;
+  related?: {
+    pair: NativeWorkspaceChangePair;
+    side: NativeWorkspaceChangeSide;
+    views: Record<NativeWorkspaceChangeSide, WorkspaceChangeObservation>;
+    refresh: () => void;
+  };
 };
 
 export type WorkspaceChangeSelection = {
@@ -876,18 +916,134 @@ export type WorkspaceChangeSelection = {
 };
 
 /** The visible Git tab owns a bounded read, independent of saved tool receipts. */
-function workspaceChangesScope(generation: number, selection: NativeSelection) {
+function workspaceChangesScope(
+  generation: number,
+  selection: NativeSelection,
+  side?: NativeWorkspaceChangeSide,
+) {
   return JSON.stringify([
     generation,
     selection.viewSelection ?? selection.viewGeneration,
     selection.storeId,
     selection.session.id,
     selection.session.workspaceId,
+    ...(side ? [side] : []),
   ]);
+}
+
+export function useNativeWorkspaceChangePair({
+  bridge,
+  generation,
+  selection,
+  watching,
+  refreshKey,
+}: {
+  bridge: NativeBridge;
+  generation: number;
+  selection?: NativeSelection;
+  watching: boolean;
+  refreshKey: string;
+}) {
+  const scope =
+    selection?.workspaceChangePairSupported && workspaceChangesScope(generation, selection);
+  const viewSelection = selection?.viewSelection ?? selection?.viewGeneration;
+  const [state, setState] = useState<{
+    bridge: NativeBridge;
+    scope: string;
+    pair?: NativeWorkspaceChangePair;
+  }>();
+  const request = useRef<() => void>(undefined);
+  const current = !!scope && state?.scope === scope && state.bridge === bridge;
+  const pair = current ? state.pair : undefined;
+  const refresh = useCallback(() => request.current?.(), []);
+  useEffect(() => {
+    if (!scope || viewSelection === undefined) return;
+    let active = true;
+    let pending = false;
+    let queued = false;
+    const update = async () => {
+      if (!active || document.visibilityState === 'hidden') return;
+      if (pending) {
+        queued = true;
+        return;
+      }
+      pending = true;
+      try {
+        const value = await bridge.request({
+          method: 'workspaceChanges.worktrees',
+          generation,
+          viewSelection,
+        });
+        if (!active || !value || !('kind' in value) || value.kind !== 'workspaceChanges.worktrees')
+          return;
+        const responsePair = 'pair' in value ? value.pair : undefined;
+        setState((previous) =>
+          previous?.bridge === bridge &&
+          previous.scope === scope &&
+          JSON.stringify(previous.pair) === JSON.stringify(responsePair)
+            ? previous
+            : { bridge, scope, pair: responsePair },
+        );
+      } catch {
+        if (active)
+          setState((previous) => {
+            if (previous?.bridge !== bridge || previous.scope !== scope || !previous.pair)
+              return { bridge, scope };
+            const { pair } = previous;
+            if (pair.source.state !== 'ready' && pair.worktree.state !== 'ready') return previous;
+            const unavailable = (root: NativeWorkspaceChangeRoot): NativeWorkspaceChangeRoot =>
+              root.state === 'ready'
+                ? { executionRootUri: root.executionRootUri, state: 'unavailable' }
+                : root;
+            return {
+              bridge,
+              scope,
+              pair: {
+                ...pair,
+                source: unavailable(pair.source),
+                worktree: unavailable(pair.worktree),
+              },
+            };
+          });
+      } finally {
+        pending = false;
+        if (queued) {
+          queued = false;
+          void update();
+        }
+      }
+    };
+    request.current = () => void update();
+    const focus = request.current;
+    window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', focus);
+    focus();
+    return () => {
+      active = false;
+      request.current = undefined;
+      window.removeEventListener('focus', focus);
+      document.removeEventListener('visibilitychange', focus);
+    };
+  }, [bridge, generation, scope, viewSelection]);
+  const previousRefresh = useRef({ refreshKey, watching });
+  useEffect(() => {
+    const previous = previousRefresh.current;
+    previousRefresh.current = { refreshKey, watching };
+    if (previous.refreshKey !== refreshKey || (!previous.watching && watching)) refresh();
+  }, [refresh, refreshKey, watching]);
+  const observing = !!pair && watching;
+  useEffect(() => {
+    if (!observing) return;
+    const timer = setInterval(refresh, 3000);
+    return () => clearInterval(timer);
+  }, [observing, refresh]);
+  return { pair, pending: !!scope && !current, refresh };
 }
 
 export function NativeWorkspaceChanges(props: WorkspaceChangesProps) {
   const scope = workspaceChangesScope(props.generation, props.selection);
+  if (props.related)
+    return <PairedWorkspaceChanges key={scope} {...props} related={props.related} />;
   return props.observation ? (
     <WorkspaceChangesView
       key={scope}
@@ -932,12 +1088,57 @@ function ObservedWorkspaceChanges(props: WorkspaceChangesProps & { scope: string
   return <WorkspaceChangesView {...props} observation={observation} />;
 }
 
+function PairedWorkspaceChanges({
+  related,
+  ...props
+}: WorkspaceChangesProps & {
+  related: NonNullable<WorkspaceChangesProps['related']>;
+}) {
+  const { pair, side, views, refresh } = related;
+  const observation = views[side];
+  const other = views[side === 'source' ? 'worktree' : 'source'];
+  const scope = workspaceChangesScope(props.generation, props.selection, side);
+  const status = pair[side].state;
+  const sharedPaths = useMemo(() => {
+    if (
+      observation.requestedComparison?.kind !== 'worktree' ||
+      other.requestedComparison?.kind !== 'worktree' ||
+      !other.page ||
+      comparisonKey(other.page.review?.comparison) !== 'worktree' ||
+      other.page.headUnavailable ||
+      other.error
+    )
+      return;
+    return new Set(other.page.entries.map(({ path }) => path));
+  }, [
+    observation.requestedComparison?.kind,
+    other.requestedComparison?.kind,
+    other.page,
+    other.error,
+  ]);
+  return (
+    <WorkspaceChangesView
+      key={scope}
+      {...props}
+      scope={scope}
+      observation={status === 'ready' ? observation : { bridge: props.bridge, loading: false }}
+      relatedError={status === 'ready' ? undefined : worktreeReadErrors[status]}
+      onRetry={() => {
+        refresh();
+        observation.reload?.();
+      }}
+      sharedPaths={sharedPaths}
+    />
+  );
+}
+
 type WorkspaceChangeObservation = {
   bridge: NativeBridge;
   scope?: string;
   page?: NativeWorkspaceChangePage;
   error?: string;
   errorComparison?: string;
+  reload?: () => void;
   loading: boolean;
   resetId?: string;
   retained?: true;
@@ -981,19 +1182,25 @@ export function useNativeWorkspaceChangeObservation({
   enabled = true,
   verifiedRoot,
   preview,
+  side,
+  summaryOnly = false,
 }: Pick<WorkspaceChangesProps, 'bridge' | 'generation' | 'refreshKey'> & {
   selection?: NativeSelection;
   enabled?: boolean;
   verifiedRoot?: Pick<NativeWorkspaceGitStatus, 'executionRootUri' | 'executionRootRevision'>;
   preview?: { storeId: string; workspaceId: string; sessionId: string };
-}) {
+  side?: NativeWorkspaceChangeSide;
+  summaryOnly?: boolean;
+}): WorkspaceChangeObservation {
   const viewSelection = selection?.viewSelection ?? selection?.viewGeneration;
   const storeId = selection?.storeId;
   const sessionId = selection?.session.id;
   const workspaceId = selection?.session.workspaceId;
-  const scope = selection && workspaceChangesScope(generation, selection);
+  const scope = selection && workspaceChangesScope(generation, selection, side);
+  const sideRootUri = side ? verifiedRoot?.executionRootUri : undefined;
+  const sideRootRevision = side ? verifiedRoot?.executionRootRevision : undefined;
   const cacheKey = selection
-    ? JSON.stringify([generation, storeId, workspaceId, sessionId])
+    ? JSON.stringify([generation, storeId, workspaceId, sessionId, ...(side ? [side] : [])])
     : preview &&
       JSON.stringify([generation, preview.storeId, preview.workspaceId, preview.sessionId]);
   const cacheOwner = useRef<{
@@ -1030,7 +1237,9 @@ export function useNativeWorkspaceChangeObservation({
       ? reviewSelection
       : (verifiedCache?.review ?? defaultReview);
   const { comparison, historyLimit } = review;
+  const readReview = !summaryOnly || comparison.kind !== 'worktree';
   const reviewActions = {
+    reload: () => refreshRequest.current?.(),
     requestedComparison: comparison,
     chooseComparison: (target: NativeWorkspaceComparison) =>
       setReviewSelection({ scope, comparison: target, historyLimit }),
@@ -1058,6 +1267,12 @@ export function useNativeWorkspaceChangeObservation({
       pauseObservation();
       return;
     }
+    if (side && !sideRootRevision) {
+      cache.delete(cacheKey);
+      detailCache.current = undefined;
+      pauseObservation();
+      return;
+    }
     if (!enabled) {
       pauseObservation(scope);
       return;
@@ -1072,7 +1287,12 @@ export function useNativeWorkspaceChangeObservation({
     let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const save = (page: NativeWorkspaceChangePage) => {
-      if (!page.repository || page.review?.error || !page.executionRootRevision) {
+      if (
+        !page.repository ||
+        page.headUnavailable ||
+        page.review?.error ||
+        !page.executionRootRevision
+      ) {
         cache.delete(cacheKey);
         return;
       }
@@ -1092,7 +1312,7 @@ export function useNativeWorkspaceChangeObservation({
     const close = () => {
       if (readId)
         void bridge
-          .request({ method: 'workspaceChanges.close', generation, readId })
+          .request({ method: 'workspaceChanges.close', generation, readId, ...(side && { side }) })
           .catch(() => {});
       readId = undefined;
     };
@@ -1144,8 +1364,9 @@ export function useNativeWorkspaceChangeObservation({
           generation,
           viewSelection,
           readId: ownReadId,
+          ...(side && { side }),
           ...(knownPage?.observationBinding && { knownReadId: knownPage.readId }),
-          review: { comparison, historyLimit },
+          ...(readReview && { review: { comparison, historyLimit } }),
         });
         if (!active || ownEpoch !== epoch) return;
         if (
@@ -1159,6 +1380,10 @@ export function useNativeWorkspaceChangeObservation({
           value.scope.storeId !== storeId ||
           value.scope.sessionId !== sessionId ||
           value.scope.workspaceId !== workspaceId ||
+          value.side !== side ||
+          (side &&
+            (value.executionRootUri !== sideRootUri ||
+              value.executionRootRevision !== sideRootRevision)) ||
           (value.repository &&
             comparisonKey(value.review?.comparison) !== comparisonKey(comparison))
         )
@@ -1215,8 +1440,16 @@ export function useNativeWorkspaceChangeObservation({
         });
         if (value.lineStatsPending) {
           const stats = await bridge
-            .request({ method: 'workspaceChanges.lineStats', generation, readId: ownReadId })
-            .catch(() => undefined);
+            .request({
+              method: 'workspaceChanges.lineStats',
+              generation,
+              readId: ownReadId,
+              ...(side && { side }),
+            })
+            .catch((error) => {
+              if (side) throw error;
+              return undefined;
+            });
           if (!active || ownEpoch !== epoch) return;
           const verified =
             stats &&
@@ -1252,8 +1485,12 @@ export function useNativeWorkspaceChangeObservation({
             queued = true;
             nextDelay = failures * 3_000;
           }
+          if (side) {
+            cache.delete(cacheKey);
+            detailCache.current = undefined;
+          }
           setState((previous) => ({
-            ...previous,
+            ...(side ? { scope, resetId: ownReadId } : previous),
             bridge,
             loading: false,
             error: workspaceReadError(cause, '无法确认工作区变更，请重新打开「变更」重试。'),
@@ -1328,8 +1565,12 @@ export function useNativeWorkspaceChangeObservation({
     sessionId,
     workspaceId,
     scope,
+    side,
+    sideRootUri,
+    sideRootRevision,
     comparison,
     historyLimit,
+    readReview,
     cache,
     cacheKey,
   ]);
@@ -1339,6 +1580,8 @@ export function useNativeWorkspaceChangeObservation({
     previousRefreshKey.current = refreshKey;
     refreshRequest.current?.();
   }, [refreshKey]);
+  if (side && !sideRootRevision)
+    return { bridge, scope: displayScope, loading: false, ...reviewActions };
   if (state.bridge !== bridge || state.scope !== scope || (!state.page && !state.resetId))
     return {
       ...(state.bridge === bridge && state.scope === scope
@@ -1377,7 +1620,11 @@ function workspaceComparisonResult(current: WorkspaceChangeObservation) {
   const page = comparisonCurrent ? current.page : undefined;
   const requestError =
     current.errorComparison === comparisonKey(comparison) ? current.error : undefined;
-  const message = requestError ?? (page?.review?.error && reviewErrors[page.review.error]);
+  const message =
+    requestError ??
+    (page?.headUnavailable
+      ? '当前分支无可用提交'
+      : page?.review?.error && reviewErrors[page.review.error]);
   return { comparison, review, comparisonCurrent, page, requestError, message };
 }
 
@@ -1856,13 +2103,26 @@ function WorkspaceChangesView({
   observation: current,
   closeButton,
   preview,
+  relatedError,
+  onRetry,
+  sharedPaths,
 }: Omit<WorkspaceChangesProps, 'selection'> & {
   scope: string;
   observation: WorkspaceChangeObservation;
   preview?: boolean;
+  relatedError?: string;
+  onRetry?: () => void;
+  sharedPaths?: ReadonlySet<string>;
 }) {
-  const { comparison, review, comparisonCurrent, page, requestError, message } =
-    workspaceComparisonResult(current);
+  const {
+    comparison,
+    review,
+    comparisonCurrent,
+    page,
+    requestError,
+    message: readMessage,
+  } = workspaceComparisonResult(current);
+  const message = relatedError ?? readMessage;
   const presentation = page ? current.presentation : undefined;
   const [selectedFile, setSelectedFile] = useState(() => {
     if (presentation?.selectedPath && page?.repositoryIdentity)
@@ -1937,12 +2197,14 @@ function WorkspaceChangesView({
     >
       <header className={`workspace-changes-toolbar${closeButton ? ' session-dock-heading' : ''}`}>
         {closeButton && <SessionDockTitle kind="changes" />}
-        <WorkspaceComparisonMenu
-          comparison={comparison}
-          review={review}
-          preferredBaseRef={preferredBaseRef}
-          choose={chooseComparison}
-        />
+        {!relatedError && (
+          <WorkspaceComparisonMenu
+            comparison={comparison}
+            review={review}
+            preferredBaseRef={preferredBaseRef}
+            choose={chooseComparison}
+          />
+        )}
         <div className="workspace-changes-toolbar-actions">
           {displayPage?.repository && (
             <WorkspaceChangeTools
@@ -1970,17 +2232,33 @@ function WorkspaceChangesView({
         </div>
       )}
       {message && (
-        <p className="workspace-change-notice" role="alert">
+        <div className="workspace-change-notice" role="alert">
           {message}
           {requestError && page && ' 当前显示上次读取的结果，尚未确认最新内容。'}
-        </p>
+          {page?.review?.error === 'branch_unavailable' ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => chooseComparison({ kind: 'worktree' })}
+            >
+              查看未提交变更
+            </Button>
+          ) : (
+            onRetry &&
+            (relatedError || requestError) && (
+              <Button variant="ghost" size="sm" onClick={onRetry}>
+                重试
+              </Button>
+            )
+          )}
+        </div>
       )}
       {current.page && !current.page.repository && (
         <p className="workspace-change-notice">
           当前项目不在 Git 仓库中。每次文件工具的历史差异仍可在会话中展开。
         </p>
       )}
-      {displayPage?.repository && (
+      {displayPage?.repository && !displayPage.headUnavailable && (
         <WorkspaceChangeBrowser
           key={displayPage.repositoryIdentity ?? scope}
           bridge={bridge}
@@ -1998,6 +2276,7 @@ function WorkspaceChangesView({
           waitingForComparison={waitingForComparison}
           presentation={presentation}
           detailCache={current.detailCache}
+          sharedPaths={sharedPaths}
           history={
             review && {
               review,

@@ -45,6 +45,12 @@
   display: none;
 }
 
+.workspace-change-shared {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .workspace-change-comparison-menu {
   inline-size: min(224px, var(--radix-dropdown-menu-content-available-width, 224px));
 }

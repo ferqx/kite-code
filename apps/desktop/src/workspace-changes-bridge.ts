@@ -6,6 +6,21 @@ export type NativeWorkspaceChangeScope = {
   workspaceId: string;
 };
 export type NativeWorkspaceLineCounts = { added: number; removed: number };
+export type NativeWorkspaceChangeSide = 'source' | 'worktree';
+export type NativeWorkspaceChangeRoot = {
+  executionRootUri: string;
+  executionRootRevision?: string;
+  state: 'ready' | 'missing' | 'changed' | 'unavailable';
+};
+export type NativeWorkspaceChangePair = {
+  current: NativeWorkspaceChangeSide;
+  source: NativeWorkspaceChangeRoot;
+  worktree: NativeWorkspaceChangeRoot;
+};
+export type NativeWorkspaceChangeWorktrees = {
+  kind: 'workspaceChanges.worktrees';
+  pair?: NativeWorkspaceChangePair;
+};
 export type NativeWorkspaceChange = {
   changeId: string;
   path: string;
@@ -51,6 +66,7 @@ export type NativeWorkspaceGitStatus = {
   detached?: true;
   /** The execution root is verified, while its Git branch is still being read. */
   branchPending?: true;
+  headUnavailable?: true;
   /** Count used by callers that consume the bounded worktree status. */
   count?: number;
   totalCount?: number;
@@ -62,6 +78,7 @@ export type NativeWorkspaceChangePage = {
   kind: 'workspaceChanges.page';
   readId: string;
   scope: NativeWorkspaceChangeScope;
+  side?: NativeWorkspaceChangeSide;
   /** The host accepts list and detail requests bound to an earlier observation. */
   observationBinding?: true;
   /** The client can reuse entries from this earlier read in the same view. */
@@ -74,6 +91,7 @@ export type NativeWorkspaceChangePage = {
   executionRootRevision?: string;
   branch?: string;
   detached?: true;
+  headUnavailable?: true;
   entries: NativeWorkspaceChange[];
   totalCount?: number;
   /** The file list is bounded independently of the totals for the full comparison. */
@@ -104,6 +122,7 @@ export type NativeWorkspaceChangeRequest =
       readId: string;
       knownReadId?: string;
       review?: NativeWorkspaceReviewRequest;
+      side?: NativeWorkspaceChangeSide;
     }
   | {
       method: 'workspaceChanges.detail';
@@ -111,9 +130,20 @@ export type NativeWorkspaceChangeRequest =
       readId: string;
       changeId: string;
       listReadId?: string;
+      side?: NativeWorkspaceChangeSide;
     }
-  | { method: 'workspaceChanges.lineStats'; generation: number; readId: string }
-  | { method: 'workspaceChanges.close'; generation: number; readId: string };
+  | {
+      method: 'workspaceChanges.lineStats';
+      generation: number;
+      readId: string;
+      side?: NativeWorkspaceChangeSide;
+    }
+  | {
+      method: 'workspaceChanges.close';
+      generation: number;
+      readId: string;
+      side?: NativeWorkspaceChangeSide;
+    };
 
 export type NativeWorkspaceChangeEvent = {
   kind: 'workspaceChanges.changed';

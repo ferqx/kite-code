@@ -1,5 +1,8 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import type { NativeWorkspaceChangeScope } from '../src/workspace-changes-bridge';
+import type {
+  NativeWorkspaceChangeScope,
+  NativeWorkspaceChangeSide,
+} from '../src/workspace-changes-bridge';
 import { githubFileUrl, listBranches, queryBranch, switchBranch } from './git';
 import type {
   ExecutionRoot,
@@ -15,43 +18,64 @@ if (!port) throw Error('native_git_worker_requires_parent');
 const send = (message: GitWorkerOutput) => port.postMessage(message);
 const processes = new NativeProcessOwner();
 let scope: NativeWorkspaceChangeScope | undefined;
+let relatedScope: NativeWorkspaceChangeScope | undefined;
 let workspaces = new Map<string, GitWorkspace>();
 let nextRootId = 0;
 let stopping = false;
 const rootReads = new Map<number, ReturnType<typeof Promise.withResolvers<ExecutionRoot>>>();
 const publishOverview = () =>
   send({ kind: 'overview', scope, overview: changes.selectedOverview() });
-const changes = new NativeWorkspaceChanges(
-  () => scope,
-  (id) => workspaces.get(id),
-  workerData.protectedRoots,
-  processes,
-  (event) => send({ kind: 'event', event }),
-  {},
-  async (scope, signal) => {
-    signal.throwIfAborted();
-    const id = ++nextRootId;
-    const result = Promise.withResolvers<ExecutionRoot>();
-    rootReads.set(id, result);
-    const cancel = () => {
-      send({ kind: 'cancelExecutionRoot', id });
-      result.reject(Error('workspace_changes_stale'));
-    };
-    signal.addEventListener('abort', cancel, { once: true });
-    send({ kind: 'executionRoot', id, scope });
-    try {
-      return await result.promise;
-    } finally {
-      rootReads.delete(id);
-      signal.removeEventListener('abort', cancel);
-    }
-  },
-  publishOverview,
-);
 
-async function run({ command, scope: current }: Extract<GitWorkerInput, { kind: 'command' }>) {
+function createChanges(side?: NativeWorkspaceChangeSide) {
+  return new NativeWorkspaceChanges(
+    () => (side ? relatedScope : scope),
+    (id) => workspaces.get(id),
+    workerData.protectedRoots,
+    processes,
+    (event) => send({ kind: 'event', event }),
+    {},
+    async (scope, signal) => {
+      signal.throwIfAborted();
+      const id = ++nextRootId;
+      const result = Promise.withResolvers<ExecutionRoot>();
+      rootReads.set(id, result);
+      const cancel = () => {
+        send({ kind: 'cancelExecutionRoot', id });
+        result.reject(Error('workspace_changes_stale'));
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+      send({ kind: 'executionRoot', id, scope, side });
+      try {
+        return await result.promise;
+      } finally {
+        rootReads.delete(id);
+        signal.removeEventListener('abort', cancel);
+      }
+    },
+    side ? undefined : publishOverview,
+  );
+}
+
+const changes = createChanges();
+const related = new Map<NativeWorkspaceChangeSide, NativeWorkspaceChanges>();
+function changeReader(side?: NativeWorkspaceChangeSide) {
+  if (!side) return changes;
+  let reader = related.get(side);
+  if (!reader) {
+    reader = createChanges(side);
+    related.set(side, reader);
+  }
+  return reader;
+}
+
+async function run({
+  command,
+  scope: current,
+  relatedScope: currentRelated,
+}: Extract<GitWorkerInput, { kind: 'command' }>) {
   if (stopping) throw Error('native_git_worker_closed');
   scope = current;
+  relatedScope = currentRelated;
   switch (command.method) {
     case 'projects':
       workspaces = new Map(command.workspaces.map((workspace) => [workspace.id, workspace]));
@@ -59,9 +83,11 @@ async function run({ command, scope: current }: Extract<GitWorkerInput, { kind: 
       return;
     case 'selection.release':
       changes.releaseSelection(command.keepWatch);
+      for (const reader of related.values()) reader.releaseSelection();
       return;
     case 'selection.invalidate':
       changes.invalidateExecutionRoot();
+      for (const reader of related.values()) reader.invalidateExecutionRoot();
       publishOverview();
       return;
     case 'selection.prepare':
@@ -72,13 +98,17 @@ async function run({ command, scope: current }: Extract<GitWorkerInput, { kind: 
       publishOverview();
       return;
     case 'workspaceChanges.list':
-      return changes.list(command, true);
+      return changeReader(command.side).list(command, true);
     case 'workspaceChanges.detail':
-      return changes.detail(command.readId, command.changeId, command.listReadId);
+      return changeReader(command.side).detail(
+        command.readId,
+        command.changeId,
+        command.listReadId,
+      );
     case 'workspaceChanges.lineStats':
-      return changes.lineStats(command.readId);
+      return changeReader(command.side).lineStats(command.readId);
     case 'workspaceChanges.close':
-      changes.close(command.readId);
+      changeReader(command.side).close(command.readId);
       return;
     case 'branch.list':
       return listBranches(command.path, processes);
@@ -92,6 +122,7 @@ async function run({ command, scope: current }: Extract<GitWorkerInput, { kind: 
       stopping = true;
       changes.releaseSelection();
       changes.releaseProjects();
+      for (const reader of related.values()) reader.releaseSelection();
       await processes.close();
       return;
   }

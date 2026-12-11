@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -39,6 +39,8 @@ const reply = 'Reply after checkout';
 const independentPrompt = 'Independent new conversation draft';
 const independentReply = 'Reply while worktree cleanup is pending';
 const independentWorktreePrompt = 'Cancel this separate checkout';
+const relatedFollowupPrompt = 'Keep running while I switch sessions';
+const relatedFollowupReply = 'Finished in the original worktree';
 const failurePrompt = 'Keep this input when worktree creation fails';
 const failureRetryPrompt = 'Send this different input when worktree creation succeeds';
 const failureRetryReply = 'Reply after recovering from a failed checkout';
@@ -179,6 +181,180 @@ async function nativeWindow(
   }
 }
 
+async function verifyRelatedChanges(
+  page: Page,
+  root: string,
+  project: string,
+  retryTarget: string,
+  ordinarySession: Locator,
+  git: (path: string, ...args: string[]) => string,
+) {
+  await page.setViewportSize({ width: 2320, height: 900 });
+  const worktreeSessionName = await page
+    .locator('.session-row[aria-current="page"]')
+    .getAttribute('aria-label');
+  assert.ok(worktreeSessionName);
+  const summaryChanges = page.locator('.summary-change-row');
+  const targetChanges = summaryChanges.filter({ hasText: '会话工作树' });
+  const sourceChanges = summaryChanges.filter({ hasText: '来源工作树' });
+  const changes = page.locator('.session-changes-content .workspace-changes').first();
+  const openSummary = async () => {
+    const showSummary = page.getByRole('button', { name: '显示会话摘要', exact: true });
+    if (await showSummary.isVisible()) await showSummary.click();
+  };
+  const openChanges = async (row: Locator) => {
+    await waitFor(async () => {
+      if (
+        (await row.count()) === 1 &&
+        (await row.isVisible()) &&
+        (await row.evaluate((node) => node.tagName === 'BUTTON'))
+      )
+        return true;
+      await openSummary();
+      return undefined;
+    }, 'the selected session summary can open changes');
+    await row.click();
+    await changes.waitFor();
+    assert.equal(await page.locator('#session-changes-panel').count(), 1);
+  };
+  const editedFile = changes.getByRole('treeitem', { name: /^test\.txt/ });
+  writeFileSync(join(retryTarget, 'test.txt'), 'local worktree edit\n');
+  await openSummary();
+  await targetChanges.locator('.summary-change-branch').filter({ hasText: '分离 HEAD' }).waitFor();
+  await sourceChanges
+    .locator('.summary-change-branch')
+    .filter({ hasText: currentBranch })
+    .waitFor();
+  assert.equal(await changes.count(), 0);
+  await openChanges(targetChanges);
+  assert.equal(await changes.getByRole('group', { name: '关联工作树' }).count(), 0);
+  await editedFile.getByText('两边均有修改', { exact: true }).waitFor();
+  assert.equal(await targetChanges.getAttribute('aria-pressed'), 'true');
+  await editedFile.click();
+  await changes.locator('.file-diff').getByText('local worktree edit', { exact: true }).waitFor();
+  const openedDiff = await changes.locator('.file-diff').elementHandle();
+  await openChanges(targetChanges);
+  assert.equal(await openedDiff?.evaluate((node) => node.isConnected), true);
+  await openChanges(sourceChanges);
+  assert.equal(await sourceChanges.getAttribute('aria-pressed'), 'true');
+  assert.equal(await targetChanges.getAttribute('aria-pressed'), 'false');
+  await editedFile.click();
+  await changes.locator('.file-diff').getByText('local edit', { exact: true }).waitFor();
+  assert.match((await targetChanges.textContent()) ?? '', /分离 HEAD/);
+  await openSummary();
+  await sourceChanges.waitFor();
+  assert.equal(
+    await targetChanges
+      .locator('.summary-change-branch')
+      .evaluate((text) => text.scrollWidth <= text.clientWidth),
+    true,
+  );
+  await page.screenshot({ path: join(root, 'related-worktree-changes.png') });
+
+  await openChanges(targetChanges);
+  const comparison = changes.getByRole('button', { name: /^变更范围：/ });
+  await comparison.press('Enter');
+  await page.getByRole('menuitem', { name: /^比较基准/ }).press('ArrowRight');
+  await page.getByRole('menuitemradio', { name: 'topic', exact: true }).click();
+  await changes.getByRole('button', { name: '变更范围：全部变更 · topic' }).waitFor();
+  await editedFile.waitFor();
+  git(project, 'branch', '-D', 'topic');
+  await changes.getByRole('alert').filter({ hasText: '所选分支在当前仓库中不可用' }).waitFor();
+  assert.equal(await changes.locator('.file-diff').count(), 0);
+  await changes.getByRole('button', { name: '查看未提交变更' }).click();
+  await editedFile.waitFor();
+  await openSummary();
+  await targetChanges.locator('.summary-change-branch').filter({ hasText: '分离 HEAD' }).waitFor();
+
+  const parkedCheckout = `${retryTarget}-parked`;
+  renameSync(retryTarget, parkedCheckout);
+  try {
+    await changes.getByRole('alert').filter({ hasText: '工作树目录不存在' }).waitFor();
+    await openSummary();
+    await targetChanges.getByText('工作树目录不存在', { exact: true }).waitFor();
+    assert.equal(await targetChanges.getAttribute('aria-pressed'), 'true');
+    assert.equal(await changes.locator('.file-diff').count(), 0);
+    await openChanges(sourceChanges);
+    await editedFile.click();
+    await changes.locator('.file-diff').getByText('local edit', { exact: true }).waitFor();
+    await openSummary();
+    await targetChanges.getByText('工作树目录不存在', { exact: true }).waitFor();
+    await page.screenshot({ path: join(root, 'related-worktree-unavailable.png') });
+  } finally {
+    renameSync(parkedCheckout, retryTarget);
+  }
+  await openSummary();
+  await targetChanges.locator('.summary-change-branch').filter({ hasText: '分离 HEAD' }).waitFor();
+  await ordinarySession.evaluate((row) => {
+    const name = row.getAttribute('aria-label');
+    let showedWorktreeLabel = false;
+    const sample = () => {
+      const selected = document.querySelector('.session-row[aria-current="page"]');
+      if (selected?.getAttribute('aria-label') !== name) return;
+      for (const label of document.querySelectorAll('.summary-change-branch')) {
+        if (/会话工作树|来源工作树/.test(label.textContent ?? '')) showedWorktreeLabel = true;
+      }
+    };
+    const observer = new MutationObserver(sample);
+    observer.observe(document.body, {
+      attributeFilter: ['aria-current'],
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    Reflect.set(window, 'kitetestFinishOrdinarySummaryObservation', () => {
+      sample();
+      observer.disconnect();
+      return showedWorktreeLabel;
+    });
+  });
+  await ordinarySession.click();
+  await page.getByText(independentReply, { exact: true }).waitFor();
+  await openSummary();
+  const ordinaryBranch = summaryChanges.locator('.summary-change-branch');
+  await ordinaryBranch.and(page.getByText(currentBranch, { exact: true })).waitFor();
+  assert.equal(await summaryChanges.count(), 1);
+  assert.equal(await summaryChanges.getAttribute('aria-pressed'), null);
+  await summaryChanges.getByText('1 个变更文件', { exact: true }).waitFor();
+  await openChanges(summaryChanges);
+  await editedFile.waitFor();
+  for (const label of ['会话工作树', '来源工作树']) {
+    assert.equal(await summaryChanges.filter({ hasText: label }).count(), 0);
+    assert.equal(await changes.getByText(label, { exact: false }).count(), 0);
+  }
+  writeFileSync(join(project, 'test.txt'), 'source\n');
+  try {
+    await editedFile.waitFor({ state: 'hidden' });
+    await ordinaryBranch.and(page.getByText(currentBranch, { exact: true })).waitFor();
+    await summaryChanges.getByText('1 个变更文件', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await summaryChanges.count(), 1);
+    assert.equal(await ordinaryBranch.textContent(), currentBranch);
+  } finally {
+    writeFileSync(join(project, 'test.txt'), 'local edit\n');
+  }
+  const showedWorktreeLabel = await page.evaluate(() => {
+    const finish = Reflect.get(window, 'kitetestFinishOrdinarySummaryObservation') as () => boolean;
+    Reflect.deleteProperty(window, 'kitetestFinishOrdinarySummaryObservation');
+    return finish();
+  });
+  assert.equal(showedWorktreeLabel, false);
+
+  await page.getByRole('button', { name: worktreeSessionName, exact: true }).click();
+  await openChanges(targetChanges);
+  await targetChanges.locator('.summary-change-branch').filter({ hasText: '分离 HEAD' }).waitFor();
+  assert.equal(await targetChanges.getAttribute('aria-pressed'), 'true');
+  writeFileSync(join(retryTarget, 'test.txt'), 'topic\n');
+  git(project, 'worktree', 'remove', '--', retryTarget);
+  assert.equal(existsSync(retryTarget), false);
+  await targetChanges.getByText('工作树目录不存在', { exact: true }).waitFor();
+  await openChanges(sourceChanges);
+  await editedFile.click();
+  await changes.locator('.file-diff').getByText('local edit', { exact: true }).waitFor();
+  console.log(
+    'Native related changes passed summary entry switching, one-panel reuse, comparison ref deletion, checkout recovery and removal, and branch-only labels in the ordinary Git session.',
+  );
+}
+
 async function verifyWindow(root: string, ordinaryProject: string) {
   const fixtureHome = join(root, 'home');
   const defaultPlaceholder = windows
@@ -263,6 +439,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     roots: string[];
   }[] = [];
   const finishFailureReply = Promise.withResolvers<void>();
+  const finishRelatedFollowup = Promise.withResolvers<void>();
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -272,6 +449,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       const content = JSON.stringify(body.messages);
       const ordinary = content.includes(independentPrompt);
       const failureRetry = content.includes(failureRetryPrompt);
+      const relatedFollowup = content.includes(relatedFollowupPrompt);
       calls.push({
         title,
         ordinary,
@@ -282,6 +460,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
         roots: worktrees(),
       });
       if (!title && failureRetry) await finishFailureReply.promise;
+      if (!title && relatedFollowup) await finishRelatedFollowup.promise;
       const event = (delta: object, finish_reason: string | null) =>
         `data: ${JSON.stringify({
           id: 'worktree-smoke',
@@ -302,7 +481,9 @@ async function verifyWindow(root: string, ordinaryProject: string) {
                   : 'Worktree'
                 : failureRetry
                   ? failureRetryReply
-                  : reply,
+                  : relatedFollowup
+                    ? relatedFollowupReply
+                    : reply,
           },
           null,
         ) +
@@ -564,6 +745,54 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await draft.fill(prompt);
     await selectNativeFixtureModel(page, 'fixed');
     const send = page.getByRole('button', { name: '发送首条消息' });
+    if (process.argv.includes('--related-changes')) {
+      await settings.click();
+      await chooseBranch(startBranch, startBranchMenu, 'topic');
+      await page.keyboard.press('Escape');
+      lease?.release();
+      lease = undefined;
+      await send.click();
+      await page.getByText(reply, { exact: true }).waitFor();
+      const accepted = await waitFor(
+        async () => (await attempts()).find(({ state }) => state === 'accepted'),
+        'accepted worktree',
+      );
+      assert.ok(accepted.targetUri);
+      const worktreeSession = page.getByRole('button', { name: 'Worktree', exact: true });
+      await worktreeSession.waitFor();
+      await page.locator('.space-row').getByText(projectName, { exact: true }).hover();
+      await page
+        .getByRole('button', { name: `在 ${projectName} 中新建对话`, exact: true })
+        .press('Enter');
+      await draft.fill(independentPrompt);
+      await selectNativeFixtureModel(page, 'fixed');
+      await send.click();
+      await page.getByText(independentReply, { exact: true }).waitFor();
+      const ordinarySession = page.getByRole('button', { name: 'Ordinary', exact: true });
+      await ordinarySession.waitFor();
+      await worktreeSession.click();
+      await page.getByText(reply, { exact: true }).waitFor();
+      await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill(relatedFollowupPrompt);
+      await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
+      const running = async () =>
+        (await history.getView(accepted.sessionId)).runs.some(({ isActive }) => isActive);
+      await waitFor(async () => (await running()) || undefined, 'worktree follow-up is running');
+      await ordinarySession.click();
+      await page.getByText(independentReply, { exact: true }).waitFor();
+      assert.equal(await running(), true);
+      await worktreeSession.click();
+      finishRelatedFollowup.resolve();
+      await page.getByText(relatedFollowupReply, { exact: true }).waitFor();
+      await verifyRelatedChanges(
+        page,
+        root,
+        project,
+        fileURLToPath(accepted.targetUri),
+        ordinarySession,
+        git,
+      );
+      return;
+    }
     await chooseProject(ordinaryProjectName);
     assert.equal(await settings.count(), 0);
     assert.equal(await enabled.count(), 0);
@@ -1106,6 +1335,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await page.getByText(independentReply, { exact: true }).waitFor();
     assert.equal(await sessionDraft.inputValue(), '');
     finishFailureReply.resolve();
+    finishRelatedFollowup.resolve();
     await waitFor(async () => {
       const messages = await history.listMessages(failure.sessionId);
       return messages.some(({ content }) => content === failureRetryReply) || undefined;
@@ -1248,7 +1478,7 @@ if (import.meta.main) {
     const { env } = worktreeFixtureHome(isolated);
     console.log('Native startup worktree evidence', isolated);
     try {
-      const child = Bun.spawn([process.execPath, import.meta.path], {
+      const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], {
         env: {
           ...env,
           KITE_NATIVE_WORKTREE_FIXTURE: isolated,

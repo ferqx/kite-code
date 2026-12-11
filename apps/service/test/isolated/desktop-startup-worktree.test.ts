@@ -2,9 +2,12 @@ import { expect, test } from 'bun:test';
 import {
   existsSync,
   linkSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -519,6 +522,14 @@ async function holdWindowsRemoval(
         phase: 'reserved',
       });
       expect(reserved?.gitCommands).toBeUndefined();
+      const related = (sessionId: string, workspaceId = scope.workspaceId) =>
+        coordinator.port({
+          operation: 'changes',
+          expectedStoreId,
+          sessionId,
+          workspaceId,
+        });
+      expect((await related('first')).changes).toBeUndefined();
       expect(await visibleSessionIds()).toContain('first');
       const savedMessages = await runtime.listMessages('first');
       expect(savedMessages).toEqual([
@@ -571,6 +582,13 @@ async function holdWindowsRemoval(
         effectiveRootUri: active.targetUri,
         epoch: '1',
       });
+      const pair = (await related('first')).changes;
+      expect(pair).toMatchObject({
+        current: 'worktree',
+        source: { rootUri: pathToFileURL(source).href, state: 'ready' },
+        worktree: { rootUri: active.targetUri, state: 'ready' },
+      });
+      expect((await related('first', 'other-workspace')).changes).toBeUndefined();
       expect(await runtime.getCommand('first-input')).toBeTruthy();
       const first = await runtime.waitForCommand('first-input', { timeoutMs: 10_000 });
       expect(first.status, JSON.stringify(first)).toBe('applied');
@@ -600,6 +618,30 @@ async function holdWindowsRemoval(
       for (let i = 0; i < 100 && (await runtime.getRun(firstExecution.runId!))?.isActive; i++)
         await Bun.sleep(30);
       expect((await runtime.getRun(firstExecution.runId!))?.status).toBe('completed');
+      const parked = join(dirname(acceptedTarget), 'parked-worktree');
+      renameSync(acceptedTarget, parked);
+      try {
+        expect((await related('first')).changes).toMatchObject({
+          source: { state: 'ready' },
+          worktree: { state: 'missing', rootUri: active.targetUri },
+        });
+        mkdirSync(acceptedTarget);
+        try {
+          expect((await related('first')).changes?.worktree.state).toBe('changed');
+        } finally {
+          rmdirSync(acceptedTarget);
+        }
+      } finally {
+        renameSync(parked, acceptedTarget);
+      }
+      expect((await related('first')).changes).toEqual(pair);
+      git('branch', '-D', 'alternate');
+      try {
+        expect((await related('first')).changes).toEqual(pair);
+        expect(git('-C', acceptedTarget, 'rev-parse', 'HEAD')).toBe(alternate);
+      } finally {
+        git('branch', 'alternate', alternate);
+      }
       const firstSession = (await runtime.getSession('first'))!;
       await store.forkSession({
         expectedStoreId,
@@ -612,6 +654,7 @@ async function holdWindowsRemoval(
         boundary: null,
       });
       const inherited = await runtime.getSessionExecutionRoot({ sessionId: 'forked' });
+      expect((await related('forked')).changes).toBeUndefined();
       expect(inherited).toEqual({ ...firstRoot, sessionId: 'forked', epoch: '0' });
       expect(
         await runtime.isAcceptedStartupWorktreeRoot({ expectedStoreId, root: inherited }),
@@ -631,6 +674,7 @@ async function holdWindowsRemoval(
         title: 'Direct workspace alias',
       });
       const foreign = await runtime.getSessionExecutionRoot({ sessionId: 'foreign-session' });
+      expect((await related('foreign-session', 'foreign-workspace')).changes).toBeUndefined();
       expect(foreign.effectiveRootUri).toBe(firstRoot.effectiveRootUri);
       expect(
         await runtime.isAcceptedStartupWorktreeRoot({

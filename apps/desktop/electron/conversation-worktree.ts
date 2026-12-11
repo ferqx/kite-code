@@ -131,6 +131,19 @@ export class NativeConversationWorktrees {
     return [...this.records.values()].some((entry) => !entry.settled);
   }
 
+  hasAcceptedAttempt(scope: { storeId: string; sessionId: string; workspaceId: string }) {
+    for (const row of this.observed.values()) {
+      if (
+        row.phase === 'accepted' &&
+        row.storeId === scope.storeId &&
+        row.sessionId === scope.sessionId &&
+        row.workspaceId === scope.workspaceId
+      )
+        return true;
+    }
+    return false;
+  }
+
   blocksSend(sessionId: string, preparationRevision?: number) {
     this.load();
     return [...this.records.values()].some(

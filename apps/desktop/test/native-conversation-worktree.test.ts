@@ -104,6 +104,7 @@ function fixture(events?: {
   } as unknown as NativeCallerJournal;
   const port: StartupWorktreePort = async (input) => {
     if (input.operation === 'lookup') return { attempts: [...attempts.values()] };
+    if (input.operation === 'changes') return { attempts: [] };
     if (input.operation === 'reserve') {
       reserves++;
       reservedContents.push(input.content);

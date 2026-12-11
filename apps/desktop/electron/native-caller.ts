@@ -18,6 +18,7 @@ import {
   type Workspace,
 } from '@kite-ai/client';
 import { managedPluginSkillId } from '@kite-ai/service/agent-plugins';
+import type { StartupWorktreeChanges } from '@kite-ai/service/paired';
 import { browserDraftMatches, composeBrowserDraft } from '../src/browser-annotation-content';
 import {
   createDesktopController,
@@ -77,6 +78,10 @@ import {
   nativeExecutionWindowLimit,
   nativeShellExitCode,
 } from '../src/tool-messages-bridge';
+import type {
+  NativeWorkspaceChangeRoot,
+  NativeWorkspaceChangeScope,
+} from '../src/workspace-changes-bridge';
 import { NativeAnswerJournal } from './answer-journal';
 import { NativeBackground } from './background';
 import {
@@ -315,6 +320,7 @@ export class NativeCaller {
   private readonly extensions: NativeExtensions;
   private readonly jobOutput: NativeJobOutputReads;
   private readonly workspaceChanges: NativeGitThread;
+  private readonly startupWorktree?: import('./conversation-worktree').StartupWorktreePort;
   private readonly fileChanges: NativeFileChanges;
   private readonly toolMessages: NativeToolMessages;
   private readonly interactionHistory: NativeInteractionHistoryReads;
@@ -439,6 +445,7 @@ export class NativeCaller {
     this.workspaceNamePreferences = workspaceNamePreferences;
     this.sessionSidebar = sessionSidebar;
     this.localFileReferences = localFileReferences;
+    this.startupWorktree = localFileReferences ? startupWorktree : undefined;
     this.referenceProtectedRoots = protectedRoots;
     this.nextGeneration = nextGeneration;
     this.initialSelectionHint = initialSelectionHint;
@@ -846,19 +853,19 @@ export class NativeCaller {
         releaseFirst: (commandId) => this.requireCaller().releaseFirst(commandId),
       },
     );
+    const workspaceChangeScope = () => {
+      const scope = messageScope();
+      const observed = this.workspaceObservation;
+      return scope &&
+        !this.observationUnavailable &&
+        observed?.generation === this.generation &&
+        observed.storeId === this.client.serverInfo?.storeId &&
+        observed.workspaces.some(({ id }) => id === scope.workspaceId)
+        ? scope
+        : undefined;
+    };
     this.workspaceChanges = new NativeGitThread(
-      () => {
-        const scope = messageScope();
-        const observed = this.workspaceObservation;
-        return scope &&
-          !this.controller.snapshot?.workspaceUnavailable &&
-          !this.observationUnavailable &&
-          observed?.generation === this.generation &&
-          observed.storeId === this.client.serverInfo?.storeId &&
-          observed.workspaces.some(({ id }) => id === scope.workspaceId)
-          ? scope
-          : undefined;
-      },
+      () => (this.controller.snapshot?.workspaceUnavailable ? undefined : workspaceChangeScope()),
       protectedRoots,
       (scope, signal) =>
         client.getSessionExecutionRoot(scope.sessionId, {
@@ -871,6 +878,23 @@ export class NativeCaller {
       },
       () => this.changed(),
       gitWorkerPath,
+      async (scope, side, signal) => {
+        const pair = await this.worktreeChanges(scope, signal);
+        const root = pair?.[side];
+        if (!pair || !root) throw Error('workspace_changes_related_unavailable');
+        if (root.state !== 'ready' || !root.revision || !root.identity)
+          throw Error(`workspace_changes_related_${root.state}`);
+        return {
+          rootUri: root.rootUri,
+          revision: root.revision,
+          checkout: {
+            identity: root.identity,
+            commonDir: pair.commonDir,
+            commonIdentity: pair.commonIdentity,
+          },
+        };
+      },
+      this.startupWorktree ? workspaceChangeScope : undefined,
     );
     this.fileChanges = new NativeFileChanges(
       client,
@@ -1449,6 +1473,43 @@ export class NativeCaller {
       })(),
       milliseconds,
     ).catch(() => {});
+  }
+  private async worktreeChanges(scope: NativeWorkspaceChangeScope, signal?: AbortSignal) {
+    if (!this.startupWorktree) return;
+    const check = () => {
+      signal?.throwIfAborted();
+      const view = this.messageReadSnapshot()?.view;
+      if (
+        this.closed ||
+        this.generation !== scope.generation ||
+        this.selection !== scope.viewSelection ||
+        view?.storeId !== scope.storeId ||
+        view.session.id !== scope.sessionId ||
+        view.session.workspaceId !== scope.workspaceId ||
+        view.session.deletedAt !== null ||
+        this.client.serverInfo?.storeId !== scope.storeId
+      )
+        throw Error('workspace_changes_stale');
+    };
+    check();
+    const { changes } = await this.startupWorktree(
+      {
+        operation: 'changes',
+        expectedStoreId: scope.storeId,
+        sessionId: scope.sessionId,
+        workspaceId: scope.workspaceId,
+      },
+      { signal },
+    );
+    check();
+    if (
+      changes &&
+      (changes.storeId !== scope.storeId ||
+        changes.sessionId !== scope.sessionId ||
+        changes.workspaceId !== scope.workspaceId)
+    )
+      throw Error('workspace_changes_stale');
+    return changes;
   }
   private writableScope(sessionId: string) {
     const snapshot = this.selectScope(sessionId);
@@ -2824,6 +2885,14 @@ export class NativeCaller {
     const unavailable = observedSelection.unavailable || !!opening;
     const viewLoading = observedSelection.viewLoading || !!opening;
     const workspaceGit = this.workspaceChanges.selectedOverview();
+    const workspaceChangePairSupported =
+      this.startupWorktree &&
+      snapshot?.view.session.deletedAt === null &&
+      this.conversation.worktrees?.hasAcceptedAttempt({
+        storeId: snapshot.view.storeId,
+        sessionId: snapshot.view.session.id,
+        workspaceId: snapshot.view.session.workspaceId,
+      });
     const selection =
       snapshot && this.selected === snapshot.sessionId
         ? {
@@ -2852,6 +2921,7 @@ export class NativeCaller {
             viewGeneration: snapshot.generation,
             viewSelection: this.selection,
             workspaceGit,
+            ...(workspaceChangePairSupported && { workspaceChangePairSupported: true as const }),
             historyCursor: this.client.serverInfo!.capabilities.includes('message_changes')
               ? snapshot.view.snapshotCursor
               : undefined,
@@ -3559,6 +3629,7 @@ export class NativeCaller {
         'jobOutput.next',
         'jobOutput.close',
         'workspaceChanges.list',
+        'workspaceChanges.worktrees',
         'workspaceChanges.lineStats',
         'workspaceChanges.detail',
         'workspaceChanges.close',
@@ -4257,8 +4328,36 @@ export class NativeCaller {
       case 'workspaceChanges.list':
         result = await this.workspaceChanges.list(request);
         break;
+      case 'workspaceChanges.worktrees': {
+        const view = this.messageReadSnapshot()?.view;
+        if (!view || request.viewSelection !== this.selection)
+          throw Error('workspace_changes_stale');
+        const related = await this.worktreeChanges({
+          generation,
+          viewSelection: request.viewSelection,
+          storeId: view.storeId,
+          sessionId: view.session.id,
+          workspaceId: view.session.workspaceId,
+        });
+        const root = (root: StartupWorktreeChanges['source']): NativeWorkspaceChangeRoot => ({
+          state: root.state,
+          executionRootUri: root.rootUri,
+          executionRootRevision: root.revision,
+        });
+        result = {
+          kind: 'workspaceChanges.worktrees',
+          ...(related && {
+            pair: {
+              current: related.current,
+              source: root(related.source),
+              worktree: root(related.worktree),
+            },
+          }),
+        };
+        break;
+      }
       case 'workspaceChanges.lineStats':
-        result = await this.workspaceChanges.lineStats(generation, request.readId);
+        result = await this.workspaceChanges.lineStats(generation, request.readId, request.side);
         break;
       case 'workspaceChanges.detail':
         result = await this.workspaceChanges.detail(
@@ -4266,10 +4365,11 @@ export class NativeCaller {
           request.readId,
           request.changeId,
           request.listReadId,
+          request.side,
         );
         break;
       case 'workspaceChanges.close':
-        this.workspaceChanges.closeRead(generation, request.readId);
+        this.workspaceChanges.closeRead(generation, request.readId, request.side);
         result = null;
         break;
       case 'fileChanges.list':

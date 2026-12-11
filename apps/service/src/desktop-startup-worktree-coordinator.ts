@@ -41,6 +41,7 @@ import type {
 import { defaultWindowsPathSecurity } from '@kite-ai/agent/windows-path-security';
 import {
   type StartupWorktreeAttemptView,
+  type StartupWorktreeChanges,
   type StartupWorktreePort,
   startupWorktreeGitResultsSchema,
 } from './desktop-startup-worktree';
@@ -152,6 +153,10 @@ function sameDirectoryPath(left: string, right: string) {
   return process.platform === 'win32'
     ? isAbsolute(left) && isAbsolute(right) && relative(left, right) === ''
     : left === right;
+}
+
+function checkoutIdentity(identity: { dev: string; ino: string; birthtimeNs: string }) {
+  return `${identity.dev}:${identity.ino}:${identity.birthtimeNs}`;
 }
 
 async function secureDirectory(path: string) {
@@ -892,6 +897,96 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     return { attempts: [receipt(await read(record))] };
   }
 
+  async function relatedChanges(
+    expectedStoreId: string,
+    sessionId: string,
+    workspaceId: string,
+  ): Promise<StartupWorktreeChanges | undefined> {
+    const session = await runtime.getSession(sessionId);
+    if (!session || session.deletedAt !== null || session.workspaceId !== workspaceId) return;
+    const original = (await attempts(expectedStoreId, sessionId)).find(
+      (attempt) => attempt.state === 'accepted' && attempt.workspaceId === workspaceId,
+    );
+    if (!original?.source || !original.targetUri || !original.identity) return;
+    const { source, targetUri, identity, commandId, revision } = original;
+    const { anchor, allocation } = facts(original);
+    if (!anchor) return;
+    const workspace = await runtime.getWorkspace(workspaceId);
+    if (
+      !workspace ||
+      !sameDirectoryPath(fileURLToPath(workspace.rootUri), fileURLToPath(source.rootUri))
+    )
+      return;
+    const root = await runtime.getSessionExecutionRoot({ sessionId });
+    const current = root.effectiveRootUri === source.rootUri ? 'source' : 'worktree';
+    if (
+      root.workspaceId !== workspaceId ||
+      (current === 'worktree' && root.effectiveRootUri !== targetUri)
+    )
+      return;
+    const accepted = await runtime.getSessionExecutionRoot({ sessionId, epoch: '1' });
+    if (
+      accepted.workspaceId !== workspaceId ||
+      accepted.effectiveRootUri !== targetUri ||
+      accepted.identity?.dev !== identity.dev ||
+      accepted.identity.ino !== identity.ino
+    )
+      return;
+
+    async function inspect(
+      role: 'source' | 'worktree',
+      expected: NonNullable<StartupWorktreeAttempt['source']>,
+      repository: NonNullable<Evidence['anchor']>,
+    ): Promise<StartupWorktreeChanges['source']> {
+      const { rootUri } = expected;
+      try {
+        const physical = await inspectExecutionRoot(rootUri);
+        if (
+          physical.identity.dev !== expected.identity.dev ||
+          physical.identity.ino !== expected.identity.ino
+        )
+          return { rootUri, state: 'changed' };
+        const checkout = inspectWorktreeSource(physical.root);
+        const matches =
+          role === 'source'
+            ? sameWorktreeRepositoryAnchor(repository, checkout)
+            : checkout.kind === 'linked' &&
+              sameDirectoryPath(checkout.commonDir, repository.commonDir) &&
+              sameWorktreePathIdentity(checkout.commonIdentity, repository.commonIdentity, false) &&
+              (!allocation || sameWorktreePathIdentity(checkout.rootIdentity, allocation, false));
+        if (!matches) return { rootUri, state: 'changed' };
+        return {
+          rootUri,
+          state: 'ready',
+          identity: checkoutIdentity(checkout.rootIdentity),
+          revision: worktreeDigest([commandId, revision, root.epoch, role]),
+        };
+      } catch (error) {
+        const failure = (error as NodeJS.ErrnoException).code;
+        if (failure === 'ENOENT' || failure === 'ENOTDIR') return { rootUri, state: 'missing' };
+        if (failure === 'execution_root_changed') return { rootUri, state: 'changed' };
+        return { rootUri, state: 'unavailable' };
+      }
+    }
+    const [sourceCheckout, worktreeCheckout] = await Promise.all([
+      inspect('source', source, anchor),
+      inspect('worktree', { rootUri: targetUri, identity }, anchor),
+    ]);
+    const latest = await runtime.getSessionExecutionRoot({ sessionId });
+    if (latest.epoch !== root.epoch || (await runtime.getMetadata()).storeId !== expectedStoreId)
+      throw new AgentError('execution_root_changed');
+    return {
+      storeId: expectedStoreId,
+      sessionId,
+      workspaceId,
+      current,
+      commonDir: anchor.commonDir,
+      commonIdentity: checkoutIdentity(anchor.commonIdentity),
+      source: sourceCheckout,
+      worktree: worktreeCheckout,
+    };
+  }
+
   const port: StartupWorktreePort = async (input) => {
     if (service.signal.aborted) throw new AgentError('service_draining');
     const { expectedStoreId } = input;
@@ -922,6 +1017,11 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       }
       return { attempts: (await attempts(expectedStoreId, input.sessionId)).map(receipt) };
     }
+    if (input.operation === 'changes')
+      return {
+        attempts: [],
+        changes: await relatedChanges(expectedStoreId, input.sessionId, input.workspaceId),
+      };
     const identity = scope(expectedStoreId, input.commandId);
     if (input.operation === 'cancel') {
       const record = await runtime.cancelStartupWorktree({

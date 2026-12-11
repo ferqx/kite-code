@@ -42,6 +42,7 @@ export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
     commandId: id.optional(),
     sessionId: id.optional(),
   }),
+  z.strictObject({ operation: z.literal('changes'), ...scope, sessionId: id, workspaceId: id }),
   z.strictObject({ operation: z.literal('cancel'), ...scope, ...command }),
   z.strictObject({
     operation: z.literal('failPreparation'),
@@ -50,6 +51,22 @@ export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
     reason: failureCode,
   }),
 ]);
+const changeRoot = z.strictObject({
+  rootUri: z.string().min(1),
+  state: z.enum(['ready', 'missing', 'changed', 'unavailable']),
+  revision: z.string().min(1).optional(),
+  identity: z.string().min(1).optional(),
+});
+const startupWorktreeChangesSchema = z.strictObject({
+  storeId: id,
+  workspaceId: id,
+  sessionId: id,
+  current: z.enum(['source', 'worktree']),
+  commonDir: z.string().min(1),
+  commonIdentity: z.string().min(1),
+  source: changeRoot,
+  worktree: changeRoot,
+});
 export const startupWorktreeReceiptSchema = z.strictObject({
   attempts: z
     .array(
@@ -87,11 +104,13 @@ export const startupWorktreeReceiptSchema = z.strictObject({
       }),
     )
     .max(512),
+  changes: startupWorktreeChangesSchema.optional(),
 });
 
 export type StartupWorktreeRequest = z.infer<typeof startupWorktreeRequestSchema>;
 export type StartupWorktreeReceipt = z.infer<typeof startupWorktreeReceiptSchema>;
 export type StartupWorktreeAttemptView = StartupWorktreeReceipt['attempts'][number];
+export type StartupWorktreeChanges = z.infer<typeof startupWorktreeChangesSchema>;
 export type StartupWorktreePort = (
   input: StartupWorktreeRequest,
 ) => Promise<StartupWorktreeReceipt>;

@@ -20,6 +20,11 @@ test('workspace Git IPC accepts only IDs and current generation/selection, never
     generation: 1,
     readId: 'read',
   } as const;
+  const worktrees = {
+    method: 'workspaceChanges.worktrees',
+    generation: 1,
+    viewSelection: 1,
+  } as const;
   for (const request of [
     list,
     { ...list, review: { comparison: { kind: 'worktree' }, historyLimit: 100 } },
@@ -35,11 +40,19 @@ test('workspace Git IPC accepts only IDs and current generation/selection, never
     { ...list, knownReadId: 'verified-read' },
     { ...detail, listReadId: 'verified-read' },
     lineStats,
+    worktrees,
+    { ...list, side: 'source' },
+    { ...detail, side: 'worktree' },
+    { ...lineStats, side: 'source' },
     { method: 'workspaceChanges.close', generation: 1, readId: 'read' },
   ] as const)
     expect(decodeNativeRequest(request)).toEqual(request);
   for (const request of [
     { ...list, root: '/tmp' },
+    { ...worktrees, sessionId: 'other-session' },
+    { ...worktrees, viewSelection: 0 },
+    { ...list, side: '/tmp' },
+    { ...detail, side: 'primary' },
     { ...list, workspaceId: 'other' },
     { ...list, viewSelection: 0 },
     { ...list, readId: '../path' },

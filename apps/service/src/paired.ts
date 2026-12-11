@@ -61,6 +61,7 @@ import type { retainWindowsPairedArtifact } from './windows-paired-artifact';
 
 export type {
   StartupWorktreeAttemptView,
+  StartupWorktreeChanges,
   StartupWorktreeReceipt,
   StartupWorktreeRequest,
 } from './desktop-startup-worktree';
@@ -552,13 +553,21 @@ export async function launchPairedService(options: PairedServiceOptions) {
                 const result = startupWorktreeReceiptSchema.parse(body);
                 if (result.attempts.some((attempt) => attempt.storeId !== bootstrap.storeId))
                   throw new PairedServiceError('store_identity_mismatch');
+                if (
+                  result.changes &&
+                  (checked.operation !== 'changes' ||
+                    result.changes.storeId !== checked.expectedStoreId ||
+                    result.changes.sessionId !== checked.sessionId ||
+                    result.changes.workspaceId !== checked.workspaceId)
+                )
+                  throw new PairedServiceError('execution_root_scope_mismatch');
                 return result;
               }
             } catch (error) {
               if (error instanceof PairedServiceError) throw error;
             }
             throw new PairedServiceError(
-              checked.operation === 'lookup'
+              checked.operation === 'lookup' || checked.operation === 'changes'
                 ? 'startup_worktree_unavailable'
                 : 'startup_worktree_outcome_unknown',
             );

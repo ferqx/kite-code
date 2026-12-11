@@ -7046,7 +7046,8 @@ body {
     color: inherit;
     text-align: start;
     cursor: pointer;
-    &:hover:where(:enabled) {
+    &:hover:where(:enabled),
+    &[aria-pressed="true"] {
       background: var(--control-hover);
     }
     &:focus-visible {

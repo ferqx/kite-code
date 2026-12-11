@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import type { watch } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +11,7 @@ import {
   persistentWorktreeDirectory,
   worktreeFixtureHome,
 } from '../../../../tests/fixtures/worktree-filesystem';
+import type { ExecutionRoot } from '../../electron/git-thread-protocol';
 import { NativeProcessOwner } from '../../electron/native-processes';
 import { NativeWorkspaceChanges } from '../../electron/workspace-changes';
 import type {
@@ -27,10 +28,14 @@ async function fixture(
   onGit?: (cwd: string, args: readonly string[], child: ChildProcess) => void,
   watchOptions: ConstructorParameters<typeof NativeWorkspaceChanges>[5] = {},
   startupFixture?: string,
+  durableFixture?: string,
 ) {
   const root =
-    startupFixture ?? (await realpath(await mkdtemp(join(tmpdir(), 'kite-current-root-'))));
-  if (!startupFixture) cleanup.push(() => rm(root, { recursive: true, force: true }));
+    startupFixture ??
+    durableFixture ??
+    (await realpath(await mkdtemp(join(tmpdir(), 'kite-current-root-'))));
+  if (!startupFixture && !durableFixture)
+    cleanup.push(() => rm(root, { recursive: true, force: true }));
   const protectedRoot = startupFixture && join(homedir(), '.kite-code');
   const startupRoot = protectedRoot && join(protectedRoot, 'worktrees');
   const source = join(root, 'source');
@@ -57,7 +62,7 @@ async function fixture(
     workspaceId: 'workspace',
   };
   let selected = { rootUri: pathToFileURL(source).href, revision: '0' };
-  let read: (signal: AbortSignal) => Promise<typeof selected> = async () => selected;
+  let read: (signal: AbortSignal) => Promise<ExecutionRoot> = async () => selected;
   let statusReads = 0;
   let hasSelection = true;
   const processes = new NativeProcessOwner((command, args, options) => {
@@ -479,6 +484,73 @@ test('session use and exit read the selected worktree while workspace membership
   expect(returned.scope).toEqual(initial.scope);
   expect((await f.owner.detail('returned-detail', returned.entries[0]!.changeId)).text).toContain(
     '+source content',
+  );
+});
+
+test('related checkout rejects an expired comparison and recovers after its current branch ref returns', async () => {
+  const f = await fixture(
+    undefined,
+    {},
+    undefined,
+    persistentWorktreeDirectory('related-git-changes-'),
+  );
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+  const identity = async (path: string) => {
+    const stat = await lstat(path, { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+  };
+  const commonDir = join(f.source, '.git');
+  const checkout = {
+    identity: await identity(f.target),
+    commonDir,
+    commonIdentity: await identity(commonDir),
+  };
+  f.readWith(async () => ({
+    rootUri: pathToFileURL(f.target).href,
+    revision: 'worktree',
+    checkout,
+  }));
+  const list = (readId: string, comparison: NativeWorkspaceReviewRequest['comparison']) =>
+    f.owner.list({
+      side: 'worktree',
+      generation: 1,
+      viewSelection: 1,
+      readId,
+      review: { comparison, historyLimit: 100 },
+    });
+  const compare = { kind: 'branch', ref: 'refs/heads/compare' } as const;
+  const uncommitted = { kind: 'worktree' } as const;
+  git(f.source, 'branch', 'compare', 'HEAD');
+  const old = await list('compare', compare);
+  expect(old).toMatchObject({ side: 'worktree', detached: true, totalCount: 1 });
+  expect((await f.owner.detail('old-detail', old.entries[0]!.changeId)).text).toContain(
+    '+target content',
+  );
+  git(f.source, 'branch', '-D', 'compare');
+  await expect(f.owner.detail('deleted-ref-detail', old.entries[0]!.changeId)).rejects.toThrow(
+    'workspace_changes_stale',
+  );
+  const missing = await list('comparison-missing', compare);
+  expect(missing.review?.error).toBe('branch_unavailable');
+  expect(missing.entries).toEqual([]);
+  expect(missing.totalCount).toBeUndefined();
+  expect(await list('uncommitted', uncommitted)).toMatchObject({ detached: true, totalCount: 1 });
+
+  git(f.target, 'symbolic-ref', 'HEAD', 'refs/heads/recovered');
+  const unresolved = await list('unresolved', uncommitted);
+  expect(unresolved).toMatchObject({
+    repository: true,
+    branch: 'recovered',
+    headUnavailable: true,
+    entries: [],
+  });
+  expect(unresolved.totalCount).toBeUndefined();
+  git(f.source, 'branch', 'recovered', 'HEAD');
+  const recovered = await list('recovered', uncommitted);
+  expect(recovered).toMatchObject({ branch: 'recovered', totalCount: 1 });
+  expect(recovered.headUnavailable).toBeUndefined();
+  expect((await f.owner.detail('new-detail', recovered.entries[0]!.changeId)).text).toContain(
+    '+target content',
   );
 });
 

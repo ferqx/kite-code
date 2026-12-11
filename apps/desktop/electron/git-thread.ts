@@ -7,6 +7,7 @@ import type {
   NativeWorkspaceChangePage,
   NativeWorkspaceChangeRequest,
   NativeWorkspaceChangeScope,
+  NativeWorkspaceChangeSide,
   NativeWorkspaceGitStatus,
 } from '../src/workspace-changes-bridge';
 import type { BranchListing, BranchSnapshot } from './git';
@@ -40,6 +41,12 @@ export class NativeGitThread {
   private readonly changed: (event: NativeWorkspaceChangeEvent) => void;
   private readonly overviewChanged: () => void;
   private readonly workerPath: string;
+  private readonly relatedRoot?: (
+    scope: NativeWorkspaceChangeScope,
+    side: NativeWorkspaceChangeSide,
+    signal: AbortSignal,
+  ) => Promise<ExecutionRoot>;
+  private readonly relatedScope?: NativeGitThread['current'];
 
   constructor(
     current: NativeGitThread['current'],
@@ -48,12 +55,16 @@ export class NativeGitThread {
     changed: NativeGitThread['changed'],
     overviewChanged: NativeGitThread['overviewChanged'],
     workerPath?: string,
+    relatedRoot?: NativeGitThread['relatedRoot'],
+    relatedScope?: NativeGitThread['current'],
   ) {
     this.current = current;
     this.protectedRoots = protectedRoots;
     this.executionRoot = executionRoot;
     this.changed = changed;
     this.overviewChanged = overviewChanged;
+    this.relatedRoot = relatedRoot;
+    this.relatedScope = relatedScope;
     this.workerPath =
       workerPath ??
       (process.versions.bun
@@ -91,6 +102,7 @@ export class NativeGitThread {
     this.post(worker, {
       kind: 'command',
       scope: this.current(),
+      relatedScope: this.relatedScope?.(),
       command: { method: 'projects', workspaces: this.workspaces, warm: this.warmProjects },
     });
     return worker;
@@ -111,7 +123,10 @@ export class NativeGitThread {
         return;
       }
       case 'event':
-        if (gitScopeKey(message.event.scope) === gitScopeKey(this.current()))
+        if (
+          gitScopeKey(message.event.scope) === gitScopeKey(this.current()) ||
+          gitScopeKey(message.event.scope) === gitScopeKey(this.relatedScope?.())
+        )
           this.changed(message.event);
         return;
       case 'overview': {
@@ -135,18 +150,21 @@ export class NativeGitThread {
 
   private async readRoot(
     worker: Worker,
-    { id, scope }: Extract<GitWorkerOutput, { kind: 'executionRoot' }>,
+    { id, scope, side }: Extract<GitWorkerOutput, { kind: 'executionRoot' }>,
   ) {
     const abort = new AbortController();
     this.rootReads.set(id, abort);
     const check = () => {
       abort.signal.throwIfAborted();
-      if (gitScopeKey(scope) !== gitScopeKey(this.current()))
+      if (gitScopeKey(scope) !== gitScopeKey(side ? this.relatedScope?.() : this.current()))
         throw Error('workspace_changes_stale');
     };
     try {
       check();
-      const root = await this.executionRoot(scope, abort.signal);
+      const root = side
+        ? await this.relatedRoot?.(scope, side, abort.signal)
+        : await this.executionRoot(scope, abort.signal);
+      if (!root) throw Error('workspace_changes_related_unavailable');
       check();
       if (this.worker === worker) this.post(worker, { kind: 'executionRoot', id, root });
     } catch (error) {
@@ -166,15 +184,18 @@ export class NativeGitThread {
     const worker = this.start();
     const id = ++this.nextId;
     const scope = this.current();
+    const relatedScope = this.relatedScope?.();
+    const related = 'side' in command && !!command.side;
     const pending = Promise.withResolvers<GitResult>();
     this.pending.set(id, pending);
     worker.ref();
     try {
-      this.post(worker, { kind: 'command', id, scope, command });
+      this.post(worker, { kind: 'command', id, scope, relatedScope, command });
       const result = await pending.promise;
       if (
         command.method.startsWith('workspaceChanges.') &&
-        gitScopeKey(scope) !== gitScopeKey(this.current())
+        gitScopeKey(related ? relatedScope : scope) !==
+          gitScopeKey(related ? this.relatedScope?.() : this.current())
       )
         throw Error('workspace_changes_stale');
       return result as T;
@@ -186,7 +207,12 @@ export class NativeGitThread {
 
   private notify(command: GitCommand) {
     if (this.worker && !this.closed)
-      this.post(this.worker, { kind: 'command', scope: this.current(), command });
+      this.post(this.worker, {
+        kind: 'command',
+        scope: this.current(),
+        relatedScope: this.relatedScope?.(),
+        command,
+      });
   }
 
   initializeProjects(workspaces: readonly GitWorkspace[], warm = true) {
@@ -232,24 +258,32 @@ export class NativeGitThread {
   list(input: Extract<NativeWorkspaceChangeRequest, { method: 'workspaceChanges.list' }>) {
     return this.request<NativeWorkspaceChangePage>(input);
   }
-  lineStats(generation: number, readId: string) {
+  lineStats(generation: number, readId: string, side?: NativeWorkspaceChangeSide) {
     return this.request<NativeWorkspaceChangeLineStats>({
       method: 'workspaceChanges.lineStats',
       generation,
       readId,
+      side,
     });
   }
-  detail(generation: number, readId: string, changeId: string, observationId?: string) {
+  detail(
+    generation: number,
+    readId: string,
+    changeId: string,
+    observationId?: string,
+    side?: NativeWorkspaceChangeSide,
+  ) {
     return this.request<NativeWorkspaceChangeDetail>({
       method: 'workspaceChanges.detail',
       generation,
       readId,
       changeId,
       listReadId: observationId,
+      side,
     });
   }
-  closeRead(generation: number, readId: string) {
-    this.notify({ method: 'workspaceChanges.close', generation, readId });
+  closeRead(generation: number, readId: string, side?: NativeWorkspaceChangeSide) {
+    this.notify({ method: 'workspaceChanges.close', generation, readId, side });
   }
   listBranches(path: string) {
     return this.request<BranchListing>({ method: 'branch.list', path });

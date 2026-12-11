@@ -263,7 +263,9 @@ import { NativeWindowFrame } from './native-window-frame';
 import {
   NativeWorkspaceChanges,
   NativeWorkspaceChangesPreview,
+  nativeWorktreeChangeError,
   useNativeWorkspaceChangeObservation,
+  useNativeWorkspaceChangePair,
   type WorkspaceChangeSelection,
   workspaceChangeSummary,
 } from './native-workspace-changes';
@@ -285,7 +287,10 @@ import { promptTextForSend } from './prompt-text';
 import type { NativeToolMessageFact } from './tool-messages-bridge';
 import { cleanupNativeTrajectoryCaches } from './trajectory-bridge';
 import { useNativePermissionChange } from './use-native-permission-change';
-import type { NativeWorkspaceGitStatus } from './workspace-changes-bridge';
+import type {
+  NativeWorkspaceChangeSide,
+  NativeWorkspaceGitStatus,
+} from './workspace-changes-bridge';
 
 const imageScope = (storeId: string | undefined, sessionId: string) =>
   JSON.stringify([storeId, sessionId]);
@@ -4119,9 +4124,43 @@ function NativeDesktopContent({
     if (summaryKey && currentWorkspaceGit && workspaceGit)
       workspaceSnapshots.current.set(summaryKey, workspaceGit);
   }, [summaryKey, currentWorkspaceGit, workspaceGit]);
+  const changesGeneration = state?.generation ?? generation.current;
+  const changesVisible = workspaceChangesVisible && !settingsOpen;
+  const worktreeChangesVisible = changesVisible || (environmentVisible && !settingsOpen);
+  const relatedChanges = useNativeWorkspaceChangePair({
+    bridge,
+    generation: changesGeneration,
+    selection: displayedSelection,
+    watching: worktreeChangesVisible,
+    refreshKey: JSON.stringify([
+      currentWorkspaceGit?.executionRootUri,
+      currentWorkspaceGit?.executionRootRevision,
+      currentWorkspaceGit?.stale,
+      state?.conversationWorktrees?.find(
+        ({ sessionId }) => sessionId === displayedSelection?.session.id,
+      )?.status,
+    ]),
+  });
+  const worktreePair = relatedChanges.pair;
+  const executionCheckout = worktreePair?.[worktreePair.current];
+  const [worktreeChoice, setWorktreeChoice] = useState<{
+    scope: string;
+    side: NativeWorkspaceChangeSide;
+  }>();
+  const worktreeChoiceScope = JSON.stringify([
+    changesGeneration,
+    displayedSelection?.storeId,
+    displayedSelection?.viewSelection,
+    displayedSelection?.session.id,
+    worktreePair?.current,
+  ]);
+  const activeWorktreeSide =
+    worktreePair &&
+    (worktreeChoice?.scope === worktreeChoiceScope ? worktreeChoice.side : worktreePair.current);
   // The registered project alone cannot identify the selected local checkout.
   const summaryDirectoryPath = summaryWorkspacePath(
-    workspaceGit?.executionRootUri ??
+    executionCheckout?.executionRootUri ??
+      workspaceGit?.executionRootUri ??
       (!state?.localFileReferences ? summaryWorkspace?.rootUri : undefined),
   );
   const summaryView = displayedSelection?.viewSelection;
@@ -4132,6 +4171,9 @@ function NativeDesktopContent({
     !state.callerUnavailable &&
     summaryDirectoryPath &&
     currentWorkspaceGit &&
+    (!executionCheckout ||
+      (executionCheckout.state === 'ready' &&
+        executionCheckout.executionRootUri === currentWorkspaceGit.executionRootUri)) &&
     displayedSelection &&
     displayedSelection.session.deletedAt === null &&
     (!displayedSelection.permissionUnavailable || displayedSelection.viewLoading) &&
@@ -4153,9 +4195,9 @@ function NativeDesktopContent({
   const retainedChangesPreview = !displayedSelection && !utilityView ? cachedComposer : undefined;
   const workspaceChanges = useNativeWorkspaceChangeObservation({
     bridge,
-    generation: state?.generation ?? generation.current,
+    generation: changesGeneration,
     selection: displayedSelection,
-    enabled: workspaceChangesVisible && !settingsOpen,
+    enabled: changesVisible && !worktreePair && !relatedChanges.pending,
     verifiedRoot:
       displayedSelection?.workspaceGit ?? (retainedChangesPreview ? workspaceGit : undefined),
     preview: retainedChangesPreview,
@@ -4164,11 +4206,55 @@ function NativeDesktopContent({
       displayedSelection?.workspaceGit?.executionRootRevision,
     ]),
   });
+  const sourceChanges = useNativeWorkspaceChangeObservation({
+    bridge,
+    generation: changesGeneration,
+    selection: worktreePair ? displayedSelection : undefined,
+    enabled: worktreeChangesVisible,
+    side: 'source',
+    verifiedRoot: worktreePair?.source,
+    summaryOnly: !changesVisible,
+  });
+  const createdWorktreeChanges = useNativeWorkspaceChangeObservation({
+    bridge,
+    generation: changesGeneration,
+    selection: worktreePair ? displayedSelection : undefined,
+    enabled: worktreeChangesVisible,
+    side: 'worktree',
+    verifiedRoot: worktreePair?.worktree,
+    summaryOnly: !changesVisible,
+  });
+  const changesByWorktree = { source: sourceChanges, worktree: createdWorktreeChanges };
   const summaryChanges = workspaceChangeSummary(
     workspaceChanges,
     workspaceGit,
     workspaceChangesVisible,
   );
+  const summaryWorktrees =
+    worktreePair &&
+    (['worktree', 'source'] as const).map((side) => {
+      const checkout = worktreePair[side];
+      const observation = changesByWorktree[side];
+      const git =
+        side === worktreePair.current &&
+        workspaceGit?.executionRootUri === checkout.executionRootUri
+          ? workspaceGit
+          : undefined;
+      const facts = workspaceChangeSummary(observation, git, worktreeChangesVisible);
+      const problem = nativeWorktreeChangeError(checkout);
+      return {
+        ...facts,
+        id: side,
+        label: side === 'worktree' ? '会话工作树' : '来源工作树',
+        active: workspaceChangesVisible && activeWorktreeSide === side,
+        changes: (!problem && facts.changes) || { repository: true, truncated: false },
+        changesStatus:
+          problem ??
+          (observation.page?.headUnavailable || git?.headUnavailable
+            ? '当前分支无可用提交'
+            : undefined),
+      };
+    });
   // File targets gate reads only. Run/Tool facts also determine the first history layout.
   const historyMetadataLoading = runMessages.loading || toolMessages.loading || fileTargets.loading;
   const conversationDomScope = JSON.stringify([
@@ -11718,6 +11804,15 @@ function NativeDesktopContent({
                   selection={selection}
                   fileSelection={workspaceChangeSelection}
                   observation={workspaceChanges}
+                  related={
+                    worktreePair &&
+                    activeWorktreeSide && {
+                      pair: worktreePair,
+                      side: activeWorktreeSide,
+                      views: changesByWorktree,
+                      refresh: relatedChanges.refresh,
+                    }
+                  }
                 />
               )
             : undefined
@@ -11789,6 +11884,17 @@ function NativeDesktopContent({
                   context={displayedContextUsage}
                   contextPending={contextUsageLoading || (!displayedSelection && !cachedComposer)}
                   {...summaryChanges}
+                  changeRows={summaryWorktrees?.map((row) => ({
+                    ...row,
+                    onOpenChanges:
+                      displayedSelection && openChanges
+                        ? () => {
+                            if (row.active) return;
+                            setWorktreeChoice({ scope: worktreeChoiceScope, side: row.id });
+                            openChanges();
+                          }
+                        : undefined,
+                  }))}
                   onOpenChanges={displayedSelection ? openChanges : undefined}
                 />,
                 closeButton,

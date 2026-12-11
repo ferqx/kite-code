@@ -489,7 +489,7 @@ function fixture(
       undefined,
       undefined,
       undefined,
-      projectless,
+      projectless || cleaningWorktree,
       undefined,
       undefined,
       undefined,
@@ -580,6 +580,14 @@ test('an ordinary first send starts independently of a previously observed workt
     expect(
       after && 'conversationWorktrees' in after && after.conversationWorktrees?.[0]?.status,
     ).toBe('cancelled');
+    await f.caller.invoke({
+      method: 'select',
+      generation: 1,
+      sessionId: f.request.creation.sessionId,
+    });
+    const selection = f.caller.state().selection;
+    expect(selection?.session.id).toBe(f.request.creation.sessionId);
+    expect(selection?.workspaceChangePairSupported).toBeUndefined();
   } finally {
     await f.close();
   }

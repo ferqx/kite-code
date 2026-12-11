@@ -130,6 +130,7 @@ import type {
   NativeWorkspaceChangeLineStats,
   NativeWorkspaceChangePage,
   NativeWorkspaceChangeRequest,
+  NativeWorkspaceChangeWorktrees,
 } from './workspace-changes-bridge';
 
 export type * from './background-bridge';
@@ -278,6 +279,8 @@ export type NativeExecutionObservation = {
 };
 export type NativeSelection = {
   readonly workspaceGit?: import('./workspace-changes-bridge').NativeWorkspaceGitStatus;
+  /** Main has observed an accepted startup worktree for this exact session. */
+  readonly workspaceChangePairSupported?: true;
   readonly canReadInputQueue?: boolean;
   readonly canReadExtensions?: boolean;
   readonly canInvokeExtensions?: boolean;
@@ -934,6 +937,7 @@ export type NativeRequest =
   | NativeInteractionHistoryRequest
   | NativeToolMessageRequest
   | NativeWorkspaceChangeRequest
+  | { method: 'workspaceChanges.worktrees'; generation: number; viewSelection: number }
   | NativeFileChangeRequest
   | NativeBackgroundRequest
   | NativeSkillsRequest
@@ -1418,6 +1422,7 @@ export type NativeResult =
   | NativeWorkspaceChangePage
   | NativeWorkspaceChangeLineStats
   | NativeWorkspaceChangeDetail
+  | NativeWorkspaceChangeWorktrees
   | NativeFileChangePage
   | NativeFileChangeDetail
   | NativeWorkspaceRemoval
