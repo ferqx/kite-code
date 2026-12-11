@@ -604,7 +604,9 @@ try {
         await page.locator('.composer-context-usage[aria-label*="2.1%"]').waitFor();
         if (width === 1440) {
           await page.locator('.summary-context-meter meter').waitFor({ state: 'visible' });
-          await page.getByText('暂无变更', { exact: true }).waitFor();
+          const changes = page.locator('.summary-change-row');
+          await changes.getByText('branch-a', { exact: true }).waitFor();
+          assert.equal(await changes.textContent(), 'branch-a');
           await page.locator('[data-kind="mcpTools"] summary').click();
           await page.getByText('fixture-tool', { exact: true }).waitFor({ state: 'visible' });
         }

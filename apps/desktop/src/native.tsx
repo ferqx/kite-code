@@ -432,10 +432,6 @@ type CachedComposer = NativeModelDisplay & {
   cacheMetrics?: NonNullable<SessionPageProps['composer']>['cacheMetrics'];
   contextUsage?: NonNullable<SessionPageProps['composer']>['contextUsage'];
   canReadTrajectory?: boolean;
-  workspaceGit?: {
-    registeredRootUri: string;
-    status: NativeWorkspaceGitStatus;
-  };
 };
 
 const pendingModelDisplay: NativeModelDisplay = {};
@@ -976,6 +972,7 @@ function NativeDesktopContent({
   const modelChoices = useRef(new Map<string, NativeModelChoice>());
   const modelSnapshots = useRef(new NativeModelSnapshots());
   const composerSnapshots = useRef(new NativeDisplayCache<CachedComposer>());
+  const workspaceSnapshots = useRef(new NativeDisplayCache<NativeWorkspaceGitStatus>());
   const composerSource = useRef<
     | {
         bridge: NativeBridge;
@@ -986,13 +983,13 @@ function NativeDesktopContent({
       }
     | undefined
   >(undefined);
-  if (
+  const displayConnectionChanged =
     composerSource.current?.bridge !== bridge ||
     composerSource.current.generation !== (state?.generation ?? 0) ||
-    composerSource.current.storeId !== directory?.storeId ||
-    composerSource.current.revision !== settingsRevision
-  ) {
+    composerSource.current.storeId !== directory?.storeId;
+  if (displayConnectionChanged || composerSource.current?.revision !== settingsRevision) {
     composerSnapshots.current.clear();
+    if (displayConnectionChanged) workspaceSnapshots.current.clear();
     composerSource.current = {
       bridge,
       generation: state?.generation ?? 0,
@@ -4047,27 +4044,54 @@ function NativeDesktopContent({
     : usageLoadingAvailable &&
       (contextUsage.pending || (!contextUsage.metrics && historyState.phase === 'loading'));
   const [workspaceChangesVisible, setWorkspaceChangesVisible] = useState(false);
-  const summaryScope =
-    cachedComposer ??
-    (displayedSelection && {
-      storeId: displayedSelection.storeId,
-      workspaceId: displayedSelection.session.workspaceId,
-    });
+  const summaryScope = displayedSelection
+    ? {
+        storeId: displayedSelection.storeId,
+        sessionId: displayedSelection.session.id,
+        workspaceId: displayedSelection.session.workspaceId,
+      }
+    : (cachedComposer ??
+      (pendingSession &&
+        directory && {
+          storeId: directory.storeId,
+          sessionId: pendingSession.id,
+          workspaceId: pendingSession.workspaceId,
+        }));
   const summaryWorkspace =
     summaryScope && directory?.storeId === summaryScope.storeId && !directory.unavailable
       ? directory.workspaces.find(({ id }) => id === summaryScope.workspaceId)
       : undefined;
-  const workspaceGit =
+  const summaryKey =
+    summaryScope &&
     summaryWorkspace &&
-    (cachedComposer
-      ? cachedComposer.workspaceGit?.registeredRootUri === summaryWorkspace.rootUri
-        ? cachedComposer.workspaceGit?.status
-        : undefined
-      : displayedSelection?.workspaceGit);
+    JSON.stringify([
+      summaryScope.storeId,
+      summaryScope.sessionId,
+      summaryWorkspace.id,
+      summaryWorkspace.rootUri,
+    ]);
+  const currentWorkspaceGit = summaryWorkspace && displayedSelection?.workspaceGit;
+  const previousWorkspaceGit = summaryKey ? workspaceSnapshots.current.get(summaryKey) : undefined;
+  // An incomplete refresh of the same checkout can keep its display facts.
+  // Opening the folder and reading changes still require the current observation.
+  const workspaceGit =
+    previousWorkspaceGit &&
+    (!currentWorkspaceGit ||
+      ((currentWorkspaceGit.branchPending || currentWorkspaceGit.stale) &&
+        !currentWorkspaceGit.branch &&
+        !currentWorkspaceGit.detached &&
+        currentWorkspaceGit.executionRootUri === previousWorkspaceGit.executionRootUri &&
+        currentWorkspaceGit.executionRootRevision === previousWorkspaceGit.executionRootRevision))
+      ? previousWorkspaceGit
+      : currentWorkspaceGit;
+  useLayoutEffect(() => {
+    if (summaryKey && currentWorkspaceGit && workspaceGit)
+      workspaceSnapshots.current.set(summaryKey, workspaceGit);
+  }, [summaryKey, currentWorkspaceGit, workspaceGit]);
   // The registered project alone cannot identify the selected local checkout.
   const summaryDirectoryPath = summaryWorkspacePath(
     workspaceGit?.executionRootUri ??
-      (!state?.localFileReferences || workspaceGit ? summaryWorkspace?.rootUri : undefined),
+      (!state?.localFileReferences ? summaryWorkspace?.rootUri : undefined),
   );
   const summaryView = displayedSelection?.viewSelection;
   const openSummaryFolder =
@@ -4076,7 +4100,7 @@ function NativeDesktopContent({
     !state.backgroundUnavailable &&
     !state.callerUnavailable &&
     summaryDirectoryPath &&
-    !cachedComposer &&
+    currentWorkspaceGit &&
     displayedSelection &&
     displayedSelection.session.deletedAt === null &&
     (!displayedSelection.permissionUnavailable || displayedSelection.viewLoading) &&
@@ -4089,7 +4113,7 @@ function NativeDesktopContent({
                 method: 'workspace.openFolder',
                 generation: state.generation,
                 viewSelection: summaryView,
-                executionRootRevision: workspaceGit?.executionRootRevision,
+                executionRootRevision: currentWorkspaceGit.executionRootRevision,
               }),
             true,
             '打开文件夹',
@@ -7297,13 +7321,6 @@ function NativeDesktopContent({
       cacheMetrics: cacheMetrics.metrics,
       contextUsage: contextUsage.metrics,
       canReadTrajectory: selection.canReadTrajectory,
-      workspaceGit:
-        summaryWorkspace && workspaceGit
-          ? {
-              registeredRootUri: summaryWorkspace.rootUri,
-              status: workspaceGit,
-            }
-          : undefined,
     });
   }, [
     state,
@@ -7326,8 +7343,6 @@ function NativeDesktopContent({
     inputQueue.queue?.items,
     cacheMetrics.metrics,
     contextUsage.metrics,
-    summaryWorkspace,
-    workspaceGit,
   ]);
   const worktreeExitTarget = resolveNativeWorktreeExit(directory, selection);
   const retainedComposer =
@@ -11723,7 +11738,7 @@ function NativeDesktopContent({
       closeFile={outputFiles.closeFile}
       renderTurnOutputs={outputFiles.renderTurnOutputs}
       environmentInformation={
-        displayedSelection || cachedComposer
+        environment.hasCard
           ? (openChanges, closeButton) =>
               environment.card(
                 <SessionSummaryOverview
@@ -11733,24 +11748,18 @@ function NativeDesktopContent({
                           location: state?.localFileReferences ? '本机' : undefined,
                           project: summaryWorkspace.name,
                           path: summaryDirectoryPath,
-                          branch:
-                            workspaceGit?.branch ??
-                            (workspaceGit?.detached ? '分离 HEAD' : undefined),
                         }
                       : undefined
                   }
                   onOpenFolder={openSummaryFolder}
                   context={displayedContextUsage}
-                  contextPending={contextUsageLoading}
+                  contextPending={contextUsageLoading || (!displayedSelection && !cachedComposer)}
                   {...summaryChanges}
-                  onOpenChanges={cachedComposer ? undefined : openChanges}
+                  onOpenChanges={displayedSelection ? openChanges : undefined}
                 />,
                 closeButton,
               )
-          : environment.hasCard
-            ? (_openChanges, closeButton) =>
-                environment.card(<SessionSummaryOverview contextPending />, closeButton)
-            : undefined
+          : undefined
       }
       onEnvironmentVisibilityChange={onEnvironmentVisibilityChange}
       onWorkspaceChangesVisibilityChange={setWorkspaceChangesVisible}

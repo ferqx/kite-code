@@ -1422,6 +1422,7 @@ export class NativeCaller {
     generation: number,
     sessionId: string,
     view: number,
+    milliseconds = 2500,
   ): Promise<void> {
     if (!this.localFileReferences || this.controller.snapshot?.workspaceUnavailable)
       return Promise.resolve();
@@ -1440,7 +1441,7 @@ export class NativeCaller {
         )
           await this.workspaceChanges.prepareSelectedBranch();
       })(),
-      2500,
+      milliseconds,
     ).catch(() => {});
   }
   private writableScope(sessionId: string) {
@@ -5031,7 +5032,13 @@ export class NativeCaller {
                   workspaceId: snapshot.view.session.workspaceId,
                 };
               void this.conversation.worktrees?.readHistory(request.sessionId);
-              branchPreparation = this.prepareWorkspaceBranch(generation, request.sessionId, view);
+              // Keep the recent-history opening path responsive if Git is slow.
+              branchPreparation = this.prepareWorkspaceBranch(
+                generation,
+                request.sessionId,
+                view,
+                snapshot && this.usesRecentHistory(snapshot.view) ? 250 : undefined,
+              );
             }
           })
           .catch((error) => {
@@ -5068,9 +5075,7 @@ export class NativeCaller {
           !this.permissionUnavailable &&
           !this.observationUnavailable;
         if (!canPresent) await this.drainRefresh(true);
-        const viewForPresentation = this.controller.snapshot?.view;
-        if (!viewForPresentation || !this.usesRecentHistory(viewForPresentation))
-          await branchPreparation;
+        await branchPreparation;
         this.assertGeneration(generation);
         if (this.selected !== request.sessionId || view !== this.selection)
           throw new ClientError('native_selection_changed');

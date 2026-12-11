@@ -63,12 +63,13 @@ export function SessionSummaryOverview({
   changesPending,
   onOpenChanges,
 }: {
-  environment?: { location?: string; project?: string; path?: string; branch?: string };
+  environment?: { location?: string; project?: string; path?: string };
   onOpenFolder?: () => void;
   context?: ContextUsage;
   contextPending?: boolean;
   changes?: {
     repository: boolean;
+    branch?: string;
     count?: number;
     truncated: boolean;
     lineTotals?: { added: number; removed: number };
@@ -81,6 +82,16 @@ export function SessionSummaryOverview({
   const usage = describeContextUsage(context);
   const { capacity, meterValue } = usage;
   const breakdown = context?.breakdown;
+  const branch = changes?.branch;
+  const changeStatus = changesError
+    ? '变更待核实'
+    : changes?.count === undefined
+      ? '— 个变更文件'
+      : changes.count > 0
+        ? `${changes.count} 个变更文件`
+        : branch
+          ? undefined
+          : '暂无变更';
   const lineTotals = changes?.count !== 0 && !changesError ? changes?.lineTotals : undefined;
   const projectLabel = environment?.project && (
     <span
@@ -107,16 +118,20 @@ export function SessionSummaryOverview({
             )}
             {environment.project && (
               <li>
-                {onOpenFolder ? (
+                {environment.location || onOpenFolder ? (
                   <NativeButton
                     type="button"
                     className="summary-folder-row"
                     aria-label={`${environment.project}，在文件管理器中打开`}
+                    data-read-gated="true"
+                    disabled={!onOpenFolder}
                     onClick={onOpenFolder}
                   >
                     <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
                     {projectLabel}
-                    <HugeiconsIcon icon={ExternalLinkIcon} aria-hidden="true" />
+                    {(environment.path || onOpenFolder) && (
+                      <HugeiconsIcon icon={ExternalLinkIcon} aria-hidden="true" />
+                    )}
                   </NativeButton>
                 ) : (
                   <>
@@ -124,12 +139,6 @@ export function SessionSummaryOverview({
                     {projectLabel}
                   </>
                 )}
-              </li>
-            )}
-            {environment.branch && (
-              <li>
-                <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" />
-                <span title={environment.branch}>{environment.branch}</span>
               </li>
             )}
           </ul>
@@ -187,41 +196,50 @@ export function SessionSummaryOverview({
           })}
         </dl>
       </section>
-      {changes?.repository &&
-        (changes.count !== undefined || changes.truncated || changesPending || changesError) && (
-          <section className="summary-overview-section" aria-busy={changesPending || undefined}>
-            <h3>变更</h3>
-            <ChangeRow
-              className="summary-change-row"
-              type={onOpenChanges ? 'button' : undefined}
-              onClick={onOpenChanges}
-            >
-              <HugeiconsIcon icon={FileDiffIcon} aria-hidden="true" />
-              <span className={changes.count ? undefined : 'summary-secondary'}>
-                {changesError
-                  ? '变更待核实'
-                  : changes.count === undefined
-                    ? '— 个变更文件'
-                    : changes.count > 0
-                      ? `${changes.count} 个变更文件`
-                      : '暂无变更'}
+      {changes?.repository && (
+        <section className="summary-overview-section" aria-busy={changesPending || undefined}>
+          <h3>变更</h3>
+          <ChangeRow
+            className="summary-change-row"
+            type={onOpenChanges ? 'button' : undefined}
+            aria-label={
+              onOpenChanges && branch && !changeStatus ? `查看变更 · ${branch}` : undefined
+            }
+            onClick={onOpenChanges}
+          >
+            <HugeiconsIcon icon={branch ? GitBranchIcon : FileDiffIcon} aria-hidden="true" />
+            {branch && (
+              <span className="summary-change-branch" title={branch}>
+                {branch}
               </span>
-              {lineTotals && (
-                <span className="summary-change-line-counts">
-                  <span className="sr-only">
-                    新增 {lineTotals.added} 行，删除 {lineTotals.removed} 行
-                  </span>
-                  <span aria-hidden="true" data-delta="added">
-                    +{lineTotals.added}
-                  </span>
-                  <span aria-hidden="true" data-delta="removed">
-                    −{lineTotals.removed}
-                  </span>
+            )}
+            {changeStatus && (
+              <span
+                className={
+                  changes.count
+                    ? 'summary-change-status'
+                    : 'summary-change-status summary-secondary'
+                }
+              >
+                {changeStatus}
+              </span>
+            )}
+            {lineTotals && (
+              <span className="summary-change-line-counts">
+                <span className="sr-only">
+                  新增 {lineTotals.added} 行，删除 {lineTotals.removed} 行
                 </span>
-              )}
-            </ChangeRow>
-          </section>
-        )}
+                <span aria-hidden="true" data-delta="added">
+                  +{lineTotals.added}
+                </span>
+                <span aria-hidden="true" data-delta="removed">
+                  −{lineTotals.removed}
+                </span>
+              </span>
+            )}
+          </ChangeRow>
+        </section>
+      )}
     </div>
   );
 }

@@ -1381,25 +1381,34 @@ function workspaceComparisonResult(current: WorkspaceChangeObservation) {
   return { comparison, review, comparisonCurrent, page, requestError, message };
 }
 
-/** Present the totals for the same accepted comparison as the file list. */
+/** Present the checkout and the totals for the same accepted comparison as the file list. */
 export function workspaceChangeSummary(
   current: WorkspaceChangeObservation,
   workspaceGit: NativeWorkspaceGitStatus | undefined,
   visible: boolean,
 ) {
   const { comparison, page, message } = workspaceComparisonResult(current);
+  const checkout = workspaceGit?.branch || workspaceGit?.detached ? workspaceGit : current.page;
+  const branch = checkout?.branch ?? (checkout?.detached ? '分离 HEAD' : undefined);
   if (comparison.kind === 'worktree' && (!visible || (!current.page && !message))) {
     const changes = workspaceGit && {
       ...workspaceGit,
+      branch,
       count: workspaceGit.totalCount ?? (workspaceGit.truncated ? undefined : workspaceGit.count),
     };
-    return { changes, changesError: workspaceGit?.stale };
+    return {
+      changes,
+      changesError: workspaceGit?.stale,
+      changesPending:
+        changes?.repository && changes.count === undefined && !changes.truncated && !changes.stale,
+    };
   }
   if (page?.repository === false) return {};
   if (page?.repository && (!message || page.entries.length > 0)) {
     return {
       changes: {
         repository: true,
+        branch,
         count: page.totalCount,
         truncated: page.truncated,
         lineTotals: page.lineTotals,
@@ -1408,7 +1417,7 @@ export function workspaceChangeSummary(
   }
   if (current.page?.repository || workspaceGit?.repository) {
     return {
-      changes: { repository: true, truncated: false },
+      changes: { repository: true, branch, truncated: false },
       changesPending: visible && !message,
       changesError: !visible || !!message,
     };

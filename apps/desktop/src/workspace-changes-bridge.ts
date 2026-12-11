@@ -49,6 +49,8 @@ export type NativeWorkspaceGitStatus = {
   repository: boolean;
   branch?: string;
   detached?: true;
+  /** The execution root is verified, while its Git branch is still being read. */
+  branchPending?: true;
   /** Count used by callers that consume the bounded worktree status. */
   count?: number;
   totalCount?: number;

@@ -418,7 +418,7 @@ export class NativeWorkspaceChanges {
     const project = overview?.project;
     return (
       project && {
-        ...(project.status ?? { repository: false, truncated: false }),
+        ...(project.status ?? { repository: false, truncated: false, branchPending: true }),
         executionRootUri: project.rootUri,
         executionRootRevision: overview.rootRevision,
         filesRevision: project.filesRevision,
@@ -709,9 +709,11 @@ export class NativeWorkspaceChanges {
           this.publishProjectList(project, status, stats?.lineTotals);
         } catch {
           if (!read.abort.signal.aborted) {
-            if (project.status?.count !== undefined)
-              this.publishProjectStatus(project, { ...project.status, stale: true });
-            project.branchReady.resolve();
+            if (!project.status || project.status.count !== undefined)
+              this.publishProjectStatus(project, {
+                ...(project.status ?? { repository: false, truncated: false }),
+                stale: true,
+              });
           }
         } finally {
           if (read.snapshot) retireSnapshot(read.snapshot);

@@ -526,6 +526,8 @@ Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源�
 
 会话摘要沿[共享样式](src/desktop/style.css)直接切换停靠、浮层和隐藏状态。停靠列与会话及右栏在同一次布局内更新。
 
+[会话摘要](src/desktop/SessionSummaryOverview.tsx)的环境区展示执行位置和目录。宿主核实目标目录后启用原目录按钮。确认 Git 仓库后在「上下文」下方显示「变更」。变更行左侧显示分支名，长名称单行省略。有变更时，同一行右侧显示文件数和增删行数。
+
 2026-10-23，Windows x64／Chrome 155，以原[会话浏览器夹具](../../apps/desktop/test/session-shell-browser.fixture.tsx)和当时的生产编译 CSS 在 1440／760／390px 下逐帧检查原环境卡滑入、滑出及连续反向切换，并观察中间画面：位移覆盖完整卡片与右边距，尺寸保持，右边界裁剪，没有横向溢出或页面错误；系统减少动态效果时立即切换。此为隔离浏览器验证，未重验完整安装版 Electron。
 
 `@kite-ai/ui/desktop` 的 [SessionPage](src/desktop/SessionPage.tsx)、Sidebar、Conversation、Composer、RightSidebar 与 shadcn 控件从原 kite-client-ui 展示源码迁入，保留原 CSS、交互和依赖版本；[样式导出](src/desktop/style.css)供正式 Native 的原 Vite/Tailwind 管线编译。此层不导入旧 workspace 或 Runtime，事实映射和写入 authority 属 [Desktop host](../../apps/desktop/README.md#复用原桌面展示层)。

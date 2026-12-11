@@ -6390,11 +6390,22 @@ test('workspace changes resolve the selected session root and reset only its roo
   }
 });
 
-test('the initial selected state carries the verified branch from a cold project directory', async () => {
+test.each([
+  'ordinary',
+  'recent history',
+] as const)('the initial %s selection carries the verified branch from a cold project directory', async (opening) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-caller-project-git-')));
   const rootUri = pathToFileURL(root).href;
   const otherRoot = join(root, 'another-project');
   const connection = client();
+  if (opening === 'recent history') {
+    connection.serverInfo!.capabilities.push('session_state', 'message_changes');
+    connection.getSessionState = async (id) => {
+      const view = await connection.getView(id);
+      return { ...view, session: { ...view.session, nextSeq: '321' } };
+    };
+    connection.listMessages = async () => [];
+  }
   const rootRequested = Promise.withResolvers<void>();
   const allowRoot = Promise.withResolvers<void>();
   let rootReads = 0;

@@ -1281,26 +1281,64 @@ test('prepared cold sessions using the same model still publish their own ready 
 test('the local summary waits for the selected execution directory before displaying a path', async () => {
   const f = fixture({ active: false, workspaceGit: true, openFolder: async () => {} });
   const request = f.bridge.request.bind(f.bridge);
-  let rootResolved = false;
+  let git: 'missing' | 'branch' | 'ready' | 'stale' = 'missing';
   f.bridge.request = async (input) => {
     const result = await request(input);
-    if (!rootResolved && result && 'selection' in result && result.selection)
-      return { ...result, selection: { ...result.selection, workspaceGit: undefined } };
+    if (git !== 'ready' && result && 'selection' in result && result.selection?.workspaceGit) {
+      return {
+        ...result,
+        selection: {
+          ...result.selection,
+          workspaceGit:
+            git === 'missing'
+              ? undefined
+              : {
+                  ...result.selection.workspaceGit,
+                  ...(git === 'branch' ? { count: undefined } : { stale: true }),
+                },
+        },
+      };
+    }
     return result;
   };
   try {
     await f.render();
     const open = f.query<HTMLButtonElement>('[aria-label="显示会话摘要"]');
     if (open) await act(async () => open.click());
+    const folder = f.query<HTMLButtonElement>('.summary-folder-row');
+    const rows = f.query('.summary-environment-rows');
     expect(f.query('.summary-folder-label')).not.toBeNull();
     expect(f.query('.summary-folder-label .summary-secondary')).toBeNull();
-    expect(f.query('.summary-folder-row')).toBeNull();
+    expect(folder?.disabled).toBe(true);
+    expect(rows?.children).toHaveLength(2);
+    expect(f.query('.summary-change-row')).toBeNull();
 
-    rootResolved = true;
+    git = 'branch';
     await act(async () => f.publish());
-    await f.until(
-      () => f.query('.summary-folder-row')?.textContent?.includes('/checkout-a') ?? false,
-    );
+    await f.until(() => !!f.query('.summary-change-row [title="branch-a"]'));
+    expect(f.query('.summary-folder-row')).toBe(folder);
+    expect(folder.textContent).toContain('/checkout-a');
+    expect(rows.children).toHaveLength(2);
+    const row = f.query('.summary-change-row');
+    const changes = row.parentElement;
+    const status = () => row.querySelector('.summary-change-status')?.textContent;
+    expect(changes?.getAttribute('aria-busy')).toBe('true');
+    expect(status()).toBe('— 个变更文件');
+
+    git = 'ready';
+    await act(async () => f.publish());
+    await f.until(() => status() === undefined);
+    expect(changes?.hasAttribute('aria-busy')).toBe(false);
+    expect(row.textContent).toBe('branch-a');
+    expect(f.query('.summary-change-row')).toBe(row);
+
+    git = 'stale';
+    await act(async () => f.publish());
+    await f.until(() => status() === '变更待核实');
+    expect(row.querySelector('.summary-change-branch')?.textContent).toBe('branch-a');
+    git = 'ready';
+    await act(async () => f.publish());
+    await f.until(() => row.textContent === 'branch-a');
   } finally {
     await f.close();
   }
@@ -1317,10 +1355,39 @@ test('the summary keeps its panel and shows only the selected session during a s
       opened.push(request);
     },
   });
+  const request = f.bridge.request.bind(f.bridge);
+  let gitForA: 'ready' | 'missing' | 'replacement' = 'ready';
+  f.bridge.request = async (input) => {
+    const result = await request(input);
+    if (
+      gitForA !== 'ready' &&
+      result &&
+      'selection' in result &&
+      result.selection?.session.id === 'a'
+    ) {
+      return {
+        ...result,
+        selection: {
+          ...result.selection,
+          workspaceGit:
+            gitForA === 'replacement'
+              ? {
+                  executionRootUri: 'file:///checkout-a-new',
+                  executionRootRevision: 'a-new',
+                  repository: false,
+                  truncated: false,
+                  branchPending: true,
+                }
+              : undefined,
+        },
+      };
+    }
+    return result;
+  };
   const panel = () => f.query('#session-environment-information');
   const folder = () => f.query<HTMLButtonElement>('.summary-folder-row');
   const toast = () => f.host.ownerDocument.querySelector('.native-toast');
-  const branch = () => f.query('.summary-environment-rows [title^="branch-"]')?.textContent;
+  const branch = () => f.query('.summary-change-row [title^="branch-"]')?.textContent;
   const shells = () =>
     Array.from(panel().querySelectorAll('[data-execution-id]'), (row) =>
       row.getAttribute('data-execution-id'),
@@ -1366,7 +1433,9 @@ test('the summary keeps its panel and shows only the selected session during a s
     expect(panel()).toBe(originalPanel);
     expect(shells()).toEqual([]);
     expect(branch()).toBeUndefined();
-    expect(folder()).toBeNull();
+    expect(folder()?.disabled).toBe(true);
+    expect(folder()?.textContent).not.toContain('/checkout-a');
+    expect(f.query('.summary-environment-rows')?.children).toHaveLength(2);
     await act(async () => f.publish());
     expect(shells()).toEqual([]);
     expect(branch()).toBeUndefined();
@@ -1388,12 +1457,17 @@ test('the summary keeps its panel and shows only the selected session during a s
     });
     await f.until(() => shells().join() === 'shell-b');
 
+    gitForA = 'missing';
     f.hold();
     await f.click('a');
     await f.until(() => f.pending('selection') > 0);
     await showSummary();
     expect(branch()).toBe('branch-a');
-    expect(folder()).toBeNull();
+    const cachedFolder = folder();
+    expect(cachedFolder?.disabled).toBe(true);
+    expect(cachedFolder?.textContent).toContain('/checkout-a');
+    await act(async () => cachedFolder.click());
+    expect(opened).toHaveLength(2);
     expect(shells()).toEqual(['shell-a']);
     await act(async () => f.publish());
     expect(branch()).toBe('branch-a');
@@ -1401,8 +1475,89 @@ test('the summary keeps its panel and shows only the selected session during a s
     await f.resume();
     await f.ready('a');
     expect(branch()).toBe('branch-a');
+    expect(folder()).toBe(cachedFolder);
+    expect(folder().disabled).toBe(true);
+    expect(folder().textContent).toContain('/checkout-a');
+    gitForA = 'ready';
+    await act(async () => f.publish());
+    await f.until(() => !folder().disabled);
+    expect(folder()).toBe(cachedFolder);
     expect(folder().textContent).toContain('/checkout-a');
     expect(shells()).toEqual(['shell-a']);
+
+    gitForA = 'replacement';
+    await act(async () => f.publish());
+    await f.until(() => folder().textContent?.includes('/checkout-a-new') ?? false);
+    expect(branch()).toBeUndefined();
+    gitForA = 'missing';
+    await act(async () => f.publish());
+    await f.until(() => folder().disabled);
+    expect(branch()).toBeUndefined();
+    expect(folder().textContent).toContain('/checkout-a-new');
+  } finally {
+    await f.close();
+  }
+});
+
+test('switching between a Git project and an ordinary directory keeps the upper summary mounted', async () => {
+  const f = fixture({ active: false, workspaceGit: true, openFolder: async () => {} });
+  const request = f.bridge.request.bind(f.bridge);
+  let checkedDirectory = false;
+  f.bridge.request = async (input) => {
+    const result = await request(input);
+    if (result && 'selection' in result && result.selection?.session.id === 'b') {
+      return {
+        ...result,
+        selection: {
+          ...result.selection,
+          workspaceGit: {
+            executionRootUri: 'file:///checkout-b',
+            executionRootRevision: 'b',
+            repository: false,
+            truncated: false,
+            ...(checkedDirectory ? { count: 0 } : { branchPending: true }),
+          },
+        },
+      };
+    }
+    return result;
+  };
+  try {
+    await f.render();
+    const open = f.query<HTMLButtonElement>('[aria-label="显示会话摘要"]');
+    if (open) await act(async () => open.click());
+    const environment = f.query('.summary-environment-rows');
+    const context = f.query('.summary-context-total');
+    const changes = () => f.query('.summary-change-row');
+    const expectSameUpperSummary = () => {
+      expect(f.query('.summary-environment-rows')).toBe(environment);
+      expect(environment.children).toHaveLength(2);
+      expect(f.query('.summary-context-total')).toBe(context);
+    };
+    expect(changes()?.textContent).toBe('branch-a');
+    f.hold();
+    await f.click('b');
+    await f.until(() => f.pending('selection') > 0);
+    expectSameUpperSummary();
+    expect(changes()).toBeNull();
+    await f.resume();
+    await f.ready('b');
+    expectSameUpperSummary();
+    expect(changes()).toBeNull();
+
+    checkedDirectory = true;
+    await act(async () => f.publish());
+    expectSameUpperSummary();
+    expect(changes()).toBeNull();
+
+    f.hold();
+    await f.click('a');
+    await f.until(() => f.pending('selection') > 0);
+    expectSameUpperSummary();
+    expect(changes()?.textContent).toBe('branch-a');
+    await f.resume();
+    await f.ready('a');
+    expectSameUpperSummary();
   } finally {
     await f.close();
   }

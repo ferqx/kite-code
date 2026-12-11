@@ -6881,7 +6881,8 @@ body {
     font-size: 13px;
   }
   .summary-environment-rows > li > span,
-  .summary-folder-label {
+  .summary-folder-label,
+  .summary-change-branch {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -7011,6 +7012,14 @@ body {
   .summary-change-row {
     min-height: 28px;
   }
+  .summary-change-branch {
+    flex: 1;
+    min-width: 0;
+  }
+  .summary-change-status {
+    flex: none;
+    white-space: nowrap;
+  }
   .summary-change-line-counts {
     display: inline-flex;
     flex: none;
@@ -7037,7 +7046,7 @@ body {
     color: inherit;
     text-align: start;
     cursor: pointer;
-    &:hover {
+    &:hover:where(:enabled) {
       background: var(--control-hover);
     }
     &:focus-visible {
@@ -7051,6 +7060,9 @@ body {
   }
   .summary-folder-row > .summary-folder-label {
     flex: 1;
+  }
+  button.summary-folder-row:disabled {
+    opacity: 1;
   }
 }
 .session-summary-overview + .background-execution-group {
