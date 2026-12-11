@@ -2922,8 +2922,11 @@ body {
   text-decoration: none;
 }
 .kite-client .scheduled-back-link:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--ring, var(--foreground));
   outline-offset: 2px;
+}
+.kite-client .scheduled-header-navigation > .scheduled-back-link {
+  margin-inline-start: var(--scheduled-back-inset, 0px);
 }
 .kite-client .scheduled-detail-header {
   display: flex;
@@ -2931,6 +2934,8 @@ body {
   align-items: start;
   justify-content: space-between;
   gap: 8px 16px;
+}
+.kite-client .scheduled-back-link + .scheduled-detail-header {
   margin-block-start: 12px;
 }
 .kite-client .scheduled-detail-header h1 {

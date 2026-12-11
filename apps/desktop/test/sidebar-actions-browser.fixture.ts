@@ -320,6 +320,10 @@ export async function verifyPageNavigation(
       const search = bar.getByRole('button', { name: '搜索会话', exact: true });
       const layout = page.locator('#client-layout');
       const macHeader = page.locator('.client-main-panel > .session-header');
+      const taskHeader =
+        platform === 'windows'
+          ? bar.locator('.native-window-session > .session-header')
+          : macHeader;
       const titlebarAlignment = () =>
         bar.locator('.session-header-heading').evaluate((heading) => {
           const divider = getComputedStyle(heading, '::before');
@@ -651,6 +655,13 @@ export async function verifyPageNavigation(
               '.scheduled-scroll:not([inert]) .scheduled-page h1, .scheduled-detail h1',
             );
             if (taskTitles.length !== 1) taskViewIssues.push(`Task views: ${taskTitles.length}`);
+            const hasTaskDetail = !!document.querySelector('.scheduled-detail');
+            const returnLinks = document.querySelectorAll('.scheduled-back-link');
+            if (
+              returnLinks.length !== Number(hasTaskDetail) ||
+              (hasTaskDetail && !returnLinks[0]?.closest('.session-header'))
+            )
+              taskViewIssues.push('Task return link outside its navigation state');
             const toast = document.querySelector('.native-toast-card')?.textContent;
             if (toast) taskViewIssues.push(toast);
             if (document.documentElement.dataset.platform === 'macos') {
@@ -903,17 +914,38 @@ export async function verifyPageNavigation(
       await expect(details).toHaveCount(0);
       await forward.click();
       await expect(detailHeading).toBeFocused();
-      const returnToTasks = details.getByRole('link', { name: '返回定时任务' });
+      const returnToTasks = taskHeader.getByRole('link', { name: '返回定时任务' });
       const returnArrow = returnToTasks.locator('svg');
       await expect(returnToTasks).toHaveCSS('padding-inline-start', '0px');
       await expect(returnToTasks).toHaveCSS('text-decoration-line', 'none');
+      await expect(returnToTasks).toHaveCSS('-webkit-app-region', 'no-drag');
       await expect(returnArrow).toBeVisible();
       await expect(returnArrow).toHaveAttribute('aria-hidden', 'true');
       const returnEdges = await horizontalBounds(returnToTasks);
-      assert.equal(returnEdges.left, (await horizontalBounds(detailHeading)).left);
+      assert.ok(Math.abs(returnEdges.left - (await horizontalBounds(detailHeading)).left) < 0.5);
       assert.equal((await horizontalBounds(returnArrow)).left, returnEdges.left);
+      const returnBounds = (await returnToTasks.boundingBox())!;
+      assert.equal(returnBounds.y + returnBounds.height / 2, rowY);
       await page.screenshot({ path: path.join(artifact, `scheduled-detail-${platform}.png`) });
-      await page.keyboard.press('Shift+Tab');
+
+      const editTask = details.getByRole('button', { name: '编辑', exact: true });
+      const editDialog = page.getByRole('dialog', { name: '编辑定时任务' });
+      await editTask.click();
+      await expect(editDialog.getByRole('textbox', { name: '名称', exact: true })).toBeFocused();
+      await page.mouse.click(
+        returnBounds.x + returnBounds.width / 2,
+        returnBounds.y + returnBounds.height / 2,
+      );
+      await expect(editDialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(editTask).toBeFocused();
+      if (platform === 'windows') {
+        await search.focus();
+        await page.keyboard.press('Tab');
+      } else {
+        await detailHeading.focus();
+        await page.keyboard.press('Shift+Tab');
+      }
       await expect(returnToTasks).toBeFocused();
       await expect(returnToTasks).toHaveCSS('outline-style', 'solid');
       await page.keyboard.press('Enter');
@@ -947,6 +979,27 @@ export async function verifyPageNavigation(
       await taskSearch.clear();
       await allTasks.click();
       await task.click();
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(layout).not.toHaveAttribute('data-animate-width', 'true');
+      assert.ok(
+        (await horizontalBounds(returnToTasks)).left >= (await horizontalBounds(search)).right,
+      );
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(layout).not.toHaveAttribute('data-animate-width', 'true');
+      await page.setViewportSize({ width: 800, height: 285 });
+      const detailViewport = page.locator(
+        '.scheduled-detail-page [data-slot="scroll-area-viewport"]',
+      );
+      const scrolled = await detailViewport.evaluate((viewport) => {
+        viewport.scrollTop = viewport.scrollHeight;
+        return viewport.scrollTop;
+      });
+      assert.ok(scrolled > 0);
+      assert.deepEqual(await returnToTasks.boundingBox(), returnBounds);
+      await page.setViewportSize({ width: 800, height: 730 });
       await returnToTasks.click();
 
       const create = page.getByRole('button', { name: '新建', exact: true });

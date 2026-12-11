@@ -1767,6 +1767,7 @@ function SessionPageContent({
   const alignSummaryToComposer = hasSummary && hasComposer && !promptHidden;
   const headerSessionLabel = sessionHeaderLabel(props.sessionLabel);
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
+  const [scheduledBackLinkHost, setScheduledBackLinkHost] = useState<HTMLDivElement | null>(null);
   const headerInWindow = sessionHeaderHost !== undefined;
   const showSessionHeader = !standalonePage && (!preparingConversation || !!props.sidebarSelected);
   const headerOverlay = showSessionHeader && historyVisible && !props.beforeConversation;
@@ -1886,7 +1887,10 @@ function SessionPageContent({
         {!props.windowNavigationHosts && (
           <div className="session-sidebar-toggle" data-open={!sidebarOpen ? 'true' : undefined} />
         )}
-        <div className="breadcrumb">
+        <div
+          className={props.scheduledTasks ? 'breadcrumb scheduled-header-navigation' : 'breadcrumb'}
+          ref={props.scheduledTasks ? setScheduledBackLinkHost : undefined}
+        >
           {props.scheduledTasks ? null : props.workbench ? (
             <strong>工作台</strong>
           ) : headerSessionLabel === props.sessionLabel ? (
@@ -2150,7 +2154,10 @@ function SessionPageContent({
                         {props.beforeConversation}
                         {standalonePage ??
                           (props.scheduledTasks ? (
-                            <ScheduledTasks {...props.scheduledTasks} />
+                            <ScheduledTasks
+                              {...props.scheduledTasks}
+                              backLinkHost={scheduledBackLinkHost}
+                            />
                           ) : props.workbench ? (
                             <Workbench workspaces={props.workspaces} onOpen={props.onOpen} />
                           ) : (

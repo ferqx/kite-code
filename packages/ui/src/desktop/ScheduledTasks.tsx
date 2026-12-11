@@ -29,7 +29,7 @@ export { validScheduledTaskDraft } from './scheduled-task-types';
 
 type Editor = { trigger: HTMLButtonElement; task?: ScheduledTaskSummary };
 
-export function ScheduledTasks(props: ScheduledTasksProps) {
+export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTMLElement | null }) {
   const titleId = useId();
   const searchId = useId();
   const title = useRef<HTMLHeadingElement>(null);
@@ -217,6 +217,7 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
             key={selectedTask.id}
             task={selectedTask}
             backHref={`#${titleId}`}
+            backLinkHost={props.backLinkHost}
             onBack={() => changeTask(undefined)}
             onEdit={
               props.onUpdate && selectedTask.draft
