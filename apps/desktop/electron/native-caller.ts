@@ -54,7 +54,11 @@ import { NativeDisplayCache } from '../src/native-display-cache';
 import { nativeHasUnsettledWork } from '../src/native-execution-observation';
 import { previousSessionEffort } from '../src/native-model-preference-bridge';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
-import { projectlessDraftWorkspace } from '../src/native-projectless';
+import {
+  isProjectlessWorkspace,
+  projectlessDraftWorkspace,
+  projectlessWorkspaceLabel,
+} from '../src/native-projectless';
 import { nativeReadDeadline } from '../src/native-read-deadline';
 import { sessionSidebarTerminalTurn } from '../src/native-session-sidebar-bridge';
 import { isWorkspaceDisplayName } from '../src/native-workspace-name-policy';
@@ -1679,15 +1683,13 @@ export class NativeCaller {
       ? {
           ...this.directory,
           ...(this.projectlessRoot ? { canStartProjectless: true } : {}),
-          ...(this.workspaceNamePreferences
-            ? {
-                canRenameWorkspaces: true,
-                workspaces: this.directory.workspaces.map((workspace) => {
-                  const name = this.workspaceDisplayNames.get(workspace.id);
-                  return name ? { ...workspace, name } : workspace;
-                }),
-              }
-            : {}),
+          ...(this.workspaceNamePreferences ? { canRenameWorkspaces: true } : {}),
+          workspaces: this.directory.workspaces.map((workspace) => {
+            const name = isProjectlessWorkspace(workspace.id)
+              ? projectlessWorkspaceLabel
+              : (this.workspaceDisplayNames.get(workspace.id) ?? workspace.name);
+            return name === workspace.name ? workspace : { ...workspace, name };
+          }),
           ...(readTurns !== undefined ? { readTurns } : {}),
           ...(sessionSidebar !== undefined ? { sessionSidebar } : {}),
           unavailable: this.directoryUnavailable || this.observationUnavailable,

@@ -42,6 +42,10 @@ import {
 } from '../src/native-bridge';
 import type { NativeBrowserRestoreScope } from '../src/native-browser-bridge';
 import { nativePreviewLayoutChannel } from '../src/native-preview-layout-bridge';
+import {
+  legacyProjectlessWorkspaceId,
+  sharedProjectlessWorkspaceId,
+} from '../src/native-projectless';
 import { isWorkspaceDisplayName, maxWorkspaceNameBytes } from '../src/native-workspace-name-policy';
 import { backgroundItem } from './background-item.fixture';
 import { sessionChange } from './native-change.fixture';
@@ -413,6 +417,41 @@ test('workspace rename survives reopening Main and is scoped to a registered Wor
     for (const file of await readdir(directory)) await rm(join(directory, file));
     await rmdir(directory);
     await rmdir(root);
+  }
+});
+
+test('directory displays the current label for saved projectless workspace identities', async () => {
+  const port = client();
+  const savedName = '无项目会话';
+  const workspaces = [
+    { id: 'w', name: savedName, rootUri: 'file:///workspace' },
+    {
+      id: sharedProjectlessWorkspaceId,
+      name: savedName,
+      rootUri: 'file:///managed/projectless/shared',
+    },
+    {
+      id: legacyProjectlessWorkspaceId('00000000-0000-4000-8000-000000000001'),
+      name: savedName,
+      rootUri: 'file:///managed/projectless/legacy',
+    },
+  ] as const;
+  port.listAllWorkspaces = async () => [...workspaces];
+  const caller = new NativeCaller(port, () => {});
+  try {
+    await caller.invoke({ method: 'attach' });
+    const directory = await caller.invoke({ method: 'directory', generation: 1 });
+    const expected = [
+      workspaces[0],
+      { ...workspaces[1], name: '不关联项目' },
+      { ...workspaces[2], name: '不关联项目' },
+    ];
+    expect(directory).toMatchObject({ workspaces: expected });
+    expect(caller.state().directory?.workspaces).toEqual(expected);
+    expect(workspaces.map(({ name }) => name)).toEqual([savedName, savedName, savedName]);
+    expect(port.writes).toBe(0);
+  } finally {
+    await caller.close();
   }
 });
 

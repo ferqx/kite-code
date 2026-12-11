@@ -5,6 +5,7 @@ import {
   Cancel01Icon,
   Clock01Icon,
   CommentAdd01Icon,
+  ComputerIcon,
   Copy01Icon,
   Delete02Icon,
   Folder01Icon,
@@ -180,6 +181,7 @@ function useSidebarMenu(busy?: boolean, onVisibilityChange?: () => void) {
 const WorkspaceHeader = memo(function WorkspaceHeader(props: {
   id: string;
   label: string;
+  projectless?: boolean;
   muted?: boolean;
   state: WorkspaceSummary['state'];
   sessionCount: number;
@@ -233,10 +235,14 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
             onClick={props.onToggle}
             onContextMenu={openAtPointer}
           >
-            <HugeiconsIcon
-              data-icon={props.expanded ? 'folder-open' : 'folder-closed'}
-              icon={props.expanded ? Folder02Icon : Folder01Icon}
-            />
+            {props.projectless ? (
+              <HugeiconsIcon icon={ComputerIcon} aria-hidden="true" />
+            ) : (
+              <HugeiconsIcon
+                data-icon={props.expanded ? 'folder-open' : 'folder-closed'}
+                icon={props.expanded ? Folder02Icon : Folder01Icon}
+              />
+            )}
             <span className="nav-copy">
               <strong>{props.label}</strong>
             </span>
@@ -978,6 +984,7 @@ const Workspace = memo(function Workspace({
       <WorkspaceHeader
         id={workspace.id}
         label={workspace.label}
+        projectless={workspace.projectless}
         muted={workspace.muted}
         state={workspace.state}
         sessionCount={workspace.sessionCount}
@@ -999,7 +1006,7 @@ const Workspace = memo(function Workspace({
           </SidebarNavigationButton>
         )}
         <SessionList
-          label={workspace.projectless ? '无项目会话' : '当前项目会话'}
+          label={workspace.projectless ? `${workspace.label}的会话` : '当前项目会话'}
           onOpenFolder={props.onOpenFolder}
           busy={workspace.state === 'loading'}
           sessions={sessions}

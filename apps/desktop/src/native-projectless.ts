@@ -1,5 +1,5 @@
 export const projectlessDraftWorkspace = 'projectless';
-export const projectlessGroupLabel = '无项目会话';
+export const projectlessWorkspaceLabel = '不关联项目';
 export const sharedProjectlessWorkspaceId = 'projectless-shared';
 
 export function legacyProjectlessWorkspaceId(sessionId: string): string {

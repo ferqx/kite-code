@@ -534,8 +534,8 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
       await expect(editDialog.getByRole('textbox', { name: /名称/ })).toHaveValue('每周报告');
       const project = editDialog.getByRole('button', { name: '项目', exact: true });
       await project.click();
-      await page.getByRole('menuitemradio', { name: '不在项目中工作', exact: true }).click();
-      await expect(project).toHaveText('不在项目中工作');
+      await page.getByRole('menuitemradio', { name: '不关联项目', exact: true }).click();
+      await expect(project).toHaveText('不关联项目');
       await page.screenshot({ path: path.join(artifact, `scheduled-permissions-${platform}.png`) });
       await editDialog.getByRole('button', { name: '保存', exact: true }).click();
       await expect(editDialog).toHaveCount(0);
@@ -543,10 +543,10 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
       await more.press('Enter');
       await page.getByRole('menuitem', { name: '编辑', exact: true }).click();
       await expect(permissions).toHaveText('完全访问');
-      await expect(project).toHaveText('不在项目中工作');
+      await expect(project).toHaveText('不关联项目');
       await page.keyboard.press('Escape');
       await expect(more).toBeFocused();
-      await expect(card.getByText('不在项目中工作', { exact: true })).toBeVisible();
+      await expect(card.getByText('不关联项目', { exact: true })).toBeVisible();
 
       assert.deepEqual(errors, []);
       cases.push({ platform, sizes, permission: 'full' });

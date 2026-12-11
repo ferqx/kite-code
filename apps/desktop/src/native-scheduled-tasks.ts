@@ -5,6 +5,7 @@ import type {
 } from '@kite-ai/ui/desktop';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeDirectory } from './native-bridge';
+import { projectlessWorkspaceLabel } from './native-projectless';
 import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
 
 const readCompletionLimit = 512;
@@ -290,7 +291,7 @@ export function useNativeScheduledTasks(options: {
       prompt: task.prompt,
       workspaceLabel:
         task.workspaceId === null
-          ? '不在项目中工作'
+          ? projectlessWorkspaceLabel
           : (workspaces.find((workspace) => workspace.id === task.workspaceId)?.label ??
             '项目不可用'),
       scheduleLabel: `${task.schedule.frequency === 'daily' ? '每天' : task.schedule.frequency === 'weekdays' ? '工作日' : `每周${['日', '一', '二', '三', '四', '五', '六'][task.schedule.weekday ?? 0]}`} ${task.schedule.time}`,

@@ -1,5 +1,6 @@
 import {
-  Cancel01Icon,
+  Add01Icon,
+  ComputerIcon,
   Folder01Icon,
   GitBranchIcon,
   GitForkIcon,
@@ -22,6 +23,7 @@ import {
 import { Input } from './components/ui/input';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './components/ui/popover';
+import { Separator } from './components/ui/separator';
 import { Switch } from './components/ui/switch';
 import { Button } from './ui';
 
@@ -150,6 +152,8 @@ function ContextMenu(props: {
   );
 }
 
+const projectlessLabel = '不关联项目';
+
 /** The same registered-project selector is used by new conversations and scheduled work. */
 export function ProjectSelector(props: {
   projects: readonly { id: string; label: string }[];
@@ -162,8 +166,9 @@ export function ProjectSelector(props: {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const label = props.projectless?.selected
-    ? '不在项目中工作'
+    ? projectlessLabel
     : (props.projects.find((project) => project.id === props.value)?.label ?? '选择项目');
+  const icon = props.projectless?.selected ? undefined : Folder01Icon;
   const query = search.trim().toLocaleLowerCase();
   const matches = props.projects.filter((project) =>
     project.label.toLocaleLowerCase().includes(query),
@@ -185,9 +190,7 @@ export function ProjectSelector(props: {
               aria-label="项目"
               title={label}
               disabled={props.disabled}
-              leading={
-                <HugeiconsIcon icon={props.projectless?.selected ? Cancel01Icon : Folder01Icon} />
-              }
+              leading={icon && <HugeiconsIcon icon={icon} aria-hidden="true" />}
             >
               {label}
             </PillSelectTrigger>
@@ -217,33 +220,39 @@ export function ProjectSelector(props: {
                 }}
               />
             </div>
-            <div data-slot="selection-menu-viewport">
-              {matches.map((project) => (
-                <button
-                  key={project.id}
-                  type="button"
-                  className="selection-option context-menu-item project-search-option"
-                  title={project.label}
-                  aria-pressed={props.value === project.id}
-                  disabled={props.disabled}
-                  onClick={() => {
-                    setOpen(false);
-                    props.onChange(project.id);
-                  }}
-                >
-                  <span>{project.label}</span>
-                  {props.value === project.id && (
-                    <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
+            <Separator className="selection-divider" />
+            {(matches.length > 0 || query) && (
+              <>
+                <div data-slot="selection-menu-viewport">
+                  {matches.map((project) => (
+                    <button
+                      key={project.id}
+                      type="button"
+                      className="selection-option context-menu-item project-search-option"
+                      title={project.label}
+                      aria-pressed={props.value === project.id}
+                      disabled={props.disabled}
+                      onClick={() => {
+                        setOpen(false);
+                        props.onChange(project.id);
+                      }}
+                    >
+                      <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
+                      <span>{project.label}</span>
+                      {props.value === project.id && (
+                        <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
+                      )}
+                    </button>
+                  ))}
+                  {query && !matches.length && (
+                    <p className="project-search-empty" role="status">
+                      没有匹配的项目
+                    </p>
                   )}
-                </button>
-              ))}
-              {query && !matches.length && (
-                <p className="project-search-empty" role="status">
-                  没有匹配的项目
-                </p>
-              )}
-            </div>
-            <div className="selection-divider" />
+                </div>
+                <Separator className="selection-divider" />
+              </>
+            )}
             <button
               type="button"
               className="selection-option context-menu-item project-search-option"
@@ -253,7 +262,8 @@ export function ProjectSelector(props: {
                 props.onAddProject?.();
               }}
             >
-              添加项目…
+              <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+              <span>添加项目…</span>
             </button>
             {props.projectless && (
               <button
@@ -266,7 +276,8 @@ export function ProjectSelector(props: {
                   props.projectless?.onSelect();
                 }}
               >
-                <span>不在项目中工作</span>
+                <HugeiconsIcon icon={ComputerIcon} aria-hidden="true" />
+                <span>{projectlessLabel}</span>
                 {props.projectless.selected && (
                   <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
                 )}
@@ -280,11 +291,11 @@ export function ProjectSelector(props: {
     <ContextMenu
       name="项目"
       label={label}
-      icon={props.projectless?.selected ? Cancel01Icon : Folder01Icon}
+      icon={icon}
       selected={props.projectless?.selected ? '' : props.value}
       options={[
         ...props.projects.map((project) => ({ value: project.id, label: project.label })),
-        ...(props.projectless ? [{ value: '', label: '不在项目中工作' }] : []),
+        ...(props.projectless ? [{ value: '', label: projectlessLabel }] : []),
       ]}
       singleLine
       disabled={!!props.disabled}

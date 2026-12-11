@@ -532,7 +532,7 @@ function fixture(
         if (options.projectless && input.creation.workspaceId.startsWith('projectless-')) {
           projectlessWorkspaces.set(input.creation.sessionId, {
             id: input.creation.workspaceId,
-            name: '无项目会话',
+            name: '不关联项目',
             rootUri: 'file:///managed/projectless/shared',
           });
           publishDirectory = true;
@@ -10266,9 +10266,12 @@ test('projectless selection preserves the draft, retries its original first conv
         f.host.activeElement === f.input() ||
         f.host.activeElement?.getAttribute('data-model-trigger') === 'true',
     );
+    const project = () => f.host.querySelector('button[aria-label="项目"]');
+    expect(project()?.querySelectorAll('.pill-select-leading').length).toBe(1);
     await f.click('项目');
-    await f.click('不在项目中工作');
-    expect(f.host.querySelector('button[aria-label="项目"]')?.textContent).toBe('不在项目中工作');
+    await f.click('不关联项目');
+    expect(project()?.textContent).toBe('不关联项目');
+    expect(project()?.querySelectorAll('.pill-select-leading').length).toBe(0);
     expect(f.host.querySelector('[aria-label="分支"]')).toBeNull();
     expect(promptValue(f.input())).toBe('独立工作目录里的首条消息');
     expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
@@ -10282,15 +10285,18 @@ test('projectless selection preserves the draft, retries its original first conv
     expect(accepted.creation).toEqual(failed.creation);
     expect(accepted.intent.commandId).not.toBe(failed.intent.commandId);
     await f.until(() => f.selected() === accepted.creation.sessionId);
-    await f.until(() => !!f.host.querySelector('[aria-label="无项目会话"] .session-row'));
-    expect(f.host.querySelector('[aria-label="无项目会话"] .session-row.selected')).not.toBeNull();
+    const sessionRows = '[aria-label="不关联项目的会话"] .session-row';
+    await f.until(() => !!f.host.querySelector(sessionRows));
+    expect(f.host.querySelectorAll(`${sessionRows}.selected`).length).toBe(1);
+    expect(
+      f.host.querySelector('.workspace-group[data-workspace-id="projectless"] .space-row')
+        ?.textContent,
+    ).toBe('不关联项目');
     expect(f.host.body.textContent).toContain('独立工作目录里的首条消息');
 
     await f.reconnect();
     await f.until(
-      () =>
-        f.selected() === accepted.creation.sessionId &&
-        !!f.host.querySelector('[aria-label="无项目会话"] .session-row'),
+      () => f.selected() === accepted.creation.sessionId && !!f.host.querySelector(sessionRows),
     );
     expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(2);
   } finally {
@@ -10306,7 +10312,7 @@ test('an empty desktop project list makes projectless preparation the default', 
   });
   try {
     await act(async () => f.root.render(<NativeDesktop />));
-    expect(f.host.querySelector('button[aria-label="项目"]')?.textContent).toBe('不在项目中工作');
+    expect(f.host.querySelector('button[aria-label="项目"]')?.textContent).toBe('不关联项目');
     expect(f.host.querySelector('.new-conversation-welcome h1')?.textContent).toBe(
       '今天想完成什么？',
     );

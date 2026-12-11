@@ -387,7 +387,9 @@ test('a projectless host can create a task without any registered project', asyn
       onClose={() => {}}
     />,
   );
-  expect(document.querySelector('button[aria-label="项目"]')?.textContent).toBe('不在项目中工作');
+  const project = document.querySelector('button[aria-label="项目"]');
+  expect(project?.textContent).toBe('不关联项目');
+  expect(project?.querySelectorAll('.pill-select-leading').length).toBe(0);
   await changeField('input[name="name"]', 'No project');
   await changeField('textarea[name="prompt"]', 'Review');
   await submit();

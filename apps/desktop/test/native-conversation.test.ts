@@ -1565,7 +1565,7 @@ test('projectless first sends share one directory and a retry or fresh caller ke
           expect.objectContaining({ id: secondId, workspaceId }),
         ]),
         workspaces: expect.arrayContaining([
-          { id: workspaceId, rootUri: pathToFileURL(path).href, name: '无项目会话' },
+          { id: workspaceId, rootUri: pathToFileURL(path).href, name: '不关联项目' },
         ]),
       });
       expect(await Bun.file(join(path, 'marker.txt')).text()).toBe('original directory');

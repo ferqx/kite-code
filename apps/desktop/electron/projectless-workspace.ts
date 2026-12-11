@@ -5,7 +5,7 @@ import { type AgentClient, ClientError } from '@kite-ai/client';
 import {
   isProjectlessWorkspace,
   legacyProjectlessWorkspaceId,
-  projectlessGroupLabel,
+  projectlessWorkspaceLabel,
   sharedProjectlessWorkspaceId,
 } from '../src/native-projectless';
 
@@ -58,7 +58,7 @@ export async function registerProjectlessWorkspace(
       expectedStoreId,
       id: workspaceId,
       rootUri,
-      name: projectlessGroupLabel,
+      name: projectlessWorkspaceLabel,
     });
     check();
     if (workspace.id !== workspaceId || workspace.rootUri !== rootUri)

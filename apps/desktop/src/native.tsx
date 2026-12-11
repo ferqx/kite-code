@@ -202,7 +202,7 @@ import {
   isProjectlessWorkspace,
   preparationWorkspaceId,
   projectlessDraftWorkspace,
-  projectlessGroupLabel,
+  projectlessWorkspaceLabel,
   sharedProjectlessWorkspaceId,
 } from './native-projectless';
 import { nativeReadDeadline } from './native-read-deadline';
@@ -9923,7 +9923,7 @@ function NativeDesktopContent({
           ...projects,
           {
             id: projectlessDraftWorkspace,
-            label: projectlessGroupLabel,
+            label: projectlessWorkspaceLabel,
             projectless: true,
             sessions,
             sessionCount: sessions.length,
