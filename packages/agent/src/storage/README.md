@@ -10,6 +10,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 会话可读资格与首轮执行资格独立。Runtime 启动 Run 时在同一事务接管原消息 ID 和创建时间，并分配新的上下文序号，保证启动前固定的模型上下文上界不会读到该消息。创建失败后，原消息保留原 ID、正文和已核验的附件引用，历史继续可读。它保持无 Run，模型上下文与新 Run 接管均排除该消息。迟到的停止请求保持原失败结果和原因。首轮移交前主动取消会在记录取消的同一事务撤回公开消息、清除正文和附件引用，并通过原消息游标发布移除。失败或取消一经记录，新的发送可立即在同一会话保存独立的消息和 Command，使用新的候选目录。旧记录沿原有的历史可见范围读取。[Store 回归](../../test/isolated/storage/startup-worktree.test.ts)
 
+继续使用原项目时，同一取消事务先固定原尝试及唯一的续发 Command，并保留原消息等待接管。已经移交的记录直接返回原结果。续发单独按来源根准备文件，受理事务校验当前信任、原正文和已准备的文件，再开放普通会话；Run 仍以原消息 ID 写入上下文。清理可先完成或继续在后台运行，均保留已作出的切换决定。确认无法续发时撤回等候消息，开放普通会话供草稿重新发送。[Store 回归](../../test/isolated/storage/startup-worktree.test.ts)
+
 [受支持迁移](migrations/0007-startup-worktree-cancellation-retry.sql)让进入回收的尝试释放会话的首发准备名额，同时保留旧 Command 对原目录和回收的所有权。可绑定的尝试在同一会话中仍保持唯一。占用快照分别保留新旧候选目标，隔离其附件工作副本。已结算记录退出后台回收，可保存内部资源保留回执。Store major 保持 1。[配套 Service 回收](../../../../apps/service/README.md#会话执行工作树)
 
 [执行根 owner](sqlite/session-execution-root.ts)保留 Session 的逻辑 `workspaceId`、父子关系与共享 Workspace 不变，在私有 `extension_record` 的 `host.session-execution-root`／`scope_kind=host` 保存每个 Session 的 current、历史 epoch、原 Tool preparation 与 activation receipt。普通 Extension 的 session records 无权写该 scope。没有新增表、baseline 修改、迁移或 Store 格式升级；没有记录的旧 Session 只读解释为 Workspace 根、epoch `0`、未钉住的物理身份，读取不写历史或推进游标。

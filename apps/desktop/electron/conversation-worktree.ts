@@ -1,3 +1,4 @@
+import { startupWorktreeContinuedLocally } from '@kite-ai/agent/storage';
 import { type AgentClient, ClientError, type StartCommandRequest } from '@kite-ai/client';
 import type {
   StartupWorktreeAttemptView,
@@ -7,7 +8,12 @@ import type {
 import type { NativeConversationResult, NativeRequest, NativeState } from '../src/native-bridge';
 import { callerDigest, type NativeCallerJournal } from './caller-journal';
 import { inputFileImportId, worktreeAttachmentId } from './input-files';
-import type { NativeWorktreeStart, PrivateData } from './private-data';
+import {
+  type NativeWorktreeStart,
+  type PrivateData,
+  type StoredNativeWorktreeStart,
+  worktreeContinuationPrefix,
+} from './private-data';
 
 type Send = Extract<NativeRequest, { method: 'conversation.send' }>;
 type WorktreeRow = NonNullable<NativeState['conversationWorktrees']>[number];
@@ -30,6 +36,7 @@ function definitive(error: unknown) {
     'startup_worktree_unavailable',
     'network_outcome_unknown',
     'service_draining',
+    'runtime_draining',
     'data_unavailable',
     'connection_superseded',
     'native_generation_changed',
@@ -47,6 +54,10 @@ function errorCode(error: unknown) {
 
 function pendingFileImports(entry: NativeWorktreeStart) {
   return !!entry.request.fileIds?.length && !entry.fileImportsReleased;
+}
+
+function workspaceContinuation({ expectedStoreId, commandId }: Send['intent']) {
+  return { commandId: worktreeContinuationPrefix + callerDigest([expectedStoreId, commandId]) };
 }
 
 function worktreeOutcome(row: StartupWorktreeAttemptView | undefined) {
@@ -70,7 +81,7 @@ function originalAttempt(entry: NativeWorktreeStart, row: StartupWorktreeAttempt
 
 /** Owns the Main-side staging journal. After submission the paired Service owns all writes. */
 export class NativeConversationWorktrees {
-  private readonly records = new Map<string, NativeWorktreeStart>();
+  private readonly records = new Map<string, StoredNativeWorktreeStart>();
   private readonly results = new Map<string, NativeConversationResult>();
   private readonly observed = new Map<string, StartupWorktreeAttemptView>();
   private readonly advancing = new Map<string, Promise<void>>();
@@ -82,7 +93,10 @@ export class NativeConversationWorktrees {
   private readonly port: StartupWorktreePort;
   private readonly data: () => PrivateData;
   private readonly journal: () => NativeCallerJournal;
-  private readonly prepare: (value: NativeWorktreeStart) => Promise<StartCommandRequest>;
+  private readonly prepare: (
+    value: NativeWorktreeStart,
+    commandId?: string,
+  ) => Promise<StartCommandRequest>;
   private readonly notify: () => void;
   private readonly abort = new AbortController();
 
@@ -91,7 +105,7 @@ export class NativeConversationWorktrees {
     port: StartupWorktreePort,
     data: () => PrivateData,
     journal: () => NativeCallerJournal,
-    prepare: (value: NativeWorktreeStart) => Promise<StartCommandRequest>,
+    prepare: (value: NativeWorktreeStart, commandId?: string) => Promise<StartCommandRequest>,
     notify: () => void,
   ) {
     this.client = client;
@@ -123,8 +137,7 @@ export class NativeConversationWorktrees {
   private save(value: NativeWorktreeStart) {
     const data = this.data();
     if (!data.saveWorktreeStart) throw new ClientError('draft_storage_unavailable');
-    data.saveWorktreeStart(value);
-    this.records.set(value.request.intent.commandId, value);
+    this.records.set(value.request.intent.commandId, data.saveWorktreeStart(value));
   }
 
   get busy() {
@@ -149,7 +162,8 @@ export class NativeConversationWorktrees {
     return [...this.records.values()].some(
       (entry) =>
         !entry.settled &&
-        !worktreeOutcome(this.observed.get(entry.request.intent.commandId)) &&
+        (entry.continuation ||
+          !worktreeOutcome(this.observed.get(entry.request.intent.commandId))) &&
         (entry.request.creation.sessionId === sessionId ||
           (preparationRevision !== undefined &&
             entry.request.attachmentSessionId === undefined &&
@@ -157,28 +171,47 @@ export class NativeConversationWorktrees {
     );
   }
 
-  private status(
+  private worktree(
     row: StartupWorktreeAttemptView | undefined,
     entry?: NativeWorktreeStart,
-  ): WorktreeRow['status'] {
-    if (row?.phase === 'accepted') return 'created';
-    return worktreeOutcome(row) ?? entry?.terminal ?? (entry?.cancel ? 'cancelling' : 'creating');
+  ): NonNullable<NativeConversationResult['worktree']> {
+    const continuing =
+      row?.continuationCommandId ??
+      (!row || row.phase === 'reserved' || row.phase === 'creating'
+        ? entry?.continuation?.commandId
+        : undefined);
+    const switched =
+      !!continuing && (entry?.settled ?? row?.code === startupWorktreeContinuedLocally);
+    return {
+      branch: row?.branch ?? row?.startBranch ?? entry?.request.worktree?.branch ?? 'HEAD',
+      status: continuing
+        ? switched
+          ? 'cancelled'
+          : 'cancelling'
+        : row?.phase === 'accepted'
+          ? 'created'
+          : (worktreeOutcome(row) ??
+            entry?.terminal ??
+            (entry?.cancel ? 'cancelling' : 'creating')),
+      ...(continuing && {
+        continuation: { commandId: continuing, ...(switched && { switched: true }) },
+      }),
+    };
   }
 
   private publish(entry: NativeWorktreeStart, receipt?: NativeConversationResult['input']) {
     const id = entry.request.intent.commandId;
     const row = this.observed.get(id);
-    const status = this.status(row, entry);
-    const worktree = {
-      status,
-      branch: row?.branch ?? row?.startBranch ?? entry.request.worktree?.branch ?? 'HEAD',
-    };
-    const failed = status === 'failed' || status === 'cancelled' || receipt?.phase === 'rejected';
+    const worktree = this.worktree(row, entry);
+    const { status, continuation } = worktree;
+    const failed = continuation
+      ? !!continuation.switched && (!!entry.continuation?.failure || receipt?.phase === 'rejected')
+      : status === 'failed' || status === 'cancelled' || receipt?.phase === 'rejected';
     const result: NativeConversationResult = {
       kind: 'conversation',
       commandId: id,
-      stage: status === 'created' ? 'input' : 'create',
-      phase: failed ? 'failed' : receipt ? 'accepted' : 'sending',
+      stage: status === 'created' || continuation?.switched ? 'input' : 'create',
+      phase: failed ? 'failed' : receipt || continuation?.switched ? 'accepted' : 'sending',
       worktree,
       ...(row
         ? {
@@ -189,10 +222,13 @@ export class NativeConversationWorktrees {
           }
         : {}),
       ...(receipt ? { input: receipt } : {}),
-      code:
-        entry.failure ??
-        row?.code ??
-        (status === 'cancelled' ? 'conversation_worktree_cancelled' : receipt?.error),
+      code: continuation
+        ? continuation.switched
+          ? (entry.continuation?.failure ?? receipt?.error)
+          : undefined
+        : (entry.failure ??
+          row?.code ??
+          (status === 'cancelled' ? 'conversation_worktree_cancelled' : receipt?.error)),
     };
     this.results.set(id, result);
     return result;
@@ -205,6 +241,7 @@ export class NativeConversationWorktrees {
     return {
       result,
       draft,
+      draftIdentity: { id: draft.id, revision: draft.revision },
       creation: request.creation,
       worktree: request.worktree ?? {},
       attachmentSessionId: request.attachmentSessionId,
@@ -223,16 +260,27 @@ export class NativeConversationWorktrees {
     NativeState,
     'conversationWorktrees' | 'worktreePreparation' | 'worktreePreparations'
   > {
-    const rows: WorktreeRow[] = [...this.observed.values()].map((value) => ({
-      commandId: value.commandId,
-      sessionId: value.sessionId,
-      workspaceId: value.workspaceId,
-      branch: value.branch ?? value.startBranch ?? 'HEAD',
-      status: this.status(value, this.records.get(value.commandId)),
-      ...(value.phase === 'creating' && { requestSubmitted: true }),
-      ...(value.gitCommands && { gitCommands: value.gitCommands }),
-      reason: this.results.get(value.commandId)?.code ?? value.code,
-    }));
+    const rows: WorktreeRow[] = [...this.observed.values()].map((value) => {
+      const entry = this.records.get(value.commandId);
+      const worktree = this.worktree(value, entry);
+      // A local preparation rejection leaves the saved message without attachment references.
+      const failedImages =
+        worktree.status === 'failed' && entry?.failure
+          ? entry.frozenAttachmentItems
+              ?.filter((item) => item.kind === 'image')
+              .map(({ name }) => ({ name }))
+          : undefined;
+      return {
+        commandId: value.commandId,
+        sessionId: value.sessionId,
+        workspaceId: value.workspaceId,
+        ...worktree,
+        ...(value.phase === 'creating' && { requestSubmitted: true }),
+        ...(value.gitCommands && { gitCommands: value.gitCommands }),
+        ...(failedImages?.length && { failedImages }),
+        reason: this.results.get(value.commandId)?.code ?? value.code,
+      };
+    });
     const records = [...this.records.values()];
     for (const [index, entry] of records.entries()) {
       const { creation, intent } = entry.request;
@@ -282,7 +330,7 @@ export class NativeConversationWorktrees {
   send(input: Send): NativeConversationResult {
     this.load();
     const request = worktreeJSON(input);
-    const { creation, intent, preparationRevision } = request;
+    const { creation, intent, preparationRevision, continueFromWorktreeFailure } = request;
     const previous = this.records.get(intent.commandId);
     if (previous) {
       if (callerDigest(previous.request) !== callerDigest(request))
@@ -297,18 +345,19 @@ export class NativeConversationWorktrees {
       this.blocksSend(creation.sessionId, bound ? undefined : preparationRevision)
     )
       throw new ClientError('conversation_submission_pending');
-    if (bound) {
+    if (bound || continueFromWorktreeFailure) {
       const prior = [...this.records.values()]
         .reverse()
         .find((entry) => entry.request.creation.sessionId === creation.sessionId);
       const observed = prior && this.observed.get(prior.request.intent.commandId);
+      const outcome = observed ? worktreeOutcome(observed) : prior?.terminal;
       if (
-        request.attachmentSessionId !== creation.sessionId ||
         !prior ||
-        !observed ||
-        !originalAttempt(prior, observed) ||
-        !worktreeOutcome(observed) ||
-        callerDigest(prior.request.creation) !== callerDigest(creation)
+        callerDigest(prior.request.creation) !== callerDigest(creation) ||
+        (observed && (!originalAttempt(prior, observed) || observed.continuationCommandId)) ||
+        (bound && (request.attachmentSessionId !== creation.sessionId || !observed || !outcome)) ||
+        (continueFromWorktreeFailure &&
+          (prior.request.intent.commandId !== continueFromWorktreeFailure || outcome !== 'failed'))
       )
         throw new ClientError('conversation_original_unresolved');
     }
@@ -343,7 +392,11 @@ export class NativeConversationWorktrees {
     const draft = worktreeJSON(
       bound ? original : data.save(scope, data.read(scope).revision, text),
     );
-    const entry: NativeWorktreeStart = { request, draft };
+    const entry: NativeWorktreeStart = {
+      request,
+      draft,
+      ...(continueFromWorktreeFailure && { continuation: workspaceContinuation(intent) }),
+    };
     this.save(entry);
     const result = this.publish(entry);
     this.refresh();
@@ -357,7 +410,7 @@ export class NativeConversationWorktrees {
     return result;
   }
 
-  cancel(commandId: string): NativeConversationResult {
+  cancel(commandId: string, continueInWorkspace?: true): NativeConversationResult {
     this.load();
     const entry = this.records.get(commandId);
     if (!entry) throw new ClientError('caller_intent_missing');
@@ -366,14 +419,18 @@ export class NativeConversationWorktrees {
     if (
       entry.terminal ||
       entry.cancel ||
+      entry.continuation ||
       entry.failure ||
+      (continueInWorkspace && phase === 'accepted') ||
       phase === 'cleaning' ||
       phase === 'cancelling' ||
       phase === 'failed' ||
       phase === 'cancelled'
     )
       return this.publish(entry, input);
-    const updated = { ...entry, cancel: true };
+    const updated: NativeWorktreeStart = continueInWorkspace
+      ? { ...entry, continuation: workspaceContinuation(entry.request.intent) }
+      : { ...entry, cancel: true };
     this.save(updated);
     const result = this.publish(updated, input);
     this.refresh();
@@ -488,9 +545,12 @@ export class NativeConversationWorktrees {
     )
       row = { ...row, gitCommands: old.gitCommands, gitProgressRevision: old.gitProgressRevision };
     this.observed.set(row.commandId, row);
-    if (entry && (worktreeOutcome(row) || (entry.settled && entry.terminal))) {
+    if (
+      entry &&
+      (row.continuationCommandId || worktreeOutcome(row) || (entry.settled && entry.terminal))
+    ) {
       if (!this.results.get(row.commandId)?.creation) this.consumeInitialPreparation(entry);
-      this.publish(entry);
+      this.publish(entry, this.results.get(row.commandId)?.input);
     }
   }
 
@@ -514,7 +574,12 @@ export class NativeConversationWorktrees {
     const { attempts } = await this.port(
       entry.failure
         ? { operation: 'failPreparation', expectedStoreId, commandId, reason: entry.failure }
-        : { operation: 'cancel', expectedStoreId, commandId },
+        : {
+            operation: 'cancel',
+            expectedStoreId,
+            commandId,
+            ...(entry.continuation && { continuationCommandId: entry.continuation.commandId }),
+          },
     );
     if (this.closed || expectedStoreId !== this.storeId) return;
     const row = attempts.find((attempt) => attempt.commandId === commandId);
@@ -523,7 +588,7 @@ export class NativeConversationWorktrees {
     this.save({ ...this.records.get(commandId)!, cancelSent: true });
   }
 
-  private async releaseFileImports(entry: NativeWorktreeStart) {
+  private async releaseFileImports(entry: NativeWorktreeStart, deliveryCommandId?: string) {
     const { fileIds, creation, intent } = entry.request;
     const { sessionId, expectedStoreId } = creation;
     const signal = this.abort.signal;
@@ -533,7 +598,7 @@ export class NativeConversationWorktrees {
       const id = inputFileImportId(
         expectedStoreId,
         sessionId,
-        worktreeAttachmentId(intent.commandId, draftId),
+        worktreeAttachmentId(deliveryCommandId ?? intent.commandId, draftId),
       );
       const file = await this.client
         .getInputFileImport(sessionId, id, { signal })
@@ -565,15 +630,89 @@ export class NativeConversationWorktrees {
     if (this.closed || this.storeId !== expectedStoreId) return;
     if (row && !originalAttempt(entry, row))
       throw new ClientError('conversation_original_unresolved');
-    if (row?.phase === 'failed' || row?.phase === 'cancelled') await this.releaseFileImports(entry);
-    else if (row || entry.prepared) return;
+    if (row?.phase === 'failed' || row?.phase === 'cancelled') {
+      await this.releaseFileImports(entry);
+      if (entry.continuation?.failure)
+        await this.releaseFileImports(entry, entry.continuation.commandId);
+    } else if (row || entry.prepared) return;
     if (!this.closed && this.storeId === expectedStoreId) {
       this.save({ ...entry, fileImportsReleased: true });
     }
   }
 
+  private async advanceContinuation(entry: NativeWorktreeStart, row: StartupWorktreeAttemptView) {
+    const original = entry.request.intent.commandId;
+    const { expectedStoreId, sessionId } = entry.request.creation;
+    const scope = { expectedStoreId, commandId: original };
+    const active = () => !this.closed && this.storeId === expectedStoreId;
+    let continuation = entry.continuation!;
+    const continuationCommandId = continuation.commandId;
+    if (row.code !== startupWorktreeContinuedLocally) {
+      try {
+        let request: Omit<StartCommandRequest, 'expectedStoreId' | 'commandId'> | undefined;
+        if (!continuation.failure) {
+          const prepared =
+            continuation.prepared ?? worktreeJSON(await this.prepare(entry, continuationCommandId));
+          if (!active()) return;
+          if (!continuation.prepared) {
+            continuation = { ...continuation, prepared };
+            entry = { ...entry, continuation };
+            this.save(entry);
+          }
+          await this.journal().prepareWorktree(sessionId, prepared);
+          this.journal().releaseFirst(continuationCommandId);
+          if (!active()) return;
+          const { expectedStoreId: _store, commandId: _id, ...body } = prepared;
+          request = body;
+        }
+        const result = await this.port({
+          operation: 'continueInWorkspace',
+          ...scope,
+          continuationCommandId,
+          request,
+        });
+        if (!active()) return;
+        const confirmed = result.attempts.find((attempt) => originalAttempt(entry, attempt));
+        if (confirmed) this.observe(confirmed);
+        if (
+          confirmed?.code !== startupWorktreeContinuedLocally ||
+          confirmed.continuationCommandId !== continuationCommandId
+        )
+          return;
+      } catch (error) {
+        if (active() && !continuation.failure && definitive(error)) {
+          this.save({ ...entry, continuation: { ...continuation, failure: errorCode(error) } });
+        }
+        return;
+      }
+    }
+    let receipt: NativeConversationResult['input'];
+    if (!continuation.failure) {
+      const command = await this.journal().lookup(continuationCommandId);
+      if (!active() || command.status === 'accepted') return;
+      if (command.status === 'rejected')
+        continuation = { ...continuation, failure: 'conversation_continue_explicit' };
+      receipt = {
+        sessionId,
+        intent: { kind: 'run.start', expectedStoreId, commandId: continuationCommandId },
+        phase: command.status === 'applied' ? 'applied' : 'rejected',
+        command,
+      };
+    } else if (this.data().caller(continuationCommandId)) {
+      this.data().finishCaller(continuationCommandId, 'rejected');
+      this.data().clearCaller(continuationCommandId);
+    }
+    if (this.data().caller(original)) {
+      this.data().finishCaller(original, 'rejected');
+      this.data().clearCaller(original);
+    }
+    entry = { ...entry, continuation, settled: true, terminal: 'cancelled' };
+    this.save(entry);
+    this.publish(entry, receipt);
+  }
+
   private async advance(id: string) {
-    let entry = this.records.get(id)!;
+    let entry: NativeWorktreeStart = this.records.get(id)!;
     const { request } = entry;
     const creation = request.creation;
     const scope = { expectedStoreId: creation.expectedStoreId, commandId: id };
@@ -600,6 +739,7 @@ export class NativeConversationWorktrees {
         if (this.closed) return;
         entry = {
           ...this.records.get(id)!,
+          continuation: undefined,
           failure: errorCode(error),
           settled: true,
           terminal: 'failed',
@@ -621,14 +761,26 @@ export class NativeConversationWorktrees {
       this.notify();
     }
     if (
-      (entry.cancel || entry.failure) &&
+      (entry.cancel || entry.failure || entry.continuation) &&
       !entry.cancelSent &&
-      (row.phase === 'reserved' || row.phase === 'creating' || row.phase === 'accepted')
+      (row.phase === 'reserved' ||
+        row.phase === 'creating' ||
+        (row.phase === 'accepted' && !entry.continuation))
     ) {
       await this.forwardStop(entry);
       if (this.closed || this.storeId !== scope.expectedStoreId) return;
       entry = this.records.get(id)!;
       row = this.observed.get(id) ?? row;
+    }
+    if (entry.continuation) {
+      if (row.continuationCommandId === entry.continuation.commandId) {
+        await this.advanceContinuation(entry, row);
+        return;
+      }
+      if (row.phase === 'reserved' || row.phase === 'creating') return;
+      // The worktree or an earlier stop already won the Store transaction.
+      entry = { ...entry, continuation: undefined, cancelSent: undefined };
+      this.save(entry);
     }
     if (row.phase === 'cancelled' || row.phase === 'failed') {
       if (pendingFileImports(entry)) {
@@ -671,17 +823,17 @@ export class NativeConversationWorktrees {
       this.publish(entry, input);
       return;
     }
-    if (!entry.cancel && !entry.failure && row.phase === 'reserved') {
+    if (!entry.cancel && !entry.failure && !entry.continuation && row.phase === 'reserved') {
       try {
         const prepared = entry.prepared ?? worktreeJSON(await this.prepare(entry));
         if (this.closed) return;
         entry = { ...this.records.get(id)!, prepared };
         this.save(entry);
-        if (!entry.cancel && !this.closed) {
+        if (!entry.cancel && !entry.continuation && !this.closed) {
           await this.journal().prepareWorktree(creation.sessionId, prepared);
           this.journal().releaseFirst(id);
           entry = this.records.get(id)!;
-          if (!entry.cancel && !this.closed) {
+          if (!entry.cancel && !entry.continuation && !this.closed) {
             const { expectedStoreId: _storeId, commandId: _id, ...body } = prepared;
             const result = await this.port({ operation: 'submit', ...scope, request: body });
             for (const attempt of result.attempts) this.observe(attempt);
@@ -690,7 +842,7 @@ export class NativeConversationWorktrees {
       } catch (error) {
         if (!this.closed && definitive(error)) {
           entry = this.records.get(id)!;
-          if (!entry.cancel) {
+          if (!entry.cancel && !entry.continuation) {
             entry = { ...entry, failure: errorCode(error) };
             this.save(entry);
           }

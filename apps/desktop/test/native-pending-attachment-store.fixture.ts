@@ -843,7 +843,13 @@ try {
   const restoredStart = data.worktreeStarts!().find(
     (value) => value.request.intent.commandId === 'worktree-first',
   );
-  assert.deepEqual(restoredStart, start);
+  assert.ok(restoredStart);
+  const { frozenAttachmentItems, ...restoredIntent } = restoredStart;
+  assert.deepEqual(restoredIntent, start);
+  assert.deepEqual(
+    frozenAttachmentItems?.map(({ name }) => name),
+    [file.name],
+  );
   assert.deepEqual(
     Buffer.concat(data.attachments!.worktreeAttachments('worktree-first')[0]!.chunks!),
     bytes,

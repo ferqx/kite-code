@@ -667,6 +667,15 @@ test('a racing stop affects only the original accepted input and never rolls bac
       ownerId,
     });
     expect(committed.state).toBe('accepted');
+    expect(
+      await peer.cancelStartupWorktree({
+        ...attempt,
+        cancellationCommandId: 'local-after-handoff',
+        continueInWorkspace: true,
+      }),
+    ).toEqual(committed);
+    expect(await store.getCommand(attempt.commandId)).toMatchObject({ status: 'accepted' });
+    expect(await store.getCommand('local-after-handoff')).toBeNull();
     const stopped = await peer.cancelStartupWorktree({
       ...attempt,
       cancellationCommandId: 'cancel-accepted',
@@ -703,6 +712,95 @@ test('a racing stop affects only the original accepted input and never rolls bac
       epoch: '1',
       effectiveRootUri: ready.targetUri,
     });
+  } finally {
+    await peer.close();
+    await f.close();
+  }
+});
+
+test('continuing in the project fences the ready worktree and adopts the same first message', async () => {
+  const f = await fixture();
+  const peer = await openSqliteStore(f.options);
+  const { store, attempt, scope, source } = f;
+  const commandId = 'continue-in-project';
+  const local = {
+    ...attempt,
+    local: {
+      commandId,
+      input: { request, trustRevision: f.submit(attempt.commandId).trustRevision },
+    },
+  };
+  try {
+    await store.reserveStartupWorktree({ ...attempt, content: request.content });
+    const [authored] = await store.listMessages(scope.sessionId);
+    if (!authored) throw Error('missing authored message');
+    const ready = await f.ready(attempt.commandId);
+    const switching = await peer.cancelStartupWorktree({
+      ...attempt,
+      cancellationCommandId: commandId,
+      continueInWorkspace: true,
+    });
+    expect(switching).toMatchObject({ state: 'cleaning', cancellationCommandId: commandId });
+    expect(await store.listMessages(scope.sessionId)).toEqual([authored]);
+    expect(await store.getWorkingInputRoot({ ...scope, commandId })).toMatchObject({
+      rootUri: source.rootUri,
+    });
+    expect(
+      await store.acceptCommand({ ...scope, commandId, request }).catch((error) => error),
+    ).toMatchObject({
+      code: 'session_not_found',
+    });
+    expect(
+      await store
+        .commitStartupWorktree({ ...attempt, ownerId, expectedRevision: ready.revision })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'startup_worktree_changed' });
+    expect(
+      await store
+        .commitStartupWorktree({ ...local, local: { ...local.local, commandId: 'other' } })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'startup_worktree_changed' });
+    expect(
+      await store
+        .commitStartupWorktree({
+          ...local,
+          local: {
+            commandId,
+            input: { ...local.local.input, request: { ...request, content: 'Changed' } },
+          },
+        })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'command_conflict' });
+    const completed = await peer.commitStartupWorktree(local);
+    expect(await store.commitStartupWorktree(local)).toEqual(completed);
+    expect(await store.getCommand(attempt.commandId)).toBeNull();
+    expect(await store.getCommand(commandId)).toMatchObject({ status: 'accepted' });
+    expect(await store.getSessionExecutionRoot({ sessionId: scope.sessionId })).toMatchObject({
+      epoch: '0',
+      effectiveRootUri: source.rootUri,
+    });
+    expect(await store.listMessages(scope.sessionId)).toHaveLength(1);
+    const owner = (await store.acquireSessionOwner(scope.sessionId, 'runtime-owner'))!;
+    const run = await store.startRun({ ...scope, commandId, owner, configuration: {} });
+    const message = {
+      id: authored.id,
+      createdAt: authored.createdAt,
+      content: authored.content,
+      runId: run.id,
+      originCommandId: commandId,
+      sourceIds: [commandId],
+    };
+    expect(await store.listMessages(scope.sessionId)).toEqual([expect.objectContaining(message)]);
+    expect((await store.getModelContext(scope)).messages).toEqual([
+      expect.objectContaining(message),
+    ]);
+    const settled = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: completed.revision,
+      change: { kind: 'settled', ownerId },
+    });
+    expect(settled).toMatchObject({ state: 'cancelled', code: completed.code });
+    expect(await store.commitStartupWorktree(local)).toEqual(settled);
   } finally {
     await peer.close();
     await f.close();

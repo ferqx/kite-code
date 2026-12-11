@@ -256,11 +256,19 @@ export class NativeCallerJournal {
   prepareWorktree(sessionId: string, raw: NativeCallerCommandRequest) {
     const original = this.data
       .worktreeStarts?.()
-      .find((value) => value.request.intent.commandId === raw.commandId);
+      .find(
+        ({ request, continuation }) =>
+          request.intent.commandId === raw.commandId || continuation?.commandId === raw.commandId,
+      );
+    const prepared =
+      original?.continuation?.commandId === raw.commandId
+        ? original.continuation.prepared
+        : original?.prepared;
     if (
-      !original?.prepared ||
+      !original ||
+      !prepared ||
       original.request.creation.sessionId !== sessionId ||
-      callerDigest(original.prepared) !== callerDigest(raw)
+      callerDigest(prepared) !== callerDigest(raw)
     )
       throw new ClientError('caller_intent_missing');
     return this.prepareIntent(sessionId, raw, nativeDraftProof(original.draft), {

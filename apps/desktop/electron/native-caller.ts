@@ -694,12 +694,13 @@ export class NativeCaller {
           (target) => this.admitOutputTarget(this.generation, target),
         ),
       startupWorktree,
-      async (request) => {
+      async (request, deliveryCommandId) => {
         if (!request.imageIds?.length && !request.fileIds?.length) return {};
         const { expectedStoreId, sessionId } = request.creation;
         const { commandId } = request.intent;
         const saved = this.requireAttachments().worktreeAttachments(commandId);
-        const originalId = (id: string) => worktreeAttachmentId(commandId, id);
+        const imageId = (id: string) => worktreeAttachmentId(commandId, id);
+        const fileId = (id: string) => worktreeAttachmentId(deliveryCommandId ?? commandId, id);
         const images = new NativeInputImages();
         const files = new NativeInputFiles();
         try {
@@ -708,7 +709,7 @@ export class NativeCaller {
             const owner = item.kind === 'image' ? images : files;
             owner.restore(
               {
-                id: originalId(item.id),
+                id: item.kind === 'image' ? imageId(item.id) : fileId(item.id),
                 name: item.name,
                 size: item.size!,
                 hash: item.hash!,
@@ -722,13 +723,13 @@ export class NativeCaller {
               this.client,
               expectedStoreId,
               sessionId,
-              request.imageIds?.map(originalId) ?? [],
+              request.imageIds?.map(imageId) ?? [],
             ),
             files.publish(
               this.client,
               expectedStoreId,
               sessionId,
-              request.fileIds?.map(originalId) ?? [],
+              request.fileIds?.map(fileId) ?? [],
             ),
           ]);
           return { images: publishedImages, files: publishedFiles };
@@ -5022,7 +5023,7 @@ export class NativeCaller {
       case 'conversation.cancel':
         if (!this.conversation.worktrees)
           throw new ClientError('conversation_worktree_unavailable');
-        result = this.conversation.worktrees.cancel(request.commandId);
+        result = this.conversation.worktrees.cancel(request.commandId, request.continueInWorkspace);
         break;
       case 'settings.providers.read':
         result = await this.providers.read();

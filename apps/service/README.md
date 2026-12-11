@@ -23,6 +23,8 @@
 
 首发私有回执的 `gitCommands` 读取同一尝试已冻结的提交和目标路径。登记和检出参数与 [Git worker](../../packages/agent/src/tools/git-worktree/git.ts) 共用构造逻辑。已有核验目录身份时才设置 `verified`，该字段独立于会话绑定结果。原工作进程活跃时，配套 Service 只读观察原门闩中的有界输出快照，连同快照修订通过同一主体的私有回执返回。在处置原进程门闩前，配套 Service 将该次创建的输出和实际退出码保存到原尝试。[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)
 
+同一主体的桌面私有通道可在首轮受理前为原尝试选择在当前项目继续。Store 先固定该决定及续发 Command，原 Git 按已受管的停止和回收路径执行。Service 在原项目执行根准备续发文件，Store 核对信任及准确原消息后受理续发，由普通 Run 接管原消息。Git 清理与续发独立；工作树已先受理时只返回原结果。续发准备确认失败时，桌面仍可进入同一普通会话并重新发送草稿。[Store 回归](../../packages/agent/test/isolated/storage/startup-worktree.test.ts)
+
 桌面双工作树变更沿同一私有通道的 `changes` 读取。Service 核对原主体、Store、Workspace、Session、已接纳尝试和首次绑定的目标。来源与目标分别核实持久目录身份及同一 Git 仓库的登记，返回经核实的路径及读取状态。恢复沿原物理目录和仓库身份，分支名称只供界面展示。该读取保持原执行根与权限流程。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
 
 首发移交前失败时，Service 保留用户消息及其已核验的附件引用。移交前明确取消时，Service 撤回该次消息。失败或取消写入 Store 后，原会话即可接受新消息。新的 Command 分配独立工作树目标和附件工作副本，移交后只把新的输入送入首轮。旧尝试继续按自身进程门闩、Git 登记、目录身份和占用回收。Main 的准备失败仅能结束仍处于预留阶段的准确尝试，并沿原失败结果回收资源。旧尝试正在停止或清理时，后续首发可在独立调度位置继续。仓库锁串行保护同一仓库的实际 Git 写入。[Store 执行根及首发尝试](../../packages/agent/src/storage/README.md#当前会话执行根)

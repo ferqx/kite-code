@@ -97,7 +97,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 `SessionSummary.worktreePreparation` 使用同一会话行的旋转图标反馈创建或正在取消，并提供对应无障碍描述。已有待输入和运行状态优先，整行仍可打开。[Native 首发工作树](../../apps/desktop/README.md#native-新对话准备与首次发送)
 
-[工作树准备工具行](src/desktop/WorktreePreparationActivity.tsx)沿用会话工具详情的展开控件。标题显示状态，默认展开的内容使用 Shell 输出样式，将 Git 命令、纯文本输出及退出码放在同一块日志里。输出保持原换行，标明截断或缺少退出结果。[Native 首发工作树](../../apps/desktop/README.md#native-新对话准备与首次发送)
+[工作树准备工具行](src/desktop/WorktreePreparationActivity.tsx)沿用会话工具详情的展开控件。失败摘要和错误代码在同一个日志框顶部依次显示，随详情一起展开和收起。已保存的 Git 命令、纯文本输出和退出码在框内可滚动查看，标明截断或缺少退出结果。宿主提供操作时，36px 高的胶囊按钮在展开内容底部靠右对齐，并排时留 8px 间距。创建中的按钮操作当前尝试，失败后的「重试」和「不在工作树上创建」提交当前输入表单，由提交按钮区分操作。[Native 首发工作树](../../apps/desktop/README.md#native-新对话准备与首次发送)
 
 会话的全选快捷键在焦点或选区位于终端时选择该终端文本。工作树日志及内联 Shell 使用 [useTerminalText](src/desktop/useTerminalText.ts) 保留选区内的文本，取消选择后呈现最新快照。Desktop 的后台 Shell 详情沿用同一行为。
 
@@ -374,7 +374,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 ## 原桌面展示层
 
-[新对话](src/desktop/NewConversation.tsx)在宿主为当前 Git 项目提供工作树选项时显示「更多设置」。工具栏分支和设置中的起始分支共用选择器，各自保留所选值。起始分支菜单将实际检出的分支合并到顶部的「当前分支」项，收起时显示分支名。设置内的悬停底色只绘制在可操作的选择框上，开关所在行保持透明，键盘聚焦显示描边。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题并收起输入框上方的新对话设置。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的创建进度、取消进度或结果。后台资源回收阶段沿用该次取消或失败结果。[Composer](src/desktop/Composer.tsx) 的「停止任务」交由宿主取消当前尝试。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/README.md#native-新对话准备与首次发送)负责。
+[新对话](src/desktop/NewConversation.tsx)在宿主为当前 Git 项目提供工作树选项时显示「更多设置」。工具栏分支和设置中的起始分支共用选择器，各自保留所选值。起始分支菜单将实际检出的分支合并到顶部的「当前分支」项，收起时显示分支名。设置内的悬停底色只绘制在可操作的选择框上，开关所在行保持透明，键盘聚焦显示描边。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题并收起输入框上方的新对话设置。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的创建进度、取消进度或结果，并在展开内容提供「取消」。后台资源回收阶段沿用该次取消或失败结果。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/README.md#native-新对话准备与首次发送)负责。
 
 [Conversation](src/desktop/Conversation.tsx) 的消息视口使用 shadcn/ui Message Scroller。启用窗口历史时，Conversation 测量已挂载的行并管理滚动留白，沿原消息身份恢复阅读位置。其他历史继续使用 Message Scroller 自带的内容容器，可通过 `content-visibility` 推迟已知行高的离屏布局。首次构建长历史先挂载近期条目，较早的条目以可中断的 React 更新逐批插入。插入时跟随最新内容的视口留在尾部，手动阅读时保持当前消息的位置。键盘全选及消息刻度可立即补齐尚未挂载的已读条目。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。实际窗口验证见 [Desktop owner](../../apps/desktop/README.md#大会话首次构建)。
 
@@ -488,7 +488,7 @@ Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源�
 
 2026-10-25，Windows x64／Bun1.4.3：原Native新对话整文件82项／1666断言、UI／Desktop类型检查和定向Biome通过。实际NativeDesktop／Composer与编译CSS在隔离浏览器逐步核对浅色打开→取消→深色重开→390px换行→确认：风险保持原生两项列表、文案完整，图标与标题计算色在浅色均为 `rgb(34,34,34)`、深色均为 `rgb(237,237,237)`；底部边框0px，内边距24px，窄窗弹窗358px且两侧16px，无横向溢出或页面错误。取消保留原审批方式，明确确认后更新原控件；原Full范围隔离、取消和门禁断言保持通过。模式图标调整后，同一整文件82项／1666断言与UI类型检查再次通过；浏览器补验深浅主题菜单、Full确认、确认后入口及重复选择，举手／终端盾牌／警告盾牌清晰，浅色图标、名称、说明均为 `rgb(180,83,9)`，深色入口图标与文字均为 `rgb(251,146,60)`；修正普通触发器样式覆盖后复验静态颜色，不重复弹出已选Full的确认。终端盾牌补验菜单与底部入口路径一致，重新打开菜单及重复选择保持原审批方式，页面无错误。此为隔离模拟Bridge下的实际生产组件及样式验证，未重验完整Electron安装版。
 
-共享 [Composer](src/desktop/Composer.tsx)把业务可用性与读取资格分开：`disabled`／动作禁用值表达真实业务状态，`readOnly` 与 `readGate` 表达范围交接及各动作尚未完成的读取。[ReadGate](src/desktop/ReadGate.tsx)由公共 Button 与 PromptEditor 消费，实际原生禁用和编辑器只读负责限制交互，视觉随业务状态变化。首发工作树创建时，宿主可让编辑器保持只读，并由进入 Composer 前的读取门禁和停止动作自身的资格共同决定能否停止。Composer 不再缓存最近控件外观，也不靠逐控件 CSS 覆盖透明度。空草稿、提交中、停止中与真实失败照常显示禁用；Enter、表单提交、附件及权限回调同样核当前门禁。切换范围、确认范围失效或权限读取未就绪会退休 Composer 持有的 Full 确认。已有会话由宿主根据原会话身份和权限观察维护确认。模型浮层也在读取门禁下关闭。`sessionLoading` 只描述普通读取状态，不授予资格。
+共享 [Composer](src/desktop/Composer.tsx)把业务可用性与读取资格分开：`disabled`／动作禁用值表达真实业务状态，`readOnly` 与 `readGate` 表达范围交接及各动作尚未完成的读取。[ReadGate](src/desktop/ReadGate.tsx)由公共 Button 与 PromptEditor 消费，实际原生禁用和编辑器只读负责限制交互，视觉随业务状态变化。首发工作树创建时，宿主可让编辑器保持只读。Composer 不再缓存最近控件外观，也不靠逐控件 CSS 覆盖透明度。空草稿、提交中、停止中与真实失败照常显示禁用；Enter、表单提交、附件及权限回调同样核当前门禁。切换范围、确认范围失效或权限读取未就绪会退休 Composer 持有的 Full 确认。已有会话由宿主根据原会话身份和权限观察维护确认。模型浮层也在读取门禁下关闭。`sessionLoading` 只描述普通读取状态，不授予资格。
 
 目录、[定时任务](src/desktop/ScheduledTasks.tsx)、[文件操作](src/desktop/FileChanges.tsx)及共享[模型输入](src/model-input.tsx)／[输出](src/model-output.tsx)读取不显示临时加载文案，忙碌由区域的 `aria-busy` 和原控件状态表达。定时任务与文件操作只在读取完成后展示空状态，已有内容仍可保留；附件准备期间保持原文件名和预览占位，不插入准备提示；普通文件的在途准备仅保留忙碌图标、无障碍名称与“取消添加”，发送门禁和取消信号保持，失败仍可见。会话原转圈及其无障碍名称保留。[Composer](src/desktop/Composer.tsx)可由宿主传入 `sendLoading` 控制发送按钮转圈、忙碌语义和默认标签，缺省沿用 `sending`。编辑、提交和停止控件继续根据原有操作状态判断。
 

@@ -370,6 +370,7 @@ export type NativeConversationResult = {
   worktree?: {
     branch: string;
     status: 'creating' | 'cancelling' | 'cleaning' | 'created' | 'cancelled' | 'failed';
+    continuation?: { commandId: string; switched?: true };
   };
   code?: string;
 };
@@ -630,6 +631,7 @@ export type NativeWorktreePreparation = {
   creation: NativeCreation['input'];
   worktree: { branch?: string };
   workspaceId: string;
+  draftIdentity?: Pick<NativeDraft, 'id' | 'revision'>;
   attachmentRevision?: number;
   attachmentSessionId?: string;
   hasAttachments?: boolean;
@@ -640,6 +642,7 @@ export type NativeState = {
     sessionId: string;
     workspaceId: string;
     requestSubmitted?: boolean;
+    failedImages?: readonly { name: string }[];
     gitCommands?: {
       readonly add: readonly string[];
       readonly checkout: readonly string[];
@@ -987,9 +990,15 @@ export type NativeRequest =
       fileIds?: readonly string[];
       targetBranch?: string;
       worktree?: { branch?: string };
+      continueFromWorktreeFailure?: string;
     }
   | { method: 'conversation.lookup'; generation: number; commandId: string }
-  | { method: 'conversation.cancel'; generation: number; commandId: string }
+  | {
+      method: 'conversation.cancel';
+      generation: number;
+      commandId: string;
+      continueInWorkspace?: true;
+    }
   | { method: 'settings.providers.read'; generation: number }
   | { method: 'settings.providers.close'; generation: number }
   | {

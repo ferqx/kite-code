@@ -2215,13 +2215,23 @@ Windows 的 Git 摘要与变更详情支持默认根下新建的检出目录和�
 
 Windows x64 的隔离 Electron 窗口用真实 Git 和本机模拟模型核对首发、取消、重发、消息接管与重载。两次成功检出均直接登记在默认根，取消的目标已清理。原实窗脚本在快速切到空仓库时观察到工作树开关沿用先前状态，路径专项在显式关闭开关后继续。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [Service 取消与重启恢复](../service/test/isolated/desktop-startup-worktree.test.ts)
 
-配套 Service 在工作树开始创建前保存并发表真实会话和用户消息。Main 取得准确创建回执后立即通知 Renderer，随后准备附件并递交工作树申请。Renderer 打开该真实会话，收起新对话设置，沿原发送命令接管气泡，并在其后展示[工作树工具行](../../packages/ui/src/desktop/WorktreePreparationActivity.tsx)。首轮启动时沿用消息 ID。输入区的「停止任务」以本次命令为唯一目标。首轮已经受理时，配套 Service 按原命令停止该输入或轮次。移交前失败保留原用户消息，按原 Command 将失败工具行放在消息下方。主动取消仍撤回该次消息。两种情况均保留可编辑草稿及后续编辑。失败或主动取消经 Store 确认后，Main 即发表对应结果并允许同一会话发送新 Command。新命令使用独立目录，旧尝试继续按原 Command 停止和回收。工具行历史按同一 Store／Session 查回。全局和项目的新对话入口打开独立准备页，首次发送按目标会话受理。旧尝试的资源回收可与同会话的重发或另一会话的首发同时继续。后台回执绑定原命令，回到任一准备会话时按会话取得其原草稿、创建进度和停止目标。
+配套 Service 在工作树开始创建前保存并发表真实会话和用户消息。Main 取得准确创建回执后立即通知 Renderer，随后准备附件并递交工作树申请。Renderer 打开该真实会话，收起新对话设置，沿原发送命令接管气泡，并在其后展示[工作树工具行](../../packages/ui/src/desktop/WorktreePreparationActivity.tsx)。首轮启动时沿用消息 ID。工作树工具行展开内容中的「取消」以本次命令为唯一目标。首轮已经受理时，配套 Service 按原命令停止该输入或轮次。移交前失败保留原用户消息，按原 Command 将失败工具行放在消息下方。主动取消仍撤回该次消息。两种情况均保留可编辑草稿及后续编辑。失败或主动取消经 Store 确认后，Main 即发表对应结果并允许同一会话发送新 Command。新命令使用独立目录，旧尝试继续按原 Command 停止和回收。工具行历史按同一 Store／Session 查回。全局和项目的新对话入口打开独立准备页，首次发送按目标会话受理。旧尝试的资源回收可与同会话的重发或另一会话的首发同时继续。后台回执绑定原命令，回到任一准备会话时按会话取得其原草稿、创建进度和停止目标。
 
 Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次命令派生的原导入身份查回并释放仍处于暂存状态的文件。网络回执不完整时沿原记录自动复核。草稿仍持有原附件内容，重发时以新的命令重新暂存。原已绑定输入沿已有会话记录保留。[Main 回归](test/native-conversation-worktree.test.ts)
 
+Main 按原尝试发布图片。组合上传 ID 超过接口的 100 字符上限时，使用 Store、Session 和原附件身份派生的固定长度摘要。同一次尝试重新准备时使用相同的上传 ID，用户重发使用新尝试的身份。Renderer 优先使用会话消息上的已保存图片引用。Main 在首条消息准备失败时，从原尝试已冻结的附件记录提供文件名，Renderer 将对应的等待卡片结算为「图片未保存」。[图片上传](electron/input-images.ts) · [首发工作树实窗](test/native-startup-worktree-electron-runner.fixture.ts)
+
 [目录投影](src/native-presentation.ts)按当前 Store、项目与会话归属显示 Main 已观察到的工作树创建和取消进度，独立于正文选择。创建确认、失败或取消后撤下准备状态。首轮的运行状态沿用原会话目录。连接不可用时暂停创建指示，恢复后按当时的准备记录显示。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [客户端 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)
 
-[工作树详情投影](src/native-worktree-preparation.ts)在同一 Command 的工具行内更新创建状态和 Git 日志。Main 沿原回执刷新读取实时快照和已保存输出。同一尝试修订内，较旧的输出快照不覆盖较新的日志。Renderer 展示同一块可滚动纯文本日志，停在末尾时跟随更新，向上阅读时保持位置。详情默认展开，可手动收起，原行更新保留展开状态。[客户端 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)
+[工作树详情投影](src/native-worktree-preparation.ts)在同一 Command 的工具行内更新创建状态和 Git 日志。失败摘要沿原尝试的 Git 退出记录或已核实的错误代码生成，在日志框顶部与错误代码一起显示。Main 沿原回执刷新读取实时快照和已保存输出。同一尝试修订内，较旧的输出快照不覆盖较新的日志。Renderer 在同一框内提供可滚动的纯文本 Git 日志，停在末尾时跟随更新，向上阅读时保持位置。详情默认展开，收起时一并隐藏失败摘要、错误代码和日志，原行更新保留展开状态。
+
+原会话仍处于首发工作树准备且当前尝试已确认失败时，详情底部的「重试」提交该失败命令对应的输入表单。按钮沿用正文、附件、模型和连接等发送准入。Renderer 保存当前草稿后以新 Command 在原 Session 重新准备，旧失败行保留原原因和 Git 结果。[客户端 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx) · [实窗回归](test/native-startup-worktree-electron-runner.fixture.ts)
+
+失败后的「不在工作树上创建」使用同一表单和当前草稿。Main 校验同一会话的最近失败记录及草稿修订，以新消息身份复用原项目续发流程。配套 Service 保存新消息并受理原项目的首轮，省去 Git 创建。旧失败消息和附件保持原历史归属。[Main 回归](test/native-conversation-worktree.test.ts) · [实窗回归](test/native-startup-worktree-electron-runner.fixture.ts)
+
+创建进行中的「不在工作树上创建」绑定准确的原尝试。Main 在同一私有首发记录保存切换意图和续发 Command。配套 Service 持久记录取消后，Main 用原冻结的正文、模型、权限和附件准备该 Command。图片沿用已发布的引用，文件使用新导入身份并在原项目目录完成准备。消息接管沿用原消息 ID。首轮已由工作树受理时，原 Run 继续运行。确认续发失败后回到普通会话并保留草稿。重开继续核对原回执，同一 Command 的丢失回执可恢复。[Store](../../packages/agent/src/storage/README.md#当前会话执行根) · [实窗回归](test/native-startup-worktree-electron-runner.fixture.ts)
+
+2026-12-11 的 macOS arm64 实窗回归核对了两组操作均在工作树消息展开内容内，按钮高 36px，间距 8px，右边缘与日志对齐。失败原因和错误代码同框，随详情和按钮一起收起，重新展开和重载会话后可查阅。清空正文和附件后两个失败操作即时禁用。重填正文、粘贴两张图片及一个文件后，原会话在项目目录受理一次普通首轮。两张新图片使用不同引用，重载后都能解码，原失败图片和回复也能读回。创建中取消、切换到原项目和失败重试由同一夹具核对。真实 Git 的 [Service 回归](../service/test/isolated/desktop-startup-worktree.test.ts)暂停已登记候选目录的清理，验证正常回复、原工作树收尾与原项目附件相互独立。
 
 工作树日志、内联 Shell、[后台 Shell 详情](src/native-shell-detail.tsx)和[已保存任务输出](src/native-job-output-panel.tsx)都允许选取并复制文本。实时日志读取照常进行，取消文本选择后呈现已收到的最新内容。
 
@@ -2235,7 +2245,7 @@ Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次
 
 同日，macOS arm64 普通 Electron 开发窗口用隔离 Profile、合成仓库和真实 Codex `gpt-6-luna`（中）验证关闭开关、当前分支、指定分支、分离 HEAD、无提交和普通目录、仅附件首发、Files 读写与持久检查点、行内取消后重载重发、Git 预检失败后重发、接纳后停止和应用冷开。取消与预检失败均核对后台释放原暂存文件、草稿原附件保留、同一准备会话用新 Command 接纳并读取附件。已存档证据核对实际模型请求、选定提交、文件字面值、分支旁停止、单条用户消息接管及冷开零重放。实际 `git_worktree use` 和 `exit` 后，标题栏及文字返回入口在原会话资料上复验通过，三次导航零新增模型调用。完整过程和截图位于 `dist/acceptance/worktree-fixtures/`。
 
-输入区停止入口调整后，以同一 macOS 配置和真实 Codex 模型复验。带附件的首发创建期间，工具行仅显示进度，输入区停止始终对应本次尝试。取消前没有模型请求，后台释放旧暂存附件并恢复草稿，重载后在同一会话重发成功。 [工作树窗口回归](test/native-startup-worktree-electron-runner.fixture.ts)也覆盖输入区焦点恢复。
+早期使用输入区停止入口的版本曾以同一 macOS 配置和真实 Codex 模型复验。带附件的首发创建在取消前没有模型请求，后台释放旧暂存附件并恢复草稿，重载后在同一会话重发成功。当前[工作树窗口回归](test/native-startup-worktree-electron-runner.fixture.ts)从工作树消息的展开内容取消。
 
 会话和首条消息提前保存后，macOS 普通 Electron 窗口以隔离 Profile 和真实 Git 复验。暂缓 Git 派发时，侧栏已经选中实际会话，正文读取已保存的消息及紧随其后的创建工具行。重载保留消息 ID，取消恢复草稿和焦点，同会话重发保留旧工具结果。绑定后原消息无闪失或重复，首轮结束恢复普通输入区。真实 Codex `gpt-6-luna`（中）另验证带附件重载、清理后重发，以及绑定后调用自动命名和首轮模型。 [窗口回归](test/native-startup-worktree-electron-runner.fixture.ts)
 

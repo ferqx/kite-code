@@ -5045,6 +5045,28 @@ body {
 .kite-client .worktree-preparation [data-slot="spinner"] {
   --loading-ring-size: 13px;
 }
+.kite-client .worktree-failure-summary {
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kite-client .worktree-failure-summary > p {
+  margin: 0;
+}
+.kite-client .worktree-preparation-actions {
+  --button-radius: 9999px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 8px;
+}
+.kite-client .tool-activity-content[data-state="closed"] .worktree-preparation-actions {
+  visibility: hidden;
+}
 .kite-client .worktree-log-step,
 .kite-client .worktree-log-command,
 .kite-client .worktree-log-line {

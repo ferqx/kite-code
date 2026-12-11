@@ -10,6 +10,10 @@ import {
   workingInputPath,
 } from '../../input-working-files';
 import { canonicalJson } from '../../json';
+import {
+  startupWorktreeContinuedLocally,
+  startupWorktreeContinuingLocally,
+} from '../startup-worktree';
 import { AgentError, type Json } from '../types';
 import type { SqliteOperations } from './operations';
 import { getSessionExecutionRoot } from './session-execution-root';
@@ -33,12 +37,19 @@ function root(
   if (ops.hasStartupWorktrees) {
     const startup = input.startupWorktreeOwnerId !== undefined;
     const attempt = ops.row(
-      `SELECT command_id,origin_store_id,owner_id,state,target_uri,target_identity_json
+      `SELECT command_id,origin_store_id,owner_id,state,target_uri,target_identity_json,code,cancellation_command_id
        FROM startup_worktree WHERE session_id=? ${startup ? 'AND command_id=?' : 'ORDER BY seq DESC LIMIT 1'}`,
       input.sessionId,
       ...(startup ? [input.commandId] : []),
     );
-    if (attempt?.state === 'accepted' && input.startupWorktreeOwnerId === undefined) {
+    if (
+      !startup &&
+      attempt?.origin_store_id === input.expectedStoreId &&
+      (attempt.state === 'accepted' ||
+        attempt.code === startupWorktreeContinuedLocally ||
+        (attempt.code === startupWorktreeContinuingLocally &&
+          attempt.cancellation_command_id === input.commandId))
+    ) {
       const bound = getSessionExecutionRoot(ops, { sessionId: input.sessionId });
       return {
         rootUri: bound.effectiveRootUri,

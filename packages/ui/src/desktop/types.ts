@@ -21,6 +21,7 @@ export interface WorktreePreparation {
   readonly commandId: string;
   readonly branch: string;
   readonly status: 'creating' | 'cancelling' | 'created' | 'cancelled' | 'failed';
+  readonly continuingInWorkspace?: boolean;
   readonly requestSubmitted?: boolean;
   readonly gitCommands?: {
     readonly add: readonly string[];
@@ -29,6 +30,7 @@ export interface WorktreePreparation {
     readonly results?: Partial<Record<'add' | 'checkout', WorktreeGitResult>>;
   };
   readonly reason?: string;
+  readonly failureCode?: string;
 }
 
 export interface Message {
@@ -353,7 +355,7 @@ export interface TurnActivity {
 export interface SessionSummary {
   /** A Desktop first send whose Session is not yet in the durable directory. */
   readonly pendingFirstSend?: boolean;
-  readonly worktreePreparation?: 'creating' | 'cancelling';
+  readonly worktreePreparation?: 'creating' | 'cancelling' | 'continuing';
   /** Host-confirmed successful worktree creation history; not a live path check. */
   readonly hasCreatedWorktree?: boolean;
   readonly pinned?: boolean;

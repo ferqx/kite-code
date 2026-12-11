@@ -10,17 +10,19 @@ import {
 } from '../../input-working-files';
 import { canonicalJson } from '../../json';
 import type { AcceptCommandInput, Store } from '../port';
-import type {
-  AdmitStartupWorktree,
-  AdvanceStartupWorktree,
-  CancelStartupWorktree,
-  CommitStartupWorktree,
-  ListStartupWorktrees,
-  ReserveStartupWorktree,
-  StartupRunRequest,
-  StartupWorktreeAttempt,
-  StartupWorktreeIdentity,
-  StartupWorktreeScope,
+import {
+  type AdmitStartupWorktree,
+  type AdvanceStartupWorktree,
+  type CancelStartupWorktree,
+  type CommitStartupWorktree,
+  type ListStartupWorktrees,
+  type ReserveStartupWorktree,
+  type StartupRunRequest,
+  type StartupWorktreeAttempt,
+  type StartupWorktreeIdentity,
+  type StartupWorktreeScope,
+  startupWorktreeContinuedLocally,
+  startupWorktreeContinuingLocally,
 } from '../startup-worktree';
 import { AgentError, type Json } from '../types';
 import { cancelWorkBody } from './cancel-operations';
@@ -43,6 +45,8 @@ const stagingType = 'application/vnd.kite.startup-worktree-input+json';
 const stagingKey = (scope: WorkingInputScope) => `${scope.commandId}/${scope.importId}`;
 const terminal = (state: StartupWorktreeAttempt['state']) =>
   ['accepted', 'failed', 'cancelled'].includes(state);
+const continuesLocally = (code: string | null) =>
+  code === startupWorktreeContinuingLocally || code === startupWorktreeContinuedLocally;
 const sequence = (value: string) =>
   /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
 const id = (value: unknown): value is string =>
@@ -236,16 +240,27 @@ export function adoptStartupWorktreeMessage(
   runId: string,
   content: Record<string, Json>,
 ): boolean {
-  const message = pendingMessage(db, sessionId, commandId);
+  const continuation = db.row(
+    'SELECT command_id FROM startup_worktree WHERE session_id=? AND cancellation_command_id=? AND code=?',
+    sessionId,
+    commandId,
+    startupWorktreeContinuedLocally,
+  );
+  const message = pendingMessage(
+    db,
+    sessionId,
+    continuation ? String(continuation.command_id) : commandId,
+  );
   if (!message) return false;
   const original = parse<Record<string, Json>>(message.source_json)!;
   if (
     original.content !== content.content ||
-    !db.row(
-      "SELECT 1 FROM startup_worktree WHERE command_id=? AND session_id=? AND state='accepted'",
-      commandId,
-      sessionId,
-    )
+    (!continuation &&
+      !db.row(
+        "SELECT 1 FROM startup_worktree WHERE command_id=? AND session_id=? AND state='accepted'",
+        commandId,
+        sessionId,
+      ))
   )
     throw new AgentError('command_conflict');
   // Allocate context visibility at activation without changing the message identity.
@@ -429,7 +444,11 @@ export function reserveStartupWorktree(
         attempt.workspaceId !== input.workspaceId
       )
         throw new AgentError('session_not_found');
-      if (!['cleaning', 'failed', 'cancelled'].includes(attempt.state)) changed();
+      if (
+        !['cleaning', 'failed', 'cancelled'].includes(attempt.state) ||
+        continuesLocally(attempt.code)
+      )
+        changed();
       activeSession(db, attempt);
     } else {
       if (db.row('SELECT id FROM session WHERE id=?', input.sessionId))
@@ -567,18 +586,25 @@ export function advanceStartupWorktree(db: SqliteOperations, input: AdvanceStart
         )
           changed();
         if (change.reason !== undefined && !/^[a-z][a-z0-9_]{1,80}$/.test(change.reason)) invalid();
-        code = attempt.cancellationCommandId
-          ? null
-          : (code ?? change.reason ?? 'worktree_create_failed');
+        code = continuesLocally(code)
+          ? code
+          : attempt.cancellationCommandId
+            ? null
+            : (code ?? change.reason ?? 'worktree_create_failed');
         state = 'cleaning';
-        if (attempt.cancellationCommandId) withdrawStartupMessage(db, attempt);
+        if (attempt.cancellationCommandId && !continuesLocally(code))
+          withdrawStartupMessage(db, attempt);
         else if (change.preparedInput)
           retainPreparedStartupAttachments(db, attempt, change.preparedInput);
         break;
       case 'settled':
         if (state !== 'cleaning' || attempt.ownerId !== ownerId) changed();
         state = attempt.cancellationCommandId ? 'cancelled' : 'failed';
-        code = state === 'failed' ? (code ?? 'worktree_create_failed') : null;
+        code = continuesLocally(code)
+          ? code
+          : state === 'failed'
+            ? (code ?? 'worktree_create_failed')
+            : null;
         ownerId = null;
         break;
       default:
@@ -601,6 +627,63 @@ export function advanceStartupWorktree(db: SqliteOperations, input: AdvanceStart
 export function commitStartupWorktree(db: SqliteOperations, input: CommitStartupWorktree) {
   return db.tx(() => {
     const attempt = original(db, input);
+    if ('local' in input) {
+      const { commandId, input: delivery } = input.local;
+      if (!continuesLocally(attempt.code) || attempt.cancellationCommandId !== commandId)
+        return changed();
+      if (attempt.code === startupWorktreeContinuedLocally) {
+        const previous = db.row(
+          "SELECT request_json FROM command WHERE id=? AND session_id=? AND subject_id=? AND origin_store_id=? AND kind='run.start'",
+          commandId,
+          attempt.sessionId,
+          attempt.subjectId,
+          attempt.storeId,
+        );
+        if (
+          !!delivery !== !!previous ||
+          (delivery && !equal(delivery.request, parse(previous?.request_json)))
+        )
+          throw new AgentError('command_conflict');
+        return attempt;
+      }
+      const message = pendingMessage(db, attempt.sessionId, attempt.commandId);
+      const originalContent = message && parse<Record<string, Json>>(message.source_json)!;
+      if (delivery && originalContent && originalContent.content !== delivery.request.content)
+        throw new AgentError('command_conflict');
+      db.run(
+        'UPDATE startup_worktree SET code=?,revision=revision+1 WHERE command_id=?',
+        startupWorktreeContinuedLocally,
+        attempt.commandId,
+      );
+      if (delivery) {
+        const sourceUri = activeSession(db, attempt);
+        assertTrust(db, attempt, delivery.trustRevision);
+        const local = { ...attempt, commandId };
+        validateStartupInput(db, local, delivery.request);
+        for (const file of inputFileReferences(delivery.request.files ?? [])) {
+          const prepared = readWorkingInputInTransaction(db, {
+            ...input,
+            sessionId: attempt.sessionId,
+            commandId,
+            importId: file.reference!.id.slice('input-file-'.length),
+          });
+          if (prepared?.state !== 'ready' || prepared.workspaceRootUri !== sourceUri)
+            throw new AgentError('input_preparation_invalid');
+        }
+        if (message && originalContent) {
+          const attachments = startupAttachments(delivery.request);
+          if (attachments)
+            updateStartupMessage(
+              db,
+              message,
+              { ...originalContent, ...attachments },
+              'startup_pending',
+            );
+        }
+        db.acceptCommandInTransaction(admission(local, delivery.request));
+      } else withdrawStartupMessage(db, attempt);
+      return event(db, attempt);
+    }
     if (attempt.state === 'accepted') return attempt;
     if (
       attempt.state !== 'ready' ||
@@ -640,6 +723,7 @@ export function cancelStartupWorktree(db: SqliteOperations, input: CancelStartup
     const attempt = original(db, input);
     if (
       attempt.cancellationCommandId ||
+      (input.continueInWorkspace && attempt.state === 'accepted') ||
       ['cleaning', 'failed', 'cancelled'].includes(attempt.state)
     )
       return attempt;
@@ -662,12 +746,13 @@ export function cancelStartupWorktree(db: SqliteOperations, input: CancelStartup
         targetCommandId: attempt.commandId,
         userInitiated: true,
       });
-    } else withdrawStartupMessage(db, attempt);
+    } else if (!input.continueInWorkspace) withdrawStartupMessage(db, attempt);
     db.run(
       `UPDATE startup_worktree SET state=?,revision=revision+1,cancellation_command_id=?,
-       code=NULL WHERE command_id=?`,
+       code=? WHERE command_id=?`,
       attempt.state === 'accepted' ? 'accepted' : 'cleaning',
       input.cancellationCommandId,
+      input.continueInWorkspace ? startupWorktreeContinuingLocally : null,
       attempt.commandId,
     );
     return event(db, attempt);

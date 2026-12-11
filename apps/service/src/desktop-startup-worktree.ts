@@ -6,6 +6,7 @@ export const desktopStartupWorktreePath = '/internal/desktop/startup-worktree';
 const id = schemas.CreateSessionRequest.shape.expectedStoreId;
 const scope = { expectedStoreId: id };
 const command = { commandId: id };
+const run = schemas.StartCommandRequest.omit({ expectedStoreId: true, commandId: true });
 const failureCode = z.string().regex(/^[a-z][a-z0-9_]{1,80}$/);
 const gitResult = z.strictObject({
   exitCode: z.number().int().nullable(),
@@ -34,7 +35,7 @@ export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
     operation: z.literal('submit'),
     ...scope,
     ...command,
-    request: schemas.StartCommandRequest.omit({ expectedStoreId: true, commandId: true }),
+    request: run,
   }),
   z.strictObject({
     operation: z.literal('lookup'),
@@ -43,7 +44,19 @@ export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
     sessionId: id.optional(),
   }),
   z.strictObject({ operation: z.literal('changes'), ...scope, sessionId: id, workspaceId: id }),
-  z.strictObject({ operation: z.literal('cancel'), ...scope, ...command }),
+  z.strictObject({
+    operation: z.literal('cancel'),
+    ...scope,
+    ...command,
+    continuationCommandId: id.optional(),
+  }),
+  z.strictObject({
+    operation: z.literal('continueInWorkspace'),
+    ...scope,
+    ...command,
+    continuationCommandId: id,
+    request: run.optional(),
+  }),
   z.strictObject({
     operation: z.literal('failPreparation'),
     ...scope,
@@ -76,6 +89,7 @@ export const startupWorktreeReceiptSchema = z.strictObject({
         sessionId: id,
         creationCommandId: id,
         commandId: id,
+        continuationCommandId: id.optional(),
         startBranch: z.string().min(1).max(1024).optional(),
         branch: z.string().min(1).max(1024).optional(),
         gitProgressRevision: z.number().int().positive().optional(),

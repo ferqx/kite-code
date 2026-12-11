@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import type { AgentClient, InputImage } from '@kite-ai/client';
+import { worktreeAttachmentId } from '../electron/input-files';
 import { NativeInputImages } from '../electron/input-images';
 
 test('Native staging checks chunks and digest, publishes exact bytes once per session, and releases removed drafts', async () => {
@@ -84,4 +85,39 @@ test('Main bounds the total number of staged images independently of their byte 
   stage.release('0');
   expect(() => stage.begin({ ...image, id: 'replacement' })).not.toThrow();
   await stage.close();
+});
+
+test('worktree image upload IDs fit the API and survive restaging the original attempt', async () => {
+  const sessionId = '22345678-1234-4567-8000-123456789abc';
+  const originalImageId = '32345678-1234-4567-8000-123456789abc';
+  const bytes = Buffer.from('image bytes');
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const uploads: string[] = [];
+  const client = {
+    uploadInputImage: async (
+      _sessionId: string,
+      input: Parameters<AgentClient['uploadInputImage']>[1],
+    ) => {
+      expect(input.id).toMatch(/^[A-Za-z0-9_-]{1,100}$/);
+      expect(input.data).toBe(bytes.toString('base64'));
+      uploads.push(input.id);
+      return { name: input.name, reference: { id: input.id } } as InputImage;
+    },
+  } as AgentClient;
+  const originalCommand = '12345678-1234-4567-8000-123456789abc';
+  const retryCommand = '12345678-1234-4567-8000-123456789def';
+  for (const command of [originalCommand, originalCommand, retryCommand]) {
+    const stage = new NativeInputImages();
+    const id = worktreeAttachmentId(command, originalImageId);
+    stage.restore({ id, name: 'worktree.png', hash, size: bytes.length, mediaType: 'image/png' }, [
+      bytes,
+    ]);
+    try {
+      await stage.publish(client, 'store', sessionId, [id]);
+    } finally {
+      await stage.close();
+    }
+  }
+  expect(uploads[0]).toBe(uploads[1]);
+  expect(uploads[2]).not.toBe(uploads[0]);
 });

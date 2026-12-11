@@ -363,7 +363,9 @@ const SessionRow = memo(function SessionRow({
       ? '正在创建工作树'
       : session.worktreePreparation === 'cancelling'
         ? '正在取消创建工作树'
-        : undefined;
+        : session.worktreePreparation === 'continuing'
+          ? '正在切换到当前项目'
+          : undefined;
   const statusLabel = (!runBusy && worktreeLabel) || sessionStatusLabel(session.status);
   const menuLabel = `${session.displayName} 更多操作`;
   const showPinned = !!sessionSections && !!session.pinned;

@@ -4,7 +4,10 @@ import type { NativeDirectory, NativeSelection, NativeState } from './native-bri
 
 type SessionSummary = WorkspaceSummary['sessions'][number];
 type WorktreeRows = NonNullable<NativeState['conversationWorktrees']>;
-type WorktreeActivity = Map<string, Pick<WorktreeRows[number], 'workspaceId' | 'status'>>;
+type WorktreeActivity = Map<
+  string,
+  Pick<WorktreeRows[number], 'workspaceId' | 'status' | 'continuation'>
+>;
 
 function desktopSessionSummary(
   directory: NativeDirectory,
@@ -17,7 +20,9 @@ function desktopSessionSummary(
   const worktreePreparation: SessionSummary['worktreePreparation'] =
     worktree?.workspaceId === session.workspaceId &&
     (worktree.status === 'creating' || worktree.status === 'cancelling')
-      ? worktree.status
+      ? worktree.continuation
+        ? 'continuing'
+        : worktree.status
       : undefined;
   if (session.activity) {
     const { run, queued, pendingInteractions, updatedAt } = session.activity;
@@ -178,7 +183,11 @@ export class NativeDirectoryProjection {
       worktrees.size !== this.worktrees.size ||
       [...worktrees].some(([id, row]) => {
         const previous = this.worktrees.get(id);
-        return previous?.workspaceId !== row.workspaceId || previous.status !== row.status;
+        return (
+          previous?.workspaceId !== row.workspaceId ||
+          previous.status !== row.status ||
+          !!previous.continuation !== !!row.continuation
+        );
       });
     if (directory !== this.directory || worktreeChanged) {
       this.worktrees = worktrees;

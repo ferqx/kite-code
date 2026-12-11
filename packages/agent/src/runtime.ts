@@ -5495,7 +5495,10 @@ export class AgentRuntime {
   async commitStartupWorktree(input: Parameters<Store['commitStartupWorktree']>[0]) {
     if (this.closing) throw new AgentError('runtime_draining');
     const attempt = await this.options.store.commitStartupWorktree(input);
-    const command = await this.options.store.getCommand(attempt.commandId);
+    if ('local' in input && !input.local.input) return attempt;
+    const command = await this.options.store.getCommand(
+      'local' in input ? input.local.commandId : attempt.commandId,
+    );
     if (command) await this.scheduleAcceptedCommand(command);
     return attempt;
   }

@@ -13,6 +13,7 @@ import {
   validateResolvedWorktreeTarget,
 } from '../../tools/git-worktree/protocol';
 import type { Store } from '../port';
+import { startupWorktreeContinuedLocally } from '../startup-worktree';
 import { AgentError, type Json, type SessionDirectoryActivity } from '../types';
 import type { SqliteOperations } from './operations';
 
@@ -28,11 +29,14 @@ export const publishedSessionCreation = (db: SqliteOperations, includePreparing 
   ${
     db.hasStartupWorktrees
       ? `OR EXISTS (
-    SELECT 1 FROM startup_worktree a JOIN command first_input ON first_input.session_id=a.session_id
-    WHERE a.session_id=s.id AND a.creation_command_id=c.id AND a.state='accepted'
+    SELECT 1 FROM startup_worktree a
+    WHERE a.session_id=s.id AND a.creation_command_id=c.id
       AND a.subject_id=c.subject_id AND a.origin_store_id=c.origin_store_id
-      AND first_input.origin_store_id=a.origin_store_id AND first_input.subject_id=a.subject_id
-      AND first_input.kind='run.start' AND first_input.status='applied'
+      AND (a.code='${startupWorktreeContinuedLocally}' OR (a.state='accepted' AND EXISTS (
+        SELECT 1 FROM command first_input WHERE first_input.session_id=a.session_id
+          AND first_input.origin_store_id=a.origin_store_id AND first_input.subject_id=a.subject_id
+          AND first_input.kind='run.start' AND first_input.status='applied'
+      )))
   )`
       : ''
   }

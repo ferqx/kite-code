@@ -7568,6 +7568,7 @@ test('switching directly between failed worktree sessions in one project restore
     sessionId: creation.sessionId,
     commandId: result.commandId,
     reason: result.code,
+    ...(creation.sessionId === 'a' && { failedImages: [{ name: 'original.png' }] }),
     ...worktree,
   }));
   bridge.request = async (input) => {
@@ -7596,6 +7597,9 @@ test('switching directly between failed worktree sessions in one project restore
             true,
       );
       expect(user()?.textContent).toContain(`Failed input ${id}`);
+      expect(user()?.querySelector('[aria-label="图片预览等待消息保存"]')).toBeNull();
+      expect(user()?.textContent?.includes('original.png')).toBe(id === 'a');
+      expect(user()?.textContent?.includes('图片未保存')).toBe(id === 'a');
       expect(f.host.querySelector('.worktree-preparation')?.textContent).toContain(
         '工作树创建失败',
       );
@@ -7944,6 +7948,10 @@ for (const outcome of ['cancelled', 'failed'] as const)
       ).toBeTruthy();
       const details = () => row.querySelector('.worktree-preparation-details');
       const disclosure = () => row.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+      const retryWorktree = () =>
+        row.querySelector<HTMLButtonElement>(
+          '.tool-activity-content[data-state="open"] button[aria-label="重试创建工作树"]',
+        );
       expect(disclosure().textContent).toBe('正在创建工作树');
       expect(disclosure().getAttribute('aria-expanded')).toBe('true');
       expect(row.querySelectorAll('.shell-output')).toHaveLength(1);
@@ -8007,8 +8015,10 @@ for (const outcome of ['cancelled', 'failed'] as const)
         expect(terminal.textContent).toContain('Receiving content');
       }
       const stopButton = () =>
-        f.host.querySelector<HTMLButtonElement>('.composer-actions button[aria-label="停止任务"]');
-      expect(f.host.querySelectorAll('button[aria-label="停止任务"]')).toHaveLength(1);
+        f.host.querySelector<HTMLButtonElement>(
+          '.worktree-preparation .tool-activity-content button[aria-label="取消创建工作树"]',
+        );
+      expect(f.host.querySelector('button[aria-label="停止任务"]')).toBeNull();
       expect(stopButton()?.disabled).toBe(false);
       expect((composerInput() as HTMLTextAreaElement).readOnly).toBe(true);
       if (outcome === 'cancelled') {
@@ -8040,10 +8050,14 @@ for (const outcome of ['cancelled', 'failed'] as const)
         expect(f.calls.filter((call) => call.method === 'conversation.cancel')).toHaveLength(1);
         await f.until(() => !!row.textContent?.includes('正在取消创建工作树'));
         expect(spinner(selectedRow)?.getAttribute('aria-label')).toBe('正在取消创建工作树');
-        const stopping = f.host.querySelector<HTMLButtonElement>(
-          '.composer-actions button[aria-label="正在停止…"]',
-        )!;
+        const stopping = stopButton()!;
+        expect(stopping).toBe(stop);
         expect(stopping.disabled).toBe(true);
+        expect(
+          Array.from(
+            row.querySelectorAll<HTMLButtonElement>('.worktree-preparation-actions button'),
+          ).map((button) => button.disabled),
+        ).toEqual([true, true]);
         await act(async () => stopping.click());
         expect(f.calls.filter((call) => call.method === 'conversation.cancel')).toHaveLength(1);
         expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
@@ -8058,9 +8072,22 @@ for (const outcome of ['cancelled', 'failed'] as const)
         expect(row.textContent).toContain('输出已截断');
         expect(row.textContent).toContain('检出命令未执行');
         expect(row.querySelectorAll('[data-worktree-command]')).toHaveLength(1);
+        const failureSummary = () =>
+          row.querySelector('.worktree-preparation-details .worktree-failure-summary');
+        expect(failureSummary()?.textContent).toContain(gitError.trim());
+        expect(failureSummary()?.querySelector('code')?.textContent).toBe('invalid_base_ref');
+        await act(async () => disclosure().click());
+        expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+        expect(failureSummary()).toBeNull();
+        expect(retryWorktree()).toBeNull();
+        await act(async () => disclosure().click());
+        expect(failureSummary()?.textContent).toContain(gitError.trim());
+        expect(failureSummary()?.querySelector('code')?.textContent).toBe('invalid_base_ref');
+        expect(retryWorktree()).not.toBeNull();
+      } else {
+        expect(retryWorktree()).toBeNull();
       }
       expect(row.textContent).not.toContain('正在清理工作树');
-      expect(row.querySelectorAll('button')).toHaveLength(1);
       expect(disclosure().textContent).toBe(outcomeLabel);
       const originalBubble = () =>
         f.host.querySelector(`.message.user[data-message-id="${stagedFirst.id}"]`);
@@ -8132,7 +8159,18 @@ for (const outcome of ['cancelled', 'failed'] as const)
         workspaceId: 'w',
       };
       await f.refreshFacts();
-      await f.click('发送首条消息');
+      if (outcome === 'failed') {
+        expect(retryWorktree()?.disabled).toBe(false);
+        await act(async () => {
+          const button = retryWorktree()!;
+          button.click();
+          button.click();
+        });
+        await f.until(
+          () => f.calls.filter((call) => call.method === 'conversation.send').length > 1,
+        );
+        expect(retryWorktree()).toBeNull();
+      } else await f.click('发送首条消息');
       const retries = f.calls.filter((call) => call.method === 'conversation.send');
       expect(retries).toHaveLength(2);
       expect(retries[1]!.creation.sessionId).toBe(attempt!.creation.sessionId);
@@ -8223,6 +8261,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
       expect(retryLog.textContent).toContain('HEAD is now at aaaaaaa\n');
       if (outcome === 'failed') {
         expect(f.host.querySelector('.worktree-preparation pre')?.textContent).toContain(gitError);
+        expect(f.host.querySelector('[aria-label="重试创建工作树"]')).toBeNull();
       }
       expect(f.host.querySelectorAll('.worktree-preparation')[1]?.textContent).not.toContain(
         '执行待核实',

@@ -621,7 +621,11 @@ export type NativePendingAttachmentNames = {
   images?: readonly { name: string }[];
 };
 
-export function NativePendingAttachments({ files, images }: NativePendingAttachmentNames) {
+export function NativePendingAttachments({
+  files,
+  images,
+  failed,
+}: NativePendingAttachmentNames & { failed?: boolean }) {
   return (
     <MessageAttachments count={(files?.length ?? 0) + (images?.length ?? 0)}>
       {files?.map((file, index) => (
@@ -637,10 +641,10 @@ export function NativePendingAttachments({ files, images }: NativePendingAttachm
             variant="image"
             className="composer-attachment-preview"
             role="img"
-            aria-label="图片预览等待消息保存"
-            aria-busy="true"
+            aria-label={failed ? '图片未保存' : '图片预览等待消息保存'}
+            aria-busy={!failed || undefined}
           >
-            <Spinner aria-hidden="true" />
+            {failed ? '图片未保存' : <Spinner aria-hidden="true" />}
           </AttachmentMedia>
           <AttachmentTitle className="composer-attachment-name" title={image.name}>
             {image.name}

@@ -80,6 +80,8 @@ export interface ComposerProps {
   queueFocusKey?: string | number;
   inputRef?: Ref<PromptEditorHandle>;
   scopeKey?: string;
+  formId?: string;
+  alternateSend?: { value: string; disabled?: boolean; onSend: () => void };
   onNewConversation?: () => void;
   onCompact?: () => void;
   promptReferences?: (query: string) => Promise<PromptReferenceSearchResult>;
@@ -815,11 +817,9 @@ export function Composer(incoming: ComposerProps) {
   const cacheMetricsLoading = props.cacheMetricsLoading ?? props.metricsLoading;
   const canInspectUsage =
     !contextUsageLoading || context.capacity !== undefined || cacheHitPercentage !== undefined;
-  const canSend =
-    !!props.onSend &&
+  const inputReady =
     !props.promptHidden &&
     !props.disabled &&
-    !props.sendDisabled &&
     !props.sending &&
     !pickingFiles &&
     !props.images?.some((image) => image.loading || image.error) &&
@@ -828,12 +828,12 @@ export function Composer(incoming: ComposerProps) {
       !!props.images?.length ||
       !!props.files?.length ||
       !!props.contextHasInput);
-  const canSubmit = canSend && !props.readOnly && !props.readGate?.send;
+  const canSend = !!props.onSend && !props.sendDisabled && inputReady;
   const sendLabel =
     compact && props.draft.trim().toLowerCase() === '/compact'
       ? '压缩当前会话上下文'
       : props.sendLabel;
-  const submitPrompt = (text: string) => {
+  const submitPrompt = (text: string, send: (() => void) | undefined) => {
     const plan = props.onPlanChange && /^\s*\/plan(?:\s+|$)/i.exec(text);
     if (plan) {
       if (!canChangePlan) return;
@@ -842,7 +842,7 @@ export function Composer(incoming: ComposerProps) {
       props.onPlanChange?.(true);
       if (!task.trim()) return;
     }
-    if (canSubmit) props.onSend?.();
+    if (inputReady && !props.readOnly && !props.readGate?.send) send?.();
   };
   const sendLoading = props.sendLoading ?? props.sending;
   const showStop =
@@ -957,6 +957,7 @@ export function Composer(incoming: ComposerProps) {
       />
       <form
         ref={form}
+        id={props.formId}
         className="composer"
         data-permission-pending={props.permissionPending || undefined}
         data-session-loading={props.sessionLoading || undefined}
@@ -981,7 +982,19 @@ export function Composer(incoming: ComposerProps) {
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          submitPrompt(promptDocument.text);
+          const submitter = (event.nativeEvent as SubmitEvent).submitter;
+          const alternate = props.alternateSend;
+          const send =
+            submitter?.getAttribute('name') === 'composer-action'
+              ? alternate &&
+                alternate.value === submitter.getAttribute('value') &&
+                !alternate.disabled
+                ? alternate.onSend
+                : undefined
+              : canSend
+                ? props.onSend
+                : undefined;
+          submitPrompt(promptDocument.text, send);
         }}
       >
         {props.queue && (
@@ -1131,7 +1144,7 @@ export function Composer(incoming: ComposerProps) {
           referenceLabels={referenceLabels}
           onReferenceQuery={canLoadReferences ? queryReference : undefined}
           referenceResultsQuery={visibleReferenceEntries ? (referenceQuery?.query ?? null) : null}
-          onSend={submitPrompt}
+          onSend={(text) => submitPrompt(text, canSend ? props.onSend : undefined)}
           onFiles={
             filePickingEnabled
               ? (files) => {

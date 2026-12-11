@@ -184,6 +184,7 @@ async function holdWindowsRemoval(
         'legacy retry reply',
         'reply after failure',
         'reply after cancellation',
+        'reply in the original project',
       ].map((text) => [
         { type: 'text_delta', text },
         { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
@@ -1151,6 +1152,79 @@ async function holdWindowsRemoval(
         heldWorkingVerification = undefined;
         heldCopyCleanup = undefined;
       }
+
+      const sessionId = 'switch-to-project';
+      const switchScope = { expectedStoreId, subjectId, sessionId };
+      const commandId = 'original-worktree-input';
+      const continuationCommandId = 'continue-project-input';
+      const content = 'Keep this authored message in the original project';
+      await reserve(commandId, sessionId, undefined, content);
+      const [authored] = await runtime.listMessages(sessionId);
+      const upload = (id: string) =>
+        runtime.uploadInputFile({
+          ...switchScope,
+          id,
+          name: 'note.txt',
+          mediaType: 'text/plain',
+          content: [Buffer.from('same file content\n')],
+        });
+      const worktreeFile = await upload('original-worktree-file');
+      const verification = { sessionId, entered: false, release: Promise.withResolvers<void>() };
+      const copies = new Map<string, string>();
+      onWorkingCopy = async ({ reference, rootUri, relativePath }) => {
+        copies.set(reference.id, join(fileURLToPath(rootUri), relativePath));
+        if (reference.id === worktreeFile.reference!.id) heldWorkingVerification = verification;
+      };
+      await submit(commandId, { kind: 'run.start', content, files: [worktreeFile] });
+      const switchDeadline = Date.now() + fixtureTimeout;
+      while (!verification.entered && Date.now() < switchDeadline) await Bun.sleep(50);
+      expect(verification.entered).toBe(true);
+      const originalTarget = fileURLToPath((await attempt(commandId))!.targetUri!);
+      expect(registeredRoots()).toContain(originalTarget);
+      const [switching] = (
+        await coordinator.port({
+          operation: 'cancel',
+          expectedStoreId,
+          commandId,
+          continuationCommandId,
+        })
+      ).attempts;
+      expect(switching).toMatchObject({ phase: 'cancelling', continuationCommandId });
+      expect((await runtime.listMessages(sessionId))[0]?.id).toBe(authored?.id);
+      const projectFile = await upload('original-project-file');
+      const deliver = () =>
+        coordinator.port({
+          operation: 'continueInWorkspace',
+          expectedStoreId,
+          commandId,
+          continuationCommandId,
+          request: { kind: 'run.start', content, files: [projectFile] },
+        });
+      await deliver();
+      await modelCalls(7);
+      expect(modelRoots.get(sessionId)).toBe(pathToFileURL(source).href);
+      expect(await runtime.getCommand(commandId)).toBeNull();
+      expect(await runtime.getCommand(continuationCommandId)).toMatchObject({ status: 'applied' });
+      expect((await runtime.listMessages(sessionId)).filter(({ role }) => role === 'user')).toEqual(
+        [
+          expect.objectContaining({
+            id: authored!.id,
+            content,
+            originCommandId: continuationCommandId,
+            files: [projectFile],
+          }),
+        ],
+      );
+      expect((await attempt(commandId))?.state).toBe('cleaning');
+      verification.release.resolve();
+      const result = await readResult(commandId, 'cancelled');
+      expect((await deliver()).attempts[0]).toEqual(result);
+      assertCleaned(originalTarget, [legacyGate!]);
+      expect(existsSync(copies.get(worktreeFile.reference!.id)!)).toBe(false);
+      expect(readFileSync(copies.get(projectFile.reference!.id)!, 'utf8')).toBe(
+        'same file content\n',
+      );
+      await modelCalls(7);
     } finally {
       serviceRemovalBarrier?.release.resolve();
       heldWorkingVerification?.release.resolve();

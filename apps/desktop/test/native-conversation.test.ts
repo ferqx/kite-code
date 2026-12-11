@@ -484,6 +484,7 @@ function fixture(
     data.worktreeStarts = () => [original];
     data.saveWorktreeStart = (value) => {
       original = value;
+      return original;
     };
   }
   const createCaller = () =>

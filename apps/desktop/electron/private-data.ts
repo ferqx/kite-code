@@ -95,11 +95,17 @@ export type NativeWorktreeStart = {
   prepared?: Extract<NativeRequest, { method: 'conversation.send' }>['intent'];
   cancel?: boolean;
   cancelSent?: boolean;
+  continuation?: {
+    commandId: string;
+    prepared?: NativeWorktreeStart['prepared'];
+    failure?: string;
+  };
   failure?: string;
   settled?: boolean;
   terminal?: 'failed' | 'cancelled';
   fileImportsReleased?: true;
 };
+export const worktreeContinuationPrefix = 'local-worktree-';
 export type StoredNativeWorktreeStart = NativeWorktreeStart & {
   frozenAttachmentItems?: readonly NativePendingAttachment[];
 };
@@ -151,8 +157,8 @@ export type PrivateData = NativeScheduledTaskData &
       withdrawn?: boolean,
     ): NativeCallerRecord;
     clearCaller(commandId: string): void;
-    worktreeStarts?(): NativeWorktreeStart[];
-    saveWorktreeStart?(value: NativeWorktreeStart): void;
+    worktreeStarts?(): StoredNativeWorktreeStart[];
+    saveWorktreeStart?(value: NativeWorktreeStart): StoredNativeWorktreeStart;
     close(): void;
   } & NativeConfigurationData &
   NativeUserMcpData;
@@ -1003,9 +1009,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         .prepare('SELECT command_id,state FROM worktree_starts ORDER BY rowid')
         .all()
         .map((row) => {
-          const { frozenAttachmentItems: _items, ...value }: StoredNativeWorktreeStart = JSON.parse(
-            String(row.state),
-          );
+          const value: StoredNativeWorktreeStart = JSON.parse(String(row.state));
           if (
             value?.request?.method !== 'conversation.send' ||
             !value.request.worktree ||
@@ -1014,14 +1018,16 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             value.request.intent.expectedStoreId !== value.draft?.storeId ||
             value.request.creation?.sessionId !== value.draft.rootSessionId ||
             value.request.creation.workspaceId !== value.draft.workspaceId ||
-            (value.prepared && value.prepared.commandId !== row.command_id)
+            (value.prepared && value.prepared.commandId !== row.command_id) ||
+            (value.continuation?.prepared &&
+              value.continuation.prepared.commandId !== value.continuation.commandId)
           )
             failure();
           return value;
         });
     },
     saveWorktreeStart(value) {
-      transaction(() => {
+      return transaction(() => {
         ensureAttachmentSchema();
         if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14) {
           for (const schema of worktreeStartSchemas) database().exec(schema);
@@ -1077,10 +1083,12 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
           table.prepare('DELETE FROM worktree_attachment_chunks WHERE draft_id=?').run(commandId);
           if (value.terminal) attachments.clearCommand(commandId);
         }
+        const saved = { ...value, frozenAttachmentItems };
         table
           .prepare(`INSERT INTO worktree_starts VALUES (?,?)
           ON CONFLICT(command_id) DO UPDATE SET state=excluded.state`)
-          .run(commandId, JSON.stringify({ ...value, frozenAttachmentItems }));
+          .run(commandId, JSON.stringify(saved));
+        return saved;
       });
     },
     officeEditorStorage() {
@@ -1665,17 +1673,28 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       const result = transaction(() => {
         const old = caller(commandId);
         if (!old) throw Error('caller_intent_missing');
-        if (['applied', 'rejected'].includes(old.phase)) {
-          consumed = consumeDraft(old, withdrawn);
-          attachments.consume(old, withdrawn);
-          return old;
+        const original = commandId.startsWith(worktreeContinuationPrefix)
+          ? port
+              .worktreeStarts?.()
+              .find(
+                ({ continuation, request }) =>
+                  continuation?.commandId === commandId &&
+                  request.creation.expectedStoreId === old.intent.scope.storeId &&
+                  request.creation.sessionId === old.intent.scope.sessionId &&
+                  request.creation.workspaceId === old.intent.scope.workspaceId,
+              )?.request.intent.commandId
+          : undefined;
+        let value = old;
+        if (!['applied', 'rejected'].includes(old.phase)) {
+          value = validateCallerRecord({ ...old, phase });
+          database()
+            .prepare('UPDATE caller_intents SET state=? WHERE command_id=?')
+            .run(JSON.stringify(value), commandId);
         }
-        const value = validateCallerRecord({ ...old, phase });
-        database()
-          .prepare('UPDATE caller_intents SET state=? WHERE command_id=?')
-          .run(JSON.stringify(value), commandId);
-        consumed = consumeDraft(value, withdrawn);
-        attachments.consume(value, withdrawn);
+        if (!original || value.phase === 'applied') {
+          consumed = consumeDraft(value, withdrawn);
+          attachments.consume(value, withdrawn, original);
+        }
         return value;
       });
       rememberConsumption(consumed, true);

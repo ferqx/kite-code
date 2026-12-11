@@ -23,6 +23,7 @@ import { canonicalProtectedPath } from './protected-path';
 type Send = Extract<NativeRequest, { method: 'conversation.send' }>;
 type PublishWorktreeAttachments = (
   request: Send,
+  deliveryCommandId?: string,
 ) => Promise<Pick<Send['intent'], 'images' | 'files'>>;
 type Scope = { generation: number; storeId: string };
 type Entry = {
@@ -141,7 +142,7 @@ export class NativeConversation {
         startupWorktree,
         data,
         journal,
-        (entry) => this.prepareWorktreeInput(entry),
+        (entry, deliveryCommandId) => this.prepareWorktreeInput(entry, deliveryCommandId),
         worktreesChanged ?? notify,
       );
     }
@@ -236,6 +237,8 @@ export class NativeConversation {
     };
   }
   send(request: Send): Promise<NativeConversationResult> {
+    if (request.continueFromWorktreeFailure && !request.worktree)
+      throw new ClientError('invalid_native_request');
     if (
       request.preparationRevision !== undefined &&
       (!Number.isSafeInteger(request.preparationRevision) ||
@@ -634,7 +637,10 @@ export class NativeConversation {
       // An optional draft clear cannot change an applied first-input outcome.
     }
   }
-  private async prepareWorktreeInput(entry: NativeWorktreeStart): Promise<Send['intent']> {
+  private async prepareWorktreeInput(
+    entry: NativeWorktreeStart,
+    deliveryCommandId?: string,
+  ): Promise<Send['intent']> {
     const { request } = entry;
     const { sessionId, workspaceId, expectedStoreId } = request.creation;
     const scope = this.current();
@@ -686,10 +692,12 @@ export class NativeConversation {
           throw new ClientError(mutation.receipt.code ?? 'workspace_access_unavailable');
       }
     });
-    const { images, files } = (await this.publishWorktreeAttachments?.(request)) ?? {};
+    const { images, files } =
+      (await this.publishWorktreeAttachments?.(request, deliveryCommandId)) ?? {};
     this.check(scope);
     return {
       ...request.intent,
+      ...(deliveryCommandId && { commandId: deliveryCommandId }),
       ...(images?.length ? { images } : {}),
       ...(files?.length ? { files: [...(request.intent.files ?? []), ...files] } : {}),
     };

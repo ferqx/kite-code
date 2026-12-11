@@ -32,11 +32,13 @@ import {
   worktreePathIdentity,
 } from '@kite-ai/agent/permissions/shell';
 import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
-import type {
-  AdvanceStartupWorktree,
-  DesktopShellBackend,
-  StartupWorktreeAttempt,
-  StartupWorktreeScope,
+import {
+  type AdvanceStartupWorktree,
+  type DesktopShellBackend,
+  type StartupWorktreeAttempt,
+  type StartupWorktreeScope,
+  startupWorktreeContinuedLocally,
+  startupWorktreeContinuingLocally,
 } from '@kite-ai/agent/storage';
 import { defaultWindowsPathSecurity } from '@kite-ai/agent/windows-path-security';
 import {
@@ -256,6 +258,9 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       sessionId: record.sessionId,
       creationCommandId: record.creationCommandId,
       commandId: record.commandId,
+      ...((record.code === startupWorktreeContinuingLocally ||
+        record.code === startupWorktreeContinuedLocally) &&
+        record.cancellationCommandId && { continuationCommandId: record.cancellationCommandId }),
       revision: record.revision,
       phase,
       ...(record.startBranch ? { startBranch: record.startBranch } : {}),
@@ -1026,7 +1031,10 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     if (input.operation === 'cancel') {
       const record = await runtime.cancelStartupWorktree({
         ...identity,
-        cancellationCommandId: `cancel-${worktreeDigest([expectedStoreId, subjectId, input.commandId])}`,
+        cancellationCommandId:
+          input.continuationCommandId ??
+          `cancel-${worktreeDigest([expectedStoreId, subjectId, input.commandId])}`,
+        ...(input.continuationCommandId && { continueInWorkspace: true }),
       });
       if (record.state === 'cleaning' && record.cancellationCommandId) {
         const create = facts(record).create;
@@ -1040,6 +1048,33 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     const record = await runtime.getStartupWorktree(identity);
     if (!record || record.storeId !== expectedStoreId)
       throw new AgentError('startup_worktree_not_found');
+    if (input.operation === 'continueInWorkspace') {
+      const { continuationCommandId, request } = input;
+      if (record.cancellationCommandId !== continuationCommandId)
+        throw new AgentError('startup_worktree_changed');
+      const trustRevision =
+        request && record.code === startupWorktreeContinuingLocally
+          ? (await trust(record)).revision
+          : (record.trustRevision ?? '');
+      if (request?.files?.length && record.code === startupWorktreeContinuingLocally) {
+        await runtime.prepareWorkingInputs({
+          ...identity,
+          targetSessionId: record.sessionId,
+          commandId: continuationCommandId,
+          files: request.files,
+          signal: service.signal,
+        });
+      }
+      const result = await runtime.commitStartupWorktree({
+        ...identity,
+        local: {
+          commandId: continuationCommandId,
+          ...(request && { input: { request, trustRevision } }),
+        },
+      });
+      schedule();
+      return { attempts: [receipt(result)] };
+    }
     if (input.operation === 'failPreparation') {
       if (record.state !== 'reserved') return { attempts: [receipt(record)] };
       return failReservation(record, input.reason);

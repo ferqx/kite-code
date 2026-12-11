@@ -42,8 +42,39 @@ const independentWorktreePrompt = 'Cancel this separate checkout';
 const relatedFollowupPrompt = 'Keep running while I switch sessions';
 const relatedFollowupReply = 'Finished in the original worktree';
 const failurePrompt = 'Keep this input when worktree creation fails';
+const worktreeImage = {
+  name: 'worktree-image.png',
+  mimeType: 'image/png',
+  buffer: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAF0lEQVR4nGPQKj9MEmIY1TAaSoexhgEAQ3oLEMy6DwYAAAAASUVORK5CYII=',
+    'base64',
+  ),
+};
 const failureRetryPrompt = 'Send this different input when worktree creation succeeds';
 const failureRetryReply = 'Reply after recovering from a failed checkout';
+const localPrompt = 'Continue this work in the original project';
+const localReply = 'Reply in the original project';
+const localTitle = 'Continued in project';
+const failedBeforeLocal = 'Do not submit this failed checkout input to the model';
+const localAfterFailure = 'Use my updated draft in the original project';
+const localAfterFailureReply = 'Reply to the updated draft in the original project';
+const replacementImages = [
+  { ...worktreeImage, name: 'replacement-image.png', width: 16 },
+  {
+    name: 'additional-image.png',
+    mimeType: 'image/png',
+    width: 12,
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAKCAIAAAAPTiitAAAAE0lEQVR4nGO4VmBEEDGMKqKeIgC0A7BBolNjdwAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  },
+];
+const localFile = {
+  name: 'worktree-note.txt',
+  mimeType: 'text/plain',
+  buffer: Buffer.from('A copied file for the original project.'),
+};
 const laterDraft = 'Keep this new draft after switching conversations';
 const failedSessionTitle = 'Recovered';
 const cancelledLabel = '已取消创建工作树';
@@ -436,9 +467,12 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     cancelRetry: boolean;
     failureInput: boolean;
     failureRetry: boolean;
+    local: boolean;
+    localAfterFailure: boolean;
     roots: string[];
   }[] = [];
   const finishFailureReply = Promise.withResolvers<void>();
+  const finishLocalReply = Promise.withResolvers<void>();
   const finishRelatedFollowup = Promise.withResolvers<void>();
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -449,17 +483,22 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       const content = JSON.stringify(body.messages);
       const ordinary = content.includes(independentPrompt);
       const failureRetry = content.includes(failureRetryPrompt);
+      const local = content.includes(localPrompt);
+      const editedLocal = content.includes(localAfterFailure);
       const relatedFollowup = content.includes(relatedFollowupPrompt);
       calls.push({
         title,
         ordinary,
         cancelledInput: content.includes(prompt) || content.includes(independentWorktreePrompt),
         cancelRetry: content.includes(cancelRetryPrompt),
-        failureInput: content.includes(failurePrompt),
+        failureInput: content.includes(failurePrompt) || content.includes(failedBeforeLocal),
         failureRetry,
+        local,
+        localAfterFailure: editedLocal,
         roots: worktrees(),
       });
       if (!title && failureRetry) await finishFailureReply.promise;
+      if (!title && local) await finishLocalReply.promise;
       if (!title && relatedFollowup) await finishRelatedFollowup.promise;
       const event = (delta: object, finish_reason: string | null) =>
         `data: ${JSON.stringify({
@@ -471,19 +510,27 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       return new Response(
         event(
           {
-            content: ordinary
+            content: editedLocal
               ? title
-                ? 'Ordinary'
-                : independentReply
-              : title
-                ? failureRetry
-                  ? failedSessionTitle
-                  : 'Worktree'
-                : failureRetry
-                  ? failureRetryReply
-                  : relatedFollowup
-                    ? relatedFollowupReply
-                    : reply,
+                ? 'Continued after failure'
+                : localAfterFailureReply
+              : local
+                ? title
+                  ? localTitle
+                  : localReply
+                : ordinary
+                  ? title
+                    ? 'Ordinary'
+                    : independentReply
+                  : title
+                    ? failureRetry
+                      ? failedSessionTitle
+                      : 'Worktree'
+                    : failureRetry
+                      ? failureRetryReply
+                      : relatedFollowup
+                        ? relatedFollowupReply
+                        : reply,
           },
           null,
         ) +
@@ -542,7 +589,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     // Prefer the dev control channel's startup rejection or early exit over a misleading
     // missing-window timeout. Once the window wins, the normal UI assertions are unchanged.
     window = await Promise.race([windowProbe, earlyDesktopExit]);
-    const { page } = window;
+    const { browser, page } = window;
     page.setDefaultTimeout(operationTimeout);
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.locator('html[data-theme="dark"]').waitFor();
@@ -631,7 +678,13 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const settings = page.getByRole('button', { name: '更多设置', exact: true });
     const chooseProject = async (name: string) => {
       await projectSelector.click();
-      await page.getByRole('menuitemradio', { name, exact: true }).click();
+      await page
+        .getByRole('dialog', { name: '项目', exact: true })
+        .getByRole('button', {
+          name,
+          exact: true,
+        })
+        .click();
       await projectSelector.getByText(name, { exact: true }).waitFor();
     };
     if (!(await projectSelector.getByText(projectName, { exact: true }).count()))
@@ -846,9 +899,42 @@ async function verifyWindow(root: string, ordinaryProject: string) {
           ),
         );
     const preparationOptions = page.locator('.new-conversation-context');
-    const stop = page
-      .locator('.composer-actions')
-      .getByRole('button', { name: '停止任务', exact: true });
+    const actionContent = activity.locator('.tool-activity-content');
+    const stop = actionContent.getByRole('button', { name: '取消创建工作树', exact: true });
+    const assertPill = async (button: Locator) => {
+      const { height, radius } = await button.evaluate((node) => ({
+        height: node.getBoundingClientRect().height,
+        radius: getComputedStyle(node).borderTopLeftRadius,
+      }));
+      assert.ok(Math.abs(height - 36) < 0.5);
+      assert.ok(parseFloat(radius) >= height / 2);
+    };
+    const assertActionLayout = async (content: Locator, first: Locator, next: Locator) => {
+      const [logBounds, left, right] = await Promise.all([
+        content.locator('.worktree-preparation-details').boundingBox(),
+        first.boundingBox(),
+        next.boundingBox(),
+      ]);
+      assert.ok(logBounds && left && right);
+      assert.ok(Math.abs(left.y - right.y) < 0.5);
+      assert.ok(Math.abs(right.x - (left.x + left.width) - 8) < 0.5);
+      assert.ok(Math.abs(logBounds.x + logBounds.width - right.x - right.width) < 0.5);
+      assert.ok(left.y >= logBounds.y + logBounds.height);
+      await Promise.all([assertPill(first), assertPill(next)]);
+    };
+    const assertSavedImage = async (bubble: Locator, name: string, width: number) => {
+      await bubble.scrollIntoViewIfNeeded();
+      const image = bubble.getByRole('img', { name, exact: true });
+      await waitFor(
+        async () =>
+          (await image.count()) === 1 &&
+          (await image.evaluate((node: HTMLImageElement) => node.naturalWidth)) === width
+            ? true
+            : undefined,
+        `the saved image ${name}`,
+      );
+      assert.equal(await bubble.getByLabel('图片预览等待消息保存').count(), 0);
+    };
     const userMessageFrames = () =>
       page.evaluate(
         () => Reflect.get(globalThis.window, 'kitetestWorktreeInputFrames') as (string | null)[][],
@@ -878,6 +964,29 @@ async function verifyWindow(root: string, ordinaryProject: string) {
         });
       });
     }
+    async function pasteAttachments(
+      editor: Locator,
+      attachments: readonly { name: string; mimeType: string; buffer: Buffer }[],
+    ) {
+      await editor.evaluate(
+        (node, items) => {
+          const clipboardData = new DataTransfer();
+          for (const { name, mimeType, data } of items) {
+            const bytes = Uint8Array.from(atob(data), (value) => value.charCodeAt(0));
+            clipboardData.items.add(new File([bytes], name, { type: mimeType }));
+          }
+          node.dispatchEvent(
+            new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+          );
+        },
+        attachments.map(({ name, mimeType, buffer }) => ({
+          name,
+          mimeType,
+          data: buffer.toString('base64'),
+        })),
+      );
+    }
+    const continueLabel = '不在工作树上创建';
     async function verifyPendingHistory() {
       await selectedSession.waitFor();
       // Hovering the selected row shows its actions in the spinner's place.
@@ -894,8 +1003,12 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       assert.equal(await page.getByText('新对话草稿尚未确认读取。', { exact: false }).count(), 0);
       assert.equal(await page.locator('article.message.user').count(), 1);
       assert.equal(await message.locator('.delivery-status').count(), 0);
-      assert.equal(await activity.getByRole('button').count(), 1);
-      assert.equal(await page.getByRole('button', { name: '停止任务', exact: true }).count(), 1);
+      assert.equal(
+        await activity.getByRole('button', { name: continueLabel, exact: true }).count(),
+        1,
+      );
+      assert.equal(await stop.count(), 1);
+      assert.equal(await page.getByRole('button', { name: '停止任务', exact: true }).count(), 0);
       assert.ok(await stop.isEnabled());
       assert.ok(
         await message.evaluate((node) => {
@@ -1045,12 +1158,13 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.deepEqual(await historyOrder(), [cancelledLabel]);
     await page.screenshot({ path: join(root, 'cancelled-before-retry.png') });
 
-    const cancelledSession = await selectedSession.elementHandle();
-    assert.ok(cancelledSession);
+    const cancelledSession = page.locator(`[data-session-id="${original.sessionId}"] .session-row`);
 
     await openProjectDraft();
     await selectNativeFixtureModel(page, 'fixed');
     await draft.fill(failurePrompt);
+    await pasteAttachments(draft, [worktreeImage]);
+    await page.locator('.composer .composer-attachment img').waitFor();
     await settings.click();
     await enabled.click();
     await chooseBranch(startBranch, startBranchMenu, 'topic');
@@ -1084,10 +1198,30 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.equal(failedInput?.content, failurePrompt);
     assert.equal(failedInput.originCommandId, failure.commandId);
     assert.equal(failedInput.runId, null);
+    assert.deepEqual(
+      failedInput.images?.map(({ name }) => name),
+      [worktreeImage.name],
+    );
     const failedBubble = page.locator(`article.message.user[data-message-id="${failedInput.id}"]`);
+    const assertFailedImage = () => assertSavedImage(failedBubble, worktreeImage.name, 16);
     const failureResult = activity.getByText(failedLabel, { exact: true });
     await failedBubble.getByText(failurePrompt, { exact: true }).waitFor();
     await failureResult.waitFor();
+    await assertFailedImage();
+    await failedBubble.getByRole('button', { name: `预览图片：${worktreeImage.name}` }).click();
+    const galleryPage = await waitFor(
+      async () =>
+        browser
+          .contexts()[0]
+          ?.pages()
+          .find((candidate) => candidate.url().endsWith('/image-gallery.html')),
+      'the native image preview window',
+    );
+    await galleryPage
+      .getByRole('dialog', { name: `图片预览：${worktreeImage.name}`, exact: true })
+      .getByRole('img', { name: worktreeImage.name, exact: true })
+      .waitFor();
+    await galleryPage.getByRole('button', { name: '关闭图片预览', exact: true }).click();
     await selectedSession.locator(sessionSpinner).waitFor({ state: 'detached' });
     assert.deepEqual(await historyOrder(), [failedInput.id, failedLabel]);
     assert.equal(await failedBubble.locator('.delivery-status').count(), 0);
@@ -1100,8 +1234,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.ok(failureFrames.slice(canonicalFailure).every(([id]) => id === failedInput.id));
     assert.equal(calls.length, 2, 'the failed attempt must not call the model');
     assert.deepEqual(worktrees(), [project]);
-    const failedSession = await selectedSession.elementHandle();
-    assert.ok(failedSession);
+    const failedSession = page.locator(`[data-session-id="${failure.sessionId}"] .session-row`);
     await page.screenshot({ path: join(root, 'worktree-failure-retained-message.png') });
 
     await cancelledSession.click();
@@ -1182,6 +1315,86 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.equal(calls.length, 2);
     await observeUserMessageFrames();
     await page.screenshot({ path: join(root, 'returned-during-worktree-retry.png') });
+
+    await openProjectDraft();
+    await selectNativeFixtureModel(page, 'fixed');
+    await draft.fill(localPrompt);
+    await pasteAttachments(draft, [worktreeImage, localFile]);
+    await page.locator('.composer .composer-attachment img').waitFor();
+    await page.locator('.composer').getByText(localFile.name, { exact: true }).waitFor();
+    await settings.click();
+    await enabled.click();
+    await page.keyboard.press('Escape');
+    await send.click();
+    const localAttempt = await waitFor(async () => {
+      const candidate = (await attempts()).at(-1);
+      return candidate?.state === 'queued' &&
+        candidate.sessionId !== original.sessionId &&
+        candidate.sessionId !== failure.sessionId
+        ? candidate
+        : undefined;
+    }, 'a separate queued worktree to switch to the ordinary project');
+    const [localStaged] = await history.listMessages(localAttempt.sessionId);
+    assert.equal(localStaged?.content, localPrompt);
+    const localBubble = page.locator(`article.message.user[data-message-id="${localStaged.id}"]`);
+    const continueButton = actionContent.getByRole('button', { name: continueLabel, exact: true });
+    await localBubble.waitFor();
+    await continueButton.waitFor();
+    await assertActionLayout(actionContent, stop, continueButton);
+    await page.screenshot({ path: join(root, 'worktree-continue-action.png') });
+    await observeUserMessageFrames();
+    await continueButton.click();
+    await activity.getByText('已改为在当前项目继续', { exact: true }).waitFor();
+    await continueButton.waitFor({ state: 'detached' });
+    await localBubble.getByRole('img', { name: worktreeImage.name, exact: true }).waitFor();
+    assert.deepEqual(await historyOrder(), [localStaged.id, '已改为在当前项目继续']);
+    assert.deepEqual(
+      await userMessageFrames(),
+      [[localStaged.id]],
+      'the original message remains mounted once throughout the switch',
+    );
+    const localHistory = await history.getView(localAttempt.sessionId);
+    assert.equal(localHistory.runs.length, 1);
+    const [localInput] = localHistory.messages.filter(({ role }) => role === 'user');
+    assert.equal(localInput?.id, localStaged.id);
+    const continued = (await attempts()).find(
+      ({ commandId }) => commandId === localAttempt.commandId,
+    );
+    assert.equal(continued?.state, 'cleaning');
+    assert.equal(continued.cancellationCommandId, localInput.originCommandId);
+    assert.notEqual(continued.cancellationCommandId, localAttempt.commandId);
+    assert.equal(await history.getCommand(localAttempt.commandId), null);
+    assert.equal(localInput.images?.[0]?.name, worktreeImage.name);
+    const file = localInput.files?.find(({ name }) => name === localFile.name);
+    assert.ok(file?.reference);
+    const working = await history.getWorkingInput({
+      expectedStoreId: storeId,
+      subjectId,
+      sessionId: localAttempt.sessionId,
+      commandId: localInput.originCommandId!,
+      importId: file.reference.id.slice('input-file-'.length),
+    });
+    assert.ok(working);
+    assert.equal(realpathSync(fileURLToPath(working.workspaceRootUri)), project);
+    assert.deepEqual(readFileSync(join(project, working.workingRelativePath)), localFile.buffer);
+    assert.deepEqual(worktrees(), [project]);
+    finishLocalReply.resolve();
+    await page.getByText(localReply, { exact: true }).waitFor();
+    await waitFor(
+      async () =>
+        ((await sessionDraft.isEditable()) && (await sessionDraft.inputValue()) === '') ||
+        undefined,
+      'the ordinary conversation editor after continuing in the project',
+    );
+    assert.equal(calls.filter(({ title, local }) => !title && local).length, 1);
+    await page.screenshot({ path: join(root, 'worktree-continued-in-project.png') });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText(localReply, { exact: true }).waitFor();
+    assert.deepEqual(await historyOrder(), [localStaged.id, '已改为在当前项目继续']);
+    assert.equal(calls.filter(({ title, local }) => !title && local).length, 1);
+    await cancelledSession.click();
+    await cancelRetryBubble.waitFor();
+    await observeUserMessageFrames();
 
     lease.release();
     lease = undefined;
@@ -1277,44 +1490,79 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await failedSession.click();
     await failedBubble.waitFor();
     await failureResult.waitFor();
+    await assertFailedImage();
     await waitFor(
       async () => (await sessionDraft.inputValue()) === failurePrompt || undefined,
       'the editable failed-session draft',
     );
+    await page
+      .locator('.composer')
+      .getByRole('img', { name: worktreeImage.name, exact: true })
+      .waitFor();
     const failureToggle = page.getByRole('button', { name: failedLabel, exact: true });
     const failedPreparation = activity.filter({ has: failureToggle });
-    const retryBubble = page.locator('.message.user .user-message-body').filter({
+    const failedContent = failedPreparation.locator('.tool-activity-content');
+    const failureDetails = failedContent.locator('.worktree-preparation-details');
+    const failureSummary = failureDetails.locator('.worktree-failure-summary');
+    const failureReason = failedPreparation.getByText('无法读取起始分支或提交「topic」。', {
+      exact: true,
+    });
+    const failureCode = failedPreparation.getByText('错误代码 invalid_base_ref', { exact: true });
+    const retryWorktree = failedContent.getByRole('button', {
+      name: '重试创建工作树',
+      exact: true,
+    });
+    const failover = failedContent.getByRole('button', { name: continueLabel, exact: true });
+    const assertFailureSummary = async () => {
+      await failureReason.and(failureSummary.locator('p')).waitFor();
+      await failureCode.and(failureSummary.locator('p')).waitFor();
+    };
+    await assertFailureSummary();
+    await failureToggle.click();
+    await failureDetails.waitFor({ state: 'hidden' });
+    await retryWorktree.waitFor({ state: 'hidden' });
+    await failover.waitFor({ state: 'hidden' });
+    await failureReason.waitFor({ state: 'hidden' });
+    await failureCode.waitFor({ state: 'hidden' });
+    await failureToggle.waitFor();
+    await failureToggle.click();
+    await assertFailureSummary();
+    const retryBubble = page.locator('article.message.user').filter({
       hasText: failureRetryPrompt,
     });
     const assertRetrySpacing = async () => {
-      await failedPreparation.scrollIntoViewIfNeeded();
-      const [tool, bubble] = await Promise.all([
-        failedPreparation.boundingBox(),
-        retryBubble.boundingBox(),
-      ]);
-      assert.ok(tool && bubble);
-      const gap = bubble.y - (tool.y + tool.height);
-      assert.ok(Math.abs(gap - 32) < 0.5, `Expected 32px after the failed worktree, got ${gap}px`);
+      await failureToggle.scrollIntoViewIfNeeded();
+      await waitFor(async () => {
+        const gap = await failedPreparation.evaluate((tool, prompt) => {
+          const bubble = Array.from(
+            tool.closest('.reading-column')?.querySelectorAll('article.message.user') ?? [],
+          ).find((message) => message.textContent?.includes(prompt));
+          return bubble
+            ? bubble.getBoundingClientRect().top - tool.getBoundingClientRect().bottom
+            : null;
+        }, failureRetryPrompt);
+        return gap != null && Math.abs(gap - 32) < 0.5 ? true : undefined;
+      }, '32px between the failed worktree and the new message');
       assert.equal(await failedPreparation.locator('.message-meta').count(), 0);
     };
     await observeUserMessageFrames();
     await sessionDraft.fill(failureRetryPrompt);
     await waitFor(
-      async () => (await send.isEnabled()) || undefined,
-      'same-session send becomes enabled after failure',
+      async () => (await retryWorktree.isEnabled()) || undefined,
+      'the failed worktree can be retried in the same session',
     );
-    await send.click();
+    await assertActionLayout(failedContent, retryWorktree, failover);
+    await failedPreparation.screenshot({ path: join(root, 'worktree-failure-details.png') });
+    assert.equal(
+      await retryWorktree.evaluate((button: HTMLButtonElement) =>
+        button.form?.matches('form.composer'),
+      ),
+      true,
+    );
+    await retryWorktree.click();
     await retryBubble.waitFor();
-    const failureDetails = failedPreparation.getByRole('region', { name: 'Git 执行日志' });
-    await failureDetails.waitFor();
-    await assertRetrySpacing();
-    await failureToggle.click();
-    await failureDetails.waitFor({ state: 'hidden' });
-    await assertRetrySpacing();
-    await failureToggle.click();
-    await failureDetails.waitFor();
-    await assertRetrySpacing();
-    await page.screenshot({ path: join(root, 'worktree-failure-spacing.png') });
+    await retryWorktree.waitFor({ state: 'detached' });
+    await failover.waitFor({ state: 'detached' });
     await activity.getByText(createdLabel, { exact: true }).waitFor();
     await waitFor(
       async () => calls.some(({ title, failureRetry }) => !title && failureRetry) || undefined,
@@ -1328,7 +1576,16 @@ async function verifyWindow(root: string, ordinaryProject: string) {
         undefined,
       'the retried first run to open a fresh, editable draft',
     );
+    if ((await failureToggle.getAttribute('aria-expanded')) !== 'true') await failureToggle.click();
+    await failureDetails.waitFor();
     await assertRetrySpacing();
+    await failureToggle.click();
+    await failureDetails.waitFor({ state: 'hidden' });
+    await assertRetrySpacing();
+    await failureToggle.click();
+    await failureDetails.waitFor();
+    await assertRetrySpacing();
+    await page.screenshot({ path: join(root, 'worktree-failure-spacing.png') });
     const failureRetryFrames = await userMessageFrames();
     await sessionDraft.fill(laterDraft);
     await ordinarySession.click();
@@ -1385,6 +1642,12 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.equal(userMessages[0]?.id, failedInput.id);
     const retriedInput = userMessages[1];
     assert.ok(retriedInput);
+    assert.deepEqual(
+      retriedInput.images?.map(({ name }) => name),
+      [worktreeImage.name],
+    );
+    assert.equal(retriedInput.images?.[0]?.reference.hash, failedInput.images?.[0]?.reference.hash);
+    assert.notEqual(retriedInput.images?.[0]?.reference.id, failedInput.images?.[0]?.reference.id);
     const expectedHistory = [failedInput.id, failedLabel, retriedInput.id, createdLabel];
     assert.deepEqual(await historyOrder(), expectedHistory);
     assert.ok(
@@ -1420,13 +1683,126 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const modelCallCount = calls.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText(failureRetryReply, { exact: true }).waitFor();
+    await assertFailedImage();
+    await assertFailureSummary();
+    assert.equal(await retryWorktree.count(), 0);
     await followup.waitFor();
     assert.deepEqual(await historyOrder(), expectedHistory);
     await assertRetrySpacing();
     assert.equal(await sessionDraft.inputValue(), laterDraft);
     assert.equal(calls.length, modelCallCount);
+
+    await openProjectDraft();
+    await selectNativeFixtureModel(page, 'fixed');
+    await draft.fill(failedBeforeLocal);
+    await pasteAttachments(draft, [worktreeImage]);
+    await page.locator('.composer .composer-attachment img').waitFor();
+    await settings.click();
+    if ((await enabled.getAttribute('aria-checked')) !== 'true') await enabled.click();
+    await chooseBranch(startBranch, startBranchMenu, 'topic');
+    await page.keyboard.press('Escape');
+    const knownAttempts = new Set((await attempts()).map(({ commandId }) => commandId));
+    git(project, 'update-ref', '-d', startRef, topic);
+    const failedBeforeSwitch = await (async () => {
+      try {
+        await send.click();
+        return await waitFor(
+          async () =>
+            (await attempts()).find(
+              ({ commandId, code }) => !knownAttempts.has(commandId) && code === 'invalid_base_ref',
+            ),
+          'the failure of the separate checkout before switching',
+        );
+      } finally {
+        git(project, 'update-ref', startRef, topic);
+      }
+    })();
+    const [oldInput] = await history.listMessages(failedBeforeSwitch.sessionId);
+    assert.equal(oldInput?.content, failedBeforeLocal);
+    const oldBubble = page.locator(`article.message.user[data-message-id="${oldInput.id}"]`);
+    await assertSavedImage(oldBubble, worktreeImage.name, 16);
+    await failover.waitFor();
+    await sessionDraft.fill('');
+    await page.getByRole('button', { name: `移除图片 ${worktreeImage.name}`, exact: true }).click();
+    await waitFor(
+      async () =>
+        (await retryWorktree.isDisabled()) && (await failover.isDisabled()) ? true : undefined,
+      'both actions disabled when the draft and attachments are empty',
+    );
+    await sessionDraft.fill(localAfterFailure);
+    await pasteAttachments(sessionDraft, [...replacementImages, localFile]);
+    for (const { name } of replacementImages)
+      await page.locator('.composer').getByRole('img', { name, exact: true }).waitFor();
+    await page.locator('.composer').getByText(localFile.name, { exact: true }).waitFor();
+    await waitFor(
+      async () => (await failover.isEnabled()) || undefined,
+      'the edited draft can continue',
+    );
+    await assertActionLayout(failedContent, retryWorktree, failover);
+    await page.screenshot({ path: join(root, 'failed-worktree-actions.png') });
+    const rootsBefore = worktrees().sort();
+    await observeUserMessageFrames();
+    await failover.click();
+    await page.getByText(localAfterFailureReply, { exact: true }).waitFor();
+    await followup.waitFor();
+    await waitFor(
+      async () => (await sessionDraft.inputValue()) === '' || undefined,
+      'the submitted updated draft clears',
+    );
+    await failover.waitFor({ state: 'detached' });
+    assert.equal(await retryWorktree.count(), 0);
+    assert.equal(
+      await selectedSession.locator('..').getAttribute('data-session-id'),
+      failedBeforeSwitch.sessionId,
+    );
+    const switched = await history.getView(failedBeforeSwitch.sessionId);
+    assert.equal(switched.runs.length, 1);
+    const [keptFailure, edited] = switched.messages.filter(({ role }) => role === 'user');
+    assert.equal(keptFailure?.id, oldInput.id);
+    assert.equal(keptFailure.runId, null);
+    assert.equal(edited?.content, localAfterFailure);
+    assert.deepEqual(
+      edited.images?.map(({ name }) => name),
+      replacementImages.map(({ name }) => name),
+    );
+    assert.equal(new Set(edited.images?.map(({ reference }) => reference.id)).size, 2);
+    assert.ok(
+      edited.images?.every(({ reference }) => reference.id !== oldInput.images?.[0]?.reference.id),
+    );
+    assert.deepEqual(
+      edited.files?.map(({ name }) => name),
+      [localFile.name],
+    );
+    const related = (await attempts()).filter(
+      ({ sessionId }) => sessionId === failedBeforeSwitch.sessionId,
+    );
+    assert.equal(related.length, 2);
+    assert.equal(related[0]?.code, 'invalid_base_ref');
+    assert.equal(related[1]?.cancellationCommandId, edited.originCommandId);
+    assert.equal(related[1]?.targetUri, null);
+    assert.deepEqual(worktrees().sort(), rootsBefore);
+    assert.equal(
+      (await history.getSessionExecutionRoot({ sessionId: failedBeforeSwitch.sessionId }))
+        .effectiveRootUri,
+      pathToFileURL(project).href,
+    );
+    assert.ok(
+      (await userMessageFrames()).every((ids) => ids[0] === keptFailure.id && ids.length <= 2),
+    );
+    const localSubmissions = () =>
+      calls.filter(({ title, localAfterFailure }) => !title && localAfterFailure);
+    assert.equal(localSubmissions().length, 1);
+    assert.ok(calls.every(({ failureInput }) => !failureInput));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText(localAfterFailureReply, { exact: true }).waitFor();
+    const editedBubble = page.locator(`article.message.user[data-message-id="${edited.id}"]`);
+    for (const { name, width } of replacementImages)
+      await assertSavedImage(editedBubble, name, width);
+    await assertSavedImage(oldBubble, worktreeImage.name, 16);
+    await assertFailureSummary();
+    assert.equal(localSubmissions().length, 1);
     console.log(
-      'Native startup worktree passed cancellation retry before cleanup, sent draft removal after switching, and later draft preservation after switching and reload.',
+      'Native startup worktree passed retry, continuation during creation and after failure, attachment edits, and navigation and reload.',
     );
   } catch (error) {
     if (windows && !window)
@@ -1449,12 +1825,14 @@ async function verifyWindow(root: string, ordinaryProject: string) {
           ),
         }))
         .catch(() => undefined);
-      console.error('Native startup worktree failed window', screen);
+      console.error('Native startup worktree failed window', screen, error);
     }
     throw error;
   } finally {
     lease?.release();
     finishFailureReply.resolve();
+    finishLocalReply.resolve();
+    finishRelatedFollowup.resolve();
     windowProbeAbort.abort();
     child?.kill();
     const probedWindow = window ?? (await windowProbe?.catch(() => undefined));

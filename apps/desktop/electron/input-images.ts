@@ -3,6 +3,7 @@ import { type AgentClient, ClientError, type InputImage } from '@kite-ai/client'
 import { inputImageCount, inputImageWindowCount } from '../src/input-images-bridge';
 
 const imageBytes = 16 * 1024 * 1024;
+const uploadIdLimit = 100;
 type Draft = {
   id: string;
   name: string;
@@ -130,9 +131,17 @@ export class NativeInputImages {
       const key = JSON.stringify([storeId, sessionId]);
       let pending = draft.publications.get(key);
       if (!pending) {
+        const scopedId = `${id}-${sessionId}`;
+        // Worktree attachments already include a digest of the attempt and draft ID.
+        const uploadId =
+          scopedId.length <= uploadIdLimit
+            ? scopedId
+            : createHash('sha256')
+                .update(JSON.stringify([storeId, sessionId, id]))
+                .digest('hex');
         pending = client.uploadInputImage(sessionId, {
           expectedStoreId: storeId,
-          id: `${id}-${sessionId}`,
+          id: uploadId,
           name: draft.name,
           mediaType: draft.mediaType,
           data: draft.bytes.toString('base64'),

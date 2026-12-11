@@ -63,7 +63,7 @@ export interface NativePendingAttachmentData {
     references?: readonly { name: string; uri: string }[],
   ): void;
   proof(commandId: string): NativeAttachmentProof | undefined;
-  consume(record: NativeCallerRecord, withdrawn?: boolean): void;
+  consume(record: NativeCallerRecord, withdrawn?: boolean, commandId?: string): void;
   recoveryItems(commandId: string): NativePendingAttachment[] | undefined;
   recover(record: NativeCallerRecord, items: readonly StoredPendingAttachment[]): void;
   recoveryFailed(record: NativeCallerRecord, error: string): void;
@@ -168,14 +168,18 @@ export function createPendingAttachments(
           .prepare('SELECT entries FROM pending_attachment_commands WHERE command_id=?')
           .get(commandId)
       : undefined;
-  const updateRecovery = (record: NativeCallerRecord, recovery: NativeAttachmentRecovery) => {
-    const row = stateFor(record.intent.request.commandId);
+  const updateRecovery = (
+    record: NativeCallerRecord,
+    recovery: NativeAttachmentRecovery,
+    commandId = record.intent.request.commandId,
+  ) => {
+    const row = stateFor(commandId);
     if (!row) return;
     const state = bindingState(row.entries);
     if (state.recovery?.phase === 'restored' || state.recovery?.phase === 'not_needed') return;
     database()
       .prepare('UPDATE pending_attachment_commands SET entries=? WHERE command_id=?')
-      .run(JSON.stringify({ ...state, recovery }), record.intent.request.commandId);
+      .run(JSON.stringify({ ...state, recovery }), commandId);
   };
   const exists = () => Number(database().prepare('PRAGMA user_version').get()!.user_version) >= 13;
   function row(scope: DraftScope) {
@@ -702,32 +706,40 @@ export function createPendingAttachments(
           : {}),
       };
     },
-    consume(record, withdrawn) {
+    consume(record, withdrawn, commandId = record.intent.request.commandId) {
       if (!exists() || !['accepted', 'applied', 'rejected'].includes(record.phase)) return;
       const binding = database()
         .prepare('SELECT * FROM pending_attachment_commands WHERE command_id=?')
-        .get(record.intent.request.commandId);
+        .get(commandId);
       if (!binding) return;
       const boundState = bindingState(binding.entries);
       if (record.phase === 'rejected' && !withdrawn) {
         // This marker shares the receipt transaction. A crash before Artifact reads
         // must leave the cold renderer blocked with a reachable read-only retry.
         if (boundState.consumed && boundState.items.length)
-          updateRecovery(record, {
-            phase: 'unavailable',
-            sessionId: record.intent.scope.sessionId,
-            workspaceId: record.intent.scope.workspaceId,
-            error: 'attachment_recovery_pending',
-          });
+          updateRecovery(
+            record,
+            {
+              phase: 'unavailable',
+              sessionId: record.intent.scope.sessionId,
+              workspaceId: record.intent.scope.workspaceId,
+              error: 'attachment_recovery_pending',
+            },
+            commandId,
+          );
         return;
       }
       if (boundState.consumed) {
         if (record.phase === 'applied' || withdrawn)
-          updateRecovery(record, {
-            phase: 'not_needed',
-            sessionId: record.intent.scope.sessionId,
-            workspaceId: record.intent.scope.workspaceId,
-          });
+          updateRecovery(
+            record,
+            {
+              phase: 'not_needed',
+              sessionId: record.intent.scope.sessionId,
+              workspaceId: record.intent.scope.workspaceId,
+            },
+            commandId,
+          );
         return;
       }
       const draft = database()
@@ -770,7 +782,7 @@ export function createPendingAttachments(
                 }
               : {}),
           }),
-          record.intent.request.commandId,
+          commandId,
         );
       if (!latest || !consumed.length) return;
       const remaining = latest.items.filter(

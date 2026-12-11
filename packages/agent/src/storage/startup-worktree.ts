@@ -1,5 +1,8 @@
 import type { CommandRequest, Json } from './types';
 
+export const startupWorktreeContinuingLocally = 'worktree_continuing_locally';
+export const startupWorktreeContinuedLocally = 'worktree_continued_locally';
+
 export type StartupRunRequest = Extract<CommandRequest, { kind: 'run.start' }>;
 export type StartupWorktreeState =
   | 'reserved'
@@ -85,13 +88,20 @@ export interface AdvanceStartupWorktree extends StartupWorktreeScope {
   );
 }
 
-export interface CommitStartupWorktree extends StartupWorktreeScope {
-  expectedRevision: string;
-  ownerId: string;
-}
+export type CommitStartupWorktree = StartupWorktreeScope &
+  (
+    | { expectedRevision: string; ownerId: string }
+    | {
+        local: {
+          commandId: string;
+          input?: { request: StartupRunRequest; trustRevision: string };
+        };
+      }
+  );
 
 export interface CancelStartupWorktree extends StartupWorktreeScope {
   cancellationCommandId: string;
+  continueInWorkspace?: true;
 }
 
 export interface ListStartupWorktrees extends Omit<StartupWorktreeScope, 'commandId'> {

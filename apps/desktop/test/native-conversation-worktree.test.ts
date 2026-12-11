@@ -1,4 +1,8 @@
 import { expect, test } from 'bun:test';
+import {
+  startupWorktreeContinuedLocally,
+  startupWorktreeContinuingLocally,
+} from '@kite-ai/agent/storage';
 import { type AgentClient, ClientError, type StartCommandRequest } from '@kite-ai/client';
 import type { StartupWorktreeAttemptView } from '@kite-ai/service/paired';
 import { callerDigest, type NativeCallerJournal } from '../electron/caller-journal';
@@ -7,7 +11,11 @@ import {
   type StartupWorktreePort,
 } from '../electron/conversation-worktree';
 import { inputFileImportId, worktreeAttachmentId } from '../electron/input-files';
-import type { NativeWorktreeStart, PrivateData } from '../electron/private-data';
+import type {
+  NativeWorktreeStart,
+  PrivateData,
+  StoredNativeWorktreeStart,
+} from '../electron/private-data';
 import type { NativeRequest } from '../src/native-bridge';
 
 function request(
@@ -36,9 +44,13 @@ function fixture(events?: {
 }) {
   const prepared: string[] = [];
   const submitted: string[] = [];
+  const continuations: Extract<
+    Parameters<StartupWorktreePort>[0],
+    { operation: 'continueInWorkspace' }
+  >[] = [];
   const preparationFailures: Array<{ commandId: string; reason: string }> = [];
   const stoppedAfterHandoff: string[] = [];
-  const saved = new Map<string, NativeWorktreeStart>();
+  const saved = new Map<string, StoredNativeWorktreeStart>();
   const attempts = new Map<string, StartupWorktreeAttemptView>();
   const files = new Map<string, 'prepared' | 'released' | 'bound'>();
   const lookedUpFiles: string[] = [];
@@ -49,6 +61,7 @@ function fixture(events?: {
   let reserves = 0;
   let loseReserveReceipt = false;
   let loseReleaseReceipt = false;
+  let loseContinuationReceipt = false;
   let releaseHold: { started: () => void; resume: Promise<void> } | undefined;
   const client = {
     serverInfo: { storeId: 'store' },
@@ -93,7 +106,9 @@ function fixture(events?: {
       const previous = saved.get(id);
       if (previous && callerDigest(previous.request) !== callerDigest(entry.request))
         throw Error('caller_intent_conflict');
-      saved.set(id, JSON.parse(JSON.stringify(entry)));
+      const stored: NativeWorktreeStart = JSON.parse(JSON.stringify(entry));
+      saved.set(id, stored);
+      return stored;
     },
     caller: () => undefined,
   } satisfies Partial<PrivateData>;
@@ -139,12 +154,28 @@ function fixture(events?: {
       stoppedAfterHandoff.push(input.commandId);
       return { attempts: [row] };
     }
+    if (input.operation === 'continueInWorkspace') {
+      continuations.push(input);
+      const continued = {
+        ...row,
+        code: startupWorktreeContinuedLocally,
+        revision: String(Number(row.revision) + 1),
+      };
+      attempts.set(input.commandId, continued);
+      if (loseContinuationReceipt) throw new ClientError('network_outcome_unknown');
+      return { attempts: [continued] };
+    }
     if (input.operation === 'submit') submitted.push(input.commandId);
     const updated: StartupWorktreeAttemptView = {
       ...row,
       phase:
         input.operation === 'submit' ? 'creating' : ((await events?.cancelReceipt) ?? 'cancelled'),
       revision: String(Number(row.revision) + 1),
+      ...(input.operation === 'cancel' &&
+        input.continuationCommandId && {
+          continuationCommandId: input.continuationCommandId,
+          code: startupWorktreeContinuingLocally,
+        }),
     };
     attempts.set(updated.commandId, updated);
     if (input.operation === 'submit') events?.submitted(input.commandId);
@@ -152,9 +183,12 @@ function fixture(events?: {
     return { attempts: [updated] };
   };
   const open = (
-    prepare = async (entry: NativeWorktreeStart): Promise<StartCommandRequest> => {
-      prepared.push(entry.request.intent.commandId);
-      return entry.request.intent;
+    prepare = async (
+      entry: NativeWorktreeStart,
+      commandId = entry.request.intent.commandId,
+    ): Promise<StartCommandRequest> => {
+      prepared.push(commandId);
+      return { ...entry.request.intent, commandId };
     },
     notify = () => {},
   ) =>
@@ -169,6 +203,7 @@ function fixture(events?: {
   return {
     open,
     submitted,
+    continuations,
     preparationFailures,
     attempts,
     prepared,
@@ -185,6 +220,9 @@ function fixture(events?: {
     },
     loseRelease: () => {
       loseReleaseReceipt = true;
+    },
+    loseContinuation: () => {
+      loseContinuationReceipt = true;
     },
     holdRelease: () => {
       const started = Promise.withResolvers<void>();
@@ -531,28 +569,50 @@ test('bound retry submits while the failed attempt is still cleaning and preserv
 test('a definitive failure while preparing a reserved worktree is reported as a failure', async () => {
   const f = fixture();
   const host = f.open(async () => {
-    throw new ClientError('input_file_invalid', undefined, 400);
+    throw new ClientError('invalid_request', undefined, 400);
   });
   try {
-    host.send(request());
+    host.send({ ...request(), attachmentRevision: 1, imageIds: ['original-image'] });
     await host.refresh();
     await host.refresh();
     await host.refresh();
     expect(f.preparationFailures).toEqual([
-      { commandId: 'first-input', reason: 'input_file_invalid' },
+      { commandId: 'first-input', reason: 'invalid_request' },
     ]);
     expect(f.submitted).toEqual([]);
     expect(host.state().worktreePreparation).toMatchObject({
       result: {
         creation: { phase: 'created' },
         worktree: { status: 'failed' },
-        code: 'input_file_invalid',
+        code: 'invalid_request',
       },
       draft: { content: 'draft' },
     });
     expect(f.saved.get('first-input')).toMatchObject({ settled: true, terminal: 'failed' });
   } finally {
     await host.close();
+  }
+
+  const original = f.saved.get('first-input')!;
+  f.saved.set('first-input', {
+    ...original,
+    frozenAttachmentItems: [
+      { id: 'original-image', name: 'original.png', kind: 'image', state: 'ready' },
+    ],
+  });
+  const reopened = f.open();
+  try {
+    await reopened.refresh();
+    expect(reopened.state().conversationWorktrees?.[0]).toMatchObject({
+      commandId: 'first-input',
+      status: 'failed',
+    });
+    expect(reopened.state().conversationWorktrees?.[0]?.failedImages).toEqual([
+      { name: 'original.png' },
+    ]);
+    expect(f.submitted).toEqual([]);
+  } finally {
+    await reopened.close();
   }
 });
 
@@ -662,6 +722,9 @@ test('a stop clicked before the renderer saw handoff follows the original input 
     f.files.set(originalId, 'bound');
     await host.refresh();
     expect(host.state().worktreePreparation).toBeUndefined();
+    expect(host.cancel('first-input', true).worktree?.status).toBe('created');
+    await host.refresh();
+    expect(f.stoppedAfterHandoff).toEqual([]);
     expect(host.cancel('first-input').worktree?.status).toBe('created');
     await host.refresh();
     await host.refresh();
@@ -670,6 +733,102 @@ test('a stop clicked before the renderer saw handoff follows the original input 
     expect(f.lookedUpFiles).toEqual([]);
     expect(f.releasedFiles).toEqual([]);
     expect(f.files.get(originalId)).toBe('bound');
+  } finally {
+    await host.close();
+  }
+});
+
+test('a cold Main checks the same continuation after its accepted response is lost', async () => {
+  const f = fixture();
+  f.loseContinuation();
+  const before = f.open();
+  let continuationCommandId: string;
+  try {
+    before.send(request());
+    await before.refresh();
+    const announced = before.cancel('first-input', true);
+    continuationCommandId = announced.worktree!.continuation!.commandId;
+    expect(before.cancel('first-input', true)).toEqual(announced);
+    expect(before.blocksSend('session')).toBe(true);
+    await before.refresh();
+    expect(f.continuations).toMatchObject([
+      { commandId: 'first-input', continuationCommandId, request: { content: 'draft' } },
+    ]);
+    expect(f.prepared).toEqual(['first-input', continuationCommandId]);
+  } finally {
+    await before.close();
+  }
+  const reopened = f.open();
+  try {
+    await reopened.refresh();
+    expect(reopened.lookup('first-input')).toMatchObject({
+      phase: 'accepted',
+      worktree: {
+        status: 'cancelled',
+        continuation: { commandId: continuationCommandId, switched: true },
+      },
+      input: {
+        sessionId: 'session',
+        intent: { commandId: continuationCommandId },
+        phase: 'applied',
+      },
+    });
+    expect(reopened.blocksSend('session')).toBe(false);
+    expect(f.continuations).toHaveLength(1);
+  } finally {
+    await reopened.close();
+  }
+});
+
+test('continuing after failure admits the current draft in the same session without submitting Git', async () => {
+  const f = fixture();
+  const host = f.open();
+  try {
+    host.send(request());
+    await host.refresh();
+    const old = f.attempts.get('first-input')!;
+    f.attempts.set(old.commandId, {
+      ...old,
+      phase: 'cleaning',
+      code: 'invalid_base_ref',
+      revision: '9',
+    });
+    await host.refresh();
+    const edited = { content: 'Edited input for the project', revision: 3 };
+    f.drafts.set(old.sessionId, edited);
+    const next = request('project-input');
+    const send = {
+      ...next,
+      intent: { ...next.intent, content: edited.content },
+      preparationRevision: edited.revision,
+      attachmentSessionId: old.sessionId,
+      worktree: {},
+      continueFromWorktreeFailure: old.commandId,
+    };
+    expect(() => host.send({ ...send, continueFromWorktreeFailure: 'stale' })).toThrow(
+      'conversation_original_unresolved',
+    );
+    const accepted = host.send(send);
+    expect(accepted.worktree).toMatchObject({ status: 'cancelling' });
+    expect(host.send(send)).toEqual(accepted);
+    await host.refresh();
+    expect(f.reservedContents).toEqual(['draft', edited.content]);
+    expect(f.submitted).toEqual([old.commandId]);
+    expect(f.continuations).toMatchObject([
+      { commandId: next.intent.commandId, request: { content: edited.content } },
+    ]);
+    expect(f.attempts.get(next.intent.commandId)).toMatchObject({
+      sessionId: old.sessionId,
+      creationCommandId: old.creationCommandId,
+    });
+    expect(host.lookup(old.commandId)).toMatchObject({
+      phase: 'failed',
+      code: 'invalid_base_ref',
+    });
+    expect(host.lookup(next.intent.commandId)).toMatchObject({
+      phase: 'accepted',
+      worktree: { continuation: { switched: true } },
+    });
   } finally {
     await host.close();
   }

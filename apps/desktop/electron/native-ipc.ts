@@ -316,11 +316,12 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
     'permissionMode',
     'targetBranch',
     'worktree',
+    'continueFromWorktreeFailure',
     'imageIds',
     'fileIds',
   ],
   'conversation.lookup': ['commandId'],
-  'conversation.cancel': ['commandId'],
+  'conversation.cancel': ['commandId', 'continueInWorkspace'],
   'settings.providers.read': [],
   'settings.providers.close': [],
   'settings.providers.remove.confirm': ['observationId', 'provider', 'connectionId'],
@@ -1846,7 +1847,18 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'permission.trust' && typeof input.trusted !== 'boolean')
     throw Error('invalid_native_request');
+  if (
+    method === 'conversation.cancel' &&
+    input.continueInWorkspace !== undefined &&
+    input.continueInWorkspace !== true
+  )
+    throw Error('invalid_native_request');
   if (method === 'conversation.send') {
+    if (
+      input.continueFromWorktreeFailure !== undefined &&
+      (input.worktree === undefined || !resourceId(input.continueFromWorktreeFailure))
+    )
+      throw Error('invalid_native_request');
     if (input.worktree !== undefined) {
       const selection = record(input.worktree);
       exact(selection, ['branch']);
