@@ -843,25 +843,22 @@ test('an open standalone tool keeps its detail when a new step joins the trace',
       settled: false,
       text: '',
     };
-    for (const toolName of ['wait_agent_events', 'edit_file', 'shell_execute'] as const) {
-      const isEdit = toolName === 'edit_file';
+    for (const toolName of ['wait_agent_events', 'shell_execute'] as const) {
       const output = 'stable original result';
       const earlier: Message = {
         ...later,
         id: toolName,
         toolName,
-        title: isEdit ? '编辑文件' : toolName === 'shell_execute' ? '运行命令' : '等待 Agent 事件',
-        target: isEdit ? 'original.md' : undefined,
+        title: toolName === 'shell_execute' ? '运行命令' : '等待 Agent 事件',
+        target: undefined,
         status: 'completed',
         settled: true,
-        text: isEdit ? '' : output,
+        text: output,
         agentWait: toolName === 'wait_agent_events' || undefined,
         shell:
           toolName === 'shell_execute'
             ? { operation: 'execute', jobStatus: 'succeeded', command: 'printf example', output }
             : undefined,
-        changeConfirmed: isEdit,
-        toolResult: isEdit ? { ok: true, stdout: `+${output}` } : undefined,
       };
       const draw = (messages: Message[]) =>
         act(async () => {
@@ -2616,7 +2613,7 @@ test('exact pending answers and approvals outrank parallel activity and withdraw
     approval: { state: 'awaiting_user', source: 'user' },
   };
   for (const [steps, unconfirmed, expected] of [
-    [[tool, thought], false, '读取'],
+    [[tool, thought], false, '读取文件'],
     [[thought], false, '思考中'],
     [[tool, thought, question], false, '等待回答'],
     [[tool, thought, approval], false, '等待审批'],
@@ -2624,7 +2621,7 @@ test('exact pending answers and approvals outrank parallel activity and withdraw
     [[tool, { ...question, questionState: 'submitted' }, approval], false, '等待审批'],
     [[tool, { ...question, questionState: 'submitted' }], false, '已提交，待确认'],
     [[tool, thought, question, approval], true, '写入'],
-    [[tool, { ...approval, approval: { state: 'checking', source: 'auto' } }], false, '读取'],
+    [[tool, { ...approval, approval: { state: 'checking', source: 'auto' } }], false, '读取文件'],
     [[{ ...approval, toolName: 'edit_file' }], false, '等待审批'],
     [[{ ...approval, toolName: 'read_file' }], false, '等待审批'],
   ] as const) {
@@ -2998,9 +2995,9 @@ test('completed Trace summaries preserve original single-step disclosure and det
       ),
     );
   for (const [message, label] of [
-    [completed('read', 'read_file', { target: '已完成.txt' }), '读取了文件'],
-    [completed('write', 'write_file', { target: '已完成.txt' }), '写入了文件'],
-    [completed('create', 'write_file', { fileCreated: true, target: '已完成.txt' }), '创建了文件'],
+    [completed('read', 'read_file', { target: '已完成.txt' }), '已读取文件'],
+    [completed('write', 'write_file', { target: '已完成.txt' }), '已写入'],
+    [completed('create', 'write_file', { fileCreated: true, target: '已完成.txt' }), '已创建文件'],
     [
       completed('shell', 'shell_execute', {
         shell: { operation: 'execute', jobStatus: 'succeeded', command: 'echo 已完成' },
@@ -3015,7 +3012,7 @@ test('completed Trace summaries preserve original single-step disclosure and det
         changeConfirmed: true,
         toolResult: { ok: true, stdout: '+new' },
       }),
-      '编辑了文件',
+      '已编辑',
     ],
   ] as const) {
     for (const open of [false, true]) {
@@ -3028,9 +3025,8 @@ test('completed Trace summaries preserve original single-step disclosure and det
         expect(trace.querySelector('.tool-command')?.textContent).toBe('echo 已完成');
         expect(trace.querySelector('.tool-detail-status')).toBeNull();
         expect(trace.textContent).not.toContain(message.target!);
-      } else if (message.target && (open || message.id !== 'edit'))
-        expect(trace.textContent).toContain(message.target);
-      if (message.id === 'edit' && open) expect(trace.textContent).toContain('+new');
+      } else if (message.target) expect(trace.textContent).toContain(message.target);
+      if (message.id === 'edit') expect(trace.textContent).not.toContain('+new');
       expect(trace.querySelectorAll('.conversation-trace-steps[data-grouped]')).toHaveLength(0);
       dom.window.close();
     }
@@ -3047,7 +3043,7 @@ test('completed Trace summaries preserve original single-step disclosure and det
     [undefined, '原工具标题'],
     ['browser_execute', '已完成浏览器操作'],
     ['git.worktree', '原工具标题'],
-    ['planning.write', '已保存方案'],
+    ['planning.write', '已写入方案'],
     ['wait_agent_events', '原工具标题'],
     ['tool_search', '原工具标题'],
     ['mcp.tools.search', '原工具标题'],

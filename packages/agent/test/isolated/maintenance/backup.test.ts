@@ -485,6 +485,7 @@ test('built maintenance leaf creates and inspects a backup from a consumer outsi
       '0006-startup-worktree-failure-retry.sql',
       '0007-startup-worktree-cancellation-retry.sql',
       '0008-turn-context-estimates.sql',
+      '0009-session-project-instructions.sql',
       '0002-recovery-audit.sql',
       '0003-session-reconciliation.sql',
       '0004-pending-input-order.sql',

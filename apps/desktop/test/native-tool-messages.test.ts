@@ -739,7 +739,7 @@ test('unknown Agent dispatch acceptance comes only from the exact saved builtin 
   const f = fixture();
   for (const [definitionId, title] of [
     ['task.spawn', '创建子 Agent'],
-    ['task.follow_up', '继续子 Agent'],
+    ['task.follow_up', '向子 Agent 发送消息'],
   ] as const) {
     const runId = `${definitionId}-run`;
     f.add(definitionId, 'failed', runId, definitionId);
@@ -1629,8 +1629,8 @@ test('retired tools retain only their original ID without specialized presentati
 
 test('future known tools keep stable names without borrowing structured semantics', () => {
   for (const [definitionId, title] of [
-    ['files.read', '读取'],
-    ['files.edit', '修改'],
+    ['files.read', '读取文件'],
+    ['files.edit', '编辑'],
     ['shell.execute', '运行命令'],
     ['ask_user', '询问用户'],
     ['task.spawn', '创建子 Agent'],
@@ -1649,7 +1649,7 @@ test('future known tools keep stable names without borrowing structured semantic
 test('plan and MCP display names retain exact versions and generic MCP fallback', () => {
   for (const [definitionId, title] of [
     ['planning.read', '读取计划'],
-    ['planning.write', '保存方案'],
+    ['planning.write', '写入方案'],
     ['planning.review', '请求计划审阅'],
     ['planning.update', '更新计划'],
     ['mcp.tools.search', '搜索 MCP 工具'],

@@ -31,9 +31,9 @@ const emptyToolFacts: NativeToolMessageFact[] = [];
 export const PLAN_PROGRESS_TOOL = 'planning.update';
 
 const labels: Record<string, readonly [readonly string[], string]> = {
-  'files.read': [['2', '3', '4', '5'], '读取'],
+  'files.read': [['2', '3', '4', '5'], '读取文件'],
   'files.write': [['2', '3'], '写入'],
-  'files.edit': [['2'], '修改'],
+  'files.edit': [['2'], '编辑'],
   'files.view_images': [['1'], '查看图像'],
   'files.reinspect_images': [['1'], '复看图像'],
   'shell.launch': [['1'], '启动后台 Shell'],
@@ -46,13 +46,13 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   web_fetch: [['1'], '读取网页'],
   'web.search': [['1'], '网页搜索'],
   'task.spawn': [['1'], '创建子 Agent'],
-  'task.follow_up': [['1'], '继续子 Agent'],
+  'task.follow_up': [['1'], '向子 Agent 发送消息'],
   'task.message': [['1'], '发送 Agent 消息'],
   'task.events': [['1'], '等待 Agent 事件'],
   'task.list': [['1'], '列出子 Agent'],
   'task.interrupt': [['1'], '停止子 Agent'],
   'planning.read': [['1'], '读取计划'],
-  'planning.write': [['1'], '保存方案'],
+  'planning.write': [['1'], '写入方案'],
   'planning.review': [['1'], '请求计划审阅'],
   [PLAN_PROGRESS_TOOL]: [['1'], '更新计划'],
   'mcp.source.register': [['1'], '添加 MCP 服务'],
@@ -87,7 +87,7 @@ const labels: Record<string, readonly [readonly string[], string]> = {
 const failureTitles: Readonly<Record<string, string>> = {
   'files.read': '文件读取失败',
   'files.write': '文件写入失败',
-  'files.edit': '文件编辑失败',
+  'files.edit': '编辑失败',
   'files.view_images': '图片读取失败',
   'files.reinspect_images': '图片复看失败',
   'git.worktree': '工作树操作失败',
@@ -198,10 +198,14 @@ export function agentInterruptTitle(
   return control.outcome === 'idle' ? `${agent}当前空闲` : `停止${agent} · ${label}`;
 }
 
+export function agentFollowUpTitle(name?: string) {
+  return `向${name ? `【${name}】` : '子 Agent '}发送消息`;
+}
+
 function agentControlTitle(control: NonNullable<NativeToolMessageFact['agentControl']>) {
-  if (control.kind === 'interrupt') return agentInterruptTitle(control);
-  const agent = control.name ? `『${control.name}』` : '子 Agent';
-  return control.mode === 'new_turn' ? `请${agent}继续工作` : `给${agent}补充工作`;
+  return control.kind === 'interrupt'
+    ? agentInterruptTitle(control)
+    : agentFollowUpTitle(control.name);
 }
 
 export function agentMessageDeliveryLabel(

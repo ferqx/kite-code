@@ -97,7 +97,7 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 实际创建父续 Run 的 child 结果才投影为独立公共 Message，须沿原 Source／carrier／revision、consume 和 idle report 回执核对真实目标 Run 的创建来源；原 active 接纳后来结束也不补气泡，不能用 Run 当前活动状态猜历史时机。投影不另写普通消息造成模型双重接收，展示名称和正文不取得人类输入或执行授权；大型结果预览必须明确完整性。具体证明与分页由 [Store owner](../../packages/agent/src/storage/README.md#人类工作与完成报告事务)维护。
 
-后台 Job 目录的来源观察沿 [Store](../../packages/agent/src/storage/README.md#跨会话原-job-目录) → [Service](../../apps/service/README.md#后台目录的来源投影) → [Client](../../packages/client/README.md) → [Native](../../apps/desktop/README.md#native-当前会话环境信息与子详情) 交接。`includeSourceTool:true` 只公开同原 Session／Store／root work 的直接父 Tool ID／定义／版本及有限的 Shell 启动事实。持久回执证明父 Tool 交回数字会话且原 Job 尚活动时，目录可投影继续执行的事实。Desktop 的后台 Shell 列表依据准确父 Tool 的显式后台请求和已实际运行的 Job，普通数字会话续读继续服务原工具行。默认响应保持原闭合结构，来源缺失和取消边均不授予后台身份。工具正文和授权材料不进入来源投影。该观察不扩大读取或停止 authority，不改原 Job、取消和冷恢复边界。
+后台 Job 目录的来源观察沿 [Store](../../packages/agent/src/storage/README.md#跨会话原-job-目录) → [Service](../../apps/service/README.md#后台目录的来源投影) → [Client](../../packages/client/README.md) → [Native](../../apps/desktop/README.md#native-当前会话环境信息与子详情) 交接。`includeSourceTool:true` 只公开同原 Session／Store／root work 的直接父 Tool ID／定义／版本及有限的 Shell 启动事实。持久回执证明父 Tool 交回数字会话且原 Job 尚活动时，目录可投影继续执行的事实。 内置创建子 Agent 的原 carrier 可提供创建命令生成的稳定目标，供 Desktop 在续派回执前显示已核实的接收者名称。Desktop 的后台 Shell 列表依据准确父 Tool 的显式后台请求和已实际运行的 Job，普通数字会话续读继续服务原工具行。默认响应保持原闭合结构，来源缺失和取消边均不授予后台身份。工具正文和授权材料不进入来源投影。该观察不扩大读取或停止 authority，不改原 Job、取消和冷恢复边界。
 
 自动权限检查沿[权限 owner](../../packages/agent/src/permissions/README.md)与 Core 的 `authorization.check`／`authorizationCheck` 执行，只记录原 Session 内无 Run Model，不创建子 Agent。工具包导出实际执行定义和可信行为，宿主静态登记并封存准确 kind／id／version、contractRef／configurationDigest；Tool.execute/resume 与 Job 生命周期不变。默认 policy 明确选择 check.behavior，独立 checker／人工上限保留，Loop 不按工具名选择审核算法。
 
@@ -401,7 +401,7 @@ Native 的[单次 Plan 入口与审核](../../apps/desktop/README.md#native-计�
 
 共享 TUI 的[恢复面板](../../packages/ui/src/tui/README.md)区分原生控制键批次与 literal bracketed paste：批次中的 Ctrl+C 只取消所属读取，Ctrl+L 完全忽略；粘贴中的控制字节不触发恢复或查询。原申请由自动观察只读核对，原 GET 取消后的迟到结果不发布；原 POST 结果仍按原身份保存，取消读取不撤销业务效果。不新增 HTTP、执行权限或 journal 结构；历史输入边界与当前替代范围见[恢复输入决定](../../.agents/notes/implemented/bug-fix/2026-10-06-recovery-native-controls-and-literal-paste.md)，当前客户端验证见 TUI owner。
 
-Model 的来源请求集与完整来源在同一检查点冻结；单个 Tool 复核该原请求集加本次准确输入，整批累计请求只供后续 Model 和持久恢复。可信文件工厂可声明 `contextDiscovery=read_only`，仅允许原模型依据完全未变时接纳宿主新发现的低权限项目指令；扩展来源、自报 kind、未知工具及副作用不获得此例外。原 Model 仍保原来源，下一 Model 记录新指令及工具真实结果。Core-only 条件读集冲突只重新评估纯条件；有序输入取代及完成治理刷新按真实未派发证明继续同 Run，拒绝、已派发失败与 unknown 不被转成成功。实现与回归归[Agent owner](../../packages/agent/README.md)。
+默认 Service 的项目指令来自会话持久快照，只保存工作区根目录的 `AGENTS.md` 与 `CLAUDE.md`，按系统角色交给模型。首次初始化由可信宿主读取，后续调用和会话恢复复用原记录。Model 的其他来源请求与来源在同一检查点冻结，单个 Tool 复核原请求集加本次准确输入。显式配置目录来源的宿主继续遵循可信只读发现、原模型证据和后续刷新合同。扩展来源、未知工具及副作用不获得只读例外。
 
 完成治理刷新只允许原 Run 中可信持久来源为 `completion_decision`、仍 planned 且未派发的 Tool 随引导原子退休，旧审批失效；新准备、新参数和新审批保各自身份。资源等待沿原输入检查点与 freshness 退出旧等待，不抢占其他工作持有的资源。退休在同事务撤销准确旧卡派生的会话授权，保留答案与已接纳历史，不清其他授权。最终派发事务阻止旧完成决定越过已受理引导；若派发先提交，则按真实效果结算并暂缓输入，不取消已开始调用或重放未知效果。普通模型工具批次的完整收尾合同保持。准确资格、消息格式和回滚边界归[输入 Store owner](../../packages/agent/src/storage/sqlite/inputs/README.md)。
 

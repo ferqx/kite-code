@@ -5,10 +5,8 @@ import { BackgroundExecutions } from '../../../packages/ui/src/desktop/Backgroun
 import { SessionPage } from '../../../packages/ui/src/desktop/SessionPage';
 import { SessionSummaryOverview } from '../../../packages/ui/src/desktop/SessionSummaryOverview';
 import { ToolActivity } from '../../../packages/ui/src/desktop/ToolActivity';
-import type { NativeFileChangeDetail } from '../src/file-changes-bridge';
 import type { NativeBridge, NativeResult, NativeSelection } from '../src/native-bridge';
-import { NativeDisplayCache } from '../src/native-display-cache';
-import { NativeOperationDiff, NativeOutputFile } from '../src/native-file-changes';
+import { NativeOutputFile } from '../src/native-file-changes';
 import {
   NativeWorkspaceChanges,
   NativeWorkspaceChangesPreview,
@@ -269,11 +267,9 @@ const entry = {
   diffCounts: { added: 396, removed: 1 },
 };
 function App() {
-  const operationDiffs = useRef(new NativeDisplayCache<NativeFileChangeDetail>());
   const copied = useRef('');
   const [expanded, setExpanded] = useState(false),
     [selected, setSelected] = useState({ view: 1, sessionId: 's1' }),
-    [operationRevision, setOperationRevision] = useState(0),
     [withSummary, setWithSummary] = useState(false),
     [changesVisible, setChangesVisible] = useState(false),
     [switching, setSwitching] = useState(false),
@@ -316,9 +312,6 @@ function App() {
         setSwitching(hold);
       },
       finishSwitch: () => setSwitching(false),
-      nextOperation() {
-        setOperationRevision((value) => value + 1);
-      },
       enableSummary: () => setWithSummary(true),
       copiedText: () => copied.current,
       snapshot() {
@@ -368,7 +361,6 @@ function App() {
                   text: '',
                   changedFile: 'src/example.ts',
                   changeConfirmed: true,
-                  fileDiffCounts: entry.diffCounts,
                   status: 'completed',
                   settled: true,
                 },
@@ -379,18 +371,6 @@ function App() {
                 events.push(`editor:${path}`);
               }}
               renderChildren={() => null}
-              renderFileChange={(_message, open, openFile) => (
-                <NativeOperationDiff
-                  key={`${selection}-${operationRevision}`}
-                  bridge={bridge}
-                  generation={1}
-                  entry={{ ...entry, changeId: `operation-${selection}-${operationRevision}` }}
-                  editor="vscode"
-                  open={open}
-                  openFile={openFile}
-                  cache={operationDiffs.current}
-                />
-              )}
             />
             <NativeOutputFile
               key={selection}
@@ -451,7 +431,6 @@ declare global {
       release(method: string, fail?: boolean): void;
       switchSession(sessionId?: string, hold?: boolean): void;
       finishSwitch(): void;
-      nextOperation(): void;
       enableSummary(): void;
       copiedText(): string;
       snapshot(): { events: string[]; pending: string[]; selection: number };

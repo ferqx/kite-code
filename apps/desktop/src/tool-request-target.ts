@@ -24,6 +24,7 @@ const versions: Readonly<Record<string, readonly string[]>> = {
   'planning.review': ['1'],
   'planning.update': ['1'],
   'task.message': ['1'],
+  'task.follow_up': ['1'],
   'skills.load': ['1'],
   'skills.resource': ['1'],
   'browser.execute': ['1'],
@@ -119,6 +120,10 @@ export function nativeToolRequestTarget(
   const join = (...parts: (string | undefined)[]) =>
     bounded(parts.filter((part): part is string => part !== undefined).join(' · ')) || undefined;
   switch (definitionId) {
+    case 'task.follow_up':
+      return typeof request.agentId === 'string' && request.agentId.length <= 128
+        ? text('agentId')
+        : undefined;
     case 'task.message': {
       const target = request.agentId ?? request.target;
       return !(Object.hasOwn(request, 'agentId') && Object.hasOwn(request, 'target')) &&
@@ -159,16 +164,23 @@ export function nativeToolRequestTarget(
           .trim() || undefined
       );
     }
-    case 'web_fetch':
-      if (Array.isArray(request.urls))
-        return !Object.hasOwn(request, 'url') &&
-          request.urls.length >= 1 &&
-          request.urls.length <= 5 &&
-          request.urls.every((url) => typeof url === 'string' && url.length > 0)
-          ? `请求 ${request.urls.length} 页`
-          : undefined;
-      // Leave address redaction to the shared UI. A scalar cannot impersonate the host's count.
-      return /^请求 [1-5] 页$/.test(text('url') ?? '') ? undefined : text('url');
+    case 'web_fetch': {
+      const urls = request.urls;
+      let address = text('url');
+      if (Array.isArray(urls)) {
+        if (
+          Object.hasOwn(request, 'url') ||
+          urls.length < 1 ||
+          urls.length > 5 ||
+          !urls.every((url) => typeof url === 'string' && url.length > 0)
+        )
+          return undefined;
+        if (urls.length > 1) return `请求 ${urls.length} 页`;
+        address = bounded(urls[0]!);
+      }
+      // Leave address redaction to the shared UI. An address cannot impersonate the host's count.
+      return /^请求 [1-5] 页$/.test(address ?? '') ? undefined : address;
+    }
     case 'shell.execute':
     case 'shell.launch':
       return text('command');

@@ -4633,7 +4633,7 @@ body {
 }
 /* Center the icon closer to the glyphs with a font-relative margin. */
 .kite-client :where(.conversation-trace [data-trace-line])
-  > :is([data-slot="trace-icon"], .tool-activity-chevron, .tool-approval-icon, .tool-diff-toggle),
+  > :is([data-slot="trace-icon"], .tool-activity-chevron, .tool-approval-icon),
 .kite-client :where(.conversation-trace-turn .agent-turn-summary) > .agent-turn-chevron {
   margin-block-start: calc((1em - 1cap) / 2.5);
 }
@@ -5106,10 +5106,6 @@ body {
 .kite-client .tool-activity-step:hover,
 .kite-client .tool-activity-summary:focus-visible,
 .kite-client .tool-activity-summary[aria-expanded="true"],
-.kite-client .tool-edit-heading:has(.tool-diff-toggle[aria-expanded="true"]) {
-  background: transparent;
-  color: var(--foreground);
-}
 .kite-client .tool-activity-summary:focus-visible {
   outline: 2px solid var(--ring, var(--input));
   outline-offset: 2px;
@@ -5463,6 +5459,10 @@ body {
   font-weight: 400;
   flex: none;
 }
+.kite-client [data-stable-file-tool] .tool-step-heading,
+.kite-client .tool-activity-marker-content[data-web-fetch] {
+  gap: 6px;
+}
 .kite-client [data-agent-message-send] :is(.tool-activity-title, .tool-step-title) {
   flex-shrink: 1;
   white-space: normal;
@@ -5480,6 +5480,9 @@ body {
 .kite-client .tool-activity-summary > .tool-step-preview {
   flex-shrink: 1;
 }
+.kite-client .tool-edit-heading[data-file-edit] .tool-label {
+  min-inline-size: 3em;
+}
 .kite-client .tool-activity .file-link {
   height: auto;
   line-height: inherit;
@@ -5491,42 +5494,6 @@ body {
 .kite-client .tool-activity .file-link:focus-visible {
   text-decoration: underline;
   background: transparent;
-}
-.kite-client .tool-diff-toggle {
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
-  padding: 0;
-  color: inherit;
-  background: transparent;
-}
-.kite-client .tool-edit-heading:has(> .tool-file-disclosure) {
-  display: grid;
-  grid-auto-flow: column;
-}
-/* Keep the icon on the row while its existing button covers the same area. */
-.kite-client .tool-edit-heading:where(:has(> .tool-file-disclosure)) > .tool-activity-marker-icon {
-  grid-area: 1 / 1;
-  z-index: 1;
-  pointer-events: none;
-}
-.kite-client .tool-file-disclosure.tool-diff-toggle {
-  display: flex;
-  grid-area: 1 / 1;
-  align-items: center;
-  width: auto;
-  height: auto;
-  min-height: 24px;
-  padding: 0;
-  padding-inline-start: calc(var(--spacing, 0.25rem) * 4 + 8px);
-  color: inherit;
-  font: inherit;
-  opacity: 1;
-}
-.kite-client .tool-file-disclosure .tool-file-chevron {
-  width: var(--ui-icon-size);
-  height: var(--ui-icon-size);
-  color: var(--muted-foreground);
 }
 .kite-client .tool-activity-children:empty {
   display: none;
@@ -5987,14 +5954,6 @@ body {
 }
 .kite-client .tool-approval-form .approval-actions {
   margin-top: 12px;
-}
-.kite-client .tool-diff-toggle {
-  border: 0;
-  background: transparent;
-}
-.kite-client .tool-diff-toggle:hover:is(:not(:disabled), [data-read-gated="true"]) {
-  background: transparent;
-  color: var(--foreground);
 }
 .kite-client .approval-command {
   min-width: 0;
@@ -6717,19 +6676,11 @@ body {
 
 .kite-client .agent-turn-summary,
 .kite-client .conversation-trace-trigger > .conversation-trace-line,
-.kite-client .tool-activity-summary,
-.kite-client .tool-file-disclosure.tool-diff-toggle {
+.kite-client .tool-activity-summary {
   column-gap: 6px;
 }
 /* Turn summary chevrons stay visible. Other disclosure arrows keep their space. */
-.kite-client
-:is(
-  .conversation-trace-chevron,
-  .tool-activity-chevron,
-  .tool-diff-toggle,
-  .tool-file-chevron,
-  .prompt-markdown-chevron
-),
+.kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .prompt-markdown-chevron),
 .kite-client .search-receipt-control > svg {
   opacity: 0;
 }
@@ -6740,11 +6691,6 @@ body {
 .kite-client
   .tool-activity-summary:is(:hover, :focus-visible, [aria-expanded="true"])
   .tool-activity-chevron,
-.kite-client
-  .tool-edit-heading:is(:hover, :has(:focus-visible))
-  :is(.tool-diff-toggle, .tool-file-chevron),
-.kite-client .tool-diff-toggle[aria-expanded="true"],
-.kite-client .tool-diff-toggle[aria-expanded="true"] .tool-file-chevron,
 .kite-client .prompt-markdown:is(:hover, [data-expanded]) .prompt-markdown-chevron,
 .kite-client .prompt-markdown-toggle:focus-visible .prompt-markdown-chevron,
 .kite-client .search-receipt-control:is(:hover, :focus-visible, [aria-expanded="true"]) > svg {
@@ -6753,8 +6699,7 @@ body {
 .kite-client .conversation details:not([open]) > summary:not(:hover, :focus-visible)::marker {
   color: transparent;
 }
-.kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .agent-turn-chevron) > svg,
-.kite-client .tool-diff-toggle > svg {
+.kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .agent-turn-chevron) > svg {
   transform: rotate(-90deg);
   transform-origin: center;
   transition: transform 120ms ease;
@@ -6765,13 +6710,11 @@ body {
   > .conversation-trace-chevron
   > svg,
 .kite-client .tool-activity-summary[aria-expanded="true"] > .tool-activity-chevron > svg,
-.kite-client .agent-turn-summary[aria-expanded="true"] > .agent-turn-chevron > svg,
-.kite-client .tool-diff-toggle[aria-expanded="true"] > svg {
+.kite-client .agent-turn-summary[aria-expanded="true"] > .agent-turn-chevron > svg {
   transform: rotate(0);
 }
 @media (prefers-reduced-motion: reduce) {
-  .kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .agent-turn-chevron) > svg,
-  .kite-client .tool-diff-toggle > svg {
+  .kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .agent-turn-chevron) > svg {
     transition: none;
   }
 }

@@ -16,6 +16,8 @@
 
 ## 操作错误反馈
 
+[桌面工具行](src/desktop/ToolActivity.tsx)保留文件读取和方案写入的目标按钮。宿主确认读取资格前按钮处于只读状态，回执接管时复用原按钮。批量网页的逐页结果和子 Agent 续派的指令共用原工具行的展开控件。父会话中的续派使用消息图标，宿主提供精确子工作时可从展开详情打开。
+
 桌面窗口通过 `CommittedErrorFeedback` 发布已提交页面的错误回调。使用 `useErrorFeedback` 的控件优先使用自身的 `onError`，其次使用局部 `ErrorFeedbackContext`，两者均未设置时才订阅窗口。异步操作持有启动时取得的回调，切页后仍由原宿主判断是否可展示该错误。
 
 [ErrorFeedbackContext](src/desktop/error-feedback.tsx) 只传递宿主的错误回调，不保存消息、计时、跨窗口事件或业务状态。组件明确的 `onError` 优先于上下文，同一次失败只使用一个出口；未接入宿主的客户端仍保留原局部错误反馈。[Composer](src/desktop/Composer.tsx) 在选择确认、拖放和粘贴时共用整批预检，宿主的 `onValidateAttachments` 补核既有草稿及窗口在途预算；普通文件异步准备后、采用前再次检查。数量或大小超限时整批不新增附件，保留原正文和附件，以现有提示框说明限制；拒绝后释放本次未采用的准备资源。其他选择和准备的系统错误沿宿主反馈，不把尚未接纳的结果先插成失败卡。已接纳附件的后续准备或冷恢复失败保留可识别原项、原因与移除入口，未解决前禁止发送。未接纳的文件结果只在原选择 token 有效时反馈；已加入草稿的图片由宿主按仍保留的图片身份回传错误，不会被下一次选择吞掉。两者都只在原会话和可见、可用的宿主仍有效时反馈，隐藏、切页或卸载后不重播。
@@ -609,7 +611,7 @@ SessionPage 的可选 `covered` 保留主panel树、尺寸和阅读实例，以o
 
 ToolActivity／ToolRow 用 TraceLine、Title、Icon、Description 和受控 Collapsible 承载原工具过程；`asChild`保留原按钮／div、独立文件操作、展开身份和恢复动画层。状态只消费已有执行事实，取消或结果未知不转成 Trace error；工具聚合、异常／原始详情、Shell输出、文件差异和原子Agent工具过程共用ScrollArea的原生viewport分支，并只在真实viewport加`scroll-fade-y`；共享适配的`fade`默认关闭，其他原消费者不因这次工具调整改变。`orientation`支持纵向、横向或双轴，代码与差异保原PRE内容，region／ARIA、键盘焦点和Shell的ref／onScroll改由viewport承接；原PRE不再形成第二滚动区。Shell以原CodeBlockHeader／Title／Footer组成灰底圆角卡片，带`$`的命令在Header内保留换行并最多展示两行，完整命令沿原CodeBlockCopyButton／宿主clipboard复制，摘要不提供全文复制；Header不绘制下边框，滚动提示沿真实viewport的scroll-fade-y；只有输出区滚动，右下角13px结果固定在Footer。外层工具行标题限制为512个UTF-16单位加省略号，Header命令节点保完整原文，摘要另明确标注。宿主的`Message.shell`只承载已核实的命令、输出和Job事实；launch受理、read／wait结果与stop请求不冒充Job成功，只有准确成功才显示勾号，成功不追加退出码、非成功结果保留实际退出码；缺少准确结果时不把最小operation称作已受理或已请求停止。失败／未知即使已有输出，仍保原完整异常记录。Shell独立输出保256px上限，聚合内按剩余空间收缩，保24px跟随阈值、截断与退出码，手动上滚停跟随、滚回底部恢复，不挂回到最新输出按钮。读取metadata期间保持同一卡片，原始记录的读取控件也在该卡片内，不切换另一输出壳。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)验证真实 DOM 和输出追加；正式生产样式与浏览器验证归 [Desktop owner](../../apps/desktop/README.md#会话消息渲染验证)。
 
-已完成的工具使用「已读取」「已写入」「已编辑」等完成式标题。逐项文件编辑确认成功后即可显示完成式标题，保存的差异仍决定预览内容。确认失败的桌面工具行优先显示宿主提供的失败标题，原目标和展开详情沿用原记录。取消、拒绝、未派发和结果未知保留各自状态。[ToolActivity](src/desktop/ToolActivity.tsx) 对 Shell 命令行的确定结果优先显示「命令执行失败」「命令启动失败」或「命令执行超时」，并保留原命令和常规行色。读屏直接读出该前缀，展开后可读原结果、错误、退出码与审批说明。[退出状态样式](src/desktop/style.css)统一使用常规辅助文字颜色。[会话 DOM 回归](test/isolated/desktop-tool-aggregation.test.tsx)核对运行到失败的原位更新、焦点、输出和折叠状态。聚合逐项行高由32px收紧至28px，上下内边距各2px，外层摘要及展开正文的行距保持。
+已完成的工具使用「已读取」「已写入」「已编辑」等标题。编辑和写入的正常回执使用单条工具行和独立文件按钮，文件目标可用时保持原位，打开资格核对期间沿用只读样式。确认失败的桌面工具行优先显示宿主提供的失败标题，原目标和展开详情沿用原记录。取消、拒绝、未派发和结果未知保留各自状态。Shell 行状态和回执使用原工具详情。
 
 共享折叠 reveal 用直接子层的 `grid-template-rows` transition 与 `@starting-style`，快速开合在当前插值高度反向，不重播从零或完整高度开始的 keyframe。关闭内容只用等长的可见性动画让 Radix Presence 等待过渡，再沿原生命周期释放 reader；恢复展开与减少动态效果跳过过渡。冷折叠仍不投影内容、结束关闭后不保留 reader。[思考行](src/desktop/ConversationTrace.tsx)关闭时读取正文高度，超过四个对话阅读视口则跳过高度过渡和对应的卸载等待。同一视口尺寸下重开最近关闭的已完成超长思考时也跳过高度过渡，沿用原正文读取和标题按钮。[延迟内容回归](test/isolated/desktop-deferred-process.test.tsx)核生命周期，[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核不同高度、视口变动、原控件焦点及重新展开。真实反向逐帧证据归 [Desktop owner](../../apps/desktop/README.md#原工具过程与结果阅读)。
 
@@ -879,9 +881,9 @@ Native 新对话准备页在 SessionPage 入口关闭摘要、右侧详情和标
 
 ### 文件差异的按需与有界显示
 
-会话内确认成功的文件写入与编辑使用同一 `FileDiff` 行内单栏卡片。「已编辑的文件」标题和箭头共同收展原详情；文件名、可识别预览的增删数和复制按钮位于卡片头部。文件名沿宿主已获准的回调打开完整路径，未提供回调时只展示名称。正文用一列真实行号、红绿左侧标记与底色区分变更，块之间保留分隔，复用原语法高亮和纵横滚动。未知格式保留原文，不推断行号或增删数；复制仍使用宿主剪贴板入口和原预览文本。运行、失败、未执行及未知结果沿真实状态展示，不据卡片样式补造成功事实。其余差异阅读入口沿用现有布局选择。
+会话中的写入与编辑通过 [ToolActivity](src/desktop/ToolActivity.tsx) 显示一行操作状态和目标路径。文件按钮通过宿主已获准的回调打开当前文件。已确认编辑的差异保留在变更视图中，文件回执继续记录原执行结果。
 
-共享 [ToolActivity](src/desktop/ToolActivity.tsx)允许宿主对已确认的文件变更提供 `renderFileChange`，只在该工具展开时挂载，聚合内沿同一槽传递；不为失败／未知工具建立成功diff。[FileDiff](src/desktop/FileChanges.tsx)默认双栏，可切换统一视图，使用真实行号、轻量语法色、低饱和增删底色与空侧纹理。宿主可通过受控布局和 `showLayoutControl` 将切换入口移到自己的工具栏。[模型](src/desktop/file-diff-model.ts)只解析原操作预览或标准Git patch，不读磁盘、不重建缺失内容。操作上下文未提供旧侧行号时留空，未知格式保留原文。计数明确为预览增删，不能当作整个文件或仓库统计；已保留的连续上下文可折叠／展开，后端省略的行明确不可展开。
+[FileDiff](src/desktop/FileChanges.tsx) 支持双栏和统一视图，使用真实行号、轻量语法色和增删底色。宿主可按既有变更阅读入口展示差异。
 
 解析最多64 KiB／400行，每行最多2048个UTF-16单元，裁剪保持代理对。轻量词法着色每行最多48个着色token、整份最多1024个着色token，另有每行纯文本回退；双栏复用模型且最多生成2048个着色span；长行或预算用尽时回退纯文本，不加载异步语言包。切换布局和折叠沿用同一份正文，一个 ScrollArea 同时滚动两侧，保留 Home／End 交接。工作区 Git 预览根据原区块头计算行号，展示时省略文件头和区块头，后续区块以分隔线标识。双栏长行在各侧换行，并保持同一行对齐。双栏标题可由宿主按已核实的比较范围提供，例如共同基点和所选提交。工作区统一视图从差异正文开始，使用单列行号，删除行取旧行号，新增和未变更行取当前行号。`layout/onLayoutChange`可由宿主管理，文件切换清除旧折叠，宿主可保留当前视图布局选择。[独立样式](src/desktop/file-diff.css)由style.css导入，正式UI构建同时复制该文件。
 

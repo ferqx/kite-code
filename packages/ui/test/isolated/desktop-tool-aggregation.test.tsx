@@ -444,9 +444,9 @@ test('mixed aggregate headings contain only the action label for every approval 
 
 test('completed tool actions use past tense and only successful Skill reads show a completion', () => {
   for (const [toolName, action, completed, failed] of [
-    ['read_file', '读取', '已读取', '已读取'],
+    ['read_file', '读取文件', '已读取文件', '文件读取失败'],
     ['write_file', '写入', '已写入', '已写入'],
-    ['edit_file', '修改', '已编辑', '已修改'],
+    ['edit_file', '编辑', '已编辑', '编辑失败'],
     ['load_skill', '加载技能', '已加载技能', '加载技能'],
     ['read_skill_resource', '读取技能资料', '已读取技能资料', '读取技能资料'],
   ]) {
@@ -632,6 +632,10 @@ test('approval rows use icons and preserve independent execution outcomes', () =
               expect(
                 root.querySelector('.tool-activity-summary')?.getAttribute('data-status'),
               ).toBeNull();
+            } else if (item.result === '失败' && toolName === 'edit_file') {
+              expect(root.querySelector('.tool-label')?.textContent).toBe('编辑失败');
+            } else if (item.result === '失败' && toolName === 'read_file') {
+              expect(root.querySelector('.tool-label')?.textContent).toBe('文件读取失败');
             } else expect(root.body.textContent).not.toContain(item.result);
             expect(
               root.querySelector('.tool-activity, .tool-activity-step')?.getAttribute('aria-label'),
@@ -1206,7 +1210,7 @@ test('failed Shell details retain each progress stream omitted by the final resu
   });
 });
 
-test('successful file readers and confirmed file diffs retain their existing file actions', async () => {
+test('successful file readers and writes retain their verified file actions', async () => {
   const opened: string[] = [];
   await withConversation(
     async ({ host, render, click }) => {
@@ -1224,14 +1228,11 @@ test('successful file readers and confirmed file diffs retain their existing fil
       const readPath = region.querySelector('.file-link')!;
       expect(readPath.textContent).toBe('success-read.ts');
       await click(readPath);
-      const diff = region.querySelector('.tool-file-disclosure')!;
-      expect(region.querySelector('.diff-output')).toBeNull();
-      await click(diff);
-      const writePath = region.querySelector('.file-diff .file-link')!;
+      const writePath = region.querySelector('.tool-edit-heading .file-link')!;
       expect(writePath.textContent).toBe('success-write.ts');
       await click(writePath);
       expect(opened).toEqual(['success-read.ts', 'success-write.ts']);
-      expect(region.querySelector('.diff-output')?.textContent).toContain('new');
+      expect(region.querySelector('.diff-output')).toBeNull();
       expect(region.querySelector('.tool-detail')).toBeNull();
     },
     { renderToolActivity: undefined, openFile: (path) => opened.push(path) },
@@ -1239,17 +1240,13 @@ test('successful file readers and confirmed file diffs retain their existing fil
 });
 
 for (const toolName of ['write_file', 'edit_file'] as const) {
-  test(`${toolName} keeps one reading choice through running, confirmed completion and later activity`, async () => {
-    const copied: string[] = [];
+  test(`${toolName} retains its single tool row and file link through completion`, async () => {
     const opened: string[] = [];
     const path = `src/${toolName}.ts`;
-    const body =
-      'Line diff (bounded alignment; unchanged gaps omitted)\n3 -const old = 1;\n3 +const next = 2;';
     const running: Message = {
       ...tool('file-transition', 'running'),
       toolName,
       target: path,
-      changedFile: path,
       presentation: 'standalone',
     };
     await withConversation(
@@ -1257,58 +1254,33 @@ for (const toolName of ['write_file', 'edit_file'] as const) {
         await render([running]);
         await click(summary(host));
         const activity = host.querySelector('.tool-activity-steps > .tool-activity')!;
-        expect(activity.textContent).not.toContain('已编辑的文件');
-        expect(activity.querySelector('.tool-diff-toggle')).toBeNull();
-        expect(activity.querySelector('.file-diff')).toBeNull();
-
+        const link = activity.querySelector<HTMLButtonElement>('button.file-link')!;
+        const label = activity.querySelector('.tool-label')!;
+        expect(label.textContent).toBe(toolName === 'edit_file' ? '编辑' : '写入');
+        expect(link.textContent).toBe(path);
         const completed: Message = {
           ...running,
           status: 'completed',
           settled: true,
           changeConfirmed: true,
-          toolResult: { ok: true, status: 'success', stdout: body },
+          toolResult: { ok: true, status: 'success', stdout: '+saved diff' },
         };
         await render([completed]);
-        expect(host.querySelector('.tool-activity-steps > .tool-activity')).toBe(activity);
-        expect(activity.textContent).toContain('已编辑的文件');
-        const toggle = activity.querySelector<HTMLButtonElement>('.tool-file-disclosure')!;
-        expect(toggle.getAttribute('aria-expanded')).toBe('false');
-        expect(activity.querySelector('.file-diff')).toBeNull();
-        toggle.focus();
-        expect(host.ownerDocument.activeElement).toBe(toggle);
-        await click(toggle);
-        expect(toggle.getAttribute('aria-expanded')).toBe('true');
-        const card = activity.querySelector<HTMLElement>('.file-diff[data-inline]')!;
-        expect(card).not.toBeNull();
-        expect(card.querySelector('.file-diff-path')?.textContent).toBe(`${toolName}.ts`);
-        expect(card.querySelector('.file-diff-counts')?.textContent).toContain('+1');
-        expect(card.querySelector('.file-diff-counts')?.textContent).toContain('-1');
-        expect(card.querySelector('.diff-removed .file-diff-number')?.textContent).toBe('3');
-        expect(card.querySelector('.diff-added .file-diff-number')?.textContent).toBe('3');
-        expect(card.querySelectorAll('[aria-label="文件差异"]')).toHaveLength(1);
-        await click(card.querySelector('[aria-label="复制差异"]')!);
-        expect(copied).toEqual([body]);
-        await click(card.querySelector('button.file-link')!);
+        expect(host.querySelector('.tool-activity-steps > .tool-activity') === activity).toBe(true);
+        expect(activity.querySelector('button.file-link') === link).toBe(true);
+        expect(activity.querySelector('.tool-label') === label).toBe(true);
+        expect(label.textContent).toBe(toolName === 'edit_file' ? '已编辑' : '已写入');
+        expect(activity.querySelector('[aria-expanded], .file-diff')).toBeNull();
+        await click(link);
         expect(opened).toEqual([path]);
-
         await render([
           completed,
           { ...tool('later', 'running'), presentationGroupId: running.presentationGroupId },
         ]);
         expect(summary(host).getAttribute('aria-expanded')).toBe('true');
-        expect(host.querySelector('.tool-file-disclosure')?.getAttribute('aria-expanded')).toBe(
-          'true',
-        );
-        expect(host.querySelector('.file-diff[data-inline]')).toBe(card);
-        await click(toggle);
-        expect(toggle.getAttribute('aria-expanded')).toBe('false');
-        expect(activity.querySelector('.file-diff')).toBeNull();
+        expect(activity.querySelector('button.file-link') === link).toBe(true);
       },
-      {
-        renderToolActivity: undefined,
-        openFile: (value) => opened.push(value),
-        writeClipboardText: async (value) => void copied.push(value),
-      },
+      { renderToolActivity: undefined, openFile: (value) => opened.push(value) },
     );
   });
 

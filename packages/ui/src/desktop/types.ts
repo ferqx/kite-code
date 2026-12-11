@@ -212,7 +212,6 @@ export interface Message {
   readonly changedFile?: string;
   readonly changeConfirmed?: boolean;
   readonly agentWait?: true;
-  readonly fileDiffCounts?: { readonly added: number; readonly removed: number };
   readonly toolResult?: {
     readonly ok: boolean;
     readonly stdout?: string;

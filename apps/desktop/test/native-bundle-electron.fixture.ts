@@ -129,19 +129,13 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
       join(home, '下载 样本.jpg') +
       '>)',
   );
-  const writeDisclosure = page.getByRole('button', {
-    name: /^(展开|收起)已编辑的文件：bundled\.txt$/,
+  const writtenFile = page.locator('.tool-edit-heading').getByRole('button', {
+    name: 'bundled.txt',
+    exact: true,
   });
-  if ((await writeDisclosure.getAttribute('aria-expanded')) !== 'true')
-    await writeDisclosure.click();
-  const originalDiff = page.getByRole('region', { name: '文件差异', exact: true });
-  const writtenFile = page.getByRole('button', { name: 'bundled.txt', exact: true });
   await writtenFile.waitFor();
   assert.equal(await writtenFile.isEnabled(), true);
-  await originalDiff
-    .locator('.diff-added .file-diff-code')
-    .getByText('actual bundled bytes', { exact: true })
-    .waitFor();
+  assert.equal(await writtenFile.getAttribute('aria-expanded'), null);
   const failed = page.locator('.tool-activity:not(.tool-activity-aggregate)').filter({
     has: page.locator('.tool-activity-summary').filter({ hasText: 'missing-tool-target.txt' }),
   });
@@ -352,8 +346,6 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
     }
   });
   assert.equal(denied, 'file_change_observation_unavailable');
-  await writeDisclosure.click();
-  await originalDiff.waitFor({ state: 'hidden' });
   const changes = page
     .getByRole('button', { name: '变更', exact: true })
     .and(page.locator('button[aria-controls="session-changes-panel"]'));

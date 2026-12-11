@@ -1071,6 +1071,8 @@ export interface BackgroundExecutionItem {
     definitionId: string;
     definitionVersion: string;
     background?: boolean;
+    /** Stable collaborator target from the original builtin spawn command. */
+    agentTarget?: string;
     /** The original Shell Tool returned its session while the exact Job was still active. */
     continued?: true;
   };

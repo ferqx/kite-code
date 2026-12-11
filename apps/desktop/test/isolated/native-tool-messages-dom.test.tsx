@@ -272,7 +272,7 @@ test('tool failures replace the action in place and preserve the target and orig
 });
 
 test.each([
-  ['files.edit', '2', undefined, '文件编辑失败'],
+  ['files.edit', '2', undefined, '编辑失败'],
   ['files.reinspect_images', '1', 'list', '图片来源获取失败'],
   ['git.worktree', '1', 'remove', '工作树移除失败'],
   ['browser.structured.tabs', '1', 'close', '标签页关闭失败'],
@@ -294,7 +294,7 @@ test('collaboration tool labels use exact new definitions and versions without i
   ).toMatchObject({ toolName: 'spawn_agent', title: '创建子 Agent' });
   expect(
     desktopToolPresentation({ definitionId: 'task.follow_up', definitionVersion: '1' }),
-  ).toMatchObject({ toolName: 'follow_up_agent', title: '继续子 Agent' });
+  ).toMatchObject({ toolName: 'follow_up_agent', title: '向子 Agent 发送消息' });
   expect(
     desktopToolPresentation({ definitionId: 'task.spawn', definitionVersion: '9' }).toolName,
   ).toBeUndefined();
@@ -796,29 +796,32 @@ test('creation and continuation open exact work, while steering discloses the or
     );
   try {
     await render(models.slice(0, 2));
-    const rows = Array.from(f.host.querySelectorAll('article.child-agent-activity'));
-    expect(rows.map((row) => row.getAttribute('data-dispatch-id'))).toEqual([
-      'original-carrier',
-      'continued-carrier',
-    ]);
-    for (const row of rows) {
-      const target = row.querySelector<HTMLButtonElement>('button.child-agent-creation-link')!;
-      expect(target.getAttribute('aria-label')).toBe('查看子 Agent 详情：退款链路');
-      expect(target.getAttribute('aria-description')).toBe('工作中');
-      expect(target.hasAttribute('aria-expanded')).toBe(false);
-      expect(row.querySelectorAll('button')).toHaveLength(1);
-      await act(async () => target.click());
-    }
-    expect(opened).toEqual(['original-carrier', 'continued-carrier']);
+    const creation = f.host.querySelector<HTMLButtonElement>('button.child-agent-creation-link')!;
+    expect(creation.closest('article')?.getAttribute('data-dispatch-id')).toBe('original-carrier');
+    expect(creation.getAttribute('aria-description')).toBe('工作中');
+    expect(creation.hasAttribute('aria-expanded')).toBe(false);
+    await act(async () => creation.click());
+    const continuation = f.host.querySelector<HTMLButtonElement>(
+      'button.tool-activity-summary[aria-expanded]',
+    )!;
+    expect(continuation.textContent).toBe('向【退款链路】发送消息');
+    expect(continuation.querySelector('[data-child-icon]')).toBeNull();
     expect(f.host.querySelector('.tool-child-detail')).toBeNull();
+    await act(async () => continuation.click());
+    expect(f.host.textContent).toContain('复核门店记录。');
+    const detail = f.host.querySelector<HTMLButtonElement>('.tool-child-detail')!;
+    expect(detail.getAttribute('aria-label')).toBe('查看子 Agent 详情：退款链路');
+    await act(async () => detail.click());
+    expect(opened).toEqual(['original-carrier', 'continued-carrier']);
     expect(f.host.textContent).not.toContain('已排队');
     await render(models.slice(0, 2), false);
-    expect(f.host.querySelectorAll('article.child-agent-activity')[1]).toBe(rows[1]!);
-    expect(rows[1]?.querySelector('button')?.getAttribute('aria-description')).toBe('已完成');
+    expect(continuation.isConnected).toBe(true);
+    expect(continuation.getAttribute('aria-expanded')).toBe('true');
+    expect(creation.getAttribute('aria-description')).toBe('已完成');
 
     await render([models[2]!]);
     const standalone = f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
-    expect(standalone?.textContent).toBe('给『退款链路』补充工作');
+    expect(standalone?.textContent).toBe('向【退款链路】发送消息');
     expect(standalone.getAttribute('aria-expanded')).toBe('false');
     expect(f.host.textContent).not.toContain('复核门店记录');
     await act(async () => standalone.click());
@@ -2394,7 +2397,7 @@ test('a saved file target is revoked immediately when a later visible call confl
     history.set(model.id, model);
     await render();
     expect(f.host.querySelector('.tool-step-target')?.textContent).toBe(path);
-    expect(f.host.querySelector('.file-link')).toBeNull();
+    expect(f.host.querySelector('button.file-link:disabled')?.textContent).toBe(path);
   } finally {
     release?.();
     manager.release();
@@ -3516,7 +3519,7 @@ test('adjacent Agent controls and a new child share the creation disclosure in o
   ]);
   let childOpens = 0;
   const stopLabel = '停止『旧平板状态』 · 已停止';
-  const guideLabel = '给『部分退款』补充工作';
+  const guideLabel = '向【部分退款】发送消息';
   const render = (rows: ReturnType<typeof display>[], key = 'warm') => {
     const groups = projectNativeAgentGroups(rows, {
       activityFor: () => undefined,
@@ -3633,7 +3636,10 @@ test('adjacent Agent controls and a new child share the creation disclosure in o
       guideLabel,
       '回滚账务·工作中',
     ]);
-    expect(actions.flatMap(icons)).toEqual(icons(header));
+    expect(actions.flatMap(icons)).toEqual([
+      ['1', '1'],
+      ['2', '2'],
+    ]);
     const child = group()!.querySelector<HTMLButtonElement>(
       '[aria-label="查看子 Agent 详情：回滚账务"]',
     )!;
@@ -3653,7 +3659,6 @@ test('adjacent Agent controls and a new child share the creation disclosure in o
     ]);
     expect([...group()!.querySelectorAll('.tool-activity-summary')].flatMap(icons)).toEqual([
       ['1', '1'],
-      ['0', '0'],
       ['2', '2'],
       ['1', '1'],
     ]);
@@ -3745,9 +3750,9 @@ test('single Native tools keep their own card, verified target and original resu
   const f = fixture();
   try {
     for (const [definitionId, definitionVersion, originalTitle, failureTitle] of [
-      ['files.edit', '2', '修改', '文件编辑失败'],
+      ['files.edit', '2', '编辑', '编辑失败'],
       ['task.events', '1', '等待 Agent 事件', '等待子 Agent 结果失败'],
-      ['files.read', '4', '读取', '文件读取失败'],
+      ['files.read', '4', '读取文件', '文件读取失败'],
     ] as const) {
       for (const verified of [false, true]) {
         for (const status of ['succeeded', 'running', 'failed'] as const) {
@@ -3802,10 +3807,12 @@ test('single Native tools keep their own card, verified target and original resu
             '.conversation-trace article.tool-activity .tool-label',
           );
           const expected =
-            status === 'succeeded' && definitionId === 'files.edit'
-              ? '编辑了文件'
+            status === 'succeeded' && definitionId === 'files.edit' && verified
+              ? '已编辑'
               : status === 'succeeded' && definitionId === 'files.read'
-                ? '读取了文件'
+                ? verified
+                  ? '已读取文件'
+                  : '读取了文件'
                 : status === 'failed'
                   ? failureTitle
                   : originalTitle;

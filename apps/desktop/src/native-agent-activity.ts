@@ -218,3 +218,17 @@ export function nativeAgentActivityForSpawn(
   );
   return matches.length === 1 ? matches[0] : undefined;
 }
+
+/** Resolve a request label from the selected parent's verified child directory. */
+export function nativeAgentFollowUpName(
+  activities: readonly NativeAgentActivity[],
+  target: string,
+): string | undefined {
+  const alias = /^a[1-9][0-9]{0,18}$/u.test(target);
+  const names = new Map<string, string>();
+  for (const activity of activities) {
+    if ((alias ? activity.sourceTool.agentTarget : activity.sessionId) === target)
+      names.set(activity.sessionId, activity.childAgent.name);
+  }
+  return names.size === 1 ? names.values().next().value : undefined;
+}

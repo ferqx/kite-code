@@ -643,8 +643,8 @@ test('file target remains visible from planned to running and ModelOutput receip
         await render(live({ ...tool, status }, projected));
         expect(host.querySelector('.tool-step-target')?.textContent).toBe(path);
         expect(host.querySelector('.tool-step-target')?.getAttribute('title')).toBe(path);
-        expect(host.textContent).toContain('读取');
-        expect(host.querySelector('.file-link')).toBeNull();
+        expect(host.querySelector('.tool-step-title')?.textContent).toBe('读取文件');
+        expect(host.querySelector('button.file-link:disabled')?.textContent).toBe(path);
       }
     }
     const { model, receipt, saved } = history(tool);
@@ -658,7 +658,7 @@ test('file target remains visible from planned to running and ModelOutput receip
     await render(desktopToolMessage(fact, receipt.id, receipt.content));
     expect(host.querySelector('.tool-step-target')?.textContent).toBe(path);
     expect(host.querySelector('.tool-step-target')?.getAttribute('title')).toBe(path);
-    expect(host.querySelector('.file-link')).toBeNull();
+    expect(host.querySelector('button.file-link:disabled')?.textContent).toBe(path);
     expect(host.querySelector('.composer-attachments')).toBeNull();
   });
 });
@@ -806,7 +806,7 @@ test('receipt-first handoff waits for complete metadata before showing the tool 
       expect(confirmed.status).toBe('completed');
       await render(completeNativeToolMessages([confirmed], [fact]));
       expect(host.querySelector('.tool-step-target')?.textContent).toBe(path);
-      expect(host.querySelector('.file-link')).toBeNull();
+      expect(host.querySelector('button.file-link:disabled')?.textContent).toBe(path);
 
       const call = {
         id: tool.toolCallId!,
@@ -1031,7 +1031,7 @@ test('presentation retains only a previously complete exact tool through receipt
     expect(retained[0]!.executionUnconfirmed).toBe(true);
     await render(retained);
     expect(host.querySelector('.tool-step-target')?.textContent).toBe(path);
-    expect(host.querySelector('.file-link')).toBeNull();
+    expect(host.querySelector('button.file-link:disabled')?.textContent).toBe(path);
 
     const fact = nativeToolMessageFact({
       execution: saved,
@@ -1063,7 +1063,7 @@ test('presentation retains only a previously complete exact tool through receipt
     expect(returned[0]!.executionUnconfirmed).toBe(true);
     expect(presentation.retainedFact(returned[0]!) === fact).toBe(true);
     await render(returned);
-    expect(host.querySelector('.file-link')).toBeNull();
+    expect(host.querySelector('button.file-link:disabled')?.textContent).toBe(path);
 
     const bounded = new NativeToolPresentation();
     const bridge = {};

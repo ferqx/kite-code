@@ -110,6 +110,9 @@ export function readBackgroundExecutions(
       e.parent_execution_id,e.predecessor_execution_id,e.child_session_id,e.root_session_id,e.cancel_with_parent,e.step_id,e.call_id,e.attempt,e.adapter_id,e.definition_version,e.state,
       e.owner_generation,e.cancel_requested,e.cancel_requested_at,e.result_revision,e.delivery,e.delivery_reason,e.delivery_target_session_id,e.context_selection_id,json_extract(e.reference_json,'$.runId') AS reference_run_id,
       origin_tool.id AS source_tool_id,origin_tool.adapter_id AS source_tool_definition_id,origin_tool.definition_version AS source_tool_definition_version,
+      CASE WHEN e.child_session_id IS NOT NULL AND source.kind='operation.agent'
+        AND source.extension_id='builtin.task' AND origin_tool.adapter_id='task.spawn'
+        AND origin_tool.definition_version='1' THEN 'a' || CAST(source.seq AS TEXT) END AS agent_target,
       CASE WHEN ${backgroundShellInput} THEN 1 END AS source_tool_background,
        CASE WHEN ?=1 AND e.adapter_id='shell.command' AND e.definition_version='1'
          AND origin_tool.adapter_id='shell.execute' AND origin_tool.definition_version='1'
@@ -346,6 +349,9 @@ export function readBackgroundExecutions(
                   id: String(row.source_tool_id),
                   definitionId: String(row.source_tool_definition_id),
                   definitionVersion: String(row.source_tool_definition_version),
+                  ...(typeof row.agent_target === 'string'
+                    ? { agentTarget: row.agent_target }
+                    : {}),
                   ...(String(row.source_tool_background) === '1' ? { background: true } : {}),
                   ...(String(row.source_tool_continued) === '1'
                     ? { continued: true as const }

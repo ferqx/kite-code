@@ -1892,10 +1892,24 @@ export function createDefaultProcessConfiguration(options: {
               ...managedSkills,
             ];
       signal?.throwIfAborted();
+      const instructionRuntime = policyRuntime;
       const makeAssembly = (workspaceRoot: string, scopedShell: typeof shell) =>
         createWorkspaceAssembly({
           workspaceRoot,
           workspaceUnavailable,
+          ...(instructionRuntime
+            ? {
+                sessionProjectInstructions: async (request, capture) =>
+                  instructionRuntime.sessionProjectInstructions(
+                    {
+                      expectedStoreId: (await instructionRuntime.getMetadata()).storeId,
+                      sessionId: request.sessionId,
+                      workspaceId: request.workspaceId,
+                    },
+                    capture,
+                  ),
+              }
+            : {}),
           workingEnvironment: scopedShell.workingEnvironment,
           profile: options.profile,
           externallyRegisteredFileTools: files.tools,

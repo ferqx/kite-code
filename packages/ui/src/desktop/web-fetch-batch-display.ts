@@ -38,7 +38,7 @@ export function webFetchBatchDisplay(message: Message): WebFetchBatchDisplay | u
   return {
     pages,
     succeeded,
-    label: anyPageSucceeded ? `读取 ${succeeded}/${pages.length} 页` : '读取网页失败',
+    label: anyPageSucceeded ? (pages.length > 1 ? '已查询多个页面' : '已查询') : '读取网页失败',
   };
 }
 

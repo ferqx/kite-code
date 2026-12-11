@@ -2,6 +2,7 @@ import {
   ArrowDown01Icon,
   BookOpen01Icon,
   BotIcon,
+  BubbleChatIcon,
   Edit02Icon,
   File01Icon,
   Folder01Icon,
@@ -43,7 +44,6 @@ import {
 } from './components/ui/trace';
 import { DeferredProcessContent, deferredProcessPreheat } from './DeferredProcessContent';
 import { useDesktopDiagnostics } from './diagnostics';
-import { FileDiff } from './FileChanges';
 import { cn } from './lib/utils';
 import { mcpLoginToolLabel } from './mcp-login-presentation';
 import { statusLabel } from './status';
@@ -55,13 +55,13 @@ import { webFetchBatchDisplay, webFetchPageLabel } from './web-fetch-batch-displ
 const TOOL_LABELS: Record<string, string> = {
   ask_user: '询问用户',
   browser_execute: '浏览器操作',
-  edit_file: '修改',
+  edit_file: '编辑',
   list_mcp_resources: '列出 MCP 资源',
   list_mcp_tools: '列出 MCP 工具',
   load_skill: '加载技能',
   mcp_tool: '运行 MCP 工具',
-  'planning.write': '保存方案',
-  read_file: '读取',
+  'planning.write': '写入方案',
+  read_file: '读取文件',
   view_images: '查看图像',
   read_mcp_resource: '读取 MCP 资源',
   read_skill_resource: '读取技能资料',
@@ -105,17 +105,28 @@ function toolFailureTitle(message: Message): string | undefined {
       }[shellOperation(message)];
     return undefined;
   }
-  return confirmedToolFailure(message) ? message.failureTitle : undefined;
+  if (!confirmedToolFailure(message)) return undefined;
+  if (message.toolName === 'edit_file') return '编辑失败';
+  if (message.toolName === 'read_file') return message.failureTitle ?? '文件读取失败';
+  if (message.toolName === 'planning.write') return message.failureTitle ?? '计划保存失败';
+  return message.failureTitle;
 }
 
 function toolTitle(message: Message): string {
-  if (message.failureTitle && confirmedToolFailure(message)) return message.failureTitle;
-  if (
-    message.toolName === 'edit_file' &&
-    message.status === 'completed' &&
-    message.fileEditBatchAppliedMember
-  )
-    return '已编辑';
+  if (message.toolName === 'edit_file') {
+    if (confirmedToolFailure(message)) return '编辑失败';
+    if (
+      message.status === 'completed' &&
+      (message.dispatchCommitted !== false || message.fileEditBatchAppliedMember)
+    )
+      return '已编辑';
+  }
+  const failure = isShellMessage(message)
+    ? confirmedToolFailure(message)
+      ? message.failureTitle
+      : undefined
+    : toolFailureTitle(message);
+  if (failure) return failure;
   const label = toolActionTitle(message);
   if (
     message.toolName === 'web_search' &&
@@ -139,8 +150,8 @@ function toolTitle(message: Message): string {
     message.decisionRefresh
   )
     return label;
-  if (message.toolName === 'edit_file' && message.status === 'completed') return '已编辑';
-  if (message.toolName === 'planning.write' && message.status === 'completed') return '已保存方案';
+  if (message.toolName === 'web_fetch' && message.status === 'completed')
+    return toolTarget(message) ? '已查询' : '已查询网页';
   if (message.toolName === 'browser_execute' && message.status === 'completed')
     return '已完成浏览器操作';
   return /^(读取|写入|修改|查找|列出|加载|运行|查看|搜索|使用|请求|更新|编写|创建|继续|调用|询问)/.test(
@@ -153,9 +164,14 @@ function toolTitle(message: Message): string {
 function toolActionTitle(message: Message): string {
   if (
     message.toolName &&
-    ['read_file', 'edit_file', 'write_file', 'shell_execute', 'web_fetch'].includes(
-      message.toolName,
-    )
+    [
+      'read_file',
+      'edit_file',
+      'write_file',
+      'planning.write',
+      'shell_execute',
+      'web_fetch',
+    ].includes(message.toolName)
   )
     return TOOL_LABELS[message.toolName]!;
   const title = message.title?.trim();
@@ -319,6 +335,7 @@ function shellTitle(message: Message): string {
 }
 
 function toolTarget(message: Message): string | undefined {
+  if (message.toolName === 'follow_up_agent') return undefined;
   if (isShellMessage(message)) {
     const operation = shellOperation(message);
     const command = shellCommand(message) ?? message.shell?.commandPreview;
@@ -327,17 +344,20 @@ function toolTarget(message: Message): string | undefined {
       : (message.target ?? command ?? message.shell?.shellId);
   }
   if (message.toolName === 'web_fetch') {
-    if (message.target && /^请求 [1-5] 页$/.test(message.target)) return message.target;
+    if (message.target && /^请求 [2-5] 页$/.test(message.target)) return message.target;
     const urls = message.arguments?.urls;
+    let address = message.arguments?.url;
     if (
       Array.isArray(urls) &&
       !Object.hasOwn(message.arguments!, 'url') &&
       urls.length >= 1 &&
       urls.length <= 5 &&
       urls.every((url) => typeof url === 'string' && url.length > 0)
-    )
-      return `请求 ${urls.length} 页`;
-    const raw = message.target ?? message.arguments?.url;
+    ) {
+      if (urls.length > 1) return `请求 ${urls.length} 页`;
+      address = urls[0];
+    }
+    const raw = message.target === '请求 1 页' ? address : (message.target ?? address);
     if (typeof raw !== 'string') return undefined;
     try {
       const url = new URL(raw);
@@ -505,9 +525,10 @@ export function toolIcon(message: Message) {
     case 'web_search':
     case 'web_fetch':
       return Globe02Icon;
+    case 'follow_up_agent':
+      return BubbleChatIcon;
     case 'task':
     case 'spawn_agent':
-    case 'follow_up_agent':
     case 'send_agent_message':
     case 'wait_agent_events':
     case 'list_agents':
@@ -615,11 +636,20 @@ function toolTraceLabel(message: Message): string {
 
 export function toolTraceTitle(message: Message): string {
   const batch = webFetchBatchDisplay(message);
-  if (batch) return batch.label;
   const target = toolTarget(message);
-  return [toolTraceLabel(message), target?.replace(/\s+/g, ' ').trim().slice(0, 512)]
-    .filter(Boolean)
-    .join(' ');
+  const multiplePages = isMultiPageFetch(message, target, batch?.pages.length);
+  if (multiplePages && batch?.succeeded) return batch.label;
+  if (multiplePages) return `${batch?.label ?? toolFailureTitle(message) ?? '读取网页'} 多个页面`;
+  const label =
+    batch?.succeeded && !target ? '已查询网页' : (batch?.label ?? toolTraceLabel(message));
+  return [label, target?.replace(/\s+/g, ' ').trim().slice(0, 512)].filter(Boolean).join(' ');
+}
+
+function isMultiPageFetch(message: Message, target: string | undefined, pageCount?: number) {
+  return (
+    message.toolName === 'web_fetch' &&
+    (pageCount !== undefined ? pageCount > 1 : /^请求 [2-5] 页$/u.test(target ?? ''))
+  );
 }
 
 export function toolTextFailed(message: Message): boolean {
@@ -1220,6 +1250,7 @@ export function ToolRow({
   const file = ['read_file', 'edit_file', 'write_file', 'planning.read', 'planning.write'].includes(
     message.toolName ?? '',
   );
+  const stableFile = message.toolName === 'read_file' || message.toolName === 'planning.write';
   const approval = approvalLabel(message);
   const status = executionLabel(message, diagnostics);
   return (
@@ -1230,6 +1261,7 @@ export function ToolRow({
     >
       <article
         aria-label={status && status !== '成功' ? status : undefined}
+        data-stable-file-tool={stableFile || undefined}
         data-agent-message-send={message.toolName === 'send_agent_message' || undefined}
       >
         <TraceIcon>
@@ -1245,11 +1277,11 @@ export function ToolRow({
             )}
             {target && (
               <span className="tool-step-target" title={target}>
-                {file && openFile ? (
+                {file && (stableFile || openFile) ? (
                   <Button
                     className="file-link"
-                    readOnly={fileOpenBlocked}
-                    onClick={() => openFile(target)}
+                    readOnly={fileOpenBlocked || !openFile}
+                    onClick={() => openFile?.(target)}
                   >
                     {target}
                   </Button>
@@ -1338,7 +1370,6 @@ export function ToolActivity({
   receiptDetails,
   renderItem,
   renderImages,
-  renderFileChange,
   expandedItems,
   onToggleItem,
   childProcess = false,
@@ -1384,12 +1415,6 @@ export function ToolActivity({
   renderItem?: (message: Message) => ReactNode | undefined;
   /** Verified image receipts use the host's existing scoped image reader. */
   renderImages?: (message: Message, readOpen: boolean) => ReactNode;
-  /** A confirmed receipt can disclose a scoped, lazy diff without preloading its body. */
-  renderFileChange?: (
-    message: Message,
-    open: boolean,
-    openFile?: (path: string) => void,
-  ) => ReactNode;
   suppressGenericFailure?: boolean;
   childProcess?: boolean;
   activityId?: string;
@@ -1458,11 +1483,12 @@ export function ToolActivity({
   const read =
     !grouped &&
     ['read_file', 'read_mcp_resource', 'planning.read'].includes(message.toolName ?? '');
-  const savedPlanFile =
-    !grouped &&
-    message.toolName === 'planning.write' &&
-    message.status === 'completed' &&
-    !!messageOpenFile;
+  const planWrite = !grouped && message.toolName === 'planning.write';
+  const fixedFileLabel = planWrite || (!grouped && message.toolName === 'read_file');
+  const waitingForFileDecision =
+    !message.settled &&
+    (message.approval?.state === 'awaiting_user' || message.approval?.state === 'submitted');
+  const followUp = !grouped && message.toolName === 'follow_up_agent';
   const missingFile =
     read &&
     message.toolName === 'read_file' &&
@@ -1489,6 +1515,11 @@ export function ToolActivity({
     !grouped && (childIssue || (needsResultDetails(message) && !cancellationInTitle));
   const waitFailure = !grouped && message.agentWait && message.status === 'failed';
   const webFetchBatch = !grouped && !unverified ? webFetchBatchDisplay(message) : undefined;
+  const requestTarget = grouped ? undefined : toolTarget(message);
+  const multiplePages =
+    !grouped &&
+    !unverified &&
+    isMultiPageFetch(message, requestTarget, webFetchBatch?.pages.length);
   const mcpSearch = !grouped && !unverified ? message.mcpSearch : undefined;
   const summaryOnly =
     !grouped &&
@@ -1540,30 +1571,21 @@ export function ToolActivity({
         : messages.some((item) => traceStatus(item) === 'pending')
           ? 'pending'
           : undefined;
-  const hasDiff =
-    edit &&
-    message.status === 'completed' &&
-    message.dispatchCommitted !== false &&
-    message.changeConfirmed &&
-    !unverified &&
-    !itemIssue &&
-    (!!renderFileChange || !!message.toolResult);
-  const inlineEdit = hasDiff;
   const canExpand =
     !originalDenied &&
     !agent &&
     !summaryOnly &&
     (grouped || itemIssue || message.status !== 'not_executed') &&
-    (!read || itemIssue) &&
-    (!edit || hasDiff || itemIssue) &&
+    ((!read && !planWrite) || itemIssue) &&
+    (!edit || itemIssue) &&
     (grouped || shell || itemIssue || !pendingReview) &&
     (grouped ||
       itemIssue ||
       shell ||
-      hasDiff ||
       !!ask ||
       message.toolName === 'task' ||
       !!webFetchBatch ||
+      (followUp && !!childDetail) ||
       !!mcpSearch ||
       !!receipt ||
       !!message.text ||
@@ -1574,11 +1596,21 @@ export function ToolActivity({
       ? () => preheatToolDetails(messages)
       : undefined,
   );
-  const ownSummaryTitle = directTraceDetails ? undefined : traceSummaryTitle;
+  const ownSummaryTitle =
+    directTraceDetails ||
+    (fixedFileLabel && !waitingForFileDecision) ||
+    multiplePages ||
+    (!grouped && message.toolName === 'web_fetch' && message.status === 'completed') ||
+    (edit && message.status === 'completed')
+      ? undefined
+      : traceSummaryTitle;
   const showTarget = ask || shell || !ownSummaryTitle || (!canExpand && message.settled);
   const label =
-    webFetchBatch?.label ??
+    (webFetchBatch?.succeeded && !multiplePages && !requestTarget
+      ? '已查询网页'
+      : webFetchBatch?.label) ??
     failureTitle ??
+    (multiplePages ? '读取网页' : undefined) ??
     ownSummaryTitle ??
     (imageOnly
       ? imageCount && !issues.length && !running
@@ -1596,15 +1628,17 @@ export function ToolActivity({
               ? shellTitle(message)
               : toolTitle(message));
   const target =
-    (imageOnly && !failureTitle) || webFetchBatch?.succeeded
+    (imageOnly && !failureTitle) || (multiplePages && webFetchBatch?.succeeded)
       ? undefined
-      : ask
-        ? !askMultiple
-          ? ask.questions[0]?.question
-          : undefined
-        : grouped
-          ? undefined
-          : toolTarget(message);
+      : multiplePages
+        ? '多个页面'
+        : ask
+          ? !askMultiple
+            ? ask.questions[0]?.question
+            : undefined
+          : requestTarget;
+  const webFetchTitle = !grouped && message.toolName === 'web_fetch';
+  const summaryLabel = webFetchTitle && target ? `${label} ${target}` : label;
   const status = grouped
     ? undefined
     : ask?.cancelled
@@ -1642,7 +1676,7 @@ export function ToolActivity({
   const showDirectIdentity =
     directTraceDetails &&
     !!traceSummaryTitle &&
-    traceSummaryTitle !== webFetchBatch?.label &&
+    traceSummaryTitle !== (webFetchBatch ? summaryLabel : undefined) &&
     (!shell || (!!target && target !== (shellCommand(message) ?? message.shell?.commandPreview)));
   const heading = agent ? (
     <>
@@ -1660,7 +1694,7 @@ export function ToolActivity({
   ) : (
     <>
       <TraceIcon className="tool-activity-marker-icon">
-        {!grouped && !unverified && childIconIdentity ? (
+        {!grouped && !followUp && !unverified && childIconIdentity ? (
           <ChildAgentIcon identity={childIconIdentity} />
         ) : (
           <HugeiconsIcon
@@ -1671,8 +1705,9 @@ export function ToolActivity({
       </TraceIcon>
       <TraceTitle
         className="tool-activity-marker-content"
+        data-web-fetch={(webFetchTitle && !!target) || undefined}
         title={
-          grouped || message.toolName === 'send_agent_message'
+          grouped || followUp || message.toolName === 'send_agent_message'
             ? label
             : shell
               ? commandSummary?.slice(0, 2048)
@@ -1709,7 +1744,7 @@ export function ToolActivity({
         <ToolApproval
           message={message}
           label={approval}
-          insideSummary={canExpand || !!childDetail}
+          insideSummary={canExpand || !!childDetail || followUp || multiplePages}
           summaryFocused={approvalFocused}
         />
       )}
@@ -1742,7 +1777,7 @@ export function ToolActivity({
         aria-label={
           agent
             ? `${agent.name} · ${childOperationLabel}`
-            : `${label}${!grouped && !statusInTitle && !failureTitle && accessibleStatus ? ` · ${accessibleStatus}` : ''}`
+            : `${summaryLabel}${!grouped && !statusInTitle && !failureTitle && accessibleStatus ? ` · ${accessibleStatus}` : ''}`
         }
       >
         {directTraceDetails && canExpand ? (
@@ -1763,7 +1798,7 @@ export function ToolActivity({
               {heading}
             </Button>
           </TraceLine>
-        ) : childDetail ? (
+        ) : childDetail && !followUp ? (
           <div className="tool-activity-heading-row">
             <TraceCollapsibleTrigger asChild>
               <TraceLine asChild status={summaryTraceStatus} className="tool-activity-summary">
@@ -1782,7 +1817,7 @@ export function ToolActivity({
               查看详情
             </Button>
           </div>
-        ) : (read || savedPlanFile) && !itemIssue ? (
+        ) : (read || planWrite) && !itemIssue ? (
           <ToolRow
             message={message}
             openFile={messageOpenFile}
@@ -1795,51 +1830,30 @@ export function ToolActivity({
             status={traceStatus(message)}
             className="tool-activity-summary tool-edit-heading"
           >
-            <div>
+            <div data-file-edit={message.toolName === 'edit_file' || undefined}>
               <TraceIcon className="tool-activity-marker-icon">
                 <HugeiconsIcon className="tool-activity-kind-icon" icon={toolIcon(message)} />
               </TraceIcon>
-              {inlineEdit ? (
-                <Button
-                  variant="ghost"
-                  className="tool-file-disclosure tool-diff-toggle"
-                  aria-expanded={open}
-                  aria-label={`${open ? '收起' : '展开'}${ownSummaryTitle ?? '已编辑的文件'}${!ownSummaryTitle && target ? `：${target}` : ''}`}
-                  title={ownSummaryTitle ? undefined : target}
-                  {...preheat}
-                  onClick={() => onToggle(!open)}
-                >
-                  <span className="tool-label">{ownSummaryTitle ?? '已编辑的文件'}</span>
-                  <HugeiconsIcon className="tool-file-chevron" icon={ArrowDown01Icon} />
-                </Button>
-              ) : (
-                <TraceTitle className="tool-activity-marker-content">
-                  <span className="tool-label">{label}</span>
-                  {showTarget &&
-                    target &&
-                    (messageOpenFile ? (
-                      <Button
-                        className="file-link"
-                        title={target}
-                        readOnly={fileOpenBlocked}
-                        onClick={() => messageOpenFile(target)}
-                      >
-                        {target}
-                      </Button>
-                    ) : (
-                      <span className="tool-step-target" title={target}>
-                        {target}
-                      </span>
-                    ))}
-                </TraceTitle>
-              )}
+              <TraceTitle className="tool-activity-marker-content">
+                <span className="tool-label">{label}</span>
+                {target && (
+                  <Button
+                    className="file-link"
+                    title={target}
+                    readOnly={fileOpenBlocked || !messageOpenFile}
+                    onClick={() => messageOpenFile?.(target)}
+                  >
+                    {target}
+                  </Button>
+                )}
+              </TraceTitle>
               {approval && <ToolApproval message={message} label={approval} />}
             </div>
           </TraceLine>
-        ) : canExpand ? (
+        ) : canExpand || ((multiplePages || followUp) && !directTraceDetails) ? (
           <TraceCollapsibleTrigger asChild>
             <TraceLine asChild status={summaryTraceStatus} className="tool-activity-summary">
-              <Button variant="ghost" {...preheat}>
+              <Button variant="ghost" readOnly={!canExpand} {...preheat}>
                 {heading}
               </Button>
             </TraceLine>
@@ -1884,6 +1898,17 @@ export function ToolActivity({
                   {ownSummaryTitle && !ask && !edit && !shell && !webFetchBatch && (
                     <p className="tool-detail-status">{toolTraceTitle(message)}</p>
                   )}
+                  {followUp && childDetail && parentDisclosureOpen && (
+                    <Button
+                      className="tool-child-detail"
+                      variant="ghost"
+                      size="xs"
+                      aria-label={`查看子 Agent 详情：${childDetail.label}`}
+                      onClick={childDetail.onOpen}
+                    >
+                      查看详情
+                    </Button>
+                  )}
                   {grouped && (
                     <ScrollArea
                       className="tool-activity-scroll"
@@ -1925,7 +1950,6 @@ export function ToolActivity({
                                   renderChildren={renderChildren}
                                   hasChildren={hasChildren}
                                   renderImages={imageOnly ? undefined : renderImages}
-                                  renderFileChange={renderFileChange}
                                 />
                               ))}
                           </Fragment>
@@ -1954,18 +1978,6 @@ export function ToolActivity({
                       )}
                     </span>
                   )}
-                  {hasDiff &&
-                    (renderFileChange ? (
-                      renderFileChange(message, open && parentDisclosureOpen, messageOpenFile)
-                    ) : (
-                      <FileDiff
-                        message={message}
-                        path={target}
-                        inline={inlineEdit}
-                        openFile={messageOpenFile}
-                        fileOpenBlocked={fileOpenBlocked}
-                      />
-                    ))}
                   {ask && (
                     <div className="tool-ask-answers">
                       {ask.cancelled || message.status === 'cancelled' ? (

@@ -1678,6 +1678,68 @@ export class SqliteOperations {
         return this.tx(() =>
           this.createSessionInTransaction(input, args[1] as Parameters<Store['createSession']>[1]),
         );
+      case 'sessionProjectInstructions': {
+        const scope = args[0] as Parameters<Store['sessionProjectInstructions']>[0];
+        this.identity(scope.expectedStoreId);
+        const read = (): import('../../context').ContextSource[] | null => {
+          if (
+            !this.row(
+              'SELECT 1 FROM session WHERE id=? AND workspace_id=? AND deleted_at IS NULL AND delete_requested=0',
+              scope.sessionId,
+              scope.workspaceId,
+            )
+          )
+            throw new AgentError('session_not_found');
+          const row = this.row(
+            'SELECT sources_json FROM session_project_instructions WHERE session_id=?',
+            scope.sessionId,
+          );
+          return row
+            ? (JSON.parse(String(row.sources_json)) as import('../../context').ContextSource[])
+            : null;
+        };
+        const saved = read();
+        if (saved) return saved;
+        return this.tx(() => {
+          const initialized = read();
+          if (initialized) return initialized;
+          const original = this.row(
+            `SELECT json_extract(decision_source_json,'$.sources') AS sources
+             FROM execution
+             WHERE session_id=? AND kind='model' AND dispatched=1
+               AND json_extract(decision_source_json,'$.kind')='model_request'
+               AND json_extract(decision_source_json,'$.compressionId') IS NULL
+               AND json_extract(decision_source_json,'$.imageWindow.kind') IS NOT 'observation'
+               AND json_type(decision_source_json,'$.sources')='array'
+             ORDER BY rowid LIMIT 1`,
+            scope.sessionId,
+          );
+          const sources = original
+            ? (JSON.parse(String(original.sources)) as import('../../context').ContextSource[])
+                .filter(
+                  ({ id, kind }) =>
+                    kind === 'project_instruction' &&
+                    (id === `project:${scope.workspaceId}:AGENTS.md` ||
+                      id === `project:${scope.workspaceId}:CLAUDE.md`),
+                )
+                .map(({ id, kind, scope, content, digest }) => ({
+                  id,
+                  kind,
+                  scope,
+                  content,
+                  digest,
+                  role: 'system' as const,
+                }))
+            : scope.initialize;
+          if (!sources) return null;
+          this.run(
+            'INSERT INTO session_project_instructions(session_id,sources_json) VALUES(?,?)',
+            scope.sessionId,
+            JSON.stringify(sources),
+          );
+          return sources;
+        });
+      }
       case 'reserveStartupWorktree':
         return reserveStartupWorktree(
           this,

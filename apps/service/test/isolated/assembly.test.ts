@@ -10,9 +10,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { type AgentRuntime, createRuntime } from '@kite-ai/agent';
 import type { Json, ToolContext } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { agentContractSource, skillCatalogueSourceIds } from '@kite-ai/agent/sources';
+import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import type { ModelRequest } from '@kite-ai/ai';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { discoverInstalledUserSkills } from '../../src/installed-user-skills';
@@ -70,6 +74,153 @@ test('workspace contract guidance follows selected host capabilities, not projec
         await assembly.dispose();
       }
     }
+  } finally {
+    f.close();
+  }
+});
+
+test('a session seals only root instructions as system messages across tools, turns and restart', async () => {
+  const f = fixture();
+  const rootAgents = join(f.workspace, 'AGENTS.md');
+  const rootClaude = join(f.workspace, 'CLAUDE.md');
+  mkdirSync(join(f.workspace, 'nested'));
+  writeFileSync(rootAgents, 'original AGENT rules');
+  writeFileSync(rootClaude, 'original CLAUDE rules');
+  writeFileSync(join(f.workspace, 'nested/AGENTS.md'), 'nested rules never injected');
+  const requests: ModelRequest[] = [];
+  const open = async (legacy = false) => {
+    const store = await openSqliteStore(f.profile);
+    const expectedStoreId = (await store.getMetadata()).storeId;
+    let runtime: AgentRuntime;
+    const assembly = await createWorkspaceAssembly({
+      workspaceRoot: f.workspace,
+      profile: f.profile,
+      toolIds: ['files.write'],
+      sessionProjectInstructions: legacy
+        ? undefined
+        : (request, capture) =>
+            runtime.sessionProjectInstructions(
+              { expectedStoreId, sessionId: request.sessionId, workspaceId: request.workspaceId },
+              capture,
+            ),
+    });
+    runtime = createRuntime({
+      store,
+      extensions: assembly.extensions,
+      sources: assembly.sources,
+      permissions: { authorize: async () => ({ allowed: true, revision: 'owned-fixture' }) },
+      model: {
+        async *stream(request) {
+          requests.push(structuredClone(request));
+          const usage = { inputTokens: 1, outputTokens: 1 };
+          if (requests.length === 1) {
+            writeFileSync(rootAgents, 'changed AGENT rules');
+            rmSync(rootClaude);
+            yield {
+              type: 'tool_call',
+              id: 'new-file',
+              name: 'write_file',
+              arguments: JSON.stringify({ path: 'nested/handoff.txt', content: 'written once' }),
+            };
+            yield { type: 'finish', reason: 'tool_calls', usage };
+          } else {
+            yield { type: 'finish', reason: 'stop', usage };
+          }
+        },
+      },
+    });
+    return {
+      store,
+      async session(sessionId: string) {
+        await runtime.createSession({
+          expectedStoreId,
+          sessionId,
+          subjectId: 'owner',
+          commandId: `create-${sessionId}`,
+          workspaceId: 'workspace',
+          title: sessionId,
+        });
+      },
+      async run(sessionId: string, commandId: string) {
+        await runtime.submitCommand({
+          expectedStoreId,
+          sessionId,
+          commandId,
+          subjectId: 'owner',
+          request: { kind: 'run.start', content: 'Write or verify the handoff.' },
+        });
+        expect((await runtime.waitForCommand(commandId, { timeoutMs: 5000 })).status).toBe(
+          'applied',
+        );
+      },
+      async workspace() {
+        await runtime.createWorkspace({
+          expectedStoreId,
+          id: 'workspace',
+          name: 'Workspace',
+          rootUri: pathToFileURL(f.workspace).href,
+        });
+      },
+      async close() {
+        await runtime.close();
+        await assembly.dispose();
+        await store.close();
+      },
+    };
+  };
+  try {
+    const first = await open();
+    try {
+      await first.workspace();
+      await first.session('one');
+      await first.run('one', 'write');
+      await first.run('one', 'same-session');
+      const tools = (await first.store.listExecutions('one')).filter(({ kind }) => kind === 'tool');
+      expect(tools.map(({ status, authorization }) => [status, authorization?.dispatched])).toEqual(
+        [['succeeded', true]],
+      );
+    } finally {
+      await first.close();
+    }
+    const reopened = await open();
+    try {
+      await reopened.run('one', 'after-restart');
+      await reopened.session('two');
+      await reopened.run('two', 'new-session');
+    } finally {
+      await reopened.close();
+    }
+    const projectMessages = (request: ModelRequest) =>
+      request.messages.filter(({ sourceIds }) =>
+        sourceIds?.some((id) => id.startsWith('project:')),
+      );
+    const legacy = await open(true);
+    try {
+      await legacy.session('legacy');
+      await legacy.run('legacy', 'legacy-first');
+    } finally {
+      await legacy.close();
+    }
+    writeFileSync(rootAgents, 'AGENT rules changed since legacy run');
+    const migrated = await open();
+    try {
+      await migrated.run('legacy', 'legacy-migrated');
+    } finally {
+      await migrated.close();
+    }
+    expect(requests).toHaveLength(7);
+    for (const request of requests.slice(0, 4)) {
+      const sources = projectMessages(request);
+      expect(sources.map(({ role }) => role)).toEqual(['system', 'system']);
+      expect(sources[0]?.content).toContain('original AGENT rules');
+      expect(sources[1]?.content).toContain('original CLAUDE rules');
+      expect(JSON.stringify(request.messages)).not.toContain('changed AGENT rules');
+    }
+    const fresh = projectMessages(requests[4]!);
+    expect(fresh.map(({ role }) => role)).toEqual(['system']);
+    expect(fresh[0]?.content).toContain('changed AGENT rules');
+    expect(projectMessages(requests[6]!)).toEqual(projectMessages(requests[5]!));
+    expect(JSON.stringify(requests)).not.toContain('nested rules never injected');
   } finally {
     f.close();
   }

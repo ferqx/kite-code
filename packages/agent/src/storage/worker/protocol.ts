@@ -70,6 +70,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'listSessionDirectory',
   'listBackgroundExecutions',
   'createSession',
+  'sessionProjectInstructions',
   'reserveStartupWorktree',
   'getStartupWorktree',
   'listStartupWorktrees',

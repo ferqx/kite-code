@@ -316,11 +316,11 @@ test.each([
   };
   try {
     await render([]);
-    expect(f.host.textContent).toContain(operation === 'read' ? '读取计划' : '保存方案');
+    expect(f.host.textContent).toContain(operation === 'read' ? '读取计划' : '写入方案');
     expect(f.host.textContent).not.toContain(body);
     await render([fact]);
     expect(f.host.querySelector('.tool-step-title')?.textContent).toBe(
-      operation === 'read' ? '读取计划' : '已保存方案',
+      operation === 'read' ? '读取计划' : '已写入方案',
     );
     expect(f.host.querySelector('.tool-edit-heading')).toBeNull();
     const file = f.host.querySelector<HTMLButtonElement>(
@@ -5403,7 +5403,7 @@ test('paged file read versions retain known lightweight exploration presentation
         tools: [{ ...tool('read-version'), definitionId, definitionVersion }],
       });
       expect(projection.messages[0]).toMatchObject({
-        title: '读取',
+        title: '读取文件',
         toolName: 'read_file',
         presentation: 'exploration',
       });

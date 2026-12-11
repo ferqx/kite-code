@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, relative, sep } from 'node:path';
 import { AgentError, ConfigurationPreparationCleanupError } from '@kite-ai/agent';
 import type { JsonObject, NamedConfiguration } from '@kite-ai/agent/config';
 import { estimateModelContext } from '@kite-ai/agent/context-estimate';
@@ -37,7 +37,7 @@ import {
   isManagedPluginSkillId,
   type SealedPluginSkill,
 } from './installed-user-skills';
-import { isSkillFilePath, skillFilePath, skillFileTarget } from './skill-file-reads';
+import { skillFilePath, skillFileTarget } from './skill-file-reads';
 import { createConfiguredSkillSource } from './skill-source';
 
 const fileIds = ['files.read', 'files.write', 'files.edit'];
@@ -116,6 +116,10 @@ async function skillContentAlreadyVisible(
 export async function createWorkspaceAssembly(options: {
   workspaceRoot: string;
   workspaceUnavailable?: boolean;
+  sessionProjectInstructions?: (
+    request: Parameters<ContextSources['capture']>[0],
+    capture: () => Promise<ContextSource[]>,
+  ) => Promise<ContextSource[]>;
   disabledSkills?: ReadonlySet<string>;
   workingEnvironment?: WorkingEnvironment;
   profile: ProfileSelection;
@@ -173,11 +177,27 @@ export async function createWorkspaceAssembly(options: {
     )
       throw new AgentError('unsupported_tool_options');
   }
+  const projectSnapshots = new Map<string, Promise<ContextSource[]>>();
+  const sessionProjectInstructions = (
+    request: Parameters<ContextSources['capture']>[0],
+    capture: () => Promise<ContextSource[]>,
+  ) => {
+    const key = JSON.stringify([request.sessionId, request.workspaceId]);
+    let pending = projectSnapshots.get(key);
+    if (!pending) {
+      pending = (options.sessionProjectInstructions?.(request, capture) ?? capture()).catch(
+        (error) => {
+          projectSnapshots.delete(key);
+          throw error;
+        },
+      );
+      projectSnapshots.set(key, pending);
+    }
+    return pending;
+  };
   if (options.workspaceUnavailable) {
     const sources: ContextSources = {
-      async capture() {
-        return [];
-      },
+      capture: (request) => sessionProjectInstructions(request, async () => []),
     };
     const facts = {
       tools: externalExtensions.flatMap((extension) =>
@@ -568,26 +588,7 @@ export async function createWorkspaceAssembly(options: {
         }
       },
     }));
-    const projectSource = createProjectSources({
-      workspaceRoot: async () => root,
-      targetPaths(request) {
-        if (
-          !fileIds.includes(request.definitionId) ||
-          !request.input ||
-          typeof request.input !== 'object' ||
-          Array.isArray(request.input)
-        )
-          return [];
-        const path = request.input.path;
-        if (typeof path !== 'string' || isSkillFilePath(path) || path.includes('\0')) return [];
-        // A rejected file target contributes no project instructions. The Files
-        // boundary still rejects it as an ordinary Tool result, allowing the Run
-        // to explain the failure without reading beyond its Workspace.
-        const target = relative(root, resolve(root, path));
-        if (isAbsolute(target) || target === '..' || target.startsWith(`..${sep}`)) return [];
-        return [path];
-      },
-    });
+    const projectSource = createProjectSources({ workspaceRoot: async () => root });
     project = projectSource;
     const contract = agentContractSource(
       root,
@@ -603,10 +604,24 @@ export async function createWorkspaceAssembly(options: {
       requests,
       selection,
     ) => {
-      if (selection?.workspaceRead)
-        return [{ ...contract }, ...(await projectSource.capture(selection.workspaceRead))];
-      const result = [{ ...contract }, ...(await projectSource.captureBatch!(requests))];
-      if (!requests.length) return result;
+      const result = [{ ...contract }];
+      const request = requests[0];
+      if (!request) return result;
+      result.push(
+        ...(await sessionProjectInstructions(request, async () =>
+          (
+            await projectSource.capture(request)
+          ).map(({ id, kind, scope, digest, content }) => ({
+            id,
+            kind,
+            scope,
+            digest,
+            content,
+            role: 'system' as const,
+          })),
+        )),
+      );
+      if (selection?.workspaceRead) return result;
       const current = await catalogue();
       const bodies = new Map<string, Awaited<ReturnType<typeof body>>>();
       async function optionalManagedRead<T>(id: string, read: () => Promise<T>) {

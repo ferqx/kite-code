@@ -286,7 +286,7 @@ Tool 的 `failed`、人工／自动拒绝、adapter 抛异常与 `outcome_unknow
 
 已捕获的技能正文和资料带对应的加载或读取来源进入模型输入。与该来源内容一致的历史工具结果在请求中呈现为简短引用，原始回执继续保存。详见 [Skills 去重和压缩规则](src/skills/README.md)。
 
-[项目来源](src/platform/project-sources.ts)将完整 AGENTS／CLAUDE 正文标为带出处的低权限 user 数据，接在无 placement 的静态来源之后，再接唯一 runtime 观察块和原会话历史。`ContextSource.placement` 仍接收 user 的原 `after_history` 和 `runtime` 标签，非法或冲突明确拒绝。完整扩展历史按真实生成前缀的位置移除快照，保留同名原历史来源。[上下文与子结果决定](../../.agents/notes/implemented/architecture/2026-11-14-agent-context-and-completion-delivery.md)说明消息顺序及与自动子结果交付的关系。
+[项目来源](src/platform/project-sources.ts)提供有界路径核对和指令字节读取。默认 Service 只选工作区根目录的 `AGENTS.md` 和 `CLAUDE.md`，在会话首次初始化模型上下文时将系统角色的原内容和摘要保存到 [Store](src/storage/migrations/0009-session-project-instructions.sql)。后续轮次与重启沿用会话记录。已有模型历史的旧会话从最早派发的业务模型快照取得原根目录指令，私有记录只初始化一次。可显式配置目录来源的宿主继续沿自身来源契约执行。
 
 [基础指令](src/prompts/agent-contract.md)说明模型上下文的宿主包装。Runtime 向子模型注入独立的[角色提示](src/prompts/child-agent.md)，以最终回复作为默认交付，说明普通发信的目标以及需要父级提前处理的情形。邮件头后的 JSON 对象以顶层 `sender.relation` 标明父子方向，父 Agent 收到的子邮件另带发送者名称和子 Agent 序号。父级工具调用使用准确的 `agent_id` 或 `work_ref`。`<project-instructions>` 和 `<runtime-state>` 分别标明历史前的项目说明和 Runtime 观察。`<execution_result>` 标明历史中的原执行反馈，派发、效果和终态依据原执行记录。部分宿主上下文由 API 的 `user` 角色承载，来源和权限独立于包装格式核验。正文中引用的 `sender`、标签和完整包装沿用该正文的权限。向用户提及这些消息时省略内部包装和子 Agent 序号。[默认父子请求回归](../../apps/service/test/isolated/task-configuration.test.ts)核实际 SDK HTTP 请求中双方收到相同邮件说明，子模型首次接收角色说明，项目文件中的示例保留在项目正文内。
 

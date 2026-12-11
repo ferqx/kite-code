@@ -11,6 +11,7 @@ import { type ComponentProps, Fragment, type ReactNode, useEffect, useRef, useSt
 import type { NativeFileChange } from './file-changes-bridge';
 import { nativeAgentGroupSteps, type projectNativeAgentGroups } from './native-agent-groups';
 import {
+  agentFollowUpTitle,
   agentInterruptTitle,
   agentMessageDeliveryLabel,
   type liveToolMessages,
@@ -46,15 +47,11 @@ type Options = {
   ) => Pick<ComponentProps<typeof ToolActivity>, 'childAgent' | 'childDetail'> & {
     childDispatchId?: string;
   };
+  followUpName?: (target: string) => string | undefined;
   renderImages?: (
     message: DesktopMessage,
     fact: NativeToolMessageFact | undefined,
     readOpen: boolean,
-  ) => ReactNode;
-  renderFileChange?: (
-    entry: NativeFileChange,
-    open: boolean,
-    openFile?: (path: string) => void,
   ) => ReactNode;
   openFileForTarget?: (entry: NativeFileChange) => ((path: string) => void) | undefined;
   fileOpenBlockedForTarget?: (entry: NativeFileChange) => boolean;
@@ -304,16 +301,11 @@ export function renderNativeToolGroup(
         model.turnId === options.activeTurn &&
         factFor(model)?.status === 'succeeded'));
   const savedChildWork = (model: DesktopMessage) => {
-    if (!childOperation(model) || model.approval) return;
+    if (model.toolName !== 'spawn_agent' || model.approval) return;
     const fact = factFor(model);
     const props = options.agentProps?.(model, fact);
     const agent = props?.childAgent;
-    if (
-      model.toolName === 'spawn_agent' &&
-      agent &&
-      agent.workStatus !== 'planned' &&
-      (!fact || fact.status === 'succeeded')
-    )
+    if (agent && agent.workStatus !== 'planned' && (!fact || fact.status === 'succeeded'))
       return {
         key: keyOf(model),
         dispatchId: props?.childDispatchId ?? fact?.agentSpawnDispatchId,
@@ -325,29 +317,22 @@ export function renderNativeToolGroup(
       };
     if (model.status !== 'completed') return;
     if (fact?.definitionVersion !== '1' || fact.status !== 'succeeded') return;
-    const followUpTool = model.toolName === 'follow_up_agent';
-    if (fact.definitionId !== (followUpTool ? 'task.follow_up' : 'task.spawn')) return;
-    const control = verifiedNativeAgentControl(fact);
-    const followUp = control?.kind === 'follow_up' ? control : undefined;
-    if (followUp?.mode === 'steer') return;
-    if (followUpTool && !followUp && !agent) return;
-    const started =
-      fact.agentSpawnState === 'running' ||
-      (followUp?.mode === 'new_turn' && followUp.state === 'running');
+    if (fact.definitionId !== 'task.spawn') return;
+    const started = fact.agentSpawnState === 'running';
     const liveStart = started && model.turnId !== undefined && model.turnId === options.activeTurn;
-    const name = agent?.name ?? followUp?.name ?? fact.agentSpawnName;
+    const name = agent?.name ?? fact.agentSpawnName;
     if (waitingForSpawn(model) && (!liveStart || !name)) return;
     return {
       key: keyOf(model),
-      dispatchId: props?.childDispatchId ?? followUp?.dispatchId ?? fact.agentSpawnDispatchId,
+      dispatchId: props?.childDispatchId ?? fact.agentSpawnDispatchId,
       identity: agent?.identity,
       name: name ?? '子 Agent',
       knownName: name !== undefined,
       status:
-        liveStart && (!agent?.workStatus || (!followUpTool && agent.workStatus === 'planned'))
+        liveStart && (!agent?.workStatus || agent.workStatus === 'planned')
           ? ('running' as const)
           : agent?.workStatus,
-      fallbackLabel: started ? '已启动' : followUpTool ? '已提交' : undefined,
+      fallbackLabel: started ? '已启动' : undefined,
       onOpen: props?.childDetail?.onOpen,
     };
   };
@@ -355,21 +340,41 @@ export function renderNativeToolGroup(
     const child = savedChildWork(model);
     if (child) return <ChildAgentCreationLine creations={[child]} />;
     if (waitingForSpawn(model)) return null;
-    const props = agentProps(model);
+    const followUp = model.toolName === 'follow_up_agent';
+    const fact = factFor(model);
+    const control = fact && verifiedNativeAgentControl(fact);
+    const accepted = control?.kind === 'follow_up' ? control : undefined;
+    const observed = followUp ? options.agentProps?.(model, fact) : undefined;
+    const recipient = model.target ?? accepted?.target;
+    const name =
+      accepted?.name ??
+      observed?.childAgent?.name ??
+      (recipient ? options.followUpName?.(recipient) : undefined);
+    const row = followUp && name ? { ...model, title: agentFollowUpTitle(name) } : model;
+    const props = followUp
+      ? {
+          childDetail:
+            model.status === 'completed' && accepted?.mode !== 'steer'
+              ? observed?.childDetail
+              : undefined,
+        }
+      : agentProps(model);
     const key = keyOf(model);
     return (
       <ToolActivity
         {...props}
         inTrace={controls.inTrace}
-        childIconIdentity={controlIdentity(model)}
+        childIconIdentity={followUp ? undefined : controlIdentity(model)}
         aggregate={false}
-        messages={[model]}
+        messages={[row]}
         expanded={controls.expandedItems[key]}
         onToggle={(open) => controls.onToggleItem(key, open)}
         activityId={key}
         restoredExpanded={controls.restoredExpanded}
         receiptDetails={agentReceipt}
-        statusInTitle={statusInTitle(model)}
+        statusInTitle={
+          followUp ? !!fact?.agentDispatchAcceptanceUnknown && !name : statusInTitle(model)
+        }
         hasChildren={() => hasDeferredOriginal(model)}
         renderChildren={(_id, open) => renderDeferredOriginal(model, open)}
       />
@@ -483,10 +488,8 @@ export function renderNativeToolGroup(
       />
     );
   }
-  // A verified single child operation is a direct navigation row. Keep it outside
-  // ordinary Tool disclosures, preserving the original tool order and the
-  // independent expansion identities of ordinary segments on either side.
-  // Establish segment owners before a child arrives, so ongoing rows never remount.
+  // Spawn and follow-up own standalone rows. Establish surrounding segment
+  // owners before a child arrives so ongoing rows keep their reading identity.
   if (!ordinarySegment && controls.inTrace) {
     if (group.length === 1 && childOperation(group[0]!)) return agentTool(group[0]!);
   } else if (!ordinarySegment) {
@@ -578,7 +581,7 @@ export function renderNativeToolGroup(
         aggregate={false}
         inTrace={controls.inTrace}
         directTraceDetails={controls.directTraceDetails}
-        traceSummaryTitle={controls.traceSummaryTitle}
+        traceSummaryTitle={model.toolName === 'edit_file' ? undefined : controls.traceSummaryTitle}
         parentDisclosureOpen={controls.parentDisclosureOpen}
         unverified
         metadataPending={pending}
@@ -631,8 +634,6 @@ export function renderNativeToolGroup(
           arguments: { path: target.path },
           status: 'completed' as const,
           settled: true,
-          changeConfirmed: target.operation !== 'read',
-          fileDiffCounts: target.diffCounts,
         }
       : model;
   });
@@ -703,13 +704,6 @@ export function renderNativeToolGroup(
             : null;
         }}
         renderImages={renderToolImages}
-        renderFileChange={
-          options.renderFileChange &&
-          ((model, open, openFile) => {
-            const target = displayTargets.get(model.id);
-            return target && options.renderFileChange?.(target, open, openFile);
-          })
-        }
         openFileForMessage={(model) => {
           const fact = factFor(model);
           if ((fact?.planReadFile || fact?.planWriteFile) && options.openPlanFile)

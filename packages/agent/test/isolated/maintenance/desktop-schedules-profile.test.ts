@@ -187,6 +187,7 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
         '0006-startup-worktree-failure-retry',
         '0007-startup-worktree-cancellation-retry',
         '0008-turn-context-estimates',
+        '0009-session-project-instructions',
       ]);
       coreChecksum = schema.checksum;
       originalAudits = sourceCore.query('SELECT * FROM recovery_audit ORDER BY run_id').all();

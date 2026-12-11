@@ -160,6 +160,17 @@ test('the same active child can finish before admission and receive exactly one 
     expect(continuedDispatch).not.toBe(originalDispatch);
     expect((await carriers()).map(({ id }) => id)).toEqual([originalDispatch, continuedDispatch]);
     expect((await store.getView(targetId)).runs).toHaveLength(2);
+    const directory = await store.listBackgroundExecutions({
+      expectedStoreId,
+      subjectId: 'owner',
+      rootSessionId: 'root',
+      includeSourceTool: true,
+    });
+    const spawn = directory.items.find((item) => item.execution.id === originalDispatch);
+    const followUp = directory.items.find((item) => item.execution.id === continuedDispatch);
+    expect(spawn?.sourceTool?.agentTarget).toBe(target);
+    expect(followUp?.sourceTool?.definitionId).toBe('task.follow_up');
+    expect(followUp?.sourceTool?.agentTarget).toBeUndefined();
   } finally {
     releaseTarget.resolve();
     release();
