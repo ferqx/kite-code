@@ -4915,6 +4915,15 @@
             }
           },
           {
+            "name": "anchor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "turn"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -33861,6 +33870,10 @@
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
           },
+          "anchor": {
+            "type": "string",
+            "const": "turn"
+          },
           "limit": {
             "type": "integer",
             "minimum": 1,
@@ -33968,14 +33981,14 @@
             ]
           },
           "messages": {
-            "maxItems": 48,
+            "maxItems": 192,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConversationWindow/$defs/__schema2"
             }
           },
           "openingInputs": {
-            "maxItems": 48,
+            "maxItems": 192,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConversationWindow/$defs/__schema2"

@@ -1568,6 +1568,83 @@ test('an exact child window waits for paired Service identity even when its dire
   }
 });
 
+test('exact child previews use the paired root identity while parent detail admission is pending', async () => {
+  const f = pendingChildDirectoryFixture();
+  f.port.serverInfo!.capabilities.push(
+    'session_state',
+    'message_changes',
+    'conversation_window',
+    'conversation_window_latest',
+    'conversation_window_anchor',
+  );
+  const session = { ...f.item.childSession!, nextSeq: '2' };
+  f.port.readConversationWindow = async (id, query) => {
+    expect(id).toBe(session.id);
+    expect(query).toEqual({
+      storeId: 'store',
+      contextSelectionId: session.contextSelectionId,
+      parentSessionId: 'root',
+      childDispatchId: f.item.execution.id,
+      anchor: 'turn',
+      limit: 24,
+    });
+    return {
+      storeId: 'store',
+      highWaterSeq: '2',
+      snapshotCursor: '10',
+      session,
+      nextBeforeSeq: null,
+      messages: f.rows,
+      runs: [],
+      tools: [],
+      models: [],
+      reviews: [],
+    };
+  };
+  const scoped = () => ({ ...f.current, ...f.selected, historyEpoch: 2 });
+  const owner = new NativeBackground(
+    f.port,
+    () => undefined,
+    {
+      prepare: async () => {
+        throw Error('unexpected_control');
+      },
+      submit: async () => {
+        throw Error('unexpected_control');
+      },
+    },
+    undefined,
+    scoped,
+  );
+  const target = { rootSessionId: 'root', viewSelection: 1, childSessionId: 'child' };
+  const request = { target, executionId: f.item.execution.id, readId: 'preview' };
+  try {
+    await expect(owner.open('parent')).rejects.toThrow('background_unavailable');
+    await expect(owner.childOpen(request)).rejects.toThrow('background_unavailable');
+    const opened = await owner.childOpen({ ...request, preview: true, deferredBodies: true });
+    const chunk = owner.childRead({ readId: opened.readId, offset: 0, limit: 65536 });
+    expect(chunk.eof).toBe(true);
+    expect(JSON.parse(Buffer.from(chunk.data, 'base64').toString())).toMatchObject({
+      preview: true,
+      beforeSeq: null,
+      messages: f.rows,
+      historyCursor: '10',
+    });
+    f.selected.viewSelection++;
+    expect(() => owner.childRead({ readId: opened.readId, offset: 0, limit: 65536 })).toThrow(
+      'background_observation_changed',
+    );
+    await expect(owner.childOpen({ ...request, readId: 'retired', preview: true })).rejects.toThrow(
+      'background_observation_changed',
+    );
+    expect(f.calls).not.toContain('GET child-view child');
+  } finally {
+    owner.release();
+    f.environment.release();
+    f.main.release();
+  }
+});
+
 test.each([
   'before',
   'during',

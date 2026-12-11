@@ -11,7 +11,7 @@ import { useNativeEnvironment } from '../../src/native-environment';
 import { backgroundItem } from '../background-item.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-test('a warm child applies cursor updates while its older read is held, then rejects that read reverting them', async () => {
+test('an exact child opens during parent re-selection and keeps cursor updates through older reads', async () => {
   const dom = new JSDOM('<div id="root"/>', { pretendToBeVisual: true });
   const restoreLayout = prepareDesktopDom(dom);
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
@@ -58,11 +58,17 @@ test('a warm child applies cursor updates while its older read is held, then rej
   const cursors: string[] = [];
   let latest = '11';
   let fullReads = 0;
+  let previews = 0;
+  let parentReady = false;
+  let childConnected = true;
+  let historyEpoch = 0;
   let expireCursor: string | undefined;
+  const prefix = (cursor: string) => ({ ...reply, content: `Verified live prefix ${cursor}` });
   const bridge: NativeBridge = {
     watch: () => () => {},
     async request(request) {
-      if (request.method === 'background.open')
+      if (request.method === 'background.open') {
+        expect(parentReady).toBe(true);
         return {
           kind: 'background.page',
           viewGeneration: 1,
@@ -77,29 +83,47 @@ test('a warm child applies cursor updates while its older read is held, then rej
           complete: true,
           entries: [item],
         };
+      }
       if (request.method === 'background.child.open') {
         let body: NativeBackgroundChild;
-        if (request.preview) body = { ...baseline, preview: true, historyCursor: undefined };
-        else if (request.changes) {
+        if (request.preview) {
+          previews++;
+          expect(request.target).toEqual({
+            rootSessionId: 'root',
+            viewSelection: 1,
+            childSessionId: 'child',
+          });
+          body = {
+            ...baseline,
+            preview: true,
+            beforeSeq: null,
+            presentation: { ...baseline.presentation!, window: true },
+          };
+        } else if (request.changes) {
           const afterCursor = request.changes.afterCursor;
           cursors.push(afterCursor);
           if (afterCursor === expireCursor) throw new ClientError('cursor_expired');
-          await firstChanges.promise;
+          if (parentReady) await firstChanges.promise;
           body = {
             ...baseline,
             historyCursor: latest,
             changes: { afterCursor, upperCursor: latest, removedIds: [] },
-            messages: [{ ...reply, content: `Verified live prefix ${latest}` }],
+            messages: [prefix(latest)],
           };
         } else {
           if (++fullReads > 1) await slowHistory.promise;
-          body = { ...baseline, ...(request.cursor ? { afterSeq: '0' } : {}) };
+          body = {
+            ...baseline,
+            historyCursor: '11',
+            messages: [input, prefix('11')],
+            ...(request.cursor ? { afterSeq: '0' } : {}),
+          };
           if (expireCursor) {
             await recalibration.promise;
             body = {
               ...baseline,
-              historyCursor: '13',
-              messages: [input, { ...reply, content: 'Verified live prefix 13' }],
+              historyCursor: '14',
+              messages: [input, prefix('14')],
             };
           }
         }
@@ -143,19 +167,27 @@ test('a warm child applies cursor updates while its older read is held, then rej
       bridge,
       generation: 1,
       revision: 1,
-      unavailable: false,
+      historyEpoch,
+      unavailable: !parentReady,
+      connectionInterrupted: !childConnected,
+      childDisplay: { rootSessionId: 'root', storeId: 'store' },
+      childReading: childConnected
+        ? { rootSessionId: 'root', storeId: 'store', viewSelection: 1 }
+        : undefined,
       onChanged: async () => {},
-      selection: {
-        viewGeneration: 1,
-        viewSelection: 1,
-        storeId: 'store',
-        session: item.rootSession,
-        canReadHistoryPreviews: true,
-        runs: [],
-        executions: [],
-        interactions: [],
-        interactionsAfterId: null,
-      } as unknown as NativeSelection,
+      selection: parentReady
+        ? ({
+            viewGeneration: 1,
+            viewSelection: 1,
+            storeId: 'store',
+            session: item.rootSession,
+            canReadHistoryPreviews: true,
+            runs: [],
+            executions: [],
+            interactions: [],
+            interactionsAfterId: null,
+          } as unknown as NativeSelection)
+        : undefined,
     });
     return (
       <NativeChildDetail
@@ -188,46 +220,78 @@ test('a warm child applies cursor updates while its older read is held, then rej
         storeId: 'store',
         sessionId: 'child',
         viewSelection: 1,
-        historyEpoch: 0,
+        historyEpoch,
         cursor: latest,
       }),
     );
   try {
     await act(async () => root.render(<Harness />));
     await act(async () => open());
+    await until(
+      () =>
+        userRow()?.textContent?.includes(input.content) === true &&
+        row()?.textContent?.includes('prefix 11') === true,
+    );
+    expect(cursors).toEqual(['10']);
+    expect(previews).toBe(1);
+    expect(fullReads).toBe(0);
+    const initialInput = userRow();
+    parentReady = true;
+    await act(async () => root.render(<Harness />));
     await until(() => environment.child?.loading === false);
+    expect(fullReads).toBe(1);
+    expect(userRow()).toBe(initialInput);
+    latest = '12';
     await act(async () => environment.closeChild());
     await act(async () => open());
-    expect(row()?.textContent).toContain(initialText);
+    expect(row()?.textContent).toContain('prefix 11');
     const cachedRow = row();
     const cachedInput = userRow();
     expect(cachedInput?.textContent).toContain(input.content);
-    await until(() => cursors.length === 1 && fullReads === 2);
+    await until(() => cursors.length === 2 && fullReads === 2);
     await act(async () => firstChanges.resolve());
-    await until(() => row()?.textContent?.includes('prefix 11') === true);
-    expect(environment.child?.loading).toBe(true);
-    latest = '12';
-    await announce();
     await until(() => row()?.textContent?.includes('prefix 12') === true);
-    expect(cursors).toEqual(['10', '11']);
+    expect(environment.child?.loading).toBe(true);
+    latest = '13';
+    await announce();
+    await until(() => row()?.textContent?.includes('prefix 13') === true);
+    expect(cursors).toEqual(['10', '11', '12']);
     expect(row()).toBe(cachedRow);
     expect(userRow()).toBe(cachedInput);
     await act(async () => slowHistory.resolve());
     await until(() => environment.child?.loading === false);
     expect(row()).toBe(cachedRow);
-    expect(row()?.textContent).toContain('prefix 12');
+    expect(row()?.textContent).toContain('prefix 13');
     expect(userRow()).toBe(cachedInput);
-    expect(environment.child?.facts?.historyCursor).toBe('12');
+    expect(environment.child?.facts?.historyCursor).toBe('13');
 
-    expireCursor = '12';
-    latest = '14';
+    expireCursor = '13';
+    latest = '15';
     await announce();
     await until(() => fullReads === 3);
-    expect(row()?.textContent).toContain('prefix 12');
+    expect(row()?.textContent).toContain('prefix 13');
     expect(userRow()).toBe(cachedInput);
     await act(async () => recalibration.resolve());
-    await until(() => row()?.textContent?.includes('prefix 14') === true);
-    expect(cursors).toEqual(['10', '11', '12', '13']);
+    await until(() => row()?.textContent?.includes('prefix 15') === true);
+    expect(cursors).toEqual(['10', '11', '12', '13', '14']);
+    expect(row()).toBe(cachedRow);
+    expect(userRow()).toBe(cachedInput);
+
+    parentReady = false;
+    childConnected = false;
+    historyEpoch++;
+    await act(async () => root.render(<Harness />));
+    expect(row()).toBe(cachedRow);
+    expect(userRow()).toBe(cachedInput);
+    childConnected = true;
+    historyEpoch++;
+    latest = '16';
+    await act(async () => root.render(<Harness />));
+    await act(async () => open());
+    await until(() => row()?.textContent?.includes('prefix 16') === true);
+    expect(cursors.at(-1)).toBe('15');
+    expect(previews).toBe(1);
+    expect(fullReads).toBe(3);
     expect(row()).toBe(cachedRow);
     expect(userRow()).toBe(cachedInput);
   } finally {

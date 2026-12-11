@@ -89,7 +89,11 @@ import {
 import { NativeConfiguration } from './configuration';
 import { NativeContext } from './context';
 import { NativeConversation } from './conversation';
-import { nativeConversationWindow, verifyNativeConversationWindow } from './conversation-window';
+import {
+  nativeConversationOpening,
+  nativeConversationWindow,
+  verifyNativeConversationWindow,
+} from './conversation-window';
 import {
   type DesktopFileApplicationHost,
   DesktopFileApplications,
@@ -197,6 +201,7 @@ export class NativeCaller {
     key: string;
     reading: Promise<DesktopSnapshot | undefined>;
   };
+  private resumedSelection?: { selection: number; historyEpoch: number };
   private selected: string | undefined;
   // A Renderer replacement loses its observation, not the user's selected
   // conversation. This is only an in-process display candidate; attach must
@@ -604,6 +609,7 @@ export class NativeCaller {
         this.selected === item.rootSession.id && !this.permissionUnavailable
           ? this.outputDisplayVersions.opening(item.rootSession.id, window, item)
           : undefined,
+      () => this.environmentChildScope(),
     );
     this.outputSources = new NativeOutputSources(client, () => {
       const info = this.client.serverInfo;
@@ -1359,7 +1365,7 @@ export class NativeCaller {
                   storeId: view.storeId,
                   contextSelectionId: session.contextSelectionId,
                   upperSeq: session.nextSeq,
-                  limit: recentConversationWindowRows,
+                  ...nativeConversationOpening(this.client),
                 },
                 { signal },
               )
@@ -2112,6 +2118,39 @@ export class NativeCaller {
         this.scheduleSelectionRefresh(signal);
     });
   }
+  private environmentChildScope() {
+    const info = this.client.serverInfo;
+    if (
+      this.closed ||
+      this.observationUnavailable ||
+      !this.selected ||
+      this.generation < 1 ||
+      this.selection < 1 ||
+      !info?.storeId ||
+      !info.subjectId ||
+      info.dataAvailability !== 'available' ||
+      !info.capabilities.includes('conversation_window_latest') ||
+      !info.capabilities.includes('message_changes') ||
+      !info.capabilities.includes('model_outputs')
+    )
+      return undefined;
+    // Exact child reads recheck this root and the carrier in the paired Service.
+    return {
+      generation: this.generation,
+      storeId: info.storeId,
+      subjectId: info.subjectId,
+      rootSessionId: this.selected,
+      viewSelection: this.selection,
+      historyEpoch: this.historyEpoch,
+    };
+  }
+  private resumingSelection() {
+    return (
+      !this.observationUnavailable &&
+      this.resumedSelection?.selection === this.selection &&
+      this.resumedSelection.historyEpoch === this.historyEpoch
+    );
+  }
   private environmentSnapshot(retainDuringRefresh = true): DesktopSnapshot | undefined {
     if (this.observationUnavailable || this.permissionUnavailable) return undefined;
     const snapshot =
@@ -2295,8 +2334,10 @@ export class NativeCaller {
             reconnect: false,
             ...(startAfter ? { startAfter } : acknowledged ? { cursor: acknowledged } : {}),
             onReady: async (ready) => {
+              const replacement = readySeen || resynchronize;
               // Every replacement transport needs a fresh history baseline even
               // when replay did not expire; ready's head is not an ACK.
+              // A reset has already invalidated the preceding history epoch.
               if (readySeen) {
                 this.controller.resetObservation();
                 this.historyEpoch++;
@@ -2320,30 +2361,31 @@ export class NativeCaller {
               this.outputSources.reset();
               this.outputDisplayVersions.reset();
               this.observationUnavailable = false;
-              this.permissionUnavailable = false;
-              this.changed();
-              if (
+              const reconcile =
                 this.selected &&
                 (resynchronize ||
-                  this.client.serverInfo?.capabilities.includes('session_reconciliation'))
-              ) {
-                const sessionId = this.selected,
-                  selection = this.selection;
+                  this.client.serverInfo?.capabilities.includes('session_reconciliation'));
+              const resumeEvents = !!(replacement && reconcile && this.environmentChildScope());
+              this.permissionUnavailable = resumeEvents;
+              if (!resumeEvents) this.changed();
+              if (reconcile && this.selected) {
+                const { selected: sessionId, selection, historyEpoch } = this;
+                const isCurrent = () =>
+                  !signal.signal.aborted &&
+                  !this.closed &&
+                  !this.observationUnavailable &&
+                  this.selected === sessionId &&
+                  this.selection === selection &&
+                  this.historyEpoch === historyEpoch;
                 // Explicit selection, first input and initial ready share one
                 // activation within the exact admission/selection epoch.
                 const pending = this.refreshing;
                 const reading = (async () => {
                   await pending?.catch(() => {});
-                  if (
-                    signal.signal.aborted ||
-                    this.closed ||
-                    this.selected !== sessionId ||
-                    this.selection !== selection
-                  )
-                    return;
+                  if (!isCurrent()) return;
                   this.permissionUnavailable = true;
                   const activated = await this.activateSelectedSession(sessionId);
-                  if (this.selected !== sessionId || this.selection !== selection) return;
+                  if (!isCurrent()) return;
                   const snapshot = this.controller.snapshot;
                   if (
                     !snapshot ||
@@ -2357,23 +2399,39 @@ export class NativeCaller {
                   return activated;
                 })();
                 this.refreshing = reading;
-                try {
-                  await reading;
-                  if (this.selected === sessionId && this.selection === selection)
-                    this.permissionUnavailable = false;
-                } catch {
-                  if (this.selected === sessionId && this.selection === selection) {
-                    this.permissionUnavailable = true;
-                    if (this.executionObservation?.viewSelection === selection)
-                      this.executionObservation = {
-                        ...this.executionObservation,
-                        phase: 'unavailable',
-                      };
-                    this.changed();
-                  }
-                } finally {
-                  if (this.refreshing === reading) this.refreshing = undefined;
+                const resumed = resumeEvents ? { selection, historyEpoch } : undefined;
+                if (resumed) {
+                  this.resumedSelection = resumed;
+                  this.changed();
                 }
+                const settled = reading
+                  .then(
+                    () => {
+                      if (isCurrent()) this.permissionUnavailable = false;
+                    },
+                    () => {
+                      if (!isCurrent()) return;
+                      this.permissionUnavailable = true;
+                      if (this.executionObservation?.viewSelection === selection)
+                        this.executionObservation = {
+                          ...this.executionObservation,
+                          phase: 'unavailable',
+                        };
+                      if (!resumeEvents) this.changed();
+                    },
+                  )
+                  .finally(() => {
+                    if (resumed && this.resumedSelection === resumed)
+                      this.resumedSelection = undefined;
+                    if (this.refreshing !== reading) return;
+                    this.refreshing = undefined;
+                    if (!resumeEvents || !isCurrent()) return;
+                    this.changed();
+                    if (this.refreshRequested) this.scheduleSelectionRefresh(signal.signal);
+                  });
+                // The replacement stream can start replay while the root View
+                // checks permissions. Its child readers bind each read separately.
+                if (!resumeEvents) await settled;
               }
               // History is a separately scoped renderer read. Hidden pages may
               // never open it, and a failed read must not stall global changes.
@@ -2733,7 +2791,7 @@ export class NativeCaller {
     return {
       snapshot,
       unavailable,
-      viewLoading: !fresh && !this.permissionUnavailable,
+      viewLoading: !fresh && (!this.permissionUnavailable || this.resumingSelection()),
     };
   }
   /** Main-only presentation/input identity; never projects unrelated durable submissions. */
@@ -2759,6 +2817,7 @@ export class NativeCaller {
   }
   state(): NativeState {
     const observedSelection = this.observedSelection();
+    const childReading = this.environmentChildScope();
     const opening = !observedSelection.snapshot ? this.openingSnapshot() : undefined;
     const snapshot = observedSelection.snapshot ?? opening;
     const unavailable = observedSelection.unavailable || !!opening;
@@ -2890,6 +2949,15 @@ export class NativeCaller {
           : undefined,
       environmentReadUnavailable:
         this.observationUnavailable || this.permissionUnavailable || !this.environmentSnapshot(),
+      ...(childReading
+        ? {
+            environmentChildReading: {
+              storeId: childReading.storeId,
+              rootSessionId: childReading.rootSessionId,
+              viewSelection: childReading.viewSelection,
+            },
+          }
+        : {}),
       directory: this.directoryState(),
       backgroundUnavailable: this.observationUnavailable,
       selection,
@@ -4954,14 +5022,24 @@ export class NativeCaller {
                 this.selected !== request.sessionId)))
         )
           throw new ClientError('native_selection_changed');
-        if (retry) {
+        const joining = request.sessionId === this.selected && this.resumingSelection();
+        if (retry || joining) {
+          if (!retry && request.activationId !== undefined)
+            this.activation = {
+              id: request.activationId,
+              sessionId: request.sessionId,
+              selection: this.selection,
+            };
+          const activation = this.activation;
+          const selection = this.selection;
           // A lost IPC reply or failed read does not authorize replaying activation's POST.
+          // A same-root request during reconnect joins the selection already being observed.
           const check = () => {
             this.assertGeneration(generation);
             if (
-              this.activation !== previous ||
+              this.activation !== activation ||
               this.selected !== request.sessionId ||
-              this.selection !== previous!.selection
+              this.selection !== selection
             )
               throw new ClientError('native_selection_changed');
           };
@@ -5044,6 +5122,7 @@ export class NativeCaller {
           if (this.refreshRequested && this.observer) this.scheduleRefresh(this.observer.signal);
         });
         this.refreshing = reading;
+        if (this.environmentChildScope()) this.changed();
         const opening = this.recentHistory?.opening;
         if (opening) {
           const first = await Promise.race([complete.then(() => undefined), opening.promise]);
@@ -5389,7 +5468,11 @@ export class NativeCaller {
                     contextSelectionId: session.contextSelectionId,
                     upperSeq,
                     ...(request.beforeSeq ? { beforeSeq: request.beforeSeq } : {}),
-                    ...(request.limit ? { limit: request.limit } : {}),
+                    ...(!request.beforeSeq && request.limit === recentConversationWindowRows
+                      ? nativeConversationOpening(this.client)
+                      : request.limit
+                        ? { limit: request.limit }
+                        : {}),
                   },
                   { signal },
                 );

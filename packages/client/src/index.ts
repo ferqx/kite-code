@@ -3749,7 +3749,11 @@ export class AgentClient {
     const generation = this.connectionGeneration;
     const query = structuredClone(input);
     validateRequest('ConversationWindowQuery', query);
-    if (query.beforeSeq !== undefined && query.upperSeq === undefined)
+    if (query.anchor) this.requireCapability('conversation_window_anchor');
+    if (
+      query.beforeSeq !== undefined &&
+      (query.upperSeq === undefined || query.anchor !== undefined)
+    )
       throw new ClientError('conversation_window_changed');
     if (this.lastServer?.storeId !== query.storeId)
       throw new ClientError('store_identity_mismatch');
@@ -3772,7 +3776,7 @@ export class AgentClient {
       page.session.parentSessionId !== (query.parentSessionId ?? null) ||
       page.highWaterSeq !== (query.upperSeq ?? page.session.nextSeq) ||
       BigInt(page.highWaterSeq) > BigInt(page.session.nextSeq) ||
-      page.messages.length > (query.limit ?? 48) ||
+      (!query.anchor && page.messages.length > (query.limit ?? 48)) ||
       (page.nextBeforeSeq !== null && page.nextBeforeSeq !== page.messages[0]?.seq)
     )
       throw new ClientError('conversation_window_changed');

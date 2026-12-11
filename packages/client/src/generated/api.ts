@@ -5383,6 +5383,7 @@ export type ConversationWindowQuery = {
   contextSelectionId: string;
   upperSeq?: string;
   beforeSeq?: string;
+  anchor?: 'turn';
   limit?: number;
   childDispatchId?: string;
   parentSessionId?: string;

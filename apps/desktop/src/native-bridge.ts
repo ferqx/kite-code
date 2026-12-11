@@ -673,6 +673,12 @@ export type NativeState = {
   readonly outputFilesDisplay?: import('./output-files-bridge').NativeOutputDisplayState;
   /** Read admission remains available while same-selection metadata is merely refreshing. */
   readonly environmentReadUnavailable?: boolean;
+  /** The current target for independently verified child previews and message changes. */
+  readonly environmentChildReading?: {
+    storeId: string;
+    rootSessionId: string;
+    viewSelection: number;
+  };
   readonly directory?: NativeDirectory;
   readonly backgroundUnavailable?: boolean;
   readonly generation: number;

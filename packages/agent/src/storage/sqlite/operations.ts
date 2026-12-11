@@ -40,7 +40,6 @@ import {
 } from './agent-mail-operations';
 import {
   acceptedAgentReportPositionSql,
-  readConversationOpeningInputs,
   readOriginalAgentReport,
   readPublicMessageEntries,
   readPublicMessages,
@@ -3324,16 +3323,13 @@ export class SqliteOperations {
             throw new AgentError('conversation_window_changed');
           const upperSeq =
             read.beforeSeq === undefined ? highWaterSeq : String(BigInt(read.beforeSeq) - 1n);
-          const { messages, hasEarlier } = readPublicMessageWindow(
+          const { messages, hasEarlier, openingInputs } = readPublicMessageWindow(
             this,
             selected.id,
             upperSeq,
             read.limit,
+            { opening: read.beforeSeq === undefined, anchor: read.anchor },
           );
-          const openingInputs =
-            read.beforeSeq === undefined
-              ? readConversationOpeningInputs(this, selected.id, upperSeq, messages)
-              : [];
           const toolIds = [
             ...new Set(
               messages.flatMap((message) =>

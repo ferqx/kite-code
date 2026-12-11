@@ -333,6 +333,18 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
     });
     expect(earlier.messages.map(({ id }) => id)).toEqual([originalInput.id]);
     expect(earlier.openingInputs).toBeUndefined();
+    const anchored = await probe.readConversationWindow('s', { ...query, anchor: 'turn' });
+    expect(anchored.messages.map(({ id }) => id)).toEqual([originalInput.id, original.id]);
+    expect(anchored.nextBeforeSeq).toBeNull();
+    expect(anchored.openingInputs).toBeUndefined();
+    expect(anchored.highWaterSeq).toBe(recent.highWaterSeq);
+    await expect(
+      probe.readConversationWindow('s', {
+        ...query,
+        anchor: 'turn',
+        beforeSeq: recent.nextBeforeSeq!,
+      }),
+    ).rejects.toMatchObject({ code: 'conversation_window_changed' });
     expect(requests.some(({ path }) => path === '/v1/sessions/s/state')).toBe(true);
     expect(requests.some(({ path }) => path === '/v1/sessions/s/view')).toBe(false);
     expect(modelCalls).toBe(1);

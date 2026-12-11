@@ -1501,36 +1501,77 @@ for (const outcome of ['ready', 'read_failure', 'regressed', 'selection_changed'
   });
 }
 
-test('initial ready reuses completed activation while a replacement epoch reconciles again', async () => {
+test('replacement events resume while the selected parent rechecks its permissions', async () => {
   const connection = client();
-  connection.serverInfo!.capabilities.push('session_reconciliation');
+  Object.assign(connection.serverInfo!, { dataAvailability: 'available' });
+  connection.serverInfo!.capabilities.push(
+    'session_reconciliation',
+    'conversation_window_latest',
+    'message_changes',
+    'model_outputs',
+  );
+  const reconcile = Promise.withResolvers<void>();
+  const disconnect = Promise.withResolvers<void>();
+  const ready = { storeId: 'store', replayFloor: '0', highWaterCursor: '0' };
   let observer!: Parameters<AgentClient['observe']>[0],
-    reconciliations = 0;
+    reconciliations = 0,
+    observations = 0,
+    resumed = false;
+  Object.assign(connection, {
+    listWorkspaceDirectory: async () => ({ snapshotCursor: '0' }),
+  });
   connection.observe = async (options) => {
     observer = options;
+    if (++observations === 1) {
+      await disconnect.promise;
+      return;
+    }
+    await options.onReady!(ready);
+    resumed = true;
+    if (options.signal!.aborted) return;
     await new Promise<void>((resolve) =>
       options.signal!.addEventListener('abort', () => resolve(), { once: true }),
     );
   };
   connection.reconcileSessionState = async (sessionId) => {
-    reconciliations++;
+    if (++reconciliations === 2) await reconcile.promise;
     return connection.getView(sessionId);
   };
   const caller = new NativeCaller(connection, () => {});
   try {
     await caller.invoke({ method: 'attach' });
     await caller.invoke({ method: 'select', generation: 1, sessionId: 's' });
-    const ready = { storeId: 'store', replayFloor: '0', highWaterCursor: '0' };
     await observer.onReady!(ready);
     expect(reconciliations).toBe(1);
     expect(caller.state().selection?.permissionUnavailable).toBe(false);
     const epoch = caller.state().historyEpoch!;
-    await observer.onReady!(ready);
+    disconnect.resolve();
+    for (let i = 0; i < 200 && !resumed; i++) await Bun.sleep(5);
+    expect(resumed).toBe(true);
     expect(reconciliations).toBe(2);
     expect(caller.state().historyEpoch).toBe(epoch + 1);
+    expect(caller.state().environmentReadUnavailable).toBe(true);
+    expect(caller.state().environmentChildReading).toMatchObject({ rootSessionId: 's' });
+    expect(caller.state().selection?.viewLoading).toBe(true);
+    const activeRead = caller.state().environmentChildReading;
+    const restored = caller.invoke({
+      method: 'select',
+      generation: 1,
+      sessionId: 's',
+      activationId: 2,
+    });
+    expect(caller.state().environmentChildReading).toEqual(activeRead);
+    await observer.onChange({ ...sessionChange('s', '1'), type: 'message.updated' });
+    reconcile.resolve();
+    await expect(restored).resolves.toMatchObject({ generation: 1 });
+    expect(reconciliations).toBe(2);
+    for (let i = 0; i < 100 && caller.state().environmentReadUnavailable; i++) await Bun.sleep(5);
+    expect(caller.state().selection?.historyTargetCursor).toBe('1');
     expect(caller.state().selection?.permissionUnavailable).toBe(false);
     expect(connection.writes).toBe(0);
   } finally {
+    disconnect.resolve();
+    reconcile.resolve();
     await caller.close();
   }
 });
