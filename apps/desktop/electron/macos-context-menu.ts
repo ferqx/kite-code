@@ -53,33 +53,24 @@ type MacMenuItem = Omit<MenuItemConstructorOptions, 'icon'> &
   ({ type: 'separator' } | { glyph: DesktopMenuIcon });
 
 /** AppKit can still be tracking a dismissed menu while Chromium delivers the next gesture. */
-export async function showMacContextMenu(
+async function showMacContextMenu(
   window: BaseWindow,
   frame: WebFrameMain,
   template: MacMenuItem[],
   point?: Point,
-  signal?: AbortSignal,
 ): Promise<number | null> {
-  if (!template.length || signal?.aborted || window.isDestroyed() || frame.isDestroyed())
-    return null;
+  if (!template.length || window.isDestroyed() || frame.isDestroyed()) return null;
   const previous = activeMenus.get(window);
   const closed = Promise.withResolvers<void>();
-  let menu: electron.Menu | undefined;
   let selected: number | null = null;
-  let cancelled = false;
-  const cancel = () => {
-    if (cancelled) return;
-    cancelled = true;
-    if (menu && !window.isDestroyed()) menu.closePopup(window);
-  };
   activeMenus.set(window, closed.promise);
   try {
     if (previous) {
       await previous;
-      if (activeMenus.get(window) !== closed.promise) return null;
+      if (activeMenus.get(window) !== closed.promise || window.isDestroyed() || frame.isDestroyed())
+        return null;
     }
-    if (cancelled || signal?.aborted || window.isDestroyed() || frame.isDestroyed()) return null;
-    menu = electron.Menu.buildFromTemplate(
+    const menu = electron.Menu.buildFromTemplate(
       template.map((entry, index) => {
         if (!('glyph' in entry)) return entry;
         const { glyph, ...item } = entry;
@@ -91,19 +82,20 @@ export async function showMacContextMenu(
       }),
     );
     window.once('closed', closed.resolve);
-    signal?.addEventListener('abort', cancel, { once: true });
     menu.popup({ window, frame, ...point, callback: closed.resolve });
     await closed.promise;
-    return cancelled || window.isDestroyed() || frame.isDestroyed() ? null : selected;
+    return window.isDestroyed() || frame.isDestroyed() ? null : selected;
   } finally {
     closed.resolve();
     if (activeMenus.get(window) === closed.promise) activeMenus.delete(window);
     window.off('closed', closed.resolve);
-    signal?.removeEventListener('abort', cancel);
   }
 }
 
 export function macTextMenu(params: ContextMenuParams): MacMenuItem[] {
+  // Attachment previews own their in-document menus and selection controls.
+  const url = params.frame?.url;
+  if (url?.startsWith(`${officePreviewScheme}:`) || url?.startsWith('kite-preview:')) return [];
   const { editFlags, formControlType, isEditable } = params;
   const password = formControlType === 'input-password';
   const copy: MacMenuItem = {
@@ -135,8 +127,7 @@ export function registerMacTextMenus() {
   electron.app.on('web-contents-created', (_event, contents) => {
     contents.on('context-menu', (_event, params) => {
       const frame = params.frame;
-      // The isolated document owner combines text and page actions into one menu.
-      if (!frame || frame.url.startsWith(`${officePreviewScheme}:`)) return;
+      if (!frame) return;
       const template = macTextMenu(params);
       if (!template.length) return;
       // A secondary click can arrive before the view becomes the key window's responder.

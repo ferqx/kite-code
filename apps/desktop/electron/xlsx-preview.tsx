@@ -367,8 +367,8 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
       if (!event.isTrusted || request.current) return;
       if (event.key === 'Escape' && (rangeRef.current || menu || drag.current)) {
         event.preventDefault();
-        setMenu(undefined);
-        clear();
+        if (menu) setMenu(undefined);
+        else clear();
       }
       if (!event.repeat && event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'x') {
         event.preventDefault();
@@ -622,14 +622,6 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
             }}
             onContextMenu={(event) => {
               if (!event.nativeEvent.isTrusted || !editable || request.current) return;
-              if (window.kiteOfficeContextMenu) {
-                const tab = event.currentTarget;
-                window.kiteOfficeContextMenu.offer((selected) => {
-                  if (selected && tab.isConnected && tab.textContent === item.name)
-                    requestEdit({ kind: 'excel', scope: 'sheet', sheet: item.name }, tab);
-                });
-                return;
-              }
               event.preventDefault();
               setMenu({
                 sheet: item,
@@ -648,7 +640,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
           {status}
         </span>
       )}
-      {trigger && (
+      {trigger && !menu && (
         <button
           type="button"
           className="kite-office-chrome kite-office-request-trigger"

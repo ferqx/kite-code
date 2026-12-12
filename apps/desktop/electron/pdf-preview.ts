@@ -50,8 +50,7 @@ function installPdf(railInstaller: typeof installPageRail) {
   const trigger = document.querySelector('.request') as HTMLButtonElement;
   const status = document.querySelector<HTMLParagraphElement>('main p')!;
   const loader = document.querySelector('.pdf-preview-loading')!;
-  const nativeMenu = window.kiteOfficeContextMenu;
-  let pageRequest: 'trigger' | 'edit' | undefined;
+  let pageRequest = false;
   let imageFailed = false;
   let page = 1,
     zoom: number | 'fit' = 'fit',
@@ -154,9 +153,9 @@ function installPdf(railInstaller: typeof installPageRail) {
         : `${image.naturalWidth * zoom}px`;
     draw();
   };
-  const show = (next: number) => {
+  const show = (next: number, requestPage = false) => {
     if (request) return;
-    pageRequest = undefined;
+    pageRequest = requestPage;
     invalidate();
     page = next;
     layer = undefined;
@@ -178,10 +177,9 @@ function installPdf(railInstaller: typeof installPageRail) {
     image.style.visibility = 'visible';
     size();
     if (pageRequest) {
+      pageRequest = false;
       selected = pageSelection();
-      if (pageRequest === 'edit') begin();
-      else place();
-      pageRequest = undefined;
+      place();
     }
   };
   image.onerror = () => {
@@ -195,48 +193,23 @@ function installPdf(railInstaller: typeof installPageRail) {
     const b = (e.target as Element).closest('button');
     if (b?.parentElement === rail) show(Number(b.dataset.page));
   });
-  const requestPage = (target: number) => {
-    if (request) return;
-    if (target === page && ready) {
-      hide();
-      begin();
-    } else {
-      show(target);
-      pageRequest = 'edit';
-    }
-  };
   rail.addEventListener('contextmenu', (e) => {
     if (!e.isTrusted || request) return;
     const b = (e.target as Element).closest('button');
     if (b?.parentElement !== rail) return;
-    const target = Number(b.dataset.page);
-    if (nativeMenu) {
-      nativeMenu.offer((chosen) => {
-        if (chosen && b.parentElement === rail && Number(b.dataset.page) === target)
-          requestPage(target);
-      });
-      return;
-    }
     e.preventDefault();
-    show(target);
-    pageRequest = 'trigger';
+    show(Number(b.dataset.page), true);
   });
   document.querySelector('.page')!.addEventListener('contextmenu', (e) => {
     if (!e.isTrusted || request || !ready) return;
-    if (nativeMenu) {
-      const target = page;
-      nativeMenu.offer((chosen) => {
-        if (chosen && page === target && ready) begin();
-      });
-      return;
-    }
     e.preventDefault();
     selected ??= pageSelection();
     place();
   });
   text.addEventListener('pointerdown', (e) => {
     if (!e.isTrusted || request || !ready) return;
-    if (nativeMenu && (e.button === 2 || e.ctrlKey)) return;
+    // Opening the in-page action must not start a new selection over the current one.
+    if (e.button === 2 || e.ctrlKey) return;
     hide();
     if (layer?.status !== 'available' || e.altKey) {
       e.preventDefault();
@@ -246,7 +219,7 @@ function installPdf(railInstaller: typeof installPageRail) {
   });
   const captureSelection = (e: PointerEvent | KeyboardEvent) => {
     if (!e.isTrusted || request || !ready) return;
-    if (nativeMenu && 'button' in e && (e.button === 2 || e.ctrlKey)) return;
+    if ('button' in e && (e.button === 2 || e.ctrlKey)) return;
     if (start && 'clientX' in e) {
       const end = point(e.clientX, e.clientY);
       const r = {

@@ -229,4 +229,9 @@ test('Mac text actions follow selection and edit flags and never cut or copy pas
   expect(enabled({ ...input, formControlType: 'input-password' })).toEqual(['selectAll']);
   expect(enabled({ ...input, isEditable: false })).toEqual(['copy']);
   expect(macTextMenu({ ...input, isEditable: false, selectionText: '' })).toEqual([]);
+  for (const scheme of ['kite-office-preview', 'kite-preview']) {
+    const frame = { url: `${scheme}://document/index.html` } as Electron.WebFrameMain;
+    expect(macTextMenu({ ...input, frame })).toEqual([]);
+    expect(macTextMenu({ ...input, isEditable: false, frame })).toEqual([]);
+  }
 });

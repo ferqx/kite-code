@@ -147,7 +147,7 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')(
       expect(receipt.resumedFromHidden).toBe(true);
       expect(receipt.checks).toHaveLength(process.platform === 'darwin' ? 10 : 9);
       if (process.platform === 'darwin')
-        expect(receipt.checks).toContain('macos-office-native-context-menus');
+        expect(receipt.checks).toContain('macos-office-inline-context-menus');
       expect(receipt.checks).toContain('pointer-entry-crosses-opaque-frame-once');
       expect(receipt.checks).toContain('pptx-scrollbar-theme');
       expect(receipt.checks).toContain('pptx-scoped-wheel-zoom');

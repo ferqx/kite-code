@@ -670,7 +670,7 @@ void app
       checks.push('late-file-admission-cannot-replace-a-reopened-preview');
       if (process.platform === 'darwin') {
         await checkMacOfficeMenus(root, window as NativeRootWindow, preview, mountFrame, body);
-        checks.push('macos-office-native-context-menus');
+        checks.push('macos-office-inline-context-menus');
       }
       passed = true;
     } catch (error) {

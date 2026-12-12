@@ -114,8 +114,7 @@ function installInteraction(
   menuItem.setAttribute('role', 'menuitem');
   menuItem.textContent = '请求修改';
   menu.append(menuItem);
-  const nativeMenu = window.kiteOfficeContextMenu;
-  if (!nativeMenu) document.body.append(menu);
+  document.body.append(menu);
   const style = document.createElement('style');
   style.textContent =
     chromeCss +
@@ -283,6 +282,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   function closeMenu() {
     contextTarget = undefined;
     menu.style.display = 'none';
+    button.style.visibility = '';
   }
   function validMenu() {
     return (
@@ -304,6 +304,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     pending = ++serial;
     requestScopeSerial = pending;
     invalidatedSerial = 0;
+    button.style.display = 'none';
     closeMenu();
   }
   document.addEventListener(
@@ -315,16 +316,10 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       while (element && !scopeTargets.has(element)) element = element.parentElement;
       const target = element && scopeTargets.get(element);
       if (!target?.valid() || !visible(target.element)) return;
+      event.preventDefault();
       contextTarget = target;
       contextNavigation = navigation();
-      if (nativeMenu) {
-        nativeMenu.offer((selected) => {
-          if (selected) requestScopeTarget();
-          else closeMenu();
-        });
-        return;
-      }
-      event.preventDefault();
+      button.style.visibility = 'hidden';
       const rect = target.element.getBoundingClientRect();
       menu.style.display = 'block';
       placePopup(
@@ -354,7 +349,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     true,
   );
   window.addEventListener('blur', (event) => {
-    if (!nativeMenu && event.isTrusted) closeMenu();
+    if (event.isTrusted) closeMenu();
   });
   window.addEventListener('resize', closeMenu);
   document.addEventListener('scroll', closeMenu, true);
@@ -364,8 +359,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   document.addEventListener(
     'pointerup',
     (event) => {
-      if (!event.isTrusted || button.contains(event.target as Node)) return;
-      if (nativeMenu && (event.button === 2 || event.ctrlKey)) return;
+      if (!event.isTrusted || contextTarget || button.contains(event.target as Node)) return;
       if (kind === 'word') {
         wordSelection();
         return;

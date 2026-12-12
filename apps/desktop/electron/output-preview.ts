@@ -66,7 +66,6 @@ import { nativeContentBounds, watchNativeContentWindow } from './native-content-
 import { waitForNativeFrame } from './native-frame-readiness';
 import { addNativeWindowView, focusNativeWindowContent } from './native-overlay-layer';
 import { getNativeRootView, type NativeRootWindow } from './native-root-window';
-import { officeContextMenuInstallScript, registerOfficeContextMenu } from './office-context-menu';
 import {
   createOfficeFrameWorld,
   leaseOfficePreviewFrame,
@@ -691,10 +690,6 @@ export class NativeOutputPreview {
         };
         active.frameBoot = async (world) => {
           current();
-          if (process.platform === 'darwin')
-            await world.evaluate(
-              officeContextMenuInstallScript(!!active.target || !!active.localEditRequests),
-            );
           if (office) {
             const script = await readFile(join(app.getAppPath(), office.script), 'utf8');
             current();
@@ -1104,10 +1099,6 @@ export class NativeOutputPreview {
           if (this.active !== active || frame !== active.frame!.resolve())
             throw Error('preview_replaced');
           active.frameDocument = frame;
-          if (process.platform === 'darwin')
-            registerOfficeContextMenu(active.window, frame, signal, (code) =>
-              this.runPreview(active, code),
-            );
           active.frameBoot = undefined;
         } catch (error) {
           if (this.active === active) this.close(id);

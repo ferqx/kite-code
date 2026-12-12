@@ -513,7 +513,7 @@ Native 原主题属于窗口 Host。preload 的固定主题端口只传暗／亮
 
 Native 原消息复制与标题栏缩放同属窗口 Host。preload 只提供固定文本复制／无参数缩放端口，Main 在宿主动作前核当前窗口、准确主 frame、renderer URL 和闭合 payload；复制保原 1 MiB UTF-8 上限，超限失败、不截断，缩放只按实际窗口状态切换。端口不取得 Store／Session／Service 或执行 authority，正文是否完整及当前可复制仍归原共享 UI／原 reader。失败不重发业务或丢弃草稿；实现与分层验证归[Native owner](../../apps/desktop/docs/input-and-startup.md#原消息复制与标题栏缩放)。
 
-macOS 右键菜单归窗口宿主。侧栏 IPC 只接受原窗口主帧的菜单显示字段与位置，图标标识限于预设集合。Main 从构建时内嵌的图标中选择模板图像并指定编辑角色，不接受页面传入的图片或路径。选择结果回到原操作所属页面重新核对，菜单本身不授予文件、会话或执行权限。Office 和 PDF 的目标留在原预览隔离世界，网页和文档没有新增 IPC。 [macOS 右键菜单](../../apps/desktop/docs/input-and-startup.md#macos-原生右键菜单)
+macOS 侧栏与普通文本的原生右键菜单归窗口宿主。侧栏 IPC 只接受原窗口主帧的菜单显示字段与位置，图标标识限于预设集合。Main 从构建时内嵌的图标中选择模板图像并指定编辑角色，不接受页面传入的图片或路径。选择结果回到原操作所属页面重新核对，菜单本身不授予文件、会话或执行权限。附件预览内容不接入系统右键菜单。Office 和 PDF 继续由预览隔离世界定位目标并显示「请求修改」，网页和文档没有新增 IPC。 [macOS 右键菜单](../../apps/desktop/docs/input-and-startup.md#macos-原生右键菜单)
 
 Windows 顶栏菜单同属窗口 Host。有限 IPC 只接受应用菜单和四个分类枚举、窗口内整数位置与页面可操作标记，Main 在原准确窗口／主 frame／renderer URL 校验后按真实缩放打开原生下拉；该标记不授予业务权限。文件项及三个固定快捷键只返回既有页面动作，renderer 复核当前启动、mutation 与退出状态后调用原 controller。编辑与窗口角色不打开 Service caller；隐藏和退出继续沿原生命周期，设置、目录选择及登记仍由原业务端口授权。当前实现与 Windows 有限窗口验证归[Native owner](../../apps/desktop/docs/input-and-startup.md#windows-顶栏菜单)，Core、公开 API 与私有格式保持。
 

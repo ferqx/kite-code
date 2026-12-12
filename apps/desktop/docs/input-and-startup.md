@@ -569,11 +569,11 @@ Native 正文中的 Code Block 单独复制沿用上述原宿主 port 和 1MiB �
 
 ## macOS 原生右键菜单
 
-[Main](../electron/main.ts) 仅在 macOS 注册[原生右键菜单](../electron/macos-context-menu.ts)。[preload](../electron/preload.ts) 向主页面提供 `showSidebarContextMenu`。[侧栏](../../../packages/ui/src/desktop/Sidebar.tsx)继续拥有业务动作。[菜单桥](../src/native-menu-bridge.ts)只传显示数据和坐标。Main 将侧栏传入的预设标识映射到与「更多」同源的图标，文本编辑和预览操作由 Main 选择图标。16 点的菜单图标同时提供 1× 和 2× 图像，按标识复用。AppKit 按模板图像处理高亮、禁用和深浅外观。Main 核对发起窗口、主帧和页面地址，按缩放换算窗口内坐标，使用 Electron `Menu.popup` 打开 AppKit 菜单。分区名称中的 `&` 按原文展示。选择后返回原菜单中的序号，取消返回空值。同一窗口里连续右键时，下一份菜单等待上一份菜单的关闭回调，避免 AppKit 尚未结束跟踪时丢失下一次操作。
+[Main](../electron/main.ts) 仅在 macOS 注册[原生右键菜单](../electron/macos-context-menu.ts)。[preload](../electron/preload.ts) 向主页面提供 `showSidebarContextMenu`。[侧栏](../../../packages/ui/src/desktop/Sidebar.tsx)继续拥有业务动作。[菜单桥](../src/native-menu-bridge.ts)只传显示数据和坐标。Main 将侧栏传入的预设标识映射到与「更多」同源的图标，文本编辑操作由 Main 选择图标。16 点的菜单图标同时提供 1× 和 2× 图像，按标识复用。AppKit 按模板图像处理高亮、禁用和深浅外观。Main 核对发起窗口、主帧和页面地址，按缩放换算窗口内坐标，使用 Electron `Menu.popup` 打开 AppKit 菜单。分区名称中的 `&` 按原文展示。选择后返回原菜单中的序号，取消返回空值。同一窗口里连续右键时，下一份菜单等待上一份菜单的关闭回调，避免 AppKit 尚未结束跟踪时丢失下一次操作。
 
-普通文本菜单从 `context-menu` 事件读取编辑能力，在发起事件的可见内容所属窗口使用系统编辑角色。Office 和 PDF 子帧由[预览菜单](../electron/office-context-menu.ts)单独处理，文字操作和「请求修改」只显示在同一份菜单里。[预览宿主](../electron/output-preview.ts)将菜单请求留在当前隔离世界，用一次性序号匹配选择和取消。原文档、页码、工作表和可编辑状态仍由[Word／PPT](../electron/office-preview-interaction.ts)、[Excel](../electron/xlsx-preview.tsx) 和 [PDF](../electron/pdf-preview.ts) 核对。预览关闭时撤销菜单，原请求输入与提交仍使用独立视图。
+普通文本菜单从 `context-menu` 事件读取编辑能力，在发起事件的可见内容所属窗口使用系统编辑角色。Main 跳过 `kite-preview:` 和 `kite-office-preview:` 的附件预览内容。[Word／PPT](../electron/office-preview-interaction.ts) 缩略图和 [Excel](../electron/xlsx-preview.tsx) 工作表标签在预览内显示「请求修改」菜单，打开时暂时隐藏正文或单元格的选区按钮，取消后恢复。[PDF](../electron/pdf-preview.ts) 在页面内显示请求按钮，右键正文保留选区，右键缩略图在目标页加载后显示按钮。请求输入与提交仍使用独立视图。
 
-[双窗口回归](../test/isolated/native-electron.test.ts)和[预览沙箱回归](../test/isolated/office-preview-security.test.ts)在隔离 Electron 进程中加载 [AppKit 测试辅助模块](../test/macos-context-menu.m)，直接核对每个系统菜单操作项的模板标记、逻辑尺寸、两档图像、勾选和禁用状态，执行选项或取消菜单。辅助模块只由测试构建和加载。参数与编辑角色另见[菜单端口测试](../test/native-window-menu.test.ts)。
+[双窗口回归](../test/isolated/native-electron.test.ts)在隔离 Electron 进程中加载 [AppKit 测试辅助模块](../test/macos-context-menu.m)，核对原生菜单的图标、勾选、禁用、执行和取消。[预览沙箱回归](../test/isolated/office-preview-security.test.ts)在 macOS 实际右键点按[四类文档](../test/macos-office-menus.fixture.ts)，核对预览内仅显示一个请求入口、取消与重开、请求目标和系统菜单未弹出。辅助模块只由测试构建和加载。参数与编辑角色另见[菜单端口测试](../test/native-window-menu.test.ts)。
 
 ## Windows 顶栏菜单
 

@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { nativeImage, type WebContents, type WebFrameMain } from 'electron';
 import type { NativeRootWindow } from '../electron/native-root-window';
 import type { NativeOutputPreview } from '../electron/output-preview';
-import type { MenuSnapshot } from './macos-context-menu.fixture';
 
 async function until<T>(read: () => Promise<T>, label: string) {
   const deadline = Date.now() + 5000;
@@ -30,12 +29,15 @@ export async function checkMacOfficeMenus(
   window.show();
   window.focus();
   contents.focus();
+  // Cancel and record any unexpected native popup, including one racing the inline control.
+  probe('');
   const pdfPage = nativeImage
     .createFromBitmap(Buffer.alloc(300 * 400 * 4, 255), { width: 300, height: 400 })
     .toPNG()
     .toString('base64');
   for (const [id, selector, expected] of [
     ['pptx', '.kite-thumbnail-button', { kind: 'powerpoint', slide: 1 }],
+    ['pptx', '.main .slide [data-path]', { kind: 'powerpoint', slide: 1 }],
     ['docx', '.kite-word-page-button', { kind: 'word', scope: 'page', page: 1 }],
     ['xlsx', '.xlsx-tabs button:nth-child(2)', { kind: 'excel', scope: 'sheet', sheet: 'Second' }],
     ['pdf', 'nav button[data-page="2"]', { kind: 'pdf', scope: 'page', page: 2 }],
@@ -87,53 +89,37 @@ export async function checkMacOfficeMenus(
       presentationRevision: 1,
       bounds: { x: 0, y: 0, width: 880, height: 560, radius: 0 },
     });
-    assert.equal(await frame.executeJavaScript('typeof window.kiteOfficeContextMenu'), 'undefined');
     const offset = await contents.executeJavaScript(
       'document.querySelector("iframe").getBoundingClientRect().toJSON()',
     );
-    const locate = () =>
+    const locate = (target: string) =>
       until<Electron.Point | undefined>(
         () =>
           frame.executeJavaScript(`(() => {
-      const element = document.querySelector(${JSON.stringify(selector)});
-      if (!element || document.querySelector('main img')?.complete === false) return;
+      const element = document.querySelector(${JSON.stringify(target)});
+      if (!element?.checkVisibility({visibilityProperty: true}) || document.querySelector('main img')?.complete === false) return;
       const r = element.getBoundingClientRect();
       if (!r.width || !r.height) return;
       const x = r.x + Math.min(r.width/2, 50), y = r.y + Math.min(r.height/2, 50);
       if (element.contains(document.elementFromPoint(x, y))) return { x, y };
     })()`) as Promise<Electron.Point | undefined>,
-        `${id} ${selector}`,
+        `${id} ${target}`,
       );
-    const click = async (choice: string, textPoint?: Electron.Point) => {
-      const point = textPoint ?? (await locate());
-      probe(choice);
+    const click = async (point: Electron.Point, button: 'left' | 'right') => {
       for (const type of ['mousePressed', 'mouseReleased']) {
         await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
           type,
           x: offset.x + point.x,
           y: offset.y + point.y,
-          button: 'right',
-          buttons: type === 'mousePressed' ? 2 : 0,
+          button,
+          buttons: type === 'mousePressed' ? (button === 'right' ? 2 : 1) : 0,
           clickCount: 1,
         });
       }
-      const receipt = await until(async () => probe(), `AppKit menu for ${id} ${selector}`);
-      const items = JSON.parse(receipt) as MenuSnapshot;
-      assert.ok(items.length && items.every((item) => item.hasIcon), receipt);
-      if (textPoint)
-        assert.deepEqual(
-          items.map((item) => item.label),
-          ['复制'],
-        );
-      else
-        assert.ok(
-          items.some((item) => item.label === '请求修改' && item.enabled),
-          receipt,
-        );
-      assert.equal(
-        await frame.executeJavaScript('document.querySelectorAll("[role=menu]").length'),
-        0,
+      await frame.executeJavaScript(
+        'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
       );
+      assert.equal(probe(), '', `Unexpected AppKit menu in ${id} preview`);
     };
     if (id === 'docx') {
       const point = (await frame.executeJavaScript(`(() => {
@@ -145,11 +131,16 @@ export async function checkMacOfficeMenus(
         const rect = range.getBoundingClientRect();
         return {x: rect.left + 4, y: rect.top + rect.height / 2};
       })()`)) as Electron.Point;
-      await click('', point);
+      await click(point, 'right');
       assert.equal(await frame.executeJavaScript('String(getSelection())'), 'Actual page text');
     }
+    if (id === 'xlsx') await click(await locate('.xlsx-cell[role="gridcell"]'), 'left');
+    const thumbnail = selector === '.kite-thumbnail-button';
+    if (thumbnail) await click(await locate('.main .slide [data-path]'), 'left');
+    const selected = id === 'xlsx' || id === 'docx' || thumbnail;
+    if (selected) await locate('.kite-office-request-trigger');
     if (expected.kind === 'pdf' && expected.scope === 'region') {
-      const point = await locate();
+      const point = await locate(selector);
       for (const type of ['mousePressed', 'mouseMoved', 'mouseReleased']) {
         const delta = type === 'mousePressed' ? -25 : 25;
         await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
@@ -163,16 +154,15 @@ export async function checkMacOfficeMenus(
         });
       }
     }
-    await click('');
-    const cancelled = await preview.readInteraction(id, 1);
-    assert.equal(cancelled.requestOpen, false);
-    assert.equal(cancelled.inlineRequest, undefined);
-    if (expected.kind === 'pdf') {
-      assert.equal(cancelled.selection?.kind, 'pdf');
-      assert.equal(cancelled.selection.page, 1);
-      assert.equal(cancelled.selection.scope, expected.scope);
-    }
-    await click('请求修改');
+    const object = id === 'pptx' && !thumbnail;
+    const action =
+      id === 'pdf'
+        ? 'button.request'
+        : object
+          ? '.kite-office-request-trigger'
+          : '.kite-office-context-menu [role="menuitem"]';
+    const before = await preview.readInteraction(id, 1, false);
+    await click(await locate(selector), 'right');
     if (expected.kind === 'pdf' && expected.page === 2)
       await until(
         () =>
@@ -181,6 +171,46 @@ export async function checkMacOfficeMenus(
           ),
         'second PDF page',
       );
+    await locate(action);
+    const visibleActions = () =>
+      frame.executeJavaScript(`[...document.querySelectorAll(
+      '.kite-office-request-trigger, .kite-office-context-menu [role=menuitem], button.request'
+    )].filter(el => el.checkVisibility({visibilityProperty:true})).length`);
+    assert.equal(await visibleActions(), 1);
+    assert.equal(
+      await frame.executeJavaScript(`document.querySelector('${action}').textContent`),
+      '请求修改',
+    );
+    const pending = await preview.readInteraction(id, 1);
+    assert.equal(pending.requestOpen, false);
+    assert.equal(pending.inlineRequest, undefined);
+    if (id !== 'pdf' && !object) {
+      for (const type of ['keyDown', 'keyUp'])
+        await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type,
+          key: 'Escape',
+          code: 'Escape',
+          windowsVirtualKeyCode: 27,
+        });
+      await until(
+        () =>
+          frame.executeJavaScript(`!document.querySelector('${action}')?.getClientRects().length`),
+        `${id} cancel`,
+      );
+      const cancelled = await preview.readInteraction(id, 1);
+      assert.equal(cancelled.requestOpen, false);
+      assert.equal(cancelled.floatingRequest, undefined);
+      assert.equal(cancelled.inlineRequest, undefined);
+      if (selected) {
+        assert.ok(before.selection);
+        assert.deepEqual(cancelled.selection, before.selection);
+        await locate('.kite-office-request-trigger');
+      }
+      await click(await locate(selector), 'right');
+      assert.equal(await visibleActions(), 1);
+    }
+    await click(await locate(action), 'left');
+    assert.equal(await visibleActions(), 0);
     await until(
       async () => (await preview.readInteraction(id, 1, false)).floatingRequest,
       `${id} selection`,
@@ -189,7 +219,9 @@ export async function checkMacOfficeMenus(
     assert.ok(request.requestOpen && request.floatingSelection);
     assert.equal(request.inlineRequest, undefined);
     if (expected.kind === 'pdf' && expected.scope === 'region')
-      assert.deepEqual(request.floatingSelection, cancelled.selection);
+      assert.deepEqual(request.floatingSelection, before.selection);
+    if (request.floatingSelection.kind === 'powerpoint')
+      assert.equal(!!request.floatingSelection.objectPath, object);
     for (const [key, value] of Object.entries(expected))
       assert.equal(Reflect.get(request.floatingSelection, key), value);
     assert.equal(window.contentView.children.length, 2);
@@ -202,4 +234,5 @@ export async function checkMacOfficeMenus(
     preview.close();
     await contents.executeJavaScript('document.querySelector("iframe").remove()');
   }
+  assert.equal(probe(), '');
 }
