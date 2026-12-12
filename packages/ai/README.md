@@ -10,7 +10,7 @@
 
 2026-10-24，Windows x64／Bun1.4.3、主仓库 `60a2d984c` 加当前改动，`bun test packages/ai/test/input-images.test.ts` 整文件10项100断言通过。Chat Completions／Responses 的受控 HTTP 400 视觉拒绝响应，核实际 SDK 请求保留准确工具调用、结果和页图配对，只发送一次请求，返回 `model_transport_failed` 且不泄漏供应商错误正文；没有成功事件、纯文本降级或协议重试。此负例验证本地错误合同，不冒充真实外部供应商拒绝资格。
 
-[浏览器工具图像回归](test/browser-tool-images.test.ts)通过真实 Agent Runtime 取得两个并行工具各自的 PNG Artifact，再捕获 Responses 与 Chat Completions 的完整请求，核准确调用配对、字节及非人类批准标记；视觉拒绝只发一次请求、不降级。浏览器复用既有 `ToolResult.modelImages` 合同，本次未升级协议或转换版本；真实外部模型是否看到及理解页面另按 [Desktop owner](../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)验收。
+[浏览器工具图像回归](test/browser-tool-images.test.ts)通过真实 Agent Runtime 取得两个并行工具各自的 PNG Artifact，再捕获 Responses 与 Chat Completions 的完整请求，核准确调用配对、字节及非人类批准标记；视觉拒绝只发一次请求、不降级。浏览器复用既有 `ToolResult.modelImages` 合同，本次未升级协议或转换版本；真实外部模型是否看到及理解页面另按 [Desktop owner](../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)验收。
 
 构建使用 Bun splitting 内联[明确声明的 SDK 普通 JS 依赖](bundled-dependencies.ts)，中立入口与 SDK 入口仍独立导出。Terminal 打包扫描全部生成模块，拒绝声明已内联的残余 bare import，并保存安装声明图的原 package manifest 摘要与许可全文；不改变实际 Provider 尝试、取消或用量合同。跨包打包取舍归[Windows 闭包成本决定](../../.agents/notes/implemented/bug-fix/2026-10-17-windows-bundle-admission-cost.md)。
 
@@ -38,7 +38,7 @@ Adapter 的流选项可携带宿主核实的 Store 与会话身份。只有固�
 
 SDK 的 `kite.sdk.messages` 转换版本在 Chat Completions 为5、Responses 为7：内部 `files.read` 等 Tool ID 在发送前转为最多64字符的 ASCII 函数名，只含字母、数字、下划线与连字符。合法原名保持；其他名称替换非法字符并在截短后分配不碰撞的后缀，先保留当前声明及完整历史中的合法名称。声明、assistant 历史调用与配对结果使用同一请求内映射，完成的 Provider 调用还原原 ID 后才交给 Core；不改写原请求、ModelInput 或持久历史。转换由 [sdk.ts](src/sdk.ts)负责，不依赖模型名称推测能力。范围及不重命名 Core ID 的取舍见[工具名决定](../../.agents/notes/implemented/bug-fix/2026-10-16-compatible-tool-names.md)。
 
-可信 Responses binding 的函数工具显式发送 `strict:false`，原 schema 的 `required` 和非 nullable 可选字段保持。按 [OpenAI function calling 合同](https://developers.openai.com/api/docs/guides/function-calling#strict-mode)，省略该值会尝试把 schema 归一化为严格模式；这可能使条件性可选参数被要求补齐。SDK 保留已有工具的可选、互斥和分支语义，Agent 仍按原公开 schema 验证参数并执行原权限检查。Chat Completions 的 wire 和私有 continuation envelope 版本保持。原 [Responses 回归](test/responses.test.ts)经实际 SDK 和合成 fetch 核 手动连接与只读本机连接的 `strict:false`、原 schema 及省略 PDF 字段的两轮调用；真实 Native 文件读取证据归 [Desktop owner](../../apps/desktop/README.md#native-provider-与下一次模型选择)。
+可信 Responses binding 的函数工具显式发送 `strict:false`，原 schema 的 `required` 和非 nullable 可选字段保持。按 [OpenAI function calling 合同](https://developers.openai.com/api/docs/guides/function-calling#strict-mode)，省略该值会尝试把 schema 归一化为严格模式；这可能使条件性可选参数被要求补齐。SDK 保留已有工具的可选、互斥和分支语义，Agent 仍按原公开 schema 验证参数并执行原权限检查。Chat Completions 的 wire 和私有 continuation envelope 版本保持。原 [Responses 回归](test/responses.test.ts)经实际 SDK 和合成 fetch 核 手动连接与只读本机连接的 `strict:false`、原 schema 及省略 PDF 字段的两轮调用；真实 Native 文件读取证据归 [Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-provider-与下一次模型选择)。
 
 上述为任意中立调用者的协议编码规则；当前 Agent 内置工具在交给任意 Adapter 前，已由 [Agent 工具表面](../agent/src/model-tools.README.md)转换为 `read_file` 等公开名称和参数。Agent 的公开 ModelInput/历史重建归该 owner；AI 不重复维护内置工具的语义命名表。
 

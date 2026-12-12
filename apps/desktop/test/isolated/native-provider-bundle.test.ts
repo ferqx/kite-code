@@ -133,8 +133,8 @@ test.skipIf(process.platform !== 'darwin')(
             console.log('provider_title_wire', JSON.stringify(body.messages));
             expect(users).toHaveLength(1);
             expect(users[0]!.content).toBe('NATIVE_openai_newsession');
-            const frame = (delta: unknown, finish_reason: string | null) =>
-              `data: ${JSON.stringify({ id: 'provider-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+            const frame = (delta: unknown, finishReason: string | null) =>
+              `data: ${JSON.stringify({ id: 'provider-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
             return new Response(
               `${frame({ content: 'Providers' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
               { headers: { 'content-type': 'text/event-stream' } },
@@ -148,8 +148,8 @@ test.skipIf(process.platform !== 'darwin')(
             await new Promise<void>((resolve) => {
               releaseHeld = resolve;
             });
-          const frame = (delta: { content?: string }, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: `provider-${bodies.length}`, object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: { content?: string }, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: `provider-${bodies.length}`, object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(
             frame({ content: `Controlled ${alias} result` }, null) +
               frame({}, 'stop') +

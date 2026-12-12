@@ -21,4 +21,4 @@ Status: implemented
 
 Windows 每次 Git 子调用增加所属 Job TEMP 内的短期文件 I/O；没有新增工作树数据库、权限入口或全局缓存。借用的 inputFd 不转移所有权。相关有界读取、原进程取消与资源收口继续由 Job 和本叶共同核验；不是操作系统沙箱或完整发行资格的补证。
 
-[Worktree owner](../../../../packages/agent/src/tools/git-worktree/README.md)维护当前实现与验证范围，[Native owner](../../../../apps/desktop/README.md#native-项目会话目录)维护真实客户端创建、图标和目录恢复过程。未来若更换运行时，仍须用相同受限宿主核对管道与当前 FD 路径，不能只凭普通 Git 命令退出0移除此边界。
+[Worktree owner](../../../../packages/agent/src/tools/git-worktree/README.md)维护当前实现与验证范围，[Native owner](../../../../apps/desktop/docs/session-controls.md#native-项目会话目录)维护真实客户端创建、图标和目录恢复过程。未来若更换运行时，仍须用相同受限宿主核对管道与当前 FD 路径，不能只凭普通 Git 命令退出0移除此边界。

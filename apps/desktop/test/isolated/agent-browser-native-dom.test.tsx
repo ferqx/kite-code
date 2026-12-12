@@ -10,24 +10,11 @@ import type {
   NativeBrowserState,
 } from '../../src/native-browser-bridge';
 import { browserFixture } from '../agent-browser.fixture';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import { prepareDesktopDom, promptValue, setPromptText } from '../native-page-dom.fixture';
 import { sessionSwitchBridge } from '../session-switch-bridge.fixture';
 
-const bootstrap = new JSDOM('<!doctype html><div></div>', { pretendToBeVisual: true });
-const initial = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, initial);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 test('Native reveals the ordinary retained page for an owned browser Job and annotates a frozen frame without a second Agent workspace', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {

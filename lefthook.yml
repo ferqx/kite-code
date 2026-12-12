@@ -8,6 +8,8 @@ pre-commit:
       glob: "*.{ts,tsx,json,jsonc,yml,yaml}"
       run: node node_modules/@biomejs/biome/bin/biome check --write --no-errors-on-unmatched {staged_files}
       stage_fixed: true
+    source-size:
+      run: bun run check:source-size --staged
     typecheck:
       glob: "*.{ts,tsx}"
       run: bun check -p tsconfig.json

@@ -6,13 +6,13 @@ import CompactionProgress from './components/CompactionProgress';
 import ConcurrentSubAgentBlock from './components/ConcurrentSubAgentBlock';
 import { MAX_RUNNING_STEPS } from './components/SubAgentBlock';
 import { projectOutputBlockTimelineItem, type TimelineItem } from './presentation/timeline';
-import { blockRenderCacheKey } from './render/useStaticContent';
+import { blockRenderCacheKey } from './render/use-static-content';
 import type { OutputBlock } from './types';
 
 export { changePrefix } from './components/BlockRenderer';
 export { toolColor } from './components/render-utils';
-export type { StaticContentResult } from './render/useStaticContent';
-export { blockRenderCacheKey, useStaticContent } from './render/useStaticContent';
+export type { StaticContentResult } from './render/use-static-content';
+export { blockRenderCacheKey, useStaticContent } from './render/use-static-content';
 
 interface OutputAreaProps {
   staticItems?: unknown[];

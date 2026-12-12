@@ -29,4 +29,4 @@ Native 首次打开、冷重开、观察 epoch 变化及变更凭据失效时仍
 
 初始完整历史仍是线性成本，元数据重投影的依赖候选也可能较大；本轮避免普通正文事件反复传输全部历史，不宣称所有读取O(1)或Markdown解析增量。每页继续预算与校验，不限制活动历史总条数/字节。新协议需重启Main和配套Service，renderer HMR不足以加载。
 
-实现、当前验证和限制分别归[Store](../../../../packages/agent/src/storage/README.md#消息历史变更读取)、[Client](../../../../packages/client/README.md#消息历史增量)及[Desktop](../../../../apps/desktop/README.md#会话消息渲染验证)；隔离真实SSE断连/冷重开和生产renderer窗口分别证明协议与展示，不代替用户实际会话、安装包或其他平台资格。
+实现、当前验证和限制分别归[Store](../../../../packages/agent/src/storage/README.md#消息历史变更读取)、[Client](../../../../packages/client/README.md#消息历史增量)及[Desktop](../../../../apps/desktop/docs/conversation.md#会话消息渲染验证)；隔离真实SSE断连/冷重开和生产renderer窗口分别证明协议与展示，不代替用户实际会话、安装包或其他平台资格。

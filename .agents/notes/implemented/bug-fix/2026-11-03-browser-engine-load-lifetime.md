@@ -12,7 +12,7 @@ Windows用户再次看到网址及网页标题已更新、内容区却显示“�
 
 加载停止与Agent控制通道分离均不构成网页失败证据。停止只退休当前读等待，同epoch已提交文档仍可由后续DOM-ready或隔离世界的实际readyState取得就绪；仍须通过准确文档及完整原生帧门禁。尚未提交的主动停止显示中性“已停止加载”。Agent detach按attachment与读者自身current核对退休Agent读，不取消普通展示等待；真实引擎失败则使文档失败，迟到就绪不能覆盖它。
 
-本决定仅替代[固定Renderer结构决定](../architecture/2026-11-02-browser-fixed-renderer-layout.md)中普通展示的文档与首帧期限。完整原生帧、原网页／frame／文档／Root／scope／revision／几何检查、控制权、Agent操作期限、未知与截图证明保持。当前实现、命令、过程证据与资格范围归[Desktop owner](../../../../apps/desktop/README.md#浏览器加载失败页2026-11-03)。
+本决定仅替代[固定Renderer结构决定](../architecture/2026-11-02-browser-fixed-renderer-layout.md)中普通展示的文档与首帧期限。完整原生帧、原网页／frame／文档／Root／scope／revision／几何检查、控制权、Agent操作期限、未知与截图证明保持。当前实现、命令、过程证据与资格范围归[Desktop owner](../../../../apps/desktop/docs/browser.md#浏览器加载失败页2026-11-03)。
 
 ## Alternatives considered
 

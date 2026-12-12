@@ -55,8 +55,8 @@ test('ordinary Ink TUI opens the untrusted gate, renders original Markdown and m
       ) {
         titleRequests.push(body);
         expect(body.tools ?? []).toEqual([]);
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           `${frame({ content: 'Ink task' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },

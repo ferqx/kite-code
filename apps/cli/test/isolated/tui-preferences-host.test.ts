@@ -62,8 +62,8 @@ for (const mode of ['paired', 'shared'] as const)
       port: 0,
       async fetch() {
         calls++;
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           frame({ content: 'ORIGINAL English model body stays exact.' }, null) +
             frame({}, 'stop') +

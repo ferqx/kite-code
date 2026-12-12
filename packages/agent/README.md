@@ -1,6 +1,17 @@
-Shell最终文件沿[宿主输出收集](src/business/output-collection.README.md)从每Job持久out目录归档到不可变Artifact；原turn索引、失败重试与Fork只读引用不增加模型调用。平台实际资格与故障限制见该owner，不能用隔离subprocess测试代替受管native验收。
-
 # 通用 Agent
+
+## 从一次请求定位实现
+
+| 关心的问题 | 从这里开始 |
+| --- | --- |
+| 对外可用的操作、共享状态 | [Runtime 入口](src/runtime.ts)、[实例与生命周期](src/runtime/core.ts)、[调用约定](src/runtime/contracts.ts) |
+| 命令如何进入执行循环 | [命令准入](src/runtime/commands.ts) → [Run 装配](src/runtime/execute-run.ts) → [Loop](src/loop.ts) → [执行分派](src/execution/dispatch/core.ts) |
+| 谁核对权限、子任务和恢复 | [权限](src/permissions/README.md)、[子 Agent](src/runtime/child-agents.ts)、[恢复](src/runtime/recovery.ts)、[取消与关闭](src/runtime/shutdown.ts) |
+| 状态写到哪里 | [存储边界](src/storage/README.md)、[SQLite 操作分派](src/storage/sqlite/operations/dispatch.ts)、[存储回归](test/isolated/storage/store.test.ts) |
+
+## 执行环境
+
+Shell最终文件沿[宿主输出收集](src/business/output-collection.README.md)从每Job持久out目录归档到不可变Artifact；原turn索引、失败重试与Fork只读引用不增加模型调用。平台实际资格与故障限制见该owner，不能用隔离subprocess测试代替受管native验收。
 
 Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [原生平台端口](src/platform/README.md)
 
@@ -369,9 +380,9 @@ Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍
 
 旧 `human.input/decision`、呈现去重证明及已封存业务链仅供历史读取和准确回执兼容。旧 queued processing 在 pump 中拒绝为 `input_processing_removed`，旧活动 processing 的恢复在原 scope/恢复校验后、加载模型配置前拒绝；读取不调用模型。历史控制不自动重算，普通新输入不被旧 unresolved/selected-work 阻塞。取舍及旧决定的部分替代见[直接会话输入](../../.agents/notes/implemented/architecture/2026-10-22-direct-conversation-input.md)。
 
-验证由[普通输入与队列](test/isolated/business/task/human-work-runtime.test.ts)、[热冷模型配置](test/isolated/business/task/collaboration-config-continuation.test.ts)、[通知](test/isolated/business/task/collaboration-notifications.test.ts)、[报告事务与丢响应](test/isolated/business/task/collaboration-report-transactions.test.ts)、[稳定协作工具](test/isolated/business/task/collaboration-surface.test.ts)、[旧处理记录真实 SIGKILL](test/isolated/recovery/human-input-processing-crash.test.ts)、[历史 SQL](test/isolated/storage/human-work-control.test.ts)与[父子问答](test/isolated/business/task/question-loop.test.ts)核对应断言；真实 Electron 的首次、同文重交及冷重开归 [Desktop owner](../../apps/desktop/README.md#真实输入消息的唯一展示)。这些受控模型证据不替代付费 Provider 或其他平台资格。
+验证由[普通输入与队列](test/isolated/business/task/human-work-runtime.test.ts)、[热冷模型配置](test/isolated/business/task/collaboration-config-continuation.test.ts)、[通知](test/isolated/business/task/collaboration-notifications.test.ts)、[报告事务与丢响应](test/isolated/business/task/collaboration-report-transactions.test.ts)、[稳定协作工具](test/isolated/business/task/collaboration-surface.test.ts)、[旧处理记录真实 SIGKILL](test/isolated/recovery/human-input-processing-crash.test.ts)、[历史 SQL](test/isolated/storage/human-work-control.test.ts)与[父子问答](test/isolated/business/task/question-loop.test.ts)核对应断言；真实 Electron 的首次、同文重交及冷重开归 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#真实输入消息的唯一展示)。这些受控模型证据不替代付费 Provider 或其他平台资格。
 
-2026-10-22，macOS arm64／Bun 1.4.2，历史终态投影的[真实 SQLite／SIGKILL 回归](test/isolated/context/interrupted-history.test.ts)4 项／70 断言通过，含 applied steer、内部 user 结果对照、文件附件、原文同值的新输入、完整 ModelInput 冷读与显式 resume；[历史继续](test/isolated/recovery/history-followup-runtime.test.ts)及[原 Run 接续](test/isolated/recovery/run-resume-runtime.test.ts)另 55 项／820 断言通过。全 context 为 77 项通过／8 项失败；八个旧回执 `businessCommandId` 或 automatic Source 预期失败均在隔离 HEAD `77f6d108` 的原 runtime／原测试中同断言复现，不记为通过。对照仅重定向相对 imports 并复用未变依赖，不是完整独立 HEAD checkout。准确 SHA、红绿、原失败与完整日志保存在 `dist/acceptance/session-anomalies-live-20261022-03.json.workspace/evidence/backend-context`。同次真实模型窗口的效果、顺序与冷开零重放证据归[Desktop owner](../../apps/desktop/README.md#普通客户端与测试诊断)，不由确定性模型测试代证。
+2026-10-22，macOS arm64／Bun 1.4.2，历史终态投影的[真实 SQLite／SIGKILL 回归](test/isolated/context/interrupted-history.test.ts)4 项／70 断言通过，含 applied steer、内部 user 结果对照、文件附件、原文同值的新输入、完整 ModelInput 冷读与显式 resume；[历史继续](test/isolated/recovery/history-followup-runtime.test.ts)及[原 Run 接续](test/isolated/recovery/run-resume-runtime.test.ts)另 55 项／820 断言通过。全 context 为 77 项通过／8 项失败；八个旧回执 `businessCommandId` 或 automatic Source 预期失败均在隔离 HEAD `77f6d108` 的原 runtime／原测试中同断言复现，不记为通过。对照仅重定向相对 imports 并复用未变依赖，不是完整独立 HEAD checkout。准确 SHA、红绿、原失败与完整日志保存在 `dist/acceptance/session-anomalies-live-20261022-03.json.workspace/evidence/backend-context`。同次真实模型窗口的效果、顺序与冷开零重放证据归[Desktop owner](../../apps/desktop/docs/input-and-startup.md#普通客户端与测试诊断)，不由确定性模型测试代证。
 
 上述 context 八项旧预期已在当前直接输入契约下修正：本目录完整 85 项／2070 断言、普通输入与结果交付四文件 27 项／267 断言通过，未修改 Agent／Store 生产源码。准确分类、保留及新增的断言、原失败与本次日志见[context 测试 owner](test/isolated/context/README.md)。
 
@@ -419,7 +430,7 @@ Operation 等待共享持久变化水位，最多 64 个活动 wake registration
 
 [真实两进程闭环](../../tests/isolated/unified-agent/persistence.test.ts)将外部计数工具编译到临时独立目录，执行后关闭进程，新进程只读查同一结果且计数不增。固定模型与无害计数器不调用付费 Provider。存储测试位于[test](test)，架构检查通过 `bun run check:unified-agent-boundary`。
 
-[独立未见 label-station](../../tests/isolated/unified-agent/evolution-unseen-sample.test.ts)以公开 `extensions`、Runtime、SQLite/Store 入口注册普通 Tool/Action/Query，自有 resource 和 namespace CAS 回执，不修改 Loop/Session/schema/router。源码外真实通用 UI 点击、HTTP、受控 Tool 两次效果、读回与再次操作1项67断言通过，Action/Tool 拒绝均零效果、Model/Run为零；12个列明核心/公开基线 hash 保持原值。独立包声明依赖，测试使用已安装 npm 模块而非新 npm 安装；本机有限 E01/E02/E03/E14 的 Evolution Record、原 ID 和未验证范围归[当前进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-04mcp-冷原申请备份-v8-与未见扩展样本)，不把它作为全部演进或发行资格。
+[独立未见 label-station](../../tests/isolated/unified-agent/evolution-unseen-sample.test.ts)以公开 `extensions`、Runtime、SQLite/Store 入口注册普通 Tool/Action/Query，自有 resource 和 namespace CAS 回执，不修改 Loop/Session/schema/router。源码外真实通用 UI 点击、HTTP、受控 Tool 两次效果、读回与再次操作1项67断言通过，Action/Tool 拒绝均零效果、Model/Run为零；12个列明核心/公开基线 hash 保持原值。独立包声明依赖，测试使用已安装 npm 模块而非新 npm 安装；本机有限 E01/E02/E03/E14 的 Evolution Record、原 ID 和未验证范围归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-04mcp-冷原申请备份-v8-与未见扩展样本)，不把它作为全部演进或发行资格。
 
 [自动拒绝分流决定](../../.agents/notes/implemented/bug-fix/2026-10-25-automatic-rejection-preserves-authorized-work.md)保留自动拒绝只作用于准确未派发目标及原因交回的取舍；其中人工 deny 结束原工作与五次同参失败硬退出部分由[2026-10-29 决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)部分替代。人工 deny 仍停止同批未开始兄弟，但不是 `cancelRun/cancelCommand`。`agentContractSource` 要求只读分析不制造项目占位或报告，拒绝不授权更换工具／路径重试同一效果；该指引不授派发权限，也不保证模型永不误调用。
 

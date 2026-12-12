@@ -25,4 +25,4 @@ Status: implemented
 
 首次实际运行前仍可自由选择协议；已经开始但失败或取消的 Run 仍是实际运行。已有混合历史不改写，后续按其最早实际 Run 检查。切换协议需要新建会话。
 
-该约束补充[显式 Responses 决定](2026-10-15-explicit-responses-protocol.md)，不取代其唯一 Agent Loop、显式传输与私有状态边界。实现与验证归 [Service owner](../../../../apps/service/README.md#会话模型协议)、[Desktop owner](../../../../apps/desktop/README.md#native-provider-与下一次模型选择)、[Store owner](../../../../packages/agent/src/storage/README.md#有界视图中的首次-run)和[模型手册](../../../../docs/handbook/features/models-and-configuration.md)。
+该约束补充[显式 Responses 决定](2026-10-15-explicit-responses-protocol.md)，不取代其唯一 Agent Loop、显式传输与私有状态边界。实现与验证归 [Service owner](../../../../apps/service/README.md#会话模型协议)、[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-provider-与下一次模型选择)、[Store owner](../../../../packages/agent/src/storage/README.md#有界视图中的首次-run)和[模型手册](../../../../docs/handbook/features/models-and-configuration.md)。

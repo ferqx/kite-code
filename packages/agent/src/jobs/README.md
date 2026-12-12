@@ -24,9 +24,9 @@ Darwin pipe读取使用 `readSync` 的同次原生错误快照，仅 `EAGAIN`／
 
 原 native 根所有权证据仅在 macOS arm64/Bun 1.4.2 实际运行。[Native 回归](../../test/isolated/jobs/darwin-owned-child.test.ts)核冷 import 零 native I/O、强制 GC 后完整 argv/env、双 pipe 全文、重复 WNOWAIT、原根自然退出后真实 child/grandchild 强停、启动失败零 child/FD 漏出及准确一次 reap。普通 POSIX、严格 confined、显式 Service/Core 与声明补偿各自保留原证据，不能扩为允许 fork 的全树证明。默认宿主的新范围与实际测试见下节；x86_64 ABI 尚未本机执行，Win/Linux 运行验证依用户选择延后到重构完成后的 GitHub Actions。
 
-2026-10-07 先核验了 Endpoint Security 后代接口：SDK27 声明最低 macOS27 与 entitlement，本机 macOS26.7.1 运行库实际没有该符号。它没有成为当前实现依赖；NOTE_TRACK/NOTE_CHILD 也不能提供此证明。探针及限制保留于[阶段证据](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07宿主-shell-完整后代接口的运行资格)。当前采用下节实际验证过的 launchd resource coalition。
+2026-10-07 先核验了 Endpoint Security 后代接口：SDK27 声明最低 macOS27 与 entitlement，本机 macOS26.7.1 运行库实际没有该符号。它没有成为当前实现依赖；NOTE_TRACK/NOTE_CHILD 也不能提供此证明。探针及限制保留于[阶段证据](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07宿主-shell-完整后代接口的运行资格)。当前采用下节实际验证过的 launchd resource coalition。
 
-2026-10-07完整默认图在失败启动例的全局`waitid(P_ALL)`断言观察到0，FD集合相等已通过；原记录未保存si_pid，具体child来源未知。准确已知无关child正例证明：40次原失败启动没有新增child/FD，全局P_ALL仍可合法返回0。该例现将原40次throw、完整FD集合相等、严格waitid=-1/ECHILD三项共43条检查放进只执行失败启动的独立进程；父进程真实无关child在probe前后仍活着。原5秒整例保留，probe明确3秒kill/await，全部six场景和原其他断言不变；有限6pass/35条父Bun断言及43条child断言通过。该修正只限定测试所观察的进程namespace，不放宽生产停止证明，不接受waitid=0作为无child。原全图失败、最小反例与阶段复验归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。
+2026-10-07完整默认图在失败启动例的全局`waitid(P_ALL)`断言观察到0，FD集合相等已通过；原记录未保存si_pid，具体child来源未知。准确已知无关child正例证明：40次原失败启动没有新增child/FD，全局P_ALL仍可合法返回0。该例现将原40次throw、完整FD集合相等、严格waitid=-1/ECHILD三项共43条检查放进只执行失败启动的独立进程；父进程真实无关child在probe前后仍活着。原5秒整例保留，probe明确3秒kill/await，全部six场景和原其他断言不变；有限6pass/35条父Bun断言及43条child断言通过。该修正只限定测试所观察的进程namespace，不放宽生产停止证明，不接受waitid=0作为无child。原全图失败、最小反例与阶段复验归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。
 
 仅当前 host 创建的 JobHandle 可观察/取消。JSON reference 可持久保存，但新 host 的恢复不能重新构造旧内存 handle 来执行：本 leaf 尚无 reconcile，未知执行按 core 恢复契约处理，不能自动重跑旧 Shell。
 
@@ -142,13 +142,13 @@ Git Shell 有一个真实失败 Job：先前命令 `create/open/add slide/get` �
 
 PowerShell 的 5 个 Job 虽均记录 exit 0，逐行检查仍发现 `officecli help pptx view screenshot` 报 `unknown verb 'view'`。同字节 CLI 独立执行返回 1，原生 PowerShell 5.1.26100.10066 和 7.6.9 执行原复合命令也均返回 1，Kite 却结算为成功。进一步用不依赖 OfficeCLI 的 `Write-Output 'before'; cmd.exe /d /c exit 23`，两版本原生 `-Command` 均返回 1，原 Kite Job 均为 0；追加显式 `exit $LASTEXITCODE` 时两边均为 23，主动用后续输出处理错误时两边均为 0。修前差异位于 [PowerShell 启动包装](../../../../native/windows-sandbox-runner/src/lib.rs)的 `build_powershell_command_line` 复合脚本分支；不能据成功 Job 数断言全部内部命令成功，也不能把此问题归于 CLI 或审批。修复同时保留显式退出及脚本主动处理非零结果的语义，验证见下文。
 
-两份冷导出 PPTX 均为五页、按指定顺序包含可编辑文本，后四页各有两条可执行要点。Microsoft PowerPoint 16.0 只读打开并导出全部十页，逐页检查文字与排版，原件摘要未变。Kite 的首开及冷读差异归 [Desktop owner](../../../../apps/desktop/README.md#windows-集成终端-shell)。19 次业务模型请求中，15 份可读输入快照确认 OpenAI／Responses／`gpt-6-luna`／high、实际方言和通用进程指引，另 4 份读取返回 `model_input_hash_mismatch`，仍是独立核验限制。原始命令、双流、权限、过程、成品、版本对照与最小复现位于该组原始材料。本轮只复测和定位，测试期间所核对负责目录的 919 个文件摘要未变，未改 Shell、审批或 OfficeCLI 实现；这不构成安装发布或其他机器的资格。
+两份冷导出 PPTX 均为五页、按指定顺序包含可编辑文本，后四页各有两条可执行要点。Microsoft PowerPoint 16.0 只读打开并导出全部十页，逐页检查文字与排版，原件摘要未变。Kite 的首开及冷读差异归 [Desktop owner](../../../../apps/desktop/docs/conversation.md#windows-集成终端-shell)。19 次业务模型请求中，15 份可读输入快照确认 OpenAI／Responses／`gpt-6-luna`／high、实际方言和通用进程指引，另 4 份读取返回 `model_input_hash_mismatch`，仍是独立核验限制。原始命令、双流、权限、过程、成品、版本对照与最小复现位于该组原始材料。本轮只复测和定位，测试期间所核对负责目录的 919 个文件摘要未变，未改 Shell、审批或 OfficeCLI 实现；这不构成安装发布或其他机器的资格。
 
 同日后续修复上述通用包装错误。PowerShell 5.1.26100.10066 和本机最高 7.6.9 各以 14 组原生 `-Command` 对照真实受管 Job，覆盖末尾失败、主动处理、显式退出、管道、提前返回、参数与 begin/end、函数／类及 `$script:` 作用域；28 个 Job 全部按预期结算并确认清理。原 `rg | Out-String` 用例也按原生管道失败语义核对为 1。原生 Runner 45 项测试通过，协议仍为 V7，未修改审批或 OfficeCLI。工具描述明确进程内未保存状态不能跨调用保留，已确认清理的终态还向后续模型说明从落盘文件继续；原 stdout／stderr 与回执不被改写。相关验证及通用反馈归 [Shell 工具](../tools/shell.README.md)。原四条输入读取失败由 Service 响应 schema 漏保留图片造成，补全后同一历史 19 条全部完整核验，模型调用总数仍为 19；实现与完整性边界归 [Service owner](../../../../apps/service/README.md)。首次复测的失败事实保留为修前证据。
 
 最终退出状态回归进一步覆盖 trap、using namespace、`#requires`，并按真实 AST 能力在支持的安装上核 clean 根块，合计 37 个受管 Job 与 37 次原生对照通过。原错误帮助复合命令和三组最小命令另在两种安装各重放一次，八组退出码、清理与停止均一致，原错误命令现在准确返回 1。本机缓存中一次构建目录清理与测试并发导致的资产缺失属于验证夹具竞态，先完成正常构建后串行重跑通过，未放宽资产核验。
 
-修后真实模型三段 Run 共执行 14 个 Shell Job：PowerShell 首次未交付，原生对照确认是模型参数和语法错误；原会话一次继续后只新增一个成功 Job 并交付。Git Shell 保留一次不支持的帮助命令失败和一次未保存状态丢失，模型自行恢复。所有 Job 均确认清理／进程树停止，Full 工具审批为零；最终两份可编辑五页 PPTX 均可打开。23 条实际请求完整核验，其中两条含最终进程作用域反馈；真实模型和最终窗口范围见 [Desktop owner](../../../../apps/desktop/README.md#windows-集成终端-shell)。没有为 CLI 保活已结束 Job 或隐式保存；原命令仍在运行时的后台监督和取消关系保持。
+修后真实模型三段 Run 共执行 14 个 Shell Job：PowerShell 首次未交付，原生对照确认是模型参数和语法错误；原会话一次继续后只新增一个成功 Job 并交付。Git Shell 保留一次不支持的帮助命令失败和一次未保存状态丢失，模型自行恢复。所有 Job 均确认清理／进程树停止，Full 工具审批为零；最终两份可编辑五页 PPTX 均可打开。23 条实际请求完整核验，其中两条含最终进程作用域反馈；真实模型和最终窗口范围见 [Desktop owner](../../../../apps/desktop/docs/conversation.md#windows-集成终端-shell)。没有为 CLI 保活已结束 Job 或隐式保存；原命令仍在运行时的后台监督和取消关系保持。
 
 同日接续复验使用两个全新会话和相同任务、OpenAI `gpt-6-luna`／high／Full，PowerShell 7.6.9 与 Git Shell 分别执行 10／13 个 Job，均在一次用户提交内自行交付。PowerShell 无失败 Job；Git 有三次准确上报的失败：把本次 Job 的 `KITE_OUTPUT_DIR` 跨调用复用导致文件不存在、未保存幻灯片导致后续批处理读取零页，以及开启 CLI 的 `OFFICECLI_RESIDENT_FLUSH=each` 后一次批处理报「无法删除要被替换的文件」。后者的原派发为 `windows-full-job / full_access / internet`，原 Job 清理与进程树停止均确认；错误不能记成审批拒绝。模型随后自行恢复并交付。23 个 Job 的派发模式均为 Full，工具审批为零，结束与冷导出检查未发现所属驻留残留或持续文件占用。
 

@@ -8,7 +8,7 @@ Kite Marketplace 聚合已有 Agent 生态，沿用用户确认的方案 A。Mar
 
 V1 的产品验收入口是 macOS、Windows Desktop 的「插件」。共享管理落在现有 Host 与 Service 边界，便于其他客户端后续复用。TUI、CLI、只读 Web 现有权限和产品入口沿用各自手册。Agent Loop 仍只看当前获准的 MCP 工具和 Skill。正常安装通过确定性代码运行，额外模型 Token 为零。
 
-立项时 Desktop 已提供 Agent Plugins 1.0 公开 GitHub 根包导入、固定提交的仓库预设、本地推荐目录、独立 MCP 与 Skill 添加，以及后台 Worker。发现页当前按 MCP、技能和插件区分条目。受管仓库当前按仓库名发布并支持旧市场 ID 记录，更新会切换安装代次。现有工作区来源审批、MCP 登录与 guardian、Skill 封存、未知写回执核对必须继续有效。目标中的外部市场源、统一商店、同仓库多插件和生命周期完整性需要分别交付和验证。见[桌面当前行为](../handbook/clients/desktop/README.md#插件)、[桌面实现](../../apps/desktop/README.md#native-插件设置)、[Service 存储与装配](../../apps/service/README.md#agent-plugins-受管来源)。
+立项时 Desktop 已提供 Agent Plugins 1.0 公开 GitHub 根包导入、固定提交的仓库预设、本地推荐目录、独立 MCP 与 Skill 添加，以及后台 Worker。发现页当前按 MCP、技能和插件区分条目。受管仓库当前按仓库名发布并支持旧市场 ID 记录，更新会切换安装代次。现有工作区来源审批、MCP 登录与 guardian、Skill 封存、未知写回执核对必须继续有效。目标中的外部市场源、统一商店、同仓库多插件和生命周期完整性需要分别交付和验证。见[桌面当前行为](../handbook/clients/desktop/README.md#插件)、[桌面实现](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)、[Service 存储与装配](../../apps/service/README.md#agent-plugins-受管来源)。
 
 ## 市场源与只读适配器
 
@@ -102,41 +102,41 @@ P0 覆盖统一模型、原生包、Registry、自定义 Git、两类组件、�
 
 建议首批以至少 20 个可安装公开插件覆盖纯 Skill、纯 MCP、组合、缺凭据、缺运行环境和不支持组件。按原测试入口保留来源、平台、安装耗时、模型用量、安装和实际运行结果，分别统计安装成功和工具调用成功。实机观察缓存到刷新、确认到持久记录、失败与重试、禁用/更新与原会话、选中项与输入位置的完整过程。脚本通过与平台产品通过分别记录。
 
-交付事实同步[扩展手册](../handbook/features/extensions.md)、[桌面手册](../handbook/clients/desktop/README.md#插件)、[Desktop owner](../../apps/desktop/README.md#native-插件设置)、[Service owner](../../apps/service/README.md#agent-plugins-受管来源)及[执行与权限边界](../active/unified-agent-boundary.md#agent-plugins-的来源边界)。单阶段完成后将其事实和证据归入对应负责文档，剩余目标继续沿本方案推进。
+交付事实同步[扩展手册](../handbook/features/extensions.md)、[桌面手册](../handbook/clients/desktop/README.md#插件)、[Desktop owner](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)、[Service owner](../../apps/service/README.md#agent-plugins-受管来源)及[执行与权限边界](../active/unified-agent-boundary.md#agent-plugins-的来源边界)。单阶段完成后将其事实和证据归入对应负责文档，剩余目标继续沿本方案推进。
 
 ## 仍需完成的验收与实施
 
 真实公开市场分页、Windows 隔离交互和大缓存 Worker 计时已归入对应负责文档。Windows 已在两个空依赖缓存 Profile 中，分别使用随包 Node/npm 和显式准备的固定 Python 连接真实 Registry 包。两个分发均在独立审批后调用一次真实工具。固定 HTTPS 远程 Registry 的受支持单项及多项凭据已接入系统凭据库，Windows 已核对原生整组写入、跨进程冷读及清除。
 
-Windows 已验证活动 Run 阻止切换、健康且空闲的所选插件连接在显式更新或回退后停止，以及新版失败后确认恢复。实窗保留原数据、凭据与草稿，两个版本都重新确认来源并主动连接。Git 代理已通过 Windows 实际 Git 和受控 CONNECT 验证。远程 HTTP 已能区分确知的 DNS 解析失败及目标地址拒绝。实窗在受控 HTTPS 验证了多项凭据的填写、单独审批、连接及清除。Windows 宿主对公开 Registry 和三个公开 MCP 域名的默认解析均只返回现有策略会拒绝的地址。证据见 [Desktop 负责文档](../../apps/desktop/README.md#native-插件设置)和 [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)。
+Windows 已验证活动 Run 阻止切换、健康且空闲的所选插件连接在显式更新或回退后停止，以及新版失败后确认恢复。实窗保留原数据、凭据与草稿，两个版本都重新确认来源并主动连接。Git 代理已通过 Windows 实际 Git 和受控 CONNECT 验证。远程 HTTP 已能区分确知的 DNS 解析失败及目标地址拒绝。实窗在受控 HTTPS 验证了多项凭据的填写、单独审批、连接及清除。Windows 宿主对公开 Registry 和三个公开 MCP 域名的默认解析均只返回现有策略会拒绝的地址。证据见 [Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)和 [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)。
 
 本地 npm/PyPI 安装后支持受管的必填普通应用参数及受支持的应用环境变量。保存与清除均核对原会话、安装实例和版本。改动后仍须重新批准来源和连接。只接受秘密命令行参数或复杂远程模板的分发保持待配置。Windows 的公开 HTTP 成功连接及业务调用、macOS 的 HTTP／npm／PyPI 安装及业务调用仍待实机验收。签名制品的安装、跨代码升级、跨平台网络与 Beta 资格分别验收。
 
-Registry 详情已补齐按需读取公开版本列表。目录缓存和当前候选继续使用各自的原版本。Windows 的目录 Worker 与实窗验证了按需读取、暂缓响应和切换详情时丢弃迟到结果，以及请求失败后重开仍能读到原缓存。Registry 更新使用原安装的完整 HTTPS 端点或 npm／PyPI 包名匹配唯一候选，目标缺失或歧义时保持现行版本。三种分发的匹配、确认和发布均经真实 Store 定向回归。[Desktop 负责文档](../../apps/desktop/README.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+Registry 详情已补齐按需读取公开版本列表。目录缓存和当前候选继续使用各自的原版本。Windows 的目录 Worker 与实窗验证了按需读取、暂缓响应和切换详情时丢弃迟到结果，以及请求失败后重开仍能读到原缓存。Registry 更新使用原安装的完整 HTTPS 端点或 npm／PyPI 包名匹配唯一候选，目标缺失或歧义时保持现行版本。三种分发的匹配、确认和发布均经真实 Store 定向回归。[Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
 受管安装记录已补齐首次安装和版本切换时间。活动记录在发布成功时带上对应时间，历史安装时间缺失时继续保持未知。更新确认页同时展示来源和 MCP 配置变化。相关行为沿用原安装和更新审批入口。[Service 记录](../../apps/service/README.md#agent-plugins-受管来源) · [桌面确认页](../handbook/clients/desktop/README.md#插件)
 
 包含上述两项修复的 Windows x64 未签名候选已重新构建，完成制品闭包和归档摘要核验。同一归档已组装为未签名的 Windows x64 离线 `KiteDesktopSetup.exe`，安装包摘要已复算。安装、启动和退出的既有实窗证据仍记录在各自的准确候选下。[候选与安装包记录](../../apps/desktop/docs/native-release.md#构建与安装)
 
-受控 HTTPS 的 Windows 实窗业务调用已通过。连接获得独立批准后读回工具目录，业务审批前零调用，批准后仅一次原工具请求。核对了远端响应等待、原持久工具结果和窗口完整回复。新增复核的 Exa 与 Cloudflare 文档端点在该 Windows 网络仍返回保留地址段。公网成功连接及工具调用继续待验收。[Desktop 实窗过程](../../apps/desktop/README.md#native-插件设置) · [Service 运行证据](../../apps/service/README.md#agent-plugins-受管来源)
+受控 HTTPS 的 Windows 实窗业务调用已通过。连接获得独立批准后读回工具目录，业务审批前零调用，批准后仅一次原工具请求。核对了远端响应等待、原持久工具结果和窗口完整回复。新增复核的 Exa 与 Cloudflare 文档端点在该 Windows 网络仍返回保留地址段。公网成功连接及工具调用继续待验收。[Desktop 实窗过程](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Service 运行证据](../../apps/service/README.md#agent-plugins-受管来源)
 
-修复了来源确认尚未答复时退出，重开后原操作持续未知的情况。对实际 Windows 旧回执的只读核对确认原 Job 已取消、Question 未答且无来源发布。另在 Windows 实窗从原卡等待正常退出，重开同一 Profile 自动读到已取消，恢复来源确认按钮，没有重新提交申请或连接。[Desktop 负责文档](../../apps/desktop/README.md#native-插件设置) · [Service 历史证据](../../apps/service/README.md#项目来源决定的有限历史事实)
+修复了来源确认尚未答复时退出，重开后原操作持续未知的情况。对实际 Windows 旧回执的只读核对确认原 Job 已取消、Question 未答且无来源发布。另在 Windows 实窗从原卡等待正常退出，重开同一 Profile 自动读到已取消，恢复来源确认按钮，没有重新提交申请或连接。[Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Service 历史证据](../../apps/service/README.md#项目来源决定的有限历史事实)
 
 更新及恢复旧版在配对 Service 的分段扫描中校验所有候选资源，最终提交前再次检查原候选文件树与清单。真实 Service 和 SQLite 的回归在验证尚未结束时成功读取原会话，取消保留现行版本，并在重新提交后发布。新增 AWS Knowledge 公开端点的普通 Windows 解析仍返回保留地址，Kite 原 HTTP 端口在请求发出前拒绝。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源) · [AWS 官方端点](https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server/)
 
-Windows 实窗已验证后台安装与会话并行。暂缓原 Worker 派发时关闭详情，回到同一会话完成一轮本地合成模型请求并保存下一条草稿。释放派发后，商店与已安装列表均读回准确的唯一版本，原详情未自动打开，草稿保持。[Desktop 实窗过程](../../apps/desktop/README.md#native-插件设置)
+Windows 实窗已验证后台安装与会话并行。暂缓原 Worker 派发时关闭详情，回到同一会话完成一轮本地合成模型请求并保存下一条草稿。释放派发后，商店与已安装列表均读回准确的唯一版本，原详情未自动打开，草稿保持。[Desktop 实窗过程](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)
 
 当时的后台安装、包解析和发布完整性定向验证共通过 120 项测试。包含这些修复的 Windows 未签名候选已通过制品自检及实际安装启动。退出时原 Main 和配对 Service 已结束，整个 Job 的自然退出与该候选的受管卸载仍未取得证据。[Windows 候选与已取得的验收](../../apps/desktop/docs/native-release.md#构建与安装)
 
 已核对 macOS arm64 上游 Node／npm、uv／uvx 与固定 Python 的归档摘要、Mach-O 架构及预期路径。CPython 使用实际解析器核对完整保留文件的树摘要。macOS 平台的安装、连接和业务仍需实际装配和运行。[Native 发行证据](../../apps/desktop/docs/native-release.md#macos-dmg)
 
-Windows 实窗通过受控 npm 包核对安装、保存、重开、清除及批准后传入的实际参数。另一次配对 Service 验收在受控 Registry 声明下配置真实 Time PyPI 包。独立工具审批后得到所配置的时区。[Desktop 负责文档](../../apps/desktop/README.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+Windows 实窗通过受控 npm 包核对安装、保存、重开、清除及批准后传入的实际参数。另一次配对 Service 验收在受控 Registry 声明下配置真实 Time PyPI 包。独立工具审批后得到所配置的时区。[Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
 同一未签名 Windows 桌面候选经正式归档安装后，原配对 Service 也分别完成了真实 npm Memory 和 PyPI Time 的审批、业务调用及所属进程树回收。两个安装试验均使用核验过的预热包缓存。业务运行经已安装制品完成，目标 Registry 声明与模型由本机夹具提供。[Windows 安装](../../apps/desktop/docs/native-release.md#构建与安装) · [业务验收](../../apps/service/README.md#agent-plugins-受管来源)
 
-Windows 实窗通过受控 npm 包核对应用环境的遮罩、整组读回、独立审批、安装进程隔离、最终应用取值和清除后重开。退出后核对原 Job 取消和安装目录回收。PyPI 通过配对私有 HTTP、真实 guardian、固定解释器和已缓存的官方 wheel 验证同一配置边界，并经业务批准运行真实 Time 工具。[Desktop 负责文档](../../apps/desktop/README.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+Windows 实窗通过受控 npm 包核对应用环境的遮罩、整组读回、独立审批、安装进程隔离、最终应用取值和清除后重开。退出后核对原 Job 取消和安装目录回收。PyPI 通过配对私有 HTTP、真实 guardian、固定解释器和已缓存的官方 wheel 验证同一配置边界，并经业务批准运行真实 Time 工具。[Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
-Windows 实窗完成分页目录刷新、回到原会话、重新打开商店的连续观察。已加载列表与阅读位置随同原搜索及筛选恢复。更新和回退在候选元数据失效时保留现行版本。Windows 未签名桌面专用候选已验证制品闭包、归档安装以及从稳定前门打开商店、搜索和正常退出。签名安装及跨代码升级资格仍待验证。[Desktop 负责文档](../../apps/desktop/README.md#native-插件设置) · [Native 安装证据](../../apps/desktop/docs/native-release.md#构建与安装) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+Windows 实窗完成分页目录刷新、回到原会话、重新打开商店的连续观察。已加载列表与阅读位置随同原搜索及筛选恢复。更新和回退在候选元数据失效时保留现行版本。Windows 未签名桌面专用候选已验证制品闭包、归档安装以及从稳定前门打开商店、搜索和正常退出。签名安装及跨代码升级资格仍待验证。[Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Native 安装证据](../../apps/desktop/docs/native-release.md#构建与安装) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
 同一 Windows 未签名归档已在一次隔离流程中验证商店、正常菜单退出、整个进程树关闭与受管卸载。实际不同代码的桌面专用候选也已沿原 Setup 替换入口完成旧版到开发候选及重装旧版，隔离 Core 数据保持。跨代码窗口冷读从三个隔离旧版安装起步，稳定前门均在可用窗口出现前退出，日志记录 Crashpad 未连接。正式签名及跨代码窗口冷读资格仍待取得。公开 Registry、Microsoft Learn、DeepWiki 和 Context7 的 Windows 默认解析复核均只返回 `198.18.0.0/15` 与 `2001:2::/48` 的地址，仍被原远程连接网络规则拒绝。[Native 安装证据](../../apps/desktop/docs/native-release.md#构建与安装) · [HTTP 端口](../../apps/service/src/mcp-http-port.ts)
 
@@ -148,14 +148,14 @@ Windows 实窗完成分页目录刷新、回到原会话、重新打开商店的
 
 相同 `0004` 基线的 Windows 本机窗口往返已通过。独立干净前版 `bf7a91dd2` 与未签名开发候选经原 Setup 依次安装、升级、重装前版。两个版本分别在实际窗口发送一轮本地合成请求，重装前版后仍可读到两轮原消息、完整执行输出和新版草稿。冷读未重放模型。三个窗口和配对 Service 正常退出，受管卸载保留原数据库。正式签名和发布资格仍待验证。[Windows 同基线实窗证据](../../apps/desktop/docs/native-release.md#构建与安装)
 
-Windows 实窗验证了固定启动器的依赖准备失败。在来源和连接分别批准后，安装器夹具确实开始并失败，guardian 确认所属 Job 结束后，界面给出对应的镜像和网络提示。原草稿和插件配置保留，重新打开详情不自动重试。[Desktop 负责文档](../../apps/desktop/README.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+Windows 实窗验证了固定启动器的依赖准备失败。在来源和连接分别批准后，安装器夹具确实开始并失败，guardian 确认所属 Job 结束后，界面给出对应的镜像和网络提示。原草稿和插件配置保留，重新打开详情不自动重试。[Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
-Windows 实窗另验证了选择删除运行数据时的文件占用。注册撤下后，原详情保留清理失败与阅读位置，返回或冷重开商店均不再显示已安装。Store 在占用解除后清理旧数据才允许发布，冷重开仅看到新安装。撤下的来源已无法用于新的工具派发。早期候选曾在连接待批准时拒绝停用。当前候选允许任务进行期间保存开关，关闭目标 MCP 的结果独立核对。实际卸载继续使用空闲门禁。[Desktop 负责文档](../../apps/desktop/README.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+Windows 实窗另验证了选择删除运行数据时的文件占用。注册撤下后，原详情保留清理失败与阅读位置，返回或冷重开商店均不再显示已安装。Store 在占用解除后清理旧数据才允许发布，冷重开仅看到新安装。撤下的来源已无法用于新的工具派发。早期候选曾在连接待批准时拒绝停用。当前候选允许任务进行期间保存开关，关闭目标 MCP 的结果独立核对。实际卸载继续使用空闲门禁。[Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
-Windows 配对 Service 以真实 STDIO 进程验证了先确认进程树停止的实际卸载。卸载后的文件与数据由原 Worker 清理，另一已就绪连接保持运行。早期先停止再停用的路径见 Service 的历史证据。此前被旧连接记录阻塞的同一 Windows Profile 也已通过冷重开后的受管连接复验。五条历史回执逐字节保持，只有明确操作与独立批准后才出现新的连接 Job。[Desktop 负责文档](../../apps/desktop/README.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+Windows 配对 Service 以真实 STDIO 进程验证了先确认进程树停止的实际卸载。卸载后的文件与数据由原 Worker 清理，另一已就绪连接保持运行。早期先停止再停用的路径见 Service 的历史证据。此前被旧连接记录阻塞的同一 Windows Profile 也已通过冷重开后的受管连接复验。五条历史回执逐字节保持，只有明确操作与独立批准后才出现新的连接 Job。[Desktop 负责文档](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置) · [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
-Windows 实窗已完成从已批准来源重新连接到选择保留数据并卸载的全过程，观察到原 Job 停止后才撤下注册。当前开关的实窗覆盖任务运行中保存、原会话继续及后续任务。另一次切换会话后提交来源问卷时出现一次答复无法确认，原问卷未写入答复，待定位点击时的前置拒绝。[Desktop 实窗证据](../../apps/desktop/README.md#native-插件设置)
+Windows 实窗已完成从已批准来源重新连接到选择保留数据并卸载的全过程，观察到原 Job 停止后才撤下注册。当前开关的实窗覆盖任务运行中保存、原会话继续及后续任务。另一次切换会话后提交来源问卷时出现一次答复无法确认，原问卷未写入答复，待定位点击时的前置拒绝。[Desktop 实窗证据](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)
 
-来源确认卡现已在保留视图时暂缓答复，重新核对当前会话后恢复按钮。回归验证了陈旧期间没有提交，以及答复确认后刷新失败时原卡持续禁用。最终 Windows 实窗复验前一会话保留连接、切回目标会话、答复一次，再观察到按钮禁用直至原卡消失。原失败的精确 IPC 错误码仍未取得。[Desktop 实窗与回归](../../apps/desktop/README.md#native-插件设置)
+来源确认卡现已在保留视图时暂缓答复，重新核对当前会话后恢复按钮。回归验证了陈旧期间没有提交，以及答复确认后刷新失败时原卡持续禁用。最终 Windows 实窗复验前一会话保留连接、切回目标会话、答复一次，再观察到按钮禁用直至原卡消失。原失败的精确 IPC 错误码仍未取得。[Desktop 实窗与回归](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)
 
 Windows 未签名候选的原安装版配对 Service 已通过随包运行时启动真实 Memory MCP 2.2.2。读出 9 个工具后，单独批准 `read_graph` 并完成一次调用，退出后核对原 Job 的进程树全部结束。本项使用隔离 Profile 和本机模型夹具。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)

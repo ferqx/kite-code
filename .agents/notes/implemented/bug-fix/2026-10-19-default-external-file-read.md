@@ -27,4 +27,4 @@ Git 记录显示：`c1714314`（2026-10-05）建立新 Workspace Files 时即限
 
 普通 CLI／TUI／Desktop 的新 Run 多一个只读请求能力，显式工具禁用仍可收紧；已有 Run 的封存配置与恢复不改写。工具可见不保证任意受保护文件或二进制正文可读。
 
-2026-10-19 Windows x64／Bun1.4.3／Electron44.3.0，默认真实 `deepseek-v4-flash`／chat-completions，在独立普通 Native 窗口由系统文件选择器选工作区外 ini，普通提问实际触发一次成功 `files.read_path`，后续 Model 以准确文件内容回答，Run completed；完整输入未含同目录未选中的项目说明。准确执行与局部验证归 [Native owner](../../../../apps/desktop/README.md#markdown-与附件输入)及 [Service 回归](../../../../apps/service/test/isolated/configuration.test.ts)，不授其他模型／平台或完整发行资格。
+2026-10-19 Windows x64／Bun1.4.3／Electron44.3.0，默认真实 `deepseek-v4-flash`／chat-completions，在独立普通 Native 窗口由系统文件选择器选工作区外 ini，普通提问实际触发一次成功 `files.read_path`，后续 Model 以准确文件内容回答，Run completed；完整输入未含同目录未选中的项目说明。准确执行与局部验证归 [Native owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)及 [Service 回归](../../../../apps/service/test/isolated/configuration.test.ts)，不授其他模型／平台或完整发行资格。

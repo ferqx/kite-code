@@ -6,18 +6,10 @@ import {
   type UnifiedBoundaryReport,
 } from './check-unified-agent-boundary';
 
-export const UNIFIED_WORKSPACES = Object.freeze([
-  'packages/trajectory',
-  'packages/trace-extension-sdk',
-  'packages/ai',
-  'packages/agent',
-  'packages/client',
-  'packages/ui',
-  'apps/service',
-  'apps/cli',
-  'apps/desktop',
-  'apps/web',
-] as const);
+import { UNIFIED_WORKSPACES } from './runtime-workspaces';
+
+export { UNIFIED_WORKSPACES };
+
 export interface UnifiedWorkspaceViolation {
   readonly code: string;
   readonly path: string;

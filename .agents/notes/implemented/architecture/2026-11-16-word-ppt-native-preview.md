@@ -19,4 +19,4 @@ Word 和 PPT 的 Desktop 预览曾先转换成 HTML。用户选择其他 Skill �
 
 后续 [办公预览 iframe 决定](2026-11-24-office-preview-iframe.md)替代了独立文档视图与 session 的呈现方式。原件读取、选区证据和可信请求输入的边界继续适用。
 
-Desktop 直接打开原件。Word 使用原件中的分节和分页信息，PPT 展示原幻灯片，演讲者备注保留在原文件中。渲染器及其源节点适配需在升级时一起验证。Windows 真实文件的过程与现有打包边界见 [Desktop owner](../../../../apps/desktop/README.md#办公输出文件)。
+Desktop 直接打开原件。Word 使用原件中的分节和分页信息，PPT 展示原幻灯片，演讲者备注保留在原文件中。渲染器及其源节点适配需在升级时一起验证。Windows 真实文件的过程与现有打包边界见 [Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件)。

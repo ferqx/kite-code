@@ -39,7 +39,7 @@ const RESP2_FILES = [
   'apps/kite-cli/src/tui/types.ts',
   'apps/kite-cli/src/tui/constants.ts',
   'apps/kite-cli/src/tui/theme.ts',
-  'apps/kite-cli/src/tui/initialState.ts',
+  'apps/kite-cli/src/tui/initial-state.ts',
   'apps/kite-cli/src/tui/provider.ts',
 ];
 const RESP3_FILES = [
@@ -58,11 +58,11 @@ const RESP4_FILES = [
   'apps/kite-cli/src/tui/replay-blocks.ts',
 ];
 const RESP5_FILES = [
-  'apps/kite-cli/src/tui/reducers/agentReducer.ts',
-  'apps/kite-cli/src/tui/reducers/handleClientEvent.ts',
-  'apps/kite-cli/src/tui/reducers/uiReducer.ts',
-  'apps/kite-cli/src/tui/reducers/sessionReducer.ts',
-  'apps/kite-cli/src/tui/reducers/consolidateTools.ts',
+  'apps/kite-cli/src/tui/reducers/agent-reducer.ts',
+  'apps/kite-cli/src/tui/reducers/handle-client-event.ts',
+  'apps/kite-cli/src/tui/reducers/ui-reducer.ts',
+  'apps/kite-cli/src/tui/reducers/session-reducer.ts',
+  'apps/kite-cli/src/tui/reducers/consolidate-tools.ts',
   'apps/kite-cli/src/tui/interaction-mode.ts',
 ];
 const RESP6_FILES = [
@@ -70,7 +70,7 @@ const RESP6_FILES = [
   'apps/kite-cli/src/tui/components/ToolCardBlock.tsx',
   'apps/kite-cli/src/tui/components/MarkdownBlock.tsx',
   'apps/kite-cli/src/tui/components/InputLine.tsx',
-  'apps/kite-cli/src/tui/hooks/useGlobalKeys.ts',
+  'apps/kite-cli/src/tui/hooks/use-global-keys.ts',
   'apps/kite-cli/src/tui/StatsLine.ts',
 ];
 

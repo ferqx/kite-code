@@ -1,11 +1,11 @@
 /**
  * Canonical cancellation projection helpers. This module is intentionally
- * imported only by handleClientEvent.ts; local Agent/UI reducers must never
+ * imported only by handle-client-event.ts; local Agent/UI reducers must never
  * derive tool terminality from child fields or seal blocks themselves.
  */
 import { getToolDetail } from '../components/render-utils';
 import type { ConsolidatedToolEntry, OutputBlock, TuiState } from '../types';
-import { buildToolSummaryLine } from './consolidateTools';
+import { buildToolSummaryLine } from './consolidate-tools';
 import { deriveToolSummaryResult } from './tool-summary-result';
 
 type ToolCardBlock = Extract<OutputBlock, { kind: 'tool_card' }>;

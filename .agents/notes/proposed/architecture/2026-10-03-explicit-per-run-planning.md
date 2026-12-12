@@ -39,7 +39,7 @@ SourceRequest 维持现有公共契约。上下文贡献保完整当前计划；
 
 Native 正式入口现沿同一闭合意图提供“先审核计划”：空闲 start 与 active follow-up 各固定原身份，选择本身零 POST。共享面板显示准确版本全文与步骤，原反馈由真实 ToolResult 进入下一 Model，新版重新审核；Auto/Accept Edits 仍各受独立 Tool 权限约束。页面草稿按原六元身份保存，只在准确回执、原卡替换/终态或实际原 Run cancelled 时清对应键；不把 bounded 页遗漏、Promise resolve 或读失败当作清理证明。
 
-Native 完整附件复用公开 SDK 原 scope/EOF/SHA/UTF-8 证明，Main 另核完整传输才允许回答。单靠 renderer 自报已读不足以保护真实入口；普通同作用域刷新保仍 offered 的已完成证明，在途读取仍中止，真正 selection/reset 则撤销证明和旧正文资格，反馈草稿保留。当前 [Native owner](../../../../apps/desktop/README.md#native-计划入口与完整审核)与 [当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)记录实际页面/边界反例、独立审查、搬迁无构建源候选及正常 Service 退出后的原 Store 冷读。该本机窗口已核原反馈 v2、两种方式、独立许可、拒绝与原 Run 取消；已尝试 review 的未知结果保持，测试 dialog 响应不证明系统 modal 点击。提案仍为 proposed：完整普通 Work/Planning 跨进程 intent 查回、全部正式消费者与平台标准未全交付。
+Native 完整附件复用公开 SDK 原 scope/EOF/SHA/UTF-8 证明，Main 另核完整传输才允许回答。单靠 renderer 自报已读不足以保护真实入口；普通同作用域刷新保仍 offered 的已完成证明，在途读取仍中止，真正 selection/reset 则撤销证明和旧正文资格，反馈草稿保留。当前 [Native owner](../../../../apps/desktop/docs/planning-and-settings.md#native-计划入口与完整审核)与 [当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)记录实际页面/边界反例、独立审查、搬迁无构建源候选及正常 Service 退出后的原 Store 冷读。该本机窗口已核原反馈 v2、两种方式、独立许可、拒绝与原 Run 取消；已尝试 review 的未知结果保持，测试 dialog 响应不证明系统 modal 点击。提案仍为 proposed：完整普通 Work/Planning 跨进程 intent 查回、全部正式消费者与平台标准未全交付。
 
 ## Acceptance criteria
 

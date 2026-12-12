@@ -9,6 +9,7 @@ import type {
   NativeRequest,
   NativeState,
 } from '../../src/native-bridge';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import {
   nextDesktopPresentation,
   prepareDesktopDom,
@@ -16,21 +17,7 @@ import {
   setPromptText,
 } from '../native-page-dom.fixture';
 
-const bootstrap = new JSDOM('<div></div>', { pretendToBeVisual: true });
-const previous = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, previous);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 test('actual React DOM keeps the new selected view when an original creation receipt arrives late; no draft is moved', async () => {
   const dom = new JSDOM('<div id="test-root"></div>', {

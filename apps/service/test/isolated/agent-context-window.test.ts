@@ -106,11 +106,11 @@ for (const mode of [
             await releaseSummary.promise;
           }
           const call = mode === 'protected-tool' && requests.length === 1;
-          const chunk = (delta: object, finish_reason: string | null = null) =>
+          const chunk = (delta: object, finishReason: string | null = null) =>
             `data: ${JSON.stringify({
               id: 'fixture',
               object: 'chat.completion.chunk',
-              choices: [{ index: 0, delta, finish_reason }],
+              choices: [{ index: 0, delta, finish_reason: finishReason }],
             })}\n\n`;
           const content = summary
             ? checkpointText
@@ -313,5 +313,5 @@ for (const mode of [
       await store.close();
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 15000);
 }

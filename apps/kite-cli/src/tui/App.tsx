@@ -24,10 +24,10 @@ import SessionSelector from './components/SessionSelector.js';
 import SlashSuggestionOverlay from './components/SlashSuggestionOverlay';
 import Footer from './Footer';
 import Header from './Header';
-import { useGlobalKeys } from './hooks/useGlobalKeys';
-import { useOverlayHeight } from './hooks/useOverlayHeight';
+import { useGlobalKeys } from './hooks/use-global-keys';
+import { useOverlayHeight } from './hooks/use-overlay-height';
 import { useI18n } from './i18n';
-import { createInitialState, initialState } from './initialState';
+import { createInitialState, initialState } from './initial-state';
 import {
   classifyInteractionSubmissionFailure,
   type InteractionSubmissionFailure,
@@ -82,7 +82,7 @@ export interface AppProps {
   providerModelSnapshot?: ProviderModelSnapshot;
   availableModels?: readonly ProviderModelRoute[];
   onModelSelect?: (model: ModelOption) => Promise<boolean> | boolean;
-  slashSuggestion?: import('./hooks/useSlashSuggestions').SlashSuggestionData | null;
+  slashSuggestion?: import('./hooks/use-slash-suggestions').SlashSuggestionData | null;
   sandboxBackend?: SandboxBackend;
   onTogglePlanMode?: () => void;
   onInteractionModeChange?: (mode: 'accept_edits' | 'auto' | 'full') => void;

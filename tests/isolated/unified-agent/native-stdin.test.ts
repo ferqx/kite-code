@@ -85,8 +85,8 @@ test.skipIf(process.platform !== 'darwin')(
           expect(body.tools ?? []).toEqual([]);
           const titleUsers = body.messages.filter((message) => message.role === 'user');
           expect(titleUsers).toEqual([{ role: 'user', content: '完整 Native stdin 申请 中🪁' }]);
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: 'stdin-title', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: 'stdin-title', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(
             `${frame({ content: '输入问答' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
             { headers: { 'content-type': 'text/event-stream' } },
@@ -94,8 +94,8 @@ test.skipIf(process.platform !== 'darwin')(
         }
         requests.push(body);
         const asking = requests.length === 1;
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'native-stdin', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'native-stdin', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           frame(
             asking

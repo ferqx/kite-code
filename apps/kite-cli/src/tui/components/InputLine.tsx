@@ -2,17 +2,17 @@ import { Box, Text, useInput } from 'ink';
 import { ScrollList } from 'ink-scroll-list';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import stringWidth from 'string-width';
-import { useFileSearch } from '#kite-cli/tui/hooks/useFileSearch';
+import { useFileSearch } from '#kite-cli/tui/hooks/use-file-search';
 import {
   SLASH_COMMAND_DEFS,
   SLASH_COMMANDS,
   type SlashSuggestionData,
   useSlashSuggestions,
-} from '#kite-cli/tui/hooks/useSlashSuggestions';
-import { useWindowSize } from '#kite-cli/tui/hooks/useWindowSizeSig';
+} from '#kite-cli/tui/hooks/use-slash-suggestions';
+import { useWindowSize } from '#kite-cli/tui/hooks/use-window-size-sig';
 import { useTheme } from '#kite-cli/tui/theme';
-import { useOverlayHeight } from '../hooks/useOverlayHeight';
-import { useTerminalFocus } from '../hooks/useTerminalFocus';
+import { useOverlayHeight } from '../hooks/use-overlay-height';
+import { useTerminalFocus } from '../hooks/use-terminal-focus';
 import type { AtomicBlock } from './CtrlSafeTextInput';
 import CtrlSafeTextInput from './CtrlSafeTextInput';
 import OverlayFrame, { OverlayShortcutBar } from './OverlayFrame';
@@ -26,7 +26,7 @@ interface PasteState {
   placeholder: string;
 }
 
-export type { SlashSuggestionData } from '#kite-cli/tui/hooks/useSlashSuggestions';
+export type { SlashSuggestionData } from '#kite-cli/tui/hooks/use-slash-suggestions';
 
 interface InputLineProps {
   mode: 'prompt' | 'approval' | 'question';

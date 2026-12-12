@@ -30,7 +30,7 @@ RuntimeOptions.contextResultFormatters是可信宿主提供的纯历史展示投
 
 [UI回归](../../../../packages/ui/test/isolated/permissions-dom.test.tsx)覆盖刷新保留节点、门禁期间零选择和切会话关闭；[上下文DOM](../../../../apps/desktop/test/isolated/native-context-usage-dom.test.tsx)覆盖失败与空结果无需新消息恢复。[Core冷读](../../../../packages/agent/test/isolated/context/result-presentation-estimate.test.ts)覆盖纯格式器恢复原Run预测、step无证明仍拒绝及模型／工具／能力读取计数不增加；[Service装配回归](../../../../apps/service/test/isolated/configuration.test.ts)核默认web格式器不含执行入口。
 
-[隔离浏览器](../../../../apps/desktop/test/session-shell-browser-runner.fixture.ts)使用现有--permission-stability，跨深浅主题和宽窄窗口反复切换同会话刷新，检查三种弹层原节点及可见性；不是真实Provider或用户会话权限写入验收。当前负责说明见[上下文owner](../../../../packages/agent/src/context-estimate.README.md)、[Desktop owner](../../../../apps/desktop/README.md#输入区上下文占用)与[UI owner](../../../../packages/ui/README.md)。后端纯格式器修复需重新构建并启动Service，Renderer热更新不足以代证运行中的旧服务。
+[隔离浏览器](../../../../apps/desktop/test/session-shell-browser-runner.fixture.ts)使用现有--permission-stability，跨深浅主题和宽窄窗口反复切换同会话刷新，检查三种弹层原节点及可见性；不是真实Provider或用户会话权限写入验收。当前负责说明见[上下文owner](../../../../packages/agent/src/context-estimate.README.md)、[Desktop owner](../../../../apps/desktop/docs/session-controls.md#输入区上下文占用)与[UI owner](../../../../packages/ui/README.md)。后端纯格式器修复需重新构建并启动Service，Renderer热更新不足以代证运行中的旧服务。
 
 ## Consequences
 

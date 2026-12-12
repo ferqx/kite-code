@@ -14,9 +14,9 @@ Main 的普通 metadata reader 只读取已观察 Message 的唯一 source Execu
 
 当前非终态工具只来自当前 Store、所选会话活动 Run 的真实 tool Execution；同源结果消息接管，foreign恢复历史不遮掉新工作。停止申请不冒充终态。Shell工具操作沿准确名称表达，启动受理不冒充Job完成；完整Job输出与精确停止继续原独立入口。
 
-Native直接复用原ToolActivity／ToolRow的轻量行、箭头和结果展开；只对已知定义／版本适配旧分类。未知定义／版本保原ID、version与可展开原文，不能借同名旧分类解释。当前范围归[Native owner](../../../../apps/desktop/README.md#原工具过程与结果阅读)与[实际进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原工具过程与结果阅读)。
+Native直接复用原ToolActivity／ToolRow的轻量行、箭头和结果展开；只对已知定义／版本适配旧分类。未知定义／版本保原ID、version与可展开原文，不能借同名旧分类解释。当前范围归[Native owner](../../../../apps/desktop/docs/conversation.md#原工具过程与结果阅读)与[实际进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原工具过程与结果阅读)。
 
-原Composer累计缓存用量复用同一有限reader与所属lease，另设只读usage页，避免把用量读取失败连带为Run／工具展示失败。完整已观察助手Message的唯一原Model成功结果、Session／Run／content及实际cached字段分别核实，32项分批；sealed副本按原Store／Execution只计一次。用量是不可变Model事实，允许读取准确封存来源，不能套用轮次reader的未封存限制，也不查询来源Run后来状态；已恢复foreign结果另核终态出处，foreign active拒绝。无样本不造0%，新批读取失败不发布部分累计，不新增持久缓存、Core／HTTP或执行链。当前实现与证据归[Native owner](../../../../apps/desktop/README.md#原输入区累计缓存命中率)。
+原Composer累计缓存用量复用同一有限reader与所属lease，另设只读usage页，避免把用量读取失败连带为Run／工具展示失败。完整已观察助手Message的唯一原Model成功结果、Session／Run／content及实际cached字段分别核实，32项分批；sealed副本按原Store／Execution只计一次。用量是不可变Model事实，允许读取准确封存来源，不能套用轮次reader的未封存限制，也不查询来源Run后来状态；已恢复foreign结果另核终态出处，foreign active拒绝。无样本不造0%，新批读取失败不发布部分累计，不新增持久缓存、Core／HTTP或执行链。当前实现与证据归[Native owner](../../../../apps/desktop/docs/session-controls.md#原输入区累计缓存命中率)。
 
 ## Alternatives considered
 

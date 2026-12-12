@@ -26,6 +26,6 @@ Status: implemented
 
 发现和资产校验可能增加装配耗时，必须合并同次在途发现并完整关闭探测进程。新安装选择可能改变新 Run 的配置摘要，不能静默替换已冻结执行。历史字段继续存在只是兼容，不应再次成为客户端版本选项。
 
-Windows x64 本机同时核验系统 5.1.26100.10066 与独立运行时 7.6.9，最高选择为后者。数值／预发布排序、设置与存储兼容、原生策略、模型入口和 Native IPC 定向回归共 97 项／1228 断言通过；Windows Job 的 8 项／139 断言另核 UTF-8、范围、准备取消、后代停止、宿主退出与清理。真实 Native 开发窗口使用本地受控 Provider 执行四个 Run／Job，覆盖 Git 默认、选择 PowerShell 后的新会话、原 Git 会话继续、测试 PATH 移除独立运行时后冷开执行系统版本；设置、模型及输出版本一致，清理与进程树停止确认。完整当前行为和范围归 [Service owner](../../../../apps/service/README.md#默认-shell-装配)、[Shell owner](../../../../packages/agent/src/jobs/README.md#windows-桌面-powershell-回退)与 [Desktop owner](../../../../apps/desktop/README.md#windows-集成终端-shell)。
+Windows x64 本机同时核验系统 5.1.26100.10066 与独立运行时 7.6.9，最高选择为后者。数值／预发布排序、设置与存储兼容、原生策略、模型入口和 Native IPC 定向回归共 97 项／1228 断言通过；Windows Job 的 8 项／139 断言另核 UTF-8、范围、准备取消、后代停止、宿主退出与清理。真实 Native 开发窗口使用本地受控 Provider 执行四个 Run／Job，覆盖 Git 默认、选择 PowerShell 后的新会话、原 Git 会话继续、测试 PATH 移除独立运行时后冷开执行系统版本；设置、模型及输出版本一致，清理与进程树停止确认。完整当前行为和范围归 [Service owner](../../../../apps/service/README.md#默认-shell-装配)、[Shell owner](../../../../packages/agent/src/jobs/README.md#windows-桌面-powershell-回退)与 [Desktop owner](../../../../apps/desktop/docs/conversation.md#windows-集成终端-shell)。
 
 版本变化的合成装配回归还覆盖未来 8.1.0 与不可用状态；这不等于在本机安装或运行 PowerShell 8。未以本轮受控 Provider 证明远程模型效果、任意用户安装或正式发行资格。

@@ -8,7 +8,7 @@ Windows 用户重复点开桌面应用时，另一 Electron Main 可以继续申
 
 ## Decision
 
-Windows Desktop 在正式候选核验之后、窗口和 Service 初始化之前取得 Electron 单实例锁，以应用数据目录和可执行文件名区分。第二实例正常退出，原进程按现有托盘行为恢复并聚焦窗口。Root 尚未就绪时合并激活，待原窗口准备好后处理。主进程从启动到退出收尾持有该锁。使用权核验与业务许可各自继续沿原入口。相关实现与验证归 [Desktop owner](../../../../apps/desktop/README.md#windows-托盘与窗口图标)。
+Windows Desktop 在正式候选核验之后、窗口和 Service 初始化之前取得 Electron 单实例锁，以应用数据目录和可执行文件名区分。第二实例正常退出，原进程按现有托盘行为恢复并聚焦窗口。Root 尚未就绪时合并激活，待原窗口准备好后处理。主进程从启动到退出收尾持有该锁。使用权核验与业务许可各自继续沿原入口。相关实现与验证归 [Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#windows-托盘与窗口图标)。
 
 ## Alternatives considered
 

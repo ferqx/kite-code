@@ -49,11 +49,8 @@ export function createLoopOverview(
     label?: string;
     kind?: 'control' | 'parallel' | 'return' | 'observation' | 'input';
   }[] = [];
-  const runtime = 'packages/agent/src/runtime.ts';
   const loop = 'packages/agent/src/loop.ts';
-  const execution = 'packages/agent/src/execution/index.ts';
   const admission = 'packages/agent/src/execution/tool-dispatch-admission.ts';
-  const sql = 'packages/agent/src/storage/sqlite/operations.ts';
   const implementations: Record<string, string> = {
     before: "Runtime.runLifecycleActions('beforeRun')",
     run: 'Runtime.executeRun → defaultLoop(loopContext)',
@@ -145,9 +142,9 @@ export function createLoopOverview(
           { path, line },
           ...(id === 'a_gate'
             ? [
-                { path: execution, line: 1518 },
-                { path: execution, line: 930 },
-                { path: runtime, line: 7603 },
+                { path: 'packages/agent/src/execution/dispatch/tool.ts', line: 160 },
+                { path: 'packages/agent/src/execution/dispatch/core.ts', line: 542 },
+                { path: 'packages/agent/src/runtime/loop-context.ts', line: 854 },
               ]
             : []),
         ],
@@ -168,8 +165,8 @@ export function createLoopOverview(
       '下一模型安全检查点',
       1,
       '接纳当前输入／邮件与 Job 结果，刷新实际能力和 Sources，再构造下一请求。原工具结果保持准确 call/source 配对。',
-      runtime,
-      7229,
+      'packages/agent/src/runtime/execute-run.ts',
+      896,
     );
     edge(from, 'next');
     edge('next', 'context', '下一 step；新请求身份', 'return');
@@ -181,8 +178,8 @@ export function createLoopOverview(
       '根显式输入：beforeRun',
       1,
       '仅 run.start / input.follow_up 可准备业务生命周期 Action；Action 仍走普通受控执行。child.start 与 job.report 不执行这两个业务钩子。',
-      runtime,
-      6187,
+      'packages/agent/src/runtime/run-binding.ts',
+      159,
     );
   }
   add(
@@ -192,8 +189,8 @@ export function createLoopOverview(
     main
       ? '根显式输入进入普通 Loop。没有 building / planning Agent phase；Planning 只是业务模式，Run 使用同一 Loop。受理不是业务成功。'
       : '子 Agent／自动报告续轮使用同一个普通 Loop；省略 beforeRun / beforeRunComplete 业务钩子。',
-    runtime,
-    6588,
+    'packages/agent/src/runtime/run-binding.ts',
+    679,
     { recordKind: 'run' },
   );
   if (main && chosen.id !== 'resume') edge('before', 'run');
@@ -203,8 +200,8 @@ export function createLoopOverview(
       'onRunStart：只读观察',
       1,
       '仅向观察器发布；不是可等待的流程授权，也不保证一定送达。恢复不会补发开始观察。',
-      runtime,
-      6641,
+      'packages/agent/src/runtime/execute-run.ts',
+      126,
     );
     edge('run', 'observe_start', '旁路通知', 'observation');
   }
@@ -213,8 +210,8 @@ export function createLoopOverview(
     'step：接纳与冻结上下文',
     1,
     '安全检查点接纳 steer／邮件／Job 结果，选择当前能力，捕获 Sources，组装历史并按需自动压缩；完整输入封存后才请求模型。Sources 只在本检查点合并重复目录，不丢原请求或跨轮 freshness。每步有 stepId；工具批内暂缓应用 steer，不能暗改原批参数。',
-    runtime,
-    7229,
+    'packages/agent/src/runtime/execute-run.ts',
+    896,
   );
   add(
     'model',
@@ -234,9 +231,9 @@ export function createLoopOverview(
       },
       refs: [
         { path: loop, line: 106 },
-        { path: execution, line: 1170 },
-        { path: execution, line: 1339 },
-        { path: runtime, line: 749 },
+        { path: 'packages/agent/src/execution/dispatch/model.ts', line: 103 },
+        { path: 'packages/agent/src/execution/dispatch/model.ts', line: 282 },
+        { path: 'packages/agent/src/runtime/capabilities.ts', line: 46 },
       ],
     },
   );
@@ -254,8 +251,8 @@ export function createLoopOverview(
       '显式恢复：核原安全检查点',
       1,
       '核同一 Store、主体、原 Run／Command、配置、上下文与当前 owner。冷查看不恢复；未确认 Job／执行权或无法核实的检查点阻塞。已落定 Tool unknown 可作为原回执解释，不构成重放资格，也不自动证明本恢复检查点可派发。',
-      runtime,
-      3691,
+      'packages/agent/src/runtime/recovery.ts',
+      254,
     );
     edge('run', 'checkpoint');
     add(
@@ -263,8 +260,8 @@ export function createLoopOverview(
       '恢复原 Model response / stepId',
       1,
       '读取完整原回复，核每个 call 的原模型、参数、stepId 与唯一执行绑定；不重新调用该成功模型。',
-      runtime,
-      3926,
+      'packages/agent/src/runtime/recovery.ts',
+      593,
       { recordKind: 'model', raw: 'succeeded' },
     );
     edge('checkpoint', 'response', '安全核验通过');
@@ -282,8 +279,8 @@ export function createLoopOverview(
       'A 待派发：保留原意图',
       2,
       '复用 planned Tool 的原身份与审批绑定，重新核现行权限和 freshness；并非批准后任意重做旧作用。',
-      runtime,
-      3992,
+      'packages/agent/src/runtime/recovery.ts',
+      672,
       { recordKind: 'tool', raw: 'planned' },
     );
     edge('response', 'settled_b', '原已结算分支', 'parallel');
@@ -314,8 +311,8 @@ export function createLoopOverview(
       '整个 Run 的控制信号取消',
       0,
       '这是根／child Run 的取消控制，不是只停止某个 Shell，也不是人工拒绝一条审批。取消不撤销已经发生的效果。',
-      runtime,
-      8123,
+      'packages/agent/src/runtime/shutdown.ts',
+      160,
     );
     edge('cancel_batch', 'cancel_run', '场景时点：批次中收到取消', 'input');
     add(
@@ -351,8 +348,8 @@ export function createLoopOverview(
       'Store 保存 Run cancelled',
       4,
       'Runtime catch 根据 controller.signal.aborted 保存 cancelled；没有下一次模型调用。工具与后台 Job 的原终态／未知事实仍分别保留，取消不是回滚或所有进程停止证明。',
-      runtime,
-      8067,
+      'packages/agent/src/runtime/execute-run.ts',
+      1801,
       { recordKind: 'run', raw: 'cancelled' },
     );
     edge('abort_boundary', 'cancelled_run', 'Run 控制取消');
@@ -361,8 +358,8 @@ export function createLoopOverview(
       'onRunEnd：只读观察',
       1,
       '只旁路发布可核实的原持久 Run 终态；非必达，不清除未知副作用，也不授予恢复权限。',
-      runtime,
-      8087,
+      'packages/agent/src/runtime/execute-run.ts',
+      1857,
     );
     edge('cancelled_run', 'observe_end', '旁路通知', 'observation');
   } else if (chosen.id === 'completion_pending_steer') {
@@ -388,8 +385,8 @@ export function createLoopOverview(
       '条件阻塞：准备完成治理 Tool',
       2,
       'completionGovernance 准备受控 Tool；该治理调用在普通前台工具批次之外，不能把它与普通批内 steer 的延迟应用混为一谈。',
-      runtime,
-      7821,
+      'packages/agent/src/runtime/execute-run.ts',
+      1505,
     );
     edge('candidate', 'conditions');
     add(
@@ -397,13 +394,13 @@ export function createLoopOverview(
       '旧完成 Tool planned、等待原审批',
       2,
       'Runtime 私有封存 completion_decision。只有真实持久来源匹配、planned 且 dispatched=0 的直属完成 Tool 可随旧决定退休；不是根据名称或模型参数放宽。',
-      runtime,
-      7941,
+      'packages/agent/src/runtime/execute-run.ts',
+      1613,
       {
         recordKind: 'tool',
         raw: 'planned',
         refs: [
-          { path: runtime, line: 7957 },
+          { path: 'packages/agent/src/runtime/execute-run.ts', line: 1629 },
           { path: inputs, line: 459 },
         ],
       },
@@ -424,11 +421,11 @@ export function createLoopOverview(
       'steer 先受理：最终提交挡住旧派发',
       2,
       '即使旧卡已批准，只要 steer 已先受理且 markDispatching 尚未提交，completion_decision 的 assertInputBoundary 仍抛 input_pending，旧 Tool 保持零派发。不是普通批次的豁免边界。',
-      sql,
-      1849,
+      'packages/agent/src/storage/sqlite/operations/commands.ts',
+      438,
       {
         refs: [
-          { path: sql, line: 1849 },
+          { path: 'packages/agent/src/storage/sqlite/operations/commands.ts', line: 438 },
           { path: inputs, line: 323 },
           { path: fixture, line: 826 },
         ],
@@ -469,8 +466,8 @@ export function createLoopOverview(
         raw: 'planned',
         refs: [
           { path: 'packages/agent/src/execution/interactions.ts', line: 127 },
-          { path: execution, line: 813 },
-          { path: runtime, line: 7920 },
+          { path: 'packages/agent/src/execution/dispatch/core.ts', line: 278 },
+          { path: 'packages/agent/src/runtime/execute-run.ts', line: 1597 },
           { path: fixture, line: 878 },
           { path: fixture, line: 940 },
         ],
@@ -488,8 +485,8 @@ export function createLoopOverview(
       '原 Run 刷新并回普通 Loop',
       1,
       '现有未派发刷新分支识别 superseded_by_user_input/cancelled_before_dispatch，continue complete。旧资源申请也随原等待 controller 取消，其他持锁执行仍可继续；回原 Loop 重新捕获输入、能力和来源并 prepare/审批，不重用旧 directive。',
-      runtime,
-      7965,
+      'packages/agent/src/runtime/execute-run.ts',
+      1637,
     );
     edge('retire_completion', 'refresh_completion');
     add(
@@ -497,13 +494,13 @@ export function createLoopOverview(
       '重新准备：新 Tool 与新卡',
       2,
       '同一 Run 的普通模型读到新方向，重新评估条件并 prepare 新 directive。新准备的参数值允许与旧值完全相同（same_command 回归）；新 Tool 与审批身份仍独立，必须重新批准。原 Tool 参数、旧答案接纳历史与退休事实不改写。',
-      runtime,
-      7821,
+      'packages/agent/src/runtime/execute-run.ts',
+      1505,
       {
         recordKind: 'tool',
         raw: 'planned',
         refs: [
-          { path: runtime, line: 7821 },
+          { path: 'packages/agent/src/runtime/execute-run.ts', line: 1505 },
           { path: fixture, line: 684 },
           { path: fixture, line: 1000 },
         ],
@@ -524,13 +521,13 @@ export function createLoopOverview(
       '新 Tool 真实派发并结算',
       3,
       '准确新批准、输入、权限与来源均通过最后核验才执行新参数。回归核旧效果为零，新效果仅一次；取消不等于回滚。',
-      sql,
-      1871,
+      'packages/agent/src/storage/sqlite/operations/commands.ts',
+      649,
       {
         recordKind: 'tool',
         raw: 'succeeded',
         refs: [
-          { path: sql, line: 1871 },
+          { path: 'packages/agent/src/storage/sqlite/operations/commands.ts', line: 649 },
           { path: fixture, line: 734 },
         ],
       },
@@ -541,8 +538,8 @@ export function createLoopOverview(
       '原 Run 经完成条件与最终事务结束',
       4,
       '只有真实结果、当前输入接纳、completion 条件与 Store 最终提交均通过才 completed。根固定模型回归保原 Run 身份。',
-      sql,
-      2470,
+      'packages/agent/src/storage/sqlite/operations/core.ts',
+      1139,
       { recordKind: 'run', raw: 'completed' },
     );
     edge('fresh_effect', 'completion_settled', '真实结算并通过后续完成门禁');
@@ -566,11 +563,11 @@ export function createLoopOverview(
       '旧派发先提交：暂缓 steer、等待真实效果',
       3,
       '另一互斥竞态：旧 Tool 已 dispatched。Store 返回 input_tools_pending；Runtime 保留输入 accepted 并暂缓，不退休旧 Tool、不改原参数、不再 prepare 重做效果。已知成功后再应用输入，回普通模型解释原事实并核完成条件。',
-      runtime,
-      6742,
+      'packages/agent/src/runtime/execute-run.ts',
+      195,
       {
         refs: [
-          { path: runtime, line: 6742 },
+          { path: 'packages/agent/src/runtime/execute-run.ts', line: 195 },
           { path: inputs, line: 459 },
           { path: fixture, line: 1066 },
           { path: fixture, line: 765 },
@@ -589,14 +586,14 @@ export function createLoopOverview(
       '实际 unknown：保留未知并停止推进',
       4,
       '旧调用若真实返回 outcome_unknown，完成治理抛 operation_unverifiable，原 Run failed。待消费 steer 不强行标 applied；没有新模型或重放。不能把派发后未知伪装为未派发刷新。',
-      runtime,
-      7963,
+      'packages/agent/src/runtime/execute-run.ts',
+      1634,
       {
         recordKind: 'run',
         raw: 'failed',
         fields: { reason: 'operation_unverifiable', originalToolOutcome: 'outcome_unknown' },
         refs: [
-          { path: runtime, line: 7963 },
+          { path: 'packages/agent/src/runtime/execute-run.ts', line: 1634 },
           { path: fixture, line: 1066 },
         ],
       },
@@ -617,8 +614,8 @@ export function createLoopOverview(
       '再次接纳输入／邮件',
       1,
       '新输入或 inbox 水位变化先回普通模型；不能用旧回复越过刚到达的指令。',
-      runtime,
-      7744,
+      'packages/agent/src/runtime/execute-run.ts',
+      1425,
     );
     edge('candidate', 'late_input');
     edge('late_input', 'context', '输入／邮件已变化', 'return');
@@ -627,8 +624,8 @@ export function createLoopOverview(
       '评估 completion 条件',
       2,
       '核原 requirements 及实际证据与 read-set。条件阻塞可等待准确 Job、准备可信继续诊断或受控 Tool；没有合法处理路径则失败。',
-      runtime,
-      7756,
+      'packages/agent/src/runtime/execute-run.ts',
+      1443,
     );
     edge('late_input', 'conditions', '无新输入');
     add(
@@ -636,8 +633,8 @@ export function createLoopOverview(
       '阻塞：等待／治理／失败',
       2,
       '治理 Tool 仍核原来源、版本、权限与 freshness。未派发的可信完成决定可随新输入退休并同 Run 重审；已派发效果保持原调用并暂缓输入，unknown 仍阻止推进。具体事务竞争见完成治理 steer 场景，普通前台批次不被此例外取消。',
-      runtime,
-      7802,
+      'packages/agent/src/runtime/execute-run.ts',
+      1490,
     );
     edge('conditions', 'blocked', '存在 unsatisfied');
     edge('blocked', 'conditions', '相关事实变化后重评', 'return');
@@ -648,8 +645,8 @@ export function createLoopOverview(
         'beforeRunComplete 业务 Action',
         1,
         '仅根显式输入执行。completionLifecycleDispatched 在本次 executeRun 中只选择一次；runLifecycleActions 又以原 Command 派生身份去重。完成 CAS 重评后已选择过就直接提交，不重复执行业务 Action；此钩子不是完成证明。',
-        runtime,
-        7773,
+        'packages/agent/src/runtime/execute-run.ts',
+        1468,
       );
       edge('conditions', 'before_complete', '条件满足且本次尚未选择钩子');
     }
@@ -658,8 +655,8 @@ export function createLoopOverview(
       '完成事务：最终 CAS 核验',
       1,
       'Store 核当前 owner、取消与输入边界、未结算执行、requirements 及声明 read-set。检查到相关变化拒绝旧证明，不产生完成效果。',
-      sql,
-      2461,
+      'packages/agent/src/storage/sqlite/operations/core.ts',
+      1108,
       { recordKind: 'run' },
     );
     edge(main ? 'before_complete' : 'conditions', 'finish', main ? undefined : '条件已满足');
@@ -671,8 +668,8 @@ export function createLoopOverview(
       '真实 Run completed',
       4,
       '事务提交后才形成完成事实；不保证业务判断正确，不取消独立 child，也不消除原 Tool unknown 的外部作用。',
-      sql,
-      2489,
+      'packages/agent/src/storage/sqlite/operations/core.ts',
+      1172,
       { recordKind: 'run', raw: 'completed' },
     );
     edge('finish', 'completed', '提交成功');
@@ -681,8 +678,8 @@ export function createLoopOverview(
       'onRunEnd：只读观察',
       1,
       '成功或失败后的旁路观察，非必达；不能用观察回调替代原终态或取得执行授权。',
-      runtime,
-      8087,
+      'packages/agent/src/runtime/execute-run.ts',
+      1857,
     );
     edge('completed', 'observe_end', '旁路通知', 'observation');
   } else if (chosen.id === 'length') {
@@ -691,8 +688,8 @@ export function createLoopOverview(
       '纯文本 length 已完整保存',
       4,
       '无工具调用且有非空文本，保存原 Model 输出；不是完成，也不撤销已经完成的工作。',
-      execution,
-      1240,
+      'packages/agent/src/execution/dispatch/model.ts',
+      213,
       { recordKind: 'model', raw: 'succeeded' },
     );
     edge('model', 'text_length', '文本达到输出上限：一种分支');
@@ -711,8 +708,8 @@ export function createLoopOverview(
       '截断工具批：零工具派发',
       1,
       'length 回复包含 tool calls 或没有有效文本时，不能证明参数完整，作为 stream_incomplete；这与纯文本续接互斥。',
-      execution,
-      1245,
+      'packages/agent/src/execution/dispatch/model.ts',
+      218,
     );
     edge('model', 'truncated', '含工具的 length：另一分支');
     add(
@@ -720,8 +717,8 @@ export function createLoopOverview(
       '确认失败后安全重试 Model',
       1,
       '只在原 Model 已持久 failed 且 incomplete 的边界后退避，再以新请求身份构造当前输入；不派发截断调用。',
-      runtime,
-      7526,
+      'packages/agent/src/runtime/loop-context.ts',
+      233,
     );
     edge('truncated', 'confirmed_retry');
     edge('confirmed_retry', 'context', '安全重试', 'return');
@@ -731,8 +728,8 @@ export function createLoopOverview(
       '模型暂时性技术故障',
       0,
       '只处理可安全重试的 Provider／流故障；权限拒绝、损坏记录与未知效果不因此获得重试资格。',
-      runtime,
-      7526,
+      'packages/agent/src/runtime/loop-context.ts',
+      233,
     );
     edge('model', 'failure');
     add(
@@ -740,8 +737,8 @@ export function createLoopOverview(
       '核原 Model failed + incomplete',
       1,
       '必须核原执行身份与已持久失败事实；关闭／发布未确认不是安全重试边界。',
-      runtime,
-      7531,
+      'packages/agent/src/runtime/loop-context.ts',
+      238,
       { recordKind: 'model', raw: 'failed' },
     );
     edge('failure', 'confirmed', '事实可确认');
@@ -750,8 +747,8 @@ export function createLoopOverview(
       '可取消退避并刷新请求',
       1,
       '同 Run 持续退避；新 requestId，重取输入与工具。受取消及 child 剩余期限约束，不以固定本地重试次数终止。',
-      runtime,
-      7558,
+      'packages/agent/src/runtime/loop-context.ts',
+      260,
     );
     edge('confirmed', 'backoff');
     edge('backoff', 'context', '当前输入／能力', 'return');
@@ -761,8 +758,8 @@ export function createLoopOverview(
       '按当前上下文尝试自动压缩',
       1,
       '压缩只改变模型窗口，不创建新Run；当前窗口开始不是任务开始。由当前真实消息与Sources构造低信任摘要，累计保留原任务和所有已完成代码／checkpoint身份、用户原有改动归属、未完成项与未知结果，不生成新授权或重放效果。',
-      runtime,
-      7242,
+      'packages/agent/src/runtime/compression.ts',
+      89,
     );
     const directModel = edges.find((item) => item.from === 'context' && item.to === 'model');
     if (directModel) directModel.label = '不需要压缩';
@@ -772,8 +769,8 @@ export function createLoopOverview(
       '核 freshness 后发布选中窗口',
       1,
       '原输入／来源须仍成立，中途新输入不能被旧摘要越过。保存准确覆盖关系和全任务累计checkpoint清单；通用回执模型入口已退役；仅沿上下文保留的准确引用使用现有允许的读取入口。必要原回执及引用均丢失时保持未知并报告证据不足，不新开阶段或重跑原操作。Shell缺逐文件前后像，累计git diff不能证明作者归属。',
-      runtime,
-      7158,
+      'packages/agent/src/runtime/compression.ts',
+      364,
     );
     edge('compress', 'publish', '压缩成功且通过核验');
     edge('publish', 'model', '用选中窗口构造输入');
@@ -785,8 +782,8 @@ export function createLoopOverview(
       '先登记整批来源请求',
       1,
       '完整回复后先按原声明顺序登记全部 source requests。各调用冻结自己的输入、来源与 bindings，再进入权限／资源／freshness 链。',
-      runtime,
-      7311,
+      'packages/agent/src/runtime/loop-context.ts',
+      185,
     );
     edge('model', 'requests', '完整 toolCalls');
     add(
@@ -834,8 +831,8 @@ export function createLoopOverview(
         '终止 Run 推进',
         4,
         '确认的终态写入成功时 Run failed；根取消则 cancelled。若 Store 连终态也写不成，只能保留不可确认事实，不能画成已有持久失败回执。',
-        runtime,
-        8052,
+        'packages/agent/src/runtime/execute-run.ts',
+        1797,
         { recordKind: 'run' },
       );
       edge('stop_batch', 'run_failed', '聚合并传播原错误');
@@ -844,8 +841,8 @@ export function createLoopOverview(
         'onRunEnd：只读观察',
         1,
         '在 finally 中发布已核实状态的旁路观察；非必达，不修补缺失回执，也不授予恢复或执行权限。',
-        runtime,
-        8087,
+        'packages/agent/src/runtime/execute-run.ts',
+        1857,
       );
       edge('run_failed', 'observe_end', '旁路通知', 'observation');
     } else {
@@ -870,8 +867,8 @@ export function createLoopOverview(
             : timeout
               ? '默认 3000ms 总预算涵准备、共享 Model FIFO 排队与实际调用。超时只形成 timeout_continue，结束本次语义审核等待并交工具正常策略；不额外缩减原请求 filesystem / network 范围，显式外写或 internet 仍受工具策略、原父子与宿主硬边界和独立人工要求约束，默认放行并由工具策略兜底，不伪造审核模型批准或越过硬边界；晚到审核不能覆盖已定超时。Shell Tool → Job 对同一语义复用原审核事实，最终派发仍核来源、权限与取消。'
               : '调用冻结原输入、Sources 和 bindings；顺序准入后核普通授权与资源，最终派发前 checkToolDecision 重核当前能力和来源。真实漂移不能复用旧决定；批内暂缓的 steer 不暗改旧输入。批准不是执行效果。',
-        denied || auto ? execution : admission,
-        denied || auto ? 1344 : 54,
+        denied || auto ? 'packages/agent/src/execution/dispatch/tool.ts' : admission,
+        denied || auto ? 85 : 54,
         {
           row: 10,
           ...(timeout
@@ -879,7 +876,7 @@ export function createLoopOverview(
                 implementation:
                   'Runtime.checkAutoOperation → finishAuthorizationCheck → resolveAutoAuthorization → final dispatch',
                 refs: [
-                  { path: runtime, line: 1217 },
+                  { path: 'packages/agent/src/runtime/authorization.ts', line: 34 },
                   {
                     path: 'packages/agent/src/storage/sqlite/authorization-policy-evidence.ts',
                     line: 378,
@@ -968,8 +965,8 @@ export function createLoopOverview(
           '用户 steer 排队',
           1,
           '等待整批前台调用，包括审批／资源等待。引导不停止原批次、不暗改参数，后台 child／Shell 不必先结束。',
-          runtime,
-          6724,
+          'packages/agent/src/runtime/execute-run.ts',
+          195,
           { row: 9 },
         );
         edge('requests', 'steer', '执行期间到达：独立输入', 'input');
@@ -978,8 +975,8 @@ export function createLoopOverview(
           '安全检查点接纳完整新输入',
           1,
           '全批收束后应用原 steer，并以独立原文和来源进入下一模型。最终派发／完成事务仍关闭输入竞态。',
-          runtime,
-          6843,
+          'packages/agent/src/runtime/execute-run.ts',
+          325,
         );
         edge('join', 'receive', '前台批次已结束');
         edge('steer', 'receive', '原 pending 输入');

@@ -144,8 +144,8 @@ test.skipIf(process.platform !== 'darwin')(
             const users = body.messages.filter((message) => message.role === 'user');
             console.log('native_title_request', JSON.stringify(users));
             expect(users).toEqual([{ role: 'user', content: 'write one real bundled file' }]);
-            const frame = (delta: unknown, finish_reason: string | null) =>
-              `data: ${JSON.stringify({ id: 'native-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+            const frame = (delta: unknown, finishReason: string | null) =>
+              `data: ${JSON.stringify({ id: 'native-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
             return new Response(
               `${frame({ content: 'File write' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
               { headers: { 'content-type': 'text/event-stream' } },
@@ -219,8 +219,8 @@ test.skipIf(process.platform !== 'darwin')(
               };
             }
             authorizationReviewCalls++;
-            const frame = (delta: unknown, finish_reason: string | null) =>
-              `data: ${JSON.stringify({ id: `native-review-${authorizationReviewCalls}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+            const frame = (delta: unknown, finishReason: string | null) =>
+              `data: ${JSON.stringify({ id: `native-review-${authorizationReviewCalls}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
             return new Response(
               frame({ content: JSON.stringify(answer) }, null) +
                 frame({}, 'stop') +
@@ -238,8 +238,8 @@ test.skipIf(process.platform !== 'darwin')(
             [100, 0],
             [100, 0],
           ][requests - 1]!;
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: `native-${requests}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }], ...(finish_reason ? { usage: { prompt_tokens: sample[0], completion_tokens: 4, total_tokens: sample[0]! + 4, prompt_tokens_details: { cached_tokens: sample[1] } } } : {}) })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: `native-${requests}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }], ...(finishReason ? { usage: { prompt_tokens: sample[0], completion_tokens: 4, total_tokens: sample[0]! + 4, prompt_tokens_details: { cached_tokens: sample[1] } } } : {}) })}\n\n`;
           return new Response(
             frame(
               probe

@@ -18,4 +18,4 @@ Status: implemented
 
 ## Consequences
 
-关联应用图标与候选在菜单呈现前取得，使用有限尺寸的显示数据。图标缺失时沿用同一图标位，避免菜单项移动。菜单复用可信浮层与共享菜单组件，继承[原工具栏决定](../simplification/2026-11-24-native-file-preview-toolbar.md)中正文几何和修改入口的约束。下载副本由用户管理。系统默认应用沿用桌面普通文档类型白名单。明确选择的关联应用由 Main 对当前扩展名和本机应用身份核验。一般项目文件的[打开应用设置](2026-12-10-desktop-file-application-discovery.md)与预览共用平台查询入口。交接行为与窗口验证见 [Desktop owner](../../../../apps/desktop/README.md#预览工具栏与修改请求)。
+关联应用图标与候选在菜单呈现前取得，使用有限尺寸的显示数据。图标缺失时沿用同一图标位，避免菜单项移动。菜单复用可信浮层与共享菜单组件，继承[原工具栏决定](../simplification/2026-11-24-native-file-preview-toolbar.md)中正文几何和修改入口的约束。下载副本由用户管理。系统默认应用沿用桌面普通文档类型白名单。明确选择的关联应用由 Main 对当前扩展名和本机应用身份核验。一般项目文件的[打开应用设置](2026-12-10-desktop-file-application-discovery.md)与预览共用平台查询入口。交接行为与窗口验证见 [Desktop owner](../../../../apps/desktop/docs/preview-and-plugins.md#预览工具栏与修改请求)。

@@ -93,8 +93,8 @@ for (const scenario of [
                 },
               })),
             };
-        const chunk = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const chunk = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           `${chunk(fragment, null)}${chunk({}, followup ? 'stop' : 'tool_calls')}data: [DONE]\n\n`,
           {

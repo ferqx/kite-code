@@ -28,4 +28,4 @@ Status: implemented
 
 ## Consequences
 
-插件安装依赖可用网络和磁盘。更新仍由安装记录和用户确认控制。Windows 复核覆盖 Git 拉取、缺少 Git 时用压缩包安装 Hyperframes、发现页的安装交互、真实浏览器工具及公开文档 MCP。验收边界见[桌面文档](../../../../apps/desktop/README.md#native-插件设置)和[服务文档](../../../../apps/service/README.md#agent-plugins-受管来源)。
+插件安装依赖可用网络和磁盘。更新仍由安装记录和用户确认控制。Windows 复核覆盖 Git 拉取、缺少 Git 时用压缩包安装 Hyperframes、发现页的安装交互、真实浏览器工具及公开文档 MCP。验收边界见[桌面文档](../../../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)和[服务文档](../../../../apps/service/README.md#agent-plugins-受管来源)。

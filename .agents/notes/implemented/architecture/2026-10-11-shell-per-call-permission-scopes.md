@@ -31,6 +31,6 @@ Status: implemented
 
 macOS 正式入口已验证工作区写入无人工卡、外部写入与联网独立批准/拒绝且审批前零效果、真实 Auto 拒绝与公开原因、三策略的固定危险拒绝及 Full 普通范围。正式权限类型、HTTP/IPC、持久控制、Client 和 CLI/TUI/Native 调用者只保三种策略；原严格场景迁到真实 Auto 的 ask_user 或确有人工要求的请求批准调用，安全断言保持。
 
-本次原完整默认回归通过，定向与完整证据、真实失败及必要修复见[实施进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11shell-三策略与旧模式退役)。当前合同归[产品手册](../../../../docs/handbook/features/tools-and-approvals.md)、[Service](../../../../apps/service/README.md)、[Jobs](../../../../packages/agent/src/jobs/README.md)和[Store](../../../../packages/agent/src/storage/README.md)。
+本次原完整默认回归通过，定向与完整证据、真实失败及必要修复见[实施进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11shell-三策略与旧模式退役)。当前合同归[产品手册](../../../../docs/handbook/features/tools-and-approvals.md)、[Service](../../../../apps/service/README.md)、[Jobs](../../../../packages/agent/src/jobs/README.md)和[Store](../../../../packages/agent/src/storage/README.md)。
 
 固定危险扫描不证明任意动态脚本完全安全，未知命令仍由系统范围约束，越界失败可能已有其他部分效果，不能扩权重放。Full 保 Runtime authority 与资产保护。Linux 使用同一范围源码和原生 CI 用例，实际内核执行尚未验证；Windows 正式 Shell backend 缺口继续失败关闭。RSS 真失败、完整观测缺项及 V1.3 阶段退出仍未闭合，剩余资格见[Jobs owner](../../../../packages/agent/src/jobs/README.md)。

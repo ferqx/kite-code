@@ -1,6 +1,6 @@
 # 私有 Runtime 观测源码
 
-当前状态：部分实施，来源扩展收束。按用户最新要求，本轮只处理正常运行、内存稳定及已定位源码修复，不继续系统采集或扩大观测类别；原失败、partial 和 unknown 不解除，完整资格仍未取得。准确范围归[当前执行范围](../../docs/plans/unified-agent-refactor-v1-progress.md#当前-goal-收尾范围2026-10-13)。
+当前状态：部分实施，来源扩展收束。按用户最新要求，本轮只处理正常运行、内存稳定及已定位源码修复，不继续系统采集或扩大观测类别；原失败、partial 和 unknown 不解除，完整资格仍未取得。准确范围归[当前执行范围](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#当前-goal-收尾范围2026-10-13)。
 
 本目录保存针对固定 [Bun 1.4.2 源码](https://github.com/oven-sh/bun/tree/744846f844374847c902b5e7fd59b4342a51ef99)的可审计补丁；它尚未进入正式安装、候选构建、默认测试运行时或发布资产。[补丁元数据](bun-1.4.2-resource-census.json)记录准确 base commit、SHA 与未覆盖范围，[补丁](bun-1.4.2-resource-census.patch)是实现的耐久副本，本机忽略的构建 checkout 不是唯一保存位置。补丁为零context格式，避免补丁空context前缀被误作源码尾随空格；只对元数据固定base使用 `git apply --unidiff-zero --check` 后应用。
 
@@ -16,4 +16,4 @@ Darwin 累计 task 的独立入口为 [coalition sampler](../../scripts/runtime/
 
 [Endpoint Security 能力入口](endpoint-security-probe.c)只创建／删除客户端、不订阅事件；当前普通 UID 实际得到 `ERR_NOT_PRIVILEGED`。用户随后要求停止过度采集，未执行的系统校准辅助脚本已删除，不再请求 root 会话或继续采集。完整出生 provider、ready／flush 与独立对账仍未实现；此能力检查不授任何完整出生资格。
 
-当前取舍见[观测来源决定](../../.agents/notes/proposed/architecture/2026-10-13-native-resource-census.md)，资格要求归[Runtime owner](../../docs/active/runtime-resilience-qualification.md)，实际结果与收束范围归[进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13原生观测源码与性能诊断收束)。
+当前取舍见[观测来源决定](../../.agents/notes/proposed/architecture/2026-10-13-native-resource-census.md)，资格要求归[Runtime owner](../../docs/active/runtime-resilience-qualification.md)，实际结果与收束范围归[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13原生观测源码与性能诊断收束)。

@@ -12,7 +12,7 @@ renderer 保存频率、时分与可选星期，不提交时区；封闭 IPC 拒
 
 旧绑定与宿主不同，或宿主系统时区改变时，按新时区重算下一次未来发生；不把转换前的时间解释成新时区的漏跑。同一绑定的睡眠／重开最新一次补跑、DST gap／overlap和未知运行阻止后继的规则保持。保存、容量校验及重算沿原私有库事务，失败保持原字节并拒绝继续按旧绑定派发。
 
-此决定补充并限定[原本地调度决定](2026-10-15-desktop-local-scheduled-tasks.md)的时钟和补跑适用范围。原普通会话执行、权限、稳定身份、冷恢复零重放、Store隔离和容量边界继续适用。当前产品与实现分别归[Desktop手册](../../../../docs/handbook/clients/desktop/README.md)和[Native owner](../../../../apps/desktop/README.md#native-定时任务)。
+此决定补充并限定[原本地调度决定](2026-10-15-desktop-local-scheduled-tasks.md)的时钟和补跑适用范围。原普通会话执行、权限、稳定身份、冷恢复零重放、Store隔离和容量边界继续适用。当前产品与实现分别归[Desktop手册](../../../../docs/handbook/clients/desktop/README.md)和[Native owner](../../../../apps/desktop/docs/background.md#native-定时任务)。
 
 ## Alternatives considered
 

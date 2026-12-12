@@ -82,7 +82,7 @@ worker用私有求值来源隔离批次：旧timer／Promise不能借后续批�
 
 固定 worker 使用 `node:repl`。顶层 await 拒绝可能分块写入诊断流。worker 在首个诊断块立即封住该批 API 派发，只收集当前事件循环内最多 2 KiB，再提取最多 512 UTF-8 字节的标准错误类型与消息；ANSI、代码帧、栈和任意拒绝对象不进入模型。无法提取时使用固定 `browser_executor_evaluation_failed`，不把不完整的 `Uncaught:` 当成完整原因；原结果帧和协议版本不变。[真实隔离执行器回归](../../../test/isolated/browser/executor.test.ts)核分块拒绝、后续批次恢复与隔离边界，整个文件19项111断言通过，不代替客户端流程。
 
-`browser.code_session` 复用原 process slot、Job 取消与绑定保留；独立代码进程由[原 Darwin owner](darwin-owner.ts)及同一 stdio guardian／coalition 监督，不新增 Agent Loop 或进程监督引擎。代码环境close只终止VM及当前在途子调用，不取消已绑定Browser Job。Browser Job通过受信Runtime来源沿有限父链绑定原Run，自己监督原任务结束／取消并准确stop／dispose；预览间隔不延迟该监督，on-demand不因此增加捕获。新Run在任何VM／process准入前调用Controller.prepareRun，等待旧终态Job的真实stop／dispose再复核，避免旧lease／引用和容量2自等待；原unknown拒绝替换。明确close／用户接管后，同Run不能重新acquire，新消息的新Run才可复用同页；纯VM故障不等于页面释放。代码停止不能把原网页unknown改成成功，也不靠只读onRunEnd补造资源释放。Main 原页面是否保留及真实租约状态归[Desktop owner](../../../../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)。
+`browser.code_session` 复用原 process slot、Job 取消与绑定保留；独立代码进程由[原 Darwin owner](darwin-owner.ts)及同一 stdio guardian／coalition 监督，不新增 Agent Loop 或进程监督引擎。代码环境close只终止VM及当前在途子调用，不取消已绑定Browser Job。Browser Job通过受信Runtime来源沿有限父链绑定原Run，自己监督原任务结束／取消并准确stop／dispose；预览间隔不延迟该监督，on-demand不因此增加捕获。新Run在任何VM／process准入前调用Controller.prepareRun，等待旧终态Job的真实stop／dispose再复核，避免旧lease／引用和容量2自等待；原unknown拒绝替换。明确close／用户接管后，同Run不能重新acquire，新消息的新Run才可复用同页；纯VM故障不等于页面释放。代码停止不能把原网页unknown改成成功，也不靠只读onRunEnd补造资源释放。Main 原页面是否保留及真实租约状态归[Desktop owner](../../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
 PNG 与 JPEG 采集共用在途 capture 集合；关闭证明等待截图读取、文件关闭和删除完成，取消后不交付迟到图片，文件关闭未知继续拒绝释放资源。
 
@@ -163,7 +163,7 @@ Chrome 仅设置 32 MiB disk cache／8 MiB media cache 参数，不承诺浏览�
 
 [扫描故障注入](../../../test/isolated/browser/native-resources.test.ts)用独立子进程的替身句柄核 ENOENT 竞态、EACCES／打开失败、目录与文件关闭结果未知、扫描停滞后的停止与资源保留。原生协议替身另核不支持平台在创建资源前拒绝、分片 UTF-8、损坏／多余响应、派发前连接失败与派发后写入失败的区别，以及迟到就绪／成功不能复活已取消操作。加速定时器只验证决策与状态，不证明真实 OS 时限、硬配额或平台实现。Desktop 替身回归核多轮接管、换会话后迟到回调、迟到帧和丢失成功响应后仅查询原命令；不将这些测试视为实机资格。 [A→B→A 联动回归](../../../../../apps/desktop/test/isolated/agent-browser-session-runtime.test.ts)连接真实 Runtime／SQLite、NativeExtensions 与 Observer，仅替换模型、浏览器 transport 和桥接端口；A 的导航尚在派发时切到 B，不取消 A 的操作或 Job，A 在后台完成后回到同一 browserId 读取原结果，且无重复启动／派发。
 
-[Service owner](../../../../../apps/service/README.md#受管-browser-默认装配)维护默认目录、禁用硬上限、恢复配置摘要与私有目录保护；[Native owner](../../../../../apps/desktop/README.md#agent-浏览器观察与人工操作)维护同一 Main 观察身份、隐藏与卸载、选择备注和准确命令结果查询。
+[Service owner](../../../../../apps/service/README.md#受管-browser-默认装配)维护默认目录、禁用硬上限、恢复配置摘要与私有目录保护；[Native owner](../../../../../apps/desktop/docs/conversation.md#agent-浏览器观察与人工操作)维护同一 Main 观察身份、隐藏与卸载、选择备注和准确命令结果查询。
 
 原云端阶段没有取得真实 Chrome／Electron 资格。2026-10-27 的 macOS 27.0.1／arm64、Bun1.4.2／Node22.21.1 本机隔离恢复基准为 `982db30e2cb692a0a499e20f0f6fffbc7ea35b16`（tree `72beb60ca455dc6d6580fb6524e074994bc2c62f`）。原实现先实测为 `browser_native_platform_unavailable`；随后增加上述 Darwin 接线。当前 Browser／Service／Desktop 的14个定向整文件57项、419个外层断言通过；Agent／Service／Desktop类型检查、Agent完整构建通过。原生Linux替身在Darwin上的短 canonical 临时目录及 proc-fd 模拟只修测试执行条件，不授予Linux原生资格。
 
@@ -171,7 +171,7 @@ Chrome 仅设置 32 MiB disk cache／8 MiB media cache 参数，不承诺浏览�
 
 Browser 目的的父进程正常退出（broker stdin EOF）及准确父进程 SIGKILL 另做真实 Chrome 验证：由一次 ps 父链快照取得有限的 broker／guardian／daemon／Chrome 后代 PID/birth，后续独立核对这些已观察成员消失及准确 launchd 注册缺失。这不是原 coalition 全部成员的独立终态枚举证明；实现实际调用 coalition stop，与该有限观测分开陈述。原 Runtime 已死亡，不能补造终态回执；两次会话目录保留，未由外部观察冒充 Runtime 已确认释放。
 
-共享guardian／Service／启动失败三个整文件最新18项220断言通过。MCP双会话孙进程存活断言此前两次失败，后续诊断与完整新文件通过；恢复提交的原guardian／launchd完整文件8项132断言也通过；另在同一原测试文件路径核未修改基线也是8项132断言通过，结束后原测试字节已恢复。原失败未删除、未降低断言，其间歇原因尚未定位，不能据最终通过断言原失败与改动无关。上述结果仍不证明Linux原生、Windows或正式安装制品；客户端真实模型与窗口的独立范围归[Desktop owner](../../../../../apps/desktop/README.md#agent-浏览器观察与人工操作)。没有真实账号网页登录、外部表单或凭据填写。
+共享guardian／Service／启动失败三个整文件最新18项220断言通过。MCP双会话孙进程存活断言此前两次失败，后续诊断与完整新文件通过；恢复提交的原guardian／launchd完整文件8项132断言也通过；另在同一原测试文件路径核未修改基线也是8项132断言通过，结束后原测试字节已恢复。原失败未删除、未降低断言，其间歇原因尚未定位，不能据最终通过断言原失败与改动无关。上述结果仍不证明Linux原生、Windows或正式安装制品；客户端真实模型与窗口的独立范围归[Desktop owner](../../../../../apps/desktop/docs/conversation.md#agent-浏览器观察与人工操作)。没有真实账号网页登录、外部表单或凭据填写。
 
 上述44／83断言、父死亡以及真实窗口／gpt-6-luna通过均发生在最后控制校验加严与共享内层EOF修正之前。截至v1审查包保存时，最终代码只取得mock／静态检查证据，真实复验尚未执行：一次过严broker字段检查安全拒绝后原Job保unknown，原准确guardian／daemon／coalition／label绑定未保存，目录保留；字段已纠正，但随后新实机启动被自动审批拒绝且没有重试。当前查不到原broker及Browser注册不能补造历史整树confirmed。共享内层修正对Shell／MCP也只取得fake通道回归，没有把此前间歇失败归因于本次发现。
 
@@ -182,7 +182,7 @@ Browser 目的的父进程正常退出（broker stdin EOF）及准确父进程 S
 同轮切换前一次snapshot使用browser_id及generation=??，被invalid_tool_arguments在派发前拒绝，模型正确修正后读取成功。driver把“全轮每个Tool都成功”作为总断言，因该已知失败退出1，未执行回A辅助画面或UI结束按钮；不将整脚本称为通过。只读独立校验确认用户要求的后台新动作／真实页面效果／任务完成主条件。随后Service正常关闭沿准确原Job取得cancel stopped、terminal supervision=ended及dispose；冷Job回执确认owned process-tree cleanup，17个采样身份absent、准确label113、目录为空，旧unknown未动。没有为补辅助步骤重开或重发模型。
 ## Native 共享页面候选
 
-[Native attachment](native.ts)只接受受信装配提供的短期单页loopback连接，公共Tool不接收CDP URL、target或Profile；固定provider接现有页面，不启动独立Chrome。Job拥有daemon/provider与租约，不拥有Main的共享renderer。原监督/未知保留/预算继续适用；[Controller](controller.ts)在确认handoff/resume前不更改控制权，共享页不重置viewport。默认非Native的独立Browser owner路径保持。新增[Controller回归](../../../test/isolated/browser/controller.test.ts)与[native假进程回归](../../../test/isolated/browser/native.test.ts)仅证明各自断言，不证明最终Native产品；部分交付边界见[Desktop owner](../../../../../apps/desktop/README.md#普通页面控制租约候选2026-10-27未发布)。
+[Native attachment](native.ts)只接受受信装配提供的短期单页loopback连接，公共Tool不接收CDP URL、target或Profile；固定provider接现有页面，不启动独立Chrome。Job拥有daemon/provider与租约，不拥有Main的共享renderer。原监督/未知保留/预算继续适用；[Controller](controller.ts)在确认handoff/resume前不更改控制权，共享页不重置viewport。默认非Native的独立Browser owner路径保持。新增[Controller回归](../../../test/isolated/browser/controller.test.ts)与[native假进程回归](../../../test/isolated/browser/native.test.ts)仅证明各自断言，不证明最终Native产品；部分交付边界见[Desktop owner](../../../../../apps/desktop/docs/browser.md#普通页面控制租约候选2026-10-27未发布)。
 
 ## 异步人工交接候选（未发布）
 
@@ -208,7 +208,7 @@ Browser 目的的父进程正常退出（broker stdin EOF）及准确父进程 S
 
 上述Runtime/SQLite回归在修复前分别复现恢复后读取失败没有补偿，以及Run结束后unknown被expired覆盖；新增存储失败、补偿未知、通知已知/未知、resolved回执丢失和重复回应负例后，完整文件27项160断言通过。该阶段无新Native/daemon/真实模型，未改变result.include来源、有限控制Action权限或Tool/Protocol版本。
 
-[Native全根回归](../../../../../apps/desktop/test/isolated/native-browser-async-root-runtime.test.tsx)现已按新合同贯通普通页面绑定、真实Main CallerJournal／Extension IPC、Service租约、同一Runtime与固定provider：原Run释放并正常final，新消息新Run复用同页、新Job／租约与快照后仅一次点击；ACK丢失、准入后切B的迟到回执、准入前切B拒绝及原Run取消仍在同一链路核实。Electron/daemon/传输I/O为内存替身，run.start由测试驱动走正常intake，不是正式Native/真实模型或Composer整条输入链资格；准确范围归[Desktop候选](../../../../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)。
+[Native全根回归](../../../../../apps/desktop/test/isolated/native-browser-async-root-runtime.test.tsx)现已按新合同贯通普通页面绑定、真实Main CallerJournal／Extension IPC、Service租约、同一Runtime与固定provider：原Run释放并正常final，新消息新Run复用同页、新Job／租约与快照后仅一次点击；ACK丢失、准入后切B的迟到回执、准入前切B拒绝及原Run取消仍在同一链路核实。Electron/daemon/传输I/O为内存替身，run.start由测试驱动走正常intake，不是正式Native/真实模型或Composer整条输入链资格；准确范围归[Desktop候选](../../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
 2026-10-28另以真实gpt-6-luna／low、普通Composer和隔离Native取得上述异步核心路径的实机切片：请求pending后原模型读取独立文件，人工继续Action实际准入后在B期间完成一次关联结果投递、新generation快照及一次业务点击，原A Run完成，原Browser Job正常停止；准确过程、模型快照、通知revision的wire字符串／SQLite整数冷核和仍缺的备注／硬件／资源资格由上述Desktop owner维护。新增全根回归分别验证提交前切走的零POST拒绝与已准入迟到ACK的B保持，不能把前者当作成功回应；原失败及unknown保留，Tool／Protocol版本和权限合同不变。
 

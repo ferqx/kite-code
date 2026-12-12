@@ -28,4 +28,4 @@ Electron Main 通过 `@kite-ai/agent/mcp-entry` 独立入口消费纯校验。�
 
 表单分别保留两类草稿，沿公共组件和透明侧栏布局。字段和值的校验、变量缺失与连接超时有有限提示；STDIO 首次 npx 安装可能超过原10秒握手，设置初始化改为有界60秒并保原取消。环境引用不冒充登录状态或授予 OAuth，移除来源不修改 OS 环境。
 
-Windows 已实际核 Node argv／cwd／变量、官方 memory MCP 的首次 npx 安装、工具目录和断开；HTTP 真实回环核私有变量进入 wire 且不进入持久记录。完整命令、证据及已有 Windows Source／Run 回归限制归[Service owner](../../../../apps/service/README.md#自定义-mcp-表单与启动配置)，UI证据归[Desktop owner](../../../../apps/desktop/README.md#native-mcp-完整设置)。本次结果不代表其他平台、完整 Run 或正式安装发布资格。
+Windows 已实际核 Node argv／cwd／变量、官方 memory MCP 的首次 npx 安装、工具目录和断开；HTTP 真实回环核私有变量进入 wire 且不进入持久记录。完整命令、证据及已有 Windows Source／Run 回归限制归[Service owner](../../../../apps/service/README.md#自定义-mcp-表单与启动配置)，UI证据归[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)。本次结果不代表其他平台、完整 Run 或正式安装发布资格。

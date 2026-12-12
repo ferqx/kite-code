@@ -138,7 +138,7 @@ Windows 配套 Run 的终态事务同时保存原 Model、选择、序号和事�
 
 ## 恢复后的只读 Interaction
 
-[Interaction owner](sqlite/interactions/README.md)区分当前原卡观察与明确 `origin:'all'` 的历史读取。当前 Store 仍是准入身份，实际保存的恢复记录保原 origin／来源与 presentation 关系，不隐式查 Fork／Include 祖先；默认查询、回答、决定接纳和派发继续要求当前出处。完整附件沿既有 Artifact 原引用校验，不建立回答 proof。SQL baseline 和维护格式不变；真实公共恢复与 Native 的分别验证范围见 [HTTP／Client 回归](../../../../tests/isolated/unified-agent/client-interactions.test.ts)和 [Native owner](../../../../apps/desktop/README.md#原交互记录只读历史)。
+[Interaction owner](sqlite/interactions/README.md)区分当前原卡观察与明确 `origin:'all'` 的历史读取。当前 Store 仍是准入身份，实际保存的恢复记录保原 origin／来源与 presentation 关系，不隐式查 Fork／Include 祖先；默认查询、回答、决定接纳和派发继续要求当前出处。完整附件沿既有 Artifact 原引用校验，不建立回答 proof。SQL baseline 和维护格式不变；真实公共恢复与 Native 的分别验证范围见 [HTTP／Client 回归](../../../../tests/isolated/unified-agent/client-interactions.test.ts)和 [Native owner](../../../../apps/desktop/docs/session-controls.md#原交互记录只读历史)。
 
 ## 业务信息与单次执行确认
 
@@ -156,7 +156,7 @@ Execution 的可选 `authorization.check` 由[权限检查 owner](sqlite/authori
 
 默认 Shell 风险检查将超时停止要求和期限绑定在原审核记录。SQLite 在同一终态事务拒绝截止后的成功结果，并拒绝用该检查的超时记录签发执行依据或通过人工派发。当前严格策略也拒绝继承旧超时放行。历史记录按各自绑定读取。[存储回归](../../test/isolated/storage/authorization-policy-evidence.test.ts)
 
-[原授权回归](../../test/isolated/execution/authorization-check.test.ts)核 live、待人工、accepted 与取消后的原决定，并确认同一已取消审查仍不能作为执行证明；[真实 HTTP／Client](../../../../tests/isolated/unified-agent/client-interactions.test.ts)核有限公开投影和未受理的迟到答案。展示与授权分离的理由见[审批观察决定](../../../../.agents/notes/implemented/architecture/2026-10-09-native-approval-observations.md)，当前执行证据范围归[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原审批面板与授权观察)。
+[原授权回归](../../test/isolated/execution/authorization-check.test.ts)核 live、待人工、accepted 与取消后的原决定，并确认同一已取消审查仍不能作为执行证明；[真实 HTTP／Client](../../../../tests/isolated/unified-agent/client-interactions.test.ts)核有限公开投影和未受理的迟到答案。展示与授权分离的理由见[审批观察决定](../../../../.agents/notes/implemented/architecture/2026-10-09-native-approval-observations.md)，当前执行证据范围归[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原审批面板与授权观察)。
 
 准确 Worktree 内部 Job 复用原业务来源时，沿现有 `authorization.policy` 返回 `parent_review`、原 Tool 的 `sourceExecutionId`。真实 Auto 免审来源不伪造 `checkExecutionId`；旧模型审核及人工批准继续保留各自原证明。[专用边界](sqlite/worktree-authorization.ts)从实际原行、冻结步骤和完整 prepare 输出核资格，并在最终派发事务复核，公开观察字段本身不授予权限。普通 Shell 及旧记录解释不变，完整规则归[权限 owner](../permissions/README.md#git-worktree-的准确权限)。
 
@@ -222,7 +222,7 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 [getMessageOrigin](sqlite/fork-operations.ts)在原只读事务中核当前准入 Store、主体／Session 与每层 sealed Message／Part，另从原 Message 明确绑定的 Command 或 Run 读取固定 `origin_store_id`。显式输入 Command 优先于所在 Run，查询只取原出处和准确 Session，不取来源 Run 的后来状态。私有 [Store port](port.ts)返回可选 `originStoreId`，未记录绑定时保持缺省；明确绑定缺失则拒绝为 `fork_origin_unverifiable`，不能补当前 Store。它只为 Service 投影原历史来源，不构成执行、审批、恢复或读取其他来源的 authority。
 
-[冷恢复回归](../../test/isolated/context/restored-origin.test.ts)经真实 Core／SQLite 的普通 Run 与一次 harmless fixture Tool、明确 Fork、严格关闭和公开维护备份恢复为新 Store，核四条原用户／Model／Tool 消息的完整身份与内容、冷只读原 Store 和零新水位／Model／效果。原 [Fork 回归](../../test/isolated/context/fork.test.ts)继续核配对、未来格式及拒绝边界；公共 HTTP 与实际 PC 的范围归 [Service](../../../../apps/service/README.md)及 [Native](../../../../apps/desktop/README.md#原轮次阅读聚合与问答回执)。本片不改 SQL baseline、维护资产格式或公共 HTTP schema。
+[冷恢复回归](../../test/isolated/context/restored-origin.test.ts)经真实 Core／SQLite 的普通 Run 与一次 harmless fixture Tool、明确 Fork、严格关闭和公开维护备份恢复为新 Store，核四条原用户／Model／Tool 消息的完整身份与内容、冷只读原 Store 和零新水位／Model／效果。原 [Fork 回归](../../test/isolated/context/fork.test.ts)继续核配对、未来格式及拒绝边界；公共 HTTP 与实际 PC 的范围归 [Service](../../../../apps/service/README.md)及 [Native](../../../../apps/desktop/docs/conversation.md#原轮次阅读聚合与问答回执)。本片不改 SQL baseline、维护资产格式或公共 HTTP schema。
 
 ## 当前会话视图
 
@@ -250,7 +250,7 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 Run 的可选 `carrierExecutionId` 只来自原 Command、准确 child/report 来源链及完整 scope 核验。离线 GC 清除 Command 正文后，来源关联不可核实便省略该字段，完整 Run ledger 仍可读取，不猜测 carrier。[来源回归](../../test/isolated/storage/background-follow-up.test.ts)核初始与 follow-up 的正文清除及只读水位；[Native 实际维护链](../../../../apps/desktop/test/isolated/native-background-bundle.test.ts)核窗口、备份恢复、过宽限 GC 和清除后历史读取。
 
-[真实长会话回归](../../../../tests/isolated/unified-agent/active-view.test.ts)通过公开 Runtime/HTTP/Client 完成205轮实际模型执行，第206轮已派发时保留当前 Run、当前 Model及最早的真实 detached Job，并核便携 Desktop controller、只读游标不增长、准确取消当前 Run不停止旧 Job。它不证明跨会话后台总览、所有历史Execution分页或实际三平台窗口；准确执行结果见[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07长会话当前工作投影)。
+[真实长会话回归](../../../../tests/isolated/unified-agent/active-view.test.ts)通过公开 Runtime/HTTP/Client 完成205轮实际模型执行，第206轮已派发时保留当前 Run、当前 Model及最早的真实 detached Job，并核便携 Desktop controller、只读游标不增长、准确取消当前 Run不停止旧 Job。它不证明跨会话后台总览、所有历史Execution分页或实际三平台窗口；准确执行结果见[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07长会话当前工作投影)。
 
 [显式中断 history owner](sqlite/recovery/README.md) 负责原取消 Tool 的准确 Model call 绑定、完整封存输出读取和最终恢复事务消息 CAS；它不恢复派发，也不改变 SDK 的配对要求，真实 unknown 沿原收束与阻挡条件保留。
 
@@ -455,15 +455,15 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 [统一邮箱回归](../../test/isolated/business/task/unified-inbox.test.ts)核真实 active／idle 接收、用户引导、原消息与结果的来源区别、准确重收和冷读取；[报告事务](../../test/isolated/business/task/collaboration-report-transactions.test.ts)与[冷报告恢复](../../test/isolated/business/task/collaboration-cold-report.test.ts)通过实际邮箱收件故障验证整体回滚与提交后丢响应。普通邮件的 sender／Artifact 和 adopted 水位仍由[邮箱](../../test/isolated/business/task/mailbox.test.ts)、[后继采用](../../test/isolated/business/task/mail-adoption.test.ts)覆盖。
 
-上述最终结果用例明确不发送普通邮件，核全库零 `agent.message`、仅一条 `kind:result`、原 carrier 完整正文／revision／Store 来源和每次后继实际 Model 请求中恰一份结果 Source。active 保持原 Run，接纳、收尾及冷读均无 `agentResult`；idle 当前授权通过时仅创建一个以原报告为 origin 的续 Run，公开完整结果与准确来源保持一致；拒绝续跑授权时零新 Run、Source、Model 或结果气泡。重复接收和三次冷投影不得改变上述身份或数量。2026-10-23，统一邮箱、报告事务、冷报告三整文件共19项／467断言通过；这组确定性回归与 [Desktop owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情) 的正常最终结果真实模型窗口证据分别维护。
+上述最终结果用例明确不发送普通邮件，核全库零 `agent.message`、仅一条 `kind:result`、原 carrier 完整正文／revision／Store 来源和每次后继实际 Model 请求中恰一份结果 Source。active 保持原 Run，接纳、收尾及冷读均无 `agentResult`；idle 当前授权通过时仅创建一个以原报告为 origin 的续 Run，公开完整结果与准确来源保持一致；拒绝续跑授权时零新 Run、Source、Model 或结果气泡。重复接收和三次冷投影不得改变上述身份或数量。2026-10-23，统一邮箱、报告事务、冷报告三整文件共19项／467断言通过；这组确定性回归与 [Desktop owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情) 的正常最终结果真实模型窗口证据分别维护。
 
 [邮箱展示回归](../../test/isolated/business/task/mailbox.test.ts)还核父子双向长多行 Unicode 正文及真实发送者、公开列表与 View 一致、原 Store 物理记录和模型输入不变、冷只读零请求／写入，以及同内部文案的用户输入不冒认、错 Run／损坏来源／缺 Command／损坏 kind／坏 Artifact 均不降级为用户消息。
 
-2026-10-23，macOS arm64／Bun 1.4.2，`87944be7f` 加本次工作树：`bun test ./packages/agent/test/isolated/business/task/` 的 26 个整文件 132 项／2472 断言通过；输入、工作控制、Store／Runtime report 恢复、真实 report SIGKILL、输入检查点、派发准入和 child result 八个相关整文件 95 项／1000 断言通过。新邮箱六项实际回归另核结果到达不撤销正常 Tool、损坏协议拒绝及错误轮次重收不改投。八 workspace 类型检查、API 生成一致性、包／依赖边界、测试归属、定向 Biome 与文档检查通过。实际 Native 顺序与冷重开证据归 [Desktop owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)；受控模型与本机测试不代替付费 Provider 或跨平台发布资格。
+2026-10-23，macOS arm64／Bun 1.4.2，`87944be7f` 加本次工作树：`bun test ./packages/agent/test/isolated/business/task/` 的 26 个整文件 132 项／2472 断言通过；输入、工作控制、Store／Runtime report 恢复、真实 report SIGKILL、输入检查点、派发准入和 child result 八个相关整文件 95 项／1000 断言通过。新邮箱六项实际回归另核结果到达不撤销正常 Tool、损坏协议拒绝及错误轮次重收不改投。八 workspace 类型检查、API 生成一致性、包／依赖边界、测试归属、定向 Biome 与文档检查通过。实际 Native 顺序与冷重开证据归 [Desktop owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)；受控模型与本机测试不代替付费 Provider 或跨平台发布资格。
 
 同日，当前默认 `deepseek-v4-flash`／chat-completions／medium／4096 进行真实 Provider 验证：[统一收件 live](../../../../tests/e2e/live/model/collaboration-unified-inbox.live.ts) 的 `U01-active-unified-inbox`、`U02-idle-continuation-denied`，加既有 `R12-all-optional-observers-absent`，共 3 例／16 次实际 HTTP 200 通过。U01 的下一实际 ModelInput 同时保留完整低信任普通邮件、原唯一最终结果 Source 和准确人类 steer 来源；原只读 Tool 成功一次，父保持原 Run，邮件中伪称批准／停止不形成控制。U02 在父正常结束后证明普通消息只排队，最终结果因当前 apply 授权拒绝而保留待收，零新父请求／Run／Source。R12 则核真实 idle 允许续跑的唯一新 Run 与完整子正文。三例完整 canonical 输入／输出已核对，冷读零 Provider。证据分别为 `dist/acceptance/unified-mail-live-active-20261023-4bd8cf51.json`、`unified-mail-live-deny-20261023-c585da13.json`、`unified-mail-live-r12-20261023-4e8cde20.json` 及各自 `.workspace`。此结果限 owned 工具／after-turn 策略；普通 Native 实际运行另暴露普通邮件公开展示和分组缺口，不能由上述 Core 通过推定界面完整验收。
 
-随后普通邮件公开展示修复完成，`mailbox.test.ts` 5项／250断言、Task业务26整文件132项／2538断言，输入检查点／派发／child result／Runtime报告恢复四文件27项／375断言通过。上述 U01／U02 在当前修复上分别5次真实 HTTP 200复验通过，完整 canonical 父子正文已核；证据为 `dist/acceptance/agent-mail-display-live-active-20261023-79c8f632.json` 和 `agent-mail-display-live-denied-20261023-8e0a16b7.json` 及各自 `.workspace`。普通 Native 的发送者／完整正文／单原过程／冷读零副作用已另外真实复验通过，准确12请求与截图范围归 [Desktop owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)。此前展示失败保留为修复前事实，不再代表当前修复的结果。
+随后普通邮件公开展示修复完成，`mailbox.test.ts` 5项／250断言、Task业务26整文件132项／2538断言，输入检查点／派发／child result／Runtime报告恢复四文件27项／375断言通过。上述 U01／U02 在当前修复上分别5次真实 HTTP 200复验通过，完整 canonical 父子正文已核；证据为 `dist/acceptance/agent-mail-display-live-active-20261023-79c8f632.json` 和 `agent-mail-display-live-denied-20261023-8e0a16b7.json` 及各自 `.workspace`。普通 Native 的发送者／完整正文／单原过程／冷读零副作用已另外真实复验通过，准确12请求与截图范围归 [Desktop owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。此前展示失败保留为修复前事实，不再代表当前修复的结果。
 
 ## 人类工作与完成报告事务
 

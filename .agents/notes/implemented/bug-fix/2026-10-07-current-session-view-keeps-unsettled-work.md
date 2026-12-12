@@ -23,4 +23,4 @@ unknown即使另有核实证明，也不由展示查询重写；原取消、阻�
 
 [真实长会话测试](../../../../tests/isolated/unified-agent/active-view.test.ts)通过公开Runtime/HTTP/Client、实际SQLite与fixture Model adapter，先启动唯一真实detached Job，再完成205轮并保持第206轮派发。公开视图及实际便携Desktop controller同时保留当前Run/Model和原Job；旧Run仍可按ID读取。只读游标/ACK和模型206／Job1计数保持，准确取消当前Run后旧Job仍running，正常所属服务退出及自有profile清理完成。
 
-较早unknown、冷恢复、真实Electron/PTY和三平台没有从这一有限fixture取得实际窗口资格。运行结果、独立审查、强制门禁、原完整默认和剩余阶段退出条件由[整体进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07长会话当前工作投影)维护。这个局部修复不声明完整历史分页、Native跨会话后台总览、默认可信Shell或V1.3整体完成。
+较早unknown、冷恢复、真实Electron/PTY和三平台没有从这一有限fixture取得实际窗口资格。运行结果、独立审查、强制门禁、原完整默认和剩余阶段退出条件由[整体进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07长会话当前工作投影)维护。这个局部修复不声明完整历史分页、Native跨会话后台总览、默认可信Shell或V1.3整体完成。

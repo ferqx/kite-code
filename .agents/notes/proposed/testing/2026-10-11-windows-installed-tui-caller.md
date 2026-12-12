@@ -10,7 +10,7 @@ Windows installed Terminal 的现有 qualification 只核 TUI help/version；POS
 
 私有文件已按 [原分角色决定](../architecture/2026-10-04-windows-private-and-workspace-scope-paths.md)迁入 Windows record 端口。新增 [installed caller](../../../../tests/fixtures/unified-agent/windows-installed-tui.qualification.ts)只消费 release job 准确 Terminal／Native 候选，同一稳定前门先独立选择、再登记 Native。固定原 candidate Bun driver 在创建前纳入原 Job，再创建真实 ConPTY；父只接受闭合有序 frame 和完整输出，成功要求自然退出、全部 EOF／Job0／严格 Close 及未请求 Terminate。
 
-当前已实现完整源码与 mandatory CI，Windows 尚未实际执行，故保 proposed。完整合同和预算归 [Terminal owner](../../../../apps/cli/docs/terminal-release.md#windows-installed-tui-正式调用者)，有限日志与失败归 [进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11windows-installed-tui-私有持久化与正式调用者)。
+当前已实现完整源码与 mandatory CI，Windows 尚未实际执行，故保 proposed。完整合同和预算归 [Terminal owner](../../../../apps/cli/docs/terminal-release.md#windows-installed-tui-正式调用者)，有限日志与失败归 [进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11windows-installed-tui-私有持久化与正式调用者)。
 
 客户端测试调试功能与 dev／prod 隔离后，该 installed caller 使用普通用户界面，不传测试诊断参数。正常界面自动读取完整正文，测试从原生终端解析缓冲核原全文与完成后的思考摘要；精确 ID 展示和 preview→Ctrl+O 读取过程由隔离 host fixture 验证，不能向正式前门重新加入公开测试开关。
 

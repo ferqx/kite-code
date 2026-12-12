@@ -10,11 +10,11 @@ Windows x64 宿主显式调用本模块时采用固定原生策略。Electron No
 
 使用期原祖先HANDLE现在显式请求FILE_TRAVERSE，使no-delete sharing真实生效；仅属性探针不充当持有期保护。实际文件读取、CREATE_NEW、短写/Flush、发布身份及关闭未知保原owner的合同保持，依据及真实改写/重命名反例归[原对象决定](../../../../.agents/notes/implemented/bug-fix/2026-10-17-windows-original-object-sharing.md)。
 
-2026-10-14 Windows本机已实际通过原private Profile／Worker／WAL／config／cold logs和unsafe ACL拒绝两项，但完整原文件仍有媒体发布错误87及普通Workspace配置写入失败；这里的scope支持仍是应满足的合同，不能据源码接口当作本机已通过。原命令、有限通过和剩余缺口见[本机证据](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-14windows-本机首次实际验证)。后文旧“未运行”描述对应原轮次，完整维护／发行资格继续未取得。
+2026-10-14 Windows本机已实际通过原private Profile／Worker／WAL／config／cold logs和unsafe ACL拒绝两项，但完整原文件仍有媒体发布错误87及普通Workspace配置写入失败；这里的scope支持仍是应满足的合同，不能据源码接口当作本机已通过。原命令、有限通过和剩余缺口见[本机证据](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-14windows-本机首次实际验证)。后文旧“未运行”描述对应原轮次，完整维护／发行资格继续未取得。
 
 New managed directories and coordination files are created with an owner-only protected descriptor. Directory inheritance gives SQLite-created WAL/SHM and configuration temporary files their private initial ACL. Existing objects are verified, never repaired into apparent safety. Verification rejects reparse paths, hardlinked files, foreign owners, null DACLs, additional ACEs, and unexpected rights. A live lock compares the original handle's volume/file identity to the current path and checks both ACLs. Concurrent creation may adopt only an already-existing object that passes the same verification.
 
-普通准入仍根据原 ACL 严格拒绝，既有 ACL 的维护须经单独的原用户授权。Windows Desktop 另有[用户明确选择的权限维护](../../../../apps/desktop/README.md#windows-数据权限预检与恢复)：仅原 current SID 私有对象的额外只读授权可在私有备份、原对象／快照复核和数据根排他 pin 后定点移除，不递归、不接 arbitrary descriptor，不修可写暴露。维护成功仍须重新通过这里的原私有政策；不能以 ACL 修复证明曾暴露给写入者的数据完整。
+普通准入仍根据原 ACL 严格拒绝，既有 ACL 的维护须经单独的原用户授权。Windows Desktop 另有[用户明确选择的权限维护](../../../../apps/desktop/docs/input-and-startup.md#windows-数据权限预检与恢复)：仅原 current SID 私有对象的额外只读授权可在私有备份、原对象／快照复核和数据根排他 pin 后定点移除，不递归、不接 arbitrary descriptor，不修可写暴露。维护成功仍须重新通过这里的原私有政策；不能以 ACL 修复证明曾暴露给写入者的数据完整。
 
 Public Profile and configuration leaves choose this backend by default. Trusted explicit injection remains possible, but the fixed native Worker/lock checks still apply. SQLite validates profile/database/WAL/SHM and profile metadata before opening and after initialization. Private Profile and coordination directories still require the fixed current-user DACL.
 

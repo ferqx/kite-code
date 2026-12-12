@@ -25,4 +25,4 @@ PromptEditor使用原生Textarea编辑原始字符串，Composer继续以draft/o
 
 输入与发送原文更直接，选择和撤销沿浏览器；输入区不再提供表格单元格、公式和代码专用编辑。Milkdown及旧Lexical专用依赖移除，消息安全限制、图表资源上限、流式及复制准入保持；没有工具或协议版本变化，也没有新增普通dev／prod测试入口。Native输入的13px字体和30px行高沿原内容主题。
 
-产品预期沿[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)，控件与样式沿[UI owner](../../../../packages/ui/README.md#markdown-提示词编辑)，执行过的回归、浏览器全过程、代码版本及未取得的Electron／Provider资格沿[Desktop owner](../../../../apps/desktop/README.md#markdown-与附件输入)。
+产品预期沿[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)，控件与样式沿[UI owner](../../../../packages/ui/README.md#markdown-提示词编辑)，执行过的回归、浏览器全过程、代码版本及未取得的Electron／Provider资格沿[Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。

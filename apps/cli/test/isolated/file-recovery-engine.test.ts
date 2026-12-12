@@ -5,11 +5,11 @@ import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { acquireProfileAccess, acquireProfileDataLock } from '@kite-ai/agent/profile-access';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { createFileRecoveryPort } from '../../host/file-recovery';
 import { openFileRecoveryJournal } from '../../host/file-recovery-intents';
+import { fileRecoveryProvider } from '../fixtures/file-recovery-provider';
 
 async function until<T>(read: () => Promise<T>, matches: (value: T) => boolean) {
   const deadline = Date.now() + 20000;
@@ -29,53 +29,7 @@ test('actual default file recovery engine seals both legs before POST and cold l
   writeFileSync(file, 'original bytes\r\n');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
-  let requests = 0;
-  const provider = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    async fetch(request) {
-      const body = (await request.json()) as { messages: { role: string; content: string }[] };
-      const n = requests++;
-      const result = body.messages.filter((m) => m.role === 'tool').at(-1);
-      const read = n === 1 && result ? taskQualityPresentedRead(result.content) : undefined;
-      if (n === 1 && read?.path !== 'original.txt') throw Error('actual_file_read_result_invalid');
-      const call =
-        n === 0
-          ? { name: 'read_file', input: { path: 'original.txt', max_lines: 1000 } }
-          : n === 1
-            ? {
-                name: 'write_file',
-                input: {
-                  path: 'original.txt',
-                  content: 'actual changed bytes\r\n',
-                  base_ref: read!.baseRef,
-                },
-              }
-            : null;
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: `actual-${n}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-      return new Response(
-        frame(
-          call
-            ? {
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: `call-${n}`,
-                    type: 'function',
-                    function: { name: call.name, arguments: JSON.stringify(call.input) },
-                  },
-                ],
-              }
-            : { content: 'completed' },
-          null,
-        ) +
-          frame({}, call ? 'tool_calls' : 'stop') +
-          'data: [DONE]\n\n',
-        { headers: { 'content-type': 'text/event-stream' } },
-      );
-    },
-  });
+  const provider = fileRecoveryProvider();
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
@@ -218,14 +172,14 @@ test('actual default file recovery engine seals both legs before POST and cold l
       expect((await client.getView(done.fork!.request.newSessionId)).session.id).toBe(
         done.fork!.request.newSessionId,
       );
-      expect(requests).toBe(3);
+      expect(provider.calls()).toBe(3);
     } finally {
       journal.close();
       access.lock.release();
     }
   } finally {
     await service.close();
-    provider.stop(true);
+    provider.stop();
     rmSync(root, { recursive: true, force: true });
   }
 }, 40000);

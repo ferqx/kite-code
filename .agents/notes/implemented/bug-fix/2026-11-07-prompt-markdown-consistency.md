@@ -23,4 +23,4 @@ Native投递占位和已保存inline正文使用同一组件分支；已核实�
 
 ## Consequences
 
-输入身份与稳定展示key只用于DOM关联，不替代真实消息、读取或操作资格。早一轮限制用户消息扩展以匹配Lexical输入的后果已失效，当前输入仅编辑原文、用户与Agent共用完整Markdown的规则以[最新决定](2026-11-07-plain-prompt-markdown-messages.md)及[UI owner](../../../../packages/ui/README.md#markdown-提示词编辑)为准；输入接管及浏览器证据沿[Desktop owner](../../../../apps/desktop/README.md#markdown-与附件输入)，产品预期沿[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)。原[扩展内容决定](../architecture/2026-10-22-desktop-markdown-content.md)的安全理由继续适用。
+输入身份与稳定展示key只用于DOM关联，不替代真实消息、读取或操作资格。早一轮限制用户消息扩展以匹配Lexical输入的后果已失效，当前输入仅编辑原文、用户与Agent共用完整Markdown的规则以[最新决定](2026-11-07-plain-prompt-markdown-messages.md)及[UI owner](../../../../packages/ui/README.md#markdown-提示词编辑)为准；输入接管及浏览器证据沿[Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)，产品预期沿[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)。原[扩展内容决定](../architecture/2026-10-22-desktop-markdown-content.md)的安全理由继续适用。

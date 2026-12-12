@@ -70,6 +70,7 @@ function gate() {
   });
   return { promise, resolve };
 }
+const skills = ['alpha', 'beta', 'ambiguous-a', 'ambiguous-b'];
 async function fixture() {
   const base = join(root, randomUUID());
   privateDirectory(base);
@@ -96,8 +97,8 @@ async function fixture() {
       ) {
         titleCalls++;
         expect(body.tools ?? []).toEqual([]);
-        const chunk = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const chunk = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           `${chunk({ content: 'Shared run' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
@@ -226,7 +227,6 @@ async function fixture() {
   cleanups.add(close);
   try {
     privateDirectory(profile.profilePath);
-    const skills = ['alpha', 'beta', 'ambiguous-a', 'ambiguous-b'];
     for (const id of skills) {
       const directory = join(base, 'skills', id);
       mkdirSync(join(directory, 'scripts'), { recursive: true });
@@ -596,7 +596,17 @@ nativeTest(
       expect(facts(configs[1]!.config_json).map((item: { id: string }) => item.id)).toEqual([
         'beta',
       ]);
-      expect(facts(configs[2]!.config_json)).toHaveLength(4);
+      // Default discovery also includes bundled skills. Verify every configured
+      // entry by ID and the original file digest, independently of the bundle.
+      const defaults = facts(configs[2]!.config_json);
+      for (const id of skills) {
+        expect(defaults.filter((item: { id: string }) => item.id === id)).toEqual([
+          expect.objectContaining({
+            id,
+            version: hash(readFileSync(join(f.base, `skills/${id}/SKILL.md`))),
+          }),
+        ]);
+      }
       expect(inspectProcess(f.bootstrap.pid, f.bootstrap.processStartIdentity)).toBe('alive');
       expect(existsSync(join(f.base, 'script-effect'))).toBe(false);
     } finally {

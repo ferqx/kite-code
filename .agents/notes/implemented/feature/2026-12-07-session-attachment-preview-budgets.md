@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-已保存附件从消息卡按准确来源打开。本机引用沿原路径授权，上传副本通过流式校验取得精确原件。文本与表格使用有界窗口，已保存 PDF 由配对服务按原引用生成页图，普通 ZIP 使用二进制文件提示。实现、适用范围和回归入口在 [Desktop owner](../../../../apps/desktop/README.md#markdown-与附件输入)。
+已保存附件从消息卡按准确来源打开。本机引用沿原路径授权，上传副本通过流式校验取得精确原件。文本与表格使用有界窗口，已保存 PDF 由配对服务按原引用生成页图，普通 ZIP 使用二进制文件提示。实现、适用范围和回归入口在 [Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。
 
 ## Alternatives considered
 

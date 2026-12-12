@@ -30,7 +30,7 @@ Status: implemented
 
 普通文字不再随字数积累DOM包装，样式和Highlight数量只覆盖尚未完成的短时动画。绘制层能力不足时渐显降级为直接显示，但完整正文、布局、权限和复制语义不降级。`appendData`的命令式范围只限固定span中的一个Text节点，不允许其他来源写入或改变Markdown结构；格式空白不能被包进table／list容器。
 
-范围包含共享桌面正文渐显，以及Native／Web共用自动正文读取的未完成提示，不改变Service消息、模型调用、工具、定时任务或会话持久化。验证与环境归[UI owner](../../../../packages/ui/README.md#markdown-消息内容)及[Desktop owner](../../../../apps/desktop/README.md#会话消息渲染验证)，不由本记录推导安装版或其他平台资格。
+范围包含共享桌面正文渐显，以及Native／Web共用自动正文读取的未完成提示，不改变Service消息、模型调用、工具、定时任务或会话持久化。验证与环境归[UI owner](../../../../packages/ui/README.md#markdown-消息内容)及[Desktop owner](../../../../apps/desktop/docs/conversation.md#会话消息渲染验证)，不由本记录推导安装版或其他平台资格。
 
 ## 2026-10-27：保持逐字契约的范围与绘制批次修复
 

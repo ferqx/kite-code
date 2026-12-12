@@ -20,4 +20,4 @@ Service 仅对 OpenCode Go 的现行准确订阅地址追加真实客户端标�
 
 ## Consequences
 
-用户只在桌面选择预设，TUI 与 CLI 继续读取同一用户配置，Web 保持只读。套餐余额、计费和支持名单由服务商决定。参数、限制和操作见[产品手册](../../../../docs/handbook/features/models-and-configuration.md#服务商预设与套餐)，实际设置和模型请求的验证入口归 [Desktop](../../../../apps/desktop/README.md#native-provider-与下一次模型选择)和 [Service](../../../../apps/service/README.md)。
+用户只在桌面选择预设，TUI 与 CLI 继续读取同一用户配置，Web 保持只读。套餐余额、计费和支持名单由服务商决定。参数、限制和操作见[产品手册](../../../../docs/handbook/features/models-and-configuration.md#服务商预设与套餐)，实际设置和模型请求的验证入口归 [Desktop](../../../../apps/desktop/docs/planning-and-settings.md#native-provider-与下一次模型选择)和 [Service](../../../../apps/service/README.md)。

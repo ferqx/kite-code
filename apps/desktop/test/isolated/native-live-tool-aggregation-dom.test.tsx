@@ -11,23 +11,10 @@ import type {
   NativeState,
 } from '../../src/native-bridge';
 import { backgroundItem } from '../background-item.fixture';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-const bootstrap = new JSDOM('<div></div>', { pretendToBeVisual: true });
-const globals = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, globals);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 const raw = 'PRIVATE_RAW_RECEIPT_SENTINEL';
 function tool(index: number, overrides: Partial<Execution> = {}): Execution {

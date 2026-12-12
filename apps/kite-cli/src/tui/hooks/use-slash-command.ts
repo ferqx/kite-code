@@ -2,7 +2,7 @@ import type { AgentPhase, SkillManifest, SkillScanOptions } from '@kite-ai/runti
 import type { Dispatch } from 'react';
 import { useCallback } from 'react';
 import type { Action } from '../reducers/actions';
-import { SLASH_COMMAND_DEFS } from './useSlashSuggestions';
+import { SLASH_COMMAND_DEFS } from './use-slash-suggestions';
 
 export type SlashAction =
   | { type: 'effort' }

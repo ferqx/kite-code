@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { desktopStyles } from '../../../../packages/ui/test/desktop-styles.fixture';
 import { decodeNativeRequest } from '../../electron/native-ipc';
 import {
   officeChromeCss,
@@ -175,10 +176,7 @@ test('isolated Office IPC rejects hidden generic attachments and ordinary draft 
 // The sandbox cannot load app styles or fonts. Pin its small static palette to the
 // actual shared light tokens and the desktop content-frame dark overrides.
 test('isolated Office chrome follows the client palette and platform font without external assets', () => {
-  const shared = readFileSync(
-    new URL('../../../../packages/ui/src/desktop/style.css', import.meta.url),
-    'utf8',
-  );
+  const shared = desktopStyles();
   const desktop = readFileSync(
     new URL('../../src/native-content-theme.css', import.meta.url),
     'utf8',
@@ -227,7 +225,8 @@ test('isolated Office chrome follows the client palette and platform font withou
       darkValue('composer-border-color') +
       ')',
   );
-  expect(officeChromeCss).toContain(`--office-font: ${value(shared, 'font-ui')};`);
+  expect(value(officeChromeCss, 'font-ui')).toBe(value(shared, 'font-ui'));
+  expect(value(officeChromeCss, 'office-font')).toBe('var(--font-ui)');
   expect(officeChromeCss).toContain('prefers-color-scheme: dark');
   expect(officeRequestHtml).not.toMatch(/<script|<link|url\(/i);
   expect(officeRequestHtml).toContain(`border-radius:${value(shared, 'radius')}`);

@@ -22,7 +22,7 @@ Native 两页的身份由 Store／连接 generation 决定，会话选择与工�
 
 准确停止本 owner 已持有的连接不依赖来源文件继续存在或配置可读。GET 保安全失效行和清理观察，Native 对这种已观察连接只开放 disconnect，普通错误及其他写入门禁保持。原申请的停止须明确记录并等待真实证明，未知仍保 owner；不能把删除来源当作进程已停止，也不能为了停止而重新授予连接／配置权。
 
-本决定部分替代[原 Native MCP 设置](2026-10-07-native-mcp-settings-and-original-records.md)与[原 Skills 目录](2026-10-07-native-readonly-skill-catalogue.md)的当前 Session 页面绑定；原请求身份、未知不重发、完整读取、业务执行权限与历史恢复理由仍适用。当前行为及证据分别归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)、[Native owner](../../../../apps/desktop/README.md#native-mcp-完整设置)和[Service owner](../../../../apps/service/README.md)。
+本决定部分替代[原 Native MCP 设置](2026-10-07-native-mcp-settings-and-original-records.md)与[原 Skills 目录](2026-10-07-native-readonly-skill-catalogue.md)的当前 Session 页面绑定；原请求身份、未知不重发、完整读取、业务执行权限与历史恢复理由仍适用。当前行为及证据分别归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)、[Native owner](../../../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)和[Service owner](../../../../apps/service/README.md)。
 
 ## Alternatives considered
 

@@ -216,8 +216,8 @@ else throw Error('owned_credential_operation_invalid');
                     },
                   ],
                 };
-            const frame = (delta: unknown, finish_reason: string | null) =>
-              `data: ${JSON.stringify({ id: 'owned-model', object: 'chat.completion.chunk', model: 'owned-mcp-model', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+            const frame = (delta: unknown, finishReason: string | null) =>
+              `data: ${JSON.stringify({ id: 'owned-model', object: 'chat.completion.chunk', model: 'owned-mcp-model', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
             return new Response(
               `${frame(delta, null)}${frame({}, done ? 'stop' : 'tool_calls')}data: [DONE]\n\n`,
               { headers: { 'content-type': 'text/event-stream' } },

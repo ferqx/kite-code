@@ -14,13 +14,13 @@ Status: implemented
 
 原 Git 十五秒 deadline、stdout／stderr 各1 MiB、严格 UTF-8、分支身份／保护根／活动任务／脏文件守卫保持；editor 原十秒及准确当前项目普通文件、封闭 editor 枚举、原 frame 门禁保持。timeout、启动错误或输出超限保首次 failure，实际 close 才结算；kill false／throw 仍等待，不伪造清理成功或用迟到 exit0覆盖失败。直接 ChildProcess handle 自身绑定真实启动，不按数值 PID发现或清理任意进程。
 
-范围仅为 Main 直接拥有的 Git 和编辑器交接 helper。系统交接的编辑器应用属于 external，不由名称扫描或强杀；该边界不构成任意 Git 后代、全部 Runtime census、Bun counters 或 RSS 稳定性资格。当前实现／验证归 [Native owner](../../../../apps/desktop/README.md#原窗口关闭与退出收尾)，准确执行归[本轮进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10native-普通用户操作的所属-helper-收尾)。
+范围仅为 Main 直接拥有的 Git 和编辑器交接 helper。系统交接的编辑器应用属于 external，不由名称扫描或强杀；该边界不构成任意 Git 后代、全部 Runtime census、Bun counters 或 RSS 稳定性资格。当前实现／验证归 [Native owner](../../../../apps/desktop/docs/input-and-startup.md#原窗口关闭与退出收尾)，准确执行归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10native-普通用户操作的所属-helper-收尾)。
 
 2026-10-12 补充：Main 在开始退出及取消退出时沿原固定 channel 发闭合生命周期通知。renderer 用私有 epoch 撤销旧状态、全局目录、选择和草稿读取的展示归属，暂停自动刷新；取消后沿同一 generation 恢复读取和原草稿。正在选择时的暂空输入不覆盖原缓存。资源仍由原 Caller 和 Main 顺序收束，通知没有提前 detach／close 或新业务 authority；已提交 mutation 的未知结果不纳入只读失效。
 
 2026-12-01 补充：[桌面 Git Worker](../architecture/2026-11-09-visible-workspace-diff-refresh.md) 持有 Git 的原生进程句柄和工作区监听。编辑器 launcher 沿用 Main 所属的进程 owner。Caller 关闭同时等待 Worker 退出和 Main helper 收束，以上实际 close、首次错误与外部应用边界继续适用。
 
-2026-12-10 补充 Windows VS Code 交接。当前 Explorer 桌面负责启动编辑器，Kite 只负责限时的交接 helper。普通 URI 和超长路径走同一进程边界。原来源校验、VS Code 的窗口选择及文件确认继续适用。 [Desktop owner](../../../../apps/desktop/README.md#原消息文件路径与常规摘要)
+2026-12-10 补充 Windows VS Code 交接。当前 Explorer 桌面负责启动编辑器，Kite 只负责限时的交接 helper。普通 URI 和超长路径走同一进程边界。原来源校验、VS Code 的窗口选择及文件确认继续适用。 [Desktop owner](../../../../apps/desktop/docs/conversation.md#原消息文件路径与常规摘要)
 
 系统默认应用、浏览器、工作区文件夹和终端后续复用同一 Windows 交接。终端接收原文件目录，系统外链与默认应用由 Main 收束交接 helper。会话拥有的编辑器与终端 helper 沿 Caller 生命周期收束。 [共享 Windows 交接](../../../../apps/desktop/electron/windows-desktop-shell.ts)
 
@@ -38,4 +38,4 @@ Status: implemented
 
 默认 Git 与 editor 的无所属 spawn／提前失败路径退役，有限错误与完整用户入口保持。close 未到会进入原退出等待，不能提前释放依赖 lease；用户明确强退仍是结果待核实。真实 Node 测试沿实际 Caller 关闭核原 child close 和双 EOF，编辑器 executable 仅替换为本任务隔离 child，不操作个人应用或冒称 OS 编辑器窗口通过。原会话、文件目标与源码外完整窗口分别保原业务／冷读／双锁范围；完整阶段及平台条件仍独立满足。
 
-退出误报修复保留两秒检查和使用权释放门禁；后续[退出决定](2026-10-22-single-confirmation-exit.md)明确窗口先销毁、后台清理，不追加异常提示或以二十秒强杀。原读取归属 DOM 的八项断言与新增退出／取消检查、原完整窗口分别验证展示和资源边界，历史红绿归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-12native-退出期间操作未完成误报)。这些有限结果不授整个 Runtime 资源观测、RSS 或 Win/Linux 资格。
+退出误报修复保留两秒检查和使用权释放门禁；后续[退出决定](2026-10-22-single-confirmation-exit.md)明确窗口先销毁、后台清理，不追加异常提示或以二十秒强杀。原读取归属 DOM 的八项断言与新增退出／取消检查、原完整窗口分别验证展示和资源边界，历史红绿归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-12native-退出期间操作未完成误报)。这些有限结果不授整个 Runtime 资源观测、RSS 或 Win/Linux 资格。

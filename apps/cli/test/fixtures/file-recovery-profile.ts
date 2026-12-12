@@ -13,17 +13,11 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import type { CLIServiceArtifact } from '../../host';
 import { buildOwnedDaemon } from './daemon-host-build';
-
-function readToolBaseline(content: string) {
-  const actual = taskQualityPresentedRead(content);
-  if (actual?.path !== 'original.txt') throw Error('actual_file_read_result_invalid');
-  return actual.baseRef;
-}
+import { fileRecoveryProvider } from './file-recovery-provider';
 
 async function until<T>(read: () => Promise<T>, matches: (value: T) => boolean) {
   const deadline = Date.now() + 20000;
@@ -49,51 +43,7 @@ export async function fileRecoveryProfile(input: { secondMutation?: boolean } = 
   writeFileSync(join(profile.profilePath, 'ui/preferences.jsonc'), '{"language":"en-US"}', {
     mode: 0o600,
   });
-  let requests = 0;
-  const provider = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    async fetch(request) {
-      const body = (await request.json()) as { messages: { role: string; content: string }[] };
-      const n = requests++;
-      const read = body.messages.filter((m) => m.role === 'tool').at(-1);
-      const call =
-        n === 0 || (input.secondMutation && n === 3)
-          ? { name: 'read_file', input: { path: 'original.txt', max_lines: 1000 } }
-          : n === 1 || (input.secondMutation && n === 4)
-            ? {
-                name: 'write_file',
-                input: {
-                  path: 'original.txt',
-                  content: n === 1 ? 'actual changed bytes\r\n' : 'later actual Run bytes\r\n',
-                  base_ref: readToolBaseline(read!.content),
-                },
-              }
-            : null;
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: `actual-${n}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-      return new Response(
-        frame(
-          call
-            ? {
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: `call-${n}`,
-                    type: 'function',
-                    function: { name: call.name, arguments: JSON.stringify(call.input) },
-                  },
-                ],
-              }
-            : { content: 'completed' },
-          null,
-        ) +
-          frame({}, call ? 'tool_calls' : 'stop') +
-          'data: [DONE]\n\n',
-        { headers: { 'content-type': 'text/event-stream' } },
-      );
-    },
-  });
+  const provider = fileRecoveryProvider(input.secondMutation);
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
@@ -189,15 +139,15 @@ export async function fileRecoveryProfile(input: { secondMutation?: boolean } = 
       profile,
       file,
       artifact,
-      calls: () => requests,
+      calls: provider.calls,
       close() {
-        provider.stop(true);
+        provider.stop();
         rmSync(root, { recursive: true, force: true });
       },
     };
   } catch (error) {
     await service.close();
-    provider.stop(true);
+    provider.stop();
     rmSync(root, { recursive: true, force: true });
     throw error;
   }

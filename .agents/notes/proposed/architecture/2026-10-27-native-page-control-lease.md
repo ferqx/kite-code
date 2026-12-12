@@ -16,7 +16,7 @@ Main继续拥有最多8个普通页面、真实输入、历史和内存session�
 
 固定装饰代码在实际页的独立world中绘制pointer-events:none的光标与蓝色内阴影；位置来自已实际派发的有效页/nav坐标，无目标框、随机路径或持续磁盘轨迹。蓝光只反映Main确认的控制租约，不能用来授权操作。网页可干扰DOM，因此呈现也不作为安全证明。
 
-当前后端与Native输入屏障/显式接管/跨会话恢复已有待审代码和跨层mock；普通tab根组件/冻结注释与持久人工Question诊断已有mock；pending requestId异步回复与主动接管已有真实Runtime/SQLite mock，真实Native输入互斥资格仍待完成。主路径与资格归[Desktop owner](../../../../apps/desktop/README.md#普通页面控制租约候选2026-10-27未发布)。原[侧栏隔离决定](../../implemented/architecture/2026-10-20-sidebar-browser-isolation.md)的页面隔离、无preload、内存session与界限仍有效，其“切会话销毁所有网页”将只在统一接线后按租约保留范围调整，尚未整体替代。
+当前后端与Native输入屏障/显式接管/跨会话恢复已有待审代码和跨层mock；普通tab根组件/冻结注释与持久人工Question诊断已有mock；pending requestId异步回复与主动接管已有真实Runtime/SQLite mock，真实Native输入互斥资格仍待完成。主路径与资格归[Desktop owner](../../../../apps/desktop/docs/browser.md#普通页面控制租约候选2026-10-27未发布)。原[侧栏隔离决定](../../implemented/architecture/2026-10-20-sidebar-browser-isolation.md)的页面隔离、无preload、内存session与界限仍有效，其“切会话销毁所有网页”将只在统一接线后按租约保留范围调整，尚未整体替代。
 
 首次使用不能仅依靠测试预arm。当前增量候选把具体页面／登录状态授权放在原browser.open Tool的持久Question中、创建Job之前；Main先保留原目标与选择stamp，明确允许后commit许可，原Job核父链一次消费。缺页在接受后才创建空白页；拒绝、取消和迟到回答不自动接管。提交丢ACK只inspect原requestId，未知保留；记录使用executable绑定原Store并排除fork来源。已有手动授权仍直接固定原页使用，Tool／Protocol版本不变。产品范围与当前替身验证归Desktop owner；整篇仍为部分实施的proposed，不以此增量宣称发布资格。 获准的新页面还须先完成本地空白文档初始化，已有未导航空页在acquiring复用同一Promise；只构造WebContentsView不足以保证固定provider需要的renderer/DOM。已有HTTP页面不额外导航，未授权前不初始化；实际故障和新资格分别保留在owner证据。 原Question身份可沿NativeCaller同一次selection的只读刷新缓存继续核对；这不提供renderer写入就绪资格。私有grantScope独立保留真实失联、权限失败、ABA、子会话和删除守卫，避免把普通刷新缺少新权限投影误判为选择丢失。
 

@@ -33,11 +33,11 @@ import FirstRunFlow from './components/first-run/FirstRunFlow';
 import InputLine from './components/InputLine';
 import WorkspaceTrustGate from './components/WorkspaceTrustGate';
 import { createTuiExitCoordinator } from './exit-coordinator';
-import { useMcpController } from './hooks/useMcpController';
-import { type RewindDeps, useRewindCheckpoints, useRunRewind } from './hooks/useRewindHandler';
-import { useSkillsLoader } from './hooks/useSkillsLoader';
-import { useSlashCommand } from './hooks/useSlashCommand';
-import type { SlashSuggestionData } from './hooks/useSlashSuggestions';
+import { useMcpController } from './hooks/use-mcp-controller';
+import { type RewindDeps, useRewindCheckpoints, useRunRewind } from './hooks/use-rewind-handler';
+import { useSkillsLoader } from './hooks/use-skills-loader';
+import { useSlashCommand } from './hooks/use-slash-command';
+import type { SlashSuggestionData } from './hooks/use-slash-suggestions';
 import { detectTuiDeviceLocale, I18nProvider, resolveTuiLanguage, useI18n } from './i18n';
 import { isTuiRunActive } from './presentation/selectors';
 import {

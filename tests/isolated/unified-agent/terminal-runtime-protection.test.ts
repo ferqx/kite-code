@@ -107,8 +107,8 @@ test('actual candidate default paired and daemon children protect closure and re
         const body = (await request.json()) as { messages: unknown[] };
         messages.push(body.messages);
         const call = calls[messages.length - 1];
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'protection', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'protection', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         const delta = call
           ? {
               tool_calls: [

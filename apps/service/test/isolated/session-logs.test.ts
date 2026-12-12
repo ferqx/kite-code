@@ -373,8 +373,8 @@ test('default paired main exposes actual Model logs and complete original >64KiB
     port: 0,
     async fetch(request) {
       requests.push((await request.json()) as Record<string, unknown>);
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'actual-logs-model', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'actual-logs-model', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         frame({ content: 'ACTUAL_LOGS_DONE' }, null) + frame({}, 'stop') + 'data: [DONE]\n\n',
         { headers: { 'content-type': 'text/event-stream' } },

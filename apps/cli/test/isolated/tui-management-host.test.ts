@@ -121,8 +121,8 @@ test('actual development PTY slash routes manage Session/Fork/current Context an
           : task === 'New task: Qualifying historical task'
             ? 'QUALIFYING_SETTLED_HISTORY'
             : 'FOLLOWUP_COMPLETED';
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(`${frame({ content }, null)}${frame({}, 'stop')}data: [DONE]\n\n`, {
         headers: { 'content-type': 'text/event-stream' },
       });
@@ -278,8 +278,20 @@ test('actual development PTY slash routes manage Session/Fork/current Context an
           }
         ).context_selection_id,
       );
-      expect(receipt.omittedExtensionState).toBe(false);
-      expect(receipt.namespaceReport).toEqual([]);
+      // Fork retains the selected context but omits the source's private plan records.
+      expect(receipt.omittedExtensionState).toBe(true);
+      expect(receipt.namespaceReport).toEqual([
+        {
+          extensionId: 'builtin.planning',
+          contentType: 'builtin.planning.record',
+          contentVersion: 1,
+          mode: 'omit',
+          copied: 0,
+          rebuilt: 0,
+          omitted: 5,
+          ruleVersion: null,
+        },
+      ]);
       expect(
         db
           .query(
@@ -287,25 +299,10 @@ test('actual development PTY slash routes manage Session/Fork/current Context an
           )
           .get(),
       ).toEqual({ n: 0 });
-      expect(
-        db
-          .query(
-            "SELECT e.adapter_id,e.kind,e.state,e.session_id,e.run_id,e.child_session_id,e.parent_execution_id,e.result_json,c.kind AS command_kind FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE e.kind!='model'",
-          )
-          .all(),
-      ).toEqual([
-        {
-          adapter_id: 'builtin.session-title/generate',
-          kind: 'job',
-          state: 'succeeded',
-          session_id: 'a',
-          run_id: null,
-          child_session_id: null,
-          parent_execution_id: null,
-          result_json: JSON.stringify({ content: 'skipped', outcome: 'succeeded' }),
-          command_kind: 'extension.invoke',
-        },
-      ]);
+      // The session already has an explicit title. Management commands start no jobs.
+      expect(db.query("SELECT count(*) AS n FROM execution WHERE kind!='model'").get()).toEqual({
+        n: 0,
+      });
       expect(
         db
           .query(

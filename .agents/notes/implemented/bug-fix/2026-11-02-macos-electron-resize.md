@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-macOS Native 在真实系统标题栏双击与连续拖边时，Main 的 Root／Page bounds 已正确，父合成仍可能采用旧子 surface；即使聚合已经等到正确尺寸，WindowServer 画面仍可出现内部灰 L、右灰带及工具栏／网页边界不同步。应用层提前回调、最终尺寸正确或背景同色都不能证明中间画面同步。具体反例与观测范围由 [Desktop owner](../../../../apps/desktop/README.md#固定-renderer-布局收敛2026-11-02)维护。
+macOS Native 在真实系统标题栏双击与连续拖边时，Main 的 Root／Page bounds 已正确，父合成仍可能采用旧子 surface；即使聚合已经等到正确尺寸，WindowServer 画面仍可出现内部灰 L、右灰带及工具栏／网页边界不同步。应用层提前回调、最终尺寸正确或背景同色都不能证明中间画面同步。具体反例与观测范围由 [Desktop owner](../../../../apps/desktop/docs/browser.md#固定-renderer-布局收敛2026-11-02)维护。
 
 ## Decision
 

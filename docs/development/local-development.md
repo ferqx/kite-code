@@ -2,7 +2,7 @@
 
 [Agent 能力与 CI 验证矩阵](../../tests/agent-ci-coverage.md)列出默认分片、平台、发布检查与本地真模型验证的范围和证据。
 
-Desktop 开发入口在每个独立 Service 版本内准备 Agent Browser 的当前 guardian 与隔离代码 worker 资产；源码 locator 的拒绝规则保持，具体接线和验证范围见 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。锁定 CLI 运行组件及系统 Chrome／Chromium 仍须先准备；开发构建不自动下载浏览器、不导入现有 Profile，只读观察也不会启动 Browser Job。
+Desktop 开发入口在每个独立 Service 版本内准备 Agent Browser 的当前 guardian 与隔离代码 worker 资产；源码 locator 的拒绝规则保持，具体接线和验证范围见 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。锁定 CLI 运行组件及系统 Chrome／Chromium 仍须先准备；开发构建不自动下载浏览器、不导入现有 Profile，只读观察也不会启动 Browser Job。
 
 Electron 模式将 Registry 固定启动器生成在当前 Service 版本的 Agent MCP 模块旁，由相同版本的模块定位。开发和制品构建均通过该位置装配受管本地环境配置。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
@@ -60,11 +60,11 @@ npm run desktop:dev
 
 从干净 checkout 用 `bun install --frozen-lockfile` 安装锁定的 Electron，再运行 `bun run build` 和 `bun run desktop:dev`。桌面开发宿主使用 Bun 编译并监听源码，窗口、Service 和 POSIX Profile 助手均使用窗口所选的 Electron。`bun run test:runtime:node` 在已构建 checkout 中测试 Electron Node 的 HTTP 转发、流式回复、SQLite 冷读取与 Desktop 的实际 PDF Worker。部分 Playwright 实窗用例从 `PATH` 查找 `node` 运行测试驱动，驱动再启动被测 Electron。 [运行时测试](../../tests/e2e/electron-node-runtime.test.ts) · [双 Main 实窗驱动](../../apps/desktop/test/isolated/answer-journal-electron.test.ts)
 
-Desktop 在准备 Electron／Vite 前先只读预检这个实际 development Profile。遇到 `store_incompatible` 时取得该 Profile 的独占使用锁并重新核对，在交互终端展示备份位置、历史隔离和全局模型配置保留说明，询问是否备份后新建。只有明确输入 `y`／`yes`（不区分大小写）才将旧目录整体改名保留在同一数据根的 `development-backup-<时间戳>-<随机标识>`，然后继续启动；Service 按原流程创建干净的 development 数据。回车、其他回答、Ctrl+C 或关闭输入均取消；非交互环境返回 `development_profile_confirmation_required`，不自动接受。旧会话、附件和 Profile 内配置保留在备份中，不会出现在新环境；数据根中的全局模型配置保持原位。兼容数据直接复用，不询问或反复备份。其他客户端仍在使用、恢复日志待处理、访问／I/O 失败或无法完整改名备份时停止，不清库、不强杀其他进程；占用时关闭使用同一 Profile 的客户端再重试。此确认后自动处置仅限 `desktop:dev`，不是旧数据迁移能力，正式客户端和其他开发入口的格式检查保持。具体实现与回归归 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
+Desktop 在准备 Electron／Vite 前先只读预检这个实际 development Profile。遇到 `store_incompatible` 时取得该 Profile 的独占使用锁并重新核对，在交互终端展示备份位置、历史隔离和全局模型配置保留说明，询问是否备份后新建。只有明确输入 `y`／`yes`（不区分大小写）才将旧目录整体改名保留在同一数据根的 `development-backup-<时间戳>-<随机标识>`，然后继续启动；Service 按原流程创建干净的 development 数据。回车、其他回答、Ctrl+C 或关闭输入均取消；非交互环境返回 `development_profile_confirmation_required`，不自动接受。旧会话、附件和 Profile 内配置保留在备份中，不会出现在新环境；数据根中的全局模型配置保持原位。兼容数据直接复用，不询问或反复备份。其他客户端仍在使用、恢复日志待处理、访问／I/O 失败或无法完整改名备份时停止，不清库、不强杀其他进程；占用时关闭使用同一 Profile 的客户端再重试。此确认后自动处置仅限 `desktop:dev`，不是旧数据迁移能力，正式客户端和其他开发入口的格式检查保持。具体实现与回归归 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。
 
-macOS 上，若 Apple SQLite 因冷库缺少 WAL／SHM 而无法只读打开，`desktop:dev` 会在独占使用锁内复查，补建私有空 WAL 后重试。预检通过时继续使用原开发 Profile 和会话历史。触发条件见 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
+macOS 上，若 Apple SQLite 因冷库缺少 WAL／SHM 而无法只读打开，`desktop:dev` 会在独占使用锁内复查，补建私有空 WAL 后重试。预检通过时继续使用原开发 Profile 和会话历史。触发条件见 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。
 
-Desktop 的主页面与全局确认框均由该 Vite 服务提供，启动时预热页面模块，不另做这两页的生产构建。Vite 跳过 `apps/desktop/.cache` 生成目录的文件监听，避免开发启动时逐项注册缓存文件。终端会分项输出准备／构建耗时，并在真实 Service 就绪后输出总耗时。初次依赖优化与本机文件系统状态仍会影响耗时。具体构建边界及本机前后对照归 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
+Desktop 的主页面与全局确认框均由该 Vite 服务提供，启动时预热页面模块，不另做这两页的生产构建。Vite 跳过 `apps/desktop/.cache` 生成目录的文件监听，避免开发启动时逐项注册缓存文件。终端会分项输出准备／构建耗时，并在真实 Service 就绪后输出总耗时。初次依赖优化与本机文件系统状态仍会影响耗时。具体构建边界及本机前后对照归 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。
 
 构建完成后，终端继续输出 `Service shell_runtime/configuration/store/runtime/http` 的开始、完成或失败及耗时，最后输出 Electron／Service 握手耗时；阶段日志不包含路径、凭据或原始服务输出。`desktop:dev` 的 Service bootstrap 与连接等待各有30秒上限，外层父控制仍最多等待45秒；编译时间不计入 Service 的等待期限。Windows 首次准备 Git Bash 会复制并校验两套运行时，优化后的并发文件处理仍完整核对资产；后续启动保留副本并重新校验。
 
@@ -76,9 +76,9 @@ Windows 上，预检遇到原生私有权限拒绝时，`desktop:dev` 使用新�
 
 页面、组件和样式（包括共享 UI）使用 Vite／React Fast Refresh，保存后即时更新，通常保留组件的页面状态；不能进行 Fast Refresh 的模块由 Vite 重新加载。Service、Agent、AI、Client 和 Trajectory 的 `src` 源码保存后合并连续变更，构建到新的私有 Service 版本并再次检查运行时加载。是否重启由这些源码的内容摘要决定。检查失败保持旧服务，修正保存后可再次检查。在同一 Electron 窗口内关闭并核实旧配套服务实际退出，再按新 SHA／build 身份准入新服务并重载页面。运行中的开发任务会正常取消和收尾，不自动重发或接续；Service 重载会重置页面内存中的未保存状态，持久数据保留。
 
-开发 Service 在私有版本目录编译 workspace 的当前导出、SQLite Worker 与迁移，并复用已构建的 Shell 等原生资产。迁移 SQL 的改动也触发服务重建。该版本的 Node Worker 通过生成的预加载器解析其 workspace 依赖。PDF 解析器、Canvas 和 Sharp 由 Agent 已安装依赖提供。开发版本按实际解析的 Sharp 入口确认其包清单，Files 将对应的原生依赖目录纳入保护。相同源码内容不触发构建。新 Service 完成握手、旧服务退出且窗口重载得到确认后，开发宿主清理旧版本目录。编译或加载检查失败会删除未使用的版本，切换结果待确认时保留可能仍被使用的目录。 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)
+开发 Service 在私有版本目录编译 workspace 的当前导出、SQLite Worker 与迁移，并复用已构建的 Shell 等原生资产。迁移 SQL 的改动也触发服务重建。该版本的 Node Worker 通过生成的预加载器解析其 workspace 依赖。PDF 解析器、Canvas 和 Sharp 由 Agent 已安装依赖提供。开发版本按实际解析的 Sharp 入口确认其包清单，Files 将对应的原生依赖目录纳入保护。相同源码内容不触发构建。新 Service 完成握手、旧服务退出且窗口重载得到确认后，开发宿主清理旧版本目录。编译或加载检查失败会删除未使用的版本，切换结果待确认时保留可能仍被使用的目录。 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)
 
-Vite 以 middleware 模式接入宿主拥有的 loopback HTTP／WebSocket 服务，不另接管 SIGTERM 或 stdin EOF。退出由开发宿主统一收尾，信号处理器保留到清理完成，等待所属 Electron 退出后再删除该次应用目录。Service 编译／加载检查失败时旧服务继续运行，修正代码再保存即可重试。启动、收尾或回执无法确认时终端报告失败，停止该实例的后续自动切换；请完全退出并重新运行开发命令后检查结果。Main／preload（包括由其导入打包的 `src` 共享 helper）、原生模块、构建脚本或依赖清单变更仍需退出后重新启动。Browser 隔离 Worker 和 SQLite Worker 随 Service 版本重建；其余 workspace Worker 沿所属资产要求重建。需要更新包资产时先执行 `npm run build`，依赖清单变更先安装依赖。UI／Service 热更新只属于显式开发入口，正式 Native 仍加载固定制品。实现与验证归[Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
+Vite 以 middleware 模式接入宿主拥有的 loopback HTTP／WebSocket 服务，不另接管 SIGTERM 或 stdin EOF。退出由开发宿主统一收尾，信号处理器保留到清理完成，等待所属 Electron 退出后再删除该次应用目录。Service 编译／加载检查失败时旧服务继续运行，修正代码再保存即可重试。启动、收尾或回执无法确认时终端报告失败，停止该实例的后续自动切换；请完全退出并重新运行开发命令后检查结果。Main／preload（包括由其导入打包的 `src` 共享 helper）、原生模块、构建脚本或依赖清单变更仍需退出后重新启动。Browser 隔离 Worker 和 SQLite Worker 随 Service 版本重建；其余 workspace Worker 沿所属资产要求重建。需要更新包资产时先执行 `npm run build`，依赖清单变更先安装依赖。UI／Service 热更新只属于显式开发入口，正式 Native 仍加载固定制品。实现与验证归[Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。
 
 切换分支或 workspace 清单变更后，先重新执行 `bun install --frozen-lockfile`，确保 `node_modules/@kite-ai/*` 链接当前十个 workspace；缺少这些链接会在启动前报 `Cannot find module '@kite-ai/cli/host'`。
 

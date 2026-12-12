@@ -10,7 +10,7 @@ Status: implemented
 
 Shell卡片实际使用中又暴露同一交接的缓存问题：Tool回执已结算，前置Model声明尚为incomplete时，Main按原来源门禁只能给最小Shell事实；调用记录后来完整，但renderer只按不可变Tool回执缓存，不再核对依赖的Model。结果是命令永久缺失，正常输出退回原JSON。此前Shell浏览器场景始终先备齐完整Model call，因而没有证明这条迟到路径。
 
-当前行为归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)与[Desktop owner](../../../../apps/desktop/README.md#原工具过程与结果阅读)，共享布局归[UI owner](../../../../packages/ui/README.md)。本决定只调整 Native／共享 Desktop 呈现，不改变 TUI 的探索分类、工具授权或执行结果合同。
+当前行为归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)与[Desktop owner](../../../../apps/desktop/docs/conversation.md#原工具过程与结果阅读)，共享布局归[UI owner](../../../../packages/ui/README.md)。本决定只调整 Native／共享 Desktop 呈现，不改变 TUI 的探索分类、工具授权或执行结果合同。
 
 Native 主会话 Trace 的当前标题、完成摘要和独立消息边界由[思维链呈现决定](../feature/2026-11-21-native-conversation-trace.md)接续。以下稳定身份、工具详情及读取资格的取舍继续适用。
 

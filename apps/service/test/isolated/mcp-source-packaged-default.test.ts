@@ -101,7 +101,7 @@ test('sealed default process discovers and executes owned stdio sources using pe
         else if (n === 1) {
           const id = JSON.stringify(body.messages).match(/mcp-[a-f0-9]{64}/)?.[0];
           expect(id).toBeDefined();
-          call = { name: 'connect_mcp_server', input: { server_id: id, key: 'packaged-owned' } };
+          call = { name: 'connect_mcp_server', input: { server_id: id } };
         } else if (n === 2) {
           const tools = body.tools as {
             function: {
@@ -125,8 +125,8 @@ test('sealed default process discovers and executes owned stdio sources using pe
           call = { name: remote.function.name, input: { value: 'exact' } };
         }
       }
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: `owned-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: `owned-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         frame(
           call

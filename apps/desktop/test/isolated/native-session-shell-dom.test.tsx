@@ -1,244 +1,8 @@
 import { expect, test } from 'bun:test';
-import { JSDOM } from 'jsdom';
 import { act } from 'react';
-import type { NativeDraft, NativeRequest } from '../../src/native-bridge';
-import type {
-  NativeSessionSearchAction,
-  NativeSessionSearchBridge,
-  NativeSessionSearchPresentation,
-} from '../../src/native-session-search-bridge';
-import { isNativeSessionSearchPresentation } from '../../src/native-session-search-bridge';
-import {
-  nextDesktopPresentation,
-  prepareDesktopDom,
-  promptValue,
-  setPromptText,
-} from '../native-page-dom.fixture';
-import { sessionSwitchBridge } from '../session-switch-bridge.fixture';
-
-const bootstrap = new JSDOM('<div></div>', { pretendToBeVisual: true });
-const originals = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, originals);
-bootstrap.window.close();
-
-function fixture(
-  options?: Parameters<typeof sessionSwitchBridge>[0],
-  diagnostics = false,
-  url = 'http://localhost',
-  nativeWindow = false,
-) {
-  const dom = new JSDOM('<div id="root"></div>', {
-    url,
-    pretendToBeVisual: true,
-  });
-  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
-  if (nativeWindow) dom.window.document.documentElement.dataset.platform = 'windows';
-  const restore = prepareDesktopDom(dom);
-  const prior = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-  };
-  Object.assign(globalThis, {
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-  const control = sessionSwitchBridge(options);
-  const request = control.bridge.request.bind(control.bridge);
-  let preparationDraft: NativeDraft = {
-    id: 'new-conversation',
-    storeId: 'store',
-    workspaceId: 'new-conversation',
-    rootSessionId: 'new-conversation',
-    revision: 0,
-    content: '',
-  };
-  control.bridge.request = async (input) => {
-    if (
-      (input.method === 'draft.read' || input.method === 'draft.write') &&
-      input.sessionId === 'new-conversation'
-    ) {
-      control.requests.push(input);
-      if (input.method === 'draft.write') {
-        if (input.revision !== preparationDraft.revision) throw Error('draft_revision_conflict');
-        preparationDraft = {
-          ...preparationDraft,
-          content: input.content,
-          revision: preparationDraft.revision + 1,
-        };
-      }
-      return preparationDraft;
-    }
-    return request(input);
-  };
-  Object.defineProperty(dom.window, 'kiteNative', { value: control.bridge });
-  let searchState: NativeSessionSearchPresentation | undefined;
-  let searchListener: ((action: NativeSessionSearchAction) => void) | undefined;
-  const searchBridge: NativeSessionSearchBridge = {
-    present(state, opening) {
-      expect(isNativeSessionSearchPresentation(state)).toBe(true);
-      expect(opening).toBe(!searchState);
-      searchState = state;
-    },
-    close(id) {
-      if (searchState?.requestId === id) searchState = undefined;
-    },
-    watchActions(listener) {
-      searchListener = listener;
-      return () => {
-        searchListener = undefined;
-      };
-    },
-  };
-  Object.defineProperty(dom.window, 'kiteNativeSessionSearch', { value: searchBridge });
-  const host = dom.window.document.getElementById('root')!;
-  let root = createRoot(host);
-  const query = <T extends Element = HTMLElement>(selector: string) =>
-    host.querySelector<T>(selector)!;
-  const querySearchTrigger = () => query<HTMLButtonElement>('[aria-label="搜索会话"]');
-  const until = async (check: () => boolean) => {
-    for (let i = 0; i < 80 && !check(); i++)
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-    expect(check()).toBe(true);
-  };
-  const click = async (id: string) => {
-    await act(async () => {
-      [...host.querySelectorAll('button')]
-        .find((button) => button.textContent === `Session ${id.toUpperCase()}`)!
-        .click();
-    });
-    await act(async () => nextDesktopPresentation(dom));
-  };
-  const ready = async (id: string) =>
-    until(() => {
-      const permission = query<HTMLButtonElement>('[data-permission-trigger]'),
-        model = query<HTMLButtonElement>('[data-model-trigger]');
-      return !!(
-        query('.breadcrumb strong')?.textContent === `Session ${id.toUpperCase()}` &&
-        permission &&
-        !permission.disabled &&
-        model &&
-        !model.disabled &&
-        !query('[data-presentation-pending]')
-      );
-    });
-  return {
-    ...control,
-    dom,
-    host,
-    get searchState() {
-      return searchState;
-    },
-    async search(query: string) {
-      if (!searchState) await act(async () => querySearchTrigger().click());
-      await act(async () =>
-        searchListener!({
-          requestId: searchState!.requestId,
-          type: 'query',
-          query,
-          page: 0,
-        }),
-      );
-    },
-    async pickSearch() {
-      const state = searchState!;
-      const id = state.rows[0]?.session.sessionId;
-      if (!id) return;
-      await act(async () =>
-        searchListener!({
-          requestId: state.requestId,
-          type: 'select',
-          resultId: state.resultId,
-          sessionId: id,
-          query: state.query,
-          page: state.resultPage,
-        }),
-      );
-      await act(async () => nextDesktopPresentation(dom));
-    },
-    async closeSearch() {
-      await act(async () => searchListener!({ type: 'close', requestId: searchState!.requestId }));
-    },
-    query,
-    until,
-    click,
-    ready,
-    async render() {
-      await act(async () =>
-        root.render(<NativeDesktop testDiagnostics={diagnostics} nativeWindow={nativeWindow} />),
-      );
-      await click('a');
-      await ready('a');
-    },
-    async startPreparation() {
-      await act(async () => root.render(<NativeDesktop />));
-      await until(
-        () =>
-          !!query('.new-conversation-page .composer') &&
-          query<HTMLTextAreaElement>('[aria-label="新对话草稿"]')?.readOnly === false,
-      );
-    },
-    async restart() {
-      await act(async () => root.unmount());
-      root = createRoot(host);
-      await act(async () => root.render(<NativeDesktop />));
-      await click('a');
-      await ready('a');
-    },
-    edit: async (value: string) =>
-      act(async () => {
-        await setPromptText(query('.composer [role="textbox"]'), value);
-      }),
-    release: async (phase: string) => act(async () => control.release(phase)),
-    resume: async () => act(async () => control.resume()),
-    refresh: async (value: boolean) => act(async () => control.refresh(value)),
-    fail: async (value: boolean) => act(async () => control.fail(value)),
-    async close() {
-      await act(async () => root.unmount());
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      dom.window.close();
-      restore();
-      Object.assign(globalThis, prior);
-    },
-  };
-}
-
-const businessMethods = new Set([
-  'caller.prepare',
-  'caller.submit',
-  'permission.mode',
-  'permission.trust',
-  'submit',
-  'conversation.create',
-  'conversation.send',
-  'permission.prepare',
-  'permission.submit',
-  'input.prepare',
-  'input.submit',
-  'background.stop',
-  'draft.write',
-]);
-
-function expectDraftOnly(requests: readonly NativeRequest[], sessionId: string, content: string) {
-  expect(requests.filter((request) => businessMethods.has(request.method))).toEqual([
-    expect.objectContaining({ method: 'draft.write', generation: 1, sessionId, content }),
-  ]);
-}
+import type { NativeRequest } from '../../src/native-bridge';
+import { nextDesktopPresentation, promptValue } from '../native-page-dom.fixture';
+import { businessMethods, expectDraftOnly, fixture } from './native-session-shell-dom.fixture';
 
 test('a turn finishing in the visible current session never flashes a reminder while its receipt saves', async () => {
   const readTurns = new Map<string, string>();
@@ -544,10 +308,19 @@ test('a cached Session restores its own model, permission and draft before Main 
   }
 });
 
-test('a cold target waits for its saved draft before replacing the outgoing footer', async () => {
+function expectPendingFooter(f: ReturnType<typeof fixture>) {
+  const footer = f.query('.conversation-footer');
+  expect(f.query('[data-presentation-pending]') !== null).toBe(true);
+  expect(footer.style.visibility).toBe('hidden');
+  expect(footer.style.opacity).toBe('0');
+  expect(footer.hasAttribute('inert')).toBe(true);
+}
+
+test('a cold target keeps the footer hidden until the saved draft and matching model are ready', async () => {
   const f = fixture({ holdDraft: true });
   const frames: { draft: string | undefined; model: string; action: string | null }[] = [];
   const record = () =>
+    !f.query('[data-presentation-pending]') &&
     frames.push({
       draft: promptValue(f.query('.composer [role="textbox"]')),
       model: f.query('[data-model-trigger]').textContent ?? '',
@@ -564,7 +337,7 @@ test('a cold target waits for its saved draft before replacing the outgoing foot
     });
     record();
     const editor = f.query('.composer [role="textbox"]');
-    const model = f.query('[data-model-trigger]');
+    const model = f.query<HTMLButtonElement>('[data-model-trigger]');
     f.hold();
     await f.click('b');
     await f.until(() => f.pending('selection') > 0);
@@ -572,8 +345,9 @@ test('a cold target waits for its saved draft before replacing the outgoing foot
     await f.until(() => f.pending('models') > 0);
     await f.release('models');
     await f.until(() => f.pending('draft') > 0);
-    expect(promptValue(editor)).toBe('Draft A');
-    expect(model.textContent).toContain('Model A');
+    expectPendingFooter(f);
+    expect(promptValue(editor)).toBe('');
+    expect(model.disabled).toBe(true);
     expect((editor as HTMLTextAreaElement).readOnly).toBe(true);
     expect(
       f.requests.some((request) => request.method === 'messages' && request.sessionId === 'b'),
@@ -714,7 +488,7 @@ test('cold confirmed controls keep their normal presentation while history recon
     const permission = f.query<HTMLButtonElement>('[data-permission-trigger]');
     expect(permission.textContent).toBe('完全访问');
     expect(permission.disabled).toBe(true);
-    expect(permission.dataset.readGated).toBe('true');
+    expectPendingFooter(f);
     const send = f.query<HTMLButtonElement>('.composer-actions button');
     expect(send.disabled).toBe(true);
     expect(send.dataset.readGated).toBe('true');
@@ -734,6 +508,7 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
   const f = fixture({ active: false, contextUsage: true });
   const changes: string[] = [];
   const record = () =>
+    !f.query('[data-presentation-pending]') &&
     changes.push(
       JSON.stringify([
         f.query('.composer-context-usage')?.getAttribute('aria-description'),
@@ -868,11 +643,23 @@ test('routine recalibration retains the approval mode, while an actual permissio
     await f.render();
     const permission = f.query<HTMLButtonElement>('[data-permission-trigger]');
     await f.refresh(true);
-    await f.until(() => permission.disabled);
+    await f.until(() => f.query('.composer').dataset.sessionLoading === 'true');
+    expect(permission.disabled).toBe(false);
     expect(f.query('[data-permission-trigger]')).toBe(permission);
     expect(permission.textContent).toBe('自动审核');
     expect(f.query('.composer').dataset.sessionLoading).toBe('true');
-    await act(async () => permission.click());
+    await act(async () => {
+      permission.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    });
+    const menu = f.dom.window.document.querySelector('[role="menu"]');
+    expect(menu !== null).toBe(true);
+    await act(async () => {
+      menu!.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    });
     expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
     await f.refresh(false);
     await f.ready('a');
@@ -985,7 +772,8 @@ test('scheduled returns prepare cold frames and restore coherent cached frames i
       await f.click(id);
       await f.until(() => f.pending('selection') > 0);
       expect(reads()).toBe(before);
-      expect(f.query('.composer') === null).toBe(id === 'b');
+      if (id === 'b') expectPendingFooter(f);
+      else expect(f.query('[data-presentation-pending]') === null).toBe(true);
       if (id === 'a') {
         expect(f.query('[data-model-trigger]').textContent).toContain('Model A');
         expect(f.query('[data-permission-trigger]').textContent).toBe('自动审核');
@@ -996,9 +784,11 @@ test('scheduled returns prepare cold frames and restore coherent cached frames i
       }
       await f.release('selection');
       await f.until(() => f.pending('models') > 0);
-      expect(f.query('.composer') === null).toBe(id === 'b');
+      if (id === 'b') expectPendingFooter(f);
+      else expect(f.query('[data-presentation-pending]') === null).toBe(true);
       await act(async () => f.publish());
-      expect(f.query('.composer') === null).toBe(id === 'b');
+      if (id === 'b') expectPendingFooter(f);
+      else expect(f.query('[data-presentation-pending]') === null).toBe(true);
       await f.resume();
       await f.ready(id);
       await f.until(() => f.host.textContent!.includes(`Reply ${id}`));
@@ -1158,9 +948,13 @@ test('a failed scheduled return cannot republish the prior Session through Main 
     );
     await f.click('b');
     await f.until(() => attempts > 0);
-    expect(f.query('.composer') === null).toBe(true);
+    expectPendingFooter(f);
+    expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
+    expect(promptValue(f.query('.composer [role="textbox"]'))).toBe('');
     await act(async () => f.publish());
-    expect(f.query('.composer') === null).toBe(true);
+    expectPendingFooter(f);
+    expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
+    expect(promptValue(f.query('.composer [role="textbox"]'))).toBe('');
     rejectSelection = false;
     await f.click('b');
     await f.ready('b');
@@ -1196,10 +990,14 @@ test('a scheduled return waits for a verified draft and failed draft reads canno
     await f.until(() => f.pending('models') > 0);
     await f.release('models');
     await f.until(() => f.pending('draft') > 0);
-    expect(f.query('.composer') === null).toBe(true);
+    expectPendingFooter(f);
+    expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
+    expect(promptValue(f.query('.composer [role="textbox"]'))).toBe('');
     await f.release('draft');
     await act(async () => f.publish());
-    expect(f.query('.composer') === null).toBe(true);
+    expectPendingFooter(f);
+    expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
+    expect(promptValue(f.query('.composer [role="textbox"]'))).toBe('');
     await f.resume();
     rejectDraft = false;
     await f.click('b');
@@ -1220,8 +1018,15 @@ test('a cold selection prepares its final model before publication, including in
     const button = f.query<HTMLButtonElement>('[data-model-trigger]'),
       editor = f.query('.composer [role="textbox"]');
     const observed: string[] = [];
-    const observer = new MutationObserver(() => observed.push(button.textContent ?? ''));
-    observer.observe(button, { subtree: true, childList: true, characterData: true });
+    const observer = new MutationObserver(() => {
+      if (!f.query('[data-presentation-pending]')) observed.push(button.textContent ?? '');
+    });
+    observer.observe(f.host, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
     const before = f.requests.filter((request) => request.method === 'input.models.read').length;
     f.hold();
     await f.click('b');
@@ -1229,9 +1034,9 @@ test('a cold selection prepares its final model before publication, including in
     await f.release('selection');
     await f.until(() => f.pending('models') > 0);
     expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
-    expect(button.textContent).toContain('Model A');
+    expectPendingFooter(f);
     expect(button.disabled).toBe(true);
-    expect(promptValue(editor)).toBe('Draft A');
+    expect(promptValue(editor)).toBe('');
     expect(f.pending('history')).toBe(0);
     await act(async () => f.publish());
     expect(
@@ -1240,7 +1045,7 @@ test('a cold selection prepares its final model before publication, including in
     expect(f.host.textContent).not.toContain('Reply a');
     expect(f.host.textContent).not.toContain('Reply b');
     expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
-    expect(button.textContent).toContain('Model A');
+    expectPendingFooter(f);
     await f.release('models');
     await f.until(() => f.pending('history') > 0);
     expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
@@ -1248,12 +1053,12 @@ test('a cold selection prepares its final model before publication, including in
     expect(button.textContent).toBe('Model B中');
     expect(button.disabled).toBe(false);
     expect(promptValue(editor)).toBe('Draft B');
-    expect(observed.some((text) => text.includes('选择模型'))).toBe(false);
     expect(f.requests.filter((request) => request.method === 'input.models.read')).toHaveLength(
       before + 1,
     );
     await f.resume();
     await f.ready('b');
+    expect(new Set(observed)).toEqual(new Set(['Model B中']));
     expect(f.query<HTMLButtonElement>('.composer-actions button').disabled).toBe(false);
     expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
     observer.disconnect();
@@ -1620,7 +1425,11 @@ test('a Main withdrawal during cold preparation remains unavailable instead of r
     await f.release('models');
     await f.until(() => f.query('.breadcrumb strong').textContent === 'Session B');
     expect(f.query('.environment-information').getAttribute('data-stale')).toBe('true');
-    expect(f.host.querySelector('[data-permission-trigger]')).toBeNull();
+    const permission = f.query<HTMLButtonElement>('[data-permission-trigger]');
+    expect(permission.disabled).toBe(true);
+    expect(permission.textContent).toBe('审核方式');
+    await act(async () => permission.click());
+    expect(f.dom.window.document.querySelector('[role="menu"]')).toBeNull();
     expect(f.query<HTMLButtonElement>('.composer-actions button').disabled).toBe(true);
     expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
     await f.resume();

@@ -13,7 +13,7 @@ Status: implemented
 - 静态来源、带出处的项目快照和唯一 Runtime 观察块组成统一前缀，原会话随后按实际顺序进入模型。普通调用、压缩、展开校验共用组装，保留低权限角色、原来源标签和完整工具配对。这更新了[原来源捕获决定](2026-10-10-complete-checkpoint-source-capture.md)中的相对消息位置。
 - 共享系统来源在代码中分别维护[基础指令](../../../../packages/agent/src/prompts/agent-contract.md)和[工作环境段](../../../../packages/agent/src/working-environment.ts)，继续作为同一来源捕获实际模型输入。调整模板、条件片段或组装的授权规则归[仓库规则](../../../../AGENTS.md#自主推进与授权)。
 - [子 Agent 角色提示](../../../../packages/agent/src/prompts/child-agent.md)要求子任务通过最终回复交付报告，普通消息用于工作期间需要对方处理的内容。2026-11-15 确认子任务终态沿[原统一邮箱](2026-10-23-unified-message-reception.md)进入活动父轮，空闲时留待下次运行。普通 Service 不自动开通知轮，可信宿主显式授权的续轮与其原安全验证保留。
-- 主会话和子详情共用 Conversation、Trace、工具行、思考正文及模型正文组件。子详情只提供独立授权的原消息读口，展开时仍通过相同组件消费差异、快照与附件。最终展示归[桌面 owner](../../../../apps/desktop/README.md#内部模型调用与子-agent)，模型请求归[Agent owner](../../../../packages/agent/README.md)。
+- 主会话和子详情共用 Conversation、Trace、工具行、思考正文及模型正文组件。子详情只提供独立授权的原消息读口，展开时仍通过相同组件消费差异、快照与附件。最终展示归[桌面 owner](../../../../apps/desktop/docs/planning-and-settings.md#内部模型调用与子-agent)，模型请求归[Agent owner](../../../../packages/agent/README.md)。
 
 ## Alternatives considered
 

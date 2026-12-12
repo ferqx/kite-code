@@ -58,8 +58,8 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
             headers: { 'content-type': 'text/event-stream' },
           },
         );
-      const chunk = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'chat', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const chunk = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'chat', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         `${chunk({ content: 'Chat reply' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
         {

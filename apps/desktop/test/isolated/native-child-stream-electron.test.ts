@@ -59,8 +59,8 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       const stream = responseStreams.get(child)!;
       return encodeFrames([{ ...event, sequence_number: stream.sequence++ }]);
     };
-    const frame = (delta: unknown, finish_reason: string | null = null) =>
-      `data: ${JSON.stringify({ id: 'stream-fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    const frame = (delta: unknown, finishReason: string | null = null) =>
+      `data: ${JSON.stringify({ id: 'stream-fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
     const encode = (value: string) => new TextEncoder().encode(value);
     const provider = Bun.serve({
       hostname: '127.0.0.1',

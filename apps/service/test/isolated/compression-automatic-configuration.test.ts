@@ -36,8 +36,8 @@ for (const rejectSummary of [false, true])
             : requests.length === 2
               ? summary
               : 'Automatic completion';
-        const chunk = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const chunk = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(`${chunk({ content }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`, {
           headers: { 'content-type': 'text/event-stream' },
         });

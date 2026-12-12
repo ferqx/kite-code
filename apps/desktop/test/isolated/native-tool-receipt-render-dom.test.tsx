@@ -12,23 +12,10 @@ import type {
 } from '../../src/native-bridge';
 import { backgroundItem } from '../background-item.fixture';
 import { installImagePreviewWorker } from '../image-preview-worker.fixture';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import { nextDesktopPresentation, prepareDesktopDom } from '../native-page-dom.fixture';
 
-const bootstrap = new JSDOM('<div></div>', { pretendToBeVisual: true });
-const globals = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, globals);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 const sentinel = 'RAW_TOOL_RECEIPT_SENTINEL';
 const mailBody = '请核对待处理事项。';

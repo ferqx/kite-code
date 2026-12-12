@@ -60,15 +60,15 @@ Windows原对象pin现以实际读取/遍历权限建立共享保护，区域锁
 
 2026-10-16 本机 Windows 的 companion／完整 Agent 包搬迁已实际通过，准确命令与范围归 [Files owner](../../packages/agent/src/tools/files/README.md#node-api-文件后端)。2026-10-17，Bun1.4.2 的受限 RVA delay imports 在新 console 副本中提前物化为普通 imports，私有 Bun 子进程编译 verifier，C 中间输出与源目录 pin 分离；最终仍强制无 delay directory、System32 导入与原 ACL／完整 manifest。实际 Windows Terminal 整包39,306文件已构建并全量核验，候选自带 Bun／CLI／Files 已执行；准确身份、命令、验证及旧 POSIX 夹具限制归 [Terminal owner](../../apps/cli/docs/terminal-release.md#windows-managed-terminal-当前实现)。不据此授完整 installed、Native、其他平台或发布资格。
 
-显式 `desktop:dev` 可由 builder 固定开发 loopback renderer／nonce 和独立认证父控制连接，用于 UI Fast Refresh 与 Service 新字节重载；只允许明确 development 资产，正式 candidate 拒绝开发配置。重载在原配套服务退出0后使用新 SHA／build 身份准入，保留原 Profile／Store／申请并保持零自动重放，未知关闭或回执不启动后续替代。Vite 不服务 Profile 或私有应用资源，父认证 token 不进入 renderer／argv／日志。当前实现及仅开发模式的 Windows 实际证据归[Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)，不扩展正式 Runtime protection、installed Main 加载政策或三平台资格。
+显式 `desktop:dev` 可由 builder 固定开发 loopback renderer／nonce 和独立认证父控制连接，用于 UI Fast Refresh 与 Service 新字节重载；只允许明确 development 资产，正式 candidate 拒绝开发配置。重载在原配套服务退出0后使用新 SHA／build 身份准入，保留原 Profile／Store／申请并保持零自动重放，未知关闭或回执不启动后续替代。Vite 不服务 Profile 或私有应用资源，父认证 token 不进入 renderer／argv／日志。当前实现及仅开发模式的 Windows 实际证据归[Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)，不扩展正式 Runtime protection、installed Main 加载政策或三平台资格。
 
 显式 `desktop:dev` 的启动准备可在原 Profile EX 使用锁内，经交互终端明确确认后，把不兼容的 development 目录完整改名备份，再由 Service 初始化新开发数据；默认拒绝，取消和非交互环境不处理原数据，占用、恢复日志、访问失败或备份失败仍拒绝。此处置不迁移授权事实、不改 Store 格式版本、不放宽最终准入，也不适用于正式候选或 Service 热重载，具体行为归上述 Desktop owner。
 
-macOS `desktop:dev` 的冷库兼容处理在 development Profile 的 EX 使用锁内补建缺失的空 WAL，并重跑原只读预检。正式候选沿用其固定 SQLite 引擎与原制品准入。触发条件归 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
+macOS `desktop:dev` 的冷库兼容处理在 development Profile 的 EX 使用锁内补建缺失的空 WAL，并重跑原只读预检。正式候选沿用其固定 SQLite 引擎与原制品准入。触发条件归 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。
 
 Windows `desktop:dev` 在构建前可向当前 npm Electron 的独立物理 `dist` 追加受限应用包读取／执行权限；完整预检拒绝链接、硬链接和适用的拒绝 ACE，权限已满足时不写入。该准备只属于显式开发入口，不覆盖项目、私有应用目录、Profile 或正式候选，也不关闭浏览器沙箱。范围、实现与重装后实际沙箱验证归 [Desktop owner](../../apps/desktop/README.md)；正式 Runtime protection、installed Main 和发布安装 ACL 契约保持。
 
-Windows Native 的正常启动继续拒绝不安全数据对象。正式候选完成原可信制品准入后，Main 在 Service／SQLite 之前检查所选 Profile 的固定目录与数据库元数据，提供本地默认退出和明确重查。只有 current SID 私有对象仅多出读取授权时，用户主动选择的独立维护才可先持久化私有 ACL 备份、取得数据根排他 pin 并重核原 root/target FileID／ACL 后定点改 DACL；不递归传播、接收 renderer 授权、提权、修复可写暴露或自动恢复旧授权。busy、漂移、备份失败及结果／关闭未知保持拒绝，成功后仍走原全部准入。操作及有限验证归 [Desktop 权限恢复 owner](../../apps/desktop/README.md#windows-数据权限预检与恢复)，不据此授完整 Windows 安装或发布资格。
+Windows Native 的正常启动继续拒绝不安全数据对象。正式候选完成原可信制品准入后，Main 在 Service／SQLite 之前检查所选 Profile 的固定目录与数据库元数据，提供本地默认退出和明确重查。只有 current SID 私有对象仅多出读取授权时，用户主动选择的独立维护才可先持久化私有 ACL 备份、取得数据根排他 pin 并重核原 root/target FileID／ACL 后定点改 DACL；不递归传播、接收 renderer 授权、提权、修复可写暴露或自动恢复旧授权。busy、漂移、备份失败及结果／关闭未知保持拒绝，成功后仍走原全部准入。操作及有限验证归 [Desktop 权限恢复 owner](../../apps/desktop/docs/input-and-startup.md#windows-数据权限预检与恢复)，不据此授完整 Windows 安装或发布资格。
 
 macOS arm64 的新开发应用与Native候选在独立副本内应用固定Electron44.3.0的resize修正，原依赖和版本不变。候选在SQLite探针及完整清单生成前完成补丁、ad-hoc重签及全payload复核；Main在ready前核实际加载Framework与构建证明，才选择配套CA策略。最终签名字节和CodeResources仍受原完整manifest、搬迁校验与双使用锁保护；启动、安装和回退不修改已封存候选。准确来源、拒绝边界和未取得的正式签名／公证／平台资格归[Native owner](../../apps/desktop/docs/native-release.md#构建与安装)，持久取舍归[resize决定](../../.agents/notes/implemented/bug-fix/2026-11-02-macos-electron-resize.md)。
 
@@ -144,7 +144,7 @@ Windows Native 构建与 transport 原生后端测试在消费编译器前调用
 
 原smoke的完整verify／install／CLI／TUI／daemon／MCP／切换／回退／卸载与失败清理，按原字节保于[明确历史qualification脚本](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/scripts/release/historical-smoke-oss-candidate.ts)。它记录删除前针对原旧制品的显式验收，不在当前 checkout 提供可运行入口，也不被根命令、当前CI或默认测试选择。原[历史source检查](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/tests/release/supply-chain-workflow.test.ts)只更新读取真正installer实现的路径，全部原Windows发布断言／次数保持。synthetic测试制品和非生产信任标记不属于旧产品authority，不因文件名删除。
 
-实际七条普通调用保archive、旧prefix和Profile，历史API的source／实际bundle胶水及字节证明归[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-13旧-oss-发布普通调用者完整退役)。这些历史证据不代完整旧OS资格或§35整体完成；当时保留旧Web的范围已被2026-10-26删除决定取代。
+实际七条普通调用保archive、旧prefix和Profile，历史API的source／实际bundle胶水及字节证明归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13旧-oss-发布普通调用者完整退役)。这些历史证据不代完整旧OS资格或§35整体完成；当时保留旧Web的范围已被2026-10-26删除决定取代。
 
 ## 安装、登记与使用权
 
@@ -190,13 +190,13 @@ Electron Node Terminal 和 Native 的配套 Service 在 Core 和 SQLite Worker �
 
 WAL qualification 以官方已知修复/确证 backport、实际 sourceId 与多连接 WAL/备份恢复为依据，不以“最新”或永久 minimum 放行。当前已审查来源为 [SQLite3.51.3](https://www.sqlite.org/releaselog/3_51_3.html)、[SQLite3.53.2](https://sqlite.org/releaselog/3_53_2.html)与[SQLite3.53.4](https://www.sqlite.org/releaselog/3_53_4.html)；精确集合由[release identity](../../apps/service/src/sqlite-release-assets.ts)负责。新制品按固定来源构建并核对 SQLite 3.53.4 动态库，原 Bun 引擎只适用于历史制品核验；任一实际引擎不符合集合即拒绝资格。
 
-默认 macOS Shell 已接入宿主 Seatbelt/launchd coalition，真实默认 candidate 保存原 Job 输出/全树停止并可 cold 读取零重放。它不授予跨平台生产 sandbox 或完整资源/release 资格；Files runtimeAssets 保护、原权限/read-set 与不盲重放仍强制。Win/Linux 原生验证按用户最新安排后置，Windows 由用户后续独立验证；现有 Actions 接线保留，当前不从 macOS 扩大支持集合。通用 OS keyring smoke 保 CI 双 gate/实际随机 namespace；Native 本机资格只使用本任务临时 Profile 的准确独立 account，保存后准确 revoke/remove，再由 fresh backend 核 absence。MCP 外联网只在明确 live gate 开启时执行；自有 loopback 范围归 [Native owner](../../apps/desktop/README.md#native-mcp-完整设置)。
+默认 macOS Shell 已接入宿主 Seatbelt/launchd coalition，真实默认 candidate 保存原 Job 输出/全树停止并可 cold 读取零重放。它不授予跨平台生产 sandbox 或完整资源/release 资格；Files runtimeAssets 保护、原权限/read-set 与不盲重放仍强制。Win/Linux 原生验证按用户最新安排后置，Windows 由用户后续独立验证；现有 Actions 接线保留，当前不从 macOS 扩大支持集合。通用 OS keyring smoke 保 CI 双 gate/实际随机 namespace；Native 本机资格只使用本任务临时 Profile 的准确独立 account，保存后准确 revoke/remove，再由 fresh backend 核 absence。MCP 外联网只在明确 live gate 开启时执行；自有 loopback 范围归 [Native owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)。
 
 历史 Windows release job 接入过[完整真实代码调用者](../../tests/fixtures/unified-agent/windows-cross-version.qualification.ts)，复用该job准确Terminal／Native和固定4a4c兼容前驱的两份原builder；11项锁输入沿同一原字节／精确 raw 配对守卫，两份 Core 迁移仍核准确原字节与固定 checksum，实际Agent字节／candidate与clean来源独立核，不以版本标签推导兼容。原同代码、Native维护和TUI caller均保留，新步骤位于其后；整个release job现为60分钟／always formal与完整准入保持，所有原fixture期限保持，统一1140000ms绝对期限包括物化、Terminal三任务／冷读、Native四基础窗口／三任务和installed新Store恢复后第五窗口／单次卸载。前驱已支持DB9，不计DB9拒旧／已发布样本／T029；本机源码和读取证据不授Windows或Linux原生资格。实际入口、预算和来源归[Terminal owner](../../apps/cli/docs/terminal-release.md#windows-真实代码升级与冷回退调用者)，平台验收按用户最新安排后置，Windows 由用户后续独立验证；该固定 Bun 前驱步骤已退出当前发布。
 
 ## 平台与完成约束
 
-2026-10-14用户已要求Windows本机实测，前文“由用户后续验证／未实测”为对应旧轮次的范围记录。当前八workspace build通过，原默认中断，26份独立完整专项12文件通过／14失败；Files／媒体错误87、普通Workspace配置、恢复／ConPTY与夹具缺口、原生编译器缺失仍在，候选构建另实际拒绝artifact scope。因此当前Windows是已实测但未通过，完整安装／版本切换／Native窗口／卸载及hosted G1仍未取得；Linux、RSS和完整观测范围不变。具体命令、修复及证据统一归[本机进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-14windows-本机首次实际验证)，不以本机失败改写产品承诺或正式guard。
+2026-10-14用户已要求Windows本机实测，前文“由用户后续验证／未实测”为对应旧轮次的范围记录。当前八workspace build通过，原默认中断，26份独立完整专项12文件通过／14失败；Files／媒体错误87、普通Workspace配置、恢复／ConPTY与夹具缺口、原生编译器缺失仍在，候选构建另实际拒绝artifact scope。因此当前Windows是已实测但未通过，完整安装／版本切换／Native窗口／卸载及hosted G1仍未取得；Linux、RSS和完整观测范围不变。具体命令、修复及证据统一归[本机进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-14windows-本机首次实际验证)，不以本机失败改写产品承诺或正式guard。
 
 G0 需要当前产品正确性、安全、安装、取消和恢复的实际证据。G1 仍要求 GitHub-hosted macOS、Ubuntu、Windows 原生构建、安装和进程验证。PTY 适用于含 TUI 的工程候选。正式桌面分发另核最终安装包的适用签名资格及原机安装、更新和退出。 [本轮发行范围](#本轮发行范围) · [发布候选工作流](../../.github/workflows/release-candidate.yml)
 

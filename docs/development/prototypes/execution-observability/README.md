@@ -69,7 +69,7 @@ Auto准备节点另说明新审核的最小授权材料与输出预算：保留�
 bun docs/development/prototypes/execution-observability/build.ts
 ```
 
-构建读取[模板](prototype.template.html)、[项目 Loop 流程数据](loop-flows.ts)和已有证据快照，生成自包含 `index.html`；不读取用户 Store，不调用模型，不需要服务或网络。Loop 数据工厂只生成本项目流程节点与因果边，不执行生产 Loop。嵌入 JSON 会转义 `<`，日志正文只作为文本显示。
+[构建脚本](build.ts)把[页面模板](prototype.template.html)、[交互入口](viewer.js)、[视图数据](viewer-model.js)、[样式](prototype.css)、[审批分支](approval-flow.js)、[工具与协作](tool-flow.js)、[流程视图](flow-view.js)、[日志视图](log-view.js)、[项目 Loop 流程数据](loop-flows.ts)和已有证据快照组合为自包含 `index.html`；不读取用户 Store，不调用模型，不需要服务或网络。Loop 数据工厂只生成本项目流程节点与因果边，不执行生产 Loop。嵌入 JSON 会转义 `<`，日志正文只作为文本显示。
 
 本地流程／证据校验（Node 22）：
 

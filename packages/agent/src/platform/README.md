@@ -73,7 +73,7 @@ Windows Electron Node 的 C 字符串读取先用系统 C 运行库取得字节�
 owned-child的非阻塞pipe每轮通过 `readSync` 读取最多32KiB，使用同次原生异常保存的错误，避免在FFI返回和JS转换之后再取线程errno。`EAGAIN`／`EINTR`只继续原轮询，其他错误沿原helper失败收束；node:fs不接管FD的关闭或原根所有权。真实暂态错误后的errno干扰、完整双流与准确reap由[原生回归](../../test/isolated/jobs/darwin-owned-child.test.ts)验证；自然负载EPERM的历史触发源仍未知。
 
 
-共享 launchd broker 在创建原私有目录后，控制 socket 的 listen、plist 写入与 bootstrap 同属启动收尾。失败先等待控制 server 的实际关闭；尚未 attempt bootstrap 时只按原 dev／ino 清理准备目录，已 attempt 且业务尚未派发时须沿准确原 label／domain 撤销并核 `print` code 113，不能把 bootstrap 回复失败当成未登记。控制关闭或准确撤销未确认时保原目录和首次错误；业务已可能派发时不据此制造 transport `ended`。原0600私有失败记录保存有限 message／causeCode／syscall／address 和原8KiB stderr，不记录配置或秘密。[启动回归](../../test/isolated/jobs/darwin-launchd-startup.test.ts)只覆盖原 listen 拒绝与 bootstrap 回复未确认两项准备缺口；完整 MCP／Shell 和正式安装调用者的本机资格归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-mcp-stdio-完整连接与正常退出)。
+共享 launchd broker 在创建原私有目录后，控制 socket 的 listen、plist 写入与 bootstrap 同属启动收尾。失败先等待控制 server 的实际关闭；尚未 attempt bootstrap 时只按原 dev／ino 清理准备目录，已 attempt 且业务尚未派发时须沿准确原 label／domain 撤销并核 `print` code 113，不能把 bootstrap 回复失败当成未登记。控制关闭或准确撤销未确认时保原目录和首次错误；业务已可能派发时不据此制造 transport `ended`。原0600私有失败记录保存有限 message／causeCode／syscall／address 和原8KiB stderr，不记录配置或秘密。[启动回归](../../test/isolated/jobs/darwin-launchd-startup.test.ts)只覆盖原 listen 拒绝与 bootstrap 回复未确认两项准备缺口；完整 MCP／Shell 和正式安装调用者的本机资格归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-mcp-stdio-完整连接与正常退出)。
 
 ## 所属进程的只读身份观察
 

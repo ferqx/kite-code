@@ -40,7 +40,7 @@ Runtime 先放摘要，再按原序合并被覆盖的用户／父 Agent 任务�
 
 `getExpandedContext` 在同一页附相同私有输入证明，不改变其完整消息集、重复处理或分页。旧失败／取消／中断子任务的初始委派及后续指示在实际请求与 expanded 预检中均包装为带原 Agent 来源的历史，不把保留解释成当前待办；[真实 Runtime 回归](../../../../test/isolated/context/compression-agent-history.test.ts)核三类输入、顺序、完整正文和两种投影一致。父 Tool 与自身原 Command／Run、子 Command 与自身 Run／carrier 的 work 链分别核实，不要求父的新工作等于子旧工作；现有明确跨父 Turn 的合法输入仍可保留。length 重试直接使用模型组装过程标记的真实摘要，并核原类型、完整正文和 sourceIds，合法输入即使与摘要同 ID、同正文也不造成重复摘要误判，见[重试回归](../../../../test/isolated/execution/model-length-retry.test.ts)。
 
-2026-10-23，macOS arm64／Bun 1.4.2，原 HEAD `8a8458800` 加本次工作树：Core八整文件59项／832断言、默认Service七整文件38项／531断言、Native三整文件17项／458断言通过；八workspace typecheck、同源API、架构边界、测试归属、Biome及文档检查通过。实际大正文恢复整例另通过，原≥17MiB摘要／媒体来源仍可核实。真实模型自动压缩及普通窗口的独立原引导、最新纠正、阶段截图和冷开证据归[Native owner](../../../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)。确定性测试证明请求完整性和边界；本机真实模型测试证明该次实际响应遵循要求，不外推任意Provider或完整发布资格。
+2026-10-23，macOS arm64／Bun 1.4.2，原 HEAD `8a8458800` 加本次工作树：Core八整文件59项／832断言、默认Service七整文件38项／531断言、Native三整文件17项／458断言通过；八workspace typecheck、同源API、架构边界、测试归属、Biome及文档检查通过。实际大正文恢复整例另通过，原≥17MiB摘要／媒体来源仍可核实。真实模型自动压缩及普通窗口的独立原引导、最新纠正、阶段截图和冷开证据归[Native owner](../../../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。确定性测试证明请求完整性和边界；本机真实模型测试证明该次实际响应遵循要求，不外推任意Provider或完整发布资格。
 
 [真实测试](../../../../test/isolated/context/compression.test.ts) 使用私有临时 SQLite、固定 Model、实际 Artifact 和 SQL 触发器：手动/自动记录与来源顺序、slot 冲突、原权限拒绝、完整 ≥17MiB 摘要/Fork/cold readonly、损坏正文零下一 Provider、失败/取消/新输入、最终 Run rollback、无新消息和安全/不安全 reset。另有完整大 focus/算法说明、可信摘要拒绝、自动失败保旧输入及相同输入去重、新输入重试、SQL 失败不降级和未知 Part 零下一 Provider 的断言。默认算法、具体模型窗口策略和 HTTP/CLI/TUI 装配由上层独立验证，不能据这些 Core 测试宣称所有模型窗口策略均已实现。
 

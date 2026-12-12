@@ -22,6 +22,6 @@ Windows 已安装客户端的一轮只读排查中，17 条短命令的首次回
 
 ## Consequences
 
-参数记录模型声明的启动意图，Job 的真实启动和结算由原执行监督确定。普通命令可以在对话轮次结束后继续运行。服务是否已就绪继续从输出或后续检查核实。普通数字会话、准确停止、旧历史和恢复继续使用原 Tool 与 Job。详见 [工具手册](../../../../docs/handbook/features/tools-and-approvals.md) 和 [Desktop owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)。
+参数记录模型声明的启动意图，Job 的真实启动和结算由原执行监督确定。普通命令可以在对话轮次结束后继续运行。服务是否已就绪继续从输出或后续检查核实。普通数字会话、准确停止、旧历史和恢复继续使用原 Tool 与 Job。详见 [工具手册](../../../../docs/handbook/features/tools-and-approvals.md) 和 [Desktop owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。
 
 [Windows 原生 Job 回归](../../../../apps/service/test/isolated/windows-original-bash-consent.test.ts)核显式后台 HTTP 服务交回数字会话、回环请求可用、取消后原进程树停止并关闭监听。桌面过程用隔离 Chrome 的受控目录核验，正式安装制品另有交付边界。

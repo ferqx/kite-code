@@ -56,8 +56,8 @@ test.skipIf(process.platform !== 'darwin')(
     let active: ReadableStreamDefaultController<Uint8Array> | undefined;
     let calls = 0;
     let toolObserved = false;
-    const frame = (delta: unknown, finish_reason: string | null = null) =>
-      `data: ${JSON.stringify({ id: 'reasoning-fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    const frame = (delta: unknown, finishReason: string | null = null) =>
+      `data: ${JSON.stringify({ id: 'reasoning-fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
     const send = (delta: unknown, finish?: string) =>
       active!.enqueue(new TextEncoder().encode(frame(delta, finish ?? null)));
     const provider = Bun.serve({

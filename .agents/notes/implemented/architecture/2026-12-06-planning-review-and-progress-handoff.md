@@ -37,7 +37,7 @@ Status: implemented
 4. **步骤与证据由运行时绑定。** 模型提交步骤 ID、状态及需要的真实执行回执。正常执行路径由运行时解析当前获批版本和该模型请求观察到的进度修订，仍在派发或更新事务中核对精确身份和并发修改。已有显式引用合同保持兼容。首次写入或执行前仍要确认当前步骤已进入进行中。完成需要属于原轮和获批版本的准确回执。发生效果已落地、进度登记失败时保留原回执，明确哪一步需要核实。
 5. **恢复沿已保存的事实。** 压缩后的下一次正常模型请求带入已核实版本、步骤和原回执。断线、冷重开和重试继续核对同一身份。轮次已经结束而步骤仍是进行中时，保留原登记供核对，摘要呈现该步骤尚未确认完成。恢复不重新派发已经完成的写入，也不额外发起模型请求。
 
-修订接续使用现有 Tool、原审阅记录和完成边界。桌面按原 Execution、Run、会话、Store 从交互历史恢复自动送审卡片。实施保留系统提示词和工具定义版本。 [Planning owner](../../../../packages/agent/src/business/planning/README.md) · [Native owner](../../../../apps/desktop/README.md#native-计划入口与完整审核)
+修订接续使用现有 Tool、原审阅记录和完成边界。桌面按原 Execution、Run、会话、Store 从交互历史恢复自动送审卡片。实施保留系统提示词和工具定义版本。 [Planning owner](../../../../packages/agent/src/business/planning/README.md) · [Native owner](../../../../apps/desktop/docs/planning-and-settings.md#native-计划入口与完整审核)
 
 ### 退出模式后的修订
 

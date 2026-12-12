@@ -4,7 +4,7 @@ import { InteractionMode } from '@kite-ai/runtime-contract';
 import { isTuiRunActive } from '../presentation/selectors';
 import type { OutputBlock, TuiApprovalStatus, TuiPendingApproval, TuiState } from '../types';
 import type { Action } from './actions';
-import { projectPresentationBoundary } from './handleClientEvent';
+import { projectPresentationBoundary } from './handle-client-event';
 import { appendBlock, findBlockById, replaceBlockById } from './helpers';
 import { resetModelStreamProjection } from './model-stream-projection';
 

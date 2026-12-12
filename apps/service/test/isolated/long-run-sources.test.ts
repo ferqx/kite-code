@@ -87,8 +87,8 @@ test(
           requests.push(body);
           const start = step * 16,
             count = Math.max(0, Math.min(16, 257 - start));
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: `long-sources-${step}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: `long-sources-${step}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(
             frame(
               count
@@ -101,8 +101,8 @@ test(
                         name: 'read_file',
                         arguments: JSON.stringify({
                           path: 'AGENTS.md',
-                          start_line: start + index + 1,
-                          max_lines: 1,
+                          offset: start + index + 1,
+                          limit: 1,
                         }),
                       },
                     })),
@@ -313,9 +313,9 @@ test(
         expect(request.tools.map((tool) => tool.function.name)).toEqual([
           'edit_file',
           'read_file',
+          'reinspect_images',
           'view_images',
           'write_file',
-          'wait_agent_events',
           'follow_up_agent',
           'interrupt_agent',
           'list_agents',

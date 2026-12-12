@@ -64,11 +64,11 @@ console.log(greeting);
 [^note]: 脚注与返回链接仅跳转当前消息。
 `;
 const diagrams: Record<string, string> = {
-  流程图: 'graph LR\nA[输入] --> B{校验}\nB -->|通过| C[展示]\nB -->|失败| D[修正源码]',
-  时序图:
+  '流程图': 'graph LR\nA[输入] --> B{校验}\nB -->|通过| C[展示]\nB -->|失败| D[修正源码]',
+  '时序图':
     'sequenceDiagram\nparticipant U as 用户\nparticipant C as 客户端\nU->>C: 输入 Markdown\nC-->>U: 渲染内容',
-  类图: 'classDiagram\nAnimal <|-- Duck\nAnimal : +int age\nAnimal : +move()',
-  状态图: 'stateDiagram-v2\n[*] --> Pending\nPending --> Ready\nReady --> [*]',
+  '类图': 'classDiagram\nAnimal <|-- Duck\nAnimal : +int age\nAnimal : +move()',
+  '状态图': 'stateDiagram-v2\n[*] --> Pending\nPending --> Ready\nReady --> [*]',
   'ER 图': 'erDiagram\nUSER ||--o{ MESSAGE : writes\nUSER {\nstring name\n}',
 };
 const editorSource =

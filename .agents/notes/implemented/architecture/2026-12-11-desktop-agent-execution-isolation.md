@@ -25,6 +25,6 @@ Electron 配套 Service 为每个活动 Run 持有一个运行共用 Loop 的 Wo
 
 ## Consequences
 
-独立 Worker 有首次分配与内存成本。SQLite 写入、权限、Provider 和工具仍共享 Service 所管理的资源边界，窗口 Renderer 忙时会同时延迟主子 DOM 提交。输出文件操作仍由宿主使用当前父会话的文件权限。逐帧故障测试和未验证范围记录在 [Desktop owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)，事件及检查点回归见 [Core 测试](../../../../packages/agent/test/isolated/execution/run-loop-thread.test.ts)。
+独立 Worker 有首次分配与内存成本。SQLite 写入、权限、Provider 和工具仍共享 Service 所管理的资源边界，窗口 Renderer 忙时会同时延迟主子 DOM 提交。输出文件操作仍由宿主使用当前父会话的文件权限。逐帧故障测试和未验证范围记录在 [Desktop owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)，事件及检查点回归见 [Core 测试](../../../../packages/agent/test/isolated/execution/run-loop-thread.test.ts)。
 
-配套启动预开主、子历史两条只读队列。已核实的目录项可作为只读查询提示，当前身份和水位校验决定窗口何时可显示。子详情共享会话首窗结构，通过有界数据交付到当前窗口。 [首窗读取](../../../../apps/desktop/README.md#大会话首次构建)
+配套启动预开主、子历史两条只读队列。已核实的目录项可作为只读查询提示，当前身份和水位校验决定窗口何时可显示。子详情共享会话首窗结构，通过有界数据交付到当前窗口。 [首窗读取](../../../../apps/desktop/docs/conversation.md#大会话首次构建)

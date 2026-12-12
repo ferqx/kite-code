@@ -22,6 +22,7 @@
     "skipLibCheck": true
   },
   "include": [
+    "scripts/check-source-size.ts",
     "scripts/check-worktree-cleanup.ts",
     "scripts/check-unified-agent-boundary.ts",
     "scripts/check-unified-workspaces.ts",

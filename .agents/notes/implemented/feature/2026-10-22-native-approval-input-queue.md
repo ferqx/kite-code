@@ -30,6 +30,6 @@ Main 保有完整观察、原文本、Main 分配的 operation ID、封闭请求
 
 增加 Core 迁移0004及 Desktop 私有数据库v11，迁移资产、故障回滚、防 ABA、冷读和维护兼容均纳入回归。Main 完整观察和 journal 有界，超限明确拒绝，不截断正文或裁掉未决／未交付操作。未保存的普通草稿继续沿原显式保存合同。
 
-实现与当前验证归 [Desktop owner](../../../../apps/desktop/README.md#原运行中消息队列)、[Store owner](../../../../packages/agent/src/storage/README.md#待消费输入的撤回与排序)及[授权边界](../../../../docs/active/authorization.md)。本机真实 Electron 候选验证原主／子 Run、权限切换、未派发重判、长 Shell、稳定队列 DOM、Markdown、拖拽、删除、编辑和手动新 ID 提交，进程正常退出。受控模型与 macOS 证据不代表付费 Provider、签名安装或其他平台资格。
+实现与当前验证归 [Desktop owner](../../../../apps/desktop/docs/session-controls.md#原运行中消息队列)、[Store owner](../../../../packages/agent/src/storage/README.md#待消费输入的撤回与排序)及[授权边界](../../../../docs/active/authorization.md)。本机真实 Electron 候选验证原主／子 Run、权限切换、未派发重判、长 Shell、稳定队列 DOM、Markdown、拖拽、删除、编辑和手动新 ID 提交，进程正常退出。受控模型与 macOS 证据不代表付费 Provider、签名安装或其他平台资格。
 
 实现通过相对冻结基线的差量整合回持久主目录，保留并行会话恢复任务和远端提交；未依赖临时工作树作为唯一交付副本。

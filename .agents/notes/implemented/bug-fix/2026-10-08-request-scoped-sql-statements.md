@@ -23,4 +23,4 @@ Status: implemented
 
 [真实 Worker 回归](../../../../packages/agent/test/isolated/storage/statement-lifecycle.test.ts)经公开 Store 启动原 Worker，发送响应前检查原生 `isFinalized`；原实现首次ACK仍有三个 live statement，修复后覆盖成功、错误、继续查询、strict close和只读重开。双Worker timing及rollback仍运行原完整文件。
 
-私有同一450秒/九点对照完成2570个生命周期、5140次模型调用，SQLite原生分配峰值约2.8MiB并稳定在约2.48MiB；这是归因证据，不是正式候选资格。RSS仍触发原门槛，完整八轮、全局activeResources/handles及全部owned descendant仍待原验收。实际候选和阶段完整默认结果归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08sqlite-请求内语句释放与仍失败的-rss)。计数定义参见[SQLite原生分配接口](https://www.sqlite.org/c3ref/memory_highwater.html)。
+私有同一450秒/九点对照完成2570个生命周期、5140次模型调用，SQLite原生分配峰值约2.8MiB并稳定在约2.48MiB；这是归因证据，不是正式候选资格。RSS仍触发原门槛，完整八轮、全局activeResources/handles及全部owned descendant仍待原验收。实际候选和阶段完整默认结果归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08sqlite-请求内语句释放与仍失败的-rss)。计数定义参见[SQLite原生分配接口](https://www.sqlite.org/c3ref/memory_highwater.html)。

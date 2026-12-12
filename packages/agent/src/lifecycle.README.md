@@ -52,7 +52,7 @@ Core 从 [ExecutionResources](execution/resources.ts) 将冻结总容量注入 `
 
 原 `browser.open` 返回后，代码环境等待准确 Browser Job 的授权、资源准入和 controller 身份，不另设 5 秒页面句柄超时；原真实启动期限、取消和原 Job 失败／unknown 保持。实际失败交回原引用，拒绝不降级路径，排队取消不能迟到启动。
 
-[Runtime 因果回归](../test/isolated/browser/execute.test.ts)覆盖无页面及遗漏 close 的普通完成、并行代码批次、首次观察失败、单 process 总容量不可用、容量 2 加外部占位的排队取消、超过 5 秒原审批等待和实际输入派发期间取消；底层死循环／父死亡边界由[执行器回归](../test/isolated/browser/executor.test.ts)验证。模型、Native 窗口、物理输入和普通构建的资格沿[Desktop owner](../../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)，不由这些 Runtime／OS leaf 测试补齐。
+[Runtime 因果回归](../test/isolated/browser/execute.test.ts)覆盖无页面及遗漏 close 的普通完成、并行代码批次、首次观察失败、单 process 总容量不可用、容量 2 加外部占位的排队取消、超过 5 秒原审批等待和实际输入派发期间取消；底层死循环／父死亡边界由[执行器回归](../test/isolated/browser/executor.test.ts)验证。模型、Native 窗口、物理输入和普通构建的资格沿[Desktop owner](../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)，不由这些 Runtime／OS leaf 测试补齐。
 
 ## 活动 Run 的有限控制响应
 

@@ -19,4 +19,4 @@ Excel 由 Desktop 的隔离预览读取原工作簿快照。ExcelJS 解析数据
 
 后续 [办公预览 iframe 决定](2026-11-24-office-preview-iframe.md)替代了独立文档视图与 session 的呈现方式。原件读取、选区证据和可信请求输入的边界继续适用。
 
-已附原件、权限、修改输入和新版交付仍由 Kite 现有 owner 管理。ExcelJS 读取公式及已存值，公式结果随源文件缓存。真实 Windows 独立 Excel 链路和四个 Skill 的验证范围归 [Desktop owner](../../../../apps/desktop/README.md#办公输出文件)。
+已附原件、权限、修改输入和新版交付仍由 Kite 现有 owner 管理。ExcelJS 读取公式及已存值，公式结果随源文件缓存。真实 Windows 独立 Excel 链路和四个 Skill 的验证范围归 [Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件)。

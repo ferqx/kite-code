@@ -190,8 +190,8 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
         expect(originalUsers).toHaveLength(1);
         expect(originalUsers[0]!.content).toBe('real installed Native task');
         providerCalls++;
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'native-install', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'native-install', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           frame({ content: 'Native installed complete' }, null) +
             frame({}, 'stop') +

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { desktopBundledDependencies } from './bundled-dependencies';
@@ -94,6 +94,7 @@ const result = await Bun.build({
 });
 if (!result.success) throw new AggregateError(result.logs, 'desktop_ui_build_failed');
 await copyDesktopFileIconAssets(outdir);
+await cp(join(source, 'styles'), join(outdir, 'styles'), { recursive: true });
 for (const name of [
   'style.css',
   'file-diff.css',

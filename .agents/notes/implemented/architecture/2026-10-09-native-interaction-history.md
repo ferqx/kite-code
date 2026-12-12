@@ -14,7 +14,7 @@ Status: implemented
 
 现有公共接口的 snapshotCursor 是 Store 观察游标，其他会话或 Model 输出也可能改变它。本片保留一致读取失败和显式重读，没有增加 Core 冻结历史 API，也不承诺持续变化中的多页读取一定完成。当前只读 list／get 增加明确 `origin=all`，按当前 Store 准入读取实际保存的原出处记录；默认 `current` 保原待回答观察与内部执行消费者。恢复不改写原 origin，不补 Fork／Include 来源后来的 Interaction。SDK 附件请求以当前 Store 准入，以原 Store 校验 expectedReference；完整正文与独立历史 reader 不建立回答 proof。只有可选读取 query 和生成合同改变，SQL baseline、私有格式和原写入／接纳／派发守卫保持。离线维护原本将未完成卡取消，历史据实际结果展示取消而不伪造待回答。
 
-本决定部分接续[审批决定](2026-10-09-native-approval-observations.md)与[轮次决定](2026-10-08-native-run-transcript-presentation.md)。前者的有限授权观察和原执行 proof，后者的封存来源、轮次、复制与默认问答结果理由继续适用；本片仅补原 Interaction 记录阅读。当前实现和限制归 [Desktop owner](../../../../apps/desktop/README.md#原交互记录只读历史)。
+本决定部分接续[审批决定](2026-10-09-native-approval-observations.md)与[轮次决定](2026-10-08-native-run-transcript-presentation.md)。前者的有限授权观察和原执行 proof，后者的封存来源、轮次、复制与默认问答结果理由继续适用；本片仅补原 Interaction 记录阅读。当前实现和限制归 [Desktop owner](../../../../apps/desktop/docs/session-controls.md#原交互记录只读历史)。
 
 ## Alternatives considered
 
@@ -30,4 +30,4 @@ Status: implemented
 
 原 PC 记录可迁入正式 Native，恢复后保原请求、答案、原 accepted revision 和 Store；公共 Service 仍排除私有主体和决策来源。真实 HTTP／SQLite／SDK／Main 首次与冷只读核问题、计划反馈、child 审批、取消、大附件、旧卡回答拒绝、Fork 不补后来记录及零新水位／Model；实际客户端窗口范围归 owner。阅读不增加回答或执行权。原请求、答案与受理是分别可核的事实；完整附件 proof 只服务本次阅读，不形成第二份持久缓存。不同范围、迟到请求和游标漂移不能发布混合结果。
 
-Main 43项分页与附件隔离、原卡 DOM、真实 HTTP／Core 的 child 和自定义 question、macOS 原默认首次／冷读及原计划大附件窗口提供本片证据。准确失败与通过归[本轮进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原交互记录只读历史)。完整 PC、全部封存／恢复组合、完整 Auto Native 窗口、整片独立审查和全阶段退出仍未关闭；有限入口通过不提升这些资格。
+Main 43项分页与附件隔离、原卡 DOM、真实 HTTP／Core 的 child 和自定义 question、macOS 原默认首次／冷读及原计划大附件窗口提供本片证据。准确失败与通过归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原交互记录只读历史)。完整 PC、全部封存／恢复组合、完整 Auto Native 窗口、整片独立审查和全阶段退出仍未关闭；有限入口通过不提升这些资格。

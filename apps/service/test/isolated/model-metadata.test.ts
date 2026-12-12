@@ -45,8 +45,8 @@ test('production paired Service freezes actual SDK settings and dispatch control
       const body = (await request.json()) as Record<string, unknown>;
       requests.push(body);
       const first = requests.length === 1;
-      const chunk = (delta: unknown, finish_reason: string | null = null) =>
-        `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const chunk = (delta: unknown, finishReason: string | null = null) =>
+        `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         new ReadableStream({
           async start(controller) {
@@ -150,9 +150,15 @@ test('production paired Service freezes actual SDK settings and dispatch control
         availability: 'available',
         allowed: true,
         policy: {
-          namespace: 'builtin.permissions',
+          namespace: 'builtin.business.permissions',
           version: '1',
-          data: { mode: 'full', workspaceTrust: true },
+          data: {
+            current: {
+              namespace: 'builtin.permissions',
+              version: '1',
+              data: { mode: 'full', workspaceTrust: true },
+            },
+          },
         },
       },
     });
@@ -207,7 +213,9 @@ test('production paired Service freezes actual SDK settings and dispatch control
     const next = await client.getModelInput('s', second.executionId);
     expect(next.metadata).toMatchObject({
       adapter: { provider: { modelId: 'remote-b' }, settings: { temperature: 0.75 } },
-      authorization: { policy: { data: { mode: 'accept_edits', workspaceTrust: true } } },
+      authorization: {
+        policy: { data: { current: { data: { mode: 'accept_edits', workspaceTrust: true } } } },
+      },
     });
     expect(requests).toHaveLength(2);
     expect(requests[1]).toMatchObject({ model: 'remote-b', temperature: 0.75 });

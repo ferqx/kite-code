@@ -33,4 +33,4 @@ Status: implemented
 
 一次普通输入只产生实际 Agent 执行链；相同文本的新输入独立。普通消息不再取得预解析的暂停、停止或恢复效力，须由普通 Agent 的受权工具或明确 UI 操作落实。历史 processing 保持可读但不可恢复；旧业务已发效果不回滚。普通 Native 发送会准备当前项目读取授权，项目／范围并发变化或未知回执保留原文并拒绝继续，不能从移除弹窗推导任意外部文件或工具执行权限。
 
-产品行为归[执行手册](../../../../docs/handbook/features/execution.md)，实现与对应验证归[Agent owner](../../../../packages/agent/README.md#人类输入工作选择与可靠结果)、[输入 owner](../../../../packages/agent/src/storage/sqlite/inputs/README.md)和[Desktop owner](../../../../apps/desktop/README.md#真实输入消息的唯一展示)。回归覆盖直接输入、steer/queue、稳定 child 跨普通轮次协作、原结果一次接纳、权限刷新、旧记录 SIGKILL 后零分类派发及真实 Electron 冷重开；受控模型和本机证据不扩为付费 Provider 或跨平台资格。
+产品行为归[执行手册](../../../../docs/handbook/features/execution.md)，实现与对应验证归[Agent owner](../../../../packages/agent/README.md#人类输入工作选择与可靠结果)、[输入 owner](../../../../packages/agent/src/storage/sqlite/inputs/README.md)和[Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#真实输入消息的唯一展示)。回归覆盖直接输入、steer/queue、稳定 child 跨普通轮次协作、原结果一次接纳、权限刷新、旧记录 SIGKILL 后零分类派发及真实 Electron 冷重开；受控模型和本机证据不扩为付费 Provider 或跨平台资格。

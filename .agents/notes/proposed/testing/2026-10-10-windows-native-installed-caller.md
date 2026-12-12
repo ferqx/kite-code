@@ -30,4 +30,4 @@ Windows managed Native已实现稳定前门、实际创建证书和完整候选�
 
 ## Risks
 
-本机macOS只能验证控制流、公共投影、CI守卫和类型；Windows UIA树自动启用、菜单、嵌套Job、DACL／真实两跳证书及维护正向链未执行。保现有Shell guard、原RSS红和完整资源观测门禁，不宣告阶段退出。执行顺序和有限证据归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10windows-native-正式安装版本切换与维护调用者源码)，完整当前边界归[Native owner](../../../../apps/desktop/docs/native-release.md#windows-managed-native-当前实现)。
+本机macOS只能验证控制流、公共投影、CI守卫和类型；Windows UIA树自动启用、菜单、嵌套Job、DACL／真实两跳证书及维护正向链未执行。保现有Shell guard、原RSS红和完整资源观测门禁，不宣告阶段退出。执行顺序和有限证据归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10windows-native-正式安装版本切换与维护调用者源码)，完整当前边界归[Native owner](../../../../apps/desktop/docs/native-release.md#windows-managed-native-当前实现)。

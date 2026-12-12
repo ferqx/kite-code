@@ -45,7 +45,7 @@ Chrome host撤除独立resize调度，layout不再顺带请求Root viewport。Ro
 
 当前稳定hosted正向校准全部沿原channel的异步invoke，最多一个在途，后续完成时重测当前DOM；不保留过时矩形队列。Main在修改witness／revision／anchor前验证当前几何、active／visible、已有presentation、准确scope及Chrome binding，异步入口不能bootstrap或复活已撤页。首次绑定、bootstrap、未托管兼容路径与旧preload仍同步；hide不等待正向队列，卸载和scope变化拒绝迟到回复。该部分替代上节“保留同步IPC”的稳定hosted范围，不改变首次与兼容同步回执的理由，也不改变统一Main几何owner、工具或协议版本。
 
-相同高速助手的冻结组件及最新完整开发UI已记录Root响应性改善，纯分栏也未回入同步；定向边界回归及当前连续画面资格归[Desktop owner](../../../../apps/desktop/README.md#macos-原生分栏与浏览器工具栏2026-10-31)。这是响应性修复，原生窗口宽灰余带仍有反例，整体Note继续proposed。Main／preload须完整重启才加载，Renderer HMR不能升级已运行的旧桥。
+相同高速助手的冻结组件及最新完整开发UI已记录Root响应性改善，纯分栏也未回入同步；定向边界回归及当前连续画面资格归[Desktop owner](../../../../apps/desktop/docs/browser.md#macos-原生分栏与浏览器工具栏2026-10-31)。这是响应性修复，原生窗口宽灰余带仍有反例，整体Note继续proposed。Main／preload须完整重启才加载，Renderer HMR不能升级已运行的旧桥。
 
 
 ## 完整开发客户端的scope读取与原生跟随
@@ -54,7 +54,7 @@ Chrome host撤除独立resize调度，layout不再顺带请求Root viewport。Ro
 
 当前NativeCaller的窄browserScope与state共享同一选中快照、lastView和unavailable逻辑，不缓存authority，也不触碰原journal及持久提交／查询校验。原loading、观察／权限失败、ABA和presentation/input差异保持。仅提前原生布局而保留该成本的候选使Root绘制更差，故未采用；在窄读后，同客户端对照才同时支持几何和内容提交改善。
 
-prepared hosted页现于原生resize回调内沿原唯一几何入口投影，先废旧坐标并取消之前bootstrap任务；启动和恢复仍排队并即时更新输入屏障。此处替代前文稳定hosted排队phase，保留bootstrap队列的适用理由；不引入定时阈值、图像替身、权限缓存或引擎补丁。最后真实开发源码的独立追踪与连续画面、失败候选及未覆盖资格归[Desktop owner](../../../../apps/desktop/README.md#macos-原生分栏与浏览器工具栏2026-10-31)。灰带和局部裁切仍有实证，整体Note继续proposed，不把该局部性能改进当作像素同步保证。
+prepared hosted页现于原生resize回调内沿原唯一几何入口投影，先废旧坐标并取消之前bootstrap任务；启动和恢复仍排队并即时更新输入屏障。此处替代前文稳定hosted排队phase，保留bootstrap队列的适用理由；不引入定时阈值、图像替身、权限缓存或引擎补丁。最后真实开发源码的独立追踪与连续画面、失败候选及未覆盖资格归[Desktop owner](../../../../apps/desktop/docs/browser.md#macos-原生分栏与浏览器工具栏2026-10-31)。灰带和局部裁切仍有实证，整体Note继续proposed，不把该局部性能改进当作像素同步保证。
 
 
 ## 右栏拖动折叠的撤销边界
@@ -224,11 +224,11 @@ Cmd+W实际hide并未销毁Page，但Main清active后Renderer仍保hosted／comm
 
 ## 窗口恢复回归与真实native resize来源（2026-11-01）
 
-新增实际失败重新打开Cmd+W恢复、已加载页切换和系统标题栏双击。已有shell的新binding未ready不等于cold：整页loading只准完整Root且无shell/handoff/return，正常取消不写loadingFailure；hide释放当前Host及preflight，保Page与资源，show按原意图新绑定。036已有Session实机确认恢复／切页／关闭回邻页／主动刷新，短暂重开灰与Spinner仍保留；准确资格和035夹具失败归[Desktop owner](../../../../apps/desktop/README.md#窗口重开与已加载标签切换回归2026-11-01)。
+新增实际失败重新打开Cmd+W恢复、已加载页切换和系统标题栏双击。已有shell的新binding未ready不等于cold：整页loading只准完整Root且无shell/handoff/return，正常取消不写loadingFailure；hide释放当前Host及preflight，保Page与资源，show按原意图新绑定。036已有Session实机确认恢复／切页／关闭回邻页／主动刷新，短暂重开灰与Spinner仍保留；准确资格和035夹具失败归[Desktop owner](../../../../apps/desktop/docs/browser.md#窗口重开与已加载标签切换回归2026-11-01)。
 
 037的真实制品诊断说明：Main三视图原生边界已经一致，Root逻辑viewport却被首个约350ms未完成的metrics回执串行阻塞，留下约298px内部空档。只在JS maximize/unmaximize调用栈允许更新的038候选虽改善应用调用路径，但系统app-region拖动标题栏双击由Chromium原生performZoom，完全可绕开DOM、IPC和JS包装；该包装已退役，037/038证据保留，039仅准备。不能用应用注入输入代替系统路径，亦不能用will-resize、结束事件或定时器猜准确zoom起点。
 
-当前选择由既有Main applyNativeResize明确标识真实原生尺寸来源，在同一metrics writer内提交最新不同尺寸，Renderer校准继续原串行与最后值合并。代价是原生连续变化期间允许多个尚未回执的幂等Root尺寸命令；按当前请求对象、Root frame和metricsEpoch退休旧回执，真正当前失败仍失败，回到已applied的A也要覆盖已派发B。命令更新与回执分离，不取消或重放页面动作，不产生Page像素／输入／模型观察证明。稳定async校准不再生成Main不消费的nonce，准确同调用完成只清自身旧画布，严格采用核对仍保留。未选择无条件并发所有Renderer校准、截图替身、自动刷新或引擎补丁；前者扩大不必要的派发边界，其余损害当前内容或超出授权范围。最新源、定向回归、固定Electron/Chromium来源和最终CG双击／快速拖边的有限像素资格归[Desktop owner](../../../../apps/desktop/README.md#标题栏双击与root逻辑尺寸2026-11-01)，整体Note仍proposed，不授无灰带或发布资格。
+当前选择由既有Main applyNativeResize明确标识真实原生尺寸来源，在同一metrics writer内提交最新不同尺寸，Renderer校准继续原串行与最后值合并。代价是原生连续变化期间允许多个尚未回执的幂等Root尺寸命令；按当前请求对象、Root frame和metricsEpoch退休旧回执，真正当前失败仍失败，回到已applied的A也要覆盖已派发B。命令更新与回执分离，不取消或重放页面动作，不产生Page像素／输入／模型观察证明。稳定async校准不再生成Main不消费的nonce，准确同调用完成只清自身旧画布，严格采用核对仍保留。未选择无条件并发所有Renderer校准、截图替身、自动刷新或引擎补丁；前者扩大不必要的派发边界，其余损害当前内容或超出授权范围。最新源、定向回归、固定Electron/Chromium来源和最终CG双击／快速拖边的有限像素资格归[Desktop owner](../../../../apps/desktop/docs/browser.md#标题栏双击与root逻辑尺寸2026-11-01)，整体Note仍proposed，不授无灰带或发布资格。
 
 040已通过准确CG系统双击两向和单次快速拖边的功能／状态核对，完整活动段像素未再采到037宽内部暗空与条纹；放大窄缝、还原窗口内右外灰带仍失败，明确保留且不启动引擎补丁。415项Main/Host/Pane、Desktop类型及适用门禁与有限原片范围支持该切口的iteration_complete为ready，不能将038/040不同输入路线当严格同路线性能A/B，也不授整体无灰/FPS/普通发行或跨平台资格。具体PTS、源hash、失败、探针不足全拖动及原页身份继续只由Desktop owner维护，整体Note仍proposed。
 

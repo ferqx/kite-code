@@ -56,8 +56,8 @@ test.skipIf(!gated)(
         const body = await request.text();
         expect(body.includes(secret)).toBe(false);
         requests++;
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'credential-ci', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'credential-ci', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           frame({ content: 'credential delivered privately' }, null) +
             frame({}, 'stop') +

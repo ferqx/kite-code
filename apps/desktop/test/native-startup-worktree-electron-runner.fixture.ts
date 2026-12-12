@@ -500,12 +500,12 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       if (!title && failureRetry) await finishFailureReply.promise;
       if (!title && local) await finishLocalReply.promise;
       if (!title && relatedFollowup) await finishRelatedFollowup.promise;
-      const event = (delta: object, finish_reason: string | null) =>
+      const event = (delta: object, finishReason: string | null) =>
         `data: ${JSON.stringify({
           id: 'worktree-smoke',
           object: 'chat.completion.chunk',
           model: 'fixed',
-          choices: [{ index: 0, delta, finish_reason }],
+          choices: [{ index: 0, delta, finish_reason: finishReason }],
         })}\n\n`;
       return new Response(
         event(

@@ -3,13 +3,13 @@
 import { advanceOutputBlockTimeline } from '../presentation/timeline';
 import type { TuiState } from '../types';
 import type { Action } from './actions';
-import { agentReducer } from './agentReducer';
-import { checkpointReducer } from './checkpointReducer';
-import { handleClientEventAction, reconcileClientInteractionQueue } from './handleClientEvent';
+import { agentReducer } from './agent-reducer';
+import { checkpointReducer } from './checkpoint-reducer';
+import { handleClientEventAction, reconcileClientInteractionQueue } from './handle-client-event';
 import { appendLocalText, appendUserMessage, replaceBlockById } from './helpers';
-import { sessionReducer } from './sessionReducer';
-import { skillReducer } from './skillReducer';
-import { uiReducer } from './uiReducer';
+import { sessionReducer } from './session-reducer';
+import { skillReducer } from './skill-reducer';
+import { uiReducer } from './ui-reducer';
 
 export type { Action } from './actions';
 

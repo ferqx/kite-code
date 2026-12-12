@@ -153,8 +153,8 @@ test.skipIf(process.platform !== 'darwin')(
           expect(path).toBe('/v1/chat/completions');
           await request.json();
           requests++;
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: 'original-model', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: 'original-model', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(`${frame({ content }, null)}${frame({}, 'stop')}data: [DONE]\n\n`, {
             headers: { 'content-type': 'text/event-stream' },
           });

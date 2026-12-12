@@ -425,8 +425,8 @@ for (const protocol of ['responses', 'chat-completions'] as const) {
               headers: { 'content-type': 'text/event-stream' },
             });
           }
-          const frame = (delta: Item, finish_reason: string | null = null) =>
-            `data: ${JSON.stringify({ id: `chat-mapped-${index}`, object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: Item, finishReason: string | null = null) =>
+            `data: ${JSON.stringify({ id: `chat-mapped-${index}`, object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           const delta =
             index === 0
               ? {

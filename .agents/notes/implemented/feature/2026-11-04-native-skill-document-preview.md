@@ -19,4 +19,4 @@ Status: implemented
 
 ## Consequences
 
-打开详情才读当前技能正文，切换、关闭及身份变化撤销所属读取；换版要求刷新，失败可显式刷新后恢复。已禁用或元数据无法核实的来源不因此读取文件。全局目录的能力快照不能判定实际Run能力，界面不展示工具依赖信息，保留禁用、配置及读取异常，不把 `skill_capability_missing` 呈现为技能不可用；实际模型加载门禁不变。没有新增启停、卸载、试用、工具定义或协议版本升级。当前合同与证据分别归[Service owner](../../../../apps/service/README.md#同源-skill-知识目录)和[Desktop owner](../../../../apps/desktop/README.md#native-skills-只读目录)。
+打开详情才读当前技能正文，切换、关闭及身份变化撤销所属读取；换版要求刷新，失败可显式刷新后恢复。已禁用或元数据无法核实的来源不因此读取文件。全局目录的能力快照不能判定实际Run能力，界面不展示工具依赖信息，保留禁用、配置及读取异常，不把 `skill_capability_missing` 呈现为技能不可用；实际模型加载门禁不变。没有新增启停、卸载、试用、工具定义或协议版本升级。当前合同与证据分别归[Service owner](../../../../apps/service/README.md#同源-skill-知识目录)和[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-skills-只读目录)。

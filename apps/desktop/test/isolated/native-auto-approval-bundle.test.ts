@@ -152,8 +152,8 @@ test.skipIf(process.platform !== 'darwin')(
           }
           const body = (await request.json()) as (typeof bodies)[number];
           bodies.push(body);
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: `auto-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: `auto-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           const review = body.messages.flatMap((message) => {
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {

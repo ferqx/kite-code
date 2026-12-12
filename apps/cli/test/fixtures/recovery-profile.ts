@@ -98,8 +98,8 @@ export async function recoveryProfile(
             if (typeof human !== 'string') throw Error('original_recovery_work_missing');
             if (row?.session_id === options.completeModelSessionId) {
               // Plain caller completion is independent of the original Files recovery approval.
-              const frame = (delta: unknown, finish_reason: string | null) =>
-                `data: ${JSON.stringify({ id: 'completed-caller', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+              const frame = (delta: unknown, finishReason: string | null) =>
+                `data: ${JSON.stringify({ id: 'completed-caller', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
               return new Response(
                 `${frame({ content: 'ORIGINAL_CALLER_DONE' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
                 { headers: { 'content-type': 'text/event-stream' } },

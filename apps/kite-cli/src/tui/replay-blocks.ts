@@ -1,5 +1,5 @@
 import type { SessionData } from '#kite-cli/session-types';
-import { createInitialState } from './initialState';
+import { createInitialState } from './initial-state';
 import { reduceEvent } from './reducers';
 import type { InterruptState, OutputBlock, TuiState } from './types';
 

@@ -19,4 +19,4 @@ Windows 顶栏同时承载会话标题和操作。会话标题左对齐，按顶
 
 ## Consequences
 
-三个 Windows 材质分支使用相同的满宽几何，Native View 的布局测量照常读取实际面板尺寸。Windows 工具栏使用实色，系统窗口边缘仍由宿主绘制。当前行为与验证见[桌面手册](../../../../docs/handbook/clients/desktop/README.md#配置编辑交互)和[Desktop owner](../../../../apps/desktop/README.md#windows-原生-mica)。
+三个 Windows 材质分支使用相同的满宽几何，Native View 的布局测量照常读取实际面板尺寸。Windows 工具栏使用实色，系统窗口边缘仍由宿主绘制。当前行为与验证见[桌面手册](../../../../docs/handbook/clients/desktop/README.md#配置编辑交互)和[Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#windows-原生-mica)。

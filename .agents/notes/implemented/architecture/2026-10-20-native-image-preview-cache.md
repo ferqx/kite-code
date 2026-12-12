@@ -32,4 +32,4 @@ Status: implemented
 
 同一连接范围内的普通刷新、会话往返及重复添加可免重复转换；LRU淘汰、连接／Store／generation替换或窗口重载后会重新生成。GIF预览是静态图，模型与保存仍使用原始GIF。Worker不可用或失败时显示明确预览状态，不回退到大原图预览。
 
-[缓存单测](../../../../apps/desktop/test/native-image-previews.test.ts)核合并、取消、迟到、LRU与预算；[真实浏览器夹具](../../../../apps/desktop/test/image-previews-browser-runner.fixture.ts)使用生产组件与原生Worker，核十张4000×3000图片、CPU减速、输入、缓存复用、原字节、透明度与EXIF方向。产品行为、命令、实际结果及平台限制归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)与[Desktop owner](../../../../apps/desktop/README.md#markdown-与附件输入)，不以夹具取得完整Electron或其他平台资格。
+[缓存单测](../../../../apps/desktop/test/native-image-previews.test.ts)核合并、取消、迟到、LRU与预算；[真实浏览器夹具](../../../../apps/desktop/test/image-previews-browser-runner.fixture.ts)使用生产组件与原生Worker，核十张4000×3000图片、CPU减速、输入、缓存复用、原字节、透明度与EXIF方向。产品行为、命令、实际结果及平台限制归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)与[Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)，不以夹具取得完整Electron或其他平台资格。

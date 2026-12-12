@@ -21,4 +21,4 @@ Status: implemented
 
 ## Consequences
 
-冷目标接管需等待原模型与首次草稿读取，等待期间保留暂停的已提交输入区；失败结束准备并沿原错误与恢复机制显示，不猜默认模型或借其他会话事实。已提交帧不承诺所有可选区域同时完成，也不改变消息、权限或工具协议。当前实现和验证归 [Native owner](../../../../apps/desktop/README.md#会话消息渲染验证)与 [UI owner](../../../../packages/ui/README.md)。
+冷目标接管需等待原模型与首次草稿读取，等待期间保留暂停的已提交输入区；失败结束准备并沿原错误与恢复机制显示，不猜默认模型或借其他会话事实。已提交帧不承诺所有可选区域同时完成，也不改变消息、权限或工具协议。当前实现和验证归 [Native owner](../../../../apps/desktop/docs/conversation.md#会话消息渲染验证)与 [UI owner](../../../../packages/ui/README.md)。

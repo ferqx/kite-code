@@ -27,7 +27,7 @@ CLI采用条件同步加载。首次统一条件async方案在Bun1.4.2真实bund
 
 ## Consequences
 
-旧CLI/TUI和Service普通源码及package构建命令明确拒绝，当前完整CLI/TUI、daemon/Web和Native沿新owner；不自动迁移旧数据。新[完整测试](../../../../tests/isolated/unified-agent/retired-application-entrypoints.test.ts)核真实普通调用的诊断／数据保全，另以复制真实wrapper及无副作用历史port核source、实际Bun bundle、函数对象、同步返回和四private family；后三者不冒称完整旧OS运行资格。原方法的独立字节比对、真实红绿和未覆盖范围归[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13旧-clituiservice-普通入口退役与历史导入保留)。
+旧CLI/TUI和Service普通源码及package构建命令明确拒绝，当前完整CLI/TUI、daemon/Web和Native沿新owner；不自动迁移旧数据。新[完整测试](../../../../tests/isolated/unified-agent/retired-application-entrypoints.test.ts)核真实普通调用的诊断／数据保全，另以复制真实wrapper及无副作用历史port核source、实际Bun bundle、函数对象、同步返回和四private family；后三者不冒称完整旧OS运行资格。原方法的独立字节比对、真实红绿和未覆盖范围归[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13旧-clituiservice-普通入口退役与历史导入保留)。
 
 用户本轮明确要求Web端保持现状，旧Web package及owner文档已还原到本轮开始的提交，Web不纳入本次退役；助手全文的实际系统剪贴板核对未获确认，保留原门禁并停止预览。此范围收束只撤回本轮新增的Web退役分支／验证，不改原Web回归断言。
 

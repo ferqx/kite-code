@@ -20,7 +20,7 @@ import {
   TraceTitle,
 } from './components/ui/trace';
 import type { WorktreeGitResult, WorktreePreparation } from './types';
-import { useTerminalText } from './useTerminalText';
+import { useTerminalText } from './use-terminal-text';
 
 const titles: Record<WorktreePreparation['status'], string> = {
   creating: '正在创建工作树',

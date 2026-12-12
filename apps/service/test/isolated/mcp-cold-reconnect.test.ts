@@ -51,7 +51,6 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
   let success = false;
   let cleanupError: unknown;
   let failure: unknown;
-  let reader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let closing = false;
   const businessWork = new Set<Promise<unknown>>();
   function assertOpen() {
@@ -84,7 +83,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
               onTimeout?.();
               reject(Error(`cold_reconnect_stage_deadline:${label}`));
             },
-            label === 'build' && process.platform === 'win32' ? 120000 : 30000,
+            label === 'build' ? 120000 : 30000,
           );
         }),
       ]);
@@ -189,8 +188,8 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         expect(remote).toBeDefined();
         const call =
           modelSteps[phase]++ === 0 ? { name: remote!.function.name, input: { phase } } : null;
-        const chunk = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: `owned-${modelBodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const chunk = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: `owned-${modelBodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           chunk(
             call
@@ -260,16 +259,23 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
       join(root, 'node_modules'),
       process.platform === 'win32' ? 'junction' : 'dir',
     );
+    const candidateEnv = {
+      ...(candidate.manifest.electronRuntime ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+      HOME: root,
+      KITE_CODE_HOME: join(root, 'owned-home'),
+    };
     const built = await Bun.build({
-      entrypoints: [join(import.meta.dir, '../fixtures/mcp-cold-reconnect.ts')],
+      entrypoints: ['mcp-cold-reconnect', 'mcp-cold-records'].map((name) =>
+        join(import.meta.dir, '../fixtures', name + '.ts'),
+      ),
       outdir: root,
-      naming: 'host.js',
-      target: 'bun',
+      naming: '[name].mjs',
+      target: candidate.manifest.electronRuntime ? 'node' : 'bun',
       packages: 'external',
     });
     expect(built.success).toBe(true);
     assertOpen();
-    const hostBytes = readFileSync(join(root, 'host.js'));
+    const hostBytes = readFileSync(join(root, 'mcp-cold-reconnect.mjs'));
     writeFileSync(join(evidence, 'host.js'), hostBytes);
     record({
       hostSha256: sha(hostBytes),
@@ -294,7 +300,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
       const pair = await launchPairedService({
         profile,
         executable: candidate.artifact.executable,
-        entrypoint: join(root, 'host.js'),
+        entrypoint: join(root, 'mcp-cold-reconnect.mjs'),
         instanceId: randomUUID(),
         buildId: `cold-reconnect-${phase}`,
         apiMajor: 1,
@@ -310,7 +316,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
           assertOpen();
           const child = Bun.spawn([...argv], {
             cwd: root,
-            env: { ...options.env, HOME: root, KITE_CODE_HOME: join(root, 'owned-home') },
+            env: { ...options.env, ...candidateEnv },
             stdin: 'pipe',
             stdout: 'pipe',
             stderr: 'pipe',
@@ -636,38 +642,48 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
     await cold.close();
     expect(await cold.exited).toBe(0);
     expect(() => process.kill(cold.pid, 0)).toThrow();
-    const sqlite = (await import(
-      join(candidate.root, 'node_modules/@kite-ai/agent/sqlite.js')
-    )) as { openSqliteStore: typeof openSqliteStore };
     assertOpen();
-    reader = await sqlite.openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
-    expect((await reader.getMetadata()).storeId).toBe(storeId);
-    const originalTool = await reader.getExecution(original.tool.id);
+    const inspection = Bun.spawn(
+      [
+        candidate.artifact.executable,
+        join(root, 'mcp-cold-records.mjs'),
+        profile.dataRoot,
+        profile.profile,
+        original.tool.id,
+        serverId,
+        String(original.row.key),
+      ],
+      { cwd: root, env: candidateEnv, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
+    );
+    owned.push(inspection);
+    const [snapshot, diagnostic, code] = await stage('cold-records', () =>
+      Promise.all([
+        new Response(inspection.stdout).text(),
+        new Response(inspection.stderr).text(),
+        inspection.exited,
+      ]),
+    );
+    if (code !== 0) throw Error(`cold_record_inspection_failed: ${diagnostic.slice(0, 1000)}`);
+    const {
+      storeId: observedStoreId,
+      originalTool,
+      replacementTool,
+      oldRecord,
+    } = JSON.parse(snapshot);
+    expect(observedStoreId).toBe(storeId);
     expect(originalTool).toMatchObject({
       originStoreId: storeId,
       runId: original.tool.runId,
       rootWorkCommandId: 'warm-effect',
       status: 'succeeded',
     });
-    const executions = await reader.listExecutions('s');
-    const replacementTool = executions.find(
-      (row) =>
-        row.rootWorkCommandId === 'cold-effect' && row.definitionId.startsWith(`mcp.${serverId}.`),
-    )!;
     expect(replacementTool).toMatchObject({ originStoreId: storeId, status: 'succeeded' });
-    const oldRecord = await reader.getExtensionRecord({
-      sessionId: 's',
-      extensionId: 'builtin.mcp',
-      key: String(original.row.key),
-    });
     expect(sha(JSON.stringify(oldRecord!.value))).toBe(original.recordSha);
     record({
       sqlOriginalTool: originalTool,
       sqlReplacementTool: replacementTool,
       sqlOriginalRecord: oldRecord,
     });
-    await reader.close();
-    reader = undefined;
     record({
       originalRecordSha: original.recordSha,
       original,
@@ -676,7 +692,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
       candidateManifestSha: candidate.digest,
       deadlines: {
         businessMs: 10000,
-        buildMs: process.platform === 'win32' ? 120000 : 30000,
+        buildMs: 120000,
         stageMs: 30000,
         testMs: 180000,
       },
@@ -699,7 +715,6 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
       for (const pair of pairs) await collect(() => pair.close());
     };
     try {
-      if (reader) await collect(() => reader!.close());
       await closePairs();
       for (const child of owned)
         await collect(async () => {

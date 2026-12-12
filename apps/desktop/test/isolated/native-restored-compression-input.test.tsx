@@ -24,24 +24,11 @@ import type {
   NativeModelInputOpen,
   NativeRequest,
 } from '../../src/native-bridge';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 import { memoryPrivateData } from '../private-data.fixture';
 
-const bootstrap = new JSDOM('<div></div>', { pretendToBeVisual: true });
-const originals = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, originals);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 async function settle(check: () => boolean) {
   const deadline = Date.now() + 5000;
@@ -132,7 +119,9 @@ test('restored compression opens the exact sensitive original input through the 
   let releaseHeld: (() => void) | undefined;
   const originalFetch = globalThis.fetch;
   const prior = {
-    ...originals,
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
     IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
       .IS_REACT_ACT_ENVIRONMENT,
   };

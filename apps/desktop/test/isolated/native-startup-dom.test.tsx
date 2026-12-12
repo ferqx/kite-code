@@ -11,23 +11,10 @@ import type {
   NativeState,
 } from '../../src/native-bridge';
 import type { NativeWindowMenuBridge, NativeWindowMenuRequest } from '../../src/native-menu-bridge';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import { prepareDesktopDom, promptValue, setPromptText } from '../native-page-dom.fixture';
 
-const bootstrap = new JSDOM('<div></div>', { pretendToBeVisual: true });
-const originals = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, originals);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 const empty: NativeDirectory = { storeId: 'store', workspaces: [], sessions: [] };
 const state = (generation: number, directory?: NativeDirectory): NativeState => ({
@@ -209,8 +196,10 @@ test('retained startup hides the entire product until admitted attach and the co
     expect(button('发送首条消息')?.disabled).toBe(true);
     const ordinaryCalls = [...f.calls];
     await f.render(true, true);
-    expect(button('会话工具')).toBeDefined();
-    expect(diagnosticSettings()).toBe(true);
+    // No Session exists on the preparation page, even with isolated diagnostics enabled.
+    expect(f.host.querySelector('.session-header')).toBeNull();
+    expect(button('会话工具')).toBeUndefined();
+    expect(diagnosticSettings()).toBe(false);
     expect(button('重新读取目录')).toBeDefined();
     expect(f.host.querySelector('input[aria-label="先审核计划"]')).toBeNull();
     expect(button('选择模型')).toBeDefined();

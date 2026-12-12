@@ -145,8 +145,8 @@ test.skipIf(process.platform !== 'darwin')(
     };
     const readStoppedFacts = () =>
       withStoppedNativeStore(profile, readFacts, { desktopPrivate: true });
-    const frame = (delta: unknown, finish_reason: string | null) =>
-      `data: ${JSON.stringify({ id: 'session-anomaly', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    const frame = (delta: unknown, finishReason: string | null) =>
+      `data: ${JSON.stringify({ id: 'session-anomaly', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,

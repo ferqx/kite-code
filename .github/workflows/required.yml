@@ -53,6 +53,7 @@ jobs:
         run: bun run build
       - run: bun run typecheck
       - run: bun run format:check
+      - run: bun run check:source-size
       - run: bun run check:runtime-packages
       - run: bun run check:unified-api
       - run: bun run check:test-ownership

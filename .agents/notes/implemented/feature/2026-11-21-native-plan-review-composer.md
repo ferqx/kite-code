@@ -19,4 +19,4 @@ Status: implemented
 
 ## Consequences
 
-附件读取证明失效时撤销两处提交入口。主输入保留原文，直到取得对应答复的准确回执，之后只清理本次提交且仍匹配的草稿。未知回执期间保留该草稿的原提交关系。此决定更新[思维链呈现](2026-11-21-native-conversation-trace.md)的待审卡位置与提交入口，原工具位置的只读历史与原执行接收证明继续适用。操作与验证见[Desktop owner](../../../../apps/desktop/README.md#native-计划入口与完整审核)。
+附件读取证明失效时撤销两处提交入口。主输入保留原文，直到取得对应答复的准确回执，之后只清理本次提交且仍匹配的草稿。未知回执期间保留该草稿的原提交关系。此决定更新[思维链呈现](2026-11-21-native-conversation-trace.md)的待审卡位置与提交入口，原工具位置的只读历史与原执行接收证明继续适用。操作与验证见[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-计划入口与完整审核)。

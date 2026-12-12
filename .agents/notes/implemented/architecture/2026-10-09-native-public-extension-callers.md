@@ -25,4 +25,4 @@ Native局部Caller union增加公共ExtensionCommandRequest，原CLI／TUI五类
 
 用户可沿正式页面完成schema动作、准确状态、Query、完整finding、原结果动作和新明确业务身份；任意扩展仍需可信宿主注册与权限分类，目录展示不授予执行权。实际公共HTTP链、原DOM、真实Node DB9备份恢复和源码外安装窗口各证明对应边界，不代证旧writer运行DB9或全部平台。新格式的旧代码运行资格继续属于版本交接缺口；完整PC、资源负载与最终退役保持原阶段门禁。
 
-当前实现与验证分别由[Native owner](../../../../apps/desktop/README.md#native-公共扩展完整能力)、[maintenance owner](../../../../packages/agent/src/maintenance/README.md#desktop-db9-与-manifest-v18)和[本轮进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09正式-native-公共扩展完整能力)维护。
+当前实现与验证分别由[Native owner](../../../../apps/desktop/docs/planning-and-settings.md#native-公共扩展完整能力)、[maintenance owner](../../../../packages/agent/src/maintenance/README.md#desktop-db9-与-manifest-v18)和[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09正式-native-公共扩展完整能力)维护。

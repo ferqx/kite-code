@@ -31,6 +31,6 @@ Path Files 的可信保护根是拒绝目标的集合；全部原路径校验先
 
 ## Consequences
 
-用户入口、三种模式、极危险拒绝、独立文件/网络范围、reason、摘要/快照、准确审批、取消与恢复合同保持。原三策略/解析/scoped 测试初始迁移只改 import/URL，逆向后原全文字节相等，随后仅按原 hook 格式化；现有 macOS 正式调用链和构建闭包实际验证归[本轮进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11权限与-shell-分析迁到-agent)。
+用户入口、三种模式、极危险拒绝、独立文件/网络范围、reason、摘要/快照、准确审批、取消与恢复合同保持。原三策略/解析/scoped 测试初始迁移只改 import/URL，逆向后原全文字节相等，随后仅按原 hook 格式化；现有 macOS 正式调用链和构建闭包实际验证归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11权限与-shell-分析迁到-agent)。
 
 原[单次权限范围决定](2026-10-11-shell-per-call-permission-scopes.md)继续指导行为。本次只闭合模块归属与正式装配迁移，Win/Linux 原生资格、Windows Shell 后端、RSS 超限和完整 Runtime 观测门禁保留，不据本机结果宣布 V1.3 阶段退出。

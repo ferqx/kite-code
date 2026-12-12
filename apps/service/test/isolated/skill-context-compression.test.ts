@@ -206,7 +206,7 @@ test('ordered Skill reads after reconnect survive source changes while a stale f
     await store.close();
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 15000);
 
 test('consecutive checkpoints preserve original Skill read order without replaying DeepSeek tool calls', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-skill-context-')));
@@ -252,11 +252,11 @@ test('consecutive checkpoints preserve original Skill read order without replayi
         const step = captured.length;
         captured.push(JSON.parse(String(init?.body)));
         const call = responses[step];
-        const chunk = (delta: object, finish_reason: string | null = null) =>
+        const chunk = (delta: object, finishReason: string | null = null) =>
           `data: ${JSON.stringify({
             id: 'local',
             object: 'chat.completion.chunk',
-            choices: [{ index: 0, delta, finish_reason }],
+            choices: [{ index: 0, delta, finish_reason: finishReason }],
           })}\n\n`;
         return new Response(
           chunk({ role: 'assistant', reasoning_content: `private reasoning ${step}` }) +

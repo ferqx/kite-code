@@ -392,7 +392,7 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
             { headers: { 'content-type': 'text/event-stream' } },
           );
         if (switching && !tools) {
-          const tool_calls = ['record', 'missing'].map((file, index) => ({
+          const toolCalls = ['record', 'missing'].map((file, index) => ({
             index,
             id: `${original}-read-${index}`,
             type: 'function',
@@ -409,7 +409,7 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
                 );
                 const sendTools = () => {
                   controller.enqueue(
-                    encode(`${frame({ tool_calls }, 'tool_calls')}data: [DONE]\n\n`),
+                    encode(`${frame({ tool_calls: toolCalls }, 'tool_calls')}data: [DONE]\n\n`),
                   );
                   controller.close();
                 };

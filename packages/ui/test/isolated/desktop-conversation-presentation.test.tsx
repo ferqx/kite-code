@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -11,6 +10,7 @@ import type { Conversation as ConversationType } from '../../src/desktop/Convers
 import { ConversationCache } from '../../src/desktop/ConversationCache';
 import type { Message } from '../../src/desktop/types';
 import { controlCacheAccounting } from '../conversation-cache-accounting.fixture';
+import { desktopStyles } from '../desktop-styles.fixture';
 
 type Props = ComponentProps<typeof ConversationType>;
 let Conversation: typeof ConversationType;
@@ -838,7 +838,7 @@ test('late outputs keep the historical reply and the settling live reply mounted
 });
 
 test('final reply metadata stays in flow with or without output files', () => {
-  const css = readFileSync(new URL('../../src/desktop/style.css', import.meta.url), 'utf8');
+  const css = desktopStyles();
   const rule = css.match(
     /\.kite-client \.agent-turn-final \.message\.assistant > \.message-meta \{[^}]*\}/,
   )?.[0];

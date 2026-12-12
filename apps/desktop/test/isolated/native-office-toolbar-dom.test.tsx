@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { desktopStyles } from '../../../../packages/ui/test/desktop-styles.fixture';
 import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native-bridge';
 import type { NativePreviewLayoutRequest } from '../../src/native-preview-layout-bridge';
 import type {
@@ -30,9 +31,7 @@ test('Office surfaces use application tokens without dark-only fallback colors',
   const css = await Bun.file(
     new URL('../../src/native-office-toolbar.css', import.meta.url),
   ).text();
-  const theme = await Bun.file(
-    new URL('../../../../packages/ui/src/desktop/style.css', import.meta.url),
-  ).text();
+  const theme = desktopStyles();
   const names = [...css.matchAll(/var\((--[a-z-]+)\)/g)].map((match) => match[1]!);
   expect(names.length).toBeGreaterThan(0);
   for (const name of new Set(names)) expect(theme).toMatch(new RegExp(`${name}:`));

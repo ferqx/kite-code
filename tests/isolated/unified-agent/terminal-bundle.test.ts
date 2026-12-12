@@ -462,8 +462,8 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
             { role: 'system', content: sessionTitleInstructions },
             { role: 'user', content: 'sealed terminal task' },
           ]);
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: 'bundle-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: 'bundle-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(
             `${frame({ content: 'Bundle run' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
             { headers: { 'content-type': 'text/event-stream' } },
@@ -471,8 +471,8 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
         }
         expect(JSON.stringify(body.messages)).toContain('sealed terminal task');
         providerCalls++;
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'bundle', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'bundle', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           frame({ content: 'SEALED BUNDLE MODEL BODY' }, null) +
             frame({}, 'stop') +

@@ -1,5 +1,4 @@
 import { afterAll, expect, mock, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { Activity, act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -9,6 +8,7 @@ import {
 } from '../../src/conversation-activity';
 import { CodeBlock } from '../../src/desktop/components/ui/code-block';
 import type { DiagramColors } from '../../src/desktop/markdown-diagram';
+import { desktopStyles } from '../desktop-styles.fixture';
 
 const jobs: {
   colors: DiagramColors;
@@ -30,7 +30,7 @@ test('diagrams discard late work, retain paused display, account cached resource
     '<!doctype html><div class="kite-client"><div id="root" class="typeset-chat"></div></div>',
     { pretendToBeVisual: true },
   );
-  const css = readFileSync(new URL('../../src/desktop/style.css', import.meta.url), 'utf8');
+  const css = desktopStyles();
   const rules = css.match(/\.kite-client \.typeset-chat \.markdown-code-block[^{}]*\{[^{}]*\}/g);
   expect(rules).not.toBeNull();
   const style = dom.window.document.createElement('style');

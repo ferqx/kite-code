@@ -14,23 +14,10 @@ import type {
   NativeWindowMenuBridge,
   NativeWindowMenuRequest,
 } from '../../src/native-menu-bridge';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import { prepareDesktopDom, promptValue, setPromptText } from '../native-page-dom.fixture';
 
-const bootstrap = new JSDOM('<!doctype html><div></div>', { pretendToBeVisual: true });
-const originals = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, originals);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 test('actual Native page retains window actions and connects Windows menus to the existing controller without sending work', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -147,18 +134,17 @@ test('actual Native page retains window actions and connects Windows menus to th
     });
   try {
     await act(async () => root.render(<NativeDesktop nativeWindow />));
-    const header = host.querySelector('.session-header')!,
-      sidebar = host.querySelector('.sidebar-header')!,
+    const header = host.querySelector('.sidebar-header')!,
       draft = host.querySelector<HTMLElement>('[role="textbox"][aria-label="新对话草稿"]')!;
     expect(header).not.toBeNull();
-    expect(header.parentElement?.closest('.native-window-titlebar')).not.toBeNull();
-    expect(host.querySelector('.client-main-panel .session-header')).toBeNull();
+    expect(host.querySelector('.native-window-titlebar .native-window-session')).not.toBeNull();
+    // The new-conversation page has no selected Session. Its sidebar remains draggable.
+    expect(host.querySelector('.session-header')).toBeNull();
     expect(
       host
         .querySelector<HTMLDivElement>('.client-main-panel')
         ?.style.getPropertyValue('--session-header-height'),
     ).toBe('0px');
-    expect(sidebar).not.toBeNull();
     expect(dom.window.document.querySelector('.native-toast')).toBeNull();
     expect(promptValue(draft)).toBe('原草稿\n雪🙂');
     const before = calls.length;
@@ -168,11 +154,10 @@ test('actual Native page retains window actions and connects Windows menus to th
     await down(host.querySelector('button[aria-label="收起侧栏"]')!, 2);
     expect(zooms).toBe(0);
     await down(header, 2);
-    await down(sidebar, 2);
-    expect(zooms).toBe(2);
+    expect(zooms).toBe(1);
     fail = true;
     await down(header, 2);
-    expect(zooms).toBe(3);
+    expect(zooms).toBe(2);
     expect(dom.window.document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(
       dom.window.document.querySelector('.native-toast [role="status"]')?.textContent,
@@ -268,7 +253,7 @@ test('actual Native page retains window actions and connects Windows menus to th
       rejectZoom = reject;
     });
     await down(header, 2);
-    expect(zooms).toBe(6);
+    expect(zooms).toBe(5);
     await act(async () => menuAction!('settings'));
     const settings = dom.window.document.querySelector<HTMLElement>('.desktop-settings-dialog')!;
     expect(settings).not.toBeNull();

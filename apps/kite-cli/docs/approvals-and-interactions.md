@@ -1,6 +1,6 @@
 # 审批与交互投影
 
-产品预期见[审批指南](../../../docs/handbook/clients/tui/guides/approvals-and-questions.md)。实现：[ApprovalBlock](../src/tui/components/ApprovalBlock.tsx)、[PlanReviewBlock](../src/tui/components/PlanReviewBlock.tsx)、[global keys](../src/tui/hooks/useGlobalKeys.ts)、[事件投影](../src/tui/reducers/handleClientEvent.ts)。
+产品预期见[审批指南](../../../docs/handbook/clients/tui/guides/approvals-and-questions.md)。实现：[ApprovalBlock](../src/tui/components/ApprovalBlock.tsx)、[PlanReviewBlock](../src/tui/components/PlanReviewBlock.tsx)、[global keys](../src/tui/hooks/use-global-keys.ts)、[事件投影](../src/tui/reducers/handle-client-event.ts)。
 
 Footer 只响应当前 active interaction，后台 pending 不抢焦点。request 绑定 interactionId、generation、owner 与 revision；过期动作不能回退作用于后来选择的 Session。
 

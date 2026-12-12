@@ -30,4 +30,4 @@ Git for Windows 默认系统配置会登记 LFS，普通仓库可能没有路径
 
 文件树的图标与匹配表来自同一个锁定的 Material Icon Theme 发布版本。手写小型后缀表无法覆盖框架配置、复合后缀和目录变体；将整套 SVG 内联会随桌面脚本一起加载。采用随 renderer 分发的独立 SVG，浏览器按当前可见项加载，离线可用；升级依赖时匹配表与资源一起更新。
 
-当前实现和验证入口归[Desktop owner](../../../../apps/desktop/README.md#原文件变更面板与编辑器)，用户语义归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)。DOM、Git夹具与浏览器组件证据不代替完整安装窗口、真实原生写入或其他平台资格。
+当前实现和验证入口归[Desktop owner](../../../../apps/desktop/docs/conversation.md#原文件变更面板与编辑器)，用户语义归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)。DOM、Git夹具与浏览器组件证据不代替完整安装窗口、真实原生写入或其他平台资格。

@@ -1,19 +1,9 @@
 import { relative, resolve } from 'node:path';
+import { UNIFIED_WORKSPACES as UNIFIED_RUNTIME_WORKSPACES } from './runtime-workspaces';
 import { planTestSuites, runTestPlan, type TestPlan } from './test-plan';
 import { collectTestFiles, shardTestFiles, testParallelism } from './test-suite';
 
-export const UNIFIED_RUNTIME_WORKSPACES = [
-  'packages/trajectory',
-  'packages/trace-extension-sdk',
-  'packages/ai',
-  'packages/agent',
-  'packages/client',
-  'packages/ui',
-  'apps/service',
-  'apps/cli',
-  'apps/desktop',
-  'apps/web',
-] as const;
+export { UNIFIED_RUNTIME_WORKSPACES };
 
 export const FINITE_ROOT_SCRIPT_TESTS = [
   'tests/integration/docs-structure.test.ts',
@@ -26,6 +16,7 @@ export const FINITE_ROOT_SCRIPT_TESTS = [
   'tests/isolated/scripts/agent-notes.test.ts',
   'tests/isolated/scripts/ci-logged-shell.test.ts',
   'tests/isolated/scripts/docs-impact-scopes.test.ts',
+  'tests/isolated/scripts/source-conventions.test.ts',
   'tests/isolated/scripts/docs-structure.test.ts',
   'tests/isolated/scripts/test-suite-runner.test.ts',
   'tests/isolated/scripts/unified-agent-boundary.test.ts',

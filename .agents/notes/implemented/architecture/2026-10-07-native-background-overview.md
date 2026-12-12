@@ -38,4 +38,4 @@ Native Main 从已准入连接固定 generation／Store／subject，完整读取
 
 这次接纳错误的确定性 DOM 原红5pass／1fail，修正后原完整文件6pass／73断言；原49静态断言、准确 stop payload、Main/API 和 EOF／SHA／UTF-8检查保持。原源码外完整后台入口实际1pass／119断言，跨会话日志、准确停止、真实备份恢复、冷读、Workspace移除及安装后离线维护通过；此有限资格不能替代仍须通过的未过滤完整默认回归、持续RSS／八outer／全部资源或全V1.3退出，准确代码与失败保留于进度。
 
-当前合同归[Desktop owner](../../../../apps/desktop/README.md#native-跨会话后台总览)、[Store](../../../../packages/agent/src/storage/README.md#跨会话原-job-目录)、[Service](../../../../apps/service/README.md#完整后台执行目录)、[Client](../../../../packages/client/README.md#完整后台执行目录)与[active](../../../../docs/active/unified-agent-boundary.md)。必要实际验证、原失败和代码版本归[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)，本决定不替代具体测试范围的资格。
+当前合同归[Desktop owner](../../../../apps/desktop/docs/background.md#native-跨会话后台总览)、[Store](../../../../packages/agent/src/storage/README.md#跨会话原-job-目录)、[Service](../../../../apps/service/README.md#完整后台执行目录)、[Client](../../../../packages/client/README.md#完整后台执行目录)与[active](../../../../docs/active/unified-agent-boundary.md)。必要实际验证、原失败和代码版本归[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)，本决定不替代具体测试范围的资格。

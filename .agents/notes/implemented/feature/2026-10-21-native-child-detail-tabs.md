@@ -29,6 +29,6 @@ Status: implemented
 
 ## Consequences
 
-父会话与当前子详情最多同时连接两棵可见消息树。子标签切换仍可能重建 DOM；已验证正文与阅读状态缓存有界，不承诺全部标签零重建。侧栏开合、网页隔离、准确停止、未知结果和真实执行不改变。当前行为与验证由[桌面手册](../../../../docs/handbook/clients/desktop/README.md)、[UI owner](../../../../packages/ui/README.md)和[Native owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)维护。
+父会话与当前子详情最多同时连接两棵可见消息树。子标签切换仍可能重建 DOM；已验证正文与阅读状态缓存有界，不承诺全部标签零重建。侧栏开合、网页隔离、准确停止、未知结果和真实执行不改变。当前行为与验证由[桌面手册](../../../../docs/handbook/clients/desktop/README.md)、[UI owner](../../../../packages/ui/README.md)和[Native owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)维护。
 
 [标签生命周期回归](../../../../packages/ui/test/isolated/desktop-session-tabs.test.tsx)核准确去重、共享容量与活动挂载；[Native 导航回归](../../../../apps/desktop/test/isolated/native-session-navigation-dom.test.tsx)核父正文／草稿保持、并行更新、权限与代次恢复及迟到读取隔离；[全选回归](../../../../packages/ui/test/isolated/desktop-message-copy.test.tsx)核双阅读区快捷键归属。真实 Electron 流式窗口与平台限制仍以 Native owner 的实际执行记录为准。

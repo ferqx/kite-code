@@ -39,7 +39,7 @@ Status: proposed
 
 全局技能元数据始终由 Service 内置源提供，正文／资源按原选中能力门禁加载；不依赖本地目录安装。`browser.execute@1` 经原 Operations 派发原子依赖，`browser.code_session@1` 负责真实执行器及所属 Run 收口。新默认 Native 模型只见一个浏览器执行入口，旧显式工具和冻结记录保留；正式 PNG 复用既有 modelImages 和两种协议。选择采用宿主签发的不透明页面／元素／截图句柄，避免让模型维护内部代次和操作键，但仍保存每项原 Tool 的执行来源及 unknown。
 
-[Browser owner](../../../../packages/agent/src/tools/browser/README.md)、[Skills owner](../../../../packages/agent/src/skills/README.md)、[Service owner](../../../../apps/service/README.md#受管-browser-默认装配)与 [Desktop owner](../../../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)维护当前实现、测试和未完成资格。普通构建已取得部分真实技能／统一入口／正式图像／拒绝取消证据，dev 资产定位、完整语义文字、Main 弹窗和截图错误分类在首次实机后有修复，仍需修后实机。Status 保持 proposed，不能因受控回归或部分成功自动迁移 implemented。
+[Browser owner](../../../../packages/agent/src/tools/browser/README.md)、[Skills owner](../../../../packages/agent/src/skills/README.md)、[Service owner](../../../../apps/service/README.md#受管-browser-默认装配)与 [Desktop owner](../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)维护当前实现、测试和未完成资格。普通构建已取得部分真实技能／统一入口／正式图像／拒绝取消证据，dev 资产定位、完整语义文字、Main 弹窗和截图错误分类在首次实机后有修复，仍需修后实机。Status 保持 proposed，不能因受控回归或部分成功自动迁移 implemented。
 
 
 ## 2026-10-29 clarification
@@ -54,7 +54,7 @@ Status: proposed
 
 菜单考虑过复用browser.capture Action，但该Action会更新seq／refs并进入观察pending门禁，可能阻挡交还／停止，且无browserId的普通页不能调用。采用Main当前已实际呈现页的一次私有PNG，原scope／导航／尺寸／scroll／zoom核前后与隐藏commit；它只衔接菜单画面，不成为模型图像、坐标proof、权限或第二次语义观察。默认轮询会增加耦合和读取消耗，因此仍不采用。解码并按实际可见矩形铺好后再隐藏，关闭show ACK后撤图；超时明确占位但菜单及可信停止不等Core队列。代价是菜单打开期间展示冻结画面，后台仍能继续，已同步桌面手册。
 
-该增量沿[Desktop owner](../../../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)维护当前实现与测试。菜单6文件65项928断言、Desktop类型通过；布局生产库决策对照仍用受控DOM几何。修后真实开发／普通构建连续画面尚待验，整体Status不因这些增量自动变为implemented。
+该增量沿[Desktop owner](../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)维护当前实现与测试。菜单6文件65项928断言、Desktop类型通过；布局生产库决策对照仍用受控DOM几何。修后真实开发／普通构建连续画面尚待验，整体Status不因这些增量自动变为implemented。
 
 ## 2026-10-29 人工等待与退出的实机修正
 
@@ -151,7 +151,7 @@ Main36项383断言、Producer及真实几何根链39项918断言通过；根链�
 
 ## 固定 Electron 对话框收口
 
-005实机在CDP已接受confirm、页面Accepted及模型final后，原生Cancel／OK窗口仍遮窗至120秒。固定Electron44.3.0的dialog helper缺Chromium HandleJavaScriptDialog清UI实现，而固定CDP在先完成网页回调后并不按该清理返回值拒绝成功。当前采用Main单WebContents的固定内部cancel事件，在原决策已成功、父窗口／attachment／页面控制身份／导航／原生dialog代次仍匹配时中止残留MessageBox；默认已abort回调跳过网页响应，不重复决定confirm。连续新框或scope变化拒绝清理并保unknown。源码与macOS父窗口条件归[Desktop owner](../../../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)。
+005实机在CDP已接受confirm、页面Accepted及模型final后，原生Cancel／OK窗口仍遮窗至120秒。固定Electron44.3.0的dialog helper缺Chromium HandleJavaScriptDialog清UI实现，而固定CDP在先完成网页回调后并不按该清理返回值拒绝成功。当前采用Main单WebContents的固定内部cancel事件，在原决策已成功、父窗口／attachment／页面控制身份／导航／原生dialog代次仍匹配时中止残留MessageBox；默认已abort回调跳过网页响应，不重复决定confirm。连续新框或scope变化拒绝清理并保unknown。源码与macOS父窗口条件归[Desktop owner](../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
 未采用disableDialogs，因为会直接改变confirm的业务结果；未替换网页confirm、全局dialog或Electron默认handler。单页内部事件没有dialogId，故不能把迟到回包扩成关闭后续新框的许可。该兼容接缝的受控回归与修后真实窗口过程分别验收，不以CDP成功或网页Accepted代证原生窗口已关闭。
 
@@ -223,7 +223,7 @@ Native局部事件闩锁跟踪开始／提交／当前文档，Host等待时保�
 
 选择只在新的合格几何期间使用正常内部绘制witness：Main核真实Root帧的准确nonce，第一次反馈让Renderer生成第二次不同witness画面，再核后发布完整Native几何，避免与第一张新Root生成同回合抢先移动。pending期间Native只取累计安全交集；原页有限像素经异步事件预载，几何同步receipt仅返回准确图key与CSS显示尺寸。Root最多两张图，按来源DIP与Root zoom维持比例并裁剪，避免整张缩放造成字体跳动；旧scope／nonce／缓存无权替换当前显示。页图只在初次完整放置、加载与resize起点读取，不增加稳态截图循环，不把衔接像素作为Model图像或坐标权限。
 
-隐藏、切换、关闭和失效generation会取消订阅；正常后台Agent不等待Root绘制，既有截图basis仍随实际几何失效。这是本轮受影响的内部呈现接缝，不新增调试控件、公开开关或工具／协议版本，不以固定延时、双rAF或缩放后的bitmap尺寸当绘制证明。两次真实Root反馈仍不是OS呈现事务或跨平台绝对零帧保证；65项直接回归及类型不代替最终真实窗口的空交集、扩窗、连续缩放和原比例交接资格，结果沿[Desktop owner](../../../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)维护。
+隐藏、切换、关闭和失效generation会取消订阅；正常后台Agent不等待Root绘制，既有截图basis仍随实际几何失效。这是本轮受影响的内部呈现接缝，不新增调试控件、公开开关或工具／协议版本，不以固定延时、双rAF或缩放后的bitmap尺寸当绘制证明。两次真实Root反馈仍不是OS呈现事务或跨平台绝对零帧保证；65项直接回归及类型不代替最终真实窗口的空交集、扩窗、连续缩放和原比例交接资格，结果沿[Desktop owner](../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)维护。
 
 
 ## 2026-10-30 绘制证明的颜色管理校准
@@ -237,7 +237,7 @@ Native局部事件闩锁跟踪开始／提交／当前文档，Host等待时保�
 
 真实零模型预检已取得同帧灰阶字节和两步ACK，原生网页可见；连续逐帧观察仍在下一Main尺寸变化早于Root resize时发现单帧页体空洞。原ACK2把衔接图隐藏，Main随后因尺寸不匹配或安全交集为空隐藏Native，旧Root此时已无页图。保留最新准确页图在Native下层，只有同一已完成witness的缓存才能刷新；正冻结时与旧key的迟到图不能替换，切页、scope变化与隐藏卸载仍清除。页面仍由Main原WebContents持有，图像不承担控制、存在性、完成状态或Model坐标权限。
 
-此取舍仅修有录像和日志支撑的Native/Root空洞，不把OS扩窗时旧Root缓冲及透明窗口未绘区域作为已消除的缺陷。5项Pane回归、类型及格式通过，实际人工输入/滚动内容是否在缩放时短暂回退仍须同配置实录核实；过程与剩余资格归[Desktop owner](../../../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)。
+此取舍仅修有录像和日志支撑的Native/Root空洞，不把OS扩窗时旧Root缓冲及透明窗口未绘区域作为已消除的缺陷。5项Pane回归、类型及格式通过，实际人工输入/滚动内容是否在缩放时短暂回退仍须同配置实录核实；过程与剩余资格归[Desktop owner](../../../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
 ## 2026-10-30 首次导航未知与原页新观察
 

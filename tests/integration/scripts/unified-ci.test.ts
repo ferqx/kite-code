@@ -45,6 +45,7 @@ test('quality prepares Web exports without install scripts and retains every qua
     'bun run build',
     'bun run typecheck',
     'bun run format:check',
+    'bun run check:source-size',
     'bun run check:runtime-packages',
     'bun run check:unified-api',
     'bun run check:test-ownership',

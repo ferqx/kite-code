@@ -26,4 +26,4 @@ Excel 名称框与只读值／公式栏仅展示文档已经拥有的选区材�
 
 ## Consequences
 
-新增输入 View 遵循全局 overlay 层级，没有 preload、Node、Native bridge、网络或导航能力。已有预览和不可变历史 reader 的安全边界不放宽；不恢复本地插入或写入 RPC。局部发送的 accepted 表示请求已接收，文档修改仍由 Agent 执行。当前实现与实机验证范围归 [Desktop owner](../../../../apps/desktop/README.md#办公输出文件)。
+新增输入 View 遵循全局 overlay 层级，没有 preload、Node、Native bridge、网络或导航能力。已有预览和不可变历史 reader 的安全边界不放宽；不恢复本地插入或写入 RPC。局部发送的 accepted 表示请求已接收，文档修改仍由 Agent 执行。当前实现与实机验证范围归 [Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件)。

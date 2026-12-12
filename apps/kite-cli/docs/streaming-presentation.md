@@ -1,6 +1,6 @@
 # TUI 流式正文、Thought 与工具
 
-产品说明见[对话](../../../docs/handbook/clients/tui/guides/conversation.md)和[工具](../../../docs/handbook/clients/tui/guides/tools-and-subagents.md)。入口：[handleClientEvent](../src/tui/reducers/handleClientEvent.ts)、[工具结果结算](../src/tui/reducers/tool-summary-result.ts)、[聚合](../src/tui/reducers/consolidateTools.ts)。
+产品说明见[对话](../../../docs/handbook/clients/tui/guides/conversation.md)和[工具](../../../docs/handbook/clients/tui/guides/tools-and-subagents.md)。入口：[handleClientEvent](../src/tui/reducers/handle-client-event.ts)、[工具结果结算](../src/tui/reducers/tool-summary-result.ts)、[聚合](../src/tui/reducers/consolidate-tools.ts)。
 
 ## 请求归属
 

@@ -324,8 +324,8 @@ test('fresh full candidate formal wrappers run, reuse daemon Web and shared 80x2
       ) {
         titleCalls++;
         expect(body.tools ?? []).toEqual([]);
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           `${frame({ content: 'Formal run' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
@@ -345,8 +345,8 @@ test('fresh full candidate formal wrappers run, reuse daemon Web and shared 80x2
         writeFileSync(join(root, 'tui-model-started'), 'original model waiting');
         while (!stopped && !existsSync(join(root, 'release-tui-model'))) await Bun.sleep(5);
       }
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'formal', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'formal', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         frame(
           {

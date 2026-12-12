@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -10,6 +9,7 @@ import { ChildAgentCreationLine } from '../../src/desktop/ChildAgentCreationLine
 import { Conversation } from '../../src/desktop/Conversation';
 import { type ChildAgentActivity, ToolActivity } from '../../src/desktop/ToolActivity';
 import type { Message } from '../../src/desktop/types';
+import { desktopStyles } from '../desktop-styles.fixture';
 
 const receipt: Message = {
   id: 'tool:spawn',
@@ -207,7 +207,7 @@ test('child tool history keeps its operation and DOM across legacy lifecycle obs
   const root = createRoot(host);
   let opened = 0;
   const openedTargets: string[] = [];
-  const css = readFileSync(new URL('../../src/desktop/style.css', import.meta.url), 'utf8');
+  const css = desktopStyles();
   const style = dom.window.document.createElement('style');
   const summaryRule = css.match(/\.kite-client \.tool-activity-summary \{[^}]*\}/)?.[0];
   expect(summaryRule).toBeDefined();

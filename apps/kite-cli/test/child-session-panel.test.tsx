@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { render } from 'ink-testing-library';
 import type { TuiRuntimeClientFacade } from '../src/adapters/tui/session-adapter';
 import App from '../src/tui/App';
-import { createInitialState } from '../src/tui/initialState';
+import { createInitialState } from '../src/tui/initial-state';
 import { TuiUserInputProvider } from '../src/tui/provider';
 import type { Action } from '../src/tui/reducers';
 import { acceptedEnvelope } from './helpers/accepted-envelope';
