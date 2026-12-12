@@ -192,6 +192,7 @@ export interface TuiPort {
   fileCandidates?: TuiFileCandidatesPort;
   callers?: TuiCallerPort;
   exportLoadedText?: TuiExportPort;
+  exportImage?: (sessionId: string, name: string, signal: AbortSignal) => Promise<{ path: string }>;
   management?: TuiManagementPort;
   fileRecovery?: TuiFileRecoveryPort;
   recovery?: TuiRecoveryPort;

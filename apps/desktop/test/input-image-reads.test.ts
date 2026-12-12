@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { AgentClient, Execution, Message } from '@kite-ai/client';
 import { NativeInputImageReads } from '../electron/input-image-reads';
 import { nativeToolImages } from '../electron/tool-images';
+import { nativeToolMessageFact } from '../electron/tool-message-fact';
 import type { NativeToolMessageScope } from '../src/tool-messages-bridge';
 
 test('Native image reader accepts only an observed original user image and invalidates its bytes when the view changes', async () => {
@@ -65,7 +66,7 @@ test('Native image reader accepts only an observed original user image and inval
   await reads.closeAll();
 });
 
-for (const kind of ['pdf', 'local', 'batch'] as const)
+for (const kind of ['pdf', 'local', 'batch', 'generated'] as const)
   test(`${kind} preview uses the observed original tool receipt across Fork and rejects a forged image scope`, async () => {
     const scope = {
       generation: 1,
@@ -81,15 +82,23 @@ for (const kind of ['pdf', 'local', 'batch'] as const)
       size: '3',
     };
     const content = JSON.stringify(
-      kind === 'pdf'
-        ? { pages: [{ number: 7 }] }
-        : kind === 'batch'
-          ? {
-              images: Array.from({ length: 10 }, (_, i) => ({
-                path: `C:/workspace/picture-${i}.png`,
-              })),
-            }
-          : { path: 'C:/workspace/picture.png' },
+      kind === 'generated'
+        ? {
+            attachment: 'image-abcdef123456.png',
+            mediaType: 'image/png',
+            bytes: 3,
+            width: 8,
+            height: 11,
+          }
+        : kind === 'pdf'
+          ? { pages: [{ number: 7 }] }
+          : kind === 'batch'
+            ? {
+                images: Array.from({ length: 10 }, (_, i) => ({
+                  path: `C:/workspace/picture-${i}.png`,
+                })),
+              }
+            : { path: 'C:/workspace/picture.png' },
     );
     const message = {
       id: 'copied',
@@ -116,11 +125,21 @@ for (const kind of ['pdf', 'local', 'batch'] as const)
       sessionId: 'source',
       runId: 'run',
       kind: 'tool',
-      definitionId: kind === 'pdf' ? 'files.read' : 'files.view_images',
+      definitionId:
+        kind === 'generated'
+          ? 'image.generate'
+          : kind === 'pdf'
+            ? 'files.read'
+            : 'files.view_images',
       definitionVersion: kind === 'pdf' ? '5' : '1',
       status: 'succeeded',
       resultRevision: '1',
-      result: { outcome: 'succeeded', content, artifactRefs: references, modelImages: references },
+      result: {
+        outcome: 'succeeded',
+        content,
+        artifactRefs: references,
+        ...(kind === 'generated' ? {} : { modelImages: references }),
+      },
     } as unknown as Execution;
     let reads = 0;
     const client = {
@@ -158,6 +177,16 @@ for (const kind of ['pdf', 'local', 'batch'] as const)
       expect(reader.read('pdf', 0)).toMatchObject({ data: 'AQID', done: true });
       reader.close('pdf');
       ref.scope.id = 'foreign-execution';
+      if (kind === 'generated') {
+        const fact = nativeToolMessageFact({
+          execution,
+          message,
+          messages: [message],
+          sessionId: 'fork',
+        });
+        expect(fact?.status).toBe('succeeded');
+        expect(fact?.images).toEqual([]);
+      }
       await expect(reader.open({ ...request, readId: 'forged' })).rejects.toThrow(
         'tool_images_invalid',
       );

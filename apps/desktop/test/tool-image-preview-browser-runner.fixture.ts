@@ -49,7 +49,12 @@ const server = Bun.serve({
       : new Response(null, { status: 404 });
   },
 });
-const browser = await chromium.launch({ headless: true, channel: 'chrome', chromiumSandbox: true });
+const browser = await chromium.launch({
+  headless: true,
+  channel: 'chrome',
+  chromiumSandbox: true,
+  ignoreDefaultArgs: ['--hide-scrollbars'],
+});
 const observe = process.argv.includes('--observe')
   ? createInterface({ input: process.stdin, output: process.stdout })
   : undefined;
@@ -84,7 +89,11 @@ try {
     );
     const snapshot = await page.evaluate(() => ({
       ...window.toolImageFixture.snapshot(),
-      images: document.querySelectorAll('img').length,
+      images: document.querySelectorAll('img:not(.generated-image-thumbnails img)').length,
+      thumbnails: document.querySelectorAll('.generated-image-thumbnails img').length,
+      cards: document.querySelectorAll('.generated-image').length,
+      progress: document.querySelector('.image-generation-progress')?.getAttribute('aria-valuenow'),
+      badge: document.querySelector('.image-generation-badge')?.textContent,
       busy: document.querySelectorAll('[aria-busy="true"]').length,
       retry: document.querySelectorAll('.native-user-image button[aria-label^="重试读取图片"]')
         .length,
@@ -104,9 +113,14 @@ try {
         naturalHeight,
       })),
     }));
-    assert.ok(snapshot.images <= (snapshot.stage === 'batch' ? 10 : 1));
+    assert.ok(
+      snapshot.images <=
+        (snapshot.stage === 'batch' ? 10 : snapshot.stage.startsWith('generation-set') ? 6 : 1),
+    );
     assert.deepEqual(errors, []);
-    for (const media of snapshot.stage !== 'user' ? snapshot.media : []) {
+    for (const media of snapshot.stage !== 'user' && !snapshot.stage.startsWith('generat')
+      ? snapshot.media
+      : []) {
       assert.equal(media.width, 120);
       assert.equal(media.height, 120);
       assert.ok(media.fullyVisible);
@@ -298,6 +312,518 @@ try {
   assert.deepEqual(coldReady.events, ['open', 'read', 'close', 'convert']);
   assert.notDeepEqual(coldReady.sources, userReady.sources);
   assert.equal((await page.evaluate(() => window.toolImageFixture.snapshot())).leases, 0);
+  const showGeneration = async (stage: string) => {
+    await page.evaluate((stage) => window.toolImageFixture.show(stage), stage);
+    await page.waitForFunction(
+      (stage) => window.toolImageFixture.snapshot().stage === stage,
+      stage,
+    );
+  };
+  await showGeneration('generation-queued');
+  const queued = await checkpoint('generation-queued');
+  assert.equal(queued.cards, 1);
+  assert.equal(queued.progress, '0');
+  assert.equal(await page.locator('.tool-activity').count(), 0);
+  const firstCard = await page.locator('.generated-image').elementHandle();
+  await showGeneration('generation-approval');
+  const approval = await checkpoint('generation-approval');
+  assert.equal(approval.cards, 1);
+  assert.equal(approval.progress, '0');
+  assert.equal(await page.locator('.tool-activity').count(), 0);
+  await showGeneration('generating');
+  const progress = page.getByRole('progressbar', { name: '正在生成图片' });
+  await progress.waitFor();
+  const card = await page.locator('.generated-image').elementHandle();
+  assert.ok(card);
+  assert.equal(await firstCard!.evaluate((node) => node.isConnected), true);
+  const requested = await checkpoint('generation-request');
+  assert.equal(requested.images, 0);
+  assert.equal(requested.cards, 1);
+  assert.ok(Number(requested.progress) >= 1 && Number(requested.progress) < 100);
+  assert.equal(requested.leases, 0);
+  assert.equal(await page.locator('.conversation-trace-process .generated-image').count(), 0);
+  assert.equal(
+    await progress.evaluate((node) => getComputedStyle(node, '::before').animationPlayState),
+    'running',
+  );
+  const summary = page.locator('button.agent-turn-summary');
+  await summary.click();
+  assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+  await page.waitForFunction(
+    () =>
+      Number(document.querySelector('.image-generation-progress')?.getAttribute('aria-valuenow')) >=
+      15,
+  );
+  const inProgress = await checkpoint('generation-progress');
+  assert.ok(Number(inProgress.progress) > Number(requested.progress));
+  assert.match(inProgress.badge!, /^约\d+%$/);
+  await page
+    .locator('.generated-image')
+    .screenshot({ path: join(artifact, 'generation-card.png') });
+  await showGeneration('generation-unconfirmed');
+  const disconnected = await checkpoint('generation-unconfirmed');
+  assert.equal(disconnected.badge, '等待确认');
+  assert.equal(disconnected.progress, null);
+  assert.equal(
+    await page
+      .locator('.image-generation-progress')
+      .evaluate((node) => getComputedStyle(node, '::before').animationPlayState),
+    'paused',
+  );
+  await showGeneration('generating');
+  await progress.waitFor();
+  assert.ok(Number(await progress.getAttribute('aria-valuenow')) >= Number(inProgress.progress));
+  assert.equal(await card.evaluate((node) => node.isConnected), true);
+  await showGeneration('generation-finishing');
+  const finishing = await checkpoint('generation-finishing');
+  assert.equal(finishing.cards, 1);
+  assert.ok(Number(finishing.progress) < 100);
+  await showGeneration('generation-handoff');
+  const handoff = await checkpoint('generation-handoff');
+  assert.equal(handoff.cards, 1);
+  assert.equal(handoff.progress, finishing.progress);
+  await page.evaluate(() => window.toolImageFixture.show('generated'));
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  const generatedLoading = await checkpoint('generation-loading');
+  assert.equal(generatedLoading.cards, 1);
+  assert.equal(generatedLoading.progress, '100');
+  assert.equal(generatedLoading.images, 0);
+  assert.equal(generatedLoading.media[0]?.width, 268);
+  assert.equal(generatedLoading.media[0]?.height, 268);
+  const reveal = await card.evaluate(async (node) => {
+    window.toolImageFixture.release();
+    const frames = [];
+    const start = performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      const box = node.getBoundingClientRect();
+      const placeholder = node.querySelector('.image-generation-progress');
+      const image = node.querySelector('.message-attachments')!;
+      const style = getComputedStyle(image);
+      frames.push({
+        width: box.width,
+        height: box.height,
+        cards: document.querySelectorAll('.generated-image').length,
+        pending: !!placeholder,
+        dotsOpacity: placeholder ? Number(getComputedStyle(placeholder).opacity) : 0,
+        imageOpacity: style.visibility === 'hidden' ? 0 : Number(style.opacity),
+        loaded: node.querySelector('img')?.naturalWidth === 512,
+      });
+    } while (performance.now() - start < 700);
+    return frames;
+  });
+  stages.push({ stage: 'generation-reveal', frames: reveal });
+  assert.ok(reveal.every((frame) => frame.cards === 1 && (frame.pending || frame.loaded)));
+  assert.ok(reveal.every((frame) => frame.width === 268));
+  assert.ok(reveal.some((frame) => frame.height > 150 && frame.height < 268));
+  assert.ok(reveal.every(({ imageOpacity, dotsOpacity }) => imageOpacity + dotsOpacity >= 0.99));
+  assert.ok(
+    reveal.some(
+      ({ imageOpacity, dotsOpacity, loaded }) =>
+        loaded && imageOpacity > 0 && imageOpacity < 1 && dotsOpacity > 0,
+    ),
+  );
+  assert.equal(reveal.at(-1)?.imageOpacity, 1);
+  assert.equal(reveal.at(-1)?.dotsOpacity, 0);
+  const generated = await checkpoint('generation-ready');
+  assert.equal(generated.images, 1);
+  assert.equal(generated.badge, undefined);
+  assert.equal(generated.cards, 1);
+  assert.equal(generated.media[0]?.width, 268);
+  assert.ok(Math.abs(generated.media[0]!.height - (268 * 400) / 720) < 1);
+  assert.equal(await page.locator('.conversation-trace-process .generated-image').count(), 0);
+  await page.locator('.generated-image button').click();
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  await page.locator('.image-gallery-image').waitFor();
+  const previewWidth = await page
+    .locator('.image-gallery-image')
+    .evaluate((image) => image.getBoundingClientRect().width);
+  assert.ok(previewWidth > generated.media[0]!.width);
+  await page.getByRole('button', { name: '放大图片' }).click();
+  await page.waitForFunction(
+    (width) =>
+      document.querySelector('.image-gallery-image')!.getBoundingClientRect().width > width,
+    previewWidth,
+  );
+  await page.screenshot({ path: join(artifact, 'generation-zoomed.png') });
+  await page.getByRole('button', { name: '重置图片缩放' }).click();
+  await page.waitForFunction(
+    (width) =>
+      Math.abs(
+        document.querySelector('.image-gallery-image')!.getBoundingClientRect().width - width,
+      ) < 1,
+    previewWidth,
+  );
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: '下载图片' }).click();
+  const saved = await download;
+  assert.equal(saved.suggestedFilename(), 'image-abcdef123456.png');
+  const path = await saved.path();
+  assert.ok(path);
+  assert.equal(
+    await Bun.file(path).size,
+    await page.evaluate(() => window.toolImageFixture.snapshot().bytes),
+  );
+  await page.screenshot({ path: join(artifact, 'generation-gallery.png') });
+  await page.keyboard.press('Escape');
+  await page.locator('.image-gallery-dialog').waitFor({ state: 'hidden' });
+  await showGeneration('other-session');
+  await showGeneration('generation-set-waiting');
+  const set = page.locator('.generated-images');
+  const pendingSet = await checkpoint('generation-set-waiting');
+  assert.equal(pendingSet.cards, 4);
+  assert.equal(await set.count(), 1);
+  const thumbs = set
+    .getByRole('group', { name: '生成图片缩略图' })
+    .locator('.generated-image-thumbnails');
+  const choices = thumbs.getByRole('button');
+  const activeSlide = set.locator('.generated-image-slide:not([aria-hidden])');
+  const gallery = page.locator('.image-gallery-dialog');
+  const position = gallery.locator('.image-gallery-position');
+  const currentOriginal = gallery.locator('.image-gallery-stage:not([aria-hidden]) img');
+  const previousImage = gallery.getByRole('button', { name: '上一张图片' });
+  const nextImage = gallery.getByRole('button', { name: '下一张图片' });
+  const picker = gallery.getByRole('combobox', { name: '切换图片' });
+  const releaseImage = async () => {
+    await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+    await page.evaluate(() => window.toolImageFixture.release());
+  };
+  const originalReady = async (index: number, label: string) => {
+    await releaseImage();
+    const name = `image-abcdef12345${index}.png`;
+    await gallery.locator('.image-gallery-viewport[aria-busy="false"]').waitFor();
+    assert.equal(await currentOriginal.getAttribute('alt'), name);
+    assert.equal((await position.textContent())!.trim(), label);
+    assert.equal(await gallery.count(), 1);
+    assert.equal(
+      await currentOriginal.evaluate((img) => (img as HTMLImageElement).naturalWidth),
+      512,
+    );
+  };
+  const checkRail = async (count: number) => {
+    assert.equal(await activeSlide.count(), 1);
+    const active = await activeSlide.boundingBox();
+    const boxes = await choices.evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+    assert.equal(boxes.length, count);
+    assert.equal(new Set(boxes.map((box) => box.x)).size, 1);
+    assert.ok(
+      boxes.every(
+        ({ x, width, height }) =>
+          x >= active!.x + active!.width && width <= 60 && Math.abs(width - height) < 1,
+      ),
+    );
+    assert.ok(boxes.every((box, i) => !i || box.y > boxes[i - 1]!.y));
+    assert.equal(await thumbs.locator('[aria-pressed="true"]').count(), 1);
+  };
+  await checkRail(4);
+  assert.equal(await set.getByRole('progressbar').count(), 1);
+  assert.equal(await thumbs.getByRole('button', { name: /等待生成/ }).count(), 2);
+  const second = await set.locator('.generated-image').nth(1).elementHandle();
+  await showGeneration('generation-set-partial');
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.generated-image-thumbnails img') &&
+      !document.querySelector('.generated-image:has(img) .image-generation-progress'),
+  );
+  const partial = await checkpoint('generation-set-partial');
+  assert.equal(partial.images, 1);
+  assert.equal(partial.thumbnails, 1);
+  assert.equal(await set.getByRole('progressbar').count(), 1);
+  assert.equal(await thumbs.getByRole('button', { name: /图片生成失败/ }).count(), 1);
+  assert.equal(
+    await second!.evaluate((node) => node.querySelector('img')?.alt),
+    'image-abcdef123451.png',
+  );
+  await choices.nth(2).click();
+  assert.match((await activeSlide.textContent())!, /额度不足/);
+  await checkpoint('generation-set-failed');
+  await choices.nth(1).click();
+  assert.equal(await activeSlide.locator('img').getAttribute('alt'), 'image-abcdef123451.png');
+  const selected = await checkpoint('generation-set-selected');
+  assert.deepEqual(selected.events, partial.events);
+  await showGeneration('generation-set-ready');
+  for (let i = 0; i < 2; i++) {
+    await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+    await page.evaluate(() => window.toolImageFixture.release());
+  }
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('.generated-image-thumbnails img').length === 3 &&
+      !document.querySelector('.image-generation-progress'),
+  );
+  const readySet = await checkpoint('generation-set-ready');
+  assert.equal(readySet.cards, 3);
+  assert.equal(readySet.thumbnails, 3);
+  assert.equal(await choices.nth(1).getAttribute('aria-pressed'), 'true');
+  assert.equal(await second!.evaluate((node) => node.isConnected), true);
+  assert.deepEqual(
+    await set
+      .locator('.generated-image img')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('alt'))),
+    ['image-abcdef123450.png', 'image-abcdef123451.png', 'image-abcdef123453.png'],
+  );
+  await choices.nth(1).press('End');
+  assert.equal(await activeSlide.locator('img').getAttribute('alt'), 'image-abcdef123453.png');
+  await choices.nth(3).press('Home');
+  assert.equal(await activeSlide.locator('img').getAttribute('alt'), 'image-abcdef123450.png');
+  assert.deepEqual(
+    (await page.evaluate(() => window.toolImageFixture.snapshot())).events,
+    readySet.events,
+  );
+  await activeSlide.locator('.image-gallery-trigger').click();
+  await originalReady(0, '1 / 3');
+  assert.equal(await previousImage.isDisabled(), true);
+  await picker.selectOption({ index: 2 });
+  await originalReady(3, '3 / 3');
+  assert.equal(await nextImage.isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await gallery.waitFor({ state: 'hidden' });
+  assert.equal(await choices.nth(3).getAttribute('aria-pressed'), 'true');
+  await showGeneration('other-session');
+  await showGeneration('generation-set-three');
+  for (let i = 0; i < 3; i++) {
+    await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+    await page.evaluate(() => window.toolImageFixture.release());
+  }
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('.generated-image-thumbnails img').length === 3 &&
+      [...document.images].every((img) => img.naturalWidth),
+  );
+  await checkRail(3);
+  const verifiedThumbnails = await thumbs
+    .locator('img')
+    .evaluateAll((images) => images.map((item) => item.getAttribute('src')));
+  assert.equal(new Set(verifiedThumbnails).size, 3);
+  await choices.first().press('ArrowDown');
+  assert.equal(await activeSlide.locator('img').getAttribute('alt'), 'image-abcdef123451.png');
+  assert.equal(await activeSlide.locator('img').getAttribute('src'), verifiedThumbnails[1]);
+  await checkpoint('generation-set-three');
+  await set.screenshot({ path: join(artifact, 'generation-switcher.png') });
+  await page.getByRole('button', { name: '预览图片：image-abcdef123451.png' }).click();
+  await originalReady(1, '2 / 3');
+  const dialog = await gallery.elementHandle();
+  await page.screenshot({ path: join(artifact, 'generation-preview-switch.png') });
+  await nextImage.click();
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  assert.equal(await currentOriginal.getAttribute('alt'), 'image-abcdef123451.png');
+  assert.equal((await position.textContent())!.trim(), '2 / 3');
+  assert.equal(await gallery.locator('.image-gallery-viewport').getAttribute('aria-busy'), 'true');
+  await page.screenshot({ path: join(artifact, 'generation-preview-loading.png') });
+  await originalReady(2, '3 / 3');
+  await previousImage.click();
+  await originalReady(1, '2 / 3');
+  await page.keyboard.press('ArrowLeft');
+  await page.evaluate(() => window.toolImageFixture.corrupt(true));
+  await releaseImage();
+  await gallery.getByRole('alert').waitFor();
+  assert.equal(await currentOriginal.getAttribute('alt'), 'image-abcdef123451.png');
+  assert.match((await gallery.getByRole('alert').textContent())!, /image-abcdef123450.png/);
+  await page.screenshot({ path: join(artifact, 'generation-preview-error.png') });
+  await page.evaluate(() => window.toolImageFixture.corrupt(false));
+  await gallery.getByRole('button', { name: '重试' }).click();
+  await originalReady(0, '1 / 3');
+  await page.keyboard.press('ArrowRight');
+  await originalReady(1, '2 / 3');
+  await page.keyboard.press('ArrowRight');
+  await originalReady(2, '3 / 3');
+  assert.ok(await dialog!.evaluate((node) => node.isConnected));
+  await page.keyboard.press('Escape');
+  await gallery.waitFor({ state: 'hidden' });
+  assert.equal(await choices.nth(2).getAttribute('aria-pressed'), 'true');
+  assert.equal(await activeSlide.locator('img').getAttribute('src'), verifiedThumbnails[2]);
+  assert.ok(
+    await activeSlide
+      .locator('.image-gallery-trigger')
+      .evaluate((node) => node === document.activeElement),
+  );
+  await choices.nth(1).click();
+  await page.setViewportSize({ width: 390, height: 690 });
+  await checkpoint('generation-set-narrow');
+  await checkRail(3);
+  const shortBounds = await activeSlide.boundingBox();
+  await showGeneration('generation-set-many');
+  for (let i = 0; i < 3; i++) {
+    await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+    await page.evaluate(() => window.toolImageFixture.release());
+  }
+  await page.waitForFunction(
+    () => document.querySelectorAll('.generated-image-thumbnails img').length === 6,
+  );
+  await checkRail(6);
+  assert.deepEqual(await activeSlide.boundingBox(), shortBounds);
+  const railBounds = (await thumbs.boundingBox())!;
+  const overflow = await thumbs.evaluate((node) => ({
+    height: node.scrollHeight - node.clientHeight,
+    width: node.scrollWidth - node.clientWidth,
+    scrollbar: (node as HTMLElement).offsetWidth - node.clientWidth,
+  }));
+  assert.ok(overflow.height > 0, JSON.stringify(overflow));
+  assert.equal(overflow.width, 0);
+  assert.equal(overflow.scrollbar, 8);
+  const beforeWheel = await page.evaluate(() => window.toolImageFixture.snapshot().events);
+  await page.mouse.move(railBounds.x + 12, railBounds.y + 12);
+  await page.mouse.wheel(0, 46);
+  await page.waitForFunction(
+    () => document.querySelector('.generated-image-thumbnails')!.scrollTop > 0,
+  );
+  assert.equal(await choices.nth(1).getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await activeSlide.boundingBox(), shortBounds);
+  await page.mouse.wheel(0, -600);
+  await page.waitForFunction(
+    () => document.querySelector('.generated-image-thumbnails')!.scrollTop === 0,
+  );
+  await choices.nth(1).press('End');
+  assert.equal(await activeSlide.locator('img').getAttribute('alt'), 'image-abcdef123455.png');
+  assert.ok(await thumbs.evaluate((rail) => rail.scrollTop > 0));
+  assert.deepEqual(
+    await page.evaluate(() => window.toolImageFixture.snapshot().events),
+    beforeWheel,
+  );
+  await checkpoint('generation-set-many');
+  await activeSlide.locator('.image-gallery-trigger').click();
+  await originalReady(5, '6 / 6');
+  await previousImage.click();
+  await originalReady(4, '5 / 6');
+  await page.screenshot({ path: join(artifact, 'generation-preview-narrow.png') });
+  await page.keyboard.press('Escape');
+  await gallery.waitFor({ state: 'hidden' });
+  assert.equal(await choices.nth(4).getAttribute('aria-pressed'), 'true');
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await choices.nth(4).press('Home');
+  await checkRail(6);
+  await set.screenshot({ path: join(artifact, 'generation-scroll.png') });
+  const beforeDrag = await page.evaluate(() => window.toolImageFixture.snapshot().events);
+  const wideRail = (await thumbs.boundingBox())!;
+  const gutterX = wideRail.x + wideRail.width - 4;
+  await page.mouse.move(gutterX, wideRail.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(gutterX, wideRail.y + wideRail.height - 6, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('.generated-image-thumbnails')!;
+    return rail.scrollTop + rail.clientHeight >= rail.scrollHeight - 1;
+  });
+  assert.equal(await choices.first().getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(
+    await page.evaluate(() => window.toolImageFixture.snapshot().events),
+    beforeDrag,
+  );
+  await choices.last().click();
+  await activeSlide.locator('.image-gallery-trigger').click();
+  await originalReady(5, '6 / 6');
+  await picker.selectOption({ index: 0 });
+  await originalReady(0, '1 / 6');
+  await gallery.getByRole('button', { name: '关闭图片预览' }).click();
+  await gallery.waitFor({ state: 'hidden' });
+  assert.equal(await choices.first().getAttribute('aria-pressed'), 'true');
+  assert.equal(await thumbs.evaluate((rail) => rail.scrollTop), 0);
+  await set.screenshot({ path: join(artifact, 'generation-preview-return.png') });
+  await page.setViewportSize({ width: 390, height: 690 });
+  await showGeneration('other-session');
+  await showGeneration('generated');
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  await page.waitForFunction(() => document.images[0]?.naturalWidth === 512);
+  const narrow = await checkpoint('generation-narrow');
+  assert.ok(narrow.media[0]!.width <= 390);
+  await page.evaluate(() => window.toolImageFixture.show('other-session'));
+  assert.equal((await checkpoint('generation-switched')).images, 0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await showGeneration('generating');
+  await progress.waitFor();
+  assert.equal(
+    await progress.evaluate((node) => getComputedStyle(node, '::before').animationName),
+    'none',
+  );
+  await page.locator('.kite-client').evaluate((node) => {
+    node.classList.remove('dark');
+    node.setAttribute('data-theme', 'light');
+    (node as HTMLElement).style.background = 'white';
+  });
+  assert.equal((await checkpoint('generation-light')).cards, 1);
+  await showGeneration('generation-stopping');
+  assert.equal((await checkpoint('generation-stopping')).badge, '正在停止');
+  await showGeneration('generation-cancelled');
+  assert.equal((await checkpoint('generation-cancelled')).cards, 0);
+  assert.ok(await page.getByText('已停止生成图片', { exact: true }).isVisible());
+  await showGeneration('generating');
+  await progress.waitFor();
+  await showGeneration('generation-failed');
+  assert.equal((await checkpoint('generation-failed')).cards, 0);
+  const notice = page.locator('.image-generation-notice');
+  assert.match((await notice.textContent())!, /额度不足/);
+  assert.equal(
+    await page.locator('.conversation-trace-process .image-generation-notice').count(),
+    0,
+  );
+  await page.locator('button.tool-activity-summary').click();
+  await page.getByText('image_generation_insufficient_quota', { exact: true }).waitFor();
+  await checkpoint('generation-failure-detail');
+  await page.locator('button.tool-activity-summary').click();
+  await page
+    .getByText('image_generation_insufficient_quota', { exact: true })
+    .waitFor({ state: 'hidden' });
+  await showGeneration('generating');
+  await progress.waitFor();
+  await showGeneration('generation-unknown');
+  assert.equal((await checkpoint('generation-unknown')).cards, 0);
+  assert.match((await notice.textContent())!, /超时.*可能已处理并计费.*避免重复提交/);
+  assert.equal(await page.locator('.native-user-image').count(), 0);
+  await showGeneration('generation-missing');
+  await page
+    .getByText('图片已生成，但无法读取预览。请在「资料空间」的「图片」中核对原图。')
+    .waitFor();
+  const missing = await checkpoint('generation-missing');
+  assert.equal(missing.cards, 0);
+  assert.equal(missing.leases, 0);
+  await showGeneration('generating');
+  await progress.waitFor();
+  await page.evaluate(() => window.toolImageFixture.corrupt(true));
+  await showGeneration('generated');
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  const retry = page.getByRole('button', { name: '重试读取图片：image-abcdef123456.png' });
+  await retry.waitFor();
+  const previewFailure = await checkpoint('generation-preview-failed');
+  assert.equal(previewFailure.retry, 1);
+  assert.equal(previewFailure.badge, undefined);
+  await page.evaluate(() => window.toolImageFixture.corrupt(false));
+  await retry.click();
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  await page.waitForFunction(() => document.images[0]?.naturalWidth === 512);
+  assert.equal((await checkpoint('generation-preview-retry')).images, 1);
+  await showGeneration('other-session');
+  await showGeneration('generating');
+  await progress.waitFor();
+  await showGeneration('generated');
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  await page.waitForFunction(() => document.images[0]?.naturalWidth === 512);
+  const reduced = await checkpoint('generation-reduced');
+  assert.equal(reduced.images, 1);
+  assert.equal(reduced.badge, undefined);
+  assert.equal(await page.locator('.generated-image[data-revealing]').count(), 0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.reload();
+  await page.waitForFunction(() => !!window.toolImageFixture);
+  await page.evaluate(() => window.toolImageFixture.show('generated'));
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  await page.waitForFunction(() => document.images[0]?.naturalWidth === 512);
+  const reopened = await checkpoint('generation-reopened');
+  assert.equal(reopened.images, 1);
+  assert.equal(reopened.badge, undefined);
+  assert.equal(await page.locator('.generated-image[data-revealing]').count(), 0);
   writeFileSync(
     join(artifact, 'report.json'),
     JSON.stringify({ browser: browser.version(), stages, errors, passed: true }, null, 2),

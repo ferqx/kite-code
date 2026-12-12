@@ -227,7 +227,11 @@ export type NativeToolMessageFact = Pick<
   shellOutputError?: true;
   worktreeFailure?: NativeWorktreeFailure;
   /** Original image/PDF metadata, loaded through the same bounded image reader. */
-  images?: { name: string; reference: { mediaType: string; size: string } }[];
+  images?: {
+    name: string;
+    dimensions?: { width: number; height: number };
+    reference: { mediaType: string; size: string };
+  }[];
   /** Verified history image observation, without granting an image reader. */
   reinspectedImages?: number;
   imageSourcesListed?: true;

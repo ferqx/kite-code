@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { nativeLiveShellInputFact, nativeToolMessageFact } from '../../electron/tool-message-fact';
+import { estimatedImageProgress } from '../../src/native-generated-image';
 import {
   completeNativeToolMessages,
   desktopToolMessage,
@@ -925,6 +926,77 @@ test('batched metadata publishes only complete tool rows and revokes pending or 
     expect(host.querySelector('.tool-activity')).toBeNull();
     expect(host.querySelector('.file-link')).toBeNull();
   });
+});
+
+test('image progress starts only on confirmed dispatch and follows just that live execution', () => {
+  const presentation = new NativeToolPresentation();
+  const tool: Execution = {
+    ...execution('image.generate', '1', { prompt: 'a kite' }),
+    status: 'running',
+    authorization: { dispatched: true },
+  };
+  const project = (overrides: Partial<Execution> = {}, unconfirmed = false, scope = 's') =>
+    presentation.project(
+      scope,
+      [],
+      [],
+      liveToolMessages(
+        {
+          storeId: 'store',
+          session: { id: 'child' },
+          runs: [run],
+          executions: [nativeToolExecution({ ...tool, ...overrides })],
+        },
+        [],
+        unconfirmed,
+      ),
+    )[0];
+  expect(project({ status: 'planned' })?.imageGenerationObservedAt).toBeUndefined();
+  expect(
+    project({ authorization: { dispatched: false } })?.imageGenerationObservedAt,
+  ).toBeUndefined();
+  expect(project({ authorization: undefined })?.imageGenerationObservedAt).toBeUndefined();
+  expect(project({ definitionVersion: 'unknown' })?.imageGenerationObservedAt).toBeUndefined();
+  expect(project({ cancelRequestedAt: 5 })?.imageGenerationObservedAt).toBeUndefined();
+  expect(project({}, true)?.imageGenerationObservedAt).toBeUndefined();
+  const dispatched = project({ status: 'dispatching' })!;
+  const start = dispatched.imageGenerationObservedAt;
+  expect(typeof start).toBe('number');
+  expect(project()?.imageGenerationObservedAt).toBe(start);
+  expect(project({}, true)?.imageGenerationObservedAt).toBe(start);
+  expect(project({}, true, 'other')?.imageGenerationObservedAt).toBeUndefined();
+  expect(project()?.imageGenerationObservedAt).toBe(start);
+  expect(project({ status: 'succeeded', toolInput: undefined })?.imageGenerationObservedAt).toBe(
+    start,
+  );
+  const pending = presentation.project(
+    's',
+    [{ ...dispatched, id: 'receipt', imageGenerationObservedAt: undefined, settled: true }],
+    [],
+    [],
+    undefined,
+    new Set(['receipt']),
+  );
+  expect(pending[0]?.imageGenerationObservedAt).toBe(start);
+  expect(presentation.retainsLiveRow(pending[0]!)).toBe(true);
+  for (const status of ['failed', 'cancelled', 'outcome_unknown'] as const) {
+    expect(project()?.imageGenerationObservedAt).toBeDefined();
+    const terminal = project({ status, toolInput: undefined });
+    expect(terminal?.settled).toBe(true);
+    expect(terminal?.imageGenerationObservedAt).toBeUndefined();
+  }
+  expect(project()?.imageGenerationObservedAt).toBeDefined();
+  expect(project({ id: 'second' }, true)?.imageGenerationObservedAt).toBeUndefined();
+});
+
+test('image progress is a monotonic estimate and time alone never reports 100 percent', () => {
+  const samples = [-100, 0, 8000, 30_000, 60_000, 180_000, 24 * 3600_000].map(
+    estimatedImageProgress,
+  );
+  expect(samples[0]).toBe(1);
+  expect(samples[2]).toBeGreaterThan(samples[1]!);
+  expect(samples).toEqual([...samples].sort((a, b) => a - b));
+  expect(samples.at(-1)).toBe(99);
 });
 
 test('presentation keeps tool positions through out-of-order receipts without crossing readable or Run boundaries', () => {

@@ -1,5 +1,6 @@
 import { isBrowserOrchestrator } from '../browser-tool-identity';
 import type { AuthorizationRequest } from '../extensions';
+import { imageGenerationExtensionId, imageGenerationToolId } from '../generated-image';
 import type { CapabilityDescription, CapabilityEffect } from './index';
 
 export const builtinSkillInstallToolId = 'skills.install';
@@ -198,6 +199,12 @@ export function builtinCapability(
   )
     return { effects: ['record_write'], safeRead: false, internalRecordOnly: true };
   if (extensionId === 'builtin.task') return taskToolCapability(toolId);
+  if (
+    extensionId === imageGenerationExtensionId &&
+    toolId === imageGenerationToolId &&
+    definitionVersion === '1'
+  )
+    return { effects: ['network', 'external'], safeRead: false };
   if (extensionId === 'builtin.web-search' && toolId === 'web.search' && definitionVersion === '1')
     return { effects: ['network', 'external'], safeRead: false };
   if (extensionId === 'builtin.web' && toolId === 'web_fetch' && definitionVersion === '1')

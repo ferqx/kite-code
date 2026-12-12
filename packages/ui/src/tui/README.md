@@ -1,5 +1,7 @@
 # 独立终端消费者
 
+[生成图片的工具卡](execution-projection.tsx)只对准确内置绑定的成功回执显示原文件名和 `/export image` 命令。[导出控制](controller/commands.ts)按原会话和选择代次申请[宿主保存](../../../../apps/cli/host/image-export.ts)，切换后丢弃旧回执，普通 `/export` 仍只使用已加载的文本。[导出回归](../../test/tui/export.test.ts)
+
 直接引导和明确恢复在提交时读取当前用户默认模型及推理档位，校对所选会话与草稿归属后将选择封存进原命令。[共享模型规则](../../../../docs/handbook/features/models-and-configuration.md#生效与限制) · [控制器回归](../../test/tui/controller.test.tsx)
 
 原报告恢复的 `report_deferred` 通过专用 decoder 和原申请绑定校验后显示 `deferred`，不要求不存在的 Run，不改成 unknown。提交中到暂缓的状态与渲染由 [恢复回归](../../test/tui/recovery.test.tsx)核验；Service 的权限与工作优先顺序保持，界面不重新提交。

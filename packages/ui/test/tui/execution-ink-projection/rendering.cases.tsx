@@ -900,6 +900,7 @@ export function registerRenderingTests() {
       ['builtin.files', 'files.write', '3', 'write_file'],
       ['builtin.files', 'files.edit', '2', 'edit_file'],
       ['builtin.files', 'files.view_images', '1', 'view_images'],
+      ['builtin.image-generation', 'image.generate', '1', 'generate_image'],
       ['builtin.shell', 'shell.execute', '1', 'shell_execute'],
       ['builtin.shell', 'shell.launch', '1', 'shell_execute'],
       ['builtin.shell', 'shell.read', '1', 'shell.read'],
@@ -927,6 +928,20 @@ export function registerRenderingTests() {
     }
   });
 
+  test('generated image receipt gives a scoped export command only on verified success', () => {
+    const source = execution('picture', {
+      definitionId: 'image.generate',
+      definitionVersion: '1',
+      status: 'succeeded',
+      result: { outcome: 'succeeded', content: '{"attachment":"image-0123456789ab.png"}' },
+    });
+    const facts = snapshot([source]);
+    facts.view.runs[0]!.configuration = {
+      tools: [{ id: 'image.generate', version: '1', extensionId: 'builtin.image-generation' }],
+    };
+    expect(projectInkTool(source, facts).summary).toBe('/export image image-0123456789ab.png');
+    expect(projectInkTool({ ...source, status: 'failed' }, facts).summary).not.toContain('/export');
+  });
   test('retired search aliases use generic names and counts without guessing path or pattern details', () => {
     for (const name of ['search_content', 'search_files', 'glob']) {
       const args = { pattern: '*.md', path: '.' };

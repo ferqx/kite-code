@@ -82,6 +82,19 @@ type CompleteToolPresentation = {
   agentWaitDispatchIds?: readonly string[];
 };
 
+function withImageGenerationClock(message: DesktopMessage, prior?: DesktopMessage): DesktopMessage {
+  if (message.toolName !== 'generate_image') return message;
+  // Only the scoped live row can start the estimate. Keep its origin while a
+  // successful execution waits for the saved PNG, even across a view refresh.
+  const observedAt = prior?.imageGenerationObservedAt;
+  if (message.status === 'completed' && observedAt !== undefined)
+    return { ...message, imageGenerationObservedAt: observedAt };
+  if (message.status !== 'running' || !message.dispatchCommitted) return message;
+  if (observedAt === undefined && (message.executionUnconfirmed || message.toolStopping))
+    return message;
+  return { ...message, imageGenerationObservedAt: observedAt ?? performance.now() };
+}
+
 /** Retain only previously complete, exact-identity rows while replacement metadata loads. */
 export class NativeToolPresentation {
   private scope: string | undefined;
@@ -211,18 +224,23 @@ export class NativeToolPresentation {
       }
     }
     const keep = new Set<string>();
-    const result = [...messages, ...live.map((entry) => entry.message)].flatMap((message) => {
-      if (message.role !== 'tool') return [message];
-      const key = message.presentationKey ?? message.id;
+    const result = [...messages, ...live.map((entry) => entry.message)].flatMap((source) => {
+      if (source.role !== 'tool') return [source];
+      const key = source.presentationKey ?? source.id;
       keep.add(key);
-      const entry = liveById.get(message.id);
+      const entry = liveById.get(source.id);
       if (entry && !this.liveOrder.has(key)) {
         this.liveOrder.set(key, this.nextLiveOrder++);
         snapshotDirty = true;
       }
       const previous = this.complete.get(key);
+      const message = entry ? withImageGenerationClock(source, previous?.message) : source;
       const ready = entry
-        ? nativeLiveToolPresentationReady(entry, factsByMessage.get(message.id) ?? [])
+        ? (message.toolName === 'generate_image' &&
+            (message.settled || message.imageGenerationObservedAt !== undefined) &&
+            previous?.message.toolName === message.toolName &&
+            previous?.message.id === message.id) ||
+          nativeLiveToolPresentationReady(entry, factsByMessage.get(message.id) ?? [])
         : complete.has(message.id);
       if (ready) {
         const fact = complete.get(message.id);

@@ -23,12 +23,13 @@
 | `/recovery` | 无参数 | 原 Run、报告、遗留中断和外部 Job 的显式恢复/核实 |
 | `/drafts`、`/draft <id>` | id 来自原目录 | 私有未提交草稿目录与原完整正文，不自动填入或发送 |
 | `/export` | 无参数 | 当前已加载对话 Markdown，不代替完整 records export |
+| `/export image <文件名>` | 当前会话已交付的生成图片名 | [保存 PNG 原图](../guides/history-and-export.md#导出)，成功后显示路径 |
 | `/clear` | 无参数 | 清理本地正文展示，保留历史数据、草稿、待决审批和活动工作 |
 | `/status` | 无参数 | 实际 profile/实例/API/候选与执行、发行、遥测事实 |
 | `/help` | `/h`，无参数 | 当前命令帮助；上下滚动、Home/End 跳转，Esc 关闭；Ctrl+C 请求整轮取消并关闭帮助 |
 | `/exit` | `/quit`、`/q`，无参数 | 明确结束本宿主 |
 
-未知 slash 不作为普通模型任务提交，固定命令优先于同名 Skill。只有当前编译目录中合格的 `/<Skill名称> [任务]` 才能显式激活 Workflow。`/mcp` 是固定无参数命令；当前目录、连接、认证与来源管理的范围见[MCP 指南](../guides/mcp-and-skills.md#通用-tui-的-mcp-目录与选择)。原菜单命令 `/resume`、`/clear`、`/help`（`/h`）、`/new`、`/rewind`、`/export`、`/context`、`/exit`（`/quit`、`/q`）忽略尾随文字，文字不会选择另一会话、导出路径或操作范围；`/context requests` 仍是明确的原申请入口。其他固定选择器和管理命令按表中参数校验，多余参数局部拒绝。当前实现见[命令 owner](../../../../../packages/ui/src/tui/commands.ts)，详细按键见[键盘参考](keyboard.md)。
+未知 slash 不作为普通模型任务提交，固定命令优先于同名 Skill。只有当前编译目录中合格的 `/<Skill名称> [任务]` 才能显式激活 Workflow。`/mcp` 是固定无参数命令，当前目录、连接、认证与来源管理的范围见[MCP 指南](../guides/mcp-and-skills.md#通用-tui-的-mcp-目录与选择)。除 `/export image <文件名>` 和 `/context requests` 两个明确的子命令外，原菜单命令 `/resume`、`/clear`、`/help`（`/h`）、`/new`、`/rewind`、`/export`、`/context`、`/exit`（`/quit`、`/q`）忽略尾随文字，文字不会选择另一会话、导出路径或操作范围。其他固定选择器和管理命令按表中参数校验，多余参数局部拒绝。当前实现见[命令 owner](../../../../../packages/ui/src/tui/commands.ts)，详细按键见[键盘参考](keyboard.md)。
 
 ## 测试诊断展示
 

@@ -16,6 +16,7 @@ export {
   type FileCheckpointSelectedLineage,
 } from './business/file-checkpoints';
 export { filesNativeAssets } from './files-native-binding';
+export { imageGenerationExtensionId, imageGenerationToolId } from './generated-image';
 export { pdfAssets, readCachedPdf } from './tools/documents/pdf';
 export { withExternalFileReads } from './tools/external-file-reads';
 export {
@@ -37,6 +38,10 @@ export { fileChangePreviewCounts } from './tools/files-diff';
 export type { FileMutationCapture } from './tools/files-tools';
 export { createFileReadResult, createFileTools, fileEditBatchTarget } from './tools/files-tools';
 export { withFullAccessFiles } from './tools/full-access-files';
+export {
+  createImageGenerationExtension,
+  type ImageGenerationPort,
+} from './tools/images/generation';
 export { imageAssets } from './tools/images/processor';
 export { createImageFileReads } from './tools/images/reader';
 export { createReinspectImagesTool } from './tools/images/reinspect';

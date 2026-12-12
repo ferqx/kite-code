@@ -22,6 +22,7 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   'files.write': [['2', '3'], '写入'],
   'files.edit': [['2'], '编辑'],
   'files.view_images': [['1'], '查看图像'],
+  'image.generate': [['1'], '生成图片'],
   'files.reinspect_images': [['1'], '复看图像'],
   'shell.launch': [['1'], '启动后台 Shell'],
   'shell.execute': [['1'], '运行命令'],
@@ -76,6 +77,7 @@ const failureTitles: Readonly<Record<string, string>> = {
   'files.write': '文件写入失败',
   'files.edit': '编辑失败',
   'files.view_images': '图片读取失败',
+  'image.generate': '图片生成失败',
   'files.reinspect_images': '图片复看失败',
   'git.worktree': '工作树操作失败',
   ask_user: '提问失败',
@@ -258,6 +260,7 @@ export function desktopToolPresentation(
             'files.write': 'write_file',
             'files.edit': 'edit_file',
             'files.view_images': 'view_images',
+            'image.generate': 'generate_image',
             'files.reinspect_images': 'reinspect_images',
             'shell.execute': 'shell_execute',
             'task.spawn': 'spawn_agent',
@@ -779,7 +782,8 @@ export function desktopToolMessage(
     ...(fact.ask ? { ask: fact.ask } : {}),
     ...(fact.fileMissing && fact.status === 'succeeded' ? { fileMissing: true } : {}),
     ...(fact.fileCreated && fact.status === 'succeeded' ? { fileCreated: true } : {}),
-    ...(fact.status === 'succeeded' && fact.definitionId === 'files.view_images'
+    ...(fact.status === 'succeeded' &&
+    (fact.definitionId === 'files.view_images' || fact.definitionId === 'image.generate')
       ? { toolImageCount: fact.images?.length ?? 0 }
       : fact.status === 'succeeded' && fact.definitionId === 'files.reinspect_images'
         ? { toolImageCount: fact.reinspectedImages, imageSourcesListed: fact.imageSourcesListed }

@@ -299,6 +299,11 @@ export function NativeApproval({
         : undefined
     : undefined;
   const search = interaction.definitionId === 'web.search';
+  const generation = exact && tool === 'image.generate@1';
+  const imagePrompt =
+    generation && input && Object.keys(input).length === 1
+      ? plainApprovalText(input.prompt, 1024)
+      : undefined;
   const worktree = interaction.definitionId === 'git.worktree';
   const worktreeAction = exact && tool === 'git.worktree@1' ? input?.action : undefined;
   const worktreeCopy =
@@ -331,6 +336,7 @@ export function NativeApproval({
         : '完整审批内容尚不可用';
   const onceLabel =
     worktreeCopy?.once ??
+    (imagePrompt ? '允许生成' : undefined) ??
     (command !== undefined
       ? shellOnceLabel(verifiedPolicy)
       : webFetch
@@ -344,40 +350,46 @@ export function NativeApproval({
               : verifiedPolicy.external && fileRead
                 ? '允许读取'
                 : undefined);
-  const summary = search
-    ? (searchQuery ?? (exact ? '未能核对搜索内容' : unavailableSummary))
-    : mcp
-      ? (mcpSummary ?? (exact ? (ordinaryMcp ? '工具不可用' : '') : unavailableSummary))
-      : worktree
-        ? (worktreeTarget ?? (exact ? '未能核对工作树操作' : unavailableSummary))
-        : (webTarget ??
-          (request
-            ? typeof input?.path === 'string'
-              ? input.path
-              : typeof policy?.reason === 'string'
-                ? policy.reason
-                : JSON.stringify(input ?? request)
-            : unavailableSummary));
-  const toolLabel = search
-    ? '网页搜索'
-    : mcp
-      ? ordinaryMcp
-        ? 'MCP 工具'
-        : 'MCP 操作'
-      : shell
-        ? 'Shell'
+  const summary =
+    imagePrompt ??
+    (search
+      ? (searchQuery ?? (exact ? '未能核对搜索内容' : unavailableSummary))
+      : mcp
+        ? (mcpSummary ?? (exact ? (ordinaryMcp ? '工具不可用' : '') : unavailableSummary))
         : worktree
-          ? (worktreeCopy?.label ?? 'Git 工作树')
-          : webFetch
-            ? '读取网页'
-            : verifiedPolicy.external && fileEdit
-              ? '编辑文件'
-              : verifiedPolicy.external && fileRead
-                ? '读取文件'
-                : interaction.definitionId;
+          ? (worktreeTarget ?? (exact ? '未能核对工作树操作' : unavailableSummary))
+          : (webTarget ??
+            (request
+              ? typeof input?.path === 'string'
+                ? input.path
+                : typeof policy?.reason === 'string'
+                  ? policy.reason
+                  : JSON.stringify(input ?? request)
+              : unavailableSummary)));
+  const toolLabel = generation
+    ? '生成图片'
+    : search
+      ? '网页搜索'
+      : mcp
+        ? ordinaryMcp
+          ? 'MCP 工具'
+          : 'MCP 操作'
+        : shell
+          ? 'Shell'
+          : worktree
+            ? (worktreeCopy?.label ?? 'Git 工作树')
+            : webFetch
+              ? '读取网页'
+              : verifiedPolicy.external && fileEdit
+                ? '编辑文件'
+                : verifiedPolicy.external && fileRead
+                  ? '读取文件'
+                  : interaction.definitionId;
   const tooltipText =
-    search || mcp
-      ? (searchQuery ?? mcpSummary)
+    search || mcp || generation
+      ? (searchQuery ??
+        mcpSummary ??
+        (imagePrompt ? plainApprovalText(input?.prompt, 32000) : undefined))
       : worktree
         ? exact && request
           ? JSON.stringify(request, null, 2)
@@ -394,9 +406,11 @@ export function NativeApproval({
         header={header}
         application={application}
         scopeNote={
-          command !== undefined && verifiedPolicy.nativeWindows
-            ? '此命令将以当前 Windows 用户权限运行，可访问该用户的文件和网络，不限于工作区。'
-            : undefined
+          generation
+            ? '将图片描述发送给当前提供商，可能消耗生图额度或产生费用。'
+            : command !== undefined && verifiedPolicy.nativeWindows
+              ? '此命令将以当前 Windows 用户权限运行，可访问该用户的文件和网络，不限于工作区。'
+              : undefined
         }
         command={application ? undefined : command}
         summary={batch ? undefined : summary}

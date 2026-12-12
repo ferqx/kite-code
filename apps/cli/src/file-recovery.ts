@@ -1,7 +1,8 @@
 import type { FileRecoveryIntent } from '@kite-ai/client/file-recovery-intent';
 export interface FileRecoveryCLIArguments {
   kind: 'files';
-  action: 'checkpoints' | 'detail' | 'restore' | 'lookup' | 'continue' | 'intents';
+  action: 'checkpoints' | 'detail' | 'restore' | 'lookup' | 'continue' | 'intents' | 'images';
+  imageName?: string;
   sessionId: string;
   pointId?: string;
   scope?: FileRecoveryIntent['scope'];

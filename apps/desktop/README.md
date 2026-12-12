@@ -20,6 +20,7 @@
 - [执行观察与轨迹](docs/trajectory.md)
 - [输入、启动与系统集成](docs/input-and-startup.md)
 - [会话、工具与消息渲染](docs/conversation.md)
+- [生成图片与原图预览](docs/conversation.md#生成图片)
 - [审批、输入区与会话目录](docs/session-controls.md)
 - [定时任务、子会话与后台工作](docs/background.md)
 - [计划、草稿、模型与设置](docs/planning-and-settings.md)

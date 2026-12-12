@@ -1,4 +1,12 @@
-# Shell 文件交付
+# 会话文件交付
+
+## 生成的图片
+
+[生图工具](../tools/images/generation.ts)接收宿主绑定的生成函数，在普通工具授权后调用。沿用受监督的图片子进程验证单帧 PNG，限16 MiB、3200万像素和单边16384。交付保留原始字节。返回的 `artifactRefs` 归原 Execution，不设 `modelImages`，后续模型只接收附件名、格式、尺寸和字节数。
+
+[终态登记](../storage/sqlite/output-collection.ts)在同一事务核成功 Tool、原决策的模型与工具绑定、版本和精确 Artifact，再建立 `builtin.files.delivery`。名称由执行身份派生，模型和提供商不能选择本地路径。每次生成独立保留，不按同名替换，不创建 Shell 暂存目录。登记时将交付标为 `generatedImage`。文件库、原图读取、Fork 证明和 GC 继续使用同一份原图。[持久索引](../storage/sqlite/output-file-index.ts)和[无索引查询](../storage/sqlite/output-file-projection.ts)在截取页之前按这一来源分开取数。会话首屏、轮次和会话输出列表默认只读普通交付，`generatedImagesOnly` 专供原图导出，不返回普通文件或 Shell 收集状态。普通 PNG 即使同名或内容相同也保留在原列表。[混合交付回归](../../../../apps/service/test/isolated/output-files.test.ts) · [联验](../../../../apps/service/test/isolated/image-generation.test.ts)
+
+## Shell 文件交付
 
 `output-collection.ts` 装饰已有 `builtin.files` namespace，增加宿主短 Action 与 detached collector Job，不增加模型工具或更改现有工具版本。Runtime 只转发宿主准备 port、执行 owner 和 Artifact stream；文件 I/O 不进入 Runtime 依赖闭包。
 
@@ -76,7 +84,7 @@ ready后立即清理原身份目录；可重试 I/O 失败保留7天并显示ret
 
 2026-11-11，Linux x64／Bun 1.4.4 以 `bun packages/agent/test/isolated/execution/output-collection.measure.ts /tmp/kite-output-measurement` 实测同一真实 subprocess fixture，逐例保存原始请求、单调时钟和RSS采样JSON。空命令 `true` 开关收集交替顺序各5次、每次新进程：宿主准备配对增量中位4.696ms；原Run完成配对增量中位3.641ms，范围−120.570至138.268ms，调度噪声较大，不据此承诺稳定总开销。producer终态事务返回至collection ready事务返回中位为空99.387ms、32MiB 978.450ms、64MiB 1952.935ms，后两者各3次。32／64MiB收集区间宿主RSS采样峰值中位161.168／163.766MiB，较终态时分别增加38.582／42.578MiB；2ms采样包括SQLite Worker和native，排除生产者子进程，不能视为内存硬上限。计时排除Runtime启动和事后完整Artifact流式回读核验。全部16例均为2次固定模型请求，空输出的请求正文仅归一化不稳定身份和夹具路径后完全相同，均无交付fileId或collector回执注入；用量计数是夹具常量，不是实测Provider token。该测量不取得受管平台或Desktop体验资格。
 
-默认 Service 已移除 Files 会话 `outputDirectory` 工具入口及模型指导。新交付只来自成功 Shell 的 `KITE_OUTPUT_DIR`；Files 普通写入不发布附件。历史 Files 输出记录与不可变引用保留，其查询和投影不代表仍可创建新的 Files 交付。
+默认 Service 已移除 Files 会话 `outputDirectory` 工具入口及模型指导。Shell 交付只来自成功调用的 `KITE_OUTPUT_DIR`。生成图片由原工具直接登记。Files 普通写入不发布附件。历史 Files 输出记录与不可变引用保留，其查询和投影不代表仍可创建新的 Files 交付。
 
 
 2026-11-15 macOS／Bun 1.4.4，新增默认 Service 持久权限、受控 Provider 与真实受监督 Shell 回归核主／子 Full 无审批交付、子任务结束后归档、两个子任务同名隔离、普通 Workspace 文件不采集、unsafe link 失败后仅重试原 staging、根／子高局部序号 Stop 后明确重试，以及短 Action 权限拒绝的真实 Store 冷收口保真。Core 已有 output collector／native identity／物理 owner 恢复回归保持。此证据不等于另一台电脑现场复现、Windows/Linux执行或完整 Native UI 验收。真实 Store 冷 owner 回归另核：readonly 查询零恢复／零写，合法根派发取得物理 owner 后自动处理 child pending collector，已取消者不重启，不重跑模型／Shell，结束后根物理 owner 可交给另一实例。归档不会仅因打开只读列表而开始。

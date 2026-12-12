@@ -613,6 +613,7 @@ export function NativeChildDetail({
       tools: facts?.presentation?.tools ?? [],
       targets: facts?.presentation?.fileTargets,
       retainedFact: (model) => toolPresentation.current.retainedFact(model),
+      retainsLiveRow: (model) => toolPresentation.current.retainsLiveRow(model),
       liveTools,
       agentGroups: agentGroups.creationGroups,
       agentOperations: agentGroups.operationGroups,

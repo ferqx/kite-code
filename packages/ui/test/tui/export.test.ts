@@ -149,6 +149,33 @@ test('loaded-only export preserves full text and reasoning, marks unread preview
   // Original menu tails are ignored; they never select a different export target.
   expect(parseTuiCommand('/export other')).toEqual({ kind: 'export' });
 });
+test('explicit image export binds the selected session and ignores late results after switching', async () => {
+  const f = setup();
+  const command = '/export image image-0123456789ab.png';
+  await f.controller.select('a');
+  expect(() => parseTuiCommand('/export image ../a.png')).toThrow();
+  let pendingSignal: AbortSignal | undefined;
+  let resolve!: (value: { path: string }) => void;
+  f.port.exportImage = async (session, name, signal) => {
+    expect(session).toBe('a');
+    expect(name).toBe('image-0123456789ab.png');
+    pendingSignal = signal;
+    return new Promise((done) => {
+      resolve = done;
+    });
+  };
+  const pending = f.controller.routeCommand(command);
+  await f.controller.select('b');
+  expect(pendingSignal?.aborted).toBe(true);
+  resolve({ path: 'old.png' });
+  await pending;
+  expect(f.controller.state.notice).toBeUndefined();
+  f.port.exportImage = async () => ({ path: 'new.png' });
+  await f.controller.routeCommand(command);
+  expect(f.controller.state.notice).toBe('Exported image: new.png');
+  expect(f.saved).toEqual([]);
+  expect(f.reads()).toBe(0);
+});
 test('late export, closed view and write failure never publish success into another selected Session', async () => {
   const f = setup();
   await f.controller.select('a');

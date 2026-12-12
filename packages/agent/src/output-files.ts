@@ -64,6 +64,8 @@ export interface ConversationOutputPage {
 }
 export interface OutputFileRecord {
   fileId: string;
+  /** Original image-tool delivery, displayed in the transcript instead of file lists. */
+  generatedImage?: true;
   collectionId: string | null;
   sourceRunId: string;
   sourceExecutionId: string;
@@ -124,6 +126,8 @@ export interface OutputScope {
   subjectId: string;
 }
 export interface OutputFilesQuery extends OutputScope {
+  /** Dedicated export listing. The ordinary output list excludes inline images. */
+  generatedImagesOnly?: boolean;
   includePathKey?: boolean;
   includeContentHash?: boolean;
   runId?: string;

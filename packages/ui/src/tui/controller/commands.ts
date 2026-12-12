@@ -226,6 +226,45 @@ export async function routeCommand(this: TuiController, text: string) {
     await this.exportLoadedText();
     return;
   }
+  if (command.kind === 'export_image') {
+    const writer = this.port.exportImage;
+    if (
+      !commandSession ||
+      !writer ||
+      this.disposed ||
+      this.value.snapshot?.view.session.id !== commandSession ||
+      this.value.stale
+    ) {
+      this.publish({ error: 'Image export unavailable' });
+      return;
+    }
+    const generation = this.generation;
+    const read = this.reading();
+    const current = () =>
+      !read.signal.aborted &&
+      generation === this.generation &&
+      this.value.sessionId === commandSession;
+    this.publish({ notice: undefined, error: undefined });
+    try {
+      const { path } = await writer(commandSession, command.name, read.signal);
+      if (current()) {
+        this.publish({
+          notice: `Exported image: ${path}`,
+          noticeFragments: [{ text: 'Exported image:', label: true }, { text: ` ${path}` }],
+          error: undefined,
+        });
+        consumeCommand();
+      }
+    } catch {
+      if (current())
+        this.publish({
+          error: 'Image export failed. Check the filename and available disk space.',
+        });
+    } finally {
+      this.reads.delete(read);
+    }
+    return;
+  }
   if (command.kind === 'status') {
     await this.openStatus();
     consumeCommand();

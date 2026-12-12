@@ -32,6 +32,7 @@ import {
 } from './components/ui/trace';
 import { DeferredProcessContent, deferredProcessPreheat } from './DeferredProcessContent';
 import { useDesktopDiagnostics } from './diagnostics';
+import { imageGenerationIssue } from './image-generation-issue';
 import {
   activityLabel,
   approvalLabel,
@@ -500,6 +501,7 @@ export function ToolActivity({
   }
   const askMultiple = !!ask && ask.questions.length > 1;
   const grouped = aggregate || messages.length > 1;
+  const generationIssue = !grouped && !unverified ? imageGenerationIssue(message) : undefined;
   const imageOnly = !unverified && messages.every((item) => item.toolName === 'view_images');
   const [imageDefaultOpen, setImageDefaultOpen] = useState(imageOnly && defaultImageOpen);
   // Keep the live default while the displayed receipt settles or joins an activity.
@@ -645,6 +647,7 @@ export function ToolActivity({
       : traceSummaryTitle;
   const showTarget = ask || shell || !ownSummaryTitle || (!canExpand && message.settled);
   const label =
+    generationIssue?.title ??
     (webFetchBatch?.succeeded && !multiplePages && !requestTarget
       ? '已查询网页'
       : webFetchBatch?.label) ??
@@ -901,6 +904,11 @@ export function ToolActivity({
           <TraceLine asChild status={summaryTraceStatus} className="tool-activity-summary">
             <div>{heading}</div>
           </TraceLine>
+        )}
+        {generationIssue?.description && (
+          <p role="status" className="tool-detail-status image-generation-notice">
+            {generationIssue.description}
+          </p>
         )}
         {!agent && !summaryOnly && (
           <DeferredProcessContent

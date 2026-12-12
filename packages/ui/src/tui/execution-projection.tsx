@@ -155,6 +155,7 @@ export function inkToolName(
   const names: Readonly<Record<string, string>> = {
     'builtin.files/files.read': 'read_file',
     'builtin.files/files.view_images': 'view_images',
+    'builtin.image-generation/image.generate': 'generate_image',
     'builtin.files/files.write': 'write_file',
     'builtin.files/files.edit': 'edit_file',
     'builtin.shell/shell.launch': 'shell_execute',
@@ -325,6 +326,28 @@ export function inkResultSummary(result: unknown): string {
   if (typeof object?.content === 'string') return object.content;
   if (typeof result === 'string') return result;
   return result === null ? '' : (JSON.stringify(result, null, 2) ?? '');
+}
+function generatedImageSummary(execution: Execution, snapshot: TuiSnapshot) {
+  if (
+    execution.definitionId !== 'image.generate' ||
+    execution.definitionVersion !== '1' ||
+    execution.status !== 'succeeded' ||
+    !frozenBuiltin(execution, snapshot, 'builtin.image-generation', 'image.generate')
+  )
+    return;
+  const result = record(execution.result);
+  if (result?.outcome !== 'succeeded' || typeof result.content !== 'string') return;
+  try {
+    const receipt = JSON.parse(result.content);
+    if (
+      typeof receipt.attachment === 'string' &&
+      /^image-[a-f0-9]{12}\.png$/.test(receipt.attachment)
+    )
+      return `/export image ${receipt.attachment}`;
+  } catch {
+    // Unknown receipts retain their ordinary original result.
+  }
+  return undefined;
 }
 /** An absent ordinary file is a recorded read result, never a prose error guess. */
 function inkMissingFileRead(execution: Execution, snapshot: TuiSnapshot): boolean {
@@ -661,6 +684,7 @@ export function projectInkTool(
       : {}),
     summary:
       privateMcpSummary ??
+      generatedImageSummary(execution, snapshot) ??
       (name === 'read_mcp_resource' || name === 'list_mcp_resources' ? '' : undefined) ??
       (fileChange && terminalText(fileChange.text ?? fileChange.notice)) ??
       terminalText(

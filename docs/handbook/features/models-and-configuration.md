@@ -1,5 +1,19 @@
 # 模型与配置
 
+## 生成图片
+
+选择本机 ChatGPT / Codex 登录或 OpenAI 连接后，可直接说“请生成一张蓝色风筝飞过湖面的水彩画”。对话模型可以调用 `generate_image`，每次按文字描述生成一张 PNG。OpenAI 的 Chat Completions 和 Responses 两种对话协议都可使用。OpenAI-compatible、DeepSeek 和 Ollama 不会自动获得这个工具。
+
+**OpenAI 自动选择最新版。** 每次生图获准后，Kite 向当前连接查询模型目录，选择版本号最高且未禁用的 GPT Image 正式版。同版本优先 Sunburst。目录新增支持的正式版本后，下次生成就能用，无需重启或刷新设置。此查询不修改模型列表或对话模型。目录不可读、超过 3 秒或没有可识别的生图型号时，默认请求 `gpt-image-2.6-sunburst`。已禁用的型号不会被重新启用。实际生图失败后不会换型号重试。
+
+**本机 ChatGPT / Codex** 沿用官方登录通道的 `gpt-image-2` 请求标识，实际版本由 Codex 服务决定。Kite 不会借用另一个 OpenAI 连接或 API 密钥。
+
+账户、套餐或自定义地址需要支持 Images 接口，可能另计费用或消耗额度。工具只提交生图描述，不自动附带会话中的图片。本次支持文生图。权限、等待和未确认结果见[生图审批](tools-and-approvals.md#生成图片)。
+
+桌面端可在[会话里看图和另存](../clients/desktop/README.md#提示词与附件)。终端可按文件名导出原图，见 [TUI 导出](../clients/tui/guides/history-and-export.md#导出)和 [CLI 图片命令](../cli/commands.md#导出生成的图片)。
+
+## 图片输入与模型请求
+
 Native 的直接图片输入会把原图作为模型 user 消息的一部分交给所选 Provider；路径引用只作为文本发送。图片识别取决于实际模型和 endpoint，客户端不会把图片能力从名称或思考档位推导出来，也不把不支持图片的请求静默改为纯文本。支持格式、操作和草稿限制见[桌面输入说明](../clients/desktop/README.md#提示词与附件)。
 
 模型选择包括 Provider 与具体模型，相同名称不代表同一请求目标。工具调用、推理深度和上下文能力取决于模型与配置。

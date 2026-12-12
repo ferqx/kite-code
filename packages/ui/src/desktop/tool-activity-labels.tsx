@@ -36,6 +36,7 @@ const TOOL_LABELS: Record<string, string> = {
   'planning.write': '写入方案',
   read_file: '读取文件',
   view_images: '查看图像',
+  generate_image: '生成图片',
   read_mcp_resource: '读取 MCP 资源',
   read_skill_resource: '读取技能资料',
   request_plan_review: '请求计划审阅',
@@ -479,6 +480,7 @@ export function toolDetailText(message: Message): string {
 export function toolIcon(message: Message) {
   if (isShellMessage(message)) return TerminalIcon;
   switch (message.toolName) {
+    case 'generate_image':
     case 'view_images':
       return Image02Icon;
     case 'read_file':

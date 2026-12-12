@@ -5,6 +5,7 @@ import {
   type RuntimeOptions,
 } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
+import { imageGenerationExtensionId, imageGenerationToolId } from '@kite-ai/agent/files';
 import { builtinSkillInstallToolId } from '@kite-ai/agent/permissions';
 import { isReadOnlyTaskTool, isRootOnlyTaskTool } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
@@ -96,7 +97,7 @@ export interface ChildSelection {
   readonly role: ChildRole;
   readonly modelId: string;
   readonly inheritDynamicMcp: boolean;
-  readonly allowMissingInheritedSearch: boolean;
+  readonly optionalProviderTools: readonly string[];
 }
 
 export function createChildConfiguration(options: {
@@ -236,20 +237,23 @@ export function createChildConfiguration(options: {
         selectedRole = Object.freeze({ ...role, toolIds: Object.freeze([...new Set(toolIds)]) });
       }
       const inheritsParentTools = role.toolPolicy === 'parent' && role.toolIds === undefined;
-      const allowMissingInheritedSearch =
-        inheritsParentTools &&
-        !input.originalConfiguration &&
-        input.parentTools.some(
-          (tool) =>
-            tool.id === webSearchToolId &&
-            tool.extensionId === webSearchExtensionId &&
-            tool.version === '1',
-        );
+      const optionalProviderTools =
+        inheritsParentTools && !input.originalConfiguration
+          ? input.parentTools
+              .filter(
+                (tool) =>
+                  tool.version === '1' &&
+                  ((tool.id === webSearchToolId && tool.extensionId === webSearchExtensionId) ||
+                    (tool.id === imageGenerationToolId &&
+                      tool.extensionId === imageGenerationExtensionId)),
+              )
+              .map((tool) => tool.id)
+          : [];
       const configuration = await options.resolve(input, {
         role: selectedRole,
         modelId,
         inheritDynamicMcp: inheritsParentTools,
-        allowMissingInheritedSearch,
+        optionalProviderTools,
       });
       try {
         input.signal.throwIfAborted();
@@ -279,10 +283,7 @@ export function createChildConfiguration(options: {
             roleModelId: role.modelId ?? null,
             roleToolIds:
               selectedRole.toolIds?.filter(
-                (id) =>
-                  id !== webSearchToolId ||
-                  !allowMissingInheritedSearch ||
-                  configuration.toolIds?.includes(id),
+                (id) => !optionalProviderTools.includes(id) || configuration.toolIds?.includes(id),
               ) ?? null,
             configuration: configuration.snapshot,
           },

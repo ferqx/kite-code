@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { imageGenerationIssue } from '../../../src/desktop/image-generation-issue';
+import { toolDetailText } from '../../../src/desktop/tool-activity-labels';
 import type { Message } from '../../../src/desktop/types';
 import {
   bootstrapGlobals,
@@ -18,6 +20,60 @@ export function registerGroupingTests() {
     else Reflect.deleteProperty(globalThis, key);
   }
 
+  test('generation failures retain their original reason and distinguish unknown charges', () => {
+    const failed: Message = {
+      ...tool('image', 'failed'),
+      toolName: 'generate_image',
+      text: 'image_generation_http_403',
+    };
+    const notice = (row: Message) => imageGenerationIssue(row)?.description;
+    expect(notice(failed)).toContain('生图权限');
+    expect(toolDetailText(failed)).toContain('image_generation_http_403');
+    expect(notice({ ...failed, text: 'image_generation_http_404' })).not.toContain('gpt-image-2');
+    expect(notice({ ...failed, text: 'image_generation_model_disabled' })).toContain(
+      '提供商与模型',
+    );
+    for (const [code, reason] of [
+      ['connection_unavailable', '登录状态'],
+      ['http_400', '图片描述'],
+      ['http_401', '身份验证'],
+      ['http_402', '计费'],
+      ['http_429', '额度'],
+      ['rate_limit', '过于频繁'],
+      ['insufficient_quota', '额度不足'],
+      ['moderation_blocked', '内容审核'],
+      ['model_unavailable', '生图模型'],
+      ['invalid_prompt', '图片描述'],
+      ['invalid_response', '未返回可保存的图片'],
+      ['invalid_image', 'PNG 校验'],
+      ['too_large', '16 MiB'],
+      ['unexpected_failure', '核对工具详情'],
+    ] as const) {
+      const row = { ...failed, text: `image_generation_${code}` };
+      expect(notice(row)).toContain(reason);
+      expect(toolDetailText(row)).toBe(row.text);
+    }
+    for (const [code, reason] of [
+      ['interrupted', '中断'],
+      ['http_408', '超时'],
+      ['http_504', '超时'],
+      ['timeout', '超时'],
+      ['http_503', '服务异常'],
+      ['transport_failed', '连接中断'],
+    ] as const) {
+      const row = {
+        ...failed,
+        status: 'unknown' as const,
+        text: `image_generation_${code}. Check before retry.`,
+      };
+      expect(notice(row)).toContain(reason);
+      expect(notice(row)).toContain('可能已处理并计费');
+      expect(notice(row)).not.toContain('Check before retry.');
+    }
+    expect(imageGenerationIssue({ ...failed, dispatchCommitted: false })).toBeUndefined();
+    expect(imageGenerationIssue({ ...failed, toolName: 'other' })).toBeUndefined();
+    expect(toolDetailText({ ...failed, toolName: 'other' })).toBe('image_generation_http_403');
+  });
   test('image receipts show verified counts, retain thumbnails beside their disclosure and never count unsuccessful calls', () => {
     const image: Message = {
       ...tool('image', 'completed'),

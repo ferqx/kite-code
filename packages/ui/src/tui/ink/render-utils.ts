@@ -10,6 +10,7 @@ export const ACTION_NAMES: Record<string, string> = {
   ask_user: '询问用户',
   task: 'Task',
   web_fetch: 'Web Fetch',
+  generate_image: 'Generate image',
   tool_search: 'Searched for tools',
   list_mcp_resources: 'Listed MCP resources',
   list_mcp_tools: 'Listed MCP tools',

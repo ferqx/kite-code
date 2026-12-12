@@ -70,6 +70,53 @@ const post = (binding: Awaited<ReturnType<ReturnType<typeof createCodexLocalSour
     body: JSON.stringify({ model: 'local-codex-model', input: [] }),
   });
 
+test('image generation rechecks Codex identity before POST, refuses account changes and follows no redirects', async () => {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const f = fixture(
+    fakeFetch(async (input, init) => {
+      calls.push({ url: String(input), init });
+      return new Response('private response', {
+        status: 307,
+        headers: { location: 'https://example.invalid' },
+      });
+    }),
+  );
+  try {
+    f.setAuth(auth());
+    const source = await f.source.binding(f.source.discover()!.alias);
+    const request = {
+      runId: 'original-turn',
+      prompt: 'test',
+      signal: new AbortController().signal,
+    };
+    const rotated = auth('account-one', 'subject-one', 4_102_444_801);
+    f.setAuth(rotated);
+    expect(await source.generateImage(request)).toEqual({
+      outcome: 'failed',
+      code: 'image_generation_http_307',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      url: `${CODEX_BASE_URL}/images/generations`,
+      init: { credentials: 'omit', redirect: 'manual', method: 'POST' },
+    });
+    const headers = new Headers(calls[0]!.init?.headers);
+    expect(headers.get('authorization')).toBe(`Bearer ${rotated.tokens.access_token}`);
+    expect(headers.get('chatgpt-account-id')).toBe('account-one');
+    expect(headers.get('x-codex-image-turn-id')).toBe('original-turn');
+    f.setAuth(auth('other-account'));
+    expect(await source.generateImage(request)).toMatchObject({
+      outcome: 'failed',
+      code: 'image_generation_connection_unavailable',
+    });
+    f.setAuth(auth('account-one', 'subject-one', 1));
+    expect(await source.generateImage(request)).toMatchObject({ outcome: 'failed' });
+    expect(calls).toHaveLength(1);
+  } finally {
+    f.close();
+  }
+});
+
 test('Codex binding uses the selected model transport while retaining auth, body and cancellation', async () => {
   const f = fixture();
   const calls: Array<{ url: string; init?: RequestInit }> = [];

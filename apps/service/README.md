@@ -152,6 +152,20 @@ Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息�
 公开后台目录查询可显式带 `includeSourceTool:true`；HTTP 仅将严格的 true／false 字符串转为布尔值，其他值及重复参数仍拒绝。默认／false 保留原响应结构；true 可返回可选 `sourceTool:{id,definitionId,definitionVersion,background?,continued?,agentTarget?}`，字段来源和作用域归[Store owner](../../packages/agent/src/storage/README.md#跨会话原-job-目录)。同一[生成 schema](src/http/schema/index.ts)同步 OpenAPI、Client 类型与闭合 validator；可选 `agentTarget` 传递原创建命令的稳定协作者目标。来源不含工具正文，不增加路由、执行权限或恢复资格。Cookie Browser Gateway 接受同一 `includeSourceTool` 参数并沿用严格布尔解析、重复参数与自报 Store／主体拒绝；[实际 Gateway 回归](test/isolated/development-web.test.ts)核省略／false 的原响应、true 的真实父 Tool 投影及只读零执行。
 
 
+## 图片生成
+
+2026-12-13，Windows x64、Bun 1.4.4，基于 `9abbe749d` 的本次工作树运行 `bun test apps/service/test/isolated/image-generation.test.ts`，24 项通过，覆盖两种提供商等待期间的会话状态、目录超时、候选禁用和错误分类。使用本地 HTTP 和合成登录，无真实生图费用。[账户轮换](test/isolated/codex-auth.test.ts)与[连接回归](test/isolated/codex-connection.test.ts)核对原账户、传输限制和工具审核，27 项通过，3 项平台条件不适用。原 Codex 写入审核夹具发送了公开参数中已移除的 `base`，在审批前即收到 `invalid_tool_arguments`，已改用现行 `path` 和 `content` 并精确断言审核输入。另用[轮内引导](test/isolated/run-model-selection.test.ts)核对切换至普通 compatible 后撤下生图能力。
+
+普通宿主按[实际 Run 连接](src/configuration/create-run-binding.ts)装配 `image.generate`。仅 `openai` 和 `codex` 提供，嵌入宿主需显式选入。配置禁用、维护用的纯模型请求和只读子任务不获得该工具。切换模型时只允许对应的提供商能力随之变化，恢复按原清单核对。Auto 沿网络操作的逐次审核路径核对描述，不能套用默认免审。模型和工具使用原有权限、取消信号和当前 Run 的传输配置。
+
+[图片请求](src/image-generation.ts)使用当前连接的 `POST /images/generations`，单张 PNG、自动尺寸与质量。图片请求不传完整历史、工具、系统指令或登录文件。成功工具的 `details.requestedModel` 保留请求标识，不能据此判断服务内部实际版本。
+
+OpenAI 每次获准生成后，复用当前 Run 的传输、API 前缀和绑定密钥调用[目录读取](src/model-providers.ts)一次。GET 不含图片描述，不改用户设置。按主次版本号选择目录中未禁用的 `gpt-image-N[.M]`、`-sunburst`、`-flare`，从第 2 代起，同版本依次优先 Sunburst、无后缀、Flare。忽略日期快照和预览版。未取得可识别目录时使用 [GPT-Image-2.6 Sunburst](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst)，同连接全部候选或需使用的默认型号被禁用时停止。目录读取限 3 秒，计入总期限。期间明确取消时不提交图片请求。[目录回归](test/isolated/provider-settings.test.ts)继续核对显式获取和保存的原有语义。
+
+[Codex 登录](src/codex-auth.ts)在发送时再次核对原账户，使用固定 Codex 地址、本轮标识与官方工具的 `gpt-image-2` 路由，不使用公共 API 目录。聊天请求仍只发往原 Responses 地址。协议依据见 [OpenAI Images](https://developers.openai.com/api/docs/guides/image-generation)、[Codex Images 客户端](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/endpoint/images.rs)和[工具实现](https://github.com/openai/codex/blob/main/codex-rs/ext/image-generation/src/tool.rs)。
+
+5 分钟期限内最多派发一次生图 POST。拒绝重定向，只接收有界响应中唯一且规范的 `b64_json`，不访问响应中的 URL。对部分 4xx 响应最多读取 16 KiB、等待 1.5 秒，按[图片错误码](https://developers.openai.com/api/docs/guides/image-generation#handling-blocked-requests-and-other-errors)识别内容审核、额度、限流和模型不可用。只保存本地分类，无法识别时保留 HTTP 状态码，不转发上游错误正文。生图请求发出后断线、超时、HTTP 408 或 5xx 保留结果未知。解码与成功交付归 [Agent](../../packages/agent/src/business/output-collection.README.md#生成的图片)。[本地联验](test/isolated/image-generation.test.ts)覆盖两种 OpenAI 协议、模拟 Codex 登录、目录更新、审核、拒绝、禁用、损坏数据、取消、SQLite 重开、Fork 与 HTTP 原图读取。未使用真实付费账户。
+
 ## 图片输入协议
 
 默认装配增加 `files.view_images@1`／模型名 `view_images`，位于同一个 `builtin.files` 扩展；普通目录随实际 Shell、任务和浏览器能力选择；Shell 可用时选入既有 `skills.load/resource` 读取入口。它从真实 Execution/Workspace 和当前输入登记派生读取范围，使用原只读权限与父子交集；子 Agent 的准确只读定义白名单也包含该版本。受保护根包括 Profile、协调目录、处理程序／摘要与实际 Sharp/native 依赖闭包。单次`paths`最多10张，兼容互斥的单图`path`，私有原件派发revision绑定完整有序批次；失败不交付部分图片。新增工具不增加 HTTP 图片协议、调试入口或文件写入权。
@@ -1345,7 +1359,7 @@ owned navigate沿原35秒默认／既有配置请求预算，不再被普通私�
 
 默认权限装配只接纳宿主实际 Files collector Job，并用 Store 的原 Action/operation/producer/allocation 完整链及当前 attempt/startCommand/intent 请求证明动态描述。其已绑定自有暂存到私有 Artifact 的归档属于 `read`＋`record_write` 内部持久化，不是 safeRead 或用户任意外部文件写；三种模式沿原 policy 自动归档，当前 trust 与注入 ceiling 不放宽。模型 Run 不增加此 Job 能力。adapter 前权限拒绝以可见失败收口，禁普通重试、冷 owner 不重放，原执行事实保留；私有暂存独立保留7天后才可清理，未知执行仍保留。对应[默认权限回归](test/isolated/output-collection.test.ts)覆盖三种模式、伪造来源/attempt、trust 撤销和注入拒绝。
 
-具备流式 Artifact port 的 Service 宣告 `output_files`。支持流式产出的 Service 同时宣告 `output_file_path_keys`。列表显式请求 `includePathKey=true` 时，已核实交付路径的记录附带会话范围内的 `pathKey`，默认列表省略该字段。声明 `output_file_content_hashes` 时，列表可独立请求 `includeContentHash=true` 读取已授权产出的原 Artifact SHA-256。同源 schema 定义 `/output-files` 列表、`/resolve`、`/retry` 与 `/pdf-page`；全部按认证主体及准确 Store/Session/locator 解析。PDF 页图由现有 PDF.js worker按需生成，返回指定页 PNG 及可选的有界真实文本层；原始文件可独立下载。文本层使用与 PNG 相同的 viewport，保留文本顺序、方向和变换，字体仅允许通用白名单；缺文本与不可用明确区分，不执行 OCR、不接受任意 HTML，也不扩大原文件权限。Artifact GET 为有背压的二进制流，完整EOF验证原字节，关闭和取消等待原迭代器释放。Main必须在临时落盘完成SHA/size核实后才发布保存文件，HTTP头不单独证明完整文件。
+具备流式 Artifact port 的 Service 宣告 `output_files`。支持流式产出的 Service 同时宣告 `output_file_path_keys`。列表显式请求 `includePathKey=true` 时，已核实交付路径的记录附带会话范围内的 `pathKey`，默认列表省略该字段。声明 `output_file_content_hashes` 时，列表可独立请求 `includeContentHash=true` 读取已授权产出的原 Artifact SHA-256。支持 `generated_image_outputs` 的服务默认在分页前排除生图工具交付，`generatedImagesOnly=true` 只列出该类原图，继续按原会话身份解析。文件库保留全部交付。同源 schema 定义 `/output-files` 列表、`/resolve`、`/retry` 与 `/pdf-page`；全部按认证主体及准确 Store/Session/locator 解析。PDF 页图由现有 PDF.js worker按需生成，返回指定页 PNG 及可选的有界真实文本层；原始文件可独立下载。文本层使用与 PNG 相同的 viewport，保留文本顺序、方向和变换，字体仅允许通用白名单；缺文本与不可用明确区分，不执行 OCR、不接受任意 HTML，也不扩大原文件权限。Artifact GET 为有背压的二进制流，完整EOF验证原字节，关闭和取消等待原迭代器释放。Main必须在临时落盘完成SHA/size核实后才发布保存文件，HTTP头不单独证明完整文件。
 
 `input-files/from-output` 将精确来源导入目标 Session 的合法 input ref；`input-files/prepare-working` 在原 command ID 提交前创建工作区 `.kite-inputs` 副本。映射由Store持久保存并与原输入绑定同事务落定，模型只收到工作路径，不收到私有Blob路径或交付catalog。ACK重入不会覆盖已绑定命令的编辑；祖先symlink、hardlink、来源中断或hash不符均拒绝；生产装配额外拒绝Profile、协调目录和Runtime资产内的Workspace，逐4MiB核验让出事件循环以响应取消。路径/复制事实归[工作副本实现](../../packages/agent/src/tools/input-working-files.ts)。
 

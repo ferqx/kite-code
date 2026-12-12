@@ -522,6 +522,7 @@ export function registerResources(serviceHost: ReturnType<typeof createServer>) 
             ? { collectionBeforeKey: query.data.collectionBeforeKey }
             : {}),
           ...(query.data.limit ? { limit: Number(query.data.limit) } : {}),
+          ...(query.data.generatedImagesOnly === 'true' ? { generatedImagesOnly: true } : {}),
           ...(query.data.includePathKey === 'true' ? { includePathKey: true } : {}),
           ...(query.data.includeContentHash === 'true' ? { includeContentHash: true } : {}),
         }),

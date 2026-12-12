@@ -46,6 +46,7 @@ export const OutputFilesPageSchema = z.strictObject({
 });
 export const OutputFilesQuerySchema = z.strictObject({
   storeId: id,
+  generatedImagesOnly: z.literal('true').optional(),
   includePathKey: z.enum(['true', 'false']).optional(),
   includeContentHash: z.enum(['true', 'false']).optional(),
   runId: id.optional(),

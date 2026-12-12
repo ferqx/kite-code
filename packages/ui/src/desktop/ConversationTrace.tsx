@@ -29,10 +29,14 @@ export const isStandaloneTraceTool = (message: Message) =>
   (message.presentation === 'standalone' ||
     isPlanReviewDocument(message) ||
     isImageViewTool(message) ||
+    isImageGenerationTool(message) ||
     standaloneTools.has(message.toolName ?? ''));
 
 export const isImageViewTool = (message: Message) =>
   message.role === 'tool' && message.toolName === 'view_images';
+
+export const isImageGenerationTool = (message: Message) =>
+  message.role === 'tool' && message.toolName === 'generate_image';
 
 export const isConversationTraceStep = (message: Message) =>
   message.role === 'thinking' || (message.role === 'tool' && !isStandaloneTraceTool(message));

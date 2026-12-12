@@ -1,5 +1,9 @@
 # CLI 与 TUI
 
+## 生成图片的导出
+
+[CLI](host/file-recovery.ts) 的 `files images` 与 [TUI](host/tui.tsx) 的 `/export image` 共用[原图读取与保存](host/image-export.ts)。用 `generatedImagesOnly` 读取原图专用列表，在同一 Store 和会话内按相同 revision 分页，核对交付标识、唯一文件名和原执行级 PNG 引用。通过 Client 校验原字节后独占创建 Profile 内新文件，失败清理未完成的副本。无目标路径参数，列表、导出和重试不派发生图。[参数回归](test/file-recovery-arguments.test.ts) · [导出回归](test/isolated/image-export.test.ts)
+
 
 开发 CLI/TUI 在构建后由 `cli:dev`／`tui:dev` 使用已安装 Electron 的 Node.js，私有配套服务和开发 daemon 继承同一可信可执行文件。根正式入口的安装候选和验证边界见 [Terminal owner](docs/terminal-release.md)。
 

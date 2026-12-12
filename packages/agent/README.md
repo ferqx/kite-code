@@ -77,6 +77,10 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 
 [Worktree owner](src/tools/git-worktree/README.md)维护 `builtin.shell/git.worktree@1` 的 `list/create/remove/use/exit`、原 `shell.command` 可信 worker、冻结意图/原 ref 观察、保守删除和平台限制。创建本身不迁移 Session 执行根，显式 `use/exit` 仅在成功 Tool 终态提交时切换当前 Session 的可信根 epoch；同 key 不重发已接纳变更。工具、Runtime 和协议既有版本保持。[隔离验证](test/isolated/tools/git-worktree/README.md)与[Service链路](../../apps/service/test/isolated/git-worktree-configuration.test.ts)分别核故障边界和实际装配，完整平台/发行资格单独判断。
 
+## 生成图片
+
+[生图工具与原图交付](src/business/output-collection.README.md#生成的图片)使用原有执行级 Artifact 和会话交付记录，生成图保留在文件库并独立列给图片导出入口，模型侧只收简短回执。授权与连接选择归[默认 Service](../../apps/service/README.md#图片生成)。选择独立工具和原始字节交付的原因见[生图决定](../../.agents/notes/implemented/feature/2026-12-12-provider-image-generation.md)。
+
 ## 本地图片读取
 
 默认宿主注册 `builtin.files/files.view_images@1`，模型入口 `view_images({paths:[...]})` 一次1至10张，兼容单图`path`；两者互斥，整批PNG最多16MiB，失败不交付部分图片。它复用 Files 作用域、权限及完整字节读取，在受监督独立进程严格解码后发布原 Execution 的 PNG `modelImages`；下一次请求、冷历史和 Fork 继续使用现有 Tool/Artifact/ModelInput 链，既有工具和协议版本保持。[Files owner](src/tools/files/README.md#图片读取)维护格式、处理和资源预算、本地持久目录、实际性能及平台范围；[Model body](src/model-body/README.md#工具视觉结果)维护准确来源和请求累计预算。读取权限不因排队或缓存变成长期授权。

@@ -227,7 +227,7 @@ export function createConfiguration(
               return hidden as string[];
             })(),
             inheritDynamicMcp: selection.inheritDynamicMcp,
-            allowMissingInheritedSearch: selection.allowMissingInheritedSearch,
+            optionalProviderTools: selection.optionalProviderTools,
             mcpParent: {
               parentExecution: input.parentExecution,
               parentRun: input.parentRun,

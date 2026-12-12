@@ -687,6 +687,11 @@ export const tuiChinese: Readonly<Record<string, string>> = {
   'Error:': '错误：',
   'Notice:': '提示：',
   'Exported loaded conversation:': '已导出加载的对话：',
+  'Generate image': '生成图片',
+  'Exported image:': '已导出图片：',
+  'Image export unavailable': '当前会话暂时无法导出图片',
+  'Image export failed. Check the filename and available disk space.':
+    '导出图片失败，请检查文件名和可用磁盘空间。',
   'Export failed': '导出失败',
   'Export failed: loaded conversation unavailable': '导出失败：已加载对话不可用',
   'Local draft save failed; showing durable disk versions only':

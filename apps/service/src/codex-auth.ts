@@ -13,6 +13,7 @@ import { isAbsolute, join } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
 import { CODEX_BASE_URL, type ReasoningEffort } from '@kite-ai/ai/sdk';
 import { parse as parseToml } from 'smol-toml';
+import { imageGenerationBinding } from './image-generation';
 import { parseModelPreset } from './model-options';
 
 export { CODEX_BASE_URL };
@@ -317,6 +318,7 @@ export function createCodexLocalSource(
       apiKey: string;
       headers: Record<string, string>;
       fetch: typeof fetch;
+      generateImage: ReturnType<typeof imageGenerationBinding>;
       continuationIdentity: { kind: 'codex-local-auth'; value: string };
     }> {
       const transportFetch = options.fetch ?? modelFetch ?? globalThis.fetch;
@@ -388,6 +390,20 @@ export function createCodexLocalSource(
         apiKey: original.accessToken,
         headers: { 'chatgpt-account-id': original.accountId },
         fetch: boundFetch,
+        generateImage: imageGenerationBinding({
+          provider: 'codex',
+          baseURL: CODEX_BASE_URL,
+          transport: transportFetch,
+          authorization: (runId) => {
+            const auth = current();
+            return {
+              authorization: `Bearer ${auth.accessToken}`,
+              'chatgpt-account-id': auth.accountId,
+              originator: 'kite-code',
+              'x-codex-image-turn-id': runId,
+            };
+          },
+        }),
         continuationIdentity: {
           kind: 'codex-local-auth',
           value: createHash('sha256')

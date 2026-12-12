@@ -10,6 +10,7 @@ import {
 import { type ComponentProps, Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { NativeFileChange } from './file-changes-bridge';
 import { nativeAgentGroupSteps, type projectNativeAgentGroups } from './native-agent-groups';
+import { NativeGeneratedImage } from './native-generated-image';
 import {
   agentFollowUpTitle,
   agentInterruptTitle,
@@ -611,6 +612,52 @@ export function renderNativeToolGroup(
     return <>{originalTool(group[0]!, controls.expanded, controls.onToggle)}</>;
   const renderToolImages = (model: DesktopMessage, readOpen = true) =>
     options.renderImages?.(model, factFor(model), readOpen);
+  if (group.length === 1 && group[0]?.toolName === 'generate_image') {
+    const model = group[0];
+    const fact = factFor(model);
+    const dimensions = fact?.images?.[0]?.dimensions;
+    if (
+      fact?.definitionId === 'image.generate' &&
+      fact.definitionVersion === '1' &&
+      fact.status === 'succeeded'
+    ) {
+      const image = dimensions && renderToolImages(model);
+      return dimensions && image ? (
+        <NativeGeneratedImage key={keyOf(model)} phase="complete" dimensions={dimensions}>
+          {image}
+        </NativeGeneratedImage>
+      ) : (
+        <p className="tool-detail-status" role="status">
+          图片已生成，但无法读取预览。请在「资料空间」的「图片」中核对原图。
+        </p>
+      );
+    }
+    const live = liveTools.get(model.id)?.execution;
+    if (
+      ((live?.definitionId === 'image.generate' && live.definitionVersion === '1') ||
+        options.retainsLiveRow?.(model)) &&
+      (!model.settled || model.status === 'completed')
+    ) {
+      const phase = model.toolStopping
+        ? 'stopping'
+        : options.executionUnconfirmed || options.observationUnavailable
+          ? 'unconfirmed'
+          : !live || model.status === 'completed'
+            ? 'finishing'
+            : model.executionUnconfirmed
+              ? 'unconfirmed'
+              : model.imageGenerationObservedAt === undefined
+                ? 'waiting'
+                : 'running';
+      return (
+        <NativeGeneratedImage
+          key={keyOf(model)}
+          phase={phase}
+          observedAt={model.imageGenerationObservedAt}
+        />
+      );
+    }
+  }
   const models = group.map((model) => {
     if (unverified.has(model.id)) return { ...model, title: model.title ?? '工具结果', text: '' };
     const fact = factFor(model);

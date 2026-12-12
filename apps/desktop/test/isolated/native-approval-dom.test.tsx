@@ -1044,6 +1044,52 @@ test('worktree cards distinguish creation from deletion using the original verif
   }
 });
 
+test('image generation approval shows the description and possible cost, and binds the original option', async () => {
+  const f = fixture();
+  const request = {
+    definitionId: 'image.generate',
+    definitionVersion: '1',
+    input: { prompt: 'A blue kite\nabove a lake' },
+    policy: { reason: 'approval_required', effects: ['network', 'external'] },
+    options: [displayOnlyOnce],
+  } satisfies ApprovalJson;
+  const interaction = {
+    ...card,
+    definitionId: request.definitionId,
+    definitionVersion: '1',
+    request,
+  };
+  const answers: unknown[] = [];
+  try {
+    await act(async () =>
+      f.root.render(
+        <NativeApproval
+          interaction={interaction}
+          disabled={false}
+          embedded
+          onAnswer={(source, answer) => {
+            answers.push({ source, answer });
+          }}
+        />,
+      ),
+    );
+    expect(f.host.querySelector('.approval-tool-label')?.textContent).toBe('生成图片');
+    expect(f.host.querySelector('.approval-command')?.textContent).toBe('A blue kite above a lake');
+    expect(f.host.textContent).toContain('可能消耗生图额度或产生费用');
+    const approve = [...f.host.querySelectorAll('button')].find(
+      (b) => b.textContent === '允许生成',
+    )!;
+    await act(async () => approve.click());
+    expect(answers).toEqual([
+      {
+        source: interaction,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'original-once-id' },
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
 test('ordinary search approval shows only the original bounded query and answers the original option', async () => {
   const f = fixture();
   const policy = { reason: 'approval_required', effects: ['network'] };

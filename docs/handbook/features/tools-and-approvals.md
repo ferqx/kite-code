@@ -2,6 +2,16 @@
 
 工具可以读取、执行命令、修改文件或访问外部系统。可发现、可请求、获准执行和执行成功是不同状态。
 
+## 生成图片
+
+[支持的连接](models-and-configuration.md#生成图片)会在基础工具之外提供 `generate_image`。原权限模式和工作区信任继续生效。手动模式逐次确认发送给提供商的描述，Auto 审核原调用，Full 沿用已有授权范围。拒绝时不会发送生图请求。需要关闭时，可在配置的 `tools` 中设置 `{"id":"image.generate","enabled":false}`，对后续新轮次生效。
+
+生成可能需要几分钟。请求最多等待 5 分钟。连接中断、超时或已发送后停止，提供商仍可能完成生成并计费。Kite 不自动重发这次请求，请先核对账户记录。提供商拒绝、没有返回有效 PNG 或原图超过 16 MiB 时，不会生成空附件。成功后原图随会话保存，后续模型只收到文件名、格式、尺寸和大小，工作区不会自动多出文件。
+
+[桌面端的生图卡片](../clients/desktop/README.md#提示词与附件)显示估算进度。内容审核未通过时，可调整描述。额度不足时请检查账户余额和用量上限，限流时可稍后再试。提供商未说明具体原因时，Kite 会提示核对连接、工具详情或提供商记录。
+
+## 基础工具
+
 宿主按原回执核对文件基线、计划版本、MCP 连接和工作身份。模型通过路径、会话号或协作者目标提出操作，已有授权条件和记录继续适用。
 
 普通 CLI、TUI 和 Desktop 的主 Agent 默认有13项基础模型工具，包括5项文件与图片工具（读、写、编辑、看图、复看）、`ask_user`、`web_fetch` 和6项协作工具。Shell 提供启动、续读和停止三项，Git 工作树另占1项。浏览器能力按宿主配置提供。`read_file`、`write_file` 和 `edit_file` 支持工作区相对路径和普通外部绝对路径，按下文的[权限模式](#权限模式)执行。外部读取不加载外部项目指令。专用 `read_user_file/write_user_file/edit_user_file` 已移除。显式禁用或移除仍不向后续 Run 提供工具，实际调用继续核当前权限、工作区信任和平台能力。
@@ -77,6 +87,7 @@ Chat Completions 会话的普通搜索沿用模型设置里已启用的官方 De
 | 文件读取 | `read_file` | `path` 以工作区根目录为基准，工程文本使用 `offset/limit` |
 | 历史图片复看 | `reinspect_images` | 先用 `{list:true}` 列来源，再用该来源的 `locator` 与递增的 `ordinals` 精确复看 |
 | 本地图片 | `view_images` | `paths` 按序指定1至10张本地图片；也兼容单图 `path`，两者互斥 |
+| 生成图片 | `generate_image` | `prompt` 提供完整文字描述，每次交付一张 PNG |
 | 文件修改 | `write_file`、`edit_file` | `path,content` 写完整文本。`path,old_string,new_string,replace_all?` 做精确替换。覆盖或编辑前读取同一路径，宿主从模型已见的记录选用完整基线 |
 | Git 工作树 | `git_worktree` | `action:list/create/remove/observe/use/exit`；create 不切换，use 明确路径，exit 回原工作区且不删除 |
 | Shell | `exec_command`、`poll_command`、`terminate_session` | 以 `cmd` 启动，耗时任务或持续服务可显式使用 `background:true`，按 `wait_ms` 返回当前输出或原会话状态。使用返回的整数 `session_id` 续读或停止 |

@@ -19,6 +19,12 @@ import {
   resolveConfiguration,
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
+import {
+  createImageGenerationExtension,
+  type ImageGenerationPort,
+  imageGenerationExtensionId,
+  imageGenerationToolId,
+} from '@kite-ai/agent/files';
 import { createMcpResourceModelSource, mcpResourceModelToolIds } from '@kite-ai/agent/mcp';
 import {
   builtinSkillInstallToolId,
@@ -143,7 +149,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         NonNullable<RuntimeOptions['resolveChildRunConfiguration']>
       >[0]['parentTools'];
       inheritDynamicMcp?: boolean;
-      allowMissingInheritedSearch?: boolean;
+      optionalProviderTools?: readonly string[];
       readOnlyTask?: boolean;
       readOnlyTaskDescription?: string;
       defaultAutoReview?: 'shell_risk' | null;
@@ -181,7 +187,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const businessInputs = readBusinessRunInputs(command.request);
       const activeSnapshot = savedServiceSnapshot(activeRun?.configuration);
       const frozenCapabilities = recovery?.actualCapabilities ?? activeSnapshot?.actualCapabilities;
-      const hasFrozenSkillTool = (id: string, extensionId: string) =>
+      const hasFrozenTool = (id: string, extensionId: string) =>
         frozenCapabilities &&
         typeof frozenCapabilities === 'object' &&
         !Array.isArray(frozenCapabilities) &&
@@ -195,16 +201,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             tool.definitionVersion === '1' &&
             tool.extensionId === extensionId,
         );
-      const keepLegacySkillResource = hasFrozenSkillTool(
-        legacySkillResourceToolId,
-        'builtin.skills',
-      );
+      const keepLegacySkillResource = hasFrozenTool(legacySkillResourceToolId, 'builtin.skills');
       const keepFrozenSkillRegistration =
         !!conversationSkillRegistration &&
-        hasFrozenSkillTool(conversationSkillToolId, conversationSkillRegistrationExtensionId);
+        hasFrozenTool(conversationSkillToolId, conversationSkillRegistrationExtensionId);
       const keepFrozenSkillInstall =
         !!conversationSkillRegistration &&
-        hasFrozenSkillTool(builtinSkillInstallToolId, conversationSkillRegistrationExtensionId);
+        hasFrozenTool(builtinSkillInstallToolId, conversationSkillRegistrationExtensionId);
       // MCP source tools are owned by the process extension, so their frozen selection
       // is recorded in the Run manifest rather than the workspace assembly's facts.
       const activeManifest = activeRun?.configuration;
@@ -576,11 +579,29 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         ((id !== conversationSkillToolId && id !== builtinSkillInstallToolId) ||
           id === skillToolId) &&
         (id !== mcpSourceRegistrationToolId || keepLegacyMcpRegistration);
+      const imageSetting = effective.tools?.find((tool) => tool.id === imageGenerationToolId);
+      // Resolve credentials only after the original Run's configuration has passed preflight.
+      let generateImage: ImageGenerationPort | undefined;
+      const imageExtension =
+        (selected.provider === 'openai' || selected.provider === 'codex') &&
+        (options.ordinaryHostTools || imageSetting) &&
+        imageSetting?.enabled !== false &&
+        !command.kind.startsWith('context.') &&
+        !selection?.readOnlyTask &&
+        !recovery?.pendingWebApprovalTools &&
+        (!recovery || hasFrozenTool(imageGenerationToolId, imageGenerationExtensionId)) &&
+        (!selection?.toolIds || selection.toolIds.includes(imageGenerationToolId))
+          ? createImageGenerationExtension((request) => {
+              if (!generateImage) throw new AgentError('image_generation_unavailable');
+              return generateImage(request);
+            })
+          : undefined;
       const toolIds = (effective.tools ?? [])
         .filter(
           (tool) =>
             tool.enabled !== false &&
             tool.id !== 'web.search' &&
+            tool.id !== imageGenerationToolId &&
             currentTool(tool.id) &&
             (!recovery?.pendingWebApprovalTools ||
               recovery.pendingWebApprovalTools.includes(tool.id)) &&
@@ -588,16 +609,16 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         )
         .map((tool) => tool.id);
       if (searchBinding.extension) toolIds.push('web.search');
+      if (imageExtension) toolIds.push(imageGenerationToolId);
       if (selection?.toolIds) {
         const parentTools = selection.parentTools ?? [];
         assertSelectedToolVersions(selection.toolIds, effective.tools, [parentTools]);
-        // A root turn's temporary model preset can change its search binding.
-        // An unrestricted fresh child uses its own preset and can start without that search tool.
-        const selectedToolIds = (
-          selection.allowMissingInheritedSearch && !searchBinding.extension
-            ? selection.toolIds.filter((id) => id !== 'web.search')
-            : selection.toolIds
-        ).filter(currentTool);
+        // A fresh unrestricted child may use a different provider from its parent.
+        const selectedToolIds = selection.toolIds.filter(
+          (id) =>
+            currentTool(id) &&
+            (!selection.optionalProviderTools?.includes(id) || toolIds.includes(id)),
+        );
         const inheritedDynamic = (id: string) =>
           selection.inheritDynamicMcp === true &&
           !effective.tools?.some((tool) => tool.id === id && tool.enabled === false) &&
@@ -861,6 +882,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         task.tools.values(),
         shellTools.values(),
         webTools.values(),
+        imageExtension?.tools ?? [],
         browserTools.values(),
         mcp.tools.values(),
       ]);
@@ -921,6 +943,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               : []),
             browser.extension,
             ...(searchBinding.extension ? [searchBinding.extension] : []),
+            ...(imageExtension ? [imageExtension] : []),
           ],
           toolIds,
           toolConfigurations: effective.tools,
@@ -986,6 +1009,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       try {
         assembly.extensions.push(...shell.extensions);
         if (searchBinding.extension) assembly.extensions.push(searchBinding.extension);
+        if (imageExtension) assembly.extensions.push(imageExtension);
         if (toolIds.some((id) => webTools.has(id))) {
           if (!options.webFetch) {
             const { unavailableReason, ...transport } = await resolveWebTransport(user.webFetch);
@@ -1124,12 +1148,15 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               `Original binding changed: ${changed.join(', ')}.`,
             );
         }
-        const { model, checkModel, checkOptions } = await resolveModel(
+        const resolved = await resolveModel(
           selected,
           modelTransport,
           session.id,
           defaultAutoReview === 'shell_risk',
+          effective.models,
         );
+        const { model, checkModel, checkOptions } = resolved;
+        generateImage = resolved.generateImage;
         const authorizationCheck = {
           ...(options.authorizationCheck ?? {
             id: 'builtin.auto',
@@ -1263,6 +1290,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               epochAssemblies.add(nextAssembly);
               nextAssembly.extensions.push(...nextShell.extensions);
               if (searchBinding.extension) nextAssembly.extensions.push(searchBinding.extension);
+              if (imageExtension) nextAssembly.extensions.push(imageExtension);
               if (webBinding) nextAssembly.extensions.push(webBinding.extension);
               const extensions = [...builtinExtensions, ...nextAssembly.extensions];
               const permissions = permissionConfiguration.forRun({

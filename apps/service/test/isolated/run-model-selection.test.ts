@@ -616,6 +616,8 @@ test('HTTP temporary effort is original command intent, frozen before digest, re
 
 test('a selected model and effort take effect at an accepted steer in the same Run', async () => {
   const f = await fixture();
+  // This embedded host explicitly selects the provider-specific image capability.
+  writeFileSync(f.file, JSON.stringify({ ...f.config, tools: [{ id: 'image.generate' }] }));
   f.recordModelUsage();
   const firstResponse = Promise.withResolvers<void>();
   f.holdNextResponse(firstResponse.promise);
@@ -665,6 +667,8 @@ test('a selected model and effort take effect at an accepted steer in the same R
       ['actual-compatible', 'low'],
     ]);
     expect(JSON.stringify(f.requests[1]?.body.messages)).toContain('Use the latest selection');
+    expect(JSON.stringify(f.requests[0]!.body.tools ?? [])).toContain('generate_image');
+    expect(JSON.stringify(f.requests[1]!.body.tools ?? [])).not.toContain('generate_image');
     const [oldModel, newModel] = (await f.store.listExecutions('s')).filter(
       ({ kind }) => kind === 'model',
     );

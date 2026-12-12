@@ -1,5 +1,17 @@
 # 会话、工具与消息渲染
 
+## 生成图片
+
+2026-12-13，Windows x64、Bun 1.4.4，基于 `9abbe749d` 的本次工作树运行 `bun apps/desktop/test/tool-image-preview-browser-runner.fixture.ts`。隔离 Chrome 中观察排队、审批、派发、收起处理过程、失联恢复、回执接管、交叠渐入、停止、失败和预览重试。逐帧核对单图从 268 像素方形过渡到等比图片，加载前保留占位。使用不同源图在 1100 和 390 像素窗口核对多图乱序完成、局部失败、切换、竖列滚轮与滚动条拖动、预览内按键和菜单切图、失败重试及关闭后归焦。浏览器夹具的下载链接只属于共享组件。
+
+同日在本机 Electron 开发版中通过 ChatGPT / Codex 和 `gpt-6-luna`（中）进行一次真实生成。观察点阵进度、正文显示与预览，核对生图工具只派发一次、生成 1254 × 1254 的 PNG，原图为 3,067,053 字节。缩小正文图片后复用同一会话核对 268 像素显示、原生缩放、会话摘要无重复附件和资料空间另存。多图与审批前占位使用隔离夹具验证，未再次派发真实请求。另用 Electron 44.3.0 的[隔离窗口](../test/image-display-memory-main.fixture.ts)加载[六张测试图](../test/tool-image-preview-browser.fixture.tsx)，通过原生浮层的按钮、方向键和菜单从第 2 张切到第 3 张、返回第 2 张再跳到第 6 张。关闭后缩略图滚到第 6 张，重新打开仍定位到该图。读取期间切换会话关闭浮层，迟到结果未恢复显示。
+
+[工具投影](../src/native-tool-messages.tsx)仅在当前会话首次确认 `image.generate@1` 已派发且仍在执行时记录本地单调时钟。审批与排队直接显示 0% 点阵，估算时长从派发开始。连续的同轮生图结果共用[图片切换器](../../../packages/ui/src/desktop/GeneratedImageSwitcher.tsx)，主图按工具显示身份选中，右侧按顺序复用已核实的缩略图 URL。缩略图列表独立纵向滚动，切换主图不重复读取原图，未选中的主图不能接收焦点。点击主图时按显示顺序收集同组可读回执的[原图读取入口](../src/native-user-images.tsx)，沿用[共享图库](../../../packages/ui/src/desktop/ImageGallery.tsx)和原生浮层的固定成员范围，每次最多 64 张。其他生图结果在下次打开时加入。每次只按目标消息和原图索引读取选中项，成员失去读取权限或身份变化时关闭浮层。预览切图同步主图和缩略图可见位置。主会话和子任务详情按 Store、Session、Run 与 Execution 的同一显示身份保留[生成卡片](../src/native-generated-image.tsx)，直到已保存回执接管。接口不报告完成比例，时间估算标「约」且上限为 99%。失联和停止等待不推进估算。核实成功回执后才显示 100%，预览实际加载后点阵与图片交叠淡入淡出 360 毫秒。减少动态效果时直接切换，已保存历史按原比例预留空间。
+
+[Main](../electron/tool-images.ts)只把成功原回执中唯一、尺寸和大小匹配的执行级 PNG 交给[会话图片读取](../electron/input-image-reads.ts)。图片引用损坏时保留回执与相邻工具，不提供图片读取权限。缩略图与原图沿用会话、消息和视图代次检查，失败重试只读原图。点击对话图片进入[只读原图浮层](../src/native-image-gallery-viewer.tsx)放大和缩放，保存原件沿用资料空间的「另存为」。生成图保留在资料空间，首屏、轮次文件卡和会话「输出」栏按[交付来源](../../../packages/agent/src/business/output-collection.README.md#生成的图片)排除生图工具的原图。审批卡仅提交原申请并提示可能的费用。已派发的工具发生错误时，[工具行](../../../packages/ui/src/desktop/image-generation-issue.ts)直接显示原因或结果未知的计费提醒，展开可读原始记录。
+
+[原图范围](../test/input-image-reads.test.ts)、[审批](../test/isolated/native-approval-dom.test.tsx)、[投影与估算](../test/isolated/native-tool-targets-dom.test.tsx)、[会话渲染](../test/isolated/native-tool-receipt-render-dom.test.tsx)、[原图预览](../test/isolated/native-user-images-dom.test.tsx)及[浏览器夹具](../test/tool-image-preview-browser-runner.fixture.ts)分别覆盖读取身份、授权、进度生命周期、持久记录接管、跨回执切图和可见过渡。
+
 [Desktop 开发入口](../README.md) · [历史验证记录](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/apps/desktop/README.md#L1203-L2029)
 
 ## 会话标签页与内置浏览器

@@ -13,4 +13,5 @@
 @import "./styles/background-and-tabs.css";
 @import "./styles/trajectory.css";
 @import "./styles/attachments-and-prompt.css";
+@import "./styles/generated-image.css";
 @reference "shadcn/tailwind.css";

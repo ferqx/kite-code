@@ -10,6 +10,7 @@ import {
 } from '@kite-ai/agent';
 import type { ModelConfiguration } from '@kite-ai/agent/config';
 import type { AuthorizationRequest, Extension, Json, Permissions } from '@kite-ai/agent/extensions';
+import { imageGenerationExtensionId, imageGenerationToolId } from '@kite-ai/agent/files';
 import { mcpModelInputHint } from '@kite-ai/agent/mcp';
 import {
   builtinCapability,
@@ -66,7 +67,14 @@ type SelectedSources =
 type ResolveInput = Parameters<NonNullable<RuntimeOptions['resolveRunConfiguration']>>[0];
 
 export function directoryIndependentTool(id: string) {
-  return ['ask_user', 'files.read', 'files.view_images', 'web_fetch', webSearchToolId].includes(id);
+  return [
+    'ask_user',
+    'files.read',
+    'files.view_images',
+    'web_fetch',
+    webSearchToolId,
+    imageGenerationToolId,
+  ].includes(id);
 }
 
 type NativeSearchScope = {
@@ -812,12 +820,13 @@ export function createDefaultPermissionConfiguration(options: {
           ['files.read', 'files.write', 'files.edit'].includes(definitionId)
         )
           return { autoTimeoutScope: 'stop' };
-        // The query is sent to a third-party account. Auto must review its actual input.
+        // The query or image prompt is sent to an external account. Review the actual input.
         if (
-          extension.id === webSearchExtensionId &&
+          ((extension.id === webSearchExtensionId && definitionId === webSearchToolId) ||
+            (extension.id === imageGenerationExtensionId &&
+              definitionId === imageGenerationToolId)) &&
           extension.version === '1' &&
           kind === 'tool' &&
-          definitionId === webSearchToolId &&
           definitionVersion === '1'
         )
           return { autoTimeoutScope: 'stop' };

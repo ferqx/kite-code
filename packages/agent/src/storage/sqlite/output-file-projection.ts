@@ -7,6 +7,8 @@ export function projectOutputDeliveries(
   prefix = 'delivery/',
   beforeKey = `${prefix}\uffff`,
   limit = -1,
+  // The writer indexes both classes. A cold read selects one before pagination.
+  generatedImagesOnly?: boolean,
 ) {
   return db.rows(
     `WITH deliveries AS (
@@ -59,7 +61,8 @@ export function projectOutputDeliveries(
                   AND d.key>=? AND d.key<?
               )
               SELECT old.key,old.json FROM deliveries old
-              WHERE old.key<? AND NOT EXISTS (
+              WHERE old.key<? AND (? IS NULL OR (json_extract(old.json,'$.generatedImage') IS 1)=?)
+              AND NOT EXISTS (
                 SELECT 1 FROM deliveries newer
                 WHERE old.tool_order IS NOT NULL AND old.producer_order IS NOT NULL
                   AND newer.tool_order IS NOT NULL AND newer.producer_order IS NOT NULL
@@ -75,6 +78,8 @@ export function projectOutputDeliveries(
     prefix,
     `${prefix}\uffff`,
     beforeKey,
+    generatedImagesOnly === undefined ? null : Number(generatedImagesOnly),
+    Number(generatedImagesOnly ?? false),
     limit,
   );
 }

@@ -132,7 +132,12 @@ export function createServer(options: ServiceOptions) {
   if (options.runtime?.supportsInputImages) capabilities.push('input_images');
   if (options.runtime?.supportsInputFiles) capabilities.push('input_files');
   if (options.runtime?.supportsArtifactStreams) {
-    capabilities.push('output_files', 'output_file_path_keys', 'output_file_content_hashes');
+    capabilities.push(
+      'output_files',
+      'output_file_path_keys',
+      'output_file_content_hashes',
+      'generated_image_outputs',
+    );
     if (typeof options.runtime.listOutputLibrary === 'function') {
       capabilities.push('output_library');
       if (typeof options.runtime.removeOutputLibraryFile === 'function')

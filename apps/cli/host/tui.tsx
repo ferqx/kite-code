@@ -36,6 +36,7 @@ import { createTuiCallerPort } from './caller-port';
 import { createTuiFileCandidates } from './file-candidates';
 import { createFileRecoveryPort } from './file-recovery';
 import { openFileRecoveryJournal } from './file-recovery-intents';
+import { exportGeneratedImage } from './image-export';
 import {
   CLIHostError,
   type CLIServiceArtifact,
@@ -473,6 +474,8 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
         mcpSourceMutationOwner,
       ),
       exportLoadedText: createTuiExporter(profile.profilePath, storeId),
+      exportImage: (sessionId, name, signal) =>
+        exportGeneratedImage(client, profile.profilePath, { storeId, sessionId }, name, signal),
       recovery: {
         restore: async () =>
           recoveryOwner!

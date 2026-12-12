@@ -124,6 +124,10 @@ Windows x64 的开发维护和安装版标准命令已接入相同的离线入�
 新候选可通过明确安装目录下的 `<prefix>/bin/kite` 调用通用 CLI，TUI 为 `<prefix>/bin/kite-tui`；默认使用 `~/.kite-code/unified-agent` 下 `default` profile，隔离验证可显式给 `--data-root`。它不读取旧正式配置和数据库，需要为新 profile 配置模型与工作区信任。构建/安装/回滚/卸载命令见[终端制品说明](../../../apps/cli/docs/terminal-release.md)。根正式入口已固定新候选，当前本机资格限 macOS；已有服务保持原版本，卸载前须显式停止仍使用候选的服务。
 
 
+## 导出生成的图片
+
+运行 `kite files images <session>` 列出指定会话中已交付的[生成图片](../features/models-and-configuration.md#生成图片)。再运行 `kite files images <session> <文件名>` 导出选中的原图。使用列表中的完整名称，例如 `image-0123456789ab.png`。导出成功时返回当前 Profile 内新文件的绝对路径。读取和导出不会调用提供商。
+
 ## 通用开发入口文件恢复
 
 | 命令 | 操作 |

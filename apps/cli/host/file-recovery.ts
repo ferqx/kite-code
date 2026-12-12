@@ -18,6 +18,7 @@ import {
 } from '@kite-ai/client/file-recovery-intent';
 import { createStdioInteractionHandler, type StdioInput } from '../src/stdio-interactions';
 import type { openFileRecoveryJournal } from './file-recovery-intents';
+import { exportGeneratedImage, listGeneratedImages } from './image-export';
 
 function logCursor(value: string): bigint {
   if (!/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
@@ -440,11 +441,15 @@ export async function runSelectedFileRecovery(input: {
     ...(input.signal ? [input.signal] : []),
     ...(input.exitSignal ? [input.exitSignal] : []),
   ]);
+  const requiredCapabilities =
+    args.action === 'images'
+      ? ['sessions', 'output_files']
+      : ['file_recovery', 'commands', 'extensions_actions', 'context'];
   const connection = args.server
     ? await (await import('./shared-service')).connectSharedService({
         profile,
         server: args.server,
-        requiredCapabilities: ['file_recovery', 'commands', 'extensions_actions', 'context'],
+        requiredCapabilities,
         signal,
       })
     : await (async () => {
@@ -458,7 +463,7 @@ export async function runSelectedFileRecovery(input: {
           buildId: artifact.buildId,
           instanceId: crypto.randomUUID(),
           apiMajor: artifact.apiMajor,
-          requiredCapabilities: ['file_recovery', 'commands', 'extensions_actions', 'context'],
+          requiredCapabilities,
         });
       })();
   let access: ReturnType<typeof acquireProfileAccess> | undefined;
@@ -473,6 +478,26 @@ export async function runSelectedFileRecovery(input: {
         throw Error('workspace_identity_mismatch');
     }
     access = acquireProfileAccess(profile);
+    if (args.action === 'images') {
+      const storeId = connection.client.serverInfo?.storeId;
+      if (!storeId) throw Error('store_identity_mismatch');
+      const scope = { storeId, sessionId: args.sessionId };
+      const result = args.imageName
+        ? await exportGeneratedImage(
+            connection.client,
+            profile.profilePath,
+            scope,
+            args.imageName,
+            signal,
+          )
+        : {
+            images: (await listGeneratedImages(connection.client, scope, signal)).map(
+              ({ name, size, publishedAt }) => ({ name, size, publishedAt }),
+            ),
+          };
+      input.write(JSON.stringify(result));
+      return 0;
+    }
     const owner = access;
     journal = openFileRecoveryJournal({
       access: owner,

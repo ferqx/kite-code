@@ -22,6 +22,7 @@ export type TuiCommand =
         | 'export';
     }
   | { kind: 'drafts' }
+  | { kind: 'export_image'; name: string }
   | { kind: 'plan'; task?: string }
   | { kind: 'draft'; id: string }
   | { kind: 'compact'; focus?: string }
@@ -39,6 +40,11 @@ export function parseTuiCommand(text: string): TuiCommand {
   if (name === 'context' && /^requests(?:\s|$)/i.test(tail)) {
     if (tail.toLowerCase() !== 'requests') throw new Error('unexpected_command_arguments');
     return { kind: 'management_requests' };
+  }
+  if (name === 'export' && /^image(?:\s|$)/i.test(tail)) {
+    const image = /^image\s+(image-[a-f0-9]{12}\.png)$/.exec(tail);
+    if (!image) throw new Error('invalid_image_name');
+    return { kind: 'export_image', name: image[1]! };
   }
   const fixed: Record<string, TuiCommand['kind']> = {
     theme: 'theme',

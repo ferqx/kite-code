@@ -62,6 +62,7 @@ import {
 import type { DesktopBrowserEndpoint } from '../desktop-browser';
 import { rememberDesktopModelBinding } from '../desktop-model-host';
 import { createDefaultFileCheckpointConfiguration } from '../file-checkpoint-configuration';
+import { imageGenerationBinding } from '../image-generation';
 import { createMcpConfiguration } from '../mcp-configuration';
 import { createMcpManagement } from '../mcp-management';
 import {
@@ -741,6 +742,7 @@ export function createBindings(
     transport: Awaited<ReturnType<typeof resolveModelTransport>>,
     sessionId: string,
     defaultShellReview: boolean,
+    models: readonly ModelConfiguration[] = [],
   ) => {
     if (selected.provider === 'codex') {
       if (!localCodex) throw new ConfigurationError('codex_auth_required');
@@ -749,7 +751,10 @@ export function createBindings(
       const preset = parseModelPreset(selected.options);
       if (preset.maxOutputTokens !== undefined)
         throw new ConfigurationError('codex_model_options_unsupported');
-      const credentials = await localCodex.binding(selected.providerName, transport.fetch);
+      const { generateImage, ...credentials } = await localCodex.binding(
+        selected.providerName,
+        transport.fetch,
+      );
       const binding = createCompatibleModelBinding({
         name: 'codex',
         protocol: modelProtocol(selected.provider, selected.protocol),
@@ -757,13 +762,14 @@ export function createBindings(
         modelId: selected.model,
         ...credentials,
       });
-      return createRunModelAdapters({
+      const adapters = createRunModelAdapters({
         modelId: selected.id,
         models: new Map([[selected.id, binding]]),
         preset,
         limitCheckOutput: false,
         supportsCheckReasoning: true,
       });
+      return { ...adapters, generateImage };
     }
     const apiKey =
       selected.credentialRef === undefined
@@ -817,7 +823,28 @@ export function createBindings(
         preset,
         transport: transport.workerBinding,
       });
-    return adapters;
+    return {
+      ...adapters,
+      generateImage:
+        selected.provider === 'openai'
+          ? imageGenerationBinding({
+              provider: 'openai',
+              baseURL: provider.baseURL,
+              transport: transport.fetch,
+              apiKey,
+              disabledModels: new Set(
+                models
+                  .filter(
+                    (candidate) =>
+                      candidate.enabled === false &&
+                      candidate.provider === 'openai' &&
+                      providerConnectionId(candidate) === providerConnectionId(selected),
+                  )
+                  .map((candidate) => candidate.model),
+              ),
+            })
+          : undefined,
+    };
   };
   return {
     mcpSources,

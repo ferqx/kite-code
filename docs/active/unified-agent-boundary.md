@@ -1,5 +1,7 @@
 # 通用 Agent 新执行边界
 
+[图片生成](../../apps/service/README.md#图片生成)通过当前 OpenAI 或 Codex 连接发起独立的受权网络工具调用。提供商、凭据、请求路径由宿主绑定，主模型只提交文字描述。获准后 OpenAI 按同一连接的目录选择最新生图型号，目录查询不携带提示词，Codex 沿用登录通道的专用标识。拒绝零派发，每次最多一次生图 POST，未知结果不重放。[原图交付](../../packages/agent/src/business/output-collection.README.md#生成的图片)在工具成功事务中登记原 Execution 的不可变 PNG，沿既有 HTTP 文件和 Artifact 范围提供给[桌面](../../apps/desktop/docs/conversation.md#生成图片)及[终端](../../apps/cli/README.md#生成图片的导出)。生成图片归入文件库，在会话正文直接展示。首屏和后续普通文件列表均在分页前排除该类交付，图片导出使用单独的查询条件，沿用相同准入与原图引用。图片不自动成为后续视觉输入。原工具和协议版本保持。
+
 配套 Desktop 以 Run 为单位持有独立 Agent Loop Worker。模型上下文留在原 Service 所有者，Worker 通过作用域内事件推进模型、工具、检查点和取消。Windows 已授权的存档文件工作由所属 Run Worker 执行，登记仍由原 Store 核实并提交。主、子会话沿各自的只读 SQLite 队列读取，已核对的 Session 层级可直接路由后续游标。参与展示的 Agent 使用各自的 Web Worker 准备消息和 Markdown，主、子消息树由同一窗口 Renderer 提交布局和交互。子详情的已读正文、分组和锚点沿原会话身份展示。 [Service 调度](../../apps/service/README.md#配套桌面的会话执行与读取) · [Desktop 接入](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)
 
 Run Worker 退出会取消所属的在途主机效果，由原 Service 等结算并释放许可。只读 SQLite Worker 退出后，在确认终止和原租约释放后重建同 Store 的连接。SQLite 写入失联按原回执恢复。已绑定的子详情可以通过独立已提交事件宿主冷读窗口和按原游标续读。 [读取与回收](../../packages/agent/src/storage/README.md#桌面会话读队列) · [独立读宿主](../../apps/service/src/desktop-event-host.ts)

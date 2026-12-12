@@ -806,6 +806,7 @@ export async function queryOutputFiles(
   this: AgentClient,
   input: {
     scope: { storeId: string; sessionId: string };
+    generatedImagesOnly?: boolean;
     includePathKey?: boolean;
     includeContentHash?: boolean;
     runId?: string;
@@ -816,11 +817,13 @@ export async function queryOutputFiles(
   options: { signal?: AbortSignal } = {},
 ) {
   this.requireCapability('output_files');
+  if (input.generatedImagesOnly) this.requireCapability('generated_image_outputs');
   input = structuredClone(input);
   if (input.scope.storeId !== this.serverInfo!.storeId)
     throw new ClientError('store_identity_mismatch');
   const query = {
     storeId: input.scope.storeId,
+    ...(input.generatedImagesOnly ? { generatedImagesOnly: 'true' } : {}),
     ...(input.includePathKey && this.serverInfo!.capabilities.includes('output_file_path_keys')
       ? { includePathKey: 'true' }
       : {}),

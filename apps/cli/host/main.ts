@@ -48,6 +48,9 @@ export async function runCLIProcess(
     );
     process.stdout.write(`${maintenanceHelp}\n`);
     process.stdout.write(
+      'kite files images <session> [image-name.png]  List generated pictures or export one original PNG\n',
+    );
+    process.stdout.write(
       'kite resume --thread <id> --task <text>\n--ask selects Accept Edits; approvals require an explicit answer.\n',
     );
     process.stdout.write(

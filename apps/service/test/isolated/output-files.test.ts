@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,7 +14,7 @@ import {
 } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { JobDefinition, JobHandle } from '@kite-ai/agent/extensions';
-import { createWorkingInputFiles } from '@kite-ai/agent/files';
+import { createImageGenerationExtension, createWorkingInputFiles } from '@kite-ai/agent/files';
 import { createShellExtension } from '@kite-ai/agent/shell';
 import { openSqliteStore, resolveProfile } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
@@ -64,6 +65,21 @@ test(
   30000,
 );
 
+test('inline generation and an ordinary PNG in one turn stay separate before pagination', async () => {
+  await verifyOutputFiles(
+    false,
+    {
+      name: 'image-abcdef123456.png',
+      bytes: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAgAAAALCAYAAABCm8wlAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAFklEQVQYlWMoWvH6Pz7MMKrgP3XCAQDduAlwja49KQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+      storedType: 'image/png',
+    },
+    true,
+  );
+}, 30000);
+
 async function verifyOutputFiles(
   rejectPreparation: boolean,
   source = {
@@ -71,6 +87,7 @@ async function verifyOutputFiles(
     bytes: Buffer.from('original report'),
     storedType: 'text/plain',
   },
+  withGeneration = false,
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-office-http-')));
   const profile = { dataRoot: join(root, 'profile'), profile: 'test' },
@@ -140,6 +157,16 @@ async function verifyOutputFiles(
   } as const;
   const model = createFixedModel([
     [
+      ...(withGeneration
+        ? [
+            {
+              type: 'tool_call' as const,
+              name: 'generate_image',
+              id: 'draw',
+              arguments: JSON.stringify({ prompt: 'a kite' }),
+            },
+          ]
+        : []),
       {
         type: 'tool_call',
         name: 'exec_command',
@@ -171,6 +198,15 @@ async function verifyOutputFiles(
       },
     },
     extensions: [
+      ...(withGeneration
+        ? [
+            createImageGenerationExtension(async () => ({
+              outcome: 'succeeded',
+              bytes: source.bytes,
+              requestedModel: 'fixture',
+            })),
+          ]
+        : []),
       createShellExtension({ job }),
       withOutputCollection({ id: 'builtin.files', version: '1', apiMajor: 1 }, () => runtime),
     ],
@@ -295,6 +331,51 @@ async function verifyOutputFiles(
       ).outputs,
     ).toEqual([]);
     expect(target.mediaType).toBe(source.storedType);
+    if (withGeneration) {
+      const scope = { storeId, sessionId: 's' };
+      const runId = target.ownerRunId;
+      const ordinary = await client.queryOutputFiles({ scope, runId, limit: 1 });
+      const images = await client.queryOutputFiles({
+        scope,
+        runId,
+        generatedImagesOnly: true,
+        limit: 1,
+      });
+      expect(target.name).toBe(source.name);
+      expect(ordinary.items).toEqual([target]);
+      expect(ordinary.nextCursor).toBeUndefined();
+      expect(head?.items).toHaveLength(1);
+      expect(head?.nextCursor).toBeUndefined();
+      expect(images.items).toHaveLength(1);
+      expect(images.items[0]!.fileId).not.toBe(target.fileId);
+      expect(images.nextCursor).toBeUndefined();
+      expect(images.collections).toEqual([]);
+      expect((await client.listOutputLibrary({ storeId, category: 'images' })).items).toHaveLength(
+        2,
+      );
+      expect(readArtifactStream).not.toHaveBeenCalled();
+      const generated = await client.resolveOutputFile(images.items[0]!);
+      const file = await client.resolveOutputFile(target);
+      expect(generated.reference.hash).toBe(file.reference.hash);
+      expect(generated.reference.scope.id).not.toBe(file.reference.scope.id);
+      // Invalidate only the derived index in this disposable profile. The
+      // original records must produce the same two disjoint pages on a cold read.
+      const database = new Database(paths.databasePath);
+      try {
+        const invalidated = database.run(
+          "UPDATE extension_record SET content_version=99 WHERE scope_id='s' AND key='output-index/state'",
+        );
+        expect(invalidated.changes).toBe(1);
+      } finally {
+        database.close();
+      }
+      expect((await client.queryOutputFiles({ scope, limit: 1 })).items).toEqual(ordinary.items);
+      expect(
+        (await client.queryOutputFiles({ scope, generatedImagesOnly: true, limit: 1 })).items,
+      ).toEqual(images.items);
+      expect(readArtifactStream).not.toHaveBeenCalled();
+      return;
+    }
     const category = source.storedType.startsWith('image/') ? 'images' : 'documents';
     expect(await client.listOutputLibrary({ storeId, search: 'OFFICE', category })).toEqual({
       storeId,

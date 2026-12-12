@@ -6,6 +6,7 @@
 | 消息与工具 | [Conversation](src/desktop/Conversation.tsx)管理[状态](src/desktop/conversation/use-conversation-state.tsx)、[阅读位置](src/desktop/conversation/use-conversation-viewport.tsx)和[消息投影](src/desktop/conversation/use-conversation-projection.tsx)。见[轮次回归](test/desktop-reasoning-turns.test.tsx) |
 | 样式 | [样式入口](src/desktop/style.css)按层叠顺序引入专题文件。[样式测试](test/desktop-styles.fixture.ts)从同一入口读取 |
 | 终端 | [控制器](src/tui/controller.ts)保留调用接口，[会话操作](src/tui/controller/session.ts)与[偏好](src/tui/controller/preferences.ts)分开维护。见[控制器回归](test/tui/controller.test.tsx) |
+| 生成图片 | 桌面[消息投影](src/desktop/conversation/use-conversation-projection.tsx)将生成中的卡片、原图及[异常说明](src/desktop/image-generation-issue.ts)保留在处理过程折叠之外。连续的多张图片通过[右侧可滚动的缩略图列表](src/desktop/GeneratedImageSwitcher.tsx)切换主图。放大时将同组可读图片交给[共享预览](src/desktop/ImageGallery.tsx)，切图同步正文选择。[桌面宿主](../../apps/desktop/docs/conversation.md#生成图片)负责派发核对、进度估算、原图准入和预览，[终端](src/tui/README.md)显示精确导出命令。 |
 
 ## 浏览器入口
 

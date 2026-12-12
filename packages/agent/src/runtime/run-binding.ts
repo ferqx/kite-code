@@ -2,6 +2,7 @@ import { type ContextSources, sealCompressor } from '../context';
 import type { ScopedBindings } from '../execution';
 import type { NecessaryConditions, Permissions } from '../extensions';
 import { lifecycleActionCommandId } from '../extensions/lifecycle';
+import { imageGenerationExtensionId, imageGenerationToolId } from '../generated-image';
 import { canonicalJson, semanticDigest } from '../json';
 import { runFileEffects } from '../run-file-effects';
 import {
@@ -589,7 +590,7 @@ export async function prepareSteeredModel(
     if (prepared.binding.modelId !== modelSelection.modelId)
       throw new AgentError('input_model_configuration_unavailable');
     // A model choice is not an input for changing the Run's other installed capabilities.
-    const nonSearch = (manifest: Json) => {
+    const providerIndependent = (manifest: Json) => {
       const { tools, extensions, toolDispatchOrder } = manifest as {
         tools: { id: string; extensionId: string }[];
         extensions: { id: string }[];
@@ -597,15 +598,19 @@ export async function prepareSteeredModel(
       };
       return {
         tools: tools.filter(
-          ({ id, extensionId }) => id !== 'web.search' || extensionId !== 'builtin.web-search',
+          ({ id, extensionId }) =>
+            !(id === 'web.search' && extensionId === 'builtin.web-search') &&
+            !(id === imageGenerationToolId && extensionId === imageGenerationExtensionId),
         ),
-        extensions: extensions.filter(({ id }) => id !== 'builtin.web-search'),
+        extensions: extensions.filter(
+          ({ id }) => id !== 'builtin.web-search' && id !== imageGenerationExtensionId,
+        ),
         toolDispatchOrder: toolDispatchOrder ?? null,
       };
     };
     if (
-      canonicalJson(nonSearch(prepared.configuration)) !==
-      canonicalJson(nonSearch(run.configuration))
+      canonicalJson(providerIndependent(prepared.configuration)) !==
+      canonicalJson(providerIndependent(run.configuration))
     )
       throw new AgentError('input_model_capabilities_changed');
     return prepared;

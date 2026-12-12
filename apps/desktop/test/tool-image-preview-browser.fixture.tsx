@@ -1,13 +1,24 @@
 // Isolated test artifact; ordinary Native entrypoints never import these controls or bridge.
 import type { Execution, Message } from '@kite-ai/client';
-import { useState } from 'react';
+import { Conversation } from '@kite-ai/ui/desktop';
+import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ToolActivity } from '../../../packages/ui/src/desktop/ToolActivity';
 import { nativeToolImages } from '../electron/tool-images';
 import type { NativeBridge, NativeResult } from '../src/native-bridge';
 import type { NativeImageDisplayBridge } from '../src/native-image-display-bridge';
+import { NativeImageGalleryProvider } from '../src/native-image-gallery';
 import { NativeImagePreviews } from '../src/native-image-previews';
+import {
+  desktopToolMessage,
+  groupNativeToolMessages,
+  liveToolMessages,
+  NativeToolPresentation,
+  nativeToolPresentationKey,
+} from '../src/native-tool-messages';
+import { renderNativeToolGroup } from '../src/native-tool-renderer';
 import { NativeUserImages } from '../src/native-user-images';
+import type { NativeToolMessageFact } from '../src/tool-messages-bridge';
 import '../src/native-tailwind.css';
 import '@kite-ai/ui/desktop/style.css';
 
@@ -28,9 +39,56 @@ const bytes = new Uint8Array(
 const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
   .map((b) => b.toString(16).padStart(2, '0'))
   .join('');
+// Different source bytes make a swapped thumbnail or an incorrect original observable.
+const scenes = await Promise.all(
+  [
+    ['#729fe5', '#ffe9aa', '#3e7189', '#17445b'],
+    ['#f09972', '#fff1be', '#c96352', '#632f48'],
+    ['#70c9c4', '#eef3bb', '#369680', '#175d58'],
+    ['#695fa3', '#f6c4ca', '#564284', '#282651'],
+    ['#ecbd61', '#fff0c0', '#a88242', '#524429'],
+    ['#6a89bf', '#e3edff', '#345594', '#202e57'],
+  ].map(async (colors, index) => {
+    const scene = new OffscreenCanvas(512, 512);
+    const paint = scene.getContext('2d')!;
+    const sky = paint.createLinearGradient(0, 0, 0, 380);
+    sky.addColorStop(0, colors[0]!);
+    sky.addColorStop(1, colors[1]!);
+    paint.fillStyle = sky;
+    paint.fillRect(0, 0, 512, 512);
+    paint.fillStyle = colors[1]!;
+    paint.beginPath();
+    paint.arc(index % 2 ? 337 : 160, 158 + 25 * (index % 3), 64, 0, 2 * Math.PI);
+    paint.fill();
+    for (let layer = 0; layer < 3; layer++) {
+      paint.beginPath();
+      paint.moveTo(0, 512);
+      for (let x = 0; x <= 512; x += 2) {
+        paint.lineTo(
+          x,
+          306 +
+            61 * layer +
+            42 * Math.sin(x / 113 + index * 3 + layer * 1.4) +
+            18 * Math.cos(x / 53 + index * 2 + layer * 4),
+        );
+      }
+      paint.lineTo(512, 512);
+      paint.globalAlpha = layer === 0 ? 0.5 : 1;
+      paint.fillStyle = colors[layer === 2 ? 3 : 2]!;
+      paint.fill();
+    }
+    const data = new Uint8Array(
+      await (await scene.convertToBlob({ type: 'image/png' })).arrayBuffer(),
+    );
+    const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))]
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return { bytes: data, hash: digest };
+  }),
+);
 let corrupt = false;
 const pending: (() => void)[] = [],
-  leases = new Set<string>(),
+  leases = new Map<string, Uint8Array>(),
   events: string[] = [];
 // The isolated page uses Chromium to create real preview pixels at the same bridge boundary.
 const imageDisplay: NativeImageDisplayBridge = {
@@ -68,24 +126,28 @@ const imageDisplay: NativeImageDisplayBridge = {
   },
   cancel() {},
 };
-window.kiteNativeImageDisplay = imageDisplay;
+window.kiteNativeImageDisplay ??= imageDisplay;
 const bridge: NativeBridge = {
   watch: () => () => {},
   async request(request): Promise<NativeResult> {
     if (request.method === 'input.image.open') {
       events.push('open');
-      leases.add(request.readId);
+      const source = request.messageId.startsWith('receipt-')
+        ? scenes[Number(request.messageId.slice(8))]!
+        : { bytes, hash };
+      leases.set(request.readId, source.bytes);
       await new Promise<void>((resolve) => pending.push(resolve));
       return {
         kind: 'input.image.open',
         readId: request.readId,
         mediaType: 'image/png',
-        size: bytes.length,
-        hash: corrupt ? 'c'.repeat(64) : hash,
+        size: source.bytes.length,
+        hash: corrupt ? 'c'.repeat(64) : source.hash,
       };
     }
     if (request.method === 'input.image.read') {
       events.push('read');
+      const bytes = leases.get(request.readId)!;
       const part = bytes.subarray(request.offset, request.offset + 65536);
       return {
         kind: 'input.image.chunk',
@@ -155,9 +217,165 @@ function App() {
       modelImages: references,
     },
   } as unknown as Execution;
+  const generation = stage.startsWith('generat');
+  const generated = stage === 'generated';
+  const unconfirmed = stage === 'generation-unconfirmed';
+  const failed = stage === 'generation-failed';
+  const unknown = stage === 'generation-unknown';
+  const cancelled = stage === 'generation-cancelled';
+  const missing = stage === 'generation-missing';
+  const turnId = JSON.stringify(['native-run', 'store', 's', 'turn']);
+  const presentation = useRef(new NativeToolPresentation()).current;
+  const batches: Record<string, string[]> = {
+    'generation-set-waiting': [
+      'generating',
+      'generating',
+      'generation-queued',
+      'generation-queued',
+    ],
+    'generation-set-partial': ['generating', 'generated', 'generation-failed', 'generating'],
+    'generation-set-ready': ['generated', 'generated', 'generation-failed', 'generated'],
+    'generation-set-three': ['generated', 'generated', 'generated'],
+    'generation-set-many': Array(6).fill('generated'),
+  };
+  const stages = batches[stage] ?? (generation ? [stage] : []);
+  const originals = new Map<string, Message>();
+  const facts: NativeToolMessageFact[] = [];
+  const pendingMessageIds = new Set<string>();
+  const savedRows = [];
+  const executions: import('../src/tool-messages-bridge').NativeToolExecution[] = [];
+  for (const [index, phase] of stages.entries()) {
+    const id = stages.length > 1 ? `draw-${index}` : execution.id;
+    const declaration = { definitionId: 'image.generate', definitionVersion: '1' };
+    if (
+      [
+        'generated',
+        'generation-handoff',
+        'generation-failed',
+        'generation-cancelled',
+        'generation-unknown',
+        'generation-missing',
+      ].includes(phase)
+    ) {
+      const messageId = stages.length > 1 ? `receipt-${index}` : currentMessage.id;
+      const scene = stages.length > 1 ? scenes[index] : undefined;
+      const size = (scene?.bytes ?? bytes).length;
+      const body = JSON.stringify({
+        attachment: stages.length > 1 ? `image-abcdef12345${index}.png` : 'image-abcdef123456.png',
+        mediaType: 'image/png',
+        width: scene ? 512 : 720,
+        height: scene ? 512 : 400,
+        bytes: size,
+      });
+      const original = { ...currentMessage, id: messageId, content: body, sourceIds: [id] };
+      originals.set(messageId, original);
+      const fact: NativeToolMessageFact = {
+        ...declaration,
+        messageId,
+        executionId: id,
+        resultRevision: '1',
+        authorization: { dispatched: true },
+        status:
+          phase === 'generation-failed'
+            ? 'failed'
+            : phase === 'generation-cancelled'
+              ? 'cancelled'
+              : phase === 'generation-unknown'
+                ? 'outcome_unknown'
+                : 'succeeded',
+        images:
+          phase === 'generated'
+            ? nativeToolImages({
+                ...execution,
+                ...declaration,
+                id,
+                result: {
+                  outcome: 'succeeded',
+                  content: body,
+                  artifactRefs: [{ ...ref, size: String(size), scope: { kind: 'execution', id } }],
+                },
+              } as unknown as Execution)
+            : undefined,
+      };
+      if (phase === 'generation-handoff') pendingMessageIds.add(messageId);
+      else facts.push(fact);
+      savedRows.push({
+        ...desktopToolMessage(
+          fact,
+          messageId,
+          phase === 'generated'
+            ? body
+            : phase === 'generation-failed'
+              ? 'image_generation_insufficient_quota'
+              : phase === 'generation-unknown'
+                ? 'image_generation_http_504. Check before trying again.'
+                : '',
+        ),
+        turnId,
+        presentationKey: nativeToolPresentationKey('store', 's', 'turn', id),
+      });
+      continue;
+    }
+    const approval = phase === 'generation-approval';
+    const waiting = approval || phase === 'generation-queued';
+    executions.push({
+      ...declaration,
+      id,
+      kind: 'tool',
+      originStoreId: 'store',
+      sessionId: 's',
+      runId: 'turn',
+      resultRevision: '0',
+      status: waiting ? 'planned' : phase === 'generation-finishing' ? 'succeeded' : 'running',
+      inputReady: phase !== 'generation-finishing',
+      cancelRequestedAt: phase === 'generation-stopping' ? 2 : null,
+      authorization: {
+        dispatched: !waiting,
+        human: approval
+          ? {
+              interactionId: 'approval',
+              state: 'pending',
+              revision: '1',
+              acceptedDecisionRevision: null,
+              accepted: false,
+              decision: null,
+            }
+          : undefined,
+      },
+    });
+  }
+  const liveTools = liveToolMessages(
+    {
+      storeId: 'store',
+      session: { id: 's' },
+      runs: [
+        {
+          id: 'turn',
+          originStoreId: 'store',
+          sessionId: 's',
+          status: 'running',
+          isActive: true,
+          createdAt: 1,
+          finishedAt: null,
+          reason: null,
+        },
+      ],
+      executions,
+    },
+    [],
+    unconfirmed,
+  );
+  const toolRows = presentation.project(
+    's',
+    savedRows,
+    facts,
+    liveTools,
+    undefined,
+    pendingMessageIds,
+  );
   const messageImages = (
     original: Message,
-    images?: ReturnType<typeof nativeToolImages>,
+    images?: NativeToolMessageFact['images'],
     readAvailable = true,
   ) => (
     <NativeUserImages
@@ -175,7 +393,8 @@ function App() {
     toolImageFixture: {
       show(value = 'succeeded') {
         setStage(value);
-        setSelection((old) => old + 1);
+        if (!stage.startsWith('generation-set') || !value.startsWith('generation-set'))
+          setSelection((old) => old + 1);
         setExpanded(undefined);
       },
       corrupt(value: boolean) {
@@ -185,7 +404,13 @@ function App() {
         pending.shift()?.();
       },
       snapshot() {
-        return { stage, events: [...events], leases: leases.size, pending: pending.length };
+        return {
+          stage,
+          events: [...events],
+          leases: leases.size,
+          pending: pending.length,
+          bytes: bytes.length,
+        };
       },
     },
   });
@@ -195,10 +420,73 @@ function App() {
       data-theme="dark"
       style={{ padding: 32, minHeight: '100vh', background: '#191919', color: '#aaa' }}
     >
-      <h2>view_images · 隔离 Native 预览组件</h2>
+      <h2>{generation ? 'generate_image' : 'view_images'} · 隔离 Native 预览组件</h2>
       <p>工具状态：{stage}</p>
-      <div className="conversation-viewport" style={{ height: 360, overflow: 'auto' }}>
-        {stage === 'user' ? (
+      <div
+        className="conversation-viewport"
+        style={{ height: generation ? 'calc(100vh - 196px)' : 360, overflow: 'auto' }}
+      >
+        {generation ? (
+          <Conversation
+            traceTurns
+            selected
+            connected
+            loading={false}
+            saveReading={() => {}}
+            turnActivity={{
+              turnId,
+              status:
+                generated || missing || unknown
+                  ? 'completed'
+                  : failed
+                    ? 'failed'
+                    : cancelled
+                      ? 'cancelled'
+                      : 'running',
+              executionUnconfirmed: unconfirmed,
+            }}
+            messages={groupNativeToolMessages([
+              {
+                id: 'ask',
+                role: 'user',
+                text: `生成 ${stages.length} 张测试图`,
+                turnId,
+                settled: true,
+              },
+              { id: 'think', role: 'thinking', text: '准备图片', turnId, settled: true },
+              ...toolRows,
+              ...(generated
+                ? [
+                    {
+                      id: 'reply',
+                      role: 'assistant' as const,
+                      text: '图片已生成。',
+                      turnId,
+                      settled: true,
+                      finalReply: true,
+                    },
+                  ]
+                : []),
+            ])}
+            renderToolActivity={(items, controls) =>
+              renderNativeToolGroup(items, controls, {
+                tools: facts,
+                retainedFact: (model) => presentation.retainedFact(model),
+                retainsLiveRow: (model) => presentation.retainsLiveRow(model),
+                liveTools,
+                metadataPending: pendingMessageIds,
+                executionUnconfirmed: unconfirmed,
+                observationUnavailable: false,
+                diagnostics: false,
+                renderOriginal: () => null,
+                renderImages: (model, fact, available) =>
+                  fact?.images?.length
+                    ? messageImages(originals.get(model.id)!, fact.images, available)
+                    : null,
+              })
+            }
+          />
+        ) : stage === 'user' ? (
           <>
             <article className="message user">
               {messageImages({
@@ -258,8 +546,18 @@ declare global {
       show(value?: string): void;
       corrupt(value: boolean): void;
       release(): void;
-      snapshot(): { stage: string; events: string[]; leases: number; pending: number };
+      snapshot(): {
+        stage: string;
+        events: string[];
+        leases: number;
+        pending: number;
+        bytes: number;
+      };
     };
   }
 }
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <NativeImageGalleryProvider>
+    <App />
+  </NativeImageGalleryProvider>,
+);

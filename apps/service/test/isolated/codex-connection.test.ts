@@ -756,7 +756,6 @@ test('the local login custom task-review checker preserves unsupported output-li
                 arguments: JSON.stringify({
                   path: 'reviewed.txt',
                   content: 'OWNED_APPROVED_OUTPUT',
-                  base: null,
                 }),
               },
             ],
@@ -820,9 +819,9 @@ test('the local login custom task-review checker preserves unsupported output-li
         executionId: write.id,
         definitionId: 'files.write',
         definitionVersion: '3',
-        input: { path: 'reviewed.txt', content: 'OWNED_APPROVED_OUTPUT', base: null },
       },
     });
+    expect(review.target.input).toEqual({ path: 'reviewed.txt', content: 'OWNED_APPROVED_OUTPUT' });
     expect(write.authorization?.check).toMatchObject({
       executionId: check.id,
       decision: 'approve_once',

@@ -281,11 +281,12 @@ export function readOutputFileIndex(
   prefix: string,
   beforeKey: string | undefined,
   limit: number,
+  generatedImagesOnly = false,
 ) {
   if (!hasOutputRecords(db, sessionId)) return [];
   return (
-    indexedOutputFiles(db, sessionId, prefix, beforeKey, limit) ??
-    projectOutputDeliveries(db, sessionId, prefix, beforeKey, limit)
+    indexedOutputFiles(db, sessionId, prefix, beforeKey, limit, generatedImagesOnly) ??
+    projectOutputDeliveries(db, sessionId, prefix, beforeKey, limit, generatedImagesOnly)
   );
 }
 
@@ -295,6 +296,7 @@ function indexedOutputFiles(
   prefix: string,
   beforeKey: string | undefined,
   limit: number,
+  generatedImagesOnly = false,
 ) {
   const saved = head(db, sessionId);
   const sourceCursor = String(
@@ -312,12 +314,15 @@ function indexedOutputFiles(
      JOIN extension_record d ON d.extension_id=i.extension_id AND d.scope_kind=i.scope_kind
        AND d.scope_id=i.scope_id AND d.key=json_extract(i.json,'$.deliveryKey')
      WHERE i.extension_id=? AND i.scope_kind='session' AND i.scope_id=?
-       AND i.key>=? AND i.key<? AND i.key<? ORDER BY i.key DESC LIMIT ?`,
+       AND i.key>=? AND i.key<? AND i.key<?
+       AND (json_extract(d.json,'$.generatedImage') IS 1)=?
+     ORDER BY i.key DESC LIMIT ?`,
     namespace,
     sessionId,
     indexedPrefix,
     `${indexedPrefix}\uffff`,
     beforeKey ? `${indexPrefix}${beforeKey}` : `${indexedPrefix}\uffff`,
+    generatedImagesOnly ? 1 : 0,
     limit,
   );
 }

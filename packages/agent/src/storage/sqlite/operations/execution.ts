@@ -23,7 +23,7 @@ import { modelOutputOf, verifyModelOutput } from '../model-output';
 import { settleMutation } from '../mutation-operations';
 import {
   registerOutputCollectionAtTerminal,
-  registerTextOutputAtTerminal,
+  registerToolOutputAtTerminal,
 } from '../output-collection';
 import { finalizeSessionExecutionRoot } from '../session-execution-root';
 import {
@@ -308,7 +308,7 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
         );
         if (status === 'failed') closeUndispatchedApprovalAfterFailure(this, execution, result);
         registerOutputCollectionAtTerminal(this, input.executionId);
-        registerTextOutputAtTerminal(this, input.executionId);
+        registerToolOutputAtTerminal(this, input.executionId);
         settleMutation(this, this.row('SELECT * FROM execution WHERE id=?', input.executionId)!);
         settleAgentMessages(
           this,

@@ -259,11 +259,12 @@ export function providerModelNames(names: readonly string[]): string[] {
     throw new AgentError('invalid_provider_model_names');
   return result;
 }
-/** An explicit discovery request. Reads/cold startup never call this transport. */
+/** Explicit discovery or an authorized image request. Never probe during startup or configuration reads. */
 export async function discoverProviderModels(
   baseURL: string,
   apiKey?: string,
   signal?: AbortSignal,
+  boundFetch?: typeof fetch,
 ): Promise<string[]> {
   const endpoint = `${safeProviderEndpoint(baseURL)}/models`;
   const controller = new AbortController();
@@ -272,15 +273,17 @@ export async function discoverProviderModels(
   if (signal?.aborted) abort();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const transport = await resolveModelTransport();
+    const ownedTransport = boundFetch ? undefined : await resolveModelTransport();
     try {
-      const response = await transport.fetch(endpoint, {
+      const send = boundFetch ?? ownedTransport!.fetch;
+      const response = await send(endpoint, {
         headers: {
           accept: 'application/json',
           ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
         },
         // Observe and reject redirects; never forward a Vault key to another endpoint.
         redirect: 'manual',
+        credentials: 'omit',
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -327,7 +330,7 @@ export async function discoverProviderModels(
       if (!names.length) throw new AgentError('provider_discovery_empty');
       return names;
     } finally {
-      await transport.close();
+      await ownedTransport?.close();
     }
   } catch (error) {
     if (signal?.aborted) throw new AgentError('provider_discovery_cancelled');

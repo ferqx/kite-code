@@ -53,6 +53,7 @@ type Mode =
   | 'mixed'
   | 'image'
   | 'image-batch'
+  | 'generated'
   | 'mail'
   | 'mail-unverified'
   | 'mail-failed'
@@ -61,7 +62,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
   const webSearch = mode.startsWith('web-search');
   const isDiff = mode.endsWith('-diff');
   const groupedDiff = mode === 'group-diff';
-  const isImage = mode === 'image' || mode === 'image-batch';
+  const isImage = mode === 'image' || mode === 'image-batch' || mode === 'generated';
   const inTurn =
     mode === 'web-search-trace' ||
     groupedDiff ||
@@ -142,6 +143,8 @@ function fixture(mode: Mode, testDiagnostics = false) {
   let selected = 'root',
     revision = 1,
     published = false;
+  let generating = false;
+  const imageRun = { ...backgroundItem().run!, id: 'grouped-run' };
   let fileOpenable = !mode.includes('readonly');
   let shellOutputUnavailable = false;
   let shellFailure: { output: string; reason: string } | undefined;
@@ -167,10 +170,29 @@ function fixture(mode: Mode, testDiagnostics = false) {
         ...session,
         id: selected,
         rootSessionId: selected,
-        nextSeq: selected === 'root' && !published ? '1' : session.nextSeq,
+        nextSeq: selected === 'root' && !published ? '1' : generating ? '2' : session.nextSeq,
       },
-      runs: [],
-      executions: [],
+      runs: generating ? [imageRun] : [],
+      executions: generating
+        ? [
+            {
+              id: 'execution',
+              sessionId: 'root',
+              originStoreId: 'store',
+              runId: imageRun.id,
+              toolCallId: 'call',
+              kind: 'tool',
+              definitionId: 'image.generate',
+              definitionVersion: '1',
+              toolInput: { prompt: 'a kite' },
+              status: 'running',
+              result: null,
+              resultRevision: '0',
+              cancelRequestedAt: null,
+              authorization: { dispatched: true },
+            },
+          ]
+        : [],
       interactions: [],
       interactionsAfterId: null,
     },
@@ -208,12 +230,18 @@ function fixture(mode: Mode, testDiagnostics = false) {
                     : isMail
                       ? 'task.message'
                       : isImage
-                        ? 'files.view_images'
+                        ? mode === 'generated'
+                          ? 'generate_image'
+                          : 'files.view_images'
                         : mode === 'mixed'
                           ? 'files.write'
                           : 'files.read',
                 arguments: JSON.stringify(
-                  webSearch ? { query: 'fixture' } : { path: 'MODEL_ARGS_SENTINEL' },
+                  webSearch
+                    ? { query: 'fixture' }
+                    : mode === 'generated'
+                      ? { prompt: 'a kite' }
+                      : { path: 'MODEL_ARGS_SENTINEL' },
                 ),
               },
               ...(mode === 'mixed'
@@ -307,7 +335,12 @@ function fixture(mode: Mode, testDiagnostics = false) {
         case 'messages':
           if (!request.upperSeq) throw Error('fixture_requires_history_upper_bound');
           return {
-            messages: selected === 'root' && !published ? [] : messages(),
+            messages:
+              selected === 'root' && !published
+                ? []
+                : generating
+                  ? messages().slice(0, 1)
+                  : messages(),
             nextAfterSeq: null,
             highWaterSeq: request.upperSeq,
           };
@@ -377,11 +410,15 @@ function fixture(mode: Mode, testDiagnostics = false) {
               sessionId: selected,
               workspaceId: 'w',
             },
-            runs:
-              inTurn && selected === 'root'
+            runs: generating
+              ? [imageRun]
+              : inTurn && selected === 'root'
                 ? [
                     {
                       id: 'grouped-run',
+                      ...(mode === 'generated'
+                        ? { originCommandId: imageRun.originCommandId }
+                        : {}),
                       originStoreId: 'store',
                       sessionId: 'root',
                       status: 'completed',
@@ -536,9 +573,14 @@ function fixture(mode: Mode, testDiagnostics = false) {
                       ]
                     : request.method === 'toolMessages.list' &&
                         (isMail ||
-                          ['known', 'future', 'future-unknown', 'image', 'image-batch'].includes(
-                            mode,
-                          ))
+                          [
+                            'known',
+                            'future',
+                            'future-unknown',
+                            'image',
+                            'image-batch',
+                            'generated',
+                          ].includes(mode))
                       ? [
                           {
                             messageId: 'receipt',
@@ -546,7 +588,9 @@ function fixture(mode: Mode, testDiagnostics = false) {
                             definitionId: isMail
                               ? 'task.message'
                               : isImage
-                                ? 'files.view_images'
+                                ? mode === 'generated'
+                                  ? 'image.generate'
+                                  : 'files.view_images'
                                 : mode === 'known'
                                   ? 'files.read'
                                   : 'future.tool',
@@ -569,6 +613,9 @@ function fixture(mode: Mode, testDiagnostics = false) {
                             ...(isImage
                               ? {
                                   images: Array.from({ length: imageCount }, (_, i) => ({
+                                    ...(mode === 'generated'
+                                      ? { dimensions: { width: 720, height: 400 } }
+                                      : {}),
                                     name: `scan-${i}.png`,
                                     reference: {
                                       mediaType: 'image/png',
@@ -700,7 +747,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
       await until(() => !!elapsed());
       await act(async () => elapsed()!.click());
     },
-    render: async () => {
+    render: async (startGenerating = false) => {
       await act(async () => root.render(<NativeDesktop testDiagnostics={testDiagnostics} />));
       await act(async () => {
         [...host.querySelectorAll<HTMLButtonElement>('button')]
@@ -717,12 +764,27 @@ function fixture(mode: Mode, testDiagnostics = false) {
           !host.querySelector('.conversation-loading'),
       );
       await act(async () => {
+        generating = startGenerating;
         published = true;
         revision++;
         for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
       });
-      if (mode === 'unsupported') await act(async () => nextDesktopPresentation(dom));
+      if (generating) await until(() => !!host.querySelector('.image-generation-progress'));
+      else if (mode === 'unsupported') await act(async () => nextDesktopPresentation(dom));
       else await until(() => requests.some((request) => request.method === 'toolMessages.list'));
+    },
+    finishGeneration: async () => {
+      await act(async () => {
+        generating = false;
+        revision++;
+        for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
+      });
+      await until(() =>
+        requests.some(
+          (request) =>
+            request.method === 'toolMessages.list' && request.messageIds.includes('receipt'),
+        ),
+      );
     },
     flush: () =>
       act(async () => {
@@ -1073,6 +1135,51 @@ test('many verified search results: eight wrapping sources first; showing more o
     expect(f.host.querySelectorAll('.web-search-snippet')).toHaveLength(8);
     expect(f.requests.filter((r) => r.method === 'webSearch.evidence')).toHaveLength(1);
     expect(f.requests.some((r) => r.method === 'webSearch.settings.test')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+test('NativeDesktop keeps the live generation card while the saved receipt and preview load', async () => {
+  const f = fixture('generated');
+  try {
+    await f.render(true);
+    await f.settlePresentation();
+    const card = f.host.querySelector('.generated-image')!;
+    expect(card.closest('.conversation-trace-process')).toBeNull();
+    expect(card.textContent).toContain('约');
+    expect(f.requests.some((request) => request.method === 'input.image.open')).toBe(false);
+    await f.finishGeneration();
+    await f.settlePresentation();
+    expect(f.host.querySelector('.generated-image') === card).toBe(true);
+    expect(f.host.textContent).not.toContain(sentinel);
+    await f.flush();
+    await f.until(() => !!f.host.querySelector('.generated-image img'));
+    expect(f.host.querySelector('.generated-image') === card).toBe(true);
+    expect(card.textContent).toContain('100%');
+    await act(async () => {
+      card.querySelector('img')!.dispatchEvent(new window.Event('load'));
+    });
+    expect(card.querySelector('.image-generation-progress')).toBeNull();
+    expect(f.host.querySelectorAll('.generated-image img')).toHaveLength(1);
+    expect(f.requests.filter((request) => request.method === 'input.image.open')).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+test('NativeDesktop keeps the generated picture outside the folded process and retires it on switch', async () => {
+  const f = fixture('generated');
+  try {
+    await f.render();
+    await f.flush();
+    await f.until(() => !!f.host.querySelector('.generated-image img'));
+    expect(f.host.querySelectorAll('.generated-image img')).toHaveLength(1);
+    expect(
+      f.host.querySelector('.generated-image')!.closest('.conversation-trace-process'),
+    ).toBeNull();
+    expect(f.host.textContent).not.toContain(sentinel);
+    expect(f.requests.filter((request) => request.method === 'input.image.open')).toHaveLength(1);
+    await f.selectOther();
+    expect(f.host.querySelector('.generated-image')).toBeNull();
   } finally {
     await f.close();
   }

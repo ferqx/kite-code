@@ -5,6 +5,7 @@ import {
   AttachmentMedia,
   AttachmentTitle,
   Button,
+  GeneratedImageGalleryContext,
   ImageGallery,
   type ImageGalleryItem,
   MessageAttachments,
@@ -12,9 +13,19 @@ import {
   Spinner,
   useConversationReadActive,
   useConversationResourceRetention,
+  useGeneratedImageThumbnail,
 } from '@kite-ai/ui/desktop';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { NativeBridge } from './native-bridge';
+import { GeneratedImagePreviewSettled } from './native-generated-image';
 import { nativeImageDisplaySourceByteLimit } from './native-image-display-bridge';
 import type { NativeImageOriginalScope, NativeImagePreviews } from './native-image-previews';
 import type { NativeLocalAttachmentTarget, NativeUploadTarget } from './native-output-files';
@@ -247,6 +258,7 @@ function NativeUserImage({
   ...props
 }: Props & { image: ImageDescriptor; index: number; onPreview: () => void; scopeKey: string }) {
   const readActive = useConversationReadActive();
+  const previewSettled = useContext(GeneratedImagePreviewSettled);
   const retention = useConversationResourceRetention();
   const readAvailable = props.readAvailable && readActive;
   const [firstFrame, setFirstFrame] = useState(false);
@@ -256,6 +268,10 @@ function NativeUserImage({
     [nearby, setNearby] = useState<boolean>(),
     [visible, setVisible] = useState(typeof document === 'undefined' || !document.hidden);
   const card = useRef<HTMLDivElement>(null);
+  useGeneratedImageThumbnail(props.message.id, url, !!error);
+  useLayoutEffect(() => {
+    if (error) previewSettled?.(false);
+  }, [error, previewSettled]);
   const current = useRef({ props, image, index, readAvailable, scopeKey });
   useLayoutEffect(() => {
     current.current = { props, image, index, readAvailable, scopeKey };
@@ -431,7 +447,20 @@ function NativeUserImage({
             aria-label={`预览图片：${image.name}${firstFrame ? '（动画首帧）' : ''}`}
             onClick={onPreview}
           >
-            <img src={url} alt={image.name} decoding="async" />
+            <img
+              src={url}
+              alt={image.name}
+              decoding="async"
+              onLoad={previewSettled && (() => previewSettled(true))}
+              onError={
+                previewSettled &&
+                (() => {
+                  props.previews.forgetDisplayPreviews(scopeKey);
+                  clear();
+                  setError('图片预览失败，请重试。');
+                })
+              }
+            />
             {firstFrame && <span className="image-preview-frame-label">动画首帧</span>}
           </NativeButton>
         ) : error ? (
@@ -456,6 +485,10 @@ function NativeUserImage({
 }
 export function NativeUserImages(props: Props) {
   const images = props.images ?? props.message.images;
+  const group = useContext(GeneratedImageGalleryContext);
+  const generatedGroup = images?.length === 1 ? group : undefined;
+  const registerOriginal = generatedGroup?.register;
+  const revokeOriginal = generatedGroup?.revoke;
   const readActive = useConversationReadActive();
   const readAvailable = props.readAvailable && readActive;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -481,8 +514,9 @@ export function NativeUserImages(props: Props) {
       // Keep the retired identity for a later fresh-open refusal in this same
       // observation; it stays ineligible for both cache lookup and refill.
       setSelectedId(null);
+      revokeOriginal?.(props.message.id);
     },
-    [props.previews, scopeKey],
+    [props.previews, props.message.id, scopeKey, revokeOriginal],
   );
   useLayoutEffect(() => {
     const owner = document;
@@ -543,6 +577,10 @@ export function NativeUserImages(props: Props) {
       })) ?? [],
     [props.bridge, props.previews, scopeKey, originalScope, onOriginalScopeRejected],
   );
+  useLayoutEffect(() => {
+    if (!registerOriginal || !readAvailable) return;
+    return registerOriginal(props.message.id, galleryImages[0]!);
+  }, [registerOriginal, props.message.id, galleryImages, readAvailable]);
   return (
     <>
       <MessageAttachments
@@ -593,7 +631,10 @@ export function NativeUserImages(props: Props) {
             scopeKey={scopeKey}
             image={image}
             index={index}
-            onPreview={() => setSelectedId(String(index))}
+            onPreview={() => {
+              if (generatedGroup) generatedGroup.open(props.message.id);
+              else setSelectedId(String(index));
+            }}
             key={JSON.stringify([
               props.generation,
               props.message.sessionId,
@@ -604,13 +645,15 @@ export function NativeUserImages(props: Props) {
           />
         ))}
       </MessageAttachments>
-      <ImageGallery
-        images={galleryImages}
-        selectedId={selectedId}
-        onSelectedIdChange={setSelectedId}
-        scopeKey={scopeKey}
-        disabled={!readAvailable}
-      />
+      {!generatedGroup && (
+        <ImageGallery
+          images={galleryImages}
+          selectedId={selectedId}
+          onSelectedIdChange={setSelectedId}
+          scopeKey={scopeKey}
+          disabled={!readAvailable}
+        />
+      )}
     </>
   );
 }

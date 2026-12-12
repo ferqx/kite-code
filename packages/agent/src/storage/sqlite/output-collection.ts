@@ -1,4 +1,9 @@
 import { createHash } from 'node:crypto';
+import {
+  generatedImageName,
+  imageGenerationExtensionId,
+  imageGenerationToolId,
+} from '../../generated-image';
 import { canonicalJson } from '../../json';
 import type {
   OutputCollection,
@@ -834,6 +839,8 @@ export function outputCollectionOperation(
       )
         throw new AgentError('output_cursor_invalid');
       const legacyPage = !!input.beforeKey?.startsWith('legacy/');
+      if (input.generatedImagesOnly && (legacyPage || legacyRunPage || input.collectionBeforeKey))
+        throw new AgentError('output_cursor_invalid');
       if (
         legacyPage &&
         (input.runId ||
@@ -855,11 +862,27 @@ export function outputCollectionOperation(
       const rows =
         legacyPage || legacyRunPage
           ? []
-          : readOutputFileIndex(db, input.sessionId, prefix, input.beforeKey, limit + 1);
+          : readOutputFileIndex(
+              db,
+              input.sessionId,
+              prefix,
+              input.beforeKey,
+              limit + 1,
+              input.generatedImagesOnly,
+            );
       const items = rows
         .slice(0, limit)
         .map((row) => deliverySummary(db, input, String(row.key), JSON.parse(String(row.json))));
       let nextCursor = rows.length > limit ? String(rows[limit - 1]!.key) : undefined;
+      if (input.generatedImagesOnly) {
+        return {
+          scope: { storeId: input.expectedStoreId, sessionId: input.sessionId },
+          revision: db.metadata().lastChangeCursor,
+          items,
+          collections: [],
+          ...(nextCursor ? { nextCursor } : {}),
+        } satisfies OutputFilesPage;
+      }
       if (input.runId && !nextCursor) {
         const after = legacyRunPage ? input.beforeKey!.slice(runLegacyPrefix.length) : '';
         nextCursor = appendLegacyRunOutputs(
@@ -1371,7 +1394,72 @@ function legacyOutput(
     publishedAt: '',
   };
 }
-export function registerTextOutputAtTerminal(db: SqliteOperations, executionId: string): void {
+function generatedImageOutput(
+  db: SqliteOperations,
+  input: OutputScope,
+  executionId: string,
+): OutputFileRecord | null {
+  // Check the model decision's exact binding. A third party tool with the same name
+  // or an arbitrary image artifact cannot publish a conversation delivery.
+  const row = db.row(
+    `SELECT tool.result_json,tool.run_id FROM execution tool
+     JOIN execution model ON model.id=json_extract(tool.decision_source_json,'$.modelExecutionId')
+     WHERE tool.id=? AND tool.session_id=? AND tool.origin_store_id=?
+       AND tool.adapter_id=? AND tool.definition_version='1' AND tool.dispatched=1
+       AND json_extract(tool.decision_source_json,'$.kind')='model_decision'
+       AND model.kind='model' AND model.state='succeeded' AND model.dispatched=1
+       AND model.run_id=tool.run_id AND model.session_id=tool.session_id
+       AND model.origin_store_id=tool.origin_store_id AND model.step_id=tool.step_id
+       AND json_extract(model.decision_source_json,'$.kind')='model_request'
+       AND EXISTS (SELECT 1 FROM json_each(model.decision_source_json,'$.toolBindings') b
+         WHERE json_extract(b.value,'$.id')=tool.adapter_id
+           AND json_extract(b.value,'$.extensionId')=? AND json_extract(b.value,'$.version')='1')`,
+    executionId,
+    input.sessionId,
+    input.expectedStoreId,
+    imageGenerationToolId,
+    imageGenerationExtensionId,
+  );
+  if (!row) return null;
+  const result = JSON.parse(String(row.result_json));
+  const ref = result.artifactRefs?.[0];
+  if (
+    result.outcome !== 'succeeded' ||
+    !Array.isArray(result.artifactRefs) ||
+    result.artifactRefs.length !== 1 ||
+    ref?.scope?.kind !== 'execution' ||
+    ref.scope.id !== executionId ||
+    ref.mediaType !== 'image/png'
+  )
+    throw new AgentError('output_reference_invalid');
+  const reference = artifactReferenceInTransaction(db, {
+    ...input,
+    refId: ref.id,
+    scope: ref.scope,
+  });
+  if (
+    !reference ||
+    reference.mediaType !== ref.mediaType ||
+    reference.size !== ref.size ||
+    json({ ...reference, ...ref }) !== json(reference)
+  )
+    throw new AgentError('output_reference_invalid');
+  const name = generatedImageName(executionId);
+  return {
+    fileId: hash([input.expectedStoreId, input.sessionId, executionId, reference.id]),
+    generatedImage: true,
+    collectionId: null,
+    sourceRunId: String(row.run_id),
+    sourceExecutionId: executionId,
+    name,
+    relativePath: name,
+    mediaType: reference.mediaType,
+    size: reference.size,
+    reference,
+    publishedAt: '',
+  };
+}
+export function registerToolOutputAtTerminal(db: SqliteOperations, executionId: string): void {
   const e = db.row(
     'SELECT e.*,c.subject_id FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE e.id=?',
     executionId,
@@ -1380,7 +1468,7 @@ export function registerTextOutputAtTerminal(db: SqliteOperations, executionId: 
     e?.kind !== 'tool' ||
     e.state !== 'succeeded' ||
     e.run_id === null ||
-    !['files.write', 'files.edit'].includes(String(e.adapter_id))
+    !['files.write', 'files.edit', imageGenerationToolId].includes(String(e.adapter_id))
   )
     return;
   const input = {
@@ -1388,7 +1476,10 @@ export function registerTextOutputAtTerminal(db: SqliteOperations, executionId: 
     sessionId: String(e.session_id),
     subjectId: String(e.subject_id),
   };
-  const r = legacyOutput(db, input, executionId);
+  const r =
+    e.adapter_id === imageGenerationToolId
+      ? generatedImageOutput(db, input, executionId)
+      : legacyOutput(db, input, executionId);
   if (!r) return;
   const run = db.row(
     'SELECT c.seq FROM run r JOIN command c ON c.id=r.origin_command_id WHERE r.id=?',

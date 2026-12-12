@@ -58,6 +58,9 @@ async function fixture(nativeHost = false) {
 
   const restoreWorker = installImagePreviewWorker();
   const { NativeUserImages } = await import('../../src/native-user-images');
+  const { GeneratedImageSwitcher } = await import(
+    '../../../../packages/ui/src/desktop/GeneratedImageSwitcher'
+  );
   const { NativeImageGalleryProvider } = await import('../../src/native-image-gallery');
   const nativeStates: GalleryState[] = [];
   const nativeClosed: string[] = [];
@@ -206,6 +209,43 @@ async function fixture(nativeHost = false) {
     until,
     measured: () => until(() => costs.size > 0 && [...costs].every((cost) => !!cost.snapshot())),
     peak: () => peak,
+    async renderGenerated(count: number, available = true) {
+      const rows = Array.from({ length: count }, (_, index) => ({
+        id: `receipt-${index}`,
+        role: 'tool' as const,
+        text: '',
+        settled: true,
+        status: 'completed' as const,
+      }));
+      await act(async () =>
+        root.render(
+          <NativeImageGalleryProvider>
+            <div className="conversation-viewport">
+              <GeneratedImageSwitcher
+                messages={rows}
+                render={({ id }) => (
+                  <NativeUserImages
+                    bridge={bridge}
+                    previews={previews}
+                    generation={1}
+                    viewSelection={1}
+                    historyEpoch={0}
+                    readAvailable={available}
+                    images={[
+                      {
+                        name: `${id}.png`,
+                        reference: { hash, size: String(bytes.length), mediaType: 'image/png' },
+                      },
+                    ]}
+                    message={{ id, sessionId: 'session', role: 'tool', content: '' } as Message}
+                  />
+                )}
+              />
+            </div>
+          </NativeImageGalleryProvider>,
+        ),
+      );
+    },
     corrupt: (value: boolean) => {
       corrupt = value;
     },
@@ -740,6 +780,95 @@ test('Native host receives only one verified original from a six-image group, cr
     expect(f.blobs).toHaveLength(6);
     expect(f.nativeStates.at(-1)!.image.status).toBe('loading');
     expect(f.peak()).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('generated originals share one Native viewer but each selection uses its own receipt and lease', async () => {
+  const f = await fixture(true);
+  try {
+    const opens = () => f.calls.filter((r) => r.method === 'input.image.open');
+    await f.renderGenerated(2);
+    await f.intersect(true);
+    for (let i = 1; i <= 2; i++) {
+      await f.until(() => opens().length === i);
+      await f.release();
+    }
+    await f.until(() => f.host.querySelectorAll('.image-gallery-trigger').length === 2);
+    const openCurrent = () =>
+      act(async () =>
+        f.host
+          .querySelector<HTMLButtonElement>(
+            '.generated-image-slide:not([aria-hidden]) .image-gallery-trigger',
+          )!
+          .click(),
+      );
+    await openCurrent();
+    await f.until(() => opens().length === 3);
+    expect(opens().at(-1)).toMatchObject({ messageId: 'receipt-0', index: 0 });
+    await f.release();
+    await f.until(() => f.nativeStates.at(-1)?.image.status === 'ready');
+    const { sessionId, items } = f.nativeStates.at(-1)!;
+    expect(items).toEqual([
+      { id: '0', name: 'receipt-0.png' },
+      { id: '1', name: 'receipt-1.png' },
+    ]);
+    await f.renderGenerated(3);
+    expect(f.nativeClosed).toHaveLength(0);
+    expect(f.nativeStates.at(-1)!.items).toEqual(items);
+    await f.nativeAction({ sessionId, type: 'select', id: '1' });
+    await f.until(() => opens().length === 4);
+    expect(opens().at(-1)).toMatchObject({ messageId: 'receipt-1', index: 0 });
+    await f.release();
+    await f.until(() => f.nativeStates.at(-1)?.image.status === 'ready');
+    expect(f.nativeStates.at(-1)).toMatchObject({ sessionId, selectedId: '1' });
+    expect(f.calls.filter((r) => r.method === 'input.image.read')).toHaveLength(2);
+    await f.nativeAction({ sessionId, type: 'close' });
+    expect(f.host.querySelector('[aria-pressed="true"]')?.getAttribute('aria-label')).toContain(
+      '第 2 张',
+    );
+    await openCurrent();
+    await f.until(() => opens().length === 5);
+    const reopened = f.nativeStates.at(-1)!;
+    expect(reopened.sessionId).not.toBe(sessionId);
+    expect(reopened.selectedId).toBe('1');
+    expect(reopened.items).toHaveLength(3);
+    await f.renderGenerated(3, false);
+    expect(f.nativeClosed).toContain(reopened.sessionId);
+    await f.release();
+    expect(f.nativeStates.at(-1)?.image.status).toBe('loading');
+    expect(f.peak()).toBe(1);
+    expect(f.calls.filter((r) => r.method === 'input.image.read')).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a denied generated original closes its group and retires the exact cached source', async () => {
+  const f = await fixture(true);
+  try {
+    await f.renderGenerated(2);
+    await f.intersect(true);
+    for (let i = 1; i <= 2; i++) {
+      await f.until(() => f.calls.filter((r) => r.method === 'input.image.open').length === i);
+      await f.release();
+    }
+    await f.until(() => f.host.querySelectorAll('.image-gallery-trigger').length === 2);
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('.image-gallery-trigger')!.click(),
+    );
+    await f.until(() => f.calls.filter((r) => r.method === 'input.image.open').length === 3);
+    await f.release();
+    await f.until(() => f.nativeStates.at(-1)?.image.status === 'ready');
+    const sessionId = f.nativeStates.at(-1)!.sessionId;
+    f.denyCode('artifact_scope_denied');
+    await f.nativeAction({ sessionId, type: 'select', id: '1' });
+    await f.until(() => f.nativeClosed.includes(sessionId));
+    expect(f.cached(f.originalRecords[1]!)).toBeUndefined();
+    expect(f.cached(f.originalRecords[0]!)).toBe(f.originalRecords[0]!.blob);
+    expect(f.nativeStates.filter((state) => state.image.status === 'ready')).toHaveLength(1);
+    expect(f.calls.filter((r) => r.method === 'input.image.read')).toHaveLength(2);
   } finally {
     await f.close();
   }

@@ -24,6 +24,23 @@ import { nativeToolDisplayTarget, nativeToolRequestTarget } from '../src/tool-re
 import { nativeMcpServerName } from './mcp-tool-label';
 import { nativeToolImages } from './tool-images';
 
+function receiptImages(execution: Execution) {
+  try {
+    return nativeToolImages(execution);
+  } catch (error) {
+    // A damaged generated attachment must not suppress its receipt or its
+    // neighbours. Grant no preview, and leave the original reader fail-closed.
+    if (
+      execution.definitionId === 'image.generate' &&
+      execution.definitionVersion === '1' &&
+      error instanceof ClientError &&
+      error.code === 'tool_images_invalid'
+    )
+      return [];
+    throw error;
+  }
+}
+
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -1459,7 +1476,10 @@ export function nativeToolMessageFact({
     ...(planReadFile ? { planReadFile: true } : {}),
     ...(planWriteTarget ? { planWriteFile: true } : {}),
     ...(planReviewSkipped ? { planReviewSkipped: true } : {}),
-    ...(result.modelImages !== undefined ? { images: nativeToolImages(execution) } : {}),
+    ...(result.modelImages !== undefined ||
+    (execution.definitionId === 'image.generate' && execution.status === 'succeeded')
+      ? { images: receiptImages(execution) }
+      : {}),
     ...reinspection,
     ...(decisionRefresh ? { decisionRefresh } : {}),
     ...(fileEditBatchMember && execution.status === 'succeeded' && details.code === undefined

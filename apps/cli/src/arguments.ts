@@ -283,7 +283,9 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
   if (command === 'files') {
     const action = words[1] === 'list' ? 'checkpoints' : words[1];
     if (
-      !['checkpoints', 'detail', 'restore', 'lookup', 'continue', 'intents'].includes(action ?? '')
+      !['checkpoints', 'detail', 'restore', 'lookup', 'continue', 'intents', 'images'].includes(
+        action ?? '',
+      )
     )
       fail('file_recovery_action_invalid');
     for (const flag of values.keys())
@@ -300,7 +302,10 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
     if (!sessionId || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId))
       fail('file_recovery_session_required');
     const needsPoint = action === 'detail' || action === 'restore';
-    if (words.length !== (needsPoint ? 4 : 3)) fail('unexpected_positional_argument');
+    const imageName = action === 'images' ? words[3] : undefined;
+    if (imageName !== undefined && !/^image-[a-f0-9]{12}\.png$/.test(imageName))
+      fail('invalid_image_name');
+    if (words.length !== (needsPoint || imageName ? 4 : 3)) fail('unexpected_positional_argument');
     const pointId = needsPoint ? words[3] : undefined;
     if (pointId !== undefined && !/^[a-f0-9]{64}$/.test(pointId))
       fail('file_recovery_point_required');
@@ -322,6 +327,7 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
     return {
       kind: 'files',
       action: action as FileRecoveryCLIArguments['action'],
+      ...(imageName ? { imageName } : {}),
       sessionId,
       ...(pointId ? { pointId } : {}),
       ...(scope ? { scope: scope as 'session' | 'code' | 'both' } : {}),

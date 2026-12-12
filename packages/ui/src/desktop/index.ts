@@ -127,6 +127,7 @@ export {
   type ApplicationConfirmationDialogProps,
   FullPermissionConfirmationDialog,
 } from './FullPermissionConfirmationDialog';
+export { GeneratedImageGalleryContext, useGeneratedImageThumbnail } from './GeneratedImageSwitcher';
 export {
   ImageGallery,
   ImageGalleryHostContext,

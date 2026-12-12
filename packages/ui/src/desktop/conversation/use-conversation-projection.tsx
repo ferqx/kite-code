@@ -4,6 +4,7 @@ import { Fragment, type ReactNode, useMemo } from 'react';
 import {
   ConversationTrace,
   isConversationTraceStep,
+  isImageGenerationTool,
   isImageViewTool,
   isPlanReviewDocument,
   isStandaloneTraceTool,
@@ -14,6 +15,7 @@ import {
 import { NativeButton } from '../components/ui/button';
 import { Collapsible } from '../components/ui/collapsible';
 import { DeferredProcessContent } from '../DeferredProcessContent';
+import { GeneratedImageSwitcher } from '../GeneratedImageSwitcher';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
 import { completedToolActions, ToolActivity, toolTraceTitle } from '../ToolActivity';
@@ -941,9 +943,12 @@ export function useConversationProjection(
           const message = group[0]!;
           const previous = blocks.at(-1);
           if (
-            isConversationTraceStep(message) &&
             previous?.[0] &&
-            isConversationTraceStep(previous[0])
+            ((isConversationTraceStep(message) && isConversationTraceStep(previous[0])) ||
+              (isImageGenerationTool(message) &&
+                isImageGenerationTool(previous[0]) &&
+                message.turnId === previous[0].turnId &&
+                !message.tracePending))
           )
             previous.push(...group);
           else if (!message.tracePending) blocks.push([...group]);
@@ -952,7 +957,9 @@ export function useConversationProjection(
         for (const [index, block] of blocks.entries()) {
           const message = block[0]!;
           const collapsible =
-            message.role !== 'assistant' && message.systemKind !== 'model_connection';
+            message.role !== 'assistant' &&
+            message.systemKind !== 'model_connection' &&
+            !isImageGenerationTool(message);
           const previous = segments.at(-1);
           if (collapsible && previous?.collapsible) previous.blocks.push(block);
           else segments.push({ start: index, blocks: [block], collapsible });
@@ -1083,6 +1090,14 @@ export function useConversationProjection(
         };
         const renderBlock = (block: Message[], index: number) => {
           const first = block[0]!;
+          if (isImageGenerationTool(first))
+            return (
+              <GeneratedImageSwitcher
+                key={first.presentationKey ?? first.id}
+                messages={block}
+                render={(image) => renderGroup([image], 'process')}
+              />
+            );
           if (!isConversationTraceStep(first)) return renderBody(block, first === reply);
           const steps = block.filter((item) => !item.tracePending);
           const tools = steps.filter((item) => item.role === 'tool');

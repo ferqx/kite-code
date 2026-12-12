@@ -276,6 +276,8 @@ export interface Message {
   readonly toolStartOrder?: number;
   /** Count from a verified successful original image Tool receipt, never model-authored text. */
   readonly toolImageCount?: number;
+  /** Renderer-local monotonic time of the first observed image dispatch, for display only. */
+  readonly imageGenerationObservedAt?: number;
   readonly imageSourcesListed?: true;
   /** Host-confirmed display classification; tool aggregation does not require it. */
   readonly presentation?: 'exploration' | 'standalone' | 'hidden';
