@@ -322,17 +322,108 @@ try {
   assert.equal(first.url, `${origin}/one`);
   assert.equal((await inspect()).length, 1);
   assert.ok(first.bounds.width > 100 && first.bounds.height > 100);
-  await address().click();
-  const suggestions = rail.getByRole('listbox', { name: '地址和搜索历史' });
-  const lastAddress = suggestions.getByRole('option', { name: `${origin}/one`, exact: true });
-  await lastAddress.waitFor();
-  await address().press('ArrowDown');
-  const selected = await address().getAttribute('aria-activedescendant');
-  assert.ok(selected && (await lastAddress.getAttribute('id')) === selected);
-  await address().press('Escape');
-  await suggestions.waitFor({ state: 'hidden' });
-  assert.equal(await rail.isVisible(), true);
+  phase = 'native-address-suggestions';
+  const toolbar = rail.locator('.native-browser-toolbar');
+  const toolbarBounds = await toolbar.boundingBox();
+  const nativeAddressList = process.platform === 'win32' || process.platform === 'darwin';
+  // CDP targets a renderer directly and bypasses the native activation
+  // of the Root view when the page previously owned keyboard focus.
+  if (nativeAddressList)
+    await electron.evaluate(() => {
+      const { window, rootView } = globalThis.browserTabsHostFixture;
+      window.focus();
+      rootView.webContents.focus();
+    });
+  const recent = await page.evaluate(async () =>
+    (await window.kiteNative?.browserHistory?.())?.slice(0, 6),
+  );
+  assert.equal(recent?.[0], `${origin}/one`);
   await address().blur();
+  await address().click();
+  const expectSuggestions = async (count: number, active = -1) => {
+    if (!nativeAddressList) return;
+    assert.deepEqual(
+      await electron!.evaluate(
+        async (_api, expected) => {
+          const snapshot = globalThis.browserTabsHostFixture.suggestions;
+          for (let i = 0; i < 100; i++) {
+            if (snapshot.count === expected.count && snapshot.active === expected.active) break;
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          return snapshot;
+        },
+        { count, active },
+      ),
+      { count, active },
+    );
+    assert.equal(await address().evaluate((input) => input.hasAttribute('list')), false);
+  };
+  if (nativeAddressList) {
+    await expectSuggestions(recent!.length);
+    assert.equal(await rail.getByRole('option').first().textContent(), `${origin}/one`);
+    assert.equal(await address().evaluate((input) => input === document.activeElement), true);
+  } else {
+    await page.waitForFunction((value) => {
+      const field = document.querySelector<HTMLInputElement>(
+        '#session-tabs .native-browser-address',
+      );
+      return field === document.activeElement && field?.list?.options[0]?.value === value;
+    }, `${origin}/one`);
+  }
+  assert.deepEqual(await toolbar.boundingBox(), toolbarBounds);
+  assert.deepEqual((await inspect())[0]?.bounds, first.bounds);
+  // Send real key events to Root, also exercising Chromium's fallback picker.
+  const nativeKey = async (key: string) => {
+    await electron!.evaluate((_api, keyCode) => {
+      const root = globalThis.browserTabsHostFixture.rootView.webContents;
+      root.sendInputEvent({ type: 'keyDown', keyCode });
+      root.sendInputEvent({ type: 'keyUp', keyCode });
+    }, key);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  };
+  await nativeKey('Down');
+  await expectSuggestions(recent!.length, 0);
+  await nativeKey('Escape');
+  await expectSuggestions(0);
+  assert.equal(await address().evaluate((node) => node === document.activeElement), true);
+  assert.equal(await rail.isVisible(), true);
+  assert.equal(await address().inputValue(), `${origin}/one`);
+  const beforePick = await electron.evaluate(() => globalThis.browserTabsHostFixture.hits['/one']!);
+  await address().fill('/one');
+  if (nativeAddressList) {
+    await expectSuggestions(1);
+    assert.equal(await address().inputValue(), '/one');
+  } else {
+    await page.waitForFunction(() => {
+      const field = document.querySelector<HTMLInputElement>(
+        '#session-tabs .native-browser-address',
+      );
+      return field?.value === '/one' && field.list?.options.length === 1;
+    });
+  }
+  assert.deepEqual((await inspect())[0]?.bounds, first.bounds);
+  await nativeKey('Down');
+  await expectSuggestions(1, 0);
+  await nativeKey('Enter');
+  await expectSuggestions(0);
+  await page.waitForFunction(
+    (url) =>
+      document.querySelector<HTMLInputElement>('#session-tabs .native-browser-address')?.value ===
+      url,
+    `${origin}/one`,
+  );
+  assert.equal(
+    await electron.evaluate(async (_api, before) => {
+      const { hits } = globalThis.browserTabsHostFixture;
+      for (let i = 0; i < 100 && hits['/one'] === before; i++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      return hits['/one'];
+    }, beforePick),
+    beforePick + 1,
+  );
+  assert.deepEqual(await toolbar.boundingBox(), toolbarBounds);
+  await address().blur();
+  phase = 'browser-scenario';
   if (process.platform === 'win32') {
     await page.locator('.native-browser-viewport[data-native-browser-frame="true"]').waitFor();
     const decorations = await electron.evaluate(() =>

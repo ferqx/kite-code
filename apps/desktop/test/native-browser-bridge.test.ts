@@ -7,9 +7,42 @@ import {
   type NativeBrowserLayout,
   parseNativeBrowserMenuRequest,
   parseNativeBrowserRequest,
+  parseNativeBrowserSuggestions,
   projectNativeBrowserBounds,
   projectNativeBrowserLayout,
 } from '../src/native-browser-bridge';
+
+test('address suggestions accept only bounded history rows, selection and an input anchor', () => {
+  const query = {
+    field: 'address',
+    x: 10,
+    y: 20,
+    width: 480,
+    height: 34,
+    entries: ['a', 'b'],
+    active: -1,
+  };
+  expect(parseNativeBrowserSuggestions(query)).toEqual(query);
+  expect(parseNativeBrowserSuggestions({ field: 'address' })).toEqual({ field: 'address' });
+  for (const extra of [
+    { field: '' },
+    { x: NaN },
+    { y: -1 },
+    { width: 0 },
+    { height: Infinity },
+    { active: 2 },
+    { active: -2 },
+    { active: 0.5 },
+    { entries: [] },
+    { entries: ['a', 'a'] },
+    { entries: ['a'.repeat(2049)] },
+    { entries: ['1', '2', '3', '4', '5', '6', '7'] },
+    { command: 'navigate' },
+  ])
+    expect(() => parseNativeBrowserSuggestions({ ...query, ...extra })).toThrow(
+      'invalid_browser_request',
+    );
+});
 
 test('native frame metadata is bounded paint-only geometry and survives native window projection', () => {
   const panel = {

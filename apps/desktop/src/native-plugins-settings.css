@@ -47,6 +47,10 @@
   pointer-events: none;
 }
 
+.kite-client .desktop-settings .plugin-settings .settings-list-row-trigger {
+  padding: 10px 4px;
+}
+
 .kite-client .desktop-settings .plugin-settings-installed .settings-list-row-trigger {
   grid-template-columns: auto minmax(0, 1fr) auto;
   padding-block: 12px;
@@ -595,7 +599,6 @@
 .kite-client .desktop-settings .mcp-settings-embedded .settings-list-row-trigger {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
-  padding: 10px 4px;
 }
 
 .mcp-settings-embedded .settings-list-row-status {

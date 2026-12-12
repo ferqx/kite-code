@@ -14,6 +14,7 @@ import {
 import { nativeBrowserHistory } from '../electron/browser-history';
 import { desktopContentSecurityPolicy } from '../electron/development';
 import { registerNativeExternalLinks } from '../electron/external-links';
+import { macosAddressPopup } from '../electron/macos-address-popup';
 import { registerNativeBrowserIpc } from '../electron/native-browser';
 import type { NativeFrameObservation } from '../electron/native-frame-readiness';
 import {
@@ -21,7 +22,9 @@ import {
   getNativeRootView,
   type NativeRootWindow,
 } from '../electron/native-root-window';
+import { loadWindowsAccess } from '../electron/windows-access';
 
+declare const __KITE_TEST_ADDRESS_ASSET__: { relativePath: string; sha256: string } | null;
 const directory = resolve(process.argv.at(-1)!);
 // Match Native renderer/Main's platform and material CSS branches.
 const platform =
@@ -42,6 +45,7 @@ declare global {
     hits: Record<string, number>;
     frameSamples: Map<number, FrameSample>;
     externalUrls: string[];
+    suggestions: { count: number; active: number };
     forwardExternal: boolean;
     recoverEnginePage: boolean;
     releaseSlowDocuments(): void;
@@ -160,6 +164,14 @@ void app.whenReady().then(async () => {
   // The renderer supplies explicit Root-local draft owners. No Core selection
   // or Agent page/control authority is fabricated for this manual fixture.
   const frameSamples = new Map<number, FrameSample>();
+  const suggestions = { count: 0, active: -1 };
+  const popup =
+    process.platform === 'win32' && __KITE_TEST_ADDRESS_ASSET__
+      ? loadWindowsAccess({
+          path: join(directory, __KITE_TEST_ADDRESS_ASSET__.relativePath),
+          sha256: __KITE_TEST_ADDRESS_ASSET__.sha256,
+        }).addressSuggestions
+      : macosAddressPopup(directory, __KITE_TEST_ADDRESS_ASSET__);
   registerNativeBrowserIpc({
     ipcMain,
     window,
@@ -175,6 +187,14 @@ void app.whenReady().then(async () => {
       sample.recent.push(event);
     },
     addressHistory: nativeBrowserHistory(join(app.getPath('userData'), 'browser-history')),
+    addressSuggestions: popup
+      ? (handle, ...args) => {
+          const visible = popup(handle, ...args);
+          suggestions.count = visible && args[0] ? args[0].entries.length : 0;
+          suggestions.active = visible && args[0] ? args[0].active : -1;
+          return visible;
+        }
+      : undefined,
   });
   const externalUrls: string[] = [];
   registerNativeExternalLinks(window, `${origin}/`, async (url) => {
@@ -191,6 +211,7 @@ void app.whenReady().then(async () => {
     hits,
     externalUrls,
     frameSamples,
+    suggestions,
     forwardExternal: false,
     recoverEnginePage: false,
     releaseSlowDocuments() {

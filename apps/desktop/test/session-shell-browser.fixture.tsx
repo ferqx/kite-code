@@ -309,6 +309,18 @@ if (settingsGeometry) {
   const request = control.bridge.request.bind(control.bridge);
   control.bridge.request = async (input) => {
     if (input.method === 'scheduled.list') return { kind: 'scheduled.tasks', tasks: [], runs: [] };
+    if (input.method === 'directory') {
+      const result = await request(input);
+      return result && 'workspaces' in result ? { ...result, canConfigureWorktrees: true } : result;
+    }
+    if (input.method === 'settings.general.worktree.read') {
+      return {
+        kind: 'settings.general.worktree',
+        storeId: 'store',
+        customDirectory: null,
+        defaultDirectory: '/profile/worktrees',
+      };
+    }
     if (input.method === 'settings.general.shell.read')
       return {
         kind: 'settings.general.shell',

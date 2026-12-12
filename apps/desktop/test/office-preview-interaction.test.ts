@@ -399,7 +399,7 @@ test('selection request and thumbnail chrome share client theme tokens without c
     .map((style) => style.textContent)
     .join('\n');
   for (const rule of [
-    '--office-card: light-dark(#fff, #222)',
+    '--office-card: light-dark(#fff, #242424)',
     'var(--office-hover)',
     'var(--office-pressed)',
     ':focus-visible',
@@ -634,7 +634,7 @@ test('unmapped Word page still supports original text-range requests, and comple
 });
 
 test('Word thumbnail paper retains author or wrapper backing on both light and dark rails without changing the source', () => {
-  for (const railColor of ['rgb(250, 250, 250)', 'rgb(24, 24, 24)'])
+  for (const railColor of ['rgb(255, 255, 255)', 'rgb(250, 250, 250)', 'rgb(29, 29, 29)'])
     for (const variant of ['wrapper', 'author', 'black', 'fallback']) {
       let html = wordPagesHtml(1);
       const paper =

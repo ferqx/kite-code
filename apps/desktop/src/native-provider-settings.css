@@ -381,7 +381,7 @@
   .provider-field
   :is(input, textarea)::placeholder {
   color: var(--muted-foreground);
-  opacity: 0.75;
+  opacity: 1;
 }
 .kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-field-help,
 .kite-client .desktop-settings :is(.provider-settings, .catalogue-settings) .provider-field-error {
@@ -1022,11 +1022,13 @@
 }
 .kite-client .desktop-settings .settings-content .settings-model-search {
   min-width: 0;
+  background: transparent;
 }
 .kite-client .desktop-settings .connection-models-popover .connection-models-search {
   flex: none;
   width: auto;
   margin: 3px 3px 8px;
+  background: transparent;
 }
 .kite-client .desktop-settings .connection-models-popover .connection-models-scroll {
   display: flex;

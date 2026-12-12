@@ -44,7 +44,7 @@ export function ImageGalleryDetail(props: {
   sourceWidth: number;
   sourceHeight: number;
   overviewEdge: number;
-  viewport: HTMLDivElement | null;
+  viewport: HTMLElement | null;
   geometryKey: string;
   value?: ImageGalleryDetailValue;
   demand(region: ImageGalleryRegion | null): void;

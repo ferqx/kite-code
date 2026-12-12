@@ -988,6 +988,20 @@ test('preparation only reads known canonical projects and user models; closed IP
   }
 });
 
+test('initializing a repository names a branch without a usable first commit', async () => {
+  const f = fixture();
+  try {
+    execFileSync('git', ['init', '-b', 'main'], { cwd: f.root });
+    await f.ready();
+    expect(
+      await f.caller.invoke({ method: 'conversation.branch', generation: 1, workspaceId: 'w' }),
+    ).toMatchObject({ repository: true, hasHead: false, current: 'main', branches: [] });
+    expect(f.counts()).toMatchObject({ creates: 0, starts: 0 });
+  } finally {
+    await f.close();
+  }
+});
+
 test('migrated Git leaf reads real branches and switches only at first send with no active work or dirty files', async () => {
   const f = fixture();
   const git = (...args: string[]) =>
@@ -1007,7 +1021,12 @@ test('migrated Git leaf reads real branches and switches only at first send with
     await f.ready();
     expect(
       await f.caller.invoke({ method: 'conversation.branch', generation: 1, workspaceId: 'w' }),
-    ).toMatchObject({ repository: true, current: 'main', branches: ['dev', 'main'] });
+    ).toMatchObject({
+      repository: true,
+      hasHead: true,
+      current: 'main',
+      branches: ['dev', 'main'],
+    });
     expect(git('branch', '--show-current')).toBe('main');
     expect(f.counts()).toMatchObject({ creates: 0, starts: 0 });
     f.active(true);

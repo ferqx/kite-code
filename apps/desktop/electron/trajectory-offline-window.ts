@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
 import { nativeTrajectoryOfflineFileChannel } from '../src/native-trajectory-file-bridge';
 import { type DesktopDevelopment, desktopContentSecurityPolicy } from './development';
+import { solidWindowColor } from './native-window-appearance';
 import { registerNativeTrajectoryFileIpc } from './trajectory-file-ipc';
 import { NativeTrajectoryFiles } from './trajectory-files';
 
@@ -25,7 +26,7 @@ export function createTrajectoryOfflineWindow(input: {
     minWidth: 640,
     minHeight: 480,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#191919' : '#fafafa',
+    backgroundColor: solidWindowColor(nativeTheme.shouldUseDarkColors),
     webPreferences: {
       preload: join(app.getAppPath(), 'trajectory-preload.cjs'),
       partition: `kite-trajectory-${randomUUID()}`,

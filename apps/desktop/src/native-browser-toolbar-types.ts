@@ -1,3 +1,5 @@
+import type { NativeBrowserBridge } from './native-browser-bridge';
+
 /** Root CSS coordinates for a finite native menu anchor. */
 export interface NativeBrowserMenuRect {
   readonly x: number;
@@ -44,6 +46,7 @@ export type NativeBrowserControlAction = {
 /** Local presentation props; callbacks remain in the owning Root. */
 export interface NativeBrowserToolbarProps {
   readonly data: NativeBrowserToolbarPresentation;
+  readonly addressPopup?: NativeBrowserBridge['browserSuggestions'];
   readonly dispatch: (action: NativeBrowserToolbarAction) => void;
 }
 export interface NativeBrowserControlProps {

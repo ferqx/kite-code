@@ -87,7 +87,11 @@ async function checkFileReference(page: import('playwright').Page, width: number
       };
     });
   const underline = { line: 'underline', style: 'dashed', thickness: '0.65px', softened: true };
-  const checkFileLinkStyles = async (theme: string) => {
+  const linkColor = { light: 'rgb(20, 95, 186)', dark: 'rgb(123, 182, 250)' };
+  const checkFileLinkStyles = async (theme: 'light' | 'dark') => {
+    const web = page.locator('a[href="https://example.com/markdown"]').first();
+    assert.equal(await web.evaluate((node) => getComputedStyle(node).color), linkColor[theme]);
+    assert.equal((await checkUnderline(web)).line, 'underline');
     for (const [target, kind] of [
       [plainLink, 'code'],
       [namedLink, 'code'],
@@ -99,6 +103,14 @@ async function checkFileReference(page: import('playwright').Page, width: number
       const icon = target.locator('svg.file-reference-icon');
       assert.equal(await icon.getAttribute('data-file-kind'), kind);
       assert.equal(await icon.getAttribute('aria-hidden'), 'true');
+      assert.equal(await target.evaluate((node) => getComputedStyle(node).color), linkColor[theme]);
+      assert.deepEqual(
+        await icon.evaluate((node) => {
+          const { width, height } = node.getBoundingClientRect();
+          return [width, height];
+        }),
+        [14, 14],
+      );
       assert.equal((await checkUnderline(target)).line, 'none');
       await icon.hover();
       assert.deepEqual(await checkUnderline(target), underline);
@@ -127,7 +139,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
           return total + weight * linear;
         }, 0);
       };
-      const surfaces = ['--background', '--composer-background'].map((property) =>
+      const surfaces = ['--background', '--field-background'].map((property) =>
         luminance(getComputedStyle(node).getPropertyValue(property).trim()),
       );
       const foreground = luminance(color);
@@ -158,7 +170,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
   const original = await link.elementHandle();
   assert.match((await region.textContent()) ?? '', /^同一文件（.*）与 .*waitMs: 0。$/);
   assert.deepEqual(await visibility(), {
-    color: 'rgb(36, 79, 138)',
+    color: linkColor.light,
     textDecorationLine: 'none',
     textDecorationStyle: 'dashed',
     fits: true,
@@ -220,7 +232,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
   await page.getByRole('button', { name: '切换主题', exact: true }).click();
   await checkFileLinkStyles('dark');
   assert.deepEqual(await visibility(), {
-    color: 'rgb(101, 153, 227)',
+    color: linkColor.dark,
     textDecorationLine: 'none',
     textDecorationStyle: 'dashed',
     fits: true,
@@ -229,7 +241,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
   });
   assert.equal(
     await noteTitle.evaluate((node) => getComputedStyle(node).color),
-    'rgb(101, 153, 227)',
+    'rgb(148, 180, 224)',
   );
   await region.screenshot({ path: path.join(artifact, `file-reference-dark-${width}.png`) });
   await link.hover();
@@ -671,7 +683,7 @@ if (process.argv.includes('--serve')) {
           .locator('.katex')
           .first()
           .evaluate((node) => getComputedStyle(node).color),
-        'rgb(237, 237, 237)',
+        'rgb(224, 224, 224)',
       );
       await page.waitForFunction(
         (previous) =>

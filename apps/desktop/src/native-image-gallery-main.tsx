@@ -5,6 +5,10 @@ import './native-tailwind.css';
 import '@kite-ai/ui/desktop/style.css';
 import './native-global-dialog.css';
 
+if (/Macintosh|Mac OS X/i.test(navigator.userAgent))
+  document.documentElement.dataset.platform = 'macos';
+else if (/Windows/i.test(navigator.userAgent))
+  document.documentElement.dataset.platform = 'windows';
 installNativeInputModality(document);
 createRoot(document.getElementById('root')!).render(
   <NativeImageGalleryViewer bridge={window.kiteImageGalleryViewer} />,

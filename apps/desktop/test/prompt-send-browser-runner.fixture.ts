@@ -562,14 +562,15 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
     await picker.waitFor({ state: 'detached' });
     await input.fill('首条消息失败后保留的草稿');
     await page.locator('.composer-action:not([disabled])').waitFor();
+    const sessionRows = page.locator('.session-row');
+    const before = await sessionRows.allTextContents();
     await input.press('Enter');
     await loading.waitFor();
     assert.equal(await alert.count(), 0);
-    const sessionRows = page.locator('.session-row');
-    const before = await sessionRows.count();
+    assert.equal(await sessionRows.count(), before.length + 1);
     await page.evaluate(() => window.promptSendFixture.publishFirstPreparation());
     await page.locator('.message.user.sending').waitFor();
-    assert.equal(await sessionRows.count(), before);
+    assert.equal(await sessionRows.count(), before.length + 1);
     assert.equal(await input.getAttribute('aria-label'), '新对话草稿');
     await page.evaluate(() => window.promptSendFixture.rejectFirst());
     await alert.waitFor();
@@ -579,7 +580,7 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
     assert.equal(await page.locator('.message.user').count(), 0);
     assert.equal(await transcriptNotices.count(), 0);
     assert.equal(await promptText(input), '首条消息失败后保留的草稿');
-    assert.equal(await sessionRows.count(), before);
+    assert.deepEqual(await sessionRows.allTextContents(), before);
     await page.screenshot({ path: path.join(artifact, `${theme}-${width}-first-failure.png`) });
     await page.getByRole('button', { name: 'Session B', exact: true }).click();
     await alert.waitFor({ state: 'detached' });
@@ -776,7 +777,19 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
         [...new Set(frames.map((frame) => frame.preparationPage))],
         first ? [true, false] : [false],
       );
-      assert.ok(frames.every((frame) => frame.header === !frame.preparationPage));
+      // The provisional title appears with the first user message, before selection settles.
+      assert.ok(
+        frames.every(
+          (frame) => frame.header === (!frame.preparationPage || frame.userMessages === 1),
+        ),
+      );
+      if (first) {
+        assert.equal(frames[0]!.header, false);
+        assert.ok(frames.some((frame) => frame.preparationPage && frame.header));
+        assert.ok(
+          frames.slice(frames.findIndex((frame) => frame.header)).every((frame) => frame.header),
+        );
+      }
       const firstVisibleFrame = frames.find((frame) => frame.submittedVisible);
       assert.equal(
         firstVisibleFrame?.value,
@@ -809,7 +822,10 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
         'keyboard sending retains input focus through acknowledgement and history',
       );
       assert.equal(new Set(frames.map((frame) => frame.border)).size, 1, 'no focus-border flash');
-      assert.equal(new Set(frames.map((frame) => frame.shadow)).size, 1, 'no focus-ring flash');
+      assert.ok(
+        frames.every((frame) => frame.shadow === 'none'),
+        'no composer shadow or focus ring',
+      );
       await page.screenshot({
         path: path.join(
           artifact,

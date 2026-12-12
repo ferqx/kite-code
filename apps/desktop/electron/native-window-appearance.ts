@@ -15,7 +15,7 @@ export function selectWindowMaterial(
 }
 
 export function solidWindowColor(dark: boolean): string {
-  return dark ? '#191919' : '#fafafa';
+  return dark ? '#1d1d1d' : '#ffffff';
 }
 
 const windowsAppearanceMessages = [

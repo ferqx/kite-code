@@ -31,6 +31,7 @@ import {
   isNativeBrowserState,
   type NativeBrowserBridge,
   type NativeBrowserReply,
+  type NativeBrowserSuggestionsRequest,
   nativeBrowserChannel,
   nativeBrowserEventChannel,
   nativeBrowserHistoryChannel,
@@ -38,6 +39,7 @@ import {
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
   nativeBrowserPresentationChannel,
+  nativeBrowserSuggestionsChannel,
 } from '../src/native-browser-bridge';
 import {
   nativeDraftFlushChannel,
@@ -313,6 +315,21 @@ const bridge: NativeBridge &
         throw Error('invalid_native_reply');
       if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });
       return reply.value;
+    },
+  }),
+  ...((process.platform === 'win32' || process.platform === 'darwin') && {
+    async browserSuggestions(request: NativeBrowserSuggestionsRequest) {
+      const result: unknown = await ipcRenderer.invoke(nativeBrowserSuggestionsChannel, request);
+      if (result === null || result === 'unavailable') return result;
+      if (
+        'entries' in request &&
+        typeof result === 'number' &&
+        Number.isInteger(result) &&
+        result >= 0 &&
+        result < request.entries.length
+      )
+        return result;
+      throw Error('invalid_browser_suggestion');
     },
   }),
   async browserHistory() {

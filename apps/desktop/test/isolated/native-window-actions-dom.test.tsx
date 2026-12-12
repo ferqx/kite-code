@@ -147,12 +147,14 @@ test('actual Native page retains window actions and connects Windows menus to th
     });
   try {
     await act(async () => root.render(<NativeDesktop nativeWindow />));
-    const header = host.querySelector('.session-header')!,
-      sidebar = host.querySelector('.sidebar-header')!,
+    const sidebar = host.querySelector('.sidebar-header')!,
+      mark = sidebar.querySelector('.brand > svg')!,
       draft = host.querySelector<HTMLElement>('[role="textbox"][aria-label="新对话草稿"]')!;
-    expect(header).not.toBeNull();
-    expect(header.parentElement?.closest('.native-window-titlebar')).not.toBeNull();
-    expect(host.querySelector('.client-main-panel .session-header')).toBeNull();
+    // A fresh conversation has no session title. The brand shares the sidebar drag region.
+    expect(host.querySelector('.native-window-titlebar .native-window-session')).not.toBeNull();
+    expect(host.querySelector('.session-header')).toBeNull();
+    expect(host.querySelector('.new-conversation-welcome .welcome-kite')).not.toBeNull();
+    expect(mark.getAttribute('aria-hidden')).toBe('true');
     expect(
       host
         .querySelector<HTMLDivElement>('.client-main-panel')
@@ -162,16 +164,16 @@ test('actual Native page retains window actions and connects Windows menus to th
     expect(dom.window.document.querySelector('.native-toast')).toBeNull();
     expect(promptValue(draft)).toBe('原草稿\n雪🙂');
     const before = calls.length;
-    await down(header, 1);
-    await down(header, 2, 2);
-    await down(header, 3);
+    await down(mark, 1);
+    await down(mark, 2, 2);
+    await down(mark, 3);
     await down(host.querySelector('button[aria-label="收起侧栏"]')!, 2);
     expect(zooms).toBe(0);
-    await down(header, 2);
+    await down(mark, 2);
     await down(sidebar, 2);
     expect(zooms).toBe(2);
     fail = true;
-    await down(header, 2);
+    await down(mark, 2);
     expect(zooms).toBe(3);
     expect(dom.window.document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(
@@ -184,7 +186,7 @@ test('actual Native page retains window actions and connects Windows menus to th
     );
     for (const cause of [Error('private detail\n at internal/path'), null]) {
       failure = cause;
-      await down(header, 2);
+      await down(mark, 2);
       const text = dom.window.document.querySelector('.native-toast [role="status"]')?.textContent;
       expect(text).toContain('调整窗口大小遇到问题，请先查看当前状态。');
       expect(text).not.toContain('结果');
@@ -267,7 +269,7 @@ test('actual Native page retains window actions and connects Windows menus to th
     pendingZoom = new Promise<void>((_resolve, reject) => {
       rejectZoom = reject;
     });
-    await down(header, 2);
+    await down(mark, 2);
     expect(zooms).toBe(6);
     await act(async () => menuAction!('settings'));
     const settings = dom.window.document.querySelector<HTMLElement>('.desktop-settings-dialog')!;

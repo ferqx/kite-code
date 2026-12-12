@@ -354,6 +354,8 @@ export type NativeBranchFacts = {
   storeId: string;
   workspaceId: string;
   repository: boolean;
+  /** A Git repository may have a symbolic branch name before HEAD resolves to a commit. */
+  hasHead?: boolean;
   worktreeAvailable?: boolean;
   current?: string;
   branches: readonly string[];

@@ -298,7 +298,7 @@ test('viewport DPR and zoom request bounded quality, with first-frame label and 
   expect(displayed()).toBe(oldImage);
   expect(document.querySelector('.image-gallery-status')).toBeNull();
   await decode();
-  expect(document.querySelector('.image-gallery-zoom-reset')?.textContent).toBe('14%');
+  expect(document.querySelector('.image-gallery-scale-label')?.textContent).toBe('14%');
   expect(viewport.scrollLeft).toBe(23);
   expect(viewport.scrollTop).toBe(45);
   expect(document.querySelector<HTMLElement>('.image-gallery-stage')!.style.width).toBe('1125px');
@@ -357,7 +357,7 @@ test('oriented-source ROI follows native-size scrolling, aborts immediately, kee
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[aria-label="原始大小"]')!.click(),
   );
-  expect(document.querySelector('.image-gallery-zoom-reset')?.textContent).toBe('100%');
+  expect(document.querySelector('.image-gallery-scale-label')?.textContent).toBe('100%');
   await act(async () => new Promise((resolve) => setTimeout(resolve, 170)));
   const request = actions.filter((action) => action.type === 'detail' && action.region).at(-1)!;
   if (request.type !== 'detail' || !request.region) throw Error('detail');

@@ -40,6 +40,13 @@ test('native builds retain fixed renderer entries while development uses only Vi
     ]) {
       const output = join(temporary, development ? 'development' : 'ordinary');
       await buildNativeDesktop(assets, output, { development });
+      const addressAddon = join(output, 'macos-address-popup.node');
+      expect(existsSync(addressAddon)).toBe(process.platform === 'darwin');
+      if (process.platform === 'darwin') {
+        const main = readFileSync(join(output, 'main.cjs'), 'utf8');
+        expect(main).toContain(hash(addressAddon));
+        expect(existsSync(join(output, 'macos-address-popup.LICENSE'))).toBe(true);
+      }
       for (const file of [
         'main.cjs',
         'git-worker.cjs',

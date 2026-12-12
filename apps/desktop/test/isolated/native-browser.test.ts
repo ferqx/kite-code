@@ -7,6 +7,8 @@ import react from '@vitejs/plugin-react';
 import { build } from 'vite';
 import { ensureWindowsElectronPermissions } from '../../../../scripts/development/windows-electron-permissions';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { buildMacosAddressPopup } from '../../scripts/build-macos-address-popup';
+import { buildWindowsAccess } from '../../scripts/build-windows-access';
 import { prepareMacosElectronRuntime } from '../../scripts/macos-electron-runtime';
 
 // Hosted runners get more time for the whole scenario. Stage assertions keep their limits.
@@ -39,6 +41,12 @@ async function prepareFixture() {
         })
       : { executable: installed, resize: null };
   stage('prepare-electron-done');
+  const addressAsset =
+    process.platform === 'darwin'
+      ? buildMacosAddressPopup(directory)
+      : process.platform === 'win32'
+        ? await buildWindowsAccess(directory)
+        : null;
   const mainEntry = join(directory, 'browser-main.ts');
   writeFileSync(
     mainEntry,
@@ -87,6 +95,7 @@ async function prepareFixture() {
       target: 'node',
       format,
       external: ['electron', 'playwright'],
+      define: { __KITE_TEST_ADDRESS_ASSET__: JSON.stringify(addressAsset) },
     });
     if (!built.success) throw new AggregateError(built.logs, 'browser_fixture_build_failed');
     stage(`bundle-${output}-done`);

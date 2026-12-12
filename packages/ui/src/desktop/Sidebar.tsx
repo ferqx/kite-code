@@ -705,8 +705,21 @@ function SessionList({
   sessions: readonly SessionSummary[];
   children?: ReactNode;
 }) {
+  const list = useRef<HTMLElement>(null);
+  const lastOrder = useRef(sessions);
+  useLayoutEffect(() => {
+    const previous = lastOrder.current;
+    lastOrder.current = sessions;
+    // Moving a keyed row can restart its animation before animationstart fires.
+    // Rejoin the document timeline before paint without remounting the spinner.
+    if (!sessions.some((item, index) => item.sessionId !== previous[index]?.sessionId)) return;
+    list.current
+      ?.querySelectorAll<HTMLSpanElement>('.session-row [data-slot="spinner"]')
+      .forEach(synchronizeSessionSpinner);
+  }, [sessions]);
   return (
     <SidebarNavigationList
+      ref={list}
       aria-label={label}
       aria-busy={busy || undefined}
       onKeyDown={navigateSessionRows}

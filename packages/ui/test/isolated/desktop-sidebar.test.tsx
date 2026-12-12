@@ -693,7 +693,7 @@ test('the summary uses the undivided main width to dock and respects manual togg
   const resizeView = async (nextWidth: number) => {
     width = nextWidth;
     await act(() => {
-      const element = sessionView();
+      const element = document.querySelector<HTMLElement>('.client-main-panel')!;
       TestResizeObserver.observed.get(element)?.(
         [
           { target: element, contentRect: new dom.window.DOMRect(0, 0, width, 800) },
@@ -708,7 +708,6 @@ test('the summary uses the undivided main width to dock and respects manual togg
     expect(panel.dataset.environmentMode).toBe('docked');
     expect(summaryClose()).not.toBeNull();
     expect(panel.style.getPropertyValue('--environment-width')).toBe('320px');
-    expect(panel.style.getPropertyValue('--environment-overlay-block-start')).toBe('48px');
     const originalCard = document.querySelector('.environment-information');
     await render({ environmentInformation: card('已读取会话摘要') });
     expect(document.querySelector('.environment-information')).toBe(originalCard);
@@ -726,6 +725,7 @@ test('the summary uses the undivided main width to dock and respects manual togg
     expect(panel.dataset.environmentMode).toBe('closed');
     await click('显示会话摘要');
     expect(panel.dataset.environmentMode).toBe('overlay');
+    expect(panel.style.getPropertyValue('--environment-overlay-block-start')).toBe('48px');
     expect(summaryClose()).toBeNull();
     await click('隐藏会话摘要');
     expect(panel.dataset.environmentMode).toBe('closed');
@@ -767,6 +767,8 @@ test('the session summary ends at the actual composer top as the composer change
   } satisfies Partial<SessionPageProps>;
   await render(props);
   const panel = document.querySelector<HTMLElement>('.client-main-panel')!;
+  await click('显示会话摘要');
+  expect(panel.dataset.environmentMode).toBe('overlay');
   const footer = panel.querySelector<HTMLElement>('.conversation-footer')!;
   const composer = footer.querySelector<HTMLFormElement>('form.composer')!;
   const inset = () => panel.style.getPropertyValue('--conversation-composer-top-inset');

@@ -6,7 +6,7 @@ import {
   type OutputLibraryItem,
   outputLibraryFileKey,
 } from '@kite-ai/ui/desktop';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge } from './native-bridge';
 import { outputLibraryImageMediaType } from './output-files-bridge';
 import { OutputLibraryThumbnailCache } from './output-library-thumbnail-cache';
@@ -17,8 +17,10 @@ export type LibraryView = {
   category: OutputLibraryCategory;
 };
 
+type LibraryQuery = LibraryView & { scope: string };
+
 type LibraryContents = {
-  query: string;
+  query: LibraryQuery;
   revision: number;
   items: OutputLibraryItem[];
 };
@@ -127,8 +129,9 @@ export function NativeOutputLibrary(props: {
   const { bridge, generation, storeId, revision, available, view } = props;
   const { category } = view;
   const search = view.search.trim();
-  const query = JSON.stringify([generation, storeId, category, search]);
   const scope = JSON.stringify([generation, storeId]);
+  // A → B → A still needs a fresh admission for the final A.
+  const query = useMemo(() => ({ scope, category, search }), [scope, category, search]);
   const scrollport = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Cache belongs to this bridge, generation and Store.
   const thumbnailCache = useMemo(() => new OutputLibraryThumbnailCache(), [bridge, scope]);
@@ -137,17 +140,26 @@ export function NativeOutputLibrary(props: {
   const [pendingActions, setPendingActions] = useState<ReadonlySet<string>>(new Set());
   const [removed, setRemoved] = useState<{ scope: string; keys: ReadonlySet<string> }>();
   const [failure, setFailure] = useState<{
-    query: string;
+    query: LibraryQuery;
     revision: number;
     attempt: number;
   }>();
   const [retry, setRetry] = useState(0);
   const [contents, setContents] = useState<LibraryContents>();
-  const loadedQuery = useRef<string | undefined>(undefined);
-  const visible = available && contents?.query === query ? contents : undefined;
+  const loadedQuery = useRef<LibraryQuery | undefined>(undefined);
+  const current = available && contents?.query === query ? contents : undefined;
   const failed = failure?.query === query && failure.revision === revision;
   const retrying = failed && failure.attempt !== retry;
-  const busy = available && (retrying || (!failed && visible?.revision !== revision));
+  const busy = available && (retrying || (!failed && current?.revision !== revision));
+  // A completed page is a read-only placeholder only within the same live connection.
+  const visible =
+    current ?? (available && !failed && contents?.query.scope === scope ? contents : undefined);
+  const stale = !!visible && !current;
+  const displayedQuery = visible?.query;
+
+  useLayoutEffect(() => {
+    if (scrollport.current && displayedQuery) scrollport.current.scrollTop = 0;
+  }, [displayedQuery]);
 
   useEffect(() => {
     if (!available) thumbnailCache.clear();
@@ -225,7 +237,8 @@ export function NativeOutputLibrary(props: {
   async function runFileAction(file: OutputLibraryItem, action: 'save' | 'remove') {
     const key = outputLibraryFileKey(file);
     const actionKey = JSON.stringify([scope, key]);
-    if (!available || currentScope.current !== scope || actions.current.has(actionKey)) return;
+    if (!available || stale || currentScope.current !== scope || actions.current.has(actionKey))
+      return;
     actions.current.add(actionKey);
     setPendingActions((value) => new Set(value).add(key));
     const { storeId, sessionId, fileId, locator } = file;
@@ -283,7 +296,6 @@ export function NativeOutputLibrary(props: {
 
   function changeView(value: LibraryView) {
     if (value.search === view.search && value.category === view.category) return;
-    if (scrollport.current) scrollport.current.scrollTop = 0;
     props.onView(value);
   }
 
@@ -312,21 +324,24 @@ export function NativeOutputLibrary(props: {
         重试
       </Button>
     </>
-  ) : !busy && !items.length ? (
-    <p role="status">
-      {search || category !== 'all' ? '没有符合条件的资料。' : '会话产出的文件和图片会显示在这里。'}
-    </p>
   ) : undefined;
   return (
     <OutputLibrary
       {...view}
       activeFile={props.activeFile}
       scrollRef={scrollport}
-      items={items}
+      results={
+        visible && {
+          items,
+          filtered: !!visible.query.search || visible.query.category !== 'all',
+          stale,
+        }
+      }
       busy={busy}
       notice={notice}
       onSearch={(value) => changeView({ ...view, search: value })}
       onCategory={(value) => changeView({ ...view, category: value })}
+      onClearFilters={() => changeView({ search: '', category: 'all' })}
       onOpen={props.onOpen}
       pendingActions={pendingActions}
       onFileAction={(file, action) => void runFileAction(file, action)}

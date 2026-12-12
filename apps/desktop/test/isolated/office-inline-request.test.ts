@@ -173,29 +173,19 @@ test('isolated Office IPC rejects hidden generic attachments and ordinary draft 
 });
 
 // The sandbox cannot load app styles or fonts. Pin its small static palette to the
-// actual shared light tokens and the desktop content-frame dark overrides.
+// shared desktop tokens in both color schemes.
 test('isolated Office chrome follows the client palette and platform font without external assets', () => {
   const shared = readFileSync(
     new URL('../../../../packages/ui/src/desktop/style.css', import.meta.url),
     'utf8',
   );
-  const desktop = readFileSync(
-    new URL('../../src/native-content-theme.css', import.meta.url),
-    'utf8',
-  );
+  const dark = shared.slice(shared.indexOf('[data-theme="dark"] {'));
   const value = (css: string, name: string) =>
     css.match(new RegExp(`--${name}:\\s*([^;]+);`))![1]!.trim();
-  const dark = desktop.slice(
-    desktop.indexOf('[data-theme="dark"] .kite-client .client-content-frame'),
-  );
-  const darkValue = (name: string) => {
-    const declaration = value(dark, name);
-    const reference = /^var\(--([\w-]+)\)$/.exec(declaration);
-    return reference ? value(desktop, reference[1]!) : declaration;
-  };
   for (const [office, client] of [
     ['background', 'background'],
     ['card', 'card'],
+    ['composer', 'field-background'],
     ['foreground', 'foreground'],
     ['muted', 'muted-foreground'],
     ['border', 'border'],
@@ -209,25 +199,20 @@ test('isolated Office chrome follows the client palette and platform font withou
         ': light-dark(' +
         value(shared, client!) +
         ', ' +
-        darkValue(client!) +
+        value(dark, client!) +
         ')',
     );
   }
-  expect(officeChromeCss).toContain(
-    '--office-composer: light-dark(' +
-      value(shared, 'card') +
-      ', ' +
-      darkValue('composer-background') +
-      ')',
+  expect(officeRequestHtml).toContain('background:var(--office-composer)');
+  expect(officeRequestHtml).not.toMatch(
+    /\.request\{[^}]*(?:box-shadow|border:)|\.request:focus-within/,
   );
-  expect(officeChromeCss).toContain(
-    '--office-composer-border: light-dark(' +
-      value(shared, 'composer-border-color') +
-      ', ' +
-      darkValue('composer-border-color') +
-      ')',
+  const fonts = readFileSync(
+    new URL('../../../../packages/ui/src/desktop/fonts.css', import.meta.url),
+    'utf8',
   );
-  expect(officeChromeCss).toContain(`--office-font: ${value(shared, 'font-ui')};`);
+  expect(officeChromeCss).toContain(`--font-ui: ${value(fonts, 'font-ui')};`);
+  expect(officeChromeCss).toContain('--office-font: var(--font-ui);');
   expect(officeChromeCss).toContain('prefers-color-scheme: dark');
   expect(officeRequestHtml).not.toMatch(/<script|<link|url\(/i);
   expect(officeRequestHtml).toContain(`border-radius:${value(shared, 'radius')}`);
@@ -238,7 +223,7 @@ test('isolated Office chrome follows the client palette and platform font withou
     'button:focus-visible',
     'button:disabled',
     'prefers-reduced-motion',
-    '.request:focus-within',
+    'forced-colors:active',
   ])
     expect(officeRequestHtml).toContain(rule);
   expect(officeRequestHtml).not.toContain('#4b8df8');

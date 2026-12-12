@@ -32,6 +32,14 @@ export function measureControlAlignment(controls: Locator) {
   });
 }
 
+async function openSettingsCategory(page: Page, name: string) {
+  const rail = page.locator('.native-settings-rail');
+  await rail.waitFor({ state: 'attached' });
+  if (!(await rail.isVisible()))
+    await page.locator('.native-settings-back[data-back-to="categories"]').click();
+  await rail.getByRole('button', { name, exact: true }).click();
+}
+
 async function openPluginMcpAdd(page: import('playwright').Page) {
   await page
     .locator('.plugin-settings > .native-settings-heading')
@@ -82,20 +90,29 @@ export async function verifyComposerHandoff(browser: Browser, url: string, artif
       const readComposerStyle = () =>
         composer.evaluate((element) => {
           const style = getComputedStyle(element);
-          return [style.boxShadow, style.borderTopWidth, style.borderTopColor];
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return {
+            shadow: style.boxShadow,
+            editorShadow: getComputedStyle(element.querySelector('.prompt-editor')!).boxShadow,
+            outline: style.outlineStyle,
+            borderWidth: style.borderWidth,
+            background: style.backgroundColor,
+            editorOutline: getComputedStyle(element.querySelector('.prompt-editor')!).outlineStyle,
+            bounds: [x, y, width, height],
+          };
         });
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       const idle = await readComposerStyle();
-      assert.deepEqual(idle.slice(0, 2), ['none', '1px']);
+      assert.equal(idle.shadow, 'none');
+      assert.equal(idle.editorShadow, 'none');
+      assert.equal(idle.outline, 'none');
+      assert.equal(idle.borderWidth, '0px');
+      assert.equal(idle.editorOutline, 'none');
+      assert.equal(idle.background, theme === 'light' ? 'rgb(242, 242, 242)' : 'rgb(46, 46, 46)');
       await editor.focus();
-      await page.waitForFunction(
-        (border) =>
-          getComputedStyle(document.querySelector('form.composer')!).borderTopColor !== border,
-        idle[2],
-      );
-      const focused = await readComposerStyle();
-      assert.deepEqual(focused.slice(0, 2), ['none', '1px']);
+      assert.deepEqual(await readComposerStyle(), idle);
       await editor.blur();
+      assert.deepEqual(await readComposerStyle(), idle);
       await page.evaluate(() => {
         const state = { phase: 'initial', frames: [] as unknown[] };
         Reflect.set(window, 'composerHandoffObservation', state);
@@ -303,28 +320,8 @@ export async function verifyModelCatalogueNavigation(
         );
       await row('a').click();
       await ready('a');
-      await page.evaluate(() => {
-        Reflect.set(window, 'readModelNavigationDraft', () => {
-          const editor = document.querySelector('.composer [role="textbox"]');
-          // innerText inserts two newlines between block paragraphs, while
-          // the editor's preserved Markdown line boundary is one newline.
-          const text = (node: Node): string =>
-            node.nodeName === 'BR'
-              ? '\n'
-              : node.nodeType === 3
-                ? (node.textContent ?? '')
-                : [...node.childNodes].map(text).join('');
-          return editor
-            ? [...editor.children]
-                .map((child) => (child.textContent ? text(child) : ''))
-                .join('\n')
-                .replace(/\r\n?/g, '\n')
-            : undefined;
-        });
-      });
-      const readDraft = () =>
-        page.evaluate(() => Reflect.get(window, 'readModelNavigationDraft')());
-      const editor = page.locator('.composer [role="textbox"]');
+      const editor = page.locator('.composer textarea.prompt-editor');
+      const readDraft = () => editor.inputValue();
       await editor.fill('保留会话 A 的未发送草稿');
       await editor.press('End');
       for (const line of ['第二行草稿', '第三行草稿', '第四行草稿', '第五行草稿']) {
@@ -336,9 +333,9 @@ export async function verifyModelCatalogueNavigation(
       const originalComposerTop = await page
         .locator('.composer')
         .evaluate((element) => element.getBoundingClientRect().top);
-      const originalModelLeft = await page
+      const originalModelRight = await page
         .locator('[data-model-trigger]')
-        .evaluate((element) => element.getBoundingClientRect().left);
+        .evaluate((element) => element.getBoundingClientRect().right);
       const originalScroll = await page.locator('.conversation-viewport').evaluate((viewport) => {
         viewport.scrollTop = Math.min(140, viewport.scrollHeight - viewport.clientHeight);
         viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
@@ -353,7 +350,9 @@ export async function verifyModelCatalogueNavigation(
         };
         Reflect.set(window, 'modelNavigationObservation', state);
         const capture = () => {
-          const editor = document.querySelector<HTMLElement>('.composer [role="textbox"]');
+          const editor = document.querySelector<HTMLTextAreaElement>(
+            '.composer textarea.prompt-editor',
+          );
           const visible = (element: Element | null) => {
             if (
               !element?.getBoundingClientRect().height ||
@@ -375,7 +374,8 @@ export async function verifyModelCatalogueNavigation(
             title: document.querySelector('.breadcrumb strong')?.textContent,
             model: document.querySelector('[data-model-trigger]')?.textContent,
             effort: document.querySelector('.model-effort-summary')?.textContent,
-            modelLeft: document.querySelector('[data-model-trigger]')?.getBoundingClientRect().left,
+            modelRight: document.querySelector('[data-model-trigger]')?.getBoundingClientRect()
+              .right,
             attachment: !!document.querySelector('.composer-attach'),
             permission: document.querySelector('[data-permission-trigger]')?.textContent,
             composerVisible: visible(composer),
@@ -388,11 +388,11 @@ export async function verifyModelCatalogueNavigation(
               ),
             ].filter(visible).length,
             disabled: document.querySelector<HTMLButtonElement>('[data-model-trigger]')?.disabled,
-            readonly: editor?.getAttribute('contenteditable'),
-            draft: Reflect.get(window, 'readModelNavigationDraft')(),
-            alerts: [...document.querySelectorAll('[role="alert"]')].map(
-              (node) => node.textContent,
-            ),
+            readonly: editor?.readOnly,
+            draft: editor?.value,
+            alerts: [
+              ...document.querySelectorAll('[role="alert"], .native-toast [role="status"]'),
+            ].map((node) => node.textContent),
             messages: [...document.querySelectorAll<HTMLElement>('article.message')]
               .filter(visible)
               .map((node) => node.dataset.messageId),
@@ -479,7 +479,8 @@ export async function verifyModelCatalogueNavigation(
         if (id === 'b') {
           await page.waitForFunction(() => window.sessionShellFixture.pending('draft') > 0);
           await phase('b-draft');
-          assert.equal(await page.locator('.composer').count(), 0);
+          assert.equal(await page.locator('.composer').isVisible(), false);
+          assert.equal(await page.locator('.composer textarea:focus').count(), 0);
           await page.evaluate(() => window.sessionShellFixture.release('draft'));
         }
         await phase(`${name}-history`);
@@ -529,8 +530,14 @@ export async function verifyModelCatalogueNavigation(
       await page.evaluate(() =>
         window.sessionShellFixture.modelFailure('b', 'catalogue_network_failed'),
       );
+      await phase('failure-request');
       await row('b').click();
-      await page.getByText('模型目录不可用：catalogue_network_failed', { exact: true }).waitFor();
+      await page
+        .locator('.native-toast [role="status"]')
+        .filter({ hasText: '暂时无法读取模型列表，请稍后再试。' })
+        .waitFor();
+      assert.equal(await page.getByText(/catalogue_network_failed/).count(), 0);
+      assert.equal(await page.locator('[data-model-trigger]').textContent(), '选择模型');
       await phase('genuine-failure');
       assert.equal(await page.locator('.composer-actions button').isDisabled(), true);
       await page.evaluate(() => window.sessionShellFixture.modelFailure('b'));
@@ -551,7 +558,7 @@ export async function verifyModelCatalogueNavigation(
         title?: string;
         model?: string;
         effort?: string;
-        modelLeft?: number;
+        modelRight?: number;
         attachment: boolean;
         permission?: string;
         draft?: string;
@@ -586,14 +593,17 @@ export async function verifyModelCatalogueNavigation(
         if (displayed && frame.composerVisible) {
           assert.equal(frame.attachment, true, `${theme}/${frame.phase}: attachment control`);
           assert.ok(
-            Math.abs(frame.modelLeft! - originalModelLeft) < 1,
+            Math.abs(frame.modelRight! - originalModelRight) < 1,
             `${theme}/${frame.phase}: stable model control position`,
           );
+          const failedModel =
+            displayed === 'b' &&
+            frame.model === '选择模型' &&
+            (frame.phase === 'failure-request' || frame.phase === 'genuine-failure');
           assert.ok(
-            frame.alerts.some((alert) => alert.includes('catalogue_network_failed')) ||
-              (unselected
-                ? frame.model === '选择模型'
-                : frame.model?.includes(`Model ${displayed.toUpperCase()}`)),
+            unselected || failedModel
+              ? frame.model === '选择模型'
+              : frame.model?.includes(`Model ${displayed.toUpperCase()}`),
             `${theme}/${frame.phase}: ${frame.model}`,
           );
           if (withoutPermissions)
@@ -612,7 +622,7 @@ export async function verifyModelCatalogueNavigation(
             frame.messages.every((id) => id === `u-${displayed}` || id === `m-${displayed}`),
             `${theme}/${frame.phase}: own Session messages`,
           );
-          if (!frame.alerts.some((alert) => alert.includes('catalogue_network_failed')))
+          if (!failedModel)
             assert.equal(
               frame.effort,
               unselected ? undefined : displayed === 'a' ? '高' : '轻度',
@@ -661,7 +671,7 @@ export async function verifyModelCatalogueNavigation(
         frames,
         errors,
         originalScroll,
-        originalModelLeft,
+        originalModelRight,
         originalComposerTop,
       });
     } finally {
@@ -1252,7 +1262,7 @@ export async function verifySwitchGeometry(browser: Browser, url: string, artifa
 
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
-        await page.getByRole('button', { name: '提供商与模型', exact: true }).click();
+        await openSettingsCategory(page, '提供商与模型');
         await page.getByRole('button', { name: '管理 Demo Service 的模型', exact: true }).click();
         await page.waitForTimeout(220);
         const popupOff = await observe('启用模型 demo-a');
@@ -1314,7 +1324,8 @@ export async function verifyFormControlStyles(browser: Browser, url: string, art
               return {
                 label: node.getAttribute('aria-label'),
                 background: style.backgroundColor,
-                border: style.borderTopColor,
+                border: style.borderWidth,
+                shadow: style.boxShadow,
                 radius: style.borderRadius,
                 opacity: style.opacity,
               };
@@ -1331,9 +1342,13 @@ export async function verifyFormControlStyles(browser: Browser, url: string, art
             `${theme}/${row.state}: shared ${property}`,
           );
         assert.equal(row.controls[0]!.radius, '8px');
+        assert.equal(row.controls[0]!.border, '0px');
+        assert.ok(row.controls.every(({ shadow }) => shadow === 'none'));
       }
-      assert.notEqual(states[0]!.controls[0]!.background, 'rgba(0, 0, 0, 0)');
-      assert.notEqual(states[0]!.controls[0]!.border, states[1]!.controls[0]!.border);
+      const field = states[0]!.controls[0]!.background;
+      assert.equal(field, theme === 'light' ? 'rgb(242, 242, 242)' : 'rgb(46, 46, 46)');
+      assert.notEqual(states[1]!.controls[0]!.background, field);
+      assert.equal(states[2]!.controls[0]!.background, field);
       assert.equal(states[2]!.controls[0]!.opacity, states[0]!.controls[0]!.opacity);
       for (const type of ['input', 'select', 'textarea'])
         assert.equal(await page.getByLabel(`disabled-${type}`).isDisabled(), true);
@@ -1346,16 +1361,31 @@ export async function verifyFormControlStyles(browser: Browser, url: string, art
           await control.evaluate((node) => {
             const style = getComputedStyle(node);
             return {
-              border: style.borderTopColor,
+              border: style.borderWidth,
+              background: style.backgroundColor,
+              outline: style.outlineStyle,
               shadow: style.boxShadow,
               visible: node.matches(':focus-visible'),
             };
           }),
         );
       }
-      assert(focused.every((state) => state.visible && state.shadow !== 'none'));
-      assert.equal(new Set(focused.map((state) => state.shadow)).size, 1);
-      assert.equal(new Set(focused.map((state) => state.border)).size, 1);
+      for (const state of focused) {
+        assert.ok(state.visible);
+        assert.equal(state.shadow, 'none');
+        assert.equal(state.outline, 'none');
+        assert.equal(state.border, '0px');
+        assert.notEqual(state.background, field);
+        assert.notEqual(state.background, states[1]!.controls[0]!.background);
+      }
+      assert.equal(new Set(focused.map((state) => state.background)).size, 1);
+      await page.getByLabel('invalid-input').focus();
+      assert.equal(
+        await page
+          .getByLabel('invalid-input')
+          .evaluate((node) => getComputedStyle(node).backgroundColor),
+        states[1]!.controls[0]!.background,
+      );
       await page.getByLabel('normal-select').click();
       await page.getByRole('option', { name: '选项 B' }).click();
       assert.equal(await page.getByLabel('normal-select').innerText(), '选项 B');
@@ -1430,9 +1460,35 @@ export async function verifySessionShellGeometry(browser: Browser, url: string, 
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
       try {
-        await page.goto(`${url}?long=1`);
+        await page.goto(`${url}?long&manage-sessions`);
+        // Compare like-sized reading areas. The preparation page never has a docked summary.
+        if (width >= 1440) {
+          await page.getByRole('button', { name: 'Session B', exact: true }).click();
+          await page.getByRole('button', { name: '隐藏会话摘要' }).click();
+        }
         await page.getByRole('button', { name: '新对话', exact: true }).click();
-        await page.locator('.new-conversation-page [contenteditable="true"]').fill('新对话草稿');
+        const editor = page.locator('.composer textarea.prompt-editor');
+        await page.locator('.new-conversation-page .composer').waitFor();
+        assert.equal(await editor.getAttribute('aria-label'), '新对话草稿');
+        await page.evaluate(() => document.fonts.ready);
+        const composer = page.locator('.new-conversation-page .composer');
+        await editor.fill('');
+        const empty = await composer.boundingBox();
+        await editor.press('a');
+        assert.equal(await editor.inputValue(), 'a');
+        assert.deepEqual(
+          await composer.boundingBox(),
+          empty,
+          'first character keeps the input in place',
+        );
+        await editor.press('Backspace');
+        assert.equal(await editor.inputValue(), '');
+        assert.deepEqual(
+          await composer.boundingBox(),
+          empty,
+          'restoring the placeholder keeps the input in place',
+        );
+        await editor.fill('新对话草稿');
         await page.evaluate(() => {
           const state = {
             active: true,
@@ -1502,7 +1558,7 @@ export async function verifySessionShellGeometry(browser: Browser, url: string, 
         const loaded = await page.evaluate(() => window.shellGeometry.read());
         assert.equal(await page.locator('[data-model-trigger]').isEnabled(), true);
         assert.equal(await page.locator('.composer [role="alert"]').count(), 0);
-        await page.locator('.composer [contenteditable="true"]').fill('已有会话草稿');
+        await editor.fill('已有会话草稿');
         await page.evaluate(() => {
           const viewport = document.querySelector('.conversation-viewport')!;
           viewport.scrollTop = 80;
@@ -1516,12 +1572,12 @@ export async function verifySessionShellGeometry(browser: Browser, url: string, 
         await page.getByRole('button', { name: '新对话', exact: true }).click();
         await page.locator('.new-conversation-page .composer').waitFor();
         await phase('return-new');
-        assert.equal(await page.locator('.composer [contenteditable]').innerText(), '新对话草稿');
+        assert.equal(await editor.inputValue(), '新对话草稿');
         await page.getByRole('button', { name: 'Session A', exact: true }).click();
         await page.waitForFunction(() => !document.querySelector('.new-conversation-page'));
         await phase('return-cached');
         const returned = await page.evaluate(() => window.shellGeometry.read());
-        assert.equal(await page.locator('.composer [contenteditable]').innerText(), '已有会话草稿');
+        assert.equal(await editor.inputValue(), '已有会话草稿');
         assert.equal(returned.reading?.top, reading.reading?.top);
         const frames = await page.evaluate(() => {
           window.shellGeometry.active = false;
@@ -1558,6 +1614,7 @@ export async function verifySessionShellGeometry(browser: Browser, url: string, 
 type ToolbarGeometry = {
   phase: string;
   model: string | null;
+  hiddenPending: boolean;
   composer: number[];
   metrics: number[];
   action: number[];
@@ -1614,9 +1671,16 @@ export async function verifyColdSessionToolbarWidth(
                   const value = document.querySelector(selector)?.getBoundingClientRect();
                   return value ? [value.x, value.y, value.width, value.height] : null;
                 };
+                const model = document.querySelector('[data-model-trigger]');
+                const painted = { checkOpacity: true, checkVisibilityCSS: true };
                 return {
                   phase: state.phase,
-                  model: document.querySelector('[data-model-trigger]')?.textContent ?? null,
+                  model: model?.textContent ?? null,
+                  hiddenPending:
+                    !!model?.closest('[data-presentation-pending]') &&
+                    [model, ring, action].every(
+                      (node) => node?.closest('[inert]') && !node.checkVisibility(painted),
+                    ),
                   composer: rect('.composer')!,
                   metrics: rect('.composer-metrics')!,
                   action: rect('.composer-actions')!,
@@ -1711,7 +1775,7 @@ export async function verifyColdSessionToolbarWidth(
           assert.equal(!!settled.ring, true);
           assert.equal(
             await page.locator('.composer-context-usage').getAttribute('aria-label'),
-            mode === 'both' || mode === 'context' ? '上下文占用约 4%' : '上下文占用未知',
+            mode === 'both' || mode === 'context' ? '上下文占用约 4.4%' : '上下文占用未知',
           );
           await page.getByRole('button', { name: 'Session A', exact: true }).click();
           await page.waitForFunction(
@@ -1722,12 +1786,22 @@ export async function verifyColdSessionToolbarWidth(
             window.toolbarGeometry.active = false;
             return window.toolbarGeometry.frames;
           });
+          let pendingMetrics: number[] | undefined;
           for (const frame of frames) {
             const label = `${theme}/${width}/${mode}/${frame.phase}`;
             assert.equal(frame.same, true, `${label}: stable toolbar nodes`);
             const expected = frame.model?.includes('Model B') ? loading : original;
-            for (const key of ['composer', 'metrics', 'action'] as const)
+            for (const key of ['composer', 'action'] as const)
               assert.deepEqual(frame[key], expected[key], `${label}: ${key} stays put`);
+            // A cold page lays out a narrower placeholder behind the loading view.
+            // It must stay hidden and inert until the target model is available.
+            if (frame.model === '选择模型') {
+              assert.equal(frame.hiddenPending, true, `${label}: no visible model placeholder`);
+              pendingMetrics ??= frame.metrics;
+              assert.deepEqual(frame.metrics, pendingMetrics, `${label}: stable pending metrics`);
+            } else {
+              assert.deepEqual(frame.metrics, expected.metrics, `${label}: metrics stays put`);
+            }
           }
           assert.deepEqual(errors, []);
           const layout = await page.evaluate(() => {
@@ -1852,7 +1926,19 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
         await verifySettingsSelectPlacement(page);
-        await page.getByRole('button', { name: '提供商与模型', exact: true }).click();
+        const worktree = page.locator('.settings-worktree-controls');
+        const save = worktree.getByRole('button', { name: '保存', exact: true });
+        const browse = worktree.getByRole('button', { name: '浏览', exact: true });
+        await browse.waitFor();
+        const [saveBox, browseBox, labelBox] = await Promise.all([
+          save.boundingBox(),
+          browse.boundingBox(),
+          save.locator('.button-label').boundingBox(),
+        ]);
+        assert.ok(saveBox && browseBox && labelBox);
+        assert.equal(saveBox.width, browseBox.width);
+        assert.ok(Math.abs(labelBox.x + labelBox.width / 2 - saveBox.x - saveBox.width / 2) < 0.5);
+        await openSettingsCategory(page, '提供商与模型');
         await page.evaluate(() => {
           const read = () => {
             const rect = (selector: string) => {
@@ -1870,9 +1956,9 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
               };
             };
             return {
-              frame: rect('.settings-content-frame')!,
+              frame: rect('.native-settings-workspace')!,
               rail: rect('.settings-editor-panel')!,
-              heading: rect('.settings-editor-panel .right-sidebar-heading'),
+              heading: rect('.settings-editor-panel .native-settings-detail-header'),
               body: rect('.right-sidebar-editor-body'),
               footer: rect('.right-sidebar-editor-footer'),
             };
@@ -1889,7 +1975,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         await page.getByRole('button', { name: '新增提供商', exact: true }).click();
         await page.waitForTimeout(220);
         const opened = await read();
-        const expectedWidth = Math.min(420, opened.frame.width);
+        const expectedWidth = opened.frame.width;
         assert(Math.abs(opened.rail.width - expectedWidth) < 1, 'provider uses the shared default');
         assert.equal(opened.body!.scrollTop, 0, 'first focus keeps the top of the form');
         await page.getByRole('textbox', { name: '提供商名称', exact: true }).dblclick();
@@ -1902,16 +1988,13 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         const providerName = page.getByRole('textbox', { name: '提供商名称', exact: true });
         await providerName.fill('保留提供商草稿');
         const providerNode = await providerName.elementHandle();
-        if (width >= 1020)
-          await page.getByRole('button', { name: '新增提供商', exact: true }).click();
-        else
-          await page
-            .getByRole('button', { name: '新增提供商', exact: true })
-            .dispatchEvent('click');
+        await page.getByRole('button', { name: '取消', exact: true }).click();
+        await page.getByRole('button', { name: '继续编辑', exact: true }).click();
         assert.equal(await providerName.inputValue(), '保留提供商草稿');
         assert(await providerName.evaluate((node, original) => node === original, providerNode));
         await page.screenshot({ path: path.join(artifact, `settings-${theme}-${width}.png`) });
         await page.getByRole('button', { name: '取消', exact: true }).click();
+        await page.getByRole('button', { name: '放弃更改', exact: true }).click();
         await page.waitForTimeout(220);
         await page.getByRole('button', { name: '新增提供商', exact: true }).click();
         await page.waitForTimeout(220);
@@ -1942,11 +2025,8 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
             const box = node.getBoundingClientRect();
             return box.width;
           });
-        await page
-          .locator('.native-settings-rail')
-          .getByRole('button', { name: '插件', exact: true })
-          .click();
-        await page.getByRole('button', { name: 'MCP', exact: true }).click();
+        await openSettingsCategory(page, '插件');
+        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
         await openPluginMcpAdd(page);
         await page.waitForTimeout(220);
         const mcpWidth = await railWidth();
@@ -1954,23 +2034,23 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         const mcpName = page.getByRole('textbox', { name: 'Name', exact: true });
         await mcpName.fill('保留MCP草稿');
         const mcpNode = await mcpName.elementHandle();
-        if (width >= 1020) await openPluginMcpAdd(page);
+        await mcpName.press('Tab');
         assert.equal(await mcpName.inputValue(), '保留MCP草稿');
         assert(await mcpName.evaluate((node, original) => node === original, mcpNode));
         await mcpName.fill('');
         const listBack = page.locator('.native-settings-topbar [data-back-to="list"]');
         if (await listBack.isVisible()) await listBack.click();
-        await page.getByRole('button', { name: '技能', exact: true }).click();
+        await page.getByRole('tab', { name: '技能', exact: true }).click();
         await page.getByRole('button', { name: '查看 示例 Skill 详情', exact: true }).click();
         await page.waitForTimeout(220);
         const skillsWidth = await railWidth();
         assert(Math.abs(skillsWidth - expectedWidth) < 1, 'Skills uses the same default');
-        await page.getByRole('button', { name: '返回应用', exact: true }).click();
+        await page.getByRole('button', { name: '关闭设置', exact: true }).click();
         await page.getByRole('button', { name: '定时任务', exact: true }).click();
         await page.getByRole('button', { name: '新建', exact: true }).click();
         const scheduledDialog = page.getByRole('dialog', { name: '新建定时任务' });
         await scheduledDialog.waitFor();
-        const frame = page.locator('.client-content-frame');
+        const frame = page.locator('.scheduled-dialog-layer');
         const bounds = async () => {
           const [outer, inner] = await Promise.all([
             frame.boundingBox(),
@@ -2043,11 +2123,8 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
       try {
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
-        await page
-          .locator('.native-settings-rail')
-          .getByRole('button', { name: '插件', exact: true })
-          .click();
-        await page.getByRole('button', { name: 'MCP', exact: true }).click();
+        await openSettingsCategory(page, '插件');
+        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
         const readListRow = (selector: string) =>
           page
             .locator(selector)
@@ -2111,7 +2188,7 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         await panel.getByRole('menuitem', { name: '删除 MCP', exact: true }).click();
         await panel.getByText('删除 MCP？', { exact: true }).waitFor();
         await panel.getByRole('button', { name: '取消', exact: true }).click();
-        await panel.getByRole('button', { name: '关闭', exact: true }).click();
+        await page.locator('.native-settings-back[data-back-to="list"]').click();
         await page.getByRole('button', { name: '管理 Research', exact: true }).click();
         await panel.getByRole('button', { name: '登录', exact: true }).click();
         await panel.getByRole('button', { name: '取消登录', exact: true }).waitFor();
@@ -2153,12 +2230,12 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         assert.equal(geometry.overflow, false);
         assert.equal(geometry.bodyOverflow, false);
         const frameWidth = await page
-          .locator('.settings-content-frame')
+          .locator('.native-settings-workspace')
           .evaluate((node) => node.clientWidth);
-        assert(Math.abs(geometry.width - Math.min(420, frameWidth)) < 1);
+        assert(Math.abs(geometry.width - frameWidth) < 1);
         await page.screenshot({ path: path.join(artifact, `mcp-${theme}-${width}-connected.png`) });
         if (width === 1280) {
-          await panel.getByRole('button', { name: '关闭', exact: true }).click();
+          await page.locator('.native-settings-back[data-back-to="list"]').click();
           await openPluginMcpAdd(page);
           await panel.getByRole('textbox', { name: 'Name', exact: true }).fill('fixture-server');
           await panel
@@ -2190,6 +2267,9 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
             false,
           );
           assert.equal(await panel.locator('[aria-label="MCP 操作结果"]').count(), 0);
+          // The list is hidden behind the editor until the deletion completes.
+          await panel.locator('.native-settings-detail').waitFor({ state: 'detached' });
+          await page.getByRole('tab', { name: 'MCP', exact: true }).waitFor();
           await page
             .getByRole('button', { name: '管理 fixture-server', exact: true })
             .waitFor({ state: 'detached' });
@@ -2199,7 +2279,9 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
             'completed delete closes its detail',
           );
         }
-        await page.getByRole('button', { name: '技能', exact: true }).click();
+        const back = page.locator('.native-settings-back[data-back-to="list"]');
+        if (await back.isVisible()) await back.click();
+        await page.getByRole('tab', { name: '技能', exact: true }).click();
         await page.getByRole('button', { name: '查看 示例 Skill 详情', exact: true }).click();
         const skillRow = await readListRow('.skills-settings .settings-list-row');
         assert.deepEqual(skillRow, mcpRow, 'MCP and Skills share the same list appearance');
@@ -2224,11 +2306,8 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
       try {
         await page.goto(`${url}?settings-geometry=1&mcp-errors=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
-        await page
-          .locator('.native-settings-rail')
-          .getByRole('button', { name: '插件', exact: true })
-          .click();
-        await page.getByRole('button', { name: 'MCP', exact: true }).click();
+        await openSettingsCategory(page, '插件');
+        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
         const panel = page.locator('.settings-editor-panel');
         for (const [name, message] of [
           ['Knowledge', 'HTTP 404'],
@@ -2276,7 +2355,7 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
             await panel.getByRole('button', { name: '关闭提示', exact: true }).count(),
             1,
           );
-          await panel.getByRole('button', { name: '关闭', exact: true }).click();
+          await page.locator('.native-settings-back[data-back-to="list"]').click();
           assert.equal(
             await page.locator('[aria-label="MCP 操作结果"]').count(),
             0,
@@ -2293,7 +2372,7 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
             0,
             'another source does not inherit the error',
           );
-          await panel.getByRole('button', { name: '关闭', exact: true }).click();
+          await page.locator('.native-settings-back[data-back-to="list"]').click();
           await page.getByRole('button', { name: `管理 ${name}`, exact: true }).click();
           await panel.getByText(new RegExp(message!)).waitFor();
           await panel.getByRole('button', { name: '更多操作', exact: true }).click();
@@ -2318,7 +2397,7 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
             'dismissing failure keeps the service heading in place',
           );
           assert.equal(await panel.evaluate((node) => node.scrollWidth > node.clientWidth), false);
-          await panel.getByRole('button', { name: '关闭', exact: true }).click();
+          await page.locator('.native-settings-back[data-back-to="list"]').click();
         }
         assert.deepEqual(errors, []);
         cases.push({ theme, width, errors });
@@ -2339,11 +2418,8 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
       try {
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
-        await page
-          .locator('.native-settings-rail')
-          .getByRole('button', { name: '插件', exact: true })
-          .click();
-        await page.getByRole('button', { name: 'MCP', exact: true }).click();
+        await openSettingsCategory(page, '插件');
+        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
         await openPluginMcpAdd(page);
         const panel = page.locator('.settings-editor-panel');
         await panel.getByRole('combobox', { name: 'Transport', exact: true }).click();
@@ -2369,20 +2445,25 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
         await panel.getByRole('button', { name: '＋ 添加变量', exact: true }).click();
         await panel.getByLabel('环境变量传递 1', { exact: true }).fill('SERVICE_TOKEN');
         await panel.getByLabel('Working directory', { exact: true }).fill('~/code');
+        await panel.getByLabel('Working directory', { exact: true }).blur();
         const controls = await panel.locator('input:not([type="hidden"])').evaluateAll((nodes) =>
           nodes.map((node) => {
             const style = getComputedStyle(node);
             return {
               background: style.backgroundColor,
+              border: style.borderWidth,
+              shadow: style.boxShadow,
               radius: style.borderRadius,
               height: node.getBoundingClientRect().height,
             };
           }),
         );
         assert.ok(controls.length >= 8);
+        assert.equal(controls[0]!.border, '0px');
+        assert.equal(controls[0]!.shadow, 'none');
         assert.ok(
           controls.every((control) => JSON.stringify(control) === JSON.stringify(controls[0])),
-          'repeated inputs share the common control appearance',
+          `repeated inputs share the common control appearance: ${JSON.stringify(controls)}`,
         );
         await panel.getByLabel('Name', { exact: true }).scrollIntoViewIfNeeded();
         await page.screenshot({

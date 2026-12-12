@@ -1,17 +1,19 @@
 import {
   Add01Icon,
-  ArrowLeft02Icon,
-  ArrowRight02Icon,
+  ArrowDown01Icon,
+  ArrowExpand01Icon,
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  ArrowShrink01Icon,
   Cancel01Icon,
   Download04Icon,
+  Image02Icon,
   Remove01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   type ComponentType,
-  type CSSProperties,
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -28,6 +30,7 @@ import {
   type ImageGalleryRegion,
 } from './ImageGalleryDetail';
 import { useReadGate } from './ReadGate';
+import { useImageGalleryViewport } from './useImageGalleryViewport';
 
 /** The host admits the image. The gallery never fetches paths or remote URLs. */
 export type ImagePreviewSource =
@@ -50,6 +53,7 @@ export interface ImageGalleryProps {
   disabled?: boolean;
 }
 
+const zoomPresets = [0.5, 0.75, 1, 1.25, 1.5, 2, 4, 8];
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 const imageMime = /^image\/(?:png|jpeg|webp|gif)$/i;
 
@@ -262,6 +266,88 @@ type GalleryBuffer = {
   display?: ImageGalleryPresentationProps['display'];
 };
 
+function GalleryZoom({
+  canvas,
+  interactive,
+}: {
+  canvas: ReturnType<typeof useImageGalleryViewport>;
+  interactive: boolean;
+}) {
+  const { scale } = canvas;
+  const percent = `${Number((scale * 100).toFixed(scale < 0.01 ? 1 : 0))}%`;
+  const preset = zoomPresets.includes(scale);
+  return (
+    <fieldset className="image-gallery-zoom" aria-label="图片缩放">
+      <div className="image-gallery-scale">
+        <NativeButton
+          className="image-gallery-control"
+          type="button"
+          disabled={!canvas.canZoomOut}
+          onClick={() => canvas.zoomTo('out')}
+          aria-label="缩小图片"
+          title="缩小"
+        >
+          <HugeiconsIcon icon={Remove01Icon} aria-hidden="true" />
+        </NativeButton>
+        <span className="image-gallery-presets">
+          <span className="image-gallery-scale-label" aria-hidden="true">
+            {canvas.fitting ? '适应窗口' : percent}
+          </span>
+          <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
+          <select
+            data-slot="native-select"
+            aria-label="选择图片缩放比例"
+            title={canvas.fitting ? `适应窗口（${percent}）` : '选择图片缩放比例'}
+            disabled={!interactive}
+            value={canvas.fitting ? 'fit' : preset ? String(canvas.scale) : 'current'}
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              canvas.zoomTo(next === 'fit' ? 'fit' : next === '1' ? 'original' : Number(next));
+            }}
+          >
+            <optgroup label="">
+              <option value="fit">适应窗口</option>
+              {!canvas.fitting && !preset && (
+                <option value="current" hidden>
+                  {percent}
+                </option>
+              )}
+              {zoomPresets.map((level) => (
+                <option key={level} value={level}>
+                  {level === 1 ? '100% 原始大小' : `${level * 100}%`}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </span>
+        <NativeButton
+          className="image-gallery-control"
+          type="button"
+          disabled={!canvas.canZoomIn}
+          onClick={() => canvas.zoomTo('in')}
+          aria-label="放大图片"
+          title="放大"
+        >
+          <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+        </NativeButton>
+      </div>
+      <NativeButton
+        type="button"
+        className="image-gallery-control image-gallery-fit-toggle"
+        aria-label={canvas.fitting ? '原始大小' : '重置图片缩放'}
+        title={canvas.fitting ? '原始大小（100%）' : '适应窗口'}
+        disabled={!interactive}
+        onClick={() => canvas.zoomTo(canvas.fitting ? 'original' : 'fit')}
+      >
+        <HugeiconsIcon
+          icon={canvas.fitting ? ArrowExpand01Icon : ArrowShrink01Icon}
+          aria-hidden="true"
+        />
+      </NativeButton>
+    </fieldset>
+  );
+}
+
 /** Presentation-only surface reused by the isolated Native viewer renderer. */
 export function ImageGallerySurface({
   images,
@@ -292,10 +378,7 @@ export function ImageGallerySurface({
   const committedRef = useRef<GalleryBuffer | undefined>(undefined);
   const [failedToken, setFailedToken] = useState<number>();
   const [decodedAnimation, setDecodedAnimation] = useState<string>();
-  const [zoom, setZoom] = useState(1);
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const content = useRef<HTMLDivElement>(null);
-  const viewport = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const restoreTarget = useRef<HTMLElement | null>(null);
   const focusAllowed = useRef(canRestoreFocus);
@@ -351,55 +434,48 @@ export function ImageGallerySurface({
     };
   }, []);
 
-  const previousDisplay = useRef<GalleryBuffer | undefined>(undefined);
-  useLayoutEffect(() => {
-    if (!committed) return;
-    const previous = previousDisplay.current;
-    previousDisplay.current = committed;
-    const qualityUpgrade =
-      previous?.id === committed.id &&
-      previous.display?.key &&
-      previous.display.key === committed.display?.key;
-    if (viewport.current && !qualityUpgrade) {
-      viewport.current.scrollTop = 0;
-      viewport.current.scrollLeft = 0;
-    }
-    commitCallback.current?.(committed.src);
-  }, [committed]);
-
-  const viewportRef = useCallback((element: HTMLDivElement | null) => {
-    viewport.current = element;
-    if (!element) return;
-    const measure = () =>
-      setViewportSize({ width: element.clientWidth, height: element.clientHeight });
-    measure();
-    const observer =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
-    observer?.observe(element);
-    const owner = element.ownerDocument.defaultView;
-    owner?.addEventListener('resize', measure);
-    return () => {
-      viewport.current = null;
-      observer?.disconnect();
-      owner?.removeEventListener('resize', measure);
+  useEffect(() => {
+    // Radix listens on document capture. Give the open native picker its own
+    // Escape first, without cancelling the browser's default close action.
+    const dismissPicker = (event: KeyboardEvent) => {
+      const target = event.target as Element | null;
+      if (
+        event.key === 'Escape' &&
+        target?.nodeName === 'OPTION' &&
+        content.current?.contains(target)
+      )
+        event.stopPropagation();
     };
+    window.addEventListener('keydown', dismissPicker, true);
+    return () => window.removeEventListener('keydown', dismissPicker, true);
   }, []);
+
+  const qualityPending =
+    !!candidate?.display?.key &&
+    candidate.id === committed?.id &&
+    candidate.display.key === committed.display?.key;
+  const interactive = ready || qualityPending;
+  const canvas = useImageGalleryViewport(
+    committed?.width ?? 0,
+    committed?.height ?? 0,
+    interactive,
+  );
+  const { scale, size: viewportSize } = canvas;
+
+  useLayoutEffect(() => {
+    if (committed) commitCallback.current?.(committed.src);
+  }, [committed]);
 
   const demandCallback = useRef(onDisplayDemand);
   demandCallback.current = onDisplayDemand;
   useEffect(() => {
     if (!committed?.width || !committed.height || committed.id !== selectedId) return;
-    const fit = Math.min(
-      viewportSize.width / committed.width,
-      viewportSize.height / committed.height,
-      1,
-    );
-    if (fit > 0)
+    if (viewportSize.width && viewportSize.height)
       demandCallback.current?.(
         committed.id,
-        Math.max(committed.width, committed.height) * fit * zoom * (window.devicePixelRatio || 1),
+        Math.max(committed.width, committed.height) * scale * (window.devicePixelRatio || 1),
       );
-  }, [committed, selectedId, viewportSize, zoom]);
+  }, [committed, selectedId, viewportSize, scale]);
 
   if (!image) return null;
 
@@ -429,7 +505,7 @@ export function ImageGallerySurface({
         previous.display.key === next.display?.key;
       committedRef.current = next;
       setCommitted(next);
-      if (!qualityUpgrade) setZoom(1);
+      if (!qualityUpgrade) canvas.reset();
     };
     if (typeof element.decode === 'function') {
       void element
@@ -453,21 +529,12 @@ export function ImageGallerySurface({
     if (currentCandidate(buffer) || committedRef.current?.token === buffer.token)
       setFailedToken(current.token);
   };
-  const fitScale =
-    committed?.width && committed.height
-      ? Math.min(viewportSize.width / committed.width, viewportSize.height / committed.height, 1)
-      : 1;
-  const zoomLimit = display && fitScale > 0 ? Math.max(4, 2 / fitScale) : 4;
   const caption = committed ?? {
     name: image.name,
     index,
     total: images.length,
     display: undefined,
   };
-  const qualityPending =
-    !!candidate?.display?.key &&
-    candidate.id === committed?.id &&
-    candidate.display.key === committed.display?.key;
   const buffers = [...(committed ? [committed] : []), ...(candidate ? [candidate] : [])];
 
   return (
@@ -475,6 +542,7 @@ export function ImageGallerySurface({
       <DialogContent
         ref={content}
         className="image-gallery-dialog translate-x-0 translate-y-0"
+        data-group={images.length > 1 || undefined}
         showCloseButton={false}
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => {
@@ -491,7 +559,14 @@ export function ImageGallerySurface({
         }}
         onEscapeKeyDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
-          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            (event.target as HTMLElement).closest('select')
+          )
+            return;
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
             event.preventDefault();
             event.stopPropagation();
@@ -501,12 +576,42 @@ export function ImageGallerySurface({
       >
         <DialogTitle className="sr-only">图片预览：{caption.name}</DialogTitle>
         <div className="image-gallery-toolbar">
+          <span className="image-gallery-picker">
+            <HugeiconsIcon icon={Image02Icon} aria-hidden="true" />
+            <span>图像</span>
+            {images.length > 1 && (
+              <>
+                <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
+                <select
+                  data-slot="native-select"
+                  aria-label="切换图片"
+                  title="切换图片"
+                  value={selectedId}
+                  onChange={(event) => onSelectedIdChange(event.currentTarget.value)}
+                >
+                  <optgroup label="">
+                    {images.map((item, position) => (
+                      <option key={item.id} value={item.id}>
+                        {position + 1} · {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </>
+            )}
+          </span>
           <span className="image-gallery-caption" aria-live="polite">
             <span title={caption.name}>{caption.name}</span>
             {caption.display?.frame === 'first' && !animation && <span>动画首帧</span>}
             {animation === 'error' && <span>无法播放此动图</span>}
-            <span>
+            <span className="image-gallery-position">
               {caption.index + 1} / {caption.total}
+              {committed && !interactive && !failed && (
+                <Spinner
+                  className="image-gallery-switching"
+                  aria-label={`正在加载第 ${index + 1} 张图片，${image.name}`}
+                />
+              )}
             </span>
           </span>
           {animation && onAnimationChange && (
@@ -525,6 +630,7 @@ export function ImageGallerySurface({
                   : '播放动图'}
             </NativeButton>
           )}
+          <GalleryZoom canvas={canvas} interactive={interactive} />
           {allowDownload &&
             (ready ? (
               <a
@@ -568,10 +674,17 @@ export function ImageGallerySurface({
             aria-label="上一张图片"
             title="上一张图片"
           >
-            <HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true" />
+            <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
           </NativeButton>
         )}
-        <div className="image-gallery-viewport" ref={viewportRef} aria-busy={!ready && !failed}>
+        <section
+          className="image-gallery-viewport"
+          ref={canvas.attach}
+          aria-label="图片画布"
+          aria-busy={!interactive && !failed}
+          data-pannable={canvas.pannable || undefined}
+          tabIndex={canvas.pannable ? 0 : undefined}
+        >
           {buffers.map((buffer) => {
             const displayed = buffer === committed;
             const motion =
@@ -583,26 +696,19 @@ export function ImageGallerySurface({
                 ? animationSrc
                 : undefined;
             const motionReady = !!motion && decodedAnimation === motion;
-            let size: CSSProperties | undefined;
-            if (
+            const size =
               displayed &&
               buffer.width &&
               buffer.height &&
-              viewportSize.width > 0 &&
-              viewportSize.height > 0
-            ) {
-              const fit = Math.min(
-                viewportSize.width / buffer.width,
-                viewportSize.height / buffer.height,
-                1,
-              );
-              size = { width: buffer.width * fit * zoom, height: buffer.height * fit * zoom };
-            }
+              viewportSize.width &&
+              viewportSize.height
+                ? { width: buffer.width * scale, height: buffer.height * scale }
+                : undefined;
             return (
               <div
                 key={buffer.token}
                 className={`image-gallery-stage${displayed ? '' : ' image-gallery-candidate'}`}
-                style={{ ...size, position: 'relative' }}
+                style={size}
                 aria-hidden={!displayed || undefined}
               >
                 <img
@@ -639,8 +745,8 @@ export function ImageGallerySurface({
                       sourceWidth={display.sourceWidth}
                       sourceHeight={display.sourceHeight}
                       overviewEdge={display.edge ?? 4096}
-                      viewport={viewport.current}
-                      geometryKey={`${zoom}/${viewportSize.width}/${viewportSize.height}`}
+                      viewport={canvas.viewport}
+                      geometryKey={`${scale}/${viewportSize.width}/${viewportSize.height}`}
                       value={detail}
                       demand={onDetailDemand}
                       commit={onDetailCommit ?? (() => {})}
@@ -650,34 +756,31 @@ export function ImageGallerySurface({
               </div>
             );
           })}
-          {!ready && !qualityPending && (
-            <div
-              className={`image-gallery-status${committed ? ' image-gallery-transition-status' : ''}`}
-              role={failed ? 'alert' : 'status'}
-            >
-              {failed ? (
-                <>
-                  <span>图片预览不可用</span>
-                  <span>
-                    {image.name} · {index + 1} / {images.length}
-                  </span>
-                  <NativeButton className="image-gallery-retry" type="button" onClick={onRetry}>
-                    重试
-                  </NativeButton>
-                </>
-              ) : (
-                <>
-                  <Spinner aria-label="加载图片" />
-                  {committed && (
-                    <span>
-                      {image.name} · {index + 1} / {images.length}
-                    </span>
-                  )}
-                </>
-              )}
+        </section>
+        {failed ? (
+          <div
+            className={`image-gallery-status${committed ? ' image-gallery-switch-error' : ''}`}
+            role="alert"
+          >
+            <div className="image-gallery-error-description">
+              图片预览不可用
+              <div className="image-gallery-error-target">
+                <span title={image.name}>{image.name}</span>
+                <span>
+                  {' '}
+                  · {index + 1} / {images.length}
+                </span>
+              </div>
             </div>
-          )}
-        </div>
+            <NativeButton className="image-gallery-retry" type="button" onClick={onRetry}>
+              重试
+            </NativeButton>
+          </div>
+        ) : !committed ? (
+          <div className="image-gallery-status">
+            <Spinner aria-label="加载图片" />
+          </div>
+        ) : null}
         {images.length > 1 && (
           <NativeButton
             className="image-gallery-control image-gallery-next"
@@ -687,7 +790,7 @@ export function ImageGallerySurface({
             aria-label="下一张图片"
             title="下一张图片"
           >
-            <HugeiconsIcon icon={ArrowRight02Icon} aria-hidden="true" />
+            <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
           </NativeButton>
         )}
         {detail?.status === 'error' && (
@@ -698,57 +801,6 @@ export function ImageGallerySurface({
             </NativeButton>
           </div>
         )}
-        <fieldset className="image-gallery-zoom" aria-label="图片缩放">
-          <NativeButton
-            className="image-gallery-control"
-            type="button"
-            disabled={(!ready && !qualityPending) || zoom <= 0.25}
-            onClick={() => setZoom((value) => Math.max(0.25, value - 0.25))}
-            aria-label="缩小图片"
-            title="缩小"
-          >
-            <HugeiconsIcon icon={Remove01Icon} aria-hidden="true" />
-          </NativeButton>
-          <NativeButton
-            className="image-gallery-zoom-reset"
-            type="button"
-            disabled={!ready && !qualityPending}
-            onClick={() => setZoom(1)}
-            aria-label="重置图片缩放"
-            title={display ? '还原适应窗口' : '重置缩放'}
-          >
-            {display
-              ? zoom === 1
-                ? '适应'
-                : `${Math.round(fitScale * zoom * 100)}%`
-              : `${Math.round(zoom * 100)}%`}
-          </NativeButton>
-          <NativeButton
-            className="image-gallery-control"
-            type="button"
-            disabled={(!ready && !qualityPending) || zoom >= zoomLimit}
-            onClick={() =>
-              setZoom((value) =>
-                Math.min(zoomLimit, value + (display ? Math.max(0.25, value / 4) : 0.25)),
-              )
-            }
-            aria-label="放大图片"
-            title="放大"
-          >
-            <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-          </NativeButton>
-          {display && (
-            <NativeButton
-              type="button"
-              className="image-gallery-zoom-reset"
-              aria-label="原始大小"
-              disabled={!ready || fitScale <= 0}
-              onClick={() => setZoom(1 / fitScale)}
-            >
-              原始大小
-            </NativeButton>
-          )}
-        </fieldset>
       </DialogContent>
     </Dialog>
   );

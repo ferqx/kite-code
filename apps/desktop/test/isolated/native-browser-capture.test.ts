@@ -14,6 +14,7 @@ import {
   nativeBrowserLayoutChannel,
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
+  nativeBrowserSuggestionsChannel,
 } from '../../src/native-browser-bridge';
 
 function deferred<T>() {
@@ -326,6 +327,7 @@ mock.module('electron', () => ({
   BaseWindow: FakeWindow,
   WebContentsView: FakeView,
   View: FakePlainView,
+  nativeTheme: { shouldUseDarkColors: true },
   screen: { getDisplayMatching: () => ({ scaleFactor: backingScale }) },
   nativeImage: {
     createFromBuffer(bytes: Buffer) {
@@ -366,6 +368,8 @@ function fixture(
     automation?: boolean;
     draft?: string;
     visitedSiteIcons?: () => VisitedSiteIcons;
+    addressHistory?: Parameters<typeof registerNativeBrowserIpc>[0]['addressHistory'];
+    addressSuggestions?: Parameters<typeof registerNativeBrowserIpc>[0]['addressSuggestions'];
   } = {},
 ) {
   views.length = 0;
@@ -444,6 +448,8 @@ function fixture(
     ...(config.automation === false ? {} : { automation }),
     selectedScope: () => (selected ? scope : undefined),
     visitedSiteIcons: config.visitedSiteIcons,
+    addressHistory: config.addressHistory,
+    addressSuggestions: config.addressSuggestions,
     rendererUrl: 'http://localhost/',
   });
   const invokeFromFrame = (input: unknown, frame = owner.mainFrame, sender = owner) =>
@@ -535,6 +541,11 @@ function fixture(
         input,
       ),
     asyncLayoutRegistered: () => handlers.has(nativeBrowserLayoutChannel),
+    suggestions: (input: unknown, frame = owner.mainFrame, sender = owner) =>
+      handlers.get(nativeBrowserSuggestionsChannel)!(
+        { sender, senderFrame: frame } as unknown as IpcMainInvokeEvent,
+        input,
+      ),
     menu: (input: unknown, frame = owner.mainFrame, sender = owner) =>
       handlers.get(nativeBrowserMenuChannel)!(
         { sender, senderFrame: frame } as unknown as IpcMainInvokeEvent,
@@ -598,6 +609,67 @@ function fixture(
     },
   };
 }
+
+test('the address popup is limited to focused Root history and drops stale selections on update, blur and disposal', async () => {
+  const saved = ['https://example.test/one', 'https://example.test/two'];
+  const clicks: Array<(index: number) => void> = [];
+  let closes = 0;
+  const f = fixture({
+    initialPage: false,
+    addressHistory: { read: () => saved, remember() {} },
+    addressSuggestions(_handle, ...args) {
+      if (args.length === 0) closes++;
+      else {
+        expect(args[0]).toMatchObject({ x: 80, y: 40, width: 400, height: 72, dark: true });
+        clicks.push(args[1]);
+      }
+      return true;
+    },
+  });
+  const request = {
+    field: 'history',
+    x: 40,
+    y: 20,
+    width: 200,
+    height: 36,
+    active: -1,
+    entries: [...saved],
+  };
+  Object.assign(f.window, { isFocused: () => true, getNativeWindowHandle: () => Buffer.alloc(8) });
+  Object.assign(f.owner, { isFocused: () => true, getZoomFactor: () => 2 });
+  try {
+    expect(() => f.suggestions(request, { url: 'http://localhost/' })).toThrow(
+      'native_sender_denied',
+    );
+    expect(() => f.suggestions({ ...request, entries: ['a', 'a'] })).toThrow(
+      'invalid_browser_request',
+    );
+    expect(f.suggestions({ ...request, entries: ['not in history'] })).toBeNull();
+    expect(f.suggestions({ ...request, x: 9000 })).toBeNull();
+    expect(clicks).toHaveLength(0);
+    const older = f.suggestions(request);
+    const current = f.suggestions({ ...request, entries: [saved[1]] });
+    expect(await older).toBeNull();
+    expect(closes).toBe(0);
+    clicks[0]!(0);
+    expect(f.suggestions({ field: 'inactive' })).toBeNull();
+    expect(closes).toBe(0);
+    clicks[1]!(0);
+    expect(await current).toBe(0);
+    expect(closes).toBe(1);
+    const blurred = f.suggestions(request);
+    f.owner.emit('blur');
+    expect(await blurred).toBeNull();
+    clicks[2]!(0);
+    expect(closes).toBe(2);
+    const last = f.suggestions(request);
+    f.close();
+    expect(await last).toBeNull();
+    expect(closes).toBe(3);
+  } finally {
+    f.close();
+  }
+});
 
 test('Native waits for the owned main document DOM-ready while hide and resources do not decide readiness', async () => {
   const f = fixture(),

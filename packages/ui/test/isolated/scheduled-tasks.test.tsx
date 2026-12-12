@@ -372,6 +372,55 @@ test('run history labels every scheduler state and preserves failed and unknown 
   expect(document.querySelector('.scheduled-detail')).toBeNull();
   expect(document.activeElement).toBe(entry);
 });
+test('a service shutdown explains the unknown result without inventing a finish or losing its session', async () => {
+  const opened: string[][] = [];
+  const interrupted = {
+    id: 'interrupted',
+    sessionId: 's',
+    sessionTitle: 'Review conversation',
+    status: 'unknown',
+    error: 'service_shutdown',
+    startedAt: '2026/12/9 09:00:00',
+  };
+  await render(
+    <ScheduledTasks
+      {...base}
+      tasks={[{ ...task, nextRunAt: '2026/12/14 09:00', runs: [interrupted] }]}
+      onOpenRun={(taskId, runId) => {
+        opened.push([taskId, runId]);
+      }}
+    />,
+  );
+  await openTaskDetails();
+  const detail = document.querySelector('.scheduled-detail')!;
+  const prompt = detail.querySelector<HTMLElement>('.scheduled-detail-prompt')!;
+  expect(prompt.hidden).toBe(true);
+  await click('查看说明');
+  expect(prompt.hidden).toBe(false);
+  expect(prompt.textContent).toBe(task.prompt);
+  await click('收起说明');
+  expect(prompt.hidden).toBe(true);
+  expect(detail.querySelector('.scheduled-detail-facts')!.textContent).toContain(
+    '2026/12/14 09:00',
+  );
+  const row = detail.querySelector('.scheduled-history-row')!;
+  expect(row.querySelector('.scheduled-run-status')!.textContent).toBe('结果未知');
+  const reason = row.querySelector<HTMLElement>('.scheduled-run-reason')!;
+  expect(reason.hidden).toBe(true);
+  await click('结果未知');
+  expect(reason.hidden).toBe(false);
+  expect(reason.textContent).toBe('Kite 服务在本次运行期间关闭。');
+  await click('结果未知');
+  expect(reason.hidden).toBe(true);
+  expect(row.textContent).not.toContain('service_shutdown');
+  expect(row.querySelectorAll('.scheduled-run-time')).toHaveLength(1);
+  expect(row.textContent).toContain('开始 2026/12/9 09:00:00');
+  expect(row.textContent).not.toContain('结束');
+  await click('打开会话');
+  expect(opened).toEqual([['t', 'interrupted']]);
+  expect(interrupted.error).toBe('service_shutdown');
+});
+
 test('a projectless host can create a task without any registered project', async () => {
   const saved: ScheduledTaskDraft[] = [];
   await render(
@@ -389,7 +438,7 @@ test('a projectless host can create a task without any registered project', asyn
   );
   const project = document.querySelector('button[aria-label="项目"]');
   expect(project?.textContent).toBe('不关联项目');
-  expect(project?.querySelectorAll('.pill-select-leading').length).toBe(0);
+  expect(project?.querySelectorAll('.pill-select-leading svg[aria-hidden="true"]')).toHaveLength(1);
   await changeField('input[name="name"]', 'No project');
   await changeField('textarea[name="prompt"]', 'Review');
   await submit();

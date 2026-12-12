@@ -1585,7 +1585,14 @@ function SessionPageContent({
     <div className="client-sidebar-panel">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Desktop uses the header surface for native window dragging. */}
       <header className="sidebar-header" onMouseDown={handleHeaderMouseDown}>
-        <strong className="brand">Kite</strong>
+        <strong className="brand">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="var(--primary)">
+            <path fill="var(--kite-wing)" d="M0 0h10L0 14Z" />
+            <path d="M17 0h7L14 14H7ZM0 14h7L0 24Z" />
+            <path fill="var(--kite-fold)" d="M10 14h8l6 9h-8Z" />
+          </svg>
+          Kite
+        </strong>
       </header>
       <aside className="sidebar" aria-label="项目与会话">
         <MemoizedSidebar

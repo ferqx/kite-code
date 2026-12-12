@@ -34,6 +34,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
   const searchId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
   const [dialogHost, setDialogHost] = useState<HTMLElement | null>(null);
   const attachSurface = useCallback((node: HTMLDivElement | null) => {
@@ -69,6 +70,9 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
   }, [selectedId, controlledDetail, restoreFocus]);
   const [filter, setFilter] = useState<'all' | 'active' | 'paused'>('all');
   const [search, setSearch] = useState('');
+  function showFirstTask() {
+    if (viewport.current) viewport.current.scrollTop = 0;
+  }
   const query = search.trim().toLocaleLowerCase();
   const visible = props.tasks.filter(
     (task) =>
@@ -111,8 +115,9 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
           <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
           <h2>无匹配定时任务</h2>
           <Button
-            variant="ghost"
+            variant="secondary"
             onClick={() => {
+              showFirstTask();
               setFilter('all');
               setSearch('');
               searchInput.current?.focus();
@@ -137,70 +142,88 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
       <ScrollArea
         className="scheduled-scroll"
         nativeScrollbars
+        viewportRef={viewport}
         viewportClassName="utility-page-scrollbar"
         inert={!!selectedTask || undefined}
       >
         <Tabs
           value={filter}
           onValueChange={(value) => {
-            if (value === 'all' || value === 'active' || value === 'paused') setFilter(value);
+            if (value === 'all' || value === 'active' || value === 'paused') {
+              showFirstTask();
+              setFilter(value);
+            }
           }}
           asChild
         >
           <section
-            className="scheduled-page utility-page-content utility-page-top"
+            className="scheduled-page utility-page-content"
             aria-labelledby={titleId}
             aria-busy={props.loading || undefined}
           >
-            <header className="utility-page-heading">
-              <h1 id={titleId} ref={title} tabIndex={-1}>
-                定时任务
-              </h1>
-              <Button
-                className="primary"
-                size="default"
-                aria-haspopup="dialog"
-                onClick={(event) => openEditor(event.currentTarget)}
-              >
-                <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-                新建
-              </Button>
-            </header>
-            {!!props.tasks.length && (
-              <div className="utility-page-toolbar">
-                <TabsList aria-label="筛选定时任务" className="utility-page-filters">
-                  {(
-                    [
-                      ['all', '全部'],
-                      ['active', '已启用'],
-                      ['paused', '已暂停'],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <TabsTrigger key={value} value={value} aria-label={`${label}定时任务`}>
-                      {label}
-                      <span className="scheduled-count" aria-hidden="true">
-                        {
-                          props.tasks.filter((task) => value === 'all' || task.status === value)
-                            .length
-                        }
-                      </span>
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-                <label className="utility-page-search" htmlFor={searchId}>
-                  <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
-                  <Input
-                    ref={searchInput}
-                    id={searchId}
-                    type="search"
-                    aria-label="搜索定时任务"
-                    placeholder="搜索定时任务或项目"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </label>
+            <header className="scheduled-page-header utility-page-top">
+              <div className="utility-page-heading">
+                <h1 id={titleId} ref={title} tabIndex={-1}>
+                  定时任务
+                </h1>
+                <Button
+                  className="primary scheduled-create"
+                  size="default"
+                  aria-label="新建"
+                  aria-haspopup="dialog"
+                  onClick={(event) => openEditor(event.currentTarget)}
+                >
+                  <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+                  新建
+                </Button>
               </div>
-            )}
+              {!!props.tasks.length && (
+                <div className="utility-page-toolbar">
+                  <TabsList aria-label="筛选定时任务" className="utility-page-filters">
+                    {(
+                      [
+                        ['all', '全部'],
+                        ['active', '已启用'],
+                        ['paused', '已暂停'],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <TabsTrigger key={value} value={value} aria-label={`${label}定时任务`}>
+                        {label}
+                        <span className="scheduled-count" aria-hidden="true">
+                          {
+                            props.tasks.filter((task) => value === 'all' || task.status === value)
+                              .length
+                          }
+                        </span>
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                  <label className="utility-page-search" htmlFor={searchId}>
+                    <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+                    <Input
+                      ref={searchInput}
+                      id={searchId}
+                      type="search"
+                      aria-label="搜索定时任务"
+                      placeholder="搜索定时任务或项目"
+                      value={search}
+                      onChange={(event) => {
+                        showFirstTask();
+                        setSearch(event.target.value);
+                      }}
+                    />
+                  </label>
+                </div>
+              )}
+              {!!props.tasks.length && (
+                <div className="scheduled-columns" aria-hidden="true">
+                  <span>任务名称</span>
+                  <span>项目</span>
+                  <span>运行计划</span>
+                  <span>运行记录</span>
+                </div>
+              )}
+            </header>
             {props.tasks.length ? (
               <TabsContent value={filter} className="m-0">
                 {content}

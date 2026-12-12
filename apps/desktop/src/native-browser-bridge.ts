@@ -13,6 +13,42 @@ export const nativeBrowserChannel = 'kite:native:browser';
 export const nativeBrowserEventChannel = 'kite:native:browser-state';
 export const nativeBrowserHistoryChannel = 'kite:native:browser-history';
 export const nativeBrowserHistoryLimit = 50;
+export const nativeBrowserSuggestionsChannel = 'kite:native:browser-suggestions';
+
+export interface NativeBrowserSuggestions {
+  readonly field: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly entries: readonly string[];
+  readonly active: number;
+}
+export type NativeBrowserSuggestionsRequest = NativeBrowserSuggestions | { readonly field: string };
+export type NativeBrowserSuggestionsReply = number | null | 'unavailable';
+
+export function parseNativeBrowserSuggestions(value: unknown): NativeBrowserSuggestionsRequest {
+  const input = record(value);
+  if (typeof input.field !== 'string' || !input.field || input.field.length > 128)
+    throw Error('invalid_browser_request');
+  if (Object.keys(input).length === 1) return { field: input.field };
+  if (
+    Object.keys(input).length !== 7 ||
+    ![input.x, input.y, input.width, input.height].every(
+      (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 32768,
+    ) ||
+    !input.width ||
+    !input.height ||
+    !isNativeBrowserHistory(input.entries) ||
+    !input.entries.length ||
+    input.entries.length > 6 ||
+    !Number.isInteger(input.active) ||
+    Number(input.active) < -1 ||
+    Number(input.active) >= input.entries.length
+  )
+    throw Error('invalid_browser_request');
+  return input as unknown as NativeBrowserSuggestions;
+}
 export const nativeBrowserLayoutChannel = 'kite:native:browser-layout';
 export const nativeBrowserPresentationChannel = 'kite:native:browser-presentation';
 
@@ -199,6 +235,9 @@ export function parseNativeBrowserMenuRequest(value: unknown): NativeBrowserMenu
 export interface NativeBrowserBridge {
   browserRequest(request: NativeBrowserRequest): Promise<NativeBrowserState | null>;
   browserHistory?(): Promise<readonly string[]>;
+  browserSuggestions?(
+    request: NativeBrowserSuggestionsRequest,
+  ): Promise<NativeBrowserSuggestionsReply>;
   /** Immediate withdrawal, before a DOM overlay paints above the page's area. */
   presentBrowserLayout?(
     request: Extract<NativeBrowserRequest, { action: 'present' }>,

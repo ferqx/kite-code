@@ -33,9 +33,13 @@ test('Office surfaces use application tokens without dark-only fallback colors',
   const theme = await Bun.file(
     new URL('../../../../packages/ui/src/desktop/style.css', import.meta.url),
   ).text();
+  expect(theme).toContain('@import "./fonts.css"');
+  const fonts = await Bun.file(
+    new URL('../../../../packages/ui/src/desktop/fonts.css', import.meta.url),
+  ).text();
   const names = [...css.matchAll(/var\((--[a-z-]+)\)/g)].map((match) => match[1]!);
   expect(names.length).toBeGreaterThan(0);
-  for (const name of new Set(names)) expect(theme).toMatch(new RegExp(`${name}:`));
+  for (const name of new Set(names)) expect(theme + fonts).toMatch(new RegExp(`${name}:`));
   expect(css).not.toMatch(/var\(--muted[,)]/);
   expect(css).not.toMatch(/var\([^)]*,\s*#/);
 });
@@ -258,9 +262,22 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
       bounds: { x: 120 },
     });
     const count = layouts.length;
-    viewportX = 160;
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 60));
+    // The layout observer measures mutations on the next frame. JSDOM does not
+    // emit a layout change when only the stubbed rectangle's coordinates change.
+    const changeLayout = (change: () => void) =>
+      act(async () => {
+        change();
+        await new Promise<void>((resolve) =>
+          dom.window.requestAnimationFrame(() => dom.window.requestAnimationFrame(() => resolve())),
+        );
+      });
+    await changeLayout(() => {
+      document.documentElement.dataset.theme = 'dark';
+    });
+    expect(layouts).toHaveLength(count);
+    await changeLayout(() => {
+      document.getElementById('root')!.style.marginInlineStart = '40px';
+      viewportX = 160;
     });
     expect(layouts.at(-1)).toMatchObject({
       bounds: { x: 160 },

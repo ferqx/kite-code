@@ -48,6 +48,7 @@ import {
 import { registerNativeExternalLinks } from './external-links';
 import { createNativeImageDisplayHost } from './image-display-host';
 import { disposeImageDisplay } from './image-display-service';
+import { macosAddressPopup } from './macos-address-popup';
 import { configureMacosElectronResize, type MacosElectronResize } from './macos-electron-resize';
 import { nativeDisplayPreferences, nativeModelPreferences } from './model-preference';
 import { parseNativeAssets, resolveNativeCandidate, verifyNativeAsset } from './native-assets';
@@ -121,6 +122,10 @@ declare const __KITE_DESKTOP_PROFILE_ACCESS__: {
 };
 declare const __KITE_DESKTOP_WINDOWS_ACCESS__: {
   relativePath: 'windows-access.node';
+  sha256: string;
+} | null;
+declare const __KITE_DESKTOP_MACOS_ADDRESS__: {
+  relativePath: 'macos-address-popup.node';
   sha256: string;
 } | null;
 declare const __KITE_DESKTOP_MACOS_RESIZE__: MacosElectronResize | null;
@@ -1314,6 +1319,14 @@ function createDesktopRoot(
       automation: process.platform !== 'win32' ? browserPages : undefined,
       visitedSiteIcons: () => currentCaller()?.visitedSiteIcons,
       addressHistory: nativeBrowserHistory(join(app.getPath('userData'), 'browser-history')),
+      addressSuggestions:
+        windowsBackend?.addressSuggestions ??
+        macosAddressPopup(
+          app.getAppPath(),
+          typeof __KITE_DESKTOP_MACOS_ADDRESS__ === 'undefined'
+            ? null
+            : __KITE_DESKTOP_MACOS_ADDRESS__,
+        ),
       grantScope() {
         return currentCaller()?.browserScope('presentation');
       },

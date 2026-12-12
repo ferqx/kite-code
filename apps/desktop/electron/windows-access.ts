@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import type { AddressSuggestions } from './browser-address-popup';
 import { verifyNativeAsset } from './native-assets';
 
 export interface WindowsOfficeGuard {
@@ -22,6 +23,7 @@ export interface WindowsProfilePermissionIssue {
   repair(): void;
 }
 type Backend = {
+  addressSuggestions: AddressSuggestions;
   applyWindowAcrylic(window: Buffer, dark: boolean): boolean;
   profilePermissions(dataRoot: string, profile: string): WindowsProfilePermissionIssue | undefined;
   artifactShared(root: string): WindowsAccessLease;
@@ -42,7 +44,8 @@ export function loadWindowsAccess(asset: { path: string; sha256: string }): Back
   const backend = createRequire(import.meta.url)(asset.path) as Backend;
   if (
     Object.keys(backend).sort().join(',') !==
-      'applyWindowAcrylic,artifactShared,candidateShared,profilePermissions,profileShared' ||
+      'addressSuggestions,applyWindowAcrylic,artifactShared,candidateShared,profilePermissions,profileShared' ||
+    typeof backend.addressSuggestions !== 'function' ||
     typeof backend.applyWindowAcrylic !== 'function' ||
     typeof backend.profilePermissions !== 'function' ||
     typeof backend.artifactShared !== 'function' ||

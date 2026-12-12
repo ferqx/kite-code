@@ -545,8 +545,10 @@ export function sessionSwitchBridge(
             id: request.sessionId,
             storeId: 'store',
             workspaceId:
-              request.workspaceId ??
-              (options.worktreeNavigation && request.sessionId === 'b' ? 'worktree' : 'w'),
+              request.sessionId === 'new-conversation'
+                ? 'new-conversation'
+                : (request.workspaceId ??
+                  (options.worktreeNavigation && request.sessionId === 'b' ? 'worktree' : 'w')),
             rootSessionId: request.sessionId,
             revision: request.revision + 1,
             content: request.content,

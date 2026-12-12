@@ -6,7 +6,7 @@ import {
   DialogTitle,
   ErrorFeedbackContext,
 } from '@kite-ai/ui/desktop';
-import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { DesktopEditor } from './file-changes-bridge';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { useNativeErrorFeedback } from './native-error-feedback';
@@ -17,10 +17,50 @@ import { NativeProviderModelSettings } from './native-provider-model-settings';
 import type { NativeSettingsPluginSession, NativeSettingsState } from './native-settings-bridge';
 import { NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
-import { NativeSettingsSelect } from './native-settings-select';
 import type { ThemePreference } from './native-theme';
 import { NativeBoundWebSearchSettings } from './native-web-search-settings';
 import './native-settings-workspace.css';
+
+const themes = [
+  ['system', '跟随系统'],
+  ['light', '浅色'],
+  ['dark', '深色'],
+] as const;
+
+function ThemePreview({ theme }: { theme: ThemePreference }) {
+  return (
+    <span className="theme-preview">
+      {(['light', 'dark'] as const).map(
+        (mode) =>
+          (theme === 'system' || theme === mode) && (
+            <svg
+              key={mode}
+              aria-hidden="true"
+              data-theme={mode}
+              viewBox="0 0 160 96"
+              fill="var(--muted-foreground)"
+            >
+              <path fill="var(--sidebar)" d="M0 0h46v96H0z" />
+              <circle cx="11" cy="12" r="4" fill="var(--primary)" />
+              <rect x="6" y="24" width="34" height="9" rx="3" fill="var(--control-selected)" />
+              <path
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                opacity=".45"
+                d="M11 28h19m-19 12h21m-21 10h14M59 12h30"
+              />
+              <rect x="98" y="25" width="49" height="13" rx="6" fill="var(--message-tint)" />
+              <rect x="58" y="44" width="65" height="4" rx="2" />
+              <rect x="58" y="53" width="42" height="4" rx="2" opacity=".55" />
+              <rect x="58" y="68" width="89" height="19" rx="6" fill="var(--field-background)" />
+              <circle cx="137" cy="77.5" r="5" fill="var(--primary)" />
+            </svg>
+          ),
+      )}
+    </span>
+  );
+}
 
 export function NativeSettingsWorkspace({
   bridge,
@@ -47,7 +87,6 @@ export function NativeSettingsWorkspace({
     state.pluginRoute ? 'plugins' : 'general',
   );
   const route = useRef(state.pluginRoute);
-  const appearanceId = useId();
   const [editorHost, setEditorHost] = useState<HTMLDivElement | null>(null);
   const [toastHost, setToastHost] = useState<HTMLDivElement | null>(null);
   const [discard, setDiscard] = useState<(() => void) | null>(null);
@@ -189,24 +228,22 @@ export function NativeSettingsWorkspace({
             ) : page === 'appearance' ? (
               <section className="general-settings" aria-label="外观设置">
                 <NativeSettingsHeading title="外观" />
-                <div>
-                  <label className="settings-row" htmlFor={appearanceId}>
-                    <span>
-                      <strong>外观</strong>
-                    </span>
-                    <NativeSettingsSelect
-                      aria-label="外观"
-                      id={appearanceId}
-                      value={state.appearance}
-                      onValueChange={(value) => onThemeChange(value as ThemePreference)}
-                      options={[
-                        { value: 'system', label: '跟随系统' },
-                        { value: 'light', label: '浅色' },
-                        { value: 'dark', label: '深色' },
-                      ]}
-                    />
-                  </label>
-                </div>
+                <fieldset className="theme-options">
+                  <legend>主题</legend>
+                  {themes.map(([value, label]) => (
+                    <label className="theme-option" key={value}>
+                      <ThemePreview theme={value} />
+                      <input
+                        type="radio"
+                        name="theme"
+                        value={value}
+                        checked={state.appearance === value}
+                        onChange={() => onThemeChange(value)}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </fieldset>
               </section>
             ) : page === 'webSearch' ? (
               state.canReadWebSearch && storeId ? (

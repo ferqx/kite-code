@@ -1,24 +1,9 @@
-/* The shared content frame owns colors; conversation typography stays local.
- * Navigation keeps its own theme and glass tint. */
-[data-theme="dark"] {
-  --native-content-dark-background: #181818;
-  --native-content-dark-border: #282828;
-}
-
+/* The title bar, panels and portals inherit the same desktop palette. */
 .kite-client .client-content-frame {
-  --control-hover: color-mix(in srgb, var(--foreground) 5%, transparent);
-  --control-selected: color-mix(in srgb, var(--foreground) 7%, transparent);
-  --control-pressed: color-mix(in srgb, var(--foreground) 9%, transparent);
-  --ring: var(--foreground);
-  --composer-focus-border-color: color-mix(
-    in srgb,
-    var(--foreground) 65%,
-    var(--composer-background)
-  );
-  --composer-focus-ring-color: color-mix(in srgb, var(--foreground) 14%, transparent);
-  --markdown-link-color: var(--foreground);
   --diagram-accent: var(--foreground);
   --diagram-secondary: var(--muted-foreground);
+  --markdown-code-background: light-dark(#f8f8f8, var(--card));
+  --markdown-inline-code-background: color-mix(in srgb, var(--foreground) 8%, transparent);
   color: var(--foreground);
 }
 
@@ -31,30 +16,10 @@
 
 .kite-client .client-main-panel .message.user .user-message-body {
   --user-message-padding-block: 8px;
-  --user-message-background: var(--composer-background);
+  --user-message-background: var(--message-tint);
   padding: var(--user-message-padding-block) 16px;
+  border-radius: var(--radius);
   background: var(--user-message-background);
-}
-
-[data-theme="dark"] .kite-client .client-content-frame {
-  --background: var(--native-content-dark-background);
-  --page-background: var(--background);
-  --card: #222;
-  --composer-background: #262626;
-  --composer-border-color: #333;
-  --foreground: #ededed;
-  --muted-foreground: #c6c6c6;
-  --accent: #222;
-  --control-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
-  --control-selected: color-mix(in srgb, var(--foreground) 11%, transparent);
-  --control-pressed: color-mix(in srgb, var(--foreground) 13%, transparent);
-  --border: var(--native-content-dark-border);
-  --input: #343434;
-  --primary: #ededed;
-  --primary-hover: #ccc;
-  --primary-foreground: #1c1c1c;
-  --markdown-code-background: #222;
-  --markdown-inline-code-background: #333;
 }
 
 .kite-client .client-main-panel .typeset-chat {
@@ -143,10 +108,6 @@
   font-weight: 400;
 }
 
-[data-theme="dark"] .kite-client .client-main-panel .typeset-chat blockquote:not(.markdown-alert) {
-  border-inline-start-color: #616161;
-}
-
 .kite-client .client-main-panel .typeset-chat :not(pre) > code {
   padding: 1px 4px;
   font-size: 0.92em;
@@ -154,13 +115,13 @@
 }
 
 .kite-client .client-main-panel .typeset-chat .markdown-code-block {
-  border: 1px solid var(--input);
-  border-radius: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
 }
 
 .kite-client .client-main-panel .typeset-chat pre {
   padding: 8px 16px 15px;
-  border-radius: 3px;
+  border-radius: 0 0 11px 11px;
   font-size: 12px;
   font-weight: 400;
   line-height: 20px;
@@ -169,6 +130,7 @@
 .kite-client .client-main-panel .markdown-code-block [data-slot="code-block-header"] {
   min-height: 32px;
   padding: 7px 12px 0;
+  color: var(--muted-foreground);
 }
 
 .kite-client .client-main-panel .typeset-chat .markdown-code-block:has(.markdown-diagram-scroll) {
@@ -204,10 +166,6 @@
 .kite-client .client-main-panel .typeset-chat tbody tr + tr :where(th, td) {
   border-block-start: 1px solid var(--input);
 }
-.kite-client .client-main-panel form.composer {
-  box-shadow: none;
-  transition-property: border-color;
-}
 
 .kite-client .client-main-panel .prompt-editor {
   font-size: var(--ui-text-size);
@@ -223,15 +181,15 @@
   .client-main-panel
   .typeset-chat
   :is(.hljs-keyword, .hljs-literal) {
-  color: #569cd6;
+  color: var(--info-foreground);
 }
 
 [data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-string {
-  color: #ce9178;
+  color: #d5a18a;
 }
 
 [data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-title {
-  color: #dcdcaa;
+  color: #cdbf90;
 }
 
 [data-theme="dark"]
@@ -239,7 +197,7 @@
   .client-main-panel
   .typeset-chat
   :is(.hljs-type, .hljs-built_in, .hljs-title.class_) {
-  color: #4ec9b0;
+  color: #83c2b2;
 }
 
 [data-theme="dark"]
@@ -247,9 +205,9 @@
   .client-main-panel
   .typeset-chat
   :is(.hljs-attr, .hljs-variable, .hljs-property) {
-  color: #9cdcfe;
+  color: #a3c4d7;
 }
 
 [data-theme="dark"] .kite-client .client-main-panel .typeset-chat .hljs-number {
-  color: #b5cea8;
+  color: #abbea0;
 }

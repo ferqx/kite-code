@@ -1,6 +1,6 @@
 import {
   AlarmClockIcon,
-  ArrowRight01Icon,
+  ComputerIcon,
   Delete02Icon,
   Folder01Icon,
   MoreHorizontalIcon,
@@ -10,7 +10,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useRef, useState } from 'react';
-import { NativeButton } from './components/ui/button';
+import { Button as IconButton, NativeButton } from './components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -73,31 +73,63 @@ export function ScheduledTaskCard({
     }
   }
   return (
-    <article ref={card} className="scheduled-card" aria-label={task.name} aria-busy={pending}>
-      <header className="scheduled-card-header">
-        <div className="scheduled-card-title">
-          <h2>
-            <NativeButton
-              type="button"
-              className="scheduled-card-open"
-              data-scheduled-task-id={task.id}
-              title={task.name}
-              aria-description={task.hasUnreadCompletion ? '有新完成的运行' : undefined}
-              onClick={() => onOpenTask(task.id)}
-            >
-              {task.name}
-            </NativeButton>
-          </h2>
-          {task.status === 'paused' && <span className="scheduled-status">已暂停</span>}
-        </div>
+    <article
+      ref={card}
+      className="scheduled-card utility-page-row"
+      aria-label={task.name}
+      aria-busy={pending}
+    >
+      <HugeiconsIcon className="scheduled-card-icon" icon={AlarmClockIcon} aria-hidden="true" />
+      <header className="scheduled-card-title">
+        <h2>
+          <NativeButton
+            type="button"
+            className="scheduled-card-open"
+            data-scheduled-task-id={task.id}
+            title={`${task.name}\n${task.prompt}`}
+            aria-description={task.hasUnreadCompletion ? '有新完成的运行' : undefined}
+            onClick={() => onOpenTask(task.id)}
+          >
+            {task.name}
+          </NativeButton>
+        </h2>
+        <p className="scheduled-card-prompt">{task.prompt}</p>
+      </header>
+      <div className="scheduled-card-project">
+        <HugeiconsIcon
+          icon={task.draft?.workspaceId === null ? ComputerIcon : Folder01Icon}
+          aria-hidden="true"
+        />
+        <span title={task.workspaceLabel}>{task.workspaceLabel}</span>
+        {task.environment === 'worktree' && <span>独立工作树</span>}
+      </div>
+      <div className="scheduled-card-schedule">
+        <span className="scheduled-card-time">{task.scheduleLabel}</span>
+        {task.status === 'paused' ? (
+          <span className="scheduled-status">已暂停</span>
+        ) : task.nextRunAt ? (
+          <span className="scheduled-next-run">下次 {task.nextRunAt}</span>
+        ) : null}
+      </div>
+      <span className="scheduled-card-history">
+        {task.runs?.length ? (
+          <span className="scheduled-count">{task.runs.length} 次运行</span>
+        ) : (
+          <>
+            <span aria-hidden="true">—</span>
+            <span className="sr-only">暂无运行记录</span>
+          </>
+        )}
+      </span>
+      <div className="scheduled-card-actions">
         {canEdit || onRunNow || onToggle || onDelete ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
+              <IconButton
                 ref={menuTrigger}
                 className="scheduled-card-menu-trigger"
-                variant="ghost"
-                size="icon-sm"
+                variant="plain"
+                size="icon"
                 aria-label={`${task.name}的更多操作`}
               >
                 {pendingAction === 'menu' ? (
@@ -108,7 +140,7 @@ export function ScheduledTaskCard({
                     {completionDot}
                   </>
                 )}
-              </Button>
+              </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               className="scheduled-task-menu"
@@ -167,36 +199,7 @@ export function ScheduledTaskCard({
         ) : (
           completionDot
         )}
-      </header>
-      <p className="scheduled-card-prompt" title={task.prompt}>
-        {task.prompt}
-      </p>
-      <footer className="scheduled-card-footer">
-        <div className="scheduled-card-schedule">
-          <span className="scheduled-card-time">
-            <HugeiconsIcon icon={AlarmClockIcon} aria-hidden="true" />
-            {task.scheduleLabel}
-          </span>
-          {task.status === 'active' && task.nextRunAt && (
-            <span className="scheduled-next-run">下次 {task.nextRunAt}</span>
-          )}
-        </div>
-        <div className="scheduled-card-summary">
-          <div className="scheduled-card-project">
-            <span>
-              <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
-              {task.workspaceLabel}
-            </span>
-            {task.environment === 'worktree' && <span>独立工作树</span>}
-          </div>
-          <span className="scheduled-card-history">
-            {!!task.runs?.length && (
-              <span className="scheduled-count">{task.runs.length} 次运行</span>
-            )}
-            <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
-          </span>
-        </div>
-      </footer>
+      </div>
       {confirmDelete && onDelete && (
         <fieldset className="scheduled-delete-confirm" aria-label="确认删除定时任务">
           <div>

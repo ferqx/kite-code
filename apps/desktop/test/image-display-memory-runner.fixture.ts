@@ -419,7 +419,7 @@ try {
           Math.round(source.width * Math.min(1, 4096 / Math.max(source.width, source.height))),
         );
         if (roiMode) {
-          await viewer.getByRole('button', { name: '原始大小', exact: true }).click();
+          await viewer.getByRole('combobox', { name: '选择图片缩放比例' }).selectOption('1');
           for (const position of [0, 0.48, 0.97]) {
             await viewer.evaluate((position) => {
               const view = document.querySelector<HTMLElement>('.image-gallery-viewport')!;

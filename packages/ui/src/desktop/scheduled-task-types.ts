@@ -65,6 +65,10 @@ export function scheduledTaskError(error: unknown) {
   const labels: Record<string, string> = {
     scheduled_task_not_started: '本次未新建运行，请查看运行记录。',
     scheduled_run_session_unavailable: '暂时无法打开这次运行的会话，请重试。',
+    service_shutdown: 'Kite 服务在本次运行期间关闭。',
+    scheduled_outcome_unknown: '暂时无法确认本次运行的结果。',
+    scheduled_stopped_before_start: '任务尚未启动，调度服务已停止。',
+    human_work_deferred: '这项任务需要人工继续处理。',
     scheduled_tasks_scope_changed: '连接或配置已变化，请重试保存。',
     scheduled_projectless_unavailable: '无法准备独立工作目录。',
     scheduled_reasoning_effort_unavailable: '思考程度不可用，请重新选择。',

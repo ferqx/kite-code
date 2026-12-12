@@ -6,7 +6,6 @@
 
 .workspace-changes {
   container: workspace-changes / inline-size;
-  --workspace-selection: light-dark(#275c96, #95c1f4);
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -97,6 +96,10 @@
   flex: none;
   padding: 6px;
   border-block-end: 1px solid var(--border);
+}
+
+.workspace-change-search-field > input {
+  background: transparent;
 }
 
 .workspace-change-search-results {
@@ -361,15 +364,11 @@
 }
 
 .workspace-change-commit:hover {
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
-}
-
-.workspace-change-commit[aria-pressed="true"] {
-  background: color-mix(in oklch, var(--workspace-selection) 14%, var(--background));
+  background: var(--control-hover);
 }
 
 .workspace-change-commit:focus-visible {
-  outline: 2px solid var(--ring, #5687b4);
+  outline: 2px solid var(--ring, Highlight);
   outline-offset: -2px;
 }
 
@@ -442,15 +441,17 @@
 }
 
 .workspace-change-tree-row:hover {
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  background: var(--control-hover);
 }
 
+.workspace-change-commit[aria-pressed="true"],
 .workspace-change-tree-row[aria-selected="true"] {
-  background: color-mix(in oklch, var(--workspace-selection) 14%, var(--background));
+  background: var(--control-selected);
+  box-shadow: inset 0 0 0 1px var(--control-selected);
 }
 
 .workspace-change-tree-row:focus-visible {
-  outline: 2px solid var(--ring, #5687b4);
+  outline: 2px solid var(--ring, Highlight);
   outline-offset: -2px;
 }
 

@@ -1912,7 +1912,9 @@ test('library preview owns the right side throughout source selection and ignore
     );
     expect(f.query('.output-library [aria-label="网格视图"]')).toBeNull();
     const row = f.query('.output-library-files li');
-    expect(row.textContent).not.toContain(file.sessionTitle);
+    expect(row.querySelector('.output-library-source')?.textContent).toBe(file.sessionTitle);
+    expect(row.querySelector('.output-library-size')?.textContent).toBe('10 B');
+    expect(row.querySelector('time')?.getAttribute('datetime')).toBe(file.publishedAt);
     expect(row.querySelectorAll('button')).toHaveLength(2);
     expect(row.querySelectorAll('[aria-haspopup="menu"]')).toHaveLength(1);
     async function openActions() {
@@ -1998,7 +2000,7 @@ test('library publishes complete results and mounts only rows near the scrollpor
   Object.defineProperty(window.Element.prototype, 'clientHeight', {
     ...height,
     get(this: Element) {
-      if (this.matches('.output-library-scroll')) return 315;
+      if (this.matches('.output-library-scroll')) return 280;
       return height.get!.call(this);
     },
   });
@@ -2006,7 +2008,7 @@ test('library publishes complete results and mounts only rows near the scrollpor
   Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', {
     ...offset,
     get(this: HTMLElement) {
-      if (this.matches('.output-library-files li')) return 63;
+      if (this.matches('.output-library-files li')) return 56;
       return offset.get!.call(this);
     },
   });
@@ -2018,19 +2020,23 @@ test('library publishes complete results and mounts only rows near the scrollpor
     fileId: String(index).padStart(64, '0'),
     locator: { kind: 'delivery' as const, key: `delivery/${index}` },
     ownerRunId: 'run-b',
-    name: `report-${index}.txt`,
+    name: index < 2 ? 'report.txt' : `report-${index}.txt`,
     mediaType: 'text/plain',
-    size: '10',
-    publishedAt: '2026-12-01T00:00:00Z',
+    size: index === 0 ? '3210000' : '10',
+    publishedAt:
+      index === 59 ? '' : new Date(Date.UTC(2026, 11, 1, 0, 0, 59 - index)).toISOString(),
   }));
-  const cursor = ['2026-12-01T00:00:00Z', 'b', 'delivery/49'] as [string, string, string];
+  const cursor = [files[49]!.publishedAt, 'b', 'delivery/49'] as [string, string, string];
   const secondPage = Promise.withResolvers<void>();
+  const images = Promise.withResolvers<void>();
   let secondReads = 0;
   const original = f.bridge.request.bind(f.bridge);
   f.bridge.request = async (request) => {
     if (request.method !== 'outputs.library') return original(request);
-    if (request.category === 'images')
+    if (request.category === 'images') {
+      await images.promise;
       return { kind: 'outputs.library', page: { storeId: 'store', items: [] } };
+    }
     if (request.before) {
       expect(request.before).toEqual(cursor);
       if (++secondReads === 1) {
@@ -2067,10 +2073,23 @@ test('library publishes complete results and mounts only rows near the scrollpor
     expect(mounted().length).toBeLessThan(24);
     expect(f.query('.output-library').textContent).not.toContain('加载更多');
 
+    expect(f.query('.output-library-count').textContent).toBe('60 个文件');
+    expect(row(1).querySelector('.output-library-size')?.textContent).toBe('3.2 MB');
+    expect(row(1).querySelector('time')?.textContent).not.toBe(
+      row(2).querySelector('time')?.textContent,
+    );
+    const sort = f.query<HTMLButtonElement>('.output-library-sort');
+    await act(async () => sort.click());
+    expect(row(1).textContent).toContain('report-58.txt');
+    expect(sort.getAttribute('aria-label')).toContain('最早在前');
+    await act(async () => sort.click());
+    expect(row(1).textContent).toContain('report.txt');
+    expect(secondReads).toBe(2);
+
     await act(async () => row(1).querySelector<HTMLButtonElement>('.output-library-file')!.focus());
     const scroll = f.query<HTMLDivElement>('.output-library-scroll');
     await act(async () => {
-      scroll.scrollTop = 56 * 63;
+      scroll.scrollTop = 55 * 56;
       scroll.dispatchEvent(new window.Event('scroll'));
     });
     await f.until(() => !!row(60));
@@ -2080,17 +2099,34 @@ test('library publishes complete results and mounts only rows near the scrollpor
     await act(async () => f.query<HTMLInputElement>('.output-library-search input').focus());
     expect(row(1)).toBeNull();
     expect(row(60).textContent).toContain('report-59.txt');
+    expect(row(60).querySelector('[title="收集时间未知"]')).not.toBeNull();
 
     await act(async () =>
       [...f.host.querySelectorAll<HTMLButtonElement>('.output-library-filters button')]
         .find((button) => button.textContent === '图片')!
         .click(),
     );
-    await f.until(() => f.query('.output-library-notice')?.textContent === '没有符合条件的资料。');
+    const previous = f.query('.output-library-results');
+    expect(previous.getAttribute('aria-busy')).toBe('true');
+    expect(previous.hasAttribute('inert')).toBe(true);
+    expect(row(60).textContent).toContain('report-59.txt');
+    expect(scroll.scrollTop).toBe(55 * 56);
+    expect(f.query('.output-library-notice')).toBeNull();
+    await act(async () => images.resolve());
+    await f.until(
+      () =>
+        f.query('.output-library-notice [role="status"]')?.textContent === '没有符合条件的资料。',
+    );
+    expect(previous.hasAttribute('inert')).toBe(false);
     expect(scroll.scrollTop).toBe(0);
     expect(mounted()).toHaveLength(0);
+    await act(async () => f.query<HTMLButtonElement>('.output-library-empty button').click());
+    await f.until(() => !!row(1));
+    expect(f.host.ownerDocument.activeElement).toBe(f.query('.output-library-search input'));
+    expect(f.query('.output-library-filters [aria-pressed="true"]').textContent).toBe('全部');
   } finally {
     secondPage.resolve();
+    images.resolve();
     await f.close();
   }
 });

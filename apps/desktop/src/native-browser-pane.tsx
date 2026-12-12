@@ -598,7 +598,7 @@ export function NativeBrowserPane({
   const data: NativeBrowserToolbarPresentation = {
     address,
     addressIssue,
-    addressHistory: host?.browserHistory ? addressHistory : undefined,
+    addressHistory: visible && host?.browserHistory ? addressHistory : undefined,
     loading: state.loading,
     hasPage: !!state.url,
     canGoBack: state.canGoBack,
@@ -660,6 +660,7 @@ export function NativeBrowserPane({
       <div className="native-browser-address-bar" ref={toolbar}>
         <NativeBrowserToolbar
           newTab={newTab}
+          addressPopup={host?.browserSuggestions}
           data={data}
           dispatch={handleToolbarAction}
           tools={state.control?.browserId ? controlTools?.(state) : undefined}

@@ -527,7 +527,7 @@ async function readOriginalTheme(page: import('playwright').Page, cold: boolean)
       await page.evaluate(
         () => getComputedStyle(document.querySelector('.client-main-panel')!).backgroundColor,
       ),
-      appearance.dark ? 'rgb(24, 24, 24)' : 'rgb(250, 250, 250)',
+      appearance.dark ? 'rgb(29, 29, 29)' : 'rgb(255, 255, 255)',
     );
   }
   async function choose(preference: 'dark' | 'light' | 'system', label: string) {
@@ -536,9 +536,10 @@ async function readOriginalTheme(page: import('playwright').Page, cold: boolean)
     if (!(await appearance.isVisible()))
       await settings.locator('.native-settings-back[data-back-to="categories"]').click();
     await appearance.click();
-    await settings.getByRole('combobox', { name: '外观', exact: true }).click();
-    await settings.getByRole('option', { name: label, exact: true }).click();
+    const option = settings.getByRole('radio', { name: label, exact: true });
+    await option.click();
     await matches(preference);
+    await settings.getByRole('radio', { name: label, exact: true, checked: true }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('kite.desktop.theme')), preference);
     await closeNativeSettingsPage(app!);
   }

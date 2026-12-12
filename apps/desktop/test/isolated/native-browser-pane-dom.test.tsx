@@ -6,6 +6,8 @@ import type {
   NativeBrowserMenuRequest,
   NativeBrowserRequest,
   NativeBrowserState,
+  NativeBrowserSuggestions,
+  NativeBrowserSuggestionsRequest,
 } from '../../src/native-browser-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
@@ -513,13 +515,13 @@ test('the same Root toolbar owns empty, navigation loading, drawable content and
   }
 });
 
-test('address history filters with input focus and submits only the selected suggestion', async () => {
+test('the address field supplies native suggestions without submitting typed or composing matches', async () => {
   const f = await fixture(loaded(), false, false, [
     '最近会话',
     'https://example.test/manual',
     '最新文档',
   ]);
-  const list = () => document.querySelector('[role="listbox"]');
+  const suggestions = () => Array.from(f.address().list?.options ?? [], (option) => option.value);
   const key = (value: string, isComposing = false) =>
     f.flush(() => {
       f.address().dispatchEvent(
@@ -536,21 +538,21 @@ test('address history filters with input focus and submits only the selected sug
     const address = f.address();
     const viewport = document.querySelector('.native-browser-viewport');
     await f.flush(() => address.focus());
-    expect(address.getAttribute('role')).toBe('combobox');
-    expect(address.getAttribute('aria-expanded')).toBe('true');
-    expect(list()?.querySelectorAll('button')).toHaveLength(3);
+    expect(address.list?.tagName).toBe('DATALIST');
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(suggestions()).toEqual(['最近会话', 'https://example.test/manual', '最新文档']);
     await f.edit('最近');
-    expect(list()?.textContent).toBe('最近会话');
+    expect(suggestions()).toEqual(['最近会话']);
     await key('ArrowDown');
     expect(document.activeElement).toBe(address);
-    const highlighted = address.getAttribute('aria-activedescendant');
-    expect(highlighted && document.getElementById(highlighted)?.textContent).toBe('最近会话');
     await key('Enter', true);
     expect(f.requests.filter(({ action }) => action === 'navigate')).toHaveLength(0);
     await key('Escape');
-    expect(list()).toBeNull();
     expect(address.value).toBe('最近');
-    await key('ArrowDown');
+    await f.edit('MANUAL');
+    expect(suggestions()).toEqual(['https://example.test/manual']);
+    await f.edit('最近会话');
+    expect(f.requests.filter(({ action }) => action === 'navigate')).toHaveLength(0);
     await f.flush(() =>
       document
         .querySelector('form')!
@@ -559,9 +561,145 @@ test('address history filters with input focus and submits only the selected sug
     expect(f.requests.filter(({ action }) => action === 'navigate')).toEqual([
       { action: 'navigate', id: 'page', input: '最近会话' },
     ]);
-    expect(list()).toBeNull();
     expect(f.address()).toBe(address);
     expect(document.querySelector('.native-browser-viewport')).toBe(viewport);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a non-activating address popup keeps typing, IME, keyboard and late clicks scoped to the focused field', async () => {
+  const f = await fixture(loaded(), false, false, [
+    '最近会话',
+    'https://example.test/manual',
+    '最新文档',
+    'www.one.test',
+    'www.two.test',
+    'www.three.test',
+    'www.four.test',
+  ]);
+  const shown: { request: NativeBrowserSuggestions; pick(index: number | null): void }[] = [];
+  const closed: string[] = [];
+  Object.assign(f.host, {
+    browserSuggestions(request: NativeBrowserSuggestionsRequest) {
+      if (!('entries' in request)) {
+        closed.push(request.field);
+        return Promise.resolve(null);
+      }
+      return new Promise<number | null>((pick) => shown.push({ request, pick }));
+    },
+  });
+  const key = (value: string, isComposing = false) =>
+    f.flush(() => {
+      f.address().dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', {
+          key: value,
+          isComposing,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  const navigations = () => f.requests.filter(({ action }) => action === 'navigate');
+  try {
+    await f.show();
+    const address = f.address();
+    await f.flush(() => address.focus());
+    expect(address.list).toBeNull();
+    expect(shown.at(-1)?.request.entries).toHaveLength(6);
+    expect(address.getAttribute('aria-expanded')).toBe('true');
+    await f.edit('WWW');
+    expect(shown.at(-1)?.request.entries).toEqual([
+      'www.one.test',
+      'www.two.test',
+      'www.three.test',
+      'www.four.test',
+    ]);
+    const old = shown.at(-1)!;
+    await key('ArrowDown');
+    expect(shown.at(-1)?.request.active).toBe(0);
+    expect(
+      document.getElementById(address.getAttribute('aria-activedescendant')!)?.textContent,
+    ).toBe('www.one.test');
+    await key('ArrowUp');
+    expect(shown.at(-1)?.request.active).toBe(3);
+    expect(address.value).toBe('WWW');
+    expect(closed).toHaveLength(0);
+    await key('Escape');
+    expect(address.getAttribute('aria-expanded')).toBe('false');
+    expect(closed).toEqual([old.request.field]);
+    await key('ArrowDown');
+    expect(shown.at(-1)?.request.entries).toEqual(old.request.entries);
+    expect(shown.at(-1)?.request.active).toBe(0);
+    await f.flush(() => {
+      document.body.dispatchEvent(new f.dom.window.Event('pointerdown', { bubbles: true }));
+    });
+    expect(address.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(address);
+    expect(address.value).toBe('WWW');
+    await f.edit('最近');
+    await f.flush(() => old.pick(1));
+    expect(shown.at(-1)?.request.entries).toEqual(['最近会话']);
+    await f.flush(() => {
+      address.dispatchEvent(
+        new f.dom.window.CompositionEvent('compositionstart', { bubbles: true }),
+      );
+    });
+    expect(address.getAttribute('aria-expanded')).toBe('false');
+    await f.edit('最近会话');
+    await key('Enter', true);
+    await f.flush(() => {
+      address.dispatchEvent(new f.dom.window.CompositionEvent('compositionend', { bubbles: true }));
+    });
+    expect(navigations()).toEqual([]);
+    await f.edit('notfound');
+    expect(address.getAttribute('aria-expanded')).toBe('false');
+    await f.edit('MANUAL');
+    await key('ArrowDown');
+    const stale = shown.at(-1)!;
+    await key('Enter');
+    await f.flush(() => stale.pick(0));
+    expect(navigations()).toEqual([
+      { action: 'navigate', id: 'page', input: 'https://example.test/manual' },
+    ]);
+    await f.edit('www.');
+    await f.flush(() => shown.at(-1)!.pick(1));
+    expect(navigations().at(-1)).toMatchObject({ input: 'www.two.test' });
+    expect(navigations()).toHaveLength(2);
+    await f.edit('www.');
+    const last = shown.at(-1)!;
+    await f.show({ visible: false });
+    await f.flush(() => last.pick(2));
+    expect(navigations()).toHaveLength(2);
+    expect(address.getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    await f.close();
+  }
+});
+
+test('an unavailable platform suggestion window falls back to the field picker without navigating', async () => {
+  const f = await fixture(loaded(), false, false, ['最近会话']);
+  let available = false;
+  const calls: string[][] = [];
+  Object.assign(f.host, {
+    browserSuggestions: async (request: NativeBrowserSuggestionsRequest) => {
+      if (!('entries' in request)) return null;
+      calls.push([...request.entries]);
+      return available ? new Promise(() => {}) : 'unavailable';
+    },
+  });
+  try {
+    await f.show();
+    await f.edit('最近');
+    expect(f.address().list?.options[0]?.value).toBe('最近会话');
+    await f.flush(() => f.address().blur());
+    const before = calls.length;
+    available = true;
+    await f.flush(() => f.address().focus());
+    expect(calls.length).toBeGreaterThan(before);
+    expect(f.address().hasAttribute('list')).toBe(false);
+    expect(f.address().getAttribute('aria-expanded')).toBe('true');
+    expect(f.requests.filter(({ action }) => action === 'navigate')).toEqual([]);
   } finally {
     await f.close();
   }

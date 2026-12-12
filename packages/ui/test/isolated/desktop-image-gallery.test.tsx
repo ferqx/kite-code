@@ -162,9 +162,9 @@ test('six-image group preserves original order, unavailable slots, keyboard boun
   );
   await decode();
   await click('放大图片');
-  expect(document.querySelector('.image-gallery-zoom-reset')?.textContent).toBe('125%');
+  expect(document.querySelector('.image-gallery-scale-label')?.textContent).toBe('125%');
   await click('重置图片缩放');
-  expect(document.querySelector('.image-gallery-zoom-reset')?.textContent).toBe('100%');
+  expect(document.querySelector('.image-gallery-scale-label')?.textContent).toBe('适应窗口');
   await click('放大图片');
   for (const id of ['2', '3', '4', '5', '6']) {
     await key('ArrowRight');
@@ -176,7 +176,7 @@ test('six-image group preserves original order, unavailable slots, keyboard boun
     } else {
       await decode();
       expect(document.querySelector('.image-gallery-caption')?.textContent).toContain(`${id} / 6`);
-      expect(document.querySelector('.image-gallery-zoom-reset')?.textContent).toBe('100%');
+      expect(document.querySelector('.image-gallery-scale-label')?.textContent).toBe('适应窗口');
     }
   }
   await key('ArrowRight');
@@ -187,6 +187,68 @@ test('six-image group preserves original order, unavailable slots, keyboard boun
   await key('ArrowLeft');
   expect(selected).toBe('5');
   expect(selections).toEqual(['2', '3', '4', '5', '6', '5']);
+});
+
+test('wheel zoom anchors at the pointer, preserves a pending image and resets on commit', async () => {
+  await render(<Harness images={[image('1'), image('2')]} />);
+  await decode();
+  const viewport = document.querySelector<HTMLElement>('.image-gallery-viewport')!;
+  Object.defineProperties(viewport, {
+    clientWidth: { value: 600 },
+    clientHeight: { value: 400 },
+  });
+  viewport.getBoundingClientRect = () => new dom.window.DOMRect(60, 50, 600, 400);
+  await act(async () => window.dispatchEvent(new dom.window.Event('resize')));
+  const stage = () => displayedImage()!.parentElement!;
+  const wheel = async (options: WheelEventInit) => {
+    const event = new dom.window.WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 460,
+      clientY: 170,
+      ...options,
+    });
+    await act(async () => {
+      viewport.dispatchEvent(event);
+    });
+    return event;
+  };
+  expect(stage().style.width).toBe('600px');
+  expect(viewport.hasAttribute('data-pannable')).toBe(false);
+  expect((await wheel({ ctrlKey: true, deltaY: -100 })).defaultPrevented).toBe(true);
+  expect(stage().style.width).toBe('750px');
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([100, 30]);
+  expect(viewport.hasAttribute('data-pannable')).toBe(true);
+  await wheel({ deltaY: 100 });
+  expect(stage().style.width).toBe('750px');
+  await wheel({ metaKey: true, deltaY: 100 });
+  expect(stage().style.width).toBe('600px');
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([0, 0]);
+
+  const scale = document.querySelector<HTMLSelectElement>('[aria-label="选择图片缩放比例"]')!;
+  await act(async () => {
+    scale.value = '2';
+    scale.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
+  expect(stage().style.width).toBe('2400px');
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([900, 600]);
+  const chooser = document.querySelector<HTMLSelectElement>('[aria-label="切换图片"]')!;
+  await key('Escape', chooser.options[0]!);
+  expect(selected).toBe('1');
+  await act(async () => {
+    chooser.value = '2';
+    chooser.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  });
+  expect(selected).toBe('2');
+  expect(scale.disabled).toBe(true);
+  await wheel({ ctrlKey: true, deltaY: 100 });
+  expect(stage().style.width).toBe('2400px');
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([900, 600]);
+  await decode();
+  expect(stage().style.width).toBe('600px');
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([0, 0]);
+  expect(scale.value).toBe('fit');
+  expect(scale.disabled).toBe(false);
 });
 
 test('opens with trapped focus, restores thumbnail focus without forwarding Escape to the sidebar', async () => {
@@ -564,19 +626,26 @@ test('surface keeps the old decoded node and caption until target decode commits
   );
   await render(view('a', 'ready', 'blob:a'));
   expect(displayedImage()).toBeNull();
+  expect(
+    document.querySelector('.image-gallery-status [role="status"]')?.getAttribute('aria-label'),
+  ).toBe('加载图片');
+  expect(document.querySelector('.image-gallery-position [role="status"]')).toBeNull();
   await decode();
   const a = displayedImage()!;
   await click('放大图片');
   await render(view('b', 'loading'));
   expect(displayedImage()).toBe(a);
   expect(a.alt).toBe('a.png');
-  expect(captionText()).toContain('a.png1 / 3');
-  expect(document.querySelector('[role="status"]')?.textContent).toContain('b.png · 2 / 3');
+  const progress = document.querySelector('.image-gallery-position [role="status"]');
+  expect(progress?.getAttribute('aria-label')).toBe('正在加载第 2 张图片，b.png');
+  expect(captionText()).toBe('a.png1 / 3');
+  expect(document.querySelector('.image-gallery-status')).toBeNull();
   expect(document.querySelector('.image-gallery-viewport')?.getAttribute('aria-busy')).toBe('true');
   expect(document.querySelector<HTMLButtonElement>('[aria-label="下载图片"]')!.disabled).toBe(true);
   expect(document.querySelector<HTMLButtonElement>('[aria-label="放大图片"]')!.disabled).toBe(true);
-  expect(document.querySelector('.image-gallery-zoom-reset')?.textContent).toBe('125%');
+  expect(document.querySelector('.image-gallery-scale-label')?.textContent).toBe('125%');
   await render(view('b', 'ready', 'blob:b'));
+  expect(document.querySelector('.image-gallery-position [role="status"]')).toBe(progress);
   const b = candidateImage()!;
   expect(displayedImage()).toBe(a);
   expect(document.querySelectorAll('.image-gallery-image')).toHaveLength(2);
@@ -589,10 +658,11 @@ test('surface keeps the old decoded node and caption until target decode commits
   expect(commits).toHaveLength(1);
   await act(async () => decoding.resolve(undefined));
   expect(displayedImage()).toBe(b);
+  expect(progress?.isConnected).toBe(false);
   expect(a.isConnected).toBe(false);
   expect(captionText()).toContain('b.png2 / 3');
   expect(document.querySelectorAll('.image-gallery-image')).toHaveLength(1);
-  expect(document.querySelector('.image-gallery-zoom-reset')?.textContent).toBe('100%');
+  expect(document.querySelector('.image-gallery-scale-label')?.textContent).toBe('适应窗口');
   expect(document.querySelector('.image-gallery-viewport')?.getAttribute('aria-busy')).toBe(
     'false',
   );
@@ -632,6 +702,9 @@ test('rapid target changes and late decode completion never commit an obsolete c
   prepareDecode(b, pendingB.promise);
   await act(async () => b.dispatchEvent(new dom.window.Event('load')));
   await render(view('c', 'blob:c'));
+  expect(
+    document.querySelector('.image-gallery-position [role="status"]')?.getAttribute('aria-label'),
+  ).toBe('正在加载第 3 张图片，c.png');
   expect(document.querySelectorAll('.image-gallery-image')).toHaveLength(2);
   expect(displayedImage()).toBe(a);
   expect(b.isConnected).toBe(false);
@@ -702,10 +775,14 @@ test('target errors name the failed target separately and retry cannot act on re
   expect(displayedImage()).toBe(a);
   expect(captionText()).toContain('a.png1 / 3');
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('b.png · 2 / 3');
+  expect(document.querySelector('[role="alert"] [title="b.png"]')?.textContent).toBe('b.png');
+  expect(document.querySelector('.image-gallery-position [role="status"]')).toBeNull();
   expect(document.querySelector('a[download]')).toBeNull();
-  expect(document.querySelector<HTMLButtonElement>('[aria-label="重置图片缩放"]')!.disabled).toBe(
-    true,
+  const controls = document.querySelectorAll<HTMLButtonElement | HTMLSelectElement>(
+    '.image-gallery-zoom :is(button, select)',
   );
+  expect(controls).toHaveLength(4);
+  expect([...controls].every((control) => control.disabled)).toBe(true);
   await click('重试');
   expect(retries).toBe(1);
   await render(view('b', 'ready', 'blob:b', 1));
@@ -808,7 +885,7 @@ test('identical admitted ready deliveries keep the displayed node, decoded state
   expect(displayedImage()).toBe(a);
   expect(candidateImage()).toBeNull();
   expect(document.querySelector('[role="status"]')).toBeNull();
-  expect(document.querySelector('.image-gallery-zoom-reset')?.textContent).toBe('125%');
+  expect(document.querySelector('.image-gallery-scale-label')?.textContent).toBe('125%');
   expect(commits).toEqual(['blob:a']);
 });
 

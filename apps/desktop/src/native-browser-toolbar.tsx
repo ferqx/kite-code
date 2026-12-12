@@ -5,7 +5,6 @@ import {
   SessionBrowserToolbar,
 } from '@kite-ai/ui/desktop';
 import type { ReactNode } from 'react';
-import './native-browser-address-history.css';
 import type {
   NativeBrowserControlProps,
   NativeBrowserMenuRect,
@@ -22,6 +21,7 @@ export function NativeBrowserToolbar({
   data,
   dispatch,
   newTab,
+  addressPopup,
   tools,
   annotationTools,
 }: NativeBrowserToolbarProps & {
@@ -69,6 +69,7 @@ export function NativeBrowserToolbar({
       address={data.address}
       addressIssue={data.addressIssue}
       addressHistory={data.addressHistory}
+      addressPopup={addressPopup}
       loading={data.loading}
       hasPage={data.hasPage}
       canGoBack={data.canGoBack}

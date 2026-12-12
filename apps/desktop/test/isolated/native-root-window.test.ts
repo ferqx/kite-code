@@ -507,7 +507,7 @@ test('Windows uses acrylic only on supported older builds with the native backen
 });
 
 test('acrylic fallback replaces the backdrop without rebuilding Root and recovers before showing', async () => {
-  const value = createNativeRootWindow({ show: false, backgroundColor: '#fafafa' });
+  const value = createNativeRootWindow({ show: false, backgroundColor: '#ffffff' });
   const window = value as unknown as Window;
   const root = getNativeRootView(value)! as unknown as ContentsView;
   let applied = false,
@@ -522,10 +522,10 @@ test('acrylic fallback replaces the backdrop without rebuilding Root and recover
     },
     () => dark,
   );
-  expect(root.colors.at(-1)).toBe('#fafafa');
+  expect(root.colors.at(-1)).toBe('#ffffff');
   dark = true;
   window.messages.get(0x001a)!();
-  expect(root.colors.at(-1)).toBe('#191919');
+  expect(root.colors.at(-1)).toBe('#1d1d1d');
   applied = true;
   window.once('native-show', () => expect(root.colors.at(-1)).toBe('#00000000'));
   value.show();

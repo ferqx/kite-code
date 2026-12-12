@@ -53,7 +53,36 @@ export interface NewConversationProps {
 export function NewConversationWelcome({ projectless = false }: { projectless?: boolean }) {
   return (
     <section className="new-conversation-welcome" aria-label="新对话">
-      <h1>{projectless ? '今天想完成什么？' : '今天想在这个项目中完成什么？'}</h1>
+      <svg className="welcome-kite" aria-hidden="true" viewBox="0 0 240 128" fill="none">
+        <g className="kite-sail">
+          {/* Windows paints the page around the moving sail, leaving its facets over native glass. */}
+          <path
+            className="kite-surround"
+            fillRule="evenodd"
+            d="M-120-64H360V192H-120Z M90 38 157 10 159 66 116 87Z"
+          />
+          <g className="kite-faces">
+            <path fill="currentColor" d="M90 38 129 51 116 87Z" />
+            <path fill="var(--kite-paper)" d="M90 38 157 10 129 51Z" />
+            <path fill="var(--kite-wing)" d="M157 10 159 66 129 51Z" />
+            <path fill="var(--kite-fold)" d="M129 51 159 66 116 87Z" />
+          </g>
+        </g>
+        <g stroke="currentColor" strokeLinecap="round" strokeWidth="1.5">
+          <path opacity=".28" d="M40 63q18-2 34-13m-6 10 12-8m82 34q17-7 29-20m-18 18 12-9" />
+          <path
+            className="kite-thread"
+            pathLength="1"
+            d="M116 87c-16 26-46 6-32-2 15-8 12 33-49 27"
+          />
+        </g>
+        <path fill="var(--kite-wing)" d="m58 111-7-4 1 9 6-5 7 3-1-9Z" />
+        <path fill="var(--kite-paper)" d="m99 99-4-6-3 8 7-2 4 6 3-8Z" />
+      </svg>
+      <h1>
+        {projectless ? '今天想' : <span>今天想在这个项目中</span>}
+        <span>完成什么？</span>
+      </h1>
     </section>
   );
 }
@@ -87,7 +116,7 @@ function ContextMenu(props: {
             aria-label={props.name}
             title={props.label}
             disabled={props.disabled}
-            leading={props.icon && <HugeiconsIcon icon={props.icon} />}
+            leading={props.icon && <HugeiconsIcon icon={props.icon} aria-hidden="true" />}
           >
             {props.label}
           </PillSelectTrigger>
@@ -168,7 +197,7 @@ export function ProjectSelector(props: {
   const label = props.projectless?.selected
     ? projectlessLabel
     : (props.projects.find((project) => project.id === props.value)?.label ?? '选择项目');
-  const icon = props.projectless?.selected ? undefined : Folder01Icon;
+  const icon = props.projectless?.selected ? ComputerIcon : Folder01Icon;
   const query = search.trim().toLocaleLowerCase();
   const matches = props.projects.filter((project) =>
     project.label.toLocaleLowerCase().includes(query),
@@ -190,7 +219,7 @@ export function ProjectSelector(props: {
               aria-label="项目"
               title={label}
               disabled={props.disabled}
-              leading={icon && <HugeiconsIcon icon={icon} aria-hidden="true" />}
+              leading={<HugeiconsIcon icon={icon} aria-hidden="true" />}
             >
               {label}
             </PillSelectTrigger>

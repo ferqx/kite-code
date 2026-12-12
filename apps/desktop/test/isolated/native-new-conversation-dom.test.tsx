@@ -457,6 +457,7 @@ function fixture(
           storeId: fixtureStoreId,
           workspaceId: input.workspaceId,
           repository: input.workspaceId === 'w',
+          hasHead: input.workspaceId === 'w',
           current: input.workspaceId === 'w' ? 'main' : undefined,
           branches: input.workspaceId === 'w' ? ['main', 'dev'] : [],
           label: input.workspaceId === 'w' ? 'main' : '本地目录',
@@ -1050,6 +1051,7 @@ test('source navigation via its header only returns to the original source and p
     await f.click('返回来源会话');
     await f.until(() => f.selected() === 'a' && !!f.input('当前会话私有草稿'));
     expect(promptValue(f.input('当前会话私有草稿'))).toBe('saved A');
+    await f.until(() => !!f.host.querySelector('[aria-label="工作树导航"]'));
     expect(f.host.querySelector('[aria-label="工作树导航"]')?.textContent).toContain(
       '已返回来源会话',
     );
@@ -3886,7 +3888,7 @@ test('a held cached Session switch restores the target draft and controls togeth
   }
 });
 
-test('settings overlay the still-painted page without remounting its draft or re-reading the selected conversation', async () => {
+test('settings retain the painted draft and only catch up messages when the overlay closes', async () => {
   const f = fixture();
   async function openSettings() {
     await act(() => {
@@ -3914,6 +3916,11 @@ test('settings overlay the still-painted page without remounting its draft or re
     expect(page.querySelector('.sidebar-utilities')).toBeNull();
     expect(settingsButton.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     const reads = [...conversationReads()];
+    const catchUp = expect.objectContaining({
+      method: 'messages',
+      sessionId: 'a',
+      afterSeq: '0',
+    });
     await openSettings();
     const dialog = f.host.querySelector<HTMLElement>('.desktop-settings-dialog[role="dialog"]');
     expect(dialog).not.toBeNull();
@@ -4018,7 +4025,7 @@ test('settings overlay the still-painted page without remounting its draft or re
     expect(f.input('当前会话私有草稿')).toBe(input);
     expect(promptValue(input)).toBe('unsent settings draft 雪🙂');
     expect(f.selected()).toBe('a');
-    expect(conversationReads()).toEqual(reads);
+    expect(conversationReads()).toEqual([...reads, catchUp]);
     await openSettings();
     await f.click('提供商与模型');
     expect(f.calls.filter((call) => call.method === 'settings.models.read')).toHaveLength(
@@ -4043,7 +4050,7 @@ test('settings overlay the still-painted page without remounting its draft or re
     expect(f.host.activeElement).toBe(settingsButton);
     expect(f.input('当前会话私有草稿')).toBe(input);
     expect(promptValue(input)).toBe('unsent settings draft 雪🙂');
-    expect(conversationReads()).toEqual(reads);
+    expect(conversationReads()).toEqual([...reads, catchUp, catchUp]);
     expect(f.calls.some((call) => call.method === 'conversation.send')).toBe(false);
   } finally {
     await f.close();
@@ -4932,11 +4939,84 @@ test('preparation displays its target throughout branch reads and preserves same
     expect(project().textContent).toBe('Ordinary directory');
     expect(current()).toEqual(['Ordinary directory']);
     expect(branch()).toBeNull();
+    expect(f.host.querySelector('[aria-label="更多设置"]')).toBeNull();
     await f.releaseBranch();
     expect(current()).toEqual(['Ordinary directory']);
+    expect(branch()).toBeNull();
+    expect(f.host.querySelector('[aria-label="更多设置"]')).toBeNull();
     expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
   } finally {
     await f.releaseBranch();
+    await f.close();
+  }
+});
+
+test('an unborn project hides Git choices and clears the previous worktree without losing the draft', async () => {
+  const f = fixture();
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const request = bridge.request;
+  bridge.request = async (input) => {
+    const result = await request(input);
+    if (input.method !== 'conversation.branch' || !result || !('repository' in result))
+      return result;
+    return input.workspaceId === 'w'
+      ? {
+          ...result,
+          hasHead: true,
+          current: undefined,
+          branches: [],
+          label: '分离 HEAD',
+          worktreeAvailable: true,
+        }
+      : {
+          ...result,
+          repository: true,
+          hasHead: false,
+          current: 'main',
+          branches: [],
+          label: '尚无提交',
+        };
+  };
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('新对话');
+    await f.edit('keep this draft');
+    expect(f.host.querySelector('button[aria-label="分支"]')?.textContent).toBe('分离 HEAD');
+    await f.click('更多设置');
+    await act(async () => {
+      const toggle = f.host.querySelector<HTMLButtonElement>(
+        '[role="switch"][aria-label="新建工作树"]',
+      )!;
+      toggle.click();
+      toggle.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    });
+    expect(f.host.querySelector('.new-conversation-worktree-summary')).not.toBeNull();
+    await f.click('项目');
+    await act(async () => {
+      const option = [...f.host.querySelectorAll<HTMLButtonElement>('.project-search-option')].find(
+        (item) => item.textContent === 'Ordinary directory',
+      );
+      expect(option).toBeDefined();
+      option!.click();
+    });
+    expect(f.host.querySelector('button[aria-label="项目"]')?.textContent).toBe(
+      'Ordinary directory',
+    );
+    expect(f.host.querySelector('.new-conversation-worktree-summary')).toBeNull();
+    expect(f.host.querySelector('[aria-label="分支"]')).toBeNull();
+    expect(f.host.querySelector('[aria-label="更多设置"]')).toBeNull();
+    expect(promptValue(f.input())).toBe('keep this draft');
+    await f.chooseModel();
+    await f.click('发送首条消息');
+    const sends = f.calls.filter((call) => call.method === 'conversation.send');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]?.creation.workspaceId).toBe('empty');
+    expect(sends[0]?.worktree).toBeUndefined();
+    expect(sends[0]?.targetBranch).toBeUndefined();
+    await f.resolve('accepted');
+  } finally {
     await f.close();
   }
 });
@@ -6584,6 +6664,7 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     await f.edit('unchanged extension-settings draft 雪🙂', '当前会话私有草稿');
     const draft = f.input('当前会话私有草稿');
     const reads = [...conversationReads()];
+    const catchUp = expect.objectContaining({ method: 'messages', sessionId: 'a', afterSeq: '0' });
     const dialog = () => f.host.querySelector('.desktop-settings-dialog')!;
     const shell = () => dialog().querySelector('.desktop-settings')!;
     const main = () => shell().querySelector('.settings-content')!;
@@ -6595,7 +6676,11 @@ test('MCP and Skills share the settings content column, Escape closes details fi
         );
         const button = [...buttons].find((item) => item.textContent === label);
         expect(button).toBeDefined();
-        button!.click();
+        if (button!.getAttribute('role') === 'tab') {
+          button!.dispatchEvent(
+            new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+          );
+        } else button!.click();
       });
     const openAddMcp = async () => {
       const trigger = main().querySelector<HTMLButtonElement>(
@@ -6608,11 +6693,15 @@ test('MCP and Skills share the settings content column, Escape closes details fi
           new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
         );
       });
-      await act(async () =>
-        [...dialog().querySelectorAll<HTMLElement>('[role="menuitem"]')]
-          .find((item) => item.textContent === '添加自定义 MCP')!
-          .click(),
-      );
+      await act(async () => {
+        const add = [...dialog().querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (item) => item.textContent === '添加自定义 MCP',
+        )!;
+        add.focus();
+        add.dispatchEvent(
+          new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+      });
       return trigger;
     };
     await openSettings();
@@ -6654,11 +6743,12 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     expect(rail().childElementCount).toBe(0);
     await f.click('管理 server');
     expect(rail().querySelector('.right-sidebar[aria-label="server"]')).not.toBeNull();
+    expect(conversationReads()).toEqual([...reads, catchUp]);
     await f.click('关闭设置');
     expect(f.host.querySelector('.settings-editor-panel')).toBeNull();
     expect(f.input('当前会话私有草稿') === draft).toBe(true);
     expect(promptValue(draft)).toBe('unchanged extension-settings draft 雪🙂');
-    expect(conversationReads()).toEqual(reads);
+    expect(conversationReads()).toEqual([...reads, catchUp, catchUp]);
     expect(f.selected()).toBe('a');
     expect(
       f.calls.some((input) =>
@@ -10306,11 +10396,21 @@ test('projectless selection preserves the draft, retries its original first conv
         f.host.activeElement?.getAttribute('data-model-trigger') === 'true',
     );
     const project = () => f.host.querySelector('button[aria-label="项目"]');
-    expect(project()?.querySelectorAll('.pill-select-leading').length).toBe(1);
+    const paths = (icon?: Element | null) =>
+      Array.from(icon?.querySelectorAll('path') ?? [], (path) => path.getAttribute('d'));
+    const leading = () => paths(project()?.querySelector('.pill-select-leading svg'));
+    const folder = leading();
+    expect(folder.length).toBeGreaterThan(0);
     await f.click('项目');
+    const option = [...f.host.querySelectorAll('.project-search-option')].find(
+      (item) => item.textContent === '不关联项目',
+    );
+    const computer = paths(option?.querySelector('svg'));
+    expect(computer.length).toBeGreaterThan(0);
+    expect(computer).not.toEqual(folder);
     await f.click('不关联项目');
     expect(project()?.textContent).toBe('不关联项目');
-    expect(project()?.querySelectorAll('.pill-select-leading').length).toBe(0);
+    expect(leading()).toEqual(computer);
     expect(f.host.querySelector('[aria-label="分支"]')).toBeNull();
     expect(promptValue(f.input())).toBe('独立工作目录里的首条消息');
     expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);

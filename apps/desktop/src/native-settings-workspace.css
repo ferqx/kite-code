@@ -35,7 +35,7 @@
   z-index: 50;
 }
 .native-settings-backdrop {
-  background: rgb(18 18 18 / 16%);
+  background: rgb(0 0 0 / 18%);
 }
 .kite-client.native-settings-floating {
   box-sizing: border-box;
@@ -54,7 +54,7 @@
   border-radius: var(--settings-radius);
   background: var(--background);
   color: var(--foreground);
-  box-shadow: 0 18px 48px rgb(0 0 0 / 30%);
+  box-shadow: 0 18px 52px rgb(0 0 0 / 20%);
 }
 @supports (backdrop-filter: blur(1px)) {
   @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
@@ -73,28 +73,69 @@
     }
   }
 }
-@media (forced-colors: none) {
-  [data-theme="dark"] .kite-client.native-settings-floating {
-    --background: #1f1f1f;
-    --page-background: var(--background);
-    --sidebar: #191919;
-    --card: #2a2a2a;
-    --accent: #3b3b3b;
-    --border: #303030;
-    --scrollbar-thumb: #6d6d6d;
-    --scrollbar-thumb-hover: #818181;
-  }
-  [data-theme="dark"]
-    .kite-client.native-settings-floating
-    .native-settings-rail
-    .sidebar-navigation-action[aria-pressed="true"] {
-    background-color: var(--accent);
-  }
-  [data-theme="dark"]
-    .kite-client.native-settings-floating
-    :is(.ui-form-control, .settings-provider-form input) {
-    --input: #6d6d6d;
-    --ring: var(--foreground);
+.kite-client .desktop-settings .settings-content .theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(8px, 2cqi, 18px);
+  min-inline-size: 0;
+  max-inline-size: 620px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+.kite-client .desktop-settings .settings-content .theme-options legend {
+  padding: 0;
+  margin-block-end: 18px;
+}
+.kite-client .theme-options .theme-option {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 14px 6px;
+  margin: 0;
+  cursor: pointer;
+}
+.theme-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 5 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  outline: 1px solid var(--input);
+  outline-offset: 0;
+  transition: outline-color var(--control-duration) var(--control-easing);
+}
+.theme-preview svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--foreground);
+  background: var(--background);
+}
+.theme-preview svg + svg {
+  clip-path: polygon(57% 0, 100% 0, 100% 100%, 43% 100%);
+}
+.theme-option input[type="radio"] {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.theme-option:hover .theme-preview {
+  outline-color: var(--ring);
+}
+.theme-option:has(:checked) .theme-preview {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  .theme-option:has(:checked) .theme-preview {
+    outline-color: Highlight;
   }
 }
 .kite-client.native-settings-discard {

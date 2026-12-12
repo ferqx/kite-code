@@ -40,6 +40,7 @@ import { type DesktopDevelopment, parseDesktopDevelopment } from '../electron/de
 import type { MacosElectronResize } from '../electron/macos-electron-resize';
 import { type NativeAssets, parseNativeAssets, verifyNativeAsset } from '../electron/native-assets';
 import { buildImageDisplay } from './build-image-display';
+import { buildMacosAddressPopup } from './build-macos-address-popup';
 import { buildOfficePreviews } from './build-office-previews';
 import { buildWindowsAccess } from './build-windows-access';
 import {
@@ -110,6 +111,7 @@ async function buildNativeApp(
   development: DesktopDevelopment | null = null,
   macosResize: MacosElectronResize | null = null,
   nodeService = false,
+  macosSignCode?: (file: string) => void,
 ) {
   if (process.platform === 'win32') privateDirectory(outdir);
   else await mkdir(outdir, { recursive: true });
@@ -118,6 +120,8 @@ async function buildNativeApp(
   const imageDisplayAsset = await buildImageDisplay(outdir);
   await writeFile(join(outdir, 'app-icon.ico'), await readFile(join(root, 'app-icon.ico')));
   const windowsAccessAsset = process.platform === 'win32' ? await buildWindowsAccess(outdir) : null;
+  const macosAddressAsset =
+    process.platform === 'darwin' ? buildMacosAddressPopup(outdir, macosSignCode) : null;
   const helper = await Bun.build({
     entrypoints: [join(root, 'electron/profile-access-helper.ts')],
     target: nodeService ? 'node' : 'bun',
@@ -177,6 +181,7 @@ async function buildNativeApp(
         __KITE_DESKTOP_DEVELOPMENT__: JSON.stringify(development),
         __KITE_DESKTOP_PROFILE_ACCESS__: JSON.stringify(profileAccessAsset),
         __KITE_DESKTOP_WINDOWS_ACCESS__: JSON.stringify(windowsAccessAsset),
+        __KITE_DESKTOP_MACOS_ADDRESS__: JSON.stringify(macosAddressAsset),
         __KITE_DESKTOP_MACOS_RESIZE__: JSON.stringify(macosResize),
       },
     });
@@ -261,12 +266,16 @@ export async function buildNativeCandidate(input: {
   outdir: string;
   windowsBuildPort?: WindowsNativeCandidateBuildPort;
   macosSignElectron?: (app: string) => void;
+  macosSignCode?: (file: string) => void;
   /** Explicit renderer diagnostics for automated fixture candidates only. */
   testDiagnostics?: boolean;
 }) {
   if (process.platform === 'win32' && !input.windowsBuildPort)
     throw Error('native_windows_build_port_required');
-  if (input.macosSignElectron && (process.platform !== 'darwin' || process.arch !== 'arm64'))
+  if (
+    (input.macosSignElectron || input.macosSignCode) &&
+    (process.platform !== 'darwin' || process.arch !== 'arm64')
+  )
     throw Error('native_macos_signing_target_invalid');
   if (!isAbsolute(input.outdir) || existsSync(input.outdir))
     throw Error('native_outdir_must_be_new_absolute');
@@ -404,6 +413,7 @@ export async function buildNativeCandidate(input: {
       null,
       macosResize,
       !!terminal.manifest.electronRuntime,
+      input.macosSignCode,
     );
     if (process.platform === 'win32') {
       await input.windowsBuildPort!.buildFrontdoors(root, terminal, resources);

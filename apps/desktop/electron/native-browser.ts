@@ -17,11 +17,14 @@ import {
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
   nativeBrowserPresentationChannel,
+  nativeBrowserSuggestionsChannel,
   parseNativeBrowserMenuRequest,
   parseNativeBrowserRequest,
+  parseNativeBrowserSuggestions,
   projectNativeBrowserLayout,
 } from '../src/native-browser-bridge';
 import { assertPanelMeasurement, currentPanelMeasurement } from '../src/native-content-geometry';
+import { type AddressSuggestions, createAddressPopup } from './browser-address-popup';
 import { createBrowserAnnotationStyle } from './browser-annotation-style';
 import { browserDecorationScript } from './browser-decoration';
 import { createBrowserDocumentReady } from './browser-document-ready';
@@ -153,6 +156,7 @@ export function registerNativeBrowserIpc(options: {
     | (BrowserPageScope & { generation?: number; viewSelection?: number })
     | undefined;
   readonly visitedSiteIcons?: () => VisitedSiteIcons | undefined;
+  readonly addressSuggestions?: AddressSuggestions;
   readonly addressHistory?: {
     readonly read: () => readonly string[];
     readonly remember: (input: string, url: string) => void;
@@ -2040,6 +2044,18 @@ export function registerNativeBrowserIpc(options: {
       });
     },
   );
+  const addressPopup =
+    options.addressSuggestions &&
+    createAddressPopup(
+      window,
+      () => options.addressHistory?.read() ?? [],
+      options.addressSuggestions,
+    );
+  ipcMain.handle(nativeBrowserSuggestionsChannel, (event, value) => {
+    assertNativeSender(event, disposed ? undefined : window, rendererUrl);
+    const request = parseNativeBrowserSuggestions(value);
+    return addressPopup ? addressPopup.show(request) : 'unavailable';
+  });
   ipcMain.handle(nativeBrowserHistoryChannel, (event) => {
     assertNativeSender(event, disposed ? undefined : window, rendererUrl);
     return options.addressHistory?.read() ?? [];
@@ -2352,6 +2368,8 @@ export function registerNativeBrowserIpc(options: {
     inputShield.dispose();
     paneFrame.dispose();
     ipcMain.removeHandler(nativeBrowserChannel);
+    addressPopup?.dismiss();
+    ipcMain.removeHandler(nativeBrowserSuggestionsChannel);
     ipcMain.removeHandler(nativeBrowserHistoryChannel);
     ipcMain.removeHandler(nativeBrowserMenuChannel);
     ipcMain.removeHandler(nativeBrowserLayoutChannel);

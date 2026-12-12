@@ -324,38 +324,84 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
         const geometry = await card.evaluate(async (element) => {
           await new Promise(requestAnimationFrame);
           const card = element.getBoundingClientRect();
-          const footer = element.querySelector('footer')!;
-          const { firstElementChild: schedule, lastElementChild: summary } = footer;
+          const parts = [
+            ...element.querySelectorAll(
+              '.scheduled-card-title, .scheduled-card-project, .scheduled-card-schedule, .scheduled-card-history, .scheduled-card-actions',
+            ),
+          ].map((node) => node.getBoundingClientRect());
           return {
             card: card.width,
             list: element.parentElement!.getBoundingClientRect().width,
-            overflow: footer.scrollWidth - footer.clientWidth,
-            footerSectionsSeparated:
-              summary!.getBoundingClientRect().top >= schedule!.getBoundingClientRect().bottom,
-            footerContentsFit: [...footer.querySelectorAll('span, svg')].every((child) => {
-              const bounds = child.getBoundingClientRect();
-              return bounds.left >= card.left && bounds.right <= card.right;
-            }),
+            overflow: element.scrollWidth - element.clientWidth,
+            background: getComputedStyle(element).backgroundColor,
+            border: getComputedStyle(element).borderWidth,
+            hasRoom:
+              parts.length === 5 &&
+              parts.every(
+                (box, i) =>
+                  box.left >= card.left &&
+                  box.right <= card.right &&
+                  parts
+                    .slice(i + 1)
+                    .every(
+                      (other) =>
+                        box.bottom <= other.top ||
+                        other.bottom <= box.top ||
+                        box.right <= other.left ||
+                        other.right <= box.left,
+                    ),
+              ),
           };
         });
         await page.screenshot({ path: path.join(artifact, `scheduled-${platform}-${width}.png`) });
         assert.equal(geometry.card, geometry.list, JSON.stringify({ width, geometry }));
         assert.equal(geometry.overflow, 0);
-        assert.ok(geometry.footerSectionsSeparated);
-        assert.ok(geometry.footerContentsFit);
+        assert.equal(geometry.background, 'rgba(0, 0, 0, 0)');
+        assert.equal(geometry.border, '0px');
+        assert.ok(geometry.hasRoom, `task fields overlap at ${width}`);
         sizes.push({ width, ...geometry });
       }
       await search.clear();
       const columns = () =>
         list.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length);
-      await expect.poll(columns).toBe(2);
+      await expect.poll(columns).toBe(1);
+      await expect(list.getByRole('article')).toHaveCount(10);
       await page.setViewportSize({ width: 800, height: 780 });
       await expect.poll(columns).toBe(1);
+      const taskViewport = page
+        .locator('.scheduled-scroll [data-slot="scroll-area-viewport"]')
+        .first();
+      const beforeScroll = await search.boundingBox();
+      await taskViewport.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
+      assert.ok((await taskViewport.evaluate((node) => node.scrollTop)) > 0);
+      assert.deepEqual(await search.boundingBox(), beforeScroll);
       await search.fill('每周报告');
+      await expect(taskViewport).toHaveJSProperty('scrollTop', 0);
       await page.setViewportSize({ width: 650, height: 780 });
       const more = card.getByRole('button', { name: '每周报告的更多操作' });
       const moreIcon = more.locator('svg');
       const openTask = card.getByRole('button', { name: '每周报告', exact: true });
+      await page.mouse.move(10, 50);
+      await expect(moreIcon).toBeHidden();
+      const idleBounds = await card.boundingBox();
+      await openTask.hover();
+      await expect(moreIcon).toBeVisible();
+      const muted = await moreIcon.evaluate((icon) => getComputedStyle(icon).color);
+      await expect
+        .poll(() => card.evaluate((row) => getComputedStyle(row, '::after').opacity))
+        .toBe('1');
+      await more.hover();
+      await expect(moreIcon).not.toHaveCSS('color', muted);
+      await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(more).toHaveCSS('border-width', '0px');
+      await expect(card).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      assert.deepEqual(await card.boundingBox(), idleBounds);
+      await page.mouse.move(10, 50);
+      await expect
+        .poll(() => card.evaluate((row) => getComputedStyle(row, '::after').opacity))
+        .toBe('0');
       await page.evaluate(() => {
         const { bridge } = window.sessionShellFixture;
         const request = bridge.request.bind(bridge);
@@ -366,12 +412,22 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
           if (response.kind !== 'scheduled.tasks' || !response.runs[0]) return response;
           return {
             ...response,
+            tasks: response.tasks.map((task) =>
+              task.id === response.runs[0]!.taskId
+                ? {
+                    ...task,
+                    prompt:
+                      '整理每周进展\n汇总本周的提交\n标记风险\n核对负责人\n列出待办\n给出下周计划',
+                  }
+                : task,
+            ),
             runs: [
               { ...response.runs[0], id: 'new-completed-run', sessionId: 'a' },
               {
                 ...response.runs[0],
                 id: 'failed-run',
                 sessionId: 'missing',
+                error: 'model_failed',
                 status: 'failed' as const,
               },
               ...response.runs,
@@ -407,55 +463,137 @@ export async function verifyScheduledTaskLayout(browser: Browser, url: string, a
       await expect(detail.getByRole('heading', { name: '运行记录', exact: true })).toHaveCount(0);
       const historyRegion = detail.getByRole('region', { name: '运行记录', exact: true });
       await expect(historyRegion).toBeVisible();
-      for (const width of [972, 510]) {
+      const prompt = detail.locator('.scheduled-detail-prompt');
+      const expand = detail.getByRole('button', { name: '查看说明' });
+      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      await expect(prompt).toBeHidden();
+      const toggleBounds = await expand.boundingBox();
+      const historyBounds = await historyRegion.boundingBox();
+      assert.ok(historyBounds);
+      await expand.click();
+      const collapse = detail.getByRole('button', { name: '收起说明' });
+      await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+      assert.deepEqual(await collapse.boundingBox(), toggleBounds);
+      await expect(prompt).toBeVisible();
+      await expect(prompt).toContainText('给出下周计划');
+      await collapse.press('Enter');
+      await expect(expand).toBeFocused();
+      await expect(prompt).toBeHidden();
+      assert.deepEqual(await historyRegion.boundingBox(), historyBounds);
+      const reason = historyRegion.getByText('模型回复失败，请查看会话。');
+      const status = historyRegion.getByRole('button', { name: '运行失败' });
+      await expect(reason).toBeHidden();
+      await expect(status).toHaveAttribute('aria-expanded', 'false');
+      const firstRun = historyRegion.getByRole('listitem').first();
+      const openSession = firstRun.getByRole('button', { name: '打开会话：Session A' });
+      await page.mouse.move(10, 50);
+      await expect(openSession).toHaveCSS('opacity', '0');
+      await expect(historyRegion.getByRole('button', { name: '打开会话', exact: true })).toHaveCSS(
+        'opacity',
+        '1',
+      );
+      const idleRun = await firstRun.boundingBox();
+      await firstRun.hover();
+      await expect(openSession).toHaveCSS('opacity', '1');
+      const hoverInsets = await firstRun.evaluate((row) => {
+        const hover = getComputedStyle(row, '::after');
+        return [hover.insetInlineStart, hover.insetInlineEnd];
+      });
+      assert.deepEqual(hoverInsets, ['0px', '0px']);
+      const idleIcon = await openSession
+        .locator('svg')
+        .evaluate((icon) => getComputedStyle(icon).color);
+      await openSession.hover();
+      await expect(openSession.locator('svg')).not.toHaveCSS('color', idleIcon);
+      await expect(openSession).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      assert.deepEqual(await firstRun.boundingBox(), idleRun);
+      await page.mouse.move(10, 50);
+      await expect(openSession).toHaveCSS('opacity', '0');
+      await firstRun.getByRole('button', { name: 'Session A', exact: true }).focus();
+      await expect(openSession).toHaveCSS('opacity', '1');
+      await page.keyboard.press('Tab');
+      await expect(openSession).toBeFocused();
+      await expect(openSession).toHaveCSS('opacity', '1');
+      for (const width of [1440, 972, 510]) {
         await page.setViewportSize({ width, height: 630 });
+        await status.scrollIntoViewIfNeeded();
+        const statusBounds = await status.boundingBox();
+        await status.click();
+        await expect(reason).toBeVisible();
+        assert.deepEqual(await status.boundingBox(), statusBounds);
+        await status.press('Enter');
+        await expect(reason).toBeHidden();
+        await expect(status).toBeFocused();
         const layout = await detail.evaluate(async (element) => {
           await new Promise(requestAnimationFrame);
           const facts = element.querySelector('.scheduled-detail-facts')!.getBoundingClientRect();
           const content = element.querySelector('.scheduled-detail-history')!;
           const bounds = content.getBoundingClientRect();
-          const firstRow = content.querySelector('li:first-child')!.getBoundingClientRect();
-          const lastRow = content.querySelector('li:last-child')!.getBoundingClientRect();
-          const style = getComputedStyle(content);
-          const actionsCentered = [...content.querySelectorAll('li')].every((row) => {
-            const body = row.querySelector('.scheduled-run-content')!.getBoundingClientRect();
-            const action = row.querySelector('.scheduled-open-run')!.getBoundingClientRect();
-            return (
-              Math.abs(action.top + action.height / 2 - body.top - body.height / 2) < 1 &&
-              action.left >= body.right
-            );
-          });
-          const title = content.querySelector('.scheduled-run-title')!;
-          const status = content.querySelector('.scheduled-run-status')!;
+          const columns = content.querySelector('.scheduled-history-columns')!;
+          const header = columns.getBoundingClientRect();
+          const labels = [...columns.children].map((label) => label.getBoundingClientRect());
+          const rows = [...content.querySelectorAll('li')];
+          const firstRow = rows[0]!;
+          const title = firstRow.querySelector('.scheduled-run-title')!;
+          const status = firstRow.querySelector('.scheduled-run-status')!;
+          const fields = [title, status, ...firstRow.querySelectorAll('.scheduled-run-time')].map(
+            (node) => node.getBoundingClientRect(),
+          );
+          const wide = bounds.width > 760;
           return {
-            actionsCentered,
+            aligned:
+              bounds.left === facts.left &&
+              header.left === bounds.left &&
+              header.right === bounds.right &&
+              labels[0]!.left === bounds.left + 8 &&
+              fields[0]!.left === labels[0]!.left &&
+              firstRow.getBoundingClientRect().top === header.bottom &&
+              rows.every((row) => {
+                const box = row.getBoundingClientRect();
+                return box.left === header.left && box.right === header.right;
+              }),
+            ordered:
+              fields.length === 4 &&
+              (wide
+                ? fields.every((field, i) => field.left === labels[i]!.left)
+                : labels[1]!.width === 0 && fields[2]!.top >= fields[1]!.bottom),
+            actionsCentered: rows.every((row) => {
+              const body = row.querySelector('.scheduled-run-content')!.getBoundingClientRect();
+              const action = row.querySelector('.scheduled-open-run')!.getBoundingClientRect();
+              return (
+                Math.abs(action.top + action.height / 2 - body.top - body.height / 2) < 1 &&
+                action.left >= body.right &&
+                action.right <= bounds.right
+              );
+            }),
+            noCollisions: fields.every((box, i) =>
+              fields
+                .slice(i + 1)
+                .every((other) => box.right <= other.left || box.bottom <= other.top),
+            ),
+            noOverflow: [element, content, ...rows].every(
+              (node) => node.scrollWidth <= node.clientWidth,
+            ),
+            noRowBorders: rows.every((row) => getComputedStyle(row).borderWidth === '0px'),
+            headerBorder: getComputedStyle(columns).borderBottomWidth,
             titleSize: getComputedStyle(title).fontSize,
             statusSize: getComputedStyle(status).fontSize,
-            titleToStatus:
-              status.getBoundingClientRect().left - title.getBoundingClientRect().right,
-            factsToList: bounds.top - facts.bottom,
-            topInset: firstRow.top - bounds.top,
-            bottomInset: bounds.bottom - lastRow.bottom,
-            topBorder: style.borderBlockStartWidth,
-            bottomBorder: style.borderBlockEndWidth,
-            aligned: [bounds.left, firstRow.left, lastRow.left].every(
-              (left) => left === facts.left,
-            ),
+            factsGap: bounds.top - facts.bottom,
           };
         });
         assert.deepEqual(
           layout,
           {
-            actionsCentered: true,
-            titleSize: '14px',
-            statusSize: '11px',
-            titleToStatus: 8,
-            factsToList: 20,
-            topInset: 9,
-            bottomInset: 9,
-            topBorder: '1px',
-            bottomBorder: '1px',
             aligned: true,
+            ordered: true,
+            actionsCentered: true,
+            noCollisions: true,
+            noOverflow: true,
+            noRowBorders: true,
+            headerBorder: '1px',
+            titleSize: '14px',
+            statusSize: '12px',
+            factsGap: 24,
           },
           JSON.stringify({ platform, width, layout }),
         );
@@ -830,7 +968,7 @@ export async function verifyPageNavigation(
         await page.mouse.move(box.x + box.width / 2, box.y + 100);
         await expect(handle).toHaveAttribute('data-separator', 'hover');
         assert.deepEqual(await dividerColors(), idle);
-        await expect.poll(dividerColors).toEqual(['rgb(38, 132, 237)', 'rgb(38, 132, 237)']);
+        await expect.poll(dividerColors).toEqual(['rgb(128, 128, 128)', 'rgb(128, 128, 128)']);
         await page.mouse.move(box.x + 30, box.y + 100);
         assert.deepEqual(await dividerColors(), idle);
       }
@@ -1099,7 +1237,7 @@ export async function verifyPageNavigation(
       const allTasks = taskFilters.getByRole('tab', { name: '全部定时任务' });
       const activeTasks = taskFilters.getByRole('tab', { name: '已启用定时任务' });
       const pausedTasks = taskFilters.getByRole('tab', { name: '已暂停定时任务' });
-      const taskToolbar = page.locator('.scheduled-page > .utility-page-toolbar');
+      const taskToolbar = page.locator('.scheduled-page-header');
       const taskList = page.getByRole('region', { name: '定时任务列表' });
       const emptyResults = page.getByRole('heading', { name: '无匹配定时任务' });
       await expect(taskList).toBeVisible();
@@ -1520,6 +1658,36 @@ export async function verifyPageNavigation(
       const barBounds = (await bar.boundingBox())!;
       assert.ok((await libraryHeading.boundingBox())!.y >= barBounds.y + barBounds.height);
       const librarySearch = page.getByRole('searchbox', { name: '搜索资料' });
+      const libraryScroll = page.locator('.output-library-scroll');
+      await page.locator('.output-library-files > li[data-index="0"]').waitFor();
+      const oldTop = await libraryScroll.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+        return node.scrollTop;
+      });
+      assert.ok(oldTop > 0);
+      await page.locator('.output-library-files > li[data-index="31"]').waitFor();
+      const readFrames = await libraryScroll.evaluateHandle((viewport) => {
+        const frames: { painted: boolean; top: number; pending: boolean }[] = [];
+        let frame: number;
+        const record = () => {
+          const bounds = viewport.getBoundingClientRect();
+          const painted = [...viewport.querySelectorAll('.output-library-file')].some((file) => {
+            const rect = file.getBoundingClientRect();
+            return rect.top < bounds.bottom && rect.bottom > bounds.top && file.checkVisibility();
+          });
+          frames.push({
+            painted,
+            top: viewport.scrollTop,
+            pending: !!viewport.querySelector('.output-library-results[inert][aria-busy="true"]'),
+          });
+          frame = requestAnimationFrame(record);
+        };
+        record();
+        return () => {
+          cancelAnimationFrame(frame);
+          return frames;
+        };
+      });
       await librarySearch.fill('报告');
       const documents = page.getByRole('button', { name: '文档', exact: true });
       await documents.press('Space');
@@ -1533,23 +1701,63 @@ export async function verifyPageNavigation(
             request.category === 'documents',
         ),
       );
+      await expect(page.locator('.output-library-results')).not.toHaveAttribute(
+        'aria-busy',
+        'true',
+      );
+      await expect(page.locator('.output-library-files > li[data-index="0"]')).toBeInViewport();
+      const filterFrames = await readFrames.evaluate((finish) => finish());
+      await readFrames.dispose();
+      assert.ok(
+        filterFrames.every((frame) => frame.painted),
+        'no empty frame between results',
+      );
+      assert.ok(filterFrames.some((frame) => frame.pending && frame.top === oldTop));
+      assert.equal(await libraryScroll.evaluate((node) => node.scrollTop), 0);
       const secondFile = page.locator('.output-library-files > [data-index="1"]');
       await expect(secondFile).toBeVisible();
-      assert.deepEqual(
-        await secondFile.evaluate((row) => {
-          const separator = getComputedStyle(row, '::before');
+      const moreFile = secondFile.locator('.output-library-row-menu');
+      const rowPaint = () =>
+        secondFile.evaluate((row) => {
           const toolbar = document.querySelector('.output-library-toolbar')!;
+          const more = getComputedStyle(row.querySelector('.output-library-row-menu')!);
+          const { x, y, width, height, right } = row.getBoundingClientRect();
           return {
-            border: separator.borderTopWidth,
-            radius: separator.borderTopRightRadius,
-            right:
-              Math.abs(row.getBoundingClientRect().right - toolbar.getBoundingClientRect().right) <
-              0.5,
+            bounds: [x, y, width, height],
+            aligned: Math.abs(right - toolbar.getBoundingClientRect().right) < 0.5,
+            fills: [getComputedStyle(row).backgroundColor, more.backgroundColor],
+            borders: [getComputedStyle(row).borderWidth, more.borderWidth],
+            divider: getComputedStyle(row, '::before').content,
+            color: more.color,
           };
-        }),
-        { border: '1px', radius: '0px', right: true },
-      );
+        });
+      await page.mouse.move(0, 0);
+      await expect(moreFile).toHaveCSS('opacity', '0');
+      const idleRow = await rowPaint();
+      assert.equal(idleRow.aligned, true);
+      assert.equal(idleRow.divider, 'none');
+      assert.deepEqual(idleRow.fills, ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+      assert.deepEqual(idleRow.borders, ['0px', '0px']);
+      await secondFile.locator('.output-library-name').hover();
+      await expect(moreFile).toHaveCSS('opacity', '1');
+      assert.deepEqual(await rowPaint(), idleRow);
+      const hoverOpacity = () =>
+        secondFile.evaluate((row) => getComputedStyle(row, '::after').opacity);
+      await expect.poll(hoverOpacity).toBe('1');
+      await moreFile.hover();
+      const iconRow = await rowPaint();
+      assert.notEqual(iconRow.color, idleRow.color);
+      assert.deepEqual(iconRow, { ...idleRow, color: iconRow.color });
+      assert.equal(await hoverOpacity(), '1');
       await page.screenshot({ path: path.join(artifact, `output-library-${platform}.png`) });
+      await page.mouse.move(0, 0);
+      await expect(moreFile).toHaveCSS('opacity', '0');
+      assert.equal(await hoverOpacity(), '0');
+      await secondFile.locator('.output-library-file').focus();
+      await expect(moreFile).toHaveCSS('opacity', '1');
+      await secondFile.locator('.output-library-file').press('Tab');
+      await expect(moreFile).toBeFocused();
+      await expect(moreFile).toHaveCSS('opacity', '1');
       if (platform === 'windows') {
         for (const width of [650, 1440]) {
           await page.setViewportSize({ width, height: 730 });
@@ -2740,7 +2948,9 @@ async function verifySessionRowLoading(page: Page) {
       assert.deepEqual(await loadingPosition(), position, phase);
       assert.deepEqual(await title.boundingBox(), bounds, phase);
     } else {
-      await expect(spinner).toHaveCSS('display', 'none');
+      await expect(spinner).toBeHidden();
+      await expect(spinner).toHaveCSS('position', 'absolute');
+      await verifySharedPhase();
       const hovered = await title.boundingBox();
       assert.ok(hovered);
       assert.deepEqual(hovered, { ...bounds, width: hovered.width }, phase);
@@ -2771,9 +2981,9 @@ async function verifySessionRowLoading(page: Page) {
   return phases;
 }
 
-async function verifyWindowsBackdropLayout(page: Page, url: string) {
+async function verifyWindowsBackdropLayout(page: Page, url: string, theme: 'light' | 'dark') {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto(`${url}?settings-geometry=1`);
+  await page.goto(`${url}?settings-geometry=1&manage-sessions=1`);
   await expect(page.locator('.native-window-titlebar')).toBeVisible();
   const results = [];
   const measure = () =>
@@ -2794,6 +3004,14 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
         if (!panel) throw Error(`Missing Windows layout element: ${selector}`);
         return panel;
       });
+      const pixel = document.createElement('canvas').getContext('2d')!;
+      const alpha = (color: string) => {
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+        return Math.round((pixel.getImageData(0, 0, 1, 1).data[3]! * 100) / 255);
+      };
+      const mark = panels[2]!.querySelector('.brand > svg')!;
       const modes = (['mica', 'acrylic', 'none'] as const).map((material) => {
         html.dataset.windowMaterial = material;
         const workspace = getComputedStyle(panels[1]!);
@@ -2803,6 +3021,10 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
         const contentSurface = getComputedStyle(windowFrame, '::before');
         return {
           material,
+          tintAlpha: alpha(navigationSurface.backgroundColor),
+          markAlpha: Array.from(mark.querySelectorAll('path'), (path) =>
+            alpha(getComputedStyle(path).fill),
+          ),
           layout: panels.map((panel) => {
             const { x, y, width, height } = panel.getBoundingClientRect();
             return [x, y, width, height];
@@ -2900,7 +3122,7 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
           return [body.width, body.backgroundColor, titlebar.width, titlebar.backgroundColor];
         }),
       )
-      .toEqual(['1px', 'rgb(38, 132, 237)', '1px', 'rgb(38, 132, 237)']);
+      .toEqual(['1px', 'rgb(128, 128, 128)', '1px', 'rgb(128, 128, 128)']);
     await page.mouse.move(100, 125);
     assert.ok(Math.abs(headerGeometry.titleInset - 16) < 0.05);
     assert.equal(headerGeometry.underline[1], '810px');
@@ -2925,6 +3147,12 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
       assert.ok(Math.abs(mode.navigationSurfaceWidth - mode.navigationWidth) < 0.05);
       assert.ok(Math.abs(mode.contentSurfaceLeft - mode.navigationWidth) < 0.05);
       assert.equal(mode.navigationBlur === 'none', mode.material === 'none');
+      const solid = mode.material === 'none';
+      assert.equal(mode.tintAlpha, solid ? 100 : theme === 'dark' ? 55 : 60);
+      assert.deepEqual(
+        mode.markAlpha,
+        solid ? [100, 100, 100] : theme === 'dark' ? [50, 85, 31] : [46, 85, 65],
+      );
     }
     return modes;
   };
@@ -2967,6 +3195,56 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
       await expect.poll(tabsAppearance).toEqual(closedAppearance);
     }
   }
+  await page.locator('.primary-navigation .new-session').click();
+  await expect(page.locator('.welcome-kite')).toBeVisible();
+  const editor = page.locator('.composer textarea');
+  const composer = page.locator('form.composer');
+  await editor.evaluate((node) => node.blur());
+  const fill = await composer.evaluate((node) => getComputedStyle(node).backgroundColor);
+  await expect(composer).toHaveCSS('border-width', '0px');
+  await expect(composer).toHaveCSS('box-shadow', 'none');
+  await editor.click();
+  await expect(editor).toBeFocused();
+  await expect(composer).toHaveCSS('box-shadow', 'none');
+  await expect(composer).toHaveCSS('border-width', '0px');
+  await expect(composer).toHaveCSS('background-color', fill);
+
+  // Computed fill alone cannot catch an opaque panel hiding the material below the SVG.
+  for (const material of ['mica', 'acrylic', 'none'] as const) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.windowMaterial = value;
+    }, material);
+    const image = await page.screenshot({ omitBackground: true, scale: 'css' });
+    const samples = await page.evaluate(
+      async (src) => {
+        const bitmap = new Image();
+        bitmap.src = src;
+        await bitmap.decode();
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        const alpha = (x: number, y: number) => {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.drawImage(bitmap, Math.floor(x), Math.floor(y), 1, 1, 0, 0, 1, 1);
+          return ctx.getImageData(0, 0, 1, 1).data[3]!;
+        };
+        const sail = document.querySelector<SVGGElement>('.kite-sail')!;
+        const wing = new DOMPoint(146, 42).matrixTransform(sail.getScreenCTM()!);
+        const blank = new DOMPoint(70, 30).matrixTransform(sail.getScreenCTM()!);
+        const panel = document.querySelector('.client-main-panel')!.getBoundingClientRect();
+        return {
+          wing: alpha(wing.x, wing.y),
+          blank: alpha(blank.x, blank.y),
+          footer: alpha(panel.x + 4, panel.bottom - 10),
+        };
+      },
+      `data:image/png;base64,${image.toString('base64')}`,
+    );
+    assert.equal(samples.blank, 255);
+    assert.equal(samples.footer, 255);
+    if (material === 'none') assert.equal(samples.wing, 255);
+    else assert.ok(Math.abs(samples.wing / 255 - (theme === 'light' ? 0.46 : 0.5)) < 0.01);
+  }
+  await page.getByRole('button', { name: 'Session A', exact: true }).click();
+  await expect(editor).toHaveValue('Draft A');
   return results;
 }
 
@@ -3056,9 +3334,27 @@ async function verifyWorkspaceName(page: Page, url: string, artifact: string, th
   await expect(draft).toHaveValue('Draft A');
   await row.hover();
   await project.getByRole('button', { name: `在 ${name} 中新建对话`, exact: true }).click();
-  await expect(page.getByRole('button', { name: '项目', exact: true })).toHaveText(name);
+  const trigger = page.getByRole('button', { name: '项目', exact: true });
+  await expect(trigger).toHaveText(name);
   await expect(draft).toBeEditable();
   await expect(draft).toBeFocused();
+  await trigger.click();
+  const search = page.getByRole('textbox', { name: '搜索项目' });
+  await expect(search).toBeFocused();
+  await expect(search).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(search).toHaveCSS('border-width', '0px');
+  await expect(search).toHaveCSS('box-shadow', 'none');
+  await search.fill(name);
+  await page.keyboard.press('Tab');
+  await search.focus();
+  await expect(search).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(search).toHaveCSS('outline-style', 'none');
+  const selected = page.locator('.project-search-option[aria-pressed="true"]');
+  await expect(selected).toHaveText(name);
+  await expect(selected).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await search.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveText(name);
 }
 
 async function verifyLeftDividerResize(page: Page) {
@@ -3097,7 +3393,7 @@ async function verifyRightDividerFeedback(page: Page) {
     });
   await page.mouse.move(100, 125);
   const idle = await line();
-  const hover = { backgroundColor: 'rgb(38, 132, 237)', width: '1px' };
+  const hover = { backgroundColor: 'rgb(128, 128, 128)', width: '1px' };
   const dragging = { ...hover, width: '3px' };
   assert.notEqual(idle.backgroundColor, hover.backgroundColor);
   const box = (await divider.boundingBox())!;
@@ -3144,6 +3440,25 @@ async function verifyRightDividerFeedback(page: Page) {
   await expect(divider).toHaveAttribute('aria-disabled', 'true');
 }
 
+async function verifyReadingColors(page: Page, theme: 'light' | 'dark') {
+  // Exercise the normal reading state before pending messages or overlays are introduced.
+  const gray = (light: number, dark: number) => {
+    const level = theme === 'light' ? light : dark;
+    return `rgb(${level}, ${level}, ${level})`;
+  };
+  await expect(page.getByText('Reply a', { exact: true })).toHaveCSS('color', gray(34, 224));
+  await expect(page.locator('.client-main-panel')).toHaveCSS('background-color', gray(255, 29));
+  await expect(page.locator('.user-message-body')).toHaveCSS('background-color', gray(238, 50));
+  await expect(page.locator('form.composer')).toHaveCSS('background-color', gray(242, 46));
+  const send = page.locator('.composer-action');
+  await expect(send).toHaveCSS('background-color', gray(37, 222));
+  await expect(send.locator('svg')).toHaveCSS('color', gray(255, 29));
+  // A delayed fill can leave the new arrow almost invisible against the previous fill.
+  await expect(send).toHaveCSS('transition-property', 'none');
+  await expect(page.locator('.session-row.selected')).toHaveCSS('color', gray(34, 224));
+  await expect(page.locator('.composer textarea.prompt-editor')).toHaveCSS('font-size', '13px');
+}
+
 /** Exercise Native pending transitions with actual Sidebar controls and production CSS. */
 export async function verifySidebarActions(browser: Browser, url: string, artifact: string) {
   const cases = [];
@@ -3167,6 +3482,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       const sessionLoading = await verifySessionRowLoading(page);
       await page.evaluate(() => window.sessionShellFixture.setActive(false));
       await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).waitFor();
+      await verifyReadingColors(page, theme);
       const rowActions = '.space-new-session,.space-more';
       const selector = `.session-search-trigger,.space-add,${rowActions}`;
       const search = page.getByRole('button', { name: '搜索会话', exact: true });
@@ -3416,7 +3732,9 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       const current = page.locator('#navigation [aria-current="page"]');
       const transparent = 'rgba(0, 0, 0, 0)';
       const highlightBackground =
-        theme === 'light' ? 'rgba(0, 0, 0, 0.05)' : 'rgba(255, 255, 255, 0.07)';
+        theme === 'light' ? 'rgba(0, 0, 0, 0.04)' : 'rgba(255, 255, 255, 0.05)';
+      const selectedBackground =
+        theme === 'light' ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.09)';
       const expectNavigationBackground = async (target: Locator, color: string) => {
         await expect(target).toHaveCSS('background-color', color);
         await expect(target).toHaveCSS('background-image', 'none');
@@ -3443,12 +3761,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       const space = spaceHeadingRow.locator('.space-row');
       await expectPressBackground(space, highlightBackground, transparent, spaceHeadingRow);
       const sessionHeading = page.locator('.session-heading').filter({ has: session });
-      await expectPressBackground(
-        session,
-        highlightBackground,
-        highlightBackground,
-        sessionHeading,
-      );
+      await expectPressBackground(session, selectedBackground, selectedBackground, sessionHeading);
       for (const action of [newSession, tasks, plugins]) {
         await expectNavigationBackground(action, transparent);
         await expectPressBackground(action, highlightBackground, transparent);
@@ -3480,8 +3793,9 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expect(page.locator('.scheduled-page')).toBeVisible();
       await page.mouse.move(1100, 650);
       await expect(current).toHaveText('定时任务');
-      await expectNavigationBackground(tasks, highlightBackground);
-      await expectPressBackground(tasks, highlightBackground, highlightBackground);
+      await expectNavigationBackground(tasks, selectedBackground);
+      await expect(tasks.locator('.button-label')).toHaveCSS('font-weight', '400');
+      await expectPressBackground(tasks, selectedBackground, selectedBackground);
 
       await page.getByRole('button', { name: '新建', exact: true }).click();
       const name = page.getByRole('textbox', { name: '名称', exact: true });
@@ -3491,19 +3805,20 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expect(current).toHaveText('定时任务');
       await expectNavigationBackground(
         page.locator('.scheduled-tasks-navigation'),
-        highlightBackground,
+        selectedBackground,
       );
       await page.screenshot({ path: path.join(artifact, `sidebar-${theme}-scheduled-editor.png`) });
       await page.getByRole('button', { name: '取消', exact: true }).click();
       await expect(name).toBeHidden();
-      await expectNavigationBackground(tasks, highlightBackground);
+      await expectNavigationBackground(tasks, selectedBackground);
 
       await plugins.click();
       await expect(page.locator('.kite-plugin-storefront h1')).toHaveText(/插件$/u);
       await page.mouse.move(1100, 650);
       await expect(current).toHaveText('插件');
-      await expectNavigationBackground(plugins, highlightBackground);
+      await expectNavigationBackground(plugins, selectedBackground);
       await expectNavigationBackground(tasks, transparent);
+      await expect(tasks.locator('.button-label')).toHaveCSS('font-weight', '400');
 
       await session.click();
       await expect(current).toHaveText('Session A');
@@ -3520,7 +3835,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       for (const frame of scheduledNavigation) {
         assert.ok(frame.currentCount <= 1);
         if (frame.current) {
-          assert.equal(frame.background, highlightBackground);
+          assert.equal(frame.background, selectedBackground);
           assert.equal(frame.tint, 'none');
         }
       }
@@ -3546,15 +3861,21 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
         fixture.publish();
       });
       const navigationColor = await tasks.evaluate((node) => getComputedStyle(node).color);
-      const headingColor = theme === 'light' ? 'rgb(102, 102, 102)' : 'rgb(181, 181, 181)';
+      const currentColor = theme === 'light' ? 'rgb(34, 34, 34)' : 'rgb(224, 224, 224)';
+      assert.equal(navigationColor, theme === 'light' ? 'rgb(70, 70, 70)' : 'rgb(191, 191, 191)');
+      const headingColor = theme === 'light' ? 'rgb(94, 94, 94)' : 'rgb(172, 172, 172)';
       const moreSessions = page.getByRole('button', { name: '展开更多', exact: true });
       const emptySpace = page.getByText('暂无聊天', { exact: true });
       const expectNavigationColor = async (labels: Locator, color = navigationColor) => {
-        const colors = await labels.evaluateAll((nodes) =>
-          nodes.map((node) => getComputedStyle(node).color),
+        const labelsAndColors = await labels.evaluateAll((nodes) =>
+          nodes.map((node) => ({
+            selected: !!node.closest('[aria-current="page"], [aria-pressed="true"]'),
+            actual: getComputedStyle(node).color,
+          })),
         );
-        assert.ok(colors.length > 0);
-        assert.deepEqual([...new Set(colors)], [color]);
+        assert.ok(labelsAndColors.length > 0);
+        for (const { selected, actual } of labelsAndColors)
+          assert.equal(actual, selected ? currentColor : color);
       };
       await expect(moreSessions).toBeVisible();
       await expect(emptySpace).toBeVisible();
@@ -3575,9 +3896,11 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       });
       await moreSessions.click();
       await expect(moreSessions).toBeHidden();
-      await expectNavigationBackground(sessionHeading, highlightBackground);
+      await expectNavigationBackground(sessionHeading, selectedBackground);
       await expectNavigationColor(directoryLabels);
       const unselectedSession = page.locator('.session-heading:not(.selected)').first();
+      await expect(session.locator('.nav-copy strong')).toHaveCSS('font-weight', '400');
+      await expect(unselectedSession.locator('.nav-copy strong')).toHaveCSS('font-weight', '400');
       await expectPressBackground(
         unselectedSession.locator('.session-row'),
         highlightBackground,
@@ -3636,27 +3959,49 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
         ),
         primaryHeading,
       );
-      const selectedSettingsBackground = theme === 'dark' ? 'rgb(59, 59, 59)' : highlightBackground;
       const settingsGroup = page
         .locator('.native-settings-rail section.sidebar-navigation-list')
         .first();
       await expect(settingsGroup).toHaveCSS('row-gap', '2px');
-      await expectNavigationBackground(generalCategory, selectedSettingsBackground);
-      await expectPressBackground(
-        generalCategory,
-        selectedSettingsBackground,
-        selectedSettingsBackground,
-      );
+      await expectNavigationBackground(generalCategory, selectedBackground);
+      await expectPressBackground(generalCategory, selectedBackground, selectedBackground);
       await expectPressBackground(appearanceCategory, highlightBackground, transparent);
-      await expectNavigationBackground(generalCategory, selectedSettingsBackground);
+      await expectNavigationBackground(generalCategory, selectedBackground);
       await appearanceCategory.click();
       await expect(appearanceCategory).toHaveAttribute('aria-pressed', 'true');
-      await expectNavigationBackground(appearanceCategory, selectedSettingsBackground);
+      await expectNavigationBackground(appearanceCategory, selectedBackground);
       await expectNavigationBackground(generalCategory, transparent);
       await page.mouse.move(1100, 650);
-      await expectNavigationBackground(appearanceCategory, selectedSettingsBackground);
+      await expectNavigationBackground(appearanceCategory, selectedBackground);
       await expectNavigationColor(settingsLabels);
       await expectNavigationColor(settingsHeadings, headingColor);
+      const themeChoice = (name: string) => page.getByRole('radio', { name, exact: true });
+      const system = themeChoice('跟随系统');
+      const light = themeChoice('浅色');
+      const dark = themeChoice('深色');
+      const themeRoot = page.locator('html');
+      await expect(system).toBeChecked();
+      const preview = page.locator('.theme-preview');
+      const previews = await preview.evaluateAll((nodes) =>
+        nodes.map((item) =>
+          Array.from(item.querySelectorAll('svg'), (svg) => getComputedStyle(svg).backgroundColor),
+        ),
+      );
+      const day = 'rgb(255, 255, 255)';
+      const night = 'rgb(29, 29, 29)';
+      assert.deepEqual(previews, [[day, night], [day], [night]]);
+      await preview.nth(2).click();
+      await expect(dark).toBeChecked();
+      await expect(themeRoot).toHaveAttribute('data-theme', 'dark');
+      await dark.press('ArrowLeft');
+      await expect(light).toBeFocused();
+      await expect(light).toBeChecked();
+      await expect(themeRoot).toHaveAttribute('data-theme', 'light');
+      assert.equal(await page.evaluate(() => localStorage.getItem('kite.desktop.theme')), 'light');
+      await light.press('ArrowLeft');
+      await expect(system).toBeChecked();
+      await expect(themeRoot).toHaveAttribute('data-theme', theme);
+      assert.equal(await page.evaluate(() => localStorage.getItem('kite.desktop.theme')), 'system');
       await page.locator('.native-settings-rail').screenshot({
         path: path.join(artifact, `sidebar-${theme}-settings-color.png`),
       });
@@ -3666,13 +4011,13 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expect(settingsBack).toHaveCSS('color', navigationColor);
       await settingsBack.click();
       await expect(appearanceCategory).toBeFocused();
-      await expectNavigationBackground(appearanceCategory, selectedSettingsBackground);
+      await expectNavigationBackground(appearanceCategory, selectedBackground);
       await expectNavigationColor(settingsLabels);
       await expectNavigationColor(settingsHeadings, headingColor);
       await expectNavigationAlignment(settingsActions);
       await page.getByRole('button', { name: '关闭设置', exact: true }).click();
       await expect(draft).toHaveValue('Draft A');
-      const windowsBackdrops = await verifyWindowsBackdropLayout(page, url);
+      const windowsBackdrops = await verifyWindowsBackdropLayout(page, url, theme);
       await verifyWorkspaceName(page, url, artifact, theme);
       assert.deepEqual(errors, []);
       cases.push({

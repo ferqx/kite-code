@@ -226,6 +226,7 @@ export class NativeConversation {
       storeId: scope.storeId,
       workspaceId,
       repository: branch?.repository === true,
+      ...(branch?.repository ? { hasHead: !!branch.head } : {}),
       worktreeAvailable: !!this.worktrees && branch?.repository === true && !!branch.head,
       ...(branch?.current ? { current: branch.current } : {}),
       branches: branch?.branches ?? [],

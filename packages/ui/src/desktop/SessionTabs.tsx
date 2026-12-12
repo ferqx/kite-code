@@ -5,7 +5,6 @@ import {
   Cancel01Icon,
   File01Icon,
   Globe02Icon,
-  HistoryIcon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   RefreshIcon,
@@ -14,14 +13,14 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
 import { ConversationCache, type ConversationCacheScope } from './ConversationCache';
-import { NativeButton } from './components/ui/button';
 import { ButtonLabel } from './components/ui/button-label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { RightSidebarCloseButton, SessionDockTitle } from './RightSidebar';
 import { Button } from './ui';
+import { type AddressPopup, useBrowserAddressPopup } from './useBrowserAddressPopup';
 
 export interface SessionBrowserPageProps {
   readonly id: string;
@@ -210,6 +209,7 @@ export interface SessionBrowserToolbarProps {
   readonly address: string;
   readonly addressIssue?: string;
   readonly addressHistory?: readonly string[];
+  readonly addressPopup?: AddressPopup;
   readonly loading: boolean;
   readonly hasPage: boolean;
   readonly canGoBack: boolean;
@@ -228,37 +228,65 @@ export function BrowserAnnotationIcon({ returnToPage = false }: { returnToPage?:
 export function BrowserOptionsIcon() {
   return <HugeiconsIcon icon={MoreHorizontalIcon} />;
 }
+// Chromium filters the native popup using the value at showPicker(). On first
+// focus the URL is selected for replacement, so show recent entries unfiltered
+// and restore the selected text synchronously, before the next paint.
+function showRecentAddresses(input: HTMLInputElement) {
+  if (!input.showPicker || !input.ownerDocument.defaultView?.navigator.userActivation?.isActive)
+    return;
+  const address = input.value;
+  try {
+    if (address) input.value = '';
+    input.showPicker();
+  } catch {
+    // A late history read may outlive the gesture. Keep the field editable.
+  } finally {
+    if (address) {
+      input.value = address;
+      input.select();
+    }
+  }
+}
+
 export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
   const composing = useRef(false);
   const issueId = useId();
   const historyId = useId();
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyQuery, setHistoryQuery] = useState('');
-  const [highlighted, setHighlighted] = useState<string>();
-  useEffect(() => {
-    if (props.canNavigate === false) {
-      setHistoryOpen(false);
-      setHighlighted(undefined);
-    }
-  }, [props.canNavigate]);
+  const input = useRef<HTMLInputElement>(null);
+  const [history, setHistory] = useState<{
+    query: string;
+    highlight?: string;
+    dismissed?: boolean;
+  }>();
+  const historyQuery = history?.query;
+  const setHistoryQuery = (query?: string) =>
+    setHistory(query === undefined ? undefined : { query });
   const hasHistory = props.addressHistory !== undefined && props.canNavigate !== false;
-  const query = historyQuery.trim().toLowerCase();
-  const matches =
-    hasHistory && props.addressHistory
-      ? props.addressHistory.filter((entry) => entry.toLowerCase().includes(query)).slice(0, 6)
-      : [];
-  const expanded = historyOpen && matches.length > 0;
-  const selected = highlighted === undefined ? -1 : matches.indexOf(highlighted);
-  const optionId = (index: number) => `${historyId}-${index}`;
-  const closeHistory = () => {
-    setHistoryOpen(false);
-    setHighlighted(undefined);
+  const matches = useMemo(() => {
+    if (!hasHistory) return;
+    const query = historyQuery?.trim().toLowerCase() ?? '';
+    return props.addressHistory?.filter((entry) => entry.toLowerCase().includes(query)).slice(0, 6);
+  }, [hasHistory, historyQuery, props.addressHistory]);
+  const active = history?.highlight && matches ? matches.indexOf(history.highlight) : -1;
+  const choose = (entry?: string) => {
+    setHistoryQuery();
+    if (entry && !composing.current && props.canNavigate !== false) props.onNavigate(entry);
   };
-  const navigate = (value?: string) => {
-    closeHistory();
-    setHistoryQuery('');
-    props.onNavigate(value);
-  };
+  const popup = useBrowserAddressPopup(
+    input,
+    historyId,
+    props.addressPopup,
+    history && !history.dismissed ? matches : undefined,
+    active,
+    choose,
+  );
+  const datalist = hasHistory && !popup.native;
+  const showRecent = datalist && historyQuery === '' && !!matches?.length;
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (showRecent && field && field.ownerDocument.activeElement === field && !composing.current)
+      showRecentAddresses(field);
+  }, [showRecent]);
   return (
     <form
       className="native-browser-toolbar"
@@ -266,13 +294,14 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
       onSubmit={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        const address = event.currentTarget.querySelector('input.native-browser-address');
         if (
           !composing.current &&
           props.canNavigate !== false &&
-          event.currentTarget.ownerDocument.activeElement === address
-        )
-          navigate(expanded && selected >= 0 ? matches[selected] : undefined);
+          event.currentTarget.ownerDocument.activeElement === input.current
+        ) {
+          setHistoryQuery(undefined);
+          props.onNavigate();
+        }
       }}
     >
       {props.newTab ? (
@@ -321,14 +350,13 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
       <input
         className="native-browser-address"
         aria-label="搜索或输入网址"
-        {...(hasHistory &&
-          ({
-            role: 'combobox',
-            'aria-autocomplete': 'list',
-            'aria-expanded': expanded,
-            'aria-controls': expanded ? historyId : undefined,
-            'aria-activedescendant': expanded && selected >= 0 ? optionId(selected) : undefined,
-          } as const))}
+        ref={input}
+        list={datalist ? historyId : undefined}
+        role={popup.native ? 'combobox' : undefined}
+        aria-autocomplete={popup.native ? 'list' : undefined}
+        aria-expanded={popup.native ? popup.open : undefined}
+        aria-controls={popup.open ? historyId : undefined}
+        aria-activedescendant={popup.open && active >= 0 ? `${historyId}-${active}` : undefined}
         aria-invalid={props.addressIssue ? true : undefined}
         aria-describedby={props.addressIssue ? issueId : undefined}
         placeholder="搜索或输入网址"
@@ -339,17 +367,36 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
         autoComplete="off"
         maxLength={2048}
         onChange={(event) => {
-          if (event.currentTarget.ownerDocument.activeElement !== event.currentTarget) return;
-          props.onAddressChange(event.currentTarget.value);
-          setHistoryQuery(event.currentTarget.value);
-          setHistoryOpen(true);
-          setHighlighted(undefined);
+          const { currentTarget: field, nativeEvent } = event;
+          if (field.ownerDocument.activeElement !== field || props.canNavigate === false) return;
+          // Electron commits a datalist choice with a trusted plain input event.
+          // Typing, pasting and IME edits use InputEvent, even for exact matches.
+          if (
+            datalist &&
+            !composing.current &&
+            nativeEvent.isTrusted &&
+            nativeEvent.type === 'input' &&
+            !('inputType' in nativeEvent) &&
+            matches?.includes(field.value)
+          ) {
+            setHistoryQuery(undefined);
+            props.onNavigate(field.value);
+            return;
+          }
+          props.onAddressChange(field.value);
+          if (!composing.current) setHistoryQuery(field.value);
         }}
         onCompositionStart={() => {
           composing.current = true;
+          if (popup.native) setHistoryQuery();
         }}
-        onCompositionEnd={() => {
+        onCompositionEnd={(event) => {
           composing.current = false;
+          if (
+            popup.native &&
+            event.currentTarget.ownerDocument.activeElement === event.currentTarget
+          )
+            setHistoryQuery(event.currentTarget.value);
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || composing.current) {
@@ -357,66 +404,66 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
             if (event.key === 'Escape') event.stopPropagation();
             return;
           }
-          if (event.key === 'Escape' && expanded) {
+          if (!popup.native || !matches?.length) return;
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             event.stopPropagation();
-            closeHistory();
-          } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && matches.length) {
-            event.preventDefault();
-            setHistoryOpen(true);
-            const last = matches.length - 1;
-            const current = expanded ? selected : -1;
             const next =
               event.key === 'ArrowDown'
-                ? Math.min(current + 1, last)
-                : current < 0
-                  ? last
-                  : Math.max(0, current - 1);
-            setHighlighted(matches[next]);
-          } else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
-            setHighlighted(undefined);
+                ? (active + 1) % matches.length
+                : active <= 0
+                  ? matches.length - 1
+                  : active - 1;
+            setHistory({ query: historyQuery ?? '', highlight: matches[next] });
+          } else if (popup.open && event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            setHistory({ query: historyQuery ?? '', dismissed: true });
+          } else if (popup.open && event.key === 'Enter' && active >= 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            choose(matches[active]);
           }
         }}
         onFocus={(event) => {
           props.onAddressFocus(true);
-          setHistoryQuery('');
-          setHistoryOpen(true);
+          // Pointer focus precedes click. Opening here would let the same
+          // click dismiss the picker before the user can make a choice.
+          if (hasHistory && !event.currentTarget.matches(':active')) setHistoryQuery('');
           event.currentTarget.select();
         }}
-        onClick={() => setHistoryOpen(true)}
+        onClick={() => {
+          if (hasHistory && (!history || history.dismissed)) setHistoryQuery(historyQuery ?? '');
+        }}
         onBlur={() => {
           composing.current = false;
-          closeHistory();
+          setHistoryQuery(undefined);
+          popup.reset();
           props.onAddressFocus(false);
         }}
       />
       {!props.newTab && <div className="native-browser-tools">{props.tools}</div>}
-      {expanded && (
-        <div
-          className="native-browser-address-history"
-          id={historyId}
-          role="listbox"
-          aria-label="地址和搜索历史"
-        >
-          {matches.map((entry, index) => (
-            <NativeButton
+      {popup.open && (
+        <div id={historyId} role="listbox" aria-label="地址建议" className="sr-only">
+          {matches?.map((entry, index) => (
+            <div
               key={entry}
-              type="button"
+              id={`${historyId}-${index}`}
               role="option"
-              id={optionId(index)}
               tabIndex={-1}
-              title={entry}
-              aria-selected={index === selected}
-              onPointerDown={(event) => {
-                if (event.button === 0) event.preventDefault();
-              }}
-              onClick={() => navigate(entry)}
+              aria-selected={index === active}
             >
-              <HugeiconsIcon icon={HistoryIcon} aria-hidden="true" />
-              <span>{entry}</span>
-            </NativeButton>
+              {entry}
+            </div>
           ))}
         </div>
+      )}
+      {datalist && (
+        <datalist id={historyId}>
+          {matches?.map((entry) => (
+            <option key={entry} value={entry} />
+          ))}
+        </datalist>
       )}
       {props.addressIssue && (
         <p id={issueId} className="native-browser-address-error" role="alert">

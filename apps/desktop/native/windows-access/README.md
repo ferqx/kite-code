@@ -50,3 +50,7 @@ Windows transport/release CI在真实消费之前调用[有限准备脚本](../.
 ## 窗口外观
 
 桌面 Main 通过 `applyWindowAcrylic` 为较早 Windows 的自有顶层窗口设置 DWM 毛玻璃。后端检查句柄长度和进程归属，结合系统偏好应用模糊和客户区玻璃，两项成功时才返回透明可用。renderer 通过当前窗口外观查询读取材质配置，窗口句柄和材质操作留在 Main。该入口与上述租约、ACL、清单及发布准入分别运作。[窗口外观 owner](../../README.md#windows-原生-mica)
+
+## 地址建议
+
+[地址弹层](address-popup.h)的 `addressSuggestions` 由[桌面 Main](../../electron/browser-address-popup.ts)调用。它只接受当前 UI 线程所属进程的顶层窗口，显示时还要求该窗口处于前台。单独传入所属窗口可关闭它的弹层。Win32 非激活弹窗承载系统列表框，按窗口 DPI 及显示器工作区定位，采用系统菜单字体和高对比度设置。每次最多更新六项，鼠标选择通过异步回调只返回行号。筛选和键盘高亮在原窗口更新，输入焦点保留在 Root。窗口句柄、绘制和原生回调均留在 Main。

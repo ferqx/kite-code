@@ -17,7 +17,19 @@
   }
 }
 
+[data-slot="button"]:has(> [data-button-spinner]) {
+  position: relative;
+}
+
+/* The label sizes and names the button in both states. */
+[data-slot="button"] > [data-button-spinner][data-active] ~ .button-label {
+  opacity: 0;
+}
+
 [data-slot="spinner"][data-button-spinner] {
+  position: absolute;
+  inset: 0;
+  margin: auto;
   --loading-ring-track: color-mix(in srgb, currentColor 30%, transparent);
   --loading-ring-highlight: currentColor;
 }

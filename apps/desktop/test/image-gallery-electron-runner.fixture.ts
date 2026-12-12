@@ -653,7 +653,9 @@ try {
           width: image?.naturalWidth,
           visibility: style?.visibility,
           opacity: style?.opacity,
-          spinner: !!document.querySelector('.image-gallery-status'),
+          spinner: !!document.querySelector(
+            '.image-gallery-switching, .image-gallery-status [data-slot="spinner"]',
+          ),
           visible:
             !!image &&
             image.complete &&
@@ -884,6 +886,8 @@ try {
       () => document.querySelector('.image-gallery-viewport')?.getAttribute('aria-busy') === 'true',
     );
     const pendingB = await displayed();
+    assert.equal(await viewer.locator('.image-gallery-status').count(), 0);
+    assert.equal(await viewer.locator('.image-gallery-position [role="status"]').count(), 1);
     assert.equal(pendingB.src, originalA.src);
     assert.equal(pendingB.name, 'original-1.png');
     assert.equal(pendingB.alt, pendingB.name);
@@ -1091,11 +1095,19 @@ try {
       await viewer.getByRole('button', { name: '下一张图片', exact: true }).isDisabled(),
       true,
     );
+    const imageWidth = () =>
+      viewer
+        .locator('.image-gallery-stage:not(.image-gallery-candidate)')
+        .evaluate((stage) => stage.getBoundingClientRect().width);
+    const fitted = await imageWidth();
     await viewer.getByRole('button', { name: '放大图片', exact: true }).click();
-    await viewer
-      .getByRole('button', { name: '重置图片缩放', exact: true })
-      .filter({ hasText: '125%' })
-      .waitFor();
+    await viewer.getByRole('button', { name: '重置图片缩放', exact: true }).waitFor();
+    const zoomed = await imageWidth();
+    assert.ok(Math.abs(zoomed - 1.25 * fitted) < 1);
+    assert.equal(
+      await viewer.locator('.image-gallery-scale-label').textContent(),
+      `${Math.round((zoomed / 4096) * 100)}%`,
+    );
     await checkpoint('05-zoom-125');
     await viewer.keyboard.press('ArrowLeft');
     await viewer.getByText('5 / 6', { exact: true }).waitFor();

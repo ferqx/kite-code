@@ -63,7 +63,7 @@ function collectionTime(value: string) {
   const pad = (n: number, width = 2) => String(n).padStart(width, '0');
   return `收集于 ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 }
-function FileNameParts({ name }: { name: string }) {
+export function FileNameParts({ name }: { name: string }) {
   const dot = name.lastIndexOf('.');
   if (dot <= 0) return <span>{name}</span>;
   return (

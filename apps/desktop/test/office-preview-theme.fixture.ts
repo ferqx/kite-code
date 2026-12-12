@@ -84,7 +84,7 @@ export async function verifyOfficePreviewTheme(
   const original = await sample();
   try {
     const initial = await setTheme('light');
-    assert.equal(initial.chrome, 'rgb(250, 250, 250)');
+    assert.equal(initial.chrome, 'rgb(255, 255, 255)');
     for (const [index, { axis }] of scrollers.entries()) {
       if (!axis) continue;
       assert.ok(initial.scrollbars[index]![axis] > 0, scrollers[index]!.selector);
@@ -95,7 +95,7 @@ export async function verifyOfficePreviewTheme(
     }
     const light = await sample();
     const dark = await setTheme('dark');
-    assert.equal(dark.chrome, 'rgb(24, 24, 24)');
+    assert.equal(dark.chrome, 'rgb(29, 29, 29)');
     assert.deepEqual(dark.page, light.page);
     for (const [index, bar] of dark.scrollbars.entries()) {
       const { thumb, ...track } = light.scrollbars[index]!;

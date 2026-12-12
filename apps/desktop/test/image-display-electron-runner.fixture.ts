@@ -12,6 +12,88 @@ import { buildImageDisplay } from '../scripts/build-image-display';
 import type {} from './image-display-electron.fixture';
 import type {} from './image-display-electron-main.fixture';
 
+async function verifyGalleryCanvas(viewer: Page) {
+  const viewport = viewer.locator('.image-gallery-viewport');
+  const measure = () =>
+    viewport.evaluate((node) => {
+      const rect = node
+        .querySelector('.image-gallery-stage:not(.image-gallery-candidate)')!
+        .getBoundingClientRect();
+      return {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        left: node.scrollLeft,
+        top: node.scrollTop,
+        maxLeft: node.scrollWidth - node.clientWidth,
+        maxTop: node.scrollHeight - node.clientHeight,
+        scrollbars: getComputedStyle(node).scrollbarWidth,
+      };
+    });
+  const before = await measure();
+  assert.equal(before.scrollbars, 'none');
+  assert.equal(before.maxLeft, 0);
+  assert.equal(before.maxTop, 0);
+  const x = Math.round(before.x + before.width * 0.56);
+  const y = Math.round(before.y + before.height * 0.45);
+  await viewer.mouse.move(x, y);
+  await viewer.keyboard.down('Control');
+  try {
+    await viewer.mouse.wheel(0, -240);
+  } finally {
+    await viewer.keyboard.up('Control');
+  }
+  await viewer.waitForFunction(() => {
+    const node = document.querySelector('.image-gallery-viewport')!;
+    return node.scrollLeft > 0 && node.scrollTop > 0;
+  });
+  const zoomed = await measure();
+  assert.ok(zoomed.width > before.width);
+  assert.ok(Math.abs(((x - before.x) * zoomed.width) / before.width + zoomed.x - x) < 2);
+  assert.ok(Math.abs(((y - before.y) * zoomed.height) / before.height + zoomed.y - y) < 2);
+  await viewer.mouse.wheel(0, 48);
+  await viewer.waitForFunction(
+    (top) => document.querySelector('.image-gallery-viewport')!.scrollTop > top,
+    zoomed.top,
+  );
+  const scrolled = await measure();
+  assert.equal(scrolled.width, zoomed.width);
+  assert.equal(scrolled.left, zoomed.left);
+  await viewer.mouse.down();
+  await viewer.mouse.move(x - 54, y - 38, { steps: 7 });
+  const moved = await measure();
+  assert.ok(Math.abs(moved.left - scrolled.left - 54) < 2);
+  assert.ok(Math.abs(moved.top - scrolled.top - 38) < 2);
+  assert.equal(moved.scrollbars, 'none');
+  assert.equal(await viewport.getAttribute('data-dragging'), 'true');
+  await viewer.keyboard.down('Control');
+  try {
+    await viewer.mouse.wheel(0, -100);
+  } finally {
+    await viewer.keyboard.up('Control');
+  }
+  await viewer.waitForFunction(
+    (width) =>
+      document
+        .querySelector('.image-gallery-stage:not(.image-gallery-candidate)')!
+        .getBoundingClientRect().width > width,
+    moved.width,
+  );
+  const anchored = await measure();
+  await viewer.mouse.move(x - 64, y - 48);
+  await viewer.mouse.up();
+  const resumed = await measure();
+  assert.ok(Math.abs(resumed.left - anchored.left - 10) < 2);
+  assert.ok(Math.abs(resumed.top - anchored.top - 10) < 2);
+  assert.equal(await viewport.getAttribute('data-dragging'), null);
+  await viewer.getByRole('button', { name: '重置图片缩放' }).click();
+  assert.deepEqual(await measure(), before);
+  await viewer.getByRole('combobox', { name: '切换图片' }).click();
+  await viewer.keyboard.press('Escape');
+  assert.equal(await viewport.isVisible(), true);
+}
+
 const repository = resolve(import.meta.dir, '../../..');
 await mkdir(join(repository, '.cache'), { recursive: true });
 const directory = await mkdtemp(join(repository, '.cache/image-display-electron-'));
@@ -296,6 +378,7 @@ try {
         phase = `${mode}-${i}`;
         await root.locator(selector).nth(i).click();
         await waitGallery();
+        if (mode === 'draft' && i === 0) await verifyGalleryCanvas(viewer);
         const dimensions = await viewer.evaluate(() => {
           const image = document.querySelector<HTMLImageElement>(
             '.image-gallery-stage:not(.image-gallery-candidate) .image-gallery-image',

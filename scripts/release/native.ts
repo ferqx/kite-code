@@ -89,6 +89,7 @@ export async function runNativeRelease(
           ),
           'dist',
         );
+      const signing = buildOptions.macosTerminalSigning;
       const build = async (terminalRoot: string) => {
         const bundle = await buildNativeCandidate({
           terminalRoot,
@@ -96,6 +97,7 @@ export async function runNativeRelease(
           electronDist: resolve(electron),
           outdir: directory,
           windowsBuildPort,
+          macosSignCode: signing ? (file) => signing.sign(file, 'code') : undefined,
           ...(buildOptions.macosSignElectron
             ? { macosSignElectron: buildOptions.macosSignElectron }
             : {}),

@@ -104,8 +104,8 @@ export const officeRequestSettleScript = (serial: number, outcome: OfficeRequest
 export const officeRequestHtml = `<!doctype html><html class="kite-office-chrome"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"><style>
 ${officeChromeCss}
 :root{background:transparent}*{box-sizing:border-box}body{margin:0;padding:5px;background:transparent}
-.request{height:184px;padding:12px;border:1px solid var(--office-composer-border);border-radius:16px;background:var(--office-composer);box-shadow:0 1px 6px light-dark(rgb(0 0 0 / 6%),rgb(0 0 0 / 28%));display:flex;flex-direction:column;gap:8px}
-.request:focus-within{border-color:color-mix(in srgb,var(--office-foreground) 65%,var(--office-composer));box-shadow:0 0 0 2px color-mix(in srgb,var(--office-foreground) 14%,transparent)}
+.request{height:184px;padding:13px;border-radius:16px;background:var(--office-composer);display:flex;flex-direction:column;gap:8px}
+@media (forced-colors:active){.request:has(textarea:focus-visible){outline:2px solid Highlight;outline-offset:-2px}}
 header{display:flex;align-items:center;gap:8px;min-width:0;font-weight:600}header span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
 button{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex-shrink:0;min-height:28px;border:0;border-radius:8px;cursor:pointer;color:inherit;background:transparent;padding:4px 8px;font:inherit;font-weight:500;transition:background-color 100ms,color 100ms}
 button:hover:not(:disabled){background:var(--office-hover)}button:active:not(:disabled){background:var(--office-pressed)}button:focus-visible{outline:1px solid var(--office-foreground);outline-offset:2px}

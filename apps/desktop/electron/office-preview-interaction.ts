@@ -123,8 +123,8 @@ function installInteraction(
 .kite-office-request-trigger{max-width:calc(100vw - 8px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--office-border);border-radius:8px;padding:6px 10px;background:var(--office-card);color:var(--office-foreground);box-shadow:0 1px 6px light-dark(rgb(0 0 0 / 6%),rgb(0 0 0 / 28%));cursor:pointer;font-weight:500}
 .kite-office-request-trigger:hover{background:color-mix(in srgb,var(--office-foreground) 5%,var(--office-card))}.kite-office-request-trigger:active{background:color-mix(in srgb,var(--office-foreground) 9%,var(--office-card))}
 .kite-office-request-trigger:focus-visible,.kite-thumbnail-button:focus-visible{outline:1px solid var(--office-foreground);outline-offset:-2px}
-body{background:#fafafa!important}
-@media(prefers-color-scheme:dark){body{background:#181818!important}}
+body{background:#fff!important}
+@media(prefers-color-scheme:dark){body{background:#1d1d1d!important}}
 body .kite-office-chrome.kite-office-request-trigger,body .kite-office-chrome.kite-thumbnail-rail,body .kite-thumbnail-rail .kite-thumbnail-button,body .kite-thumbnail-rail .kite-thumbnail-number,body .kite-office-chrome.kite-word-rail,body .kite-word-rail .kite-word-page-button,body .kite-word-rail .kite-word-number{font-family:var(--office-font)!important}
 body.kite-present .main>.slide-container{display:none!important}body.kite-present .main>.slide-container.kite-current{display:flex!important}
 `;

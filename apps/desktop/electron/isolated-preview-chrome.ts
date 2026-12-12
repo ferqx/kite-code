@@ -6,19 +6,18 @@ import desktopFontsCss from '@kite-ai/ui/desktop/fonts.css' with { type: 'text' 
 export const isolatedPreviewChromeCss = `${desktopFontsCss}
 .kite-office-chrome, .kite-file-preview-chrome, .kite-office-preview-document {
   color-scheme: light dark;
-  --office-background: light-dark(#fafafa, #181818);
-  --office-card: light-dark(#fff, #222);
-  --office-composer: light-dark(#fff, #262626);
-  --office-composer-border: light-dark(rgb(0 0 0 / 10%), #333);
-  --office-foreground: light-dark(#222, #ededed);
-  --office-muted: light-dark(#666, #c6c6c6);
-  --office-border: light-dark(#e7e7e7, #282828);
-  --office-primary: light-dark(#252525, #ededed);
-  --office-primary-hover: light-dark(#414141, #ccc);
-  --office-primary-foreground: light-dark(#fff, #1c1c1c);
-  --office-hover: color-mix(in srgb, var(--office-foreground) 5%, transparent);
-  --office-selected: color-mix(in srgb, var(--office-foreground) 7%, transparent);
-  --office-pressed: color-mix(in srgb, var(--office-foreground) 9%, transparent);
+  --office-background: light-dark(#fff, #1d1d1d);
+  --office-card: light-dark(#fff, #242424);
+  --office-composer: light-dark(#f2f2f2, #2e2e2e);
+  --office-foreground: light-dark(#222, #e0e0e0);
+  --office-muted: light-dark(#5e5e5e, #acacac);
+  --office-border: light-dark(#e3e3e3, #363636);
+  --office-primary: light-dark(#252525, #dedede);
+  --office-primary-hover: light-dark(#101010, #eee);
+  --office-primary-foreground: light-dark(#fff, #1d1d1d);
+  --office-hover: rgb(0 0 0 / 4%);
+  --office-selected: rgb(0 0 0 / 8%);
+  --office-pressed: rgb(0 0 0 / 10%);
   --office-font: var(--font-ui);
 }
 .kite-office-chrome, .kite-file-preview-chrome {
@@ -27,9 +26,9 @@ export const isolatedPreviewChromeCss = `${desktopFontsCss}
 }
 @media (prefers-color-scheme: dark) {
   .kite-office-chrome, .kite-file-preview-chrome, .kite-office-preview-document {
-    --office-hover: color-mix(in srgb, var(--office-foreground) 7%, transparent);
-    --office-selected: color-mix(in srgb, var(--office-foreground) 11%, transparent);
-    --office-pressed: color-mix(in srgb, var(--office-foreground) 13%, transparent);
+    --office-hover: rgb(255 255 255 / 5%);
+    --office-selected: rgb(255 255 255 / 9%);
+    --office-pressed: rgb(255 255 255 / 10%);
   }
 }
 @media (forced-colors: none) {

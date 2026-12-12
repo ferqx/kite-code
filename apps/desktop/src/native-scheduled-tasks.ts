@@ -9,6 +9,15 @@ import { projectlessWorkspaceLabel } from './native-projectless';
 import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
 
 const readCompletionLimit = 512;
+const runTime = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
 
 function readCompletedRuns(key: string): Set<string> | undefined {
   try {
@@ -300,7 +309,11 @@ export function useNativeScheduledTasks(options: {
       status: task.enabled && task.storeId === storeId ? 'active' : 'paused',
       nextRunAt:
         task.enabled && task.storeId === storeId && task.nextRunAt !== null
-          ? new Date(task.nextRunAt).toLocaleString(undefined, { timeZone: task.schedule.timeZone })
+          ? new Date(task.nextRunAt).toLocaleString(undefined, {
+              timeZone: task.schedule.timeZone,
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })
           : undefined,
       draft: {
         name: task.name,
@@ -321,9 +334,8 @@ export function useNativeScheduledTasks(options: {
         .map((run) => ({
           id: run.id,
           status: run.status,
-          startedAt: new Date(run.createdAt).toLocaleString(),
-          finishedAt:
-            run.finishedAt === undefined ? undefined : new Date(run.finishedAt).toLocaleString(),
+          startedAt: runTime.format(run.createdAt),
+          finishedAt: run.finishedAt === undefined ? undefined : runTime.format(run.finishedAt),
           sessionId: run.sessionId,
           sessionTitle: sessionTitles.get(run.sessionId),
           error: run.status === 'completed' ? undefined : run.error,

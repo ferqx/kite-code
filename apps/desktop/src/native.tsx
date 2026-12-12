@@ -317,6 +317,11 @@ function savedNativeInput(
   );
 }
 
+function hasGitContext(branch: NativeBranchFacts) {
+  // A freshly initialized repository may name a branch before its first commit.
+  return branch.repository && (branch.hasHead || branch.branches.length > 0);
+}
+
 function worktreeConversationCreated(
   result: NativeConversationResult,
   expected: NativeCreation['input'],
@@ -1242,7 +1247,9 @@ function NativeDesktopContent({
   const worktreeInputLocked =
     firstWorktreePending && !worktreePreparationEnded(firstWorktreeStatus);
   const preparationBranch =
-    newBranch?.workspaceId === newWorkspace && newBranch.storeId === directory?.storeId
+    newBranch?.workspaceId === newWorkspace &&
+    newBranch.storeId === directory?.storeId &&
+    hasGitContext(newBranch)
       ? newBranch
       : undefined;
   const worktreeAvailable = preparationBranch?.worktreeAvailable === true;
@@ -5000,7 +5007,7 @@ function NativeDesktopContent({
         value.workspaceId !== workspaceId
       )
         throw Error('workspace_observation_unavailable');
-      if (!value.repository && !boundWorktreeDraft) {
+      if (!hasGitContext(value) && !boundWorktreeDraft) {
         setNewWorktree(false);
         setTargetWorktreeBranch(undefined);
       }
@@ -12170,14 +12177,14 @@ function NativeDesktopContent({
                     label: targetBranch ?? preparationBranch.label,
                   }
                 : undefined,
-              worktree: preparationBranch?.repository
+              worktree: preparationBranch
                 ? {
                     enabled: newWorktree,
                     available: worktreeAvailable,
                     branch: targetWorktreeBranch,
                     currentBranch: preparationBranch.current,
                     issue: !worktreeAvailable
-                      ? preparationBranch.label === '尚无提交'
+                      ? !preparationBranch.hasHead
                         ? '项目还没有可用于创建工作树的提交。'
                         : '暂时无法在当前项目创建工作树。'
                       : newWorktree && worktreeBranchUnavailable
@@ -12556,6 +12563,11 @@ function NativeDesktopContent({
 
                 sendDisabled: preparationSendDisabled || worktreeSendBlocked,
                 inputLabel: worktreeInSession ? '当前会话私有草稿' : '新对话草稿',
+                inputPlaceholder: worktreeInSession
+                  ? '输入新的想法'
+                  : projectless || !newWorkspace
+                    ? '描述你想完成的任务'
+                    : '描述任务，@ 引用文件或技能',
                 sendLabel: planModes.current.has(newImageScope) ? '发送计划任务' : '发送首条消息',
                 permission: preparedPermission,
                 fullPermissionScope: JSON.stringify([directory.storeId, 'new-conversation']),
