@@ -273,11 +273,10 @@ async function finished(f: Awaited<ReturnType<typeof setup>>, observation?: Asse
 }
 
 // The outer budget covers setup, both phase waits, the final readback, and cleanup.
-test('paired default assembly binds real files/source freshness and never dispatches old arguments after permission wait', async () => {
+test('paired assembly keeps the session instruction snapshot through a pending write permission', async () => {
   const started = performance.now();
   const provider = endpoint([
-    { name: 'write_file', input: { path: 'nested/output.txt', content: 'old' } },
-    { name: 'write_file', input: { path: 'nested/output.txt', content: 'new' } },
+    { name: 'write_file', input: { path: 'nested/output.txt', content: 'written once' } },
   ]);
   const observation = assemblyObservation(() => provider.requests.length, started);
   observation.stage('test.begin');
@@ -301,14 +300,16 @@ test('paired default assembly binds real files/source freshness and never dispat
     const view = await finished(f, observation);
     observation.stage('finished.complete');
     expect(view.runs).toHaveLength(1);
-    expect(readFileSync(join(f.workspace, 'nested/output.txt'), 'utf8')).toBe('new');
-    expect(provider.requests).toHaveLength(3);
-    expect(JSON.stringify(provider.requests[1]!.messages)).toContain('new decision instruction');
-    expect(JSON.stringify(provider.requests[1]!.messages)).toContain('new nested instruction');
+    expect(readFileSync(join(f.workspace, 'nested/output.txt'), 'utf8')).toBe('written once');
+    expect(provider.requests).toHaveLength(2);
+    for (const request of provider.requests) {
+      const messages = JSON.stringify(request.messages);
+      expect(messages).toContain('old decision instruction');
+      expect(messages).not.toContain('new decision instruction');
+      expect(messages).not.toContain('new nested instruction');
+    }
     const tools = view.executions.filter((execution) => execution.kind === 'tool');
-    expect(tools).toHaveLength(2);
-    expect(tools[0]!.status).toBe('failed');
-    expect(tools[1]!.status).toBe('succeeded');
+    expect(tools.map(({ status }) => status)).toEqual(['succeeded']);
     expect(JSON.stringify(view.runs[0]!.configuration)).toContain('files.write');
   } catch (error) {
     observation.failed(error);

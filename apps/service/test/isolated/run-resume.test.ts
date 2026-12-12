@@ -414,6 +414,8 @@ test.each([
       ]);
     } else if (mode === 'queued result and steer before a second exit') {
       writeFileSync(join(workspace, 'AGENTS.md'), 'Current project instruction.');
+      // Refresh the loaded Skill, not the sealed project instructions, to reach the cut.
+      writeFileSync(document, skill('Guide V2'));
       const retired = await crashAt('include-cut', original);
       expect(retired.execution).toMatchObject({
         id: original.execution.id,
@@ -427,7 +429,9 @@ test.each([
       const included = decision.indexOf(
         'Explicitly include the selected historical execution result',
       );
-      expect(decision).toContain('Current project instruction.');
+      expect(decision).toContain('Original project instruction.');
+      expect(decision).not.toContain('Current project instruction.');
+      expect(decision).toContain('Guide V2');
       expect(included).toBeGreaterThanOrEqual(0);
       expect(decision.indexOf('Apply this correction after the selected result.')).toBeGreaterThan(
         included,
@@ -435,8 +439,11 @@ test.each([
     } else if (mode === 'new steer' || mode === 'new steer before a second exit') {
       if (mode === 'new steer') {
         writeFileSync(join(workspace, 'AGENTS.md'), 'Current project instruction.');
+        writeFileSync(document, skill('Guide V2'));
         await finish('steer', original);
-        expect(requests[1]).toContain('Current project instruction.');
+        expect(requests[1]).toContain('Original project instruction.');
+        expect(requests[1]).not.toContain('Current project instruction.');
+        expect(requests[1]).toContain('Guide V2');
       } else {
         writeFileSync(document, skill('Guide V2'));
         const steered = await crashAt('steer-cut', original);
