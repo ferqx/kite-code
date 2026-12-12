@@ -11,6 +11,8 @@
 | 阅读历史与工具回执 | [消息投影](src/desktop/use-transcript.tsx)、[展示](src/desktop/use-message-presentation.tsx)和[会话页面](src/desktop/render-session-page.tsx)交给[共享 UI](../../packages/ui/README.md) | [消息接管](test/isolated/native-transcript-dom.test.tsx) |
 | 主进程读写 | [IPC 注册](electron/native-ipc.ts)检查发送者，[请求解码](electron/decode-native-request.ts)核字段。[调用者](electron/caller/core.ts)保留连接与所有权，[请求分派](electron/caller/request.ts)在读写前后核代次 | [主进程](test/native-caller.test.ts)、[权限](test/native-permissions.test.ts) |
 | 浏览器和工作区变更 | [浏览器注册](electron/native-browser.ts)、[页面生命周期](electron/browser/register-pages.ts)与[工作区读取](electron/workspace-changes/core.ts) | [浏览器捕获](test/isolated/native-browser-capture.test.ts) |
+| Electron 窗口回归 | [驱动构建](test/native-driver-build.fixture.ts)从源码解析相对导入。[主窗口](test/native-root-page.fixture.ts)按页面身份和会话选择等待就绪。[固定模型](test/native-fixed-model.fixture.ts)提供隔离的只读模型目录 | [审批分页](test/isolated/interaction-pages-electron.test.ts)、[冷启动请求核对](test/native-restored-requests.fixture.ts) |
+| 长会话与大输出 | [渲染探针](test/conversation-commit-probe.fixture.ts)只在测试构建中记录完整消息序列。[大输出夹具](test/native-large-output.fixture.ts)核对窗口显示的正文 | [首屏](test/initial-render-performance-browser-runner.fixture.ts)、[切换缓存](test/session-cache-performance-browser-runner.fixture.ts)、[分叉](test/isolated/native-sessions-electron.test.ts) |
 
 ## 实现专题
 

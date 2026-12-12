@@ -54,7 +54,9 @@
 
 [Main](../electron/caller-journal.ts) 沿原输入的 `withdrawn_before_apply` 读取对应撤回 Command，在同一 Store、Session 与主体下核实 `applied`、`input_withdrawn` 及反向目标 ID。若客户端先收到已撤回的终态，已受理草稿和附件仍按原身份、修订与摘要结算，后续编辑保留。[Renderer](../src/native.tsx) 在双回执核实后移除原发送占位，真实发送拒绝继续走原错误反馈和草稿恢复。重新打开时只读核实原回执，明确编辑沿队列回执取回原文，删除保留当前草稿。
 
-此前 Windows 普通窗口曾在已保存撤回回执后显示「发送失败」。macOS arm64 新构建实窗核实四对原输入和撤回回执，只有显式编辑取回草稿。重新打开使用新的 Electron 内置 Node Service 进程，原 Store 和 Run 保留，输入区仍为空且无错误提示，模型调用数保持。验证沿[原运行中权限夹具](../test/isolated/native-live-permissions-bundle.test.ts)。
+[运行中权限窗口](../test/isolated/native-live-permissions-bundle.test.ts)用原派发 ID、子目标和完整报告确认子任务完成。新轮次等待宿主投递完成通知。已封存的旧轮次见[协作工具契约](../../../packages/agent/src/extensions/task/README.md#完成通知与观察)。
+
+早期窗口验证覆盖显式编辑、撤回和冷重开。当前[输入意图](../src/native-input.ts)会附带规划设置，[主进程队列](../electron/native-input-queue.ts)对含扩展输入的消息禁用纯文本编辑。macOS 实窗回归中的排队消息可以调序和删除，但在取回原文时编辑按钮不可用。该场景仍保留[编辑与重新发送断言](../test/native-live-permissions-electron.fixture.ts)，先前的通过记录不代表当前路径已通过。
 
 取舍和未采用方案见[紧凑审批与队列决定](../../../.agents/notes/implemented/feature/2026-10-22-native-approval-input-queue.md)。
 
@@ -165,7 +167,7 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 [Main／分页与附件反例](../test/native-interaction-history.test.ts)、[原卡 DOM](../test/isolated/native-interaction-history-dom.test.tsx)与[真实 HTTP／Core](../../../tests/isolated/unified-agent/client-interactions.test.ts)分别核完整读取、只读／迟到与通用问题／child 来源；原[默认源码外窗口](../test/isolated/native-bundle.test.ts)核首次／冷读记录，原[计划窗口](../test/isolated/native-plan-review-bundle.test.ts)核历史大附件、准确反馈和零重复提交。准确执行输入、失败与范围归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原交互记录只读历史)，取舍见[历史阅读决定](../../../.agents/notes/implemented/architecture/2026-10-09-native-interaction-history.md)。当前 Store 自动审批的实际窗口范围见[输入区控制](#原会话输入区权限与停止)；完整 PC、全部封存／恢复组合和整片独立审查仍未关闭。
 
-新 Store 完整交互历史的[真实 HTTP／Core／SDK／Main 回归](../../../tests/isolated/unified-agent/client-interactions.test.ts)保问题 schema／答案、计划完整内容与修改反馈、child 原审批与 accepted revision、取消和完整大附件，核首次及冷只读、默认当前查询隔离、旧卡回答拒绝、Fork 不补后来记录与零新水位／Model。[现有安装版问答窗口](../test/isolated/native-restored-questionnaire-bundle.test.ts)继续沿原 Questionnaire／ToolRow，并从会话工具读取同一份原 Interaction 请求／选项 ID／自由文本对象；实际选项标签仍由原工具回执展示。三个真实 macOS 窗口核源、Fork 空历史、包内 CLI 恢复后的首次与冷读、关闭及三 Service 普通退出／双 EX。原 120／45／10 秒期限和原断言保留，actual0／1pass／24Bun及全部 driver／77.95秒，Provider2、原答案 POST1、恢复阅读 POST0和封存来源 Run GET0。直接七文件33pass／758断言与各 owner／root types通过；准确新增断言失败及未验范围归[恢复历史进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09恢复后完整交互历史)。本片没有新的计划／审批 installed 窗口，完整 PC 与阶段退出资格保持。
+[真实 HTTP 与客户端交互历史回归](../../../tests/isolated/unified-agent/client-interactions.test.ts)核对问题与答案、计划修改、子会话审批、取消和完整大附件。新 Store 的首次与冷读取须隔离当前查询，旧卡不能重新回答，分支不能取得分叉后的交互。安装版验证见[原轮次阅读与问答回执](conversation.md#原轮次阅读聚合与问答回执)。[历史记录](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09恢复后完整交互历史)保留当时的输入和未验证范围，问卷回归不覆盖安装版计划或审批全流程。
 
 ## Native 项目会话目录
 

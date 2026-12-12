@@ -18,6 +18,8 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
+import { isNativeRead, type ObservedNativeRequest } from '../native-request-observation.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 test.skipIf(process.platform !== 'darwin')(
@@ -114,12 +116,11 @@ test.skipIf(process.platform !== 'darwin')(
         const number = String(i).padStart(3, '0'),
           id = `skill-${number}`,
           path = `.agents/skills/${id}`;
-        // Each description fits one bounded response, while the aggregate requires
-        // many real byte-budget pages as well as exceeding the 256 item boundary.
+        // Keep each description within its limit while forcing at least three 1 MiB pages.
         metadata(
           join(userRoot, path),
           `Skill ${number}`,
-          `${'完整Unicode目录摘要'.repeat(250)}LONG_DESCRIPTION_TAIL_${number}`,
+          `${'完整的多语言目录摘要'.repeat(250)}LONG_DESCRIPTION_TAIL_${number}`,
         );
         skills.push({ id, path });
       }
@@ -172,44 +173,7 @@ test.skipIf(process.platform !== 'darwin')(
         }),
         { mode: 0o600 },
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../native-skills-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-settings-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-settings-page.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [fixture],
-            target: 'node',
-            format: 'esm',
-            packages: 'external',
-            outdir: root,
-            naming: 'driver.js',
-          })
-        ).success,
-      ).toBe(true);
+      await buildNativeDriver(root, 'native-skills-electron.fixture.ts');
       writeFileSync(
         join(root, 'candidate-evidence.json'),
         JSON.stringify({
@@ -262,7 +226,7 @@ test.skipIf(process.platform !== 'darwin')(
       }
       const report = JSON.parse(readFileSync(join(home, 'skills-report.json'), 'utf8')) as {
         pids: number[];
-        physical: { method: string; path: string }[];
+        physical: ObservedNativeRequest[];
         coldPhysical: { method: string }[];
         persisted: {
           version: number;
@@ -273,7 +237,7 @@ test.skipIf(process.platform !== 'darwin')(
         };
         count: number;
         builtinCount: number;
-        bytePages: { entries: number; complete: boolean; revision: string }[];
+        bytePages: { bytes: number; entries: number; complete: boolean; revision: string }[];
       };
       expect(report.pids).toHaveLength(2);
       for (const pid of report.pids) expect(() => process.kill(pid, 0)).toThrow();
@@ -324,11 +288,14 @@ test.skipIf(process.platform !== 'darwin')(
       expect(report.count).toBe(306);
       expect(report.builtinCount).toBeGreaterThan(0);
       expect(report.bytePages.length).toBeGreaterThan(2);
+      expect(report.bytePages.every((page) => page.bytes > 0 && page.bytes <= 1024 * 1024)).toBe(
+        true,
+      );
       expect(report.bytePages.reduce((sum, page) => sum + page.entries, 0)).toBe(
         306 + report.builtinCount,
       );
       expect(new Set(report.bytePages.map((page) => page.revision)).size).toBe(1);
-      expect(report.physical.filter((row) => row.method !== 'GET')).toMatchObject([
+      expect(report.physical.filter((row) => !isNativeRead(row, storeId))).toMatchObject([
         { method: 'POST', path: '/v1/sessions/second-skills-window/reconcile' },
         { method: 'POST', path: '/v1/sessions/skills-window/reconcile' },
       ]);

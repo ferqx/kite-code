@@ -8,6 +8,7 @@ import { buildDevelopmentService } from '../../../../scripts/development/desktop
 import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 
 test.skipIf(process.platform !== 'darwin')(
   'actual two Electron Main lifetimes retain complete original answer and reconcile only its command GET',
@@ -43,19 +44,23 @@ test.skipIf(process.platform !== 'darwin')(
       const electron = developmentElectronExecutable(repository);
       const serviceGeneration = await buildDevelopmentService(repository, root, electron);
       const serviceDirectory = join(root, 'services', serviceGeneration.id);
-      const source = join(serviceDirectory, 'answer-journal-fixture.ts');
-      writeFileSync(
-        source,
-        readFileSync(resolve(import.meta.dir, '../answer-journal-child.fixture.ts'), 'utf8')
-          .replace("'LEDGER_PATH'", JSON.stringify(join(root, 'ledger')))
-          .replace("'@kite-ai/service/main'", "'./service.js'"),
-      );
       const service = await Bun.build({
-        entrypoints: [source],
+        entrypoints: [resolve(import.meta.dir, '../answer-journal-child.fixture.ts')],
         target: 'node',
         format: 'esm',
         packages: 'external',
-        external: ['./service.js'],
+        define: { FIXTURE_LEDGER_PATH: JSON.stringify(join(root, 'ledger')) },
+        plugins: [
+          {
+            name: 'answer-journal-service',
+            setup(build) {
+              build.onResolve({ filter: /^@kite-ai\/service\/main$/ }, () => ({
+                path: './service.js',
+                external: true,
+              }));
+            },
+          },
+        ],
         outdir: serviceDirectory,
         naming: 'answer-journal-fixture.js',
       });
@@ -84,42 +89,7 @@ test.skipIf(process.platform !== 'darwin')(
         { testDiagnostics: true, nodeService: true },
       );
       directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../answer-journal-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      const built = await Bun.build({
-        entrypoints: [fixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'driver.js',
-      });
-      if (!built.success)
-        throw new AggregateError(built.logs, 'answer_journal_driver_build_failed');
+      await buildNativeDriver(root, 'answer-journal-electron.fixture.ts');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),

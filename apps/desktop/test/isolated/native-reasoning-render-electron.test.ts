@@ -17,6 +17,7 @@ import { developmentElectronExecutable } from '../../../../scripts/development/n
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
 
 test.skipIf(process.platform !== 'darwin')(
@@ -170,45 +171,10 @@ test.skipIf(process.platform !== 'darwin')(
         { nodeService: true },
       );
       directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
-      const source = join(root, 'driver.ts'),
-        driverPath = join(root, 'driver.js');
-      writeFileSync(
-        source,
-        readFileSync(
-          resolve(import.meta.dir, '../native-reasoning-render-electron.fixture.ts'),
-          'utf8',
-        )
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "import { _electron, type Locator } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
+      const driverPath = await buildNativeDriver(
+        root,
+        'native-reasoning-render-electron.fixture.ts',
       );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [source],
-            target: 'node',
-            format: 'esm',
-            outdir: root,
-            naming: 'driver.js',
-            packages: 'external',
-          })
-        ).success,
-      ).toBe(true);
       directoryLink(
         resolve(import.meta.dir, '../../../../node_modules'),
         join(root, 'node_modules'),

@@ -697,6 +697,8 @@ export async function verifyCompression() {
   try {
     await page.goto(new URL('?compression', server.url).href);
     await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    // Hovering a session deliberately replaces its spinner with the row actions.
+    await page.mouse.move(0, 0);
     const input = page.locator('textarea.prompt-editor:not([readonly])');
     await input.waitFor();
     const menu = page.getByRole('listbox', { name: '快捷命令' });
@@ -962,7 +964,7 @@ export async function verifyCompression() {
         reason,
       });
       history.push({
-        id: 'manual-compression-' + runId,
+        id: `manual-compression-${runId}`,
         sessionId: 'a',
         runId,
         seq: String(BigInt(history.at(-1)!.seq) + 1n),
@@ -971,7 +973,7 @@ export async function verifyCompression() {
         content: 'Context compression failed.',
         originCommandId: commandId,
         compression: {
-          id: 'manual-compression-' + runId,
+          id: `manual-compression-${runId}`,
           trigger: 'manual',
           status: 'failed',
           reason,

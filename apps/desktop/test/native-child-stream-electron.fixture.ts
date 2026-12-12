@@ -51,6 +51,7 @@ try {
     fetch(`${control}/count`).then((response) => response.json()) as Promise<{
       calls: string[];
       children: string[];
+      reports: string[];
     }>;
   await selectNativeFixtureSession(page, 'Stream Parent', 'parent');
   assert.equal(await page.getByRole('button', { name: '会话工具', exact: true }).count(), 0);
@@ -298,39 +299,36 @@ try {
     ],
   );
   assert.equal(new Set(tasks.map((task) => task.childSessionId)).size, 2);
-  phase = 'actual-parent-long-wait';
-  const waiting = await until(
-    state,
-    (value) =>
-      value.selection!.executions.some((row) => {
-        const input = row.toolInput as { waitMs?: number } | undefined;
-        return (
-          row.kind === 'tool' &&
-          row.definitionId === 'task.events' &&
-          ['dispatching', 'running'].includes(row.status) &&
-          row.toolCallId === 'wait-for-children' &&
-          input?.waitMs === 180000 &&
-          value.selection!.runs.some((run) => run.id === row.runId && run.isActive)
-        );
-      }),
-    'actual parent Tool waits 180000ms while its original Run remains active',
-  );
-  const parentWait = waiting.selection!.executions.find(
-    (row) =>
-      row.kind === 'tool' &&
-      row.definitionId === 'task.events' &&
-      ['dispatching', 'running'].includes(row.status),
-  )!;
-  assert.deepEqual(parentWait.toolInput, { waitMs: 180000 });
-  console.error(
-    'actual_parent_wait',
-    JSON.stringify({
-      executionId: parentWait.id,
-      runId: parentWait.runId,
-      status: parentWait.status,
-      input: parentWait.toolInput,
-    }),
-  );
+  phase = 'original-dispatch';
+  const parentRunId = spawnTools[0]!.runId;
+  assert.ok(parentRunId && spawnTools.every((tool) => tool.runId === parentRunId));
+  const waitingForReports = (facts: NativeState) => {
+    const current = facts.selection;
+    return (
+      !!current &&
+      current.session.id === 'parent' &&
+      current.runs.length === 1 &&
+      current.runs[0]!.id === parentRunId &&
+      current.runs[0]!.status === 'completed' &&
+      !current.runs[0]!.isActive &&
+      !current.executions.some((row) => row.definitionId === 'task.events') &&
+      tasks.every((task) =>
+        current.executions.some(
+          (row) =>
+            row.id === task.id &&
+            row.childSessionId === task.childSessionId &&
+            row.status === 'running',
+        ),
+      )
+    );
+  };
+  await until(state, waitingForReports, 'both workers stay active after the original parent turn');
+  const assertOriginalBatch = async () => {
+    assert.ok(waitingForReports(await state()), 'both original dispatches remain active');
+    const provider = await count();
+    assert.deepEqual(provider.reports, []);
+    assert.equal(provider.calls.filter((name) => name === 'PARENT').length, 2);
+  };
   const environment = page.getByRole('region', { name: '会话摘要', exact: true });
   const childButton = async (index: number) => {
     if (!(await environment.isVisible()))
@@ -399,13 +397,15 @@ try {
     await until(
       async () => ({ facts: await state(), body: await content() }),
       ({ facts, body }) => {
-        const wait = facts.selection!.executions.find((row) => row.id === parentWait.id);
-        const run = facts.selection!.runs.find((row) => row.id === parentWait.runId);
-        return wait && ['dispatching', 'running'].includes(wait.status) && run?.isActive
-          ? body.includes('PARENT_WAITING')
-          : !!run && !run.isActive && body.includes('PARENT_DONE');
+        if (waitingForReports(facts))
+          return body.includes('PARENT_WAITING') && !body.includes('PARENT_DONE');
+        return (
+          facts.selection?.runs.some(
+            (run) => run.id !== parentRunId && run.status === 'completed',
+          ) === true && body.includes('PARENT_DONE')
+        );
       },
-      'return restores parent body qualified by its actual original wait and Run state',
+      'the parent body reflects only its own progress or the completed report turn',
     );
     await until(
       () => page.locator('.history-panel .conversation-loading').count(),
@@ -489,9 +489,31 @@ try {
       { preconnect: original.preconnect },
     );
   });
+  // A child text delta no longer invalidates the whole directory. Start a
+  // real read through Main and hold its response across the first child open.
+  const directory = page
+    .evaluate(async () => {
+      const lease = {
+        generation: 1,
+        readId: crypto.randomUUID(),
+        surface: 'environment' as const,
+      };
+      try {
+        const result = await window.kiteNative!.request({ method: 'background.open', ...lease });
+        if (
+          !result ||
+          !('readId' in result) ||
+          result.kind !== 'background.page' ||
+          result.readId !== lease.readId
+        )
+          throw Error('parent_directory_read_failed');
+        return { root: result.rootSessionId, store: result.storeId, total: result.total };
+      } finally {
+        await window.kiteNative!.request({ method: 'background.close', ...lease });
+      }
+    })
+    .catch((error: unknown) => ({ error: String(error) }));
   try {
-    // Ordinary UI has no diagnostic refresh control. Publish a real streamed
-    // child update so its public notification starts the full directory read.
     const refreshMarker = `${tasks[0]!.prompt}_COLD_DIRECTORY_REFRESH`;
     const refreshed = await fetch(
       `${control}/step?child=${tasks[0]!.prompt}&marker=${refreshMarker}`,
@@ -552,13 +574,7 @@ try {
     await page.getByRole('tab', { name: firstTitle, exact: true }).waitFor();
     assert.equal(await page.getByRole('tab').count(), 1, 'first child opens only its detail tab');
     const firstOpenMs = Date.now() - firstOpenedAt;
-    const active = await state();
-    assert.ok(active.selection!.runs.some((run) => run.id === parentWait.runId && run.isActive));
-    assert.ok(
-      active.selection!.executions.some(
-        (row) => row.id === parentWait.id && ['dispatching', 'running'].includes(row.status),
-      ),
-    );
+    await assertOriginalBatch();
     assert.equal((await count()).children.length, 2);
     assert.deepEqual(
       (await count()).calls,
@@ -602,7 +618,7 @@ try {
           exactCarrierId: tasks[0]!.id,
           exactChildSessionId: tasks[0]!.childSessionId,
           expectedTail: `${tasks[0]!.prompt}_INITIAL_TAIL`,
-          originalWaitStillActive: true,
+          originalBatchStillActive: true,
           activeChildren: 2,
           priorChildOpens: 0,
         },
@@ -613,6 +629,11 @@ try {
       (
         globalThis as typeof globalThis & { coldChildDirectoryGate?: { release(): void } }
       ).coldChildDirectoryGate?.release();
+    });
+    assert.deepEqual(await directory, {
+      root: 'parent',
+      store: selected.selection!.storeId,
+      total: tasks.length,
     });
   }
   await close();
@@ -726,15 +747,7 @@ try {
     const switches: number[] = [],
       samples: Awaited<ReturnType<typeof sample>>[] = [];
     phase = 'switch-soak';
-    const assertOriginalWaitActive = async () => {
-      const facts = await state();
-      const wait = facts.selection!.executions.find((row) => row.id === parentWait.id);
-      const run = facts.selection!.runs.find((row) => row.id === parentWait.runId);
-      assert.ok(wait && ['dispatching', 'running'].includes(wait.status));
-      assert.deepEqual(wait.toolInput, { waitMs: 180000 });
-      assert.equal(run?.isActive, true, 'original parent Run still waits for child events');
-    };
-    await assertOriginalWaitActive();
+    await assertOriginalBatch();
     for (let index = 0; index < 100; index++) {
       const before = Date.now();
       await open(index % 2);
@@ -747,7 +760,7 @@ try {
       switches.push(Date.now() - before);
       if ([19, 59, 99].includes(index)) samples.push(await sample());
     }
-    await assertOriginalWaitActive();
+    await assertOriginalBatch();
     phase = 'settled';
     const reads = await waitForFiniteReads();
     const settledSample = await sample();
@@ -788,11 +801,8 @@ try {
       },
       providerCalls: (await count()).calls,
       diagnosticsAbsent: true,
-      parentWait: {
-        executionId: parentWait.id,
-        runId: parentWait.runId,
-        input: parentWait.toolInput,
-      },
+      parentRunId,
+      dispatches: tasks.map((task) => task.id),
     };
     console.log(JSON.stringify(report));
     writeFileSync(
@@ -888,13 +898,7 @@ try {
         (value) => (value?.held ?? 0) > 0 && value?.status === 200 && !value.released,
         'actual exact successful spawn getExecution HTTP200 response held',
       );
-      const active = await state();
-      assert.ok(active.selection!.runs.some((run) => run.id === parentWait.runId && run.isActive));
-      assert.ok(
-        active.selection!.executions.some(
-          (row) => row.id === parentWait.id && ['dispatching', 'running'].includes(row.status),
-        ),
-      );
+      await assertOriginalBatch();
       assert.equal((await count()).children.length, 2, 'both original child streams remain active');
       await open(0);
       await close(true);
@@ -903,15 +907,7 @@ try {
         'EOF parent history stays visible while Tool metadata is held',
       );
       await open(0);
-      const stillActive = await state();
-      assert.ok(
-        stillActive.selection!.runs.some((run) => run.id === parentWait.runId && run.isActive),
-      );
-      assert.ok(
-        stillActive.selection!.executions.some(
-          (row) => row.id === parentWait.id && ['dispatching', 'running'].includes(row.status),
-        ),
-      );
+      await assertOriginalBatch();
       assert.deepEqual(
         (await count()).calls,
         beforeToolCalls,
@@ -923,8 +919,8 @@ try {
             metadataGate,
             previousViewSelection: beforeToolSelection,
             actualViewSelection: selectedAgain.selection!.viewSelection,
-            originalWaitId: parentWait.id,
-            originalWaitStillActive: true,
+            parentRunId,
+            originalBatchStillActive: true,
             exactSpawnToolId: toolTarget.id,
             activeChildren: 2,
             readonlySelect: 1,
@@ -1006,9 +1002,7 @@ try {
       );
     });
     try {
-      // One owned same-title rename is an explicit persisted fixture mutation.
-      // Its persisted input also legitimately wakes task.events; test only after
-      // the 100 original-wait navigations, and qualify later parent state afresh.
+      // Issue one same-title rename only after the 100 read-only navigations.
       await page.evaluate(async () => {
         const facts = await window.kiteNative!.request({
           method: 'session.observe',
@@ -1092,24 +1086,23 @@ try {
           `${label} is absent or disabled; cached history never grants a write`,
         );
       }
-      const permission = page.locator('[data-permission-trigger]');
-      await until(
-        () =>
-          permission.evaluateAll((buttons) =>
-            buttons.every((button) => (button as HTMLButtonElement).disabled),
-          ),
-        Boolean,
-        'renderer receives the write gate before the parent refresh response is released',
-      );
-      // Keep the parent read held beyond the first automatic recovery delay.
+      // The same verified parent can inspect its permission menu during a
+      // refresh. No permission write may leave Main while the read is held.
+      const permission = page.locator('.composer[data-session-loading] [data-permission-trigger]');
+      await permission.waitFor({ state: 'visible' });
       await page.waitForTimeout(300);
-      await permission.evaluateAll((buttons) => {
-        for (const button of buttons) (button as HTMLButtonElement).click();
-      });
+      assert.equal(await permission.isEnabled(), true);
+      assert.equal((await permission.innerText()).trim(), '完全访问');
+      await permission.click();
       const permissionChoices = page.locator('.permission-menu').getByRole('menuitemradio');
-      for (const choice of await permissionChoices.all())
-        assert.equal(await choice.isEnabled(), false, 'actual permission change is gated');
-      if (await permissionChoices.count()) await page.keyboard.press('Escape');
+      await permissionChoices.first().waitFor({ state: 'visible' });
+      const choices = await permissionChoices.all();
+      assert.equal(choices.length, 3);
+      for (const choice of choices) assert.equal(await choice.isEnabled(), true);
+      const checked = permissionChoices.filter({ hasText: '完全访问' });
+      assert.equal(await checked.getAttribute('aria-checked'), 'true');
+      await page.keyboard.press('Escape');
+      await permissionChoices.first().waitFor({ state: 'hidden' });
       const beforeChild = (await state()).selection;
       assert.ok(beforeChild, 'permission control preserves the selected parent');
       assert.equal(beforeChild.viewSelection, refreshing.selection!.viewSelection);
@@ -1133,7 +1126,7 @@ try {
             permissionUnavailable: stillRefreshing.selection!.permissionUnavailable,
             environmentReadUnavailable: stillRefreshing.environmentReadUnavailable,
             selectedEnvironmentRevision: stillRefreshing.selectedEnvironmentRevision,
-            enabledPermissionChoices: 0,
+            enabledPermissionChoices: choices.length,
             otherBusinessPosts,
           },
         }),
@@ -1146,12 +1139,23 @@ try {
       });
     }
     await close();
+    await assertOriginalBatch();
     await fetch(`${control}/finish`);
     await until(
       state,
-      (value) => value.selection!.runs.every((run) => !run.isActive),
-      'all real runs settle',
+      (value) =>
+        value.selection!.runs.length === 2 &&
+        value.selection!.runs.every((run) => run.status === 'completed' && !run.isActive) &&
+        tasks.every((task) =>
+          value.selection!.executions.some(
+            (row) => row.id === task.id && row.status === 'succeeded',
+          ),
+        ),
+      'the two original child completions cause one automatic parent continuation',
     );
+    const finished = await count();
+    assert.deepEqual(finished.reports.sort(), tasks.map((task) => task.id).sort());
+    assert.equal(finished.calls.filter((name) => name === 'PARENT').length, 3);
     await until(
       content,
       (value) => value.includes('PARENT_DONE'),

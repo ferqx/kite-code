@@ -38,9 +38,9 @@ for (const kind of [
       try {
         observation = openNativeShellObservation();
         let contextSelectionId: string;
-        if (kind === 'input.steer') {
+        if (kind === 'input.steer' || kind === 'input.follow_up') {
           // A read-only warm Service followed by graceful close would cancel the
-          // seeded orphan before Native can explicitly recover its original Run.
+          // seeded orphan before Native can resume the original Run at startup.
           const original = f.rows("SELECT context_selection_id AS id FROM session WHERE id='s'");
           if (typeof original[0]?.id !== 'string') throw Error('context_fixture_unavailable');
           contextSelectionId = original[0].id;
@@ -166,7 +166,8 @@ for (const kind of [
           if (code) console.error(error);
           expect(code).toBe(0);
           expect(await out).toContain('native-caller-window-qualified');
-          if (kind === 'input.follow_up') expect(f.heldModelRequests()).toBe(1);
+          // One held request before the crash and one automatic attempt in the same Run.
+          if (kind === 'input.follow_up') expect(f.heldModelRequests()).toBe(2);
           expect(
             f.rows("SELECT count(*) AS n FROM command WHERE id='native-window-original'"),
           ).toEqual([{ n: 1 }]);

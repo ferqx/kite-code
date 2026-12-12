@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
@@ -11,6 +11,7 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 test.skipIf(process.platform !== 'darwin')(
@@ -176,50 +177,7 @@ test.skipIf(process.platform !== 'darwin')(
         }),
         { mode: 0o600 },
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(
-          resolve(import.meta.dir, '../native-restored-output-electron.fixture.ts'),
-          'utf8',
-        )
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      const result = await Bun.build({
-        entrypoints: [fixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'driver.js',
-      });
-      expect(result.success).toBe(true);
+      await buildNativeDriver(root, 'native-restored-output-electron.fixture.ts');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),

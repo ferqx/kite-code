@@ -316,12 +316,12 @@ try {
             originalTimer = timer;
           } else probe.violations.push(`${kind}:${probe.phase}:replaced_timer`);
         }
-        if (
-          !turn ||
-          turn !== runningTurn ||
-          !summary ||
-          (summary !== turn.firstElementChild && summary.parentElement !== turn.firstElementChild)
-        )
+        // Follow the first child through the trace segment and its optional summary row.
+        let first = turn?.firstElementChild;
+        if (first?.matches('.conversation-trace-turn, .agent-turn-process'))
+          first = first.firstElementChild;
+        if (first?.matches('.agent-turn-summary-row')) first = first.firstElementChild;
+        if (!turn || turn !== runningTurn || !summary || summary !== first)
           probe.violations.push(`${kind}:${probe.phase}:timer_left_original_turn_start`);
         if (
           kind === 'frame' &&

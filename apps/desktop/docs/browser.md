@@ -491,7 +491,9 @@ Root viewport沿原host的`syncViewport`按desired／inflight／applied及准确
 
 本切口的Main135项1845断言、Host77项764断言、Root preload9项125断言、Chrome preload1项23断言、Chrome bridge3项38断言、Native bridge11项145断言和三UI文件52项606断言，共288项3546断言通过。Host首次0尺寸DOM确认及同尺寸后继revision无新paint反例先红后绿；Main覆盖单边首帧不足、当前准确ACK、18种首问用例与独立ACK超时，不重跑模型补数量。UI／Desktop类型、14个本轮源码／测试Biome及适用边界与文档门禁通过，支持此开发制品首开与相关标签回归的有限iteration_complete；原resize灰带／裁切、普通构建、跨平台、物理IME和完整发布资格保持，未stage、commit或push。
 
-用户随后确认此前验收遗漏的新对话路径：尚未首次发送，就新建手动tab并输入百度。其真实截图中标题/地址已更新，正文仍是Tools。源码核实preparing按原设计撤销正式`browserRestoreScope`，Pane现代布局却要求它才能呈现；直接去掉早退仍会让Main create默认借旧selected Session，且真正无scope页面未安装文档ready。现以Root本地draft owner绑定手动页面，普通请求、两步布局/ACK、菜单和关闭都核准确token/Root frame/epoch，清单不含Agent control；不预建Session、不注册或arm、不借旧scope。文档ready已成为所有真实Page的共同生命周期，Agent仍只给正式scope安装控制端口。草稿保持Root本地标签/工具栏，目标自身完整帧后采用，稳定尺寸用同一Main外推及异步校准；Session专属Chrome清空不撤草稿。Root重建只按准确token重新核展示绑定，保网页/表单和旧revision floor，不刷新/重放。理由归原[布局Note](../../../.agents/notes/proposed/architecture/2026-10-31-native-browser-native-layout.md)。
+[新对话准备页及首发等待](../../../docs/handbook/clients/desktop/README.md)隐藏浏览面板。[Root 回归](../test/isolated/native-browser-restore-root-dom.test.tsx)从已展开网页切入准备页，核对输入与旧页面令牌保持独立。重新接入时不恢复旧页，不导航、授权或创建会话。[正式会话接管](../test/isolated/native-new-conversation-dom.test.tsx)后才可按需打开面板。
+
+以下未首发即打开网页的记录来自旧界面。[手动网页窗口回归](../test/isolated/native-browser.test.ts)在隔离宿主中直接验证草稿页面归属。请求、布局回执、菜单和关闭均核对页面令牌、Root 帧和代次。草稿页不借用旧会话，不授予 Agent 控制权。重新绑定原页面须保留表单与版本下界，不刷新或重放导航。取舍见[布局 Note](../../../.agents/notes/proposed/architecture/2026-10-31-native-browser-native-layout.md)。
 
 `hosted-draft-page-017-final`在网页操作前被夹具的new-session aria-current断言拦住：项目选中时该按钮本来不标page，实际已进入准备页。018仅修夹具为真实新对话标题判据，17个生产源码完全冻结。`hosted-draft-page-018-final`完成发送前HTTPS百度显示、切已有Session隐藏、返回同Page与输入、短段resize及真实关闭；原WebContents/timeOrigin、`kite draft retained`与scrollY=0保持，正式Session清单始终不含该草稿。私有被动方法记录没有conversation.send或创建入口，导航请求仅1次，无grant，模型账本仍209＋295＝504。Main/录像正常退出0、无verification-failed，17个源码hash执行前后无漂移，用户客户端未停止；原截图逐字节保存到018的user-report.png。
 

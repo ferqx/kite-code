@@ -12,6 +12,7 @@ import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-r
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 test.skipIf(process.platform !== 'darwin')(
@@ -333,53 +334,9 @@ test.skipIf(process.platform !== 'darwin')(
         join(root, 'prompt-editor-text.fixture.ts'),
         readFileSync(resolve(import.meta.dir, '../prompt-editor-text.fixture.ts')),
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../native-bundle-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "'./native-settings-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-settings-page.fixture.ts')),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
       observe('primary_driver_build_begin');
-      const result = await Bun.build({
-        entrypoints: [fixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'driver.js',
-      });
+      await buildNativeDriver(root, 'native-bundle-electron.fixture.ts');
       observe('primary_driver_build_end');
-      expect(result.success).toBe(true);
       console.log('native_bundle_stage: relocated launch');
       observe('primary_spawn_begin');
       driver = Bun.spawn(

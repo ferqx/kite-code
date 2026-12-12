@@ -7,6 +7,10 @@ import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import {
+  type ObservedNativeRequest,
+  unexpectedSessionWrites,
+} from './native-request-observation.fixture';
 import { nativeRootPage, nativeRootWithChild } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
@@ -14,9 +18,7 @@ async function openSessionTools(page: import('playwright').Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-type Physical = {
-  path: string;
-  method: string;
+type Physical = ObservedNativeRequest & {
   query: string;
   body?: string;
   bytes?: number;
@@ -31,10 +33,6 @@ type Physical = {
   };
 };
 type Globals = typeof globalThis & { backgroundPhysical: Physical[] };
-const isObservation = (row: Physical) =>
-  row.method === 'GET' ||
-  (row.method === 'POST' &&
-    /^\/v1\/sessions\/(original-root|newer-root)\/reconcile$/.test(row.path));
 const [candidate, home, originalStoreId, control, serviceRuntime, serviceEntry] =
   process.argv.slice(2) as string[];
 const { unicode, stopPrompt, stopCallId } = JSON.parse(
@@ -48,6 +46,8 @@ const stage = (name: string, facts = {}) => {
   console.log(line);
 };
 let storeId = originalStoreId!;
+const sessionWrites = (requests: Physical[]) =>
+  unexpectedSessionWrites(requests, storeId, ['original-root', 'newer-root']);
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined, childPid: number | undefined;
 async function launch(removalPending = false) {
   app = await _electron.launch({
@@ -67,10 +67,7 @@ async function launch(removalPending = false) {
   page.setDefaultTimeout(15000);
   if (removalPending)
     await page.getByRole('button', { name: '查询项目移除结果', exact: true }).waitFor();
-  else {
-    await page.getByRole('button', { name: 'Original Background', exact: true }).waitFor();
-    await openSessionTools(page);
-  }
+  else await page.getByRole('button', { name: 'Original Background', exact: true }).waitFor();
   const children = nativeServicePids(app.process().pid!, serviceRuntime!, serviceEntry!);
   assert.equal(children.length, 1);
   childPid = children[0]!;
@@ -90,6 +87,11 @@ async function launch(removalPending = false) {
           method: args[1]?.method ?? 'GET',
           ...(typeof args[1]?.body === 'string' ? { body: args[1].body } : {}),
         };
+        if (row.method === 'POST' && row.path === '/internal/desktop/startup-worktree') {
+          const { operation, expectedStoreId, sessionId } = JSON.parse(row.body ?? '{}');
+          if (sessionId === 'original-root' || sessionId === 'newer-root')
+            row.startup = { operation, expectedStoreId };
+        }
         global.backgroundPhysical.push(row);
         const response = await original(...args);
         if (response.ok && /background|messages|model-output/.test(url.pathname)) {
@@ -301,11 +303,36 @@ try {
       db.close();
     }
   };
-  await until(
-    state,
-    (value) =>
-      value.selection!.runs.length >= 2 && !value.selection!.runs.some((run) => run.isActive),
-    'reliable completed-child report accepted and its ordinary parent turn settled',
+  // One completed child stays readable while the remaining dispatches hold
+  // its batch. Check the durable receipt before opening the read-only log.
+  const reportFor = async (executionId: string) => {
+    const db = new DatabaseSync(join(home!, '.kite-code/unified-agent/default/core.db'), {
+      readOnly: true,
+    });
+    try {
+      return db
+        .prepare(`
+        SELECT status, json_extract(receipt_json, '$.outcome') AS outcome,
+               json_extract(receipt_json, '$.reason') AS reason,
+               json_extract(receipt_json, '$.runId') AS runId
+        FROM command
+        WHERE session_id='original-root' AND origin_store_id=? AND kind='job.report'
+          AND json_extract(receipt_json, '$.executionId')=?`)
+        .get(originalStoreId!, executionId);
+    } finally {
+      db.close();
+    }
+  };
+  const deferred = await until(
+    () => reportFor(completed.id),
+    (row) => row?.reason === 'child_batch_pending',
+    'the first child report waits for the other two original dispatches',
+  );
+  assert.equal(deferred!.status, 'accepted');
+  assert.equal(deferred!.outcome, 'report_deferred');
+  assert.deepEqual(
+    (await state()).selection!.runs.map((run) => run.id),
+    [originalRun.id],
   );
   const beforeEnvironment = (await count()).count;
   const showEnvironment = page.getByRole('button', { name: '显示会话摘要', exact: true });
@@ -426,8 +453,9 @@ try {
     'directory/full log/refresh create no Provider work',
   );
   const readonlyPhysical = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);
-  assert.ok(
-    readonlyPhysical.slice(readOnlyStart).every(isObservation),
+  assert.deepEqual(
+    sessionWrites(readonlyPhysical.slice(readOnlyStart)),
+    [],
     'overview, full log, close and refresh add no business mutations',
   );
   const beforeStop = readonlyPhysical.length;
@@ -436,7 +464,7 @@ try {
   await send(stopPrompt);
   await page.getByText('ORIGINAL_STOP_DONE', { exact: true }).waitFor();
   const stopPhysical = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);
-  const stops = stopPhysical.slice(beforeStop).filter((row) => !isObservation(row));
+  const stops = sessionWrites(stopPhysical.slice(beforeStop));
   assert.equal(stops.length, 1, 'one original parent input for the requested stop');
   assert.equal(stops[0]!.method, 'POST');
   assert.equal(stops[0]!.path, '/v1/sessions/original-root/commands');
@@ -481,10 +509,19 @@ try {
   });
   await fetch(`${control}/release/all`);
   await select('Original Background', 'original-root');
+  const accepted = await until(
+    () => reportFor(completed.id),
+    (row) => row?.status === 'applied',
+    'the deferred child report is received after the remaining dispatches settle',
+  );
+  assert.ok(accepted!.outcome === 'report_received' || accepted!.outcome === 'report_started');
   await until(
     state,
     (value) =>
       value.selection!.runs.find((row) => row.id === originalRun.id)?.status === 'completed' &&
+      value.selection!.runs.some(
+        (row) => row.id === accepted!.runId && row.status === 'completed',
+      ) &&
       value
         .selection!.executions.filter((row) => !!row.childSessionId)
         .every((row) => ['succeeded', 'failed', 'cancelled'].includes(row.status)) &&
@@ -511,10 +548,10 @@ try {
   await overview().getByRole('button', { name: '关闭后台总览', exact: true }).click();
   assert.equal(await overview().getByRole('article').count(), 0);
   const physical = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);
-  assert.ok(
-    physical
-      .slice(physical.map((row) => row.method).lastIndexOf('POST') + 1)
-      .every((row) => row.method === 'GET'),
+  assert.deepEqual(
+    sessionWrites(physical.slice(stopPhysical.length)),
+    [],
+    'settlement and navigation never resubmit a stop',
   );
   await page.context().tracing.stop({ path: join(home!, 'window-trace.zip') });
   const originalServicePid = childPid!;
@@ -607,7 +644,7 @@ try {
   await overview().getByRole('button', { name: '刷新后台总览', exact: true }).click();
   await card(completed.id).waitFor();
   const coldPhysical = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);
-  assert.ok(coldPhysical.every(isObservation), JSON.stringify(coldPhysical));
+  assert.deepEqual(sessionWrites(coldPhysical), [], 'cold observation cannot replay writes');
   const coldDirectory = coldPhysical.filter(
     (row) => row.path === '/v1/background-executions' && row.responseStoreId !== undefined,
   );

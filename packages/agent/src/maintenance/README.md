@@ -243,6 +243,8 @@ DB6 的[caller reader](desktop-callers.ts)独立重算完整 body/request SHA，
 
 ## Desktop DB7 与 manifest v15
 
+DB7–10 的旧清单只接纳对应版本的表结构。[桌面写入器](../../../../apps/desktop/electron/private-data.ts)打开这些版本时还会创建 `caller_intents_invalid` 和 `caller_intents_pending` 两个索引。[备份检查](assets.ts)从 DB11 起才核对并接纳这两个索引。因此当前写入器生成的 [DB7](../../test/isolated/maintenance/desktop-mcp.test.ts)、[DB8](../../test/isolated/maintenance/desktop-workspaces.test.ts)、[DB9](../../test/isolated/maintenance/desktop-extensions.test.ts) 和 [DB10](../../test/isolated/maintenance/desktop-schedules-profile.test.ts) 在创建备份时会报 `backup_ui_incompatible`。下文的历史验证只适用于当时的数据库结构。
+
 Desktop Native MCP 的原请求现在是私有 DB7 的独立 `mcp_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)` 资产；DB7 完整保留 DB6 八表并新增此表。没有 raw MCP 配置资产时，真实 present DB7 创建 closed manifest v15，携 v14 全部准确字段与资产白名单，不能重标为 v2–v14；旧清单与 DB1–6 的准入不变。维护独立 [desktop-mcp.ts](desktop-mcp.ts) codec，Agent 不导入 Client 或 Desktop runtime。
 
 每条 state 精确为 `{version:1,sessionId,workspaceId,workspaceIdentity,subjectId,request,targetRequest,bodySha256,requestSha256,phase}`。身份为闭合 opaque ID，workspaceIdentity 与摘要为 SHA-256；phase 仅 `submitting|pending|completed|failed|cancelled|outcome_unknown`。完整 request 保留原 Store 与 Command，仅接纳十二类闭合 MCP 动作：选择、连接、目录刷新、重连、来源批准、凭据绑定、来源增加/删除及四类 Auth。bodySha256 对完整请求 canonical JSON，requestSha256 仅排除 expectedStoreId/commandId；对象递归排序，数组顺序保留。targetRequest 仅重连存在，保存先前连接或重连请求；核原 Store、Session、Server 与 carrierKey，禁止嵌套历史；先前 carrier Command 不要求等于初始 operationRef Command。
@@ -324,6 +326,8 @@ Provider原配置意图新增有限可选kind（upsert/remove）与name；省略
 [采集](assets.ts)使用稳定 Profile 排他锁，将 DB/WAL 配对复制至同次维护的私有临时目录，复核源文件实体和摘要。只有副本会结算 WAL 并切换至 DELETE journal，保留 Main 用来读取较新 caller 历史的原 rowid 顺序。备份中的 DB13 附件内容与四张私有表同库保存。[独立验证](desktop-private.ts)核队列原意图与请求摘要、已读轮次身份、草稿和附件绑定范围、附件 BLOB 分块顺序、长度和 SHA-256。已消耗附件的绑定允许保存实际消耗的子集，继续保留首次绑定的原 ID 顺序。源关闭、私有实体、准确 SQL、工作文件与数据库全量证明都通过后才发布 ready。损坏、越域绑定、未知结构和异常 SQLite 伴随文件会拒绝检查与恢复。
 
 恢复保留私有库及附件、原 Store、Session、队列 phase 和草稿修订，随 Core 与已登记工作文件一起在现有恢复 journal 内切换。新 Store 建立自身执行权限，旧记录仍以原身份存放。取舍见 [DB11–13 备份决定](../../../../.agents/notes/implemented/architecture/2026-11-30-current-desktop-private-backup.md)。
+
+[桌面后台任务回归](../../../../apps/desktop/test/isolated/native-background-bundle.test.ts)区分两次 v21 备份。首次备份的私有库为 DB12。恢复后移除选中会话所属的项目时，[附件清理](../../../../apps/desktop/electron/pending-attachments.ts)会在 DB13 写入删除记录。第二次备份需核对该记录属于恢复后的 Store 和原选中的会话，并核对清单与数据库版本一致。
 
 [DB11–13 隔离回归](../../test/isolated/maintenance/desktop-private.test.ts)覆盖新 Store 恢复、尚在 WAL 的附件与 rowid、最新工作文件、原件保持，以及重算外层摘要后的损坏和越域拒绝。[macOS Electron 实窗](../../../../apps/desktop/test/isolated/native-profile-access-electron.test.ts)用 Electron Node Service 生成真实 DB13，验证正常退出和 SIGKILL 后的两份 v21 备份含准确未发送附件及草稿字节，运行中同 Profile 保持 busy，其他 Profile 可维护，未完成恢复拒绝建立空私有库，全程零 Provider 请求。这些是本机实窗和隔离维护证据。
 

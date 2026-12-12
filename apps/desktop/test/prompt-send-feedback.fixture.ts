@@ -364,6 +364,43 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
   return results;
 }
 
+// CSS can resize the bubble before the browser dispatches resize. Capture
+// the first frame after the event, even if a later frame would look correct.
+function observeCollapsedPrompt() {
+  function measure() {
+    const crop = document.querySelector('.message.user .prompt-markdown-viewport');
+    const toggle = crop?.parentElement?.querySelector('.prompt-markdown-toggle');
+    if (!crop || !toggle) return { missing: true };
+    const cutoff = crop.getBoundingClientRect().bottom;
+    const range = document.createRange();
+    const lines: DOMRect[] = [];
+    const walker = document.createTreeWalker(crop, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.textContent?.trim()) continue;
+      range.selectNodeContents(text);
+      lines.push(...range.getClientRects());
+    }
+    return {
+      height: crop.closest('.user-message-body')?.getBoundingClientRect().height,
+      fullLineVisible: lines.some((line) => line.bottom <= cutoff),
+      partialLineVisible: lines.some((line) => line.top < cutoff && line.bottom > cutoff),
+      buttonBelowProse: toggle.getBoundingClientRect().top > cutoff,
+      backgroundImage: getComputedStyle(toggle.parentElement!).backgroundImage,
+    };
+  }
+  const frame: { value?: ReturnType<typeof measure> } = {};
+  window.addEventListener(
+    'resize',
+    () => {
+      requestAnimationFrame(() => {
+        frame.value = measure();
+      });
+    },
+    { once: true },
+  );
+  return frame;
+}
+
 async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
   const page = await browser.newPage({ viewport: { width, height: 1000 }, colorScheme: theme });
   const errors: string[] = [];
@@ -405,32 +442,14 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
       ),
       true,
     );
+    const frame = await page.evaluateHandle(observeCollapsedPrompt);
     await page.setViewportSize({ width, height: 560 });
-    await page.waitForFunction(() => {
-      const bubble = document.querySelector('.message.user .user-message-body');
-      return bubble?.getBoundingClientRect().height === 280;
-    });
-    const collapsed = await page
-      .locator('.message.user .prompt-markdown-viewport')
-      .evaluate((crop) => {
-        const cutoff = crop.getBoundingClientRect().bottom;
-        const range = document.createRange();
-        const lines: DOMRect[] = [];
-        const walker = document.createTreeWalker(crop, NodeFilter.SHOW_TEXT);
-        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-          if (!text.textContent?.trim()) continue;
-          range.selectNodeContents(text);
-          lines.push(...range.getClientRects());
-        }
-        const toggle = crop.parentElement!.querySelector('.prompt-markdown-toggle')!;
-        return {
-          fullLineVisible: lines.some((line) => line.bottom <= cutoff),
-          partialLineVisible: lines.some((line) => line.top < cutoff && line.bottom > cutoff),
-          buttonBelowProse: toggle.getBoundingClientRect().top > cutoff,
-          backgroundImage: getComputedStyle(toggle.parentElement!).backgroundImage,
-        };
-      });
+    const sample = await page.waitForFunction((frame) => frame.value, frame);
+    const collapsed = await sample.jsonValue();
+    await sample.dispose();
+    await frame.dispose();
     assert.deepEqual(collapsed, {
+      height: 280,
       fullLineVisible: true,
       partialLineVisible: false,
       buttonBelowProse: true,
@@ -490,16 +509,26 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
     const picker = page.locator('[aria-label="模型与思考程度"]');
     if (await picker.isVisible()) await picker.press('Escape');
     await picker.waitFor({ state: 'detached' });
-    await input.fill('首条消息失败后保留的草稿');
+    const firstDraft = '首条消息失败后保留的草稿';
+    const sessionTitles = () =>
+      page
+        .locator('.session-row')
+        .evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label')).sort());
+    const originalTitles = await sessionTitles();
+    await input.fill(firstDraft);
     await page.locator('.composer-action:not([disabled])').waitFor();
     await input.press('Enter');
     await loading.waitFor();
     assert.equal(await alert.count(), 0);
-    const sessionRows = page.locator('.session-row');
-    const before = await sessionRows.count();
+    const pending = page.locator('.session-row[aria-current="page"]');
+    const title = await pending.getAttribute('aria-label');
+    assert.ok(title && firstDraft.startsWith(title));
+    const pendingTitles = [...originalTitles, title].sort();
+    assert.deepEqual(await sessionTitles(), pendingTitles);
     await page.evaluate(() => window.promptSendFixture.publishFirstPreparation());
     await page.locator('.message.user.sending').waitFor();
-    assert.equal(await sessionRows.count(), before);
+    assert.equal(await pending.getAttribute('aria-label'), title);
+    assert.deepEqual(await sessionTitles(), pendingTitles);
     assert.equal(await input.getAttribute('aria-label'), '新对话草稿');
     await page.evaluate(() => window.promptSendFixture.rejectFirst());
     await alert.waitFor();
@@ -508,8 +537,8 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
     assert.equal(await input.getAttribute('aria-label'), '新对话草稿');
     assert.equal(await page.locator('.message.user').count(), 0);
     assert.equal(await transcriptNotices.count(), 0);
-    assert.equal(await promptText(input), '首条消息失败后保留的草稿');
-    assert.equal(await sessionRows.count(), before);
+    assert.equal(await promptText(input), firstDraft);
+    assert.deepEqual(await sessionTitles(), originalTitles);
     await page.screenshot({ path: path.join(artifact, `${theme}-${width}-first-failure.png`) });
     await page.getByRole('button', { name: 'Session B', exact: true }).click();
     await alert.waitFor({ state: 'detached' });
@@ -574,6 +603,10 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
             same: input === original,
             preparationPage: !!form.closest('.new-conversation-page'),
             header: !!document.querySelector('.session-header'),
+            selectedTitle: document
+              .querySelector('.session-row[aria-current="page"]')
+              ?.getAttribute('aria-label'),
+            headerTitle: document.querySelector('.session-header .breadcrumb strong')?.textContent,
             value: input.value,
             submittedVisible: !!document.querySelector('.message.user.sending'),
             sendBusy: form.querySelector('.composer-action')?.getAttribute('aria-busy') === 'true',
@@ -666,6 +699,8 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
                 same: boolean;
                 preparationPage: boolean;
                 header: boolean;
+                selectedTitle?: string;
+                headerTitle?: string;
                 value: string;
                 submittedVisible: boolean;
                 sendBusy: boolean;
@@ -706,7 +741,13 @@ async function verifySendingInput(theme: 'light' | 'dark', width: number) {
         [...new Set(frames.map((frame) => frame.preparationPage))],
         first ? [true, false] : [false],
       );
-      assert.ok(frames.every((frame) => frame.header === !frame.preparationPage));
+      for (const frame of frames) {
+        assert.equal(frame.header, !frame.preparationPage || !!frame.selectedTitle);
+        if (first && frame.preparationPage && frame.submittedVisible) {
+          assert.ok(frame.selectedTitle);
+          assert.equal(frame.headerTitle, frame.selectedTitle);
+        }
+      }
       const firstVisibleFrame = frames.find((frame) => frame.submittedVisible);
       assert.equal(
         firstVisibleFrame?.value,

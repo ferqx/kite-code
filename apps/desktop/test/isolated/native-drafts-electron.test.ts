@@ -9,6 +9,7 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 
 const require = createRequire(import.meta.url);
 function gate() {
@@ -190,37 +191,7 @@ await store.createWorkspace({expectedStoreId:storeId,id:'w',name:'Native fixture
 await store.createSession({expectedStoreId:storeId,subjectId:'local-user',commandId:'create-new-s',sessionId:'s',workspaceId:'w',title:'Native A'});
 await store.close();console.log(storeId);`,
     );
-    writeFileSync(
-      join(root, 'prompt-editor-text.fixture.ts'),
-      readFileSync(resolve(import.meta.dir, '../prompt-editor-text.fixture.ts')),
-    );
-    const fixture = join(root, 'driver.ts'),
-      driverPath = join(root, 'driver.js');
-    writeFileSync(
-      fixture,
-      readFileSync(resolve(import.meta.dir, '../native-drafts-electron.fixture.ts'), 'utf8')
-        .replace(
-          "'./native-root-page.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-        )
-        .replace(
-          "'./native-model-selection.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-        )
-        .replace(
-          "import { _electron } from 'playwright';",
-          `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-        ),
-    );
-    const built = await Bun.build({
-      entrypoints: [fixture],
-      target: 'node',
-      format: 'esm',
-      outdir: root,
-      naming: 'driver.js',
-      packages: 'external',
-    });
-    if (!built.success) throw new AggregateError(built.logs, 'driver_build_failed');
+    const driverPath = await buildNativeDriver(root, 'native-drafts-electron.fixture.ts');
     directoryLink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'));
     const driver = Bun.spawn(
       [

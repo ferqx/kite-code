@@ -12,6 +12,7 @@ import type { NativeInputQueue } from '../../../apps/desktop/electron/native-inp
 import type { DesktopController } from '../../../apps/desktop/src/controller';
 import type { NativeEvent, NativeState } from '../../../apps/desktop/src/native-bridge';
 import { nativeTextIntent } from '../../../apps/desktop/src/native-input';
+import { attachAndSelectSession } from '../../../apps/desktop/test/native-caller/fixture';
 import { memoryPrivateData } from '../../../apps/desktop/test/private-data.fixture';
 import { startService } from '../../../apps/service/src';
 import { createClient, readOrdinaryCommandApplication } from '../../../packages/client/src';
@@ -76,6 +77,7 @@ function gatedModel(oldTool = false, toolCount = 1) {
           return;
         }
       }
+      yield { type: 'text_delta', text: 'completed' };
       yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
     },
   };
@@ -517,12 +519,7 @@ test('real Native Main sends one observed queue item and publishes durable calle
   await client.connect();
   const native = new NativeCaller(client, (event) => events.push(event), memoryPrivateData());
   try {
-    const attached = (await native.invoke({ method: 'attach' })) as NativeState;
-    const state = (await native.invoke({
-      method: 'select',
-      generation: attached.generation,
-      sessionId: 's',
-    })) as NativeState;
+    const state = await attachAndSelectSession(native, 's');
     const input = nativeTextIntent(state.selection!, 'main-queued', '请直接回答进度');
     if (input.kind !== 'input.follow_up') throw Error('running composer did not queue');
     await f.client.followUp('s', input);
@@ -604,12 +601,7 @@ test.each([
     return post(...args);
   });
   try {
-    const attached = (await native.invoke({ method: 'attach' })) as NativeState;
-    const state = (await native.invoke({
-      method: 'select',
-      generation: attached.generation,
-      sessionId: 's',
-    })) as NativeState;
+    const state = await attachAndSelectSession(native, 's');
     const input = nativeTextIntent(state.selection!, 'race-queued', '恰好结束时发送一次');
     if (input.kind !== 'input.follow_up') throw Error('running composer did not queue');
     await f.client.followUp('s', input);
@@ -675,13 +667,8 @@ test.each([
       contextSelectionId: f.contextSelectionId,
       content: '只发送到原轮次',
     });
-    const attached = (await native.invoke({ method: 'attach' })) as NativeState;
-    const { generation } = attached;
-    const state = (await native.invoke({
-      method: 'select',
-      generation,
-      sessionId: 's',
-    })) as NativeState;
+    const state = await attachAndSelectSession(native, 's');
+    const { generation } = state;
     const observed = await native.invoke({
       method: 'input.queue.read',
       generation,

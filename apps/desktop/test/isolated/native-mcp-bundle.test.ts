@@ -22,6 +22,7 @@ import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import type { NativeUserMcpSubmission } from '../../src/native-bridge';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { linkOwnedDefaultKeychain } from '../owned-default-keychain';
 
 const require = createRequire(import.meta.url);
@@ -279,35 +280,7 @@ else throw Error('owned_credential_operation_invalid');
         }),
         { mode: 0o600 },
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../native-mcp-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-settings-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-settings-page.fixture.ts')),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [fixture],
-            target: 'node',
-            format: 'esm',
-            packages: 'external',
-            outdir: root,
-            naming: 'driver.js',
-          })
-        ).success,
-      ).toBe(true);
+      await buildNativeDriver(root, 'native-mcp-electron.fixture.ts');
       writeFileSync(
         join(root, 'candidate-evidence.json'),
         JSON.stringify({

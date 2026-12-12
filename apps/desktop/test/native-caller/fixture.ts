@@ -67,6 +67,23 @@ export async function waitForCallerState(
     await Bun.sleep(1);
   }
 }
+
+export async function attachAndSelectSession(caller: NativeCaller, sessionId: string) {
+  await caller.invoke({ method: 'attach' });
+  const { generation } = caller.state();
+  await caller.invoke({ method: 'select', generation, sessionId });
+  // A recent-history preview may be returned before Main permits reads and input.
+  await waitForCallerState(
+    caller,
+    (state) =>
+      state.generation === generation &&
+      state.selection?.session.id === sessionId &&
+      !state.selection.viewLoading &&
+      !state.selection.permissionUnavailable,
+  );
+  return caller.state();
+}
+
 // The original Main predicates are the authority baseline for the narrow accessor.
 export function legacyBrowserScope(
   state: NativeState,

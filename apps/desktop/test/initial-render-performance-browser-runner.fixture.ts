@@ -9,6 +9,7 @@ import react from '@vitejs/plugin-react';
 import { _electron, chromium, type ElectronApplication, type Page } from 'playwright';
 import ts from 'typescript';
 import { build, createServer, type ViteDevServer } from 'vite';
+import { conversationCommitProbe } from './conversation-commit-probe.fixture';
 import type {} from './initial-render-performance-browser.fixture';
 
 const developmentMode = process.argv.includes('--dev');
@@ -47,15 +48,7 @@ const structuralTiming = {
   name: 'isolated-structural-ready-timing',
   enforce: 'pre' as const,
   transform(source: string, id: string) {
-    if (id.endsWith('/packages/ui/src/desktop/Conversation.tsx')) {
-      const anchor = 'const messages = preparing ? [] : incomingMessages;';
-      assert.equal(source.split(anchor).length, 2);
-      return source.replace(
-        anchor,
-        `${anchor}\nuseLayoutEffect(() => window.initialRenderFixture.observeCommittedMessages(messages), [messages]);`,
-      );
-    }
-    if (!id.endsWith('/apps/desktop/src/native.tsx')) return;
+    if (!id.endsWith('/apps/desktop/src/desktop/render-session-page.tsx')) return;
     const file = ts.createSourceFile(id, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const edits: { at: number; text: string }[] = [];
     const visit = (node: ts.Node) => {
@@ -94,6 +87,7 @@ if (developmentMode) {
     configFile: false,
     envFile: false,
     plugins: [
+      conversationCommitProbe('initialRenderFixture'),
       structuralTiming,
       react(),
       tailwindcss(),
@@ -145,7 +139,12 @@ if (developmentMode) {
     root: path.dirname(directory),
     configFile: false,
     envFile: false,
-    plugins: [structuralTiming, react(), tailwindcss()],
+    plugins: [
+      conversationCommitProbe('initialRenderFixture'),
+      structuralTiming,
+      react(),
+      tailwindcss(),
+    ],
     define,
     base: './',
     logLevel: 'error',
@@ -219,7 +218,10 @@ const report = {
   sourceHashes: Object.fromEntries(
     [
       '../src/native.tsx',
+      '../src/desktop/render-session-page.tsx',
       '../../../packages/ui/src/desktop/Conversation.tsx',
+      '../../../packages/ui/src/desktop/conversation/use-conversation-state.tsx',
+      '../../../packages/ui/src/desktop/conversation/messages.tsx',
       '../../../packages/ui/src/desktop/MessageContent.tsx',
       './initial-render-performance-browser.fixture.tsx',
       './initial-render-performance-browser-runner.fixture.ts',
@@ -237,7 +239,7 @@ const report = {
   toolsPerTurn,
   artifact,
   method:
-    'Trusted click to the first CDP PNG frame with a readable tail. Home requests older rows after the first paint and history EOF. The stable marker checks all entry keys and unchanged height across two frames. History EOF, DOM readiness and paint are measured separately. Message bodies come from a controlled bridge. Churn compares visible tail text against committed input props.',
+    'Trusted click to the first CDP PNG frame with a readable tail. Check every committed message ID in order and verify the mounted suffix. The stable marker requires unchanged mounted keys and height across two frames. History EOF, DOM readiness and paint are measured separately. Churn compares visible tail text against committed input props.',
   cases: [] as unknown[],
   pageDiagnostics: [] as {
     turns: number;
@@ -801,6 +803,7 @@ try {
       );
       const nodeCounts = await page.evaluate(() => ({
         elements: document.querySelectorAll('.conversation-viewport *').length,
+        windowed: !!document.querySelector('.conversation-viewport [data-windowed-history]'),
         messages: document.querySelectorAll('.conversation-viewport [data-message-id]').length,
         entries: document.querySelectorAll('.conversation-viewport .conversation-entry').length,
       }));
@@ -813,7 +816,7 @@ try {
       const expectedInitialEntries = turns * 2;
       const expectedSourceMessages = turns * (toolsPerTurn + 2);
       const initialWindowFrame = data.frames.find(
-        (frame) => frame.at >= click.at && frame.entryKeys.length === expectedInitialEntries,
+        (frame) => frame.at >= click.at && frame.messageIds.includes(`m-large-${turns - 1}`),
       );
       const initialReadFrames = data.frames.filter(
         (frame) => frame.at >= click.at && (frame.stage === 1 || frame.stage === 2),
@@ -833,7 +836,7 @@ try {
           !frame.hidden &&
           !frame.inert &&
           frame.opacity > 0 &&
-          frame.entryKeys.length === expectedInitialEntries,
+          frame.messageIds.includes(`m-large-${turns - 1}`),
       );
       const summary = {
         caseName,
@@ -970,19 +973,25 @@ try {
         assert.ok(smallPaint, 'no correct small target compositor frame');
       } else {
         assert.ok(first, 'no readable large target compositor frame');
-        assert.ok(complete, 'no stable complete-timeline compositor frame');
+        assert.ok(complete, 'no stable viewport after the complete timeline was committed');
         assert.equal(
           sourceMessageIds.size,
           expectedSourceMessages,
           'baseline history did not read every source message',
         );
-        assert.equal(nodeCounts.entries, expectedInitialEntries);
-        assert.equal(nodeCounts.messages, expectedInitialEntries);
+        assert.ok(nodeCounts.entries > 0 && nodeCounts.entries <= expectedInitialEntries);
+        assert.equal(nodeCounts.messages, nodeCounts.entries);
+        if (!nodeCounts.windowed) assert.equal(nodeCounts.entries, expectedInitialEntries);
         assert.ok(initialReadFrames.length);
         const expectedIds = Array.from({ length: expectedInitialEntries }, (_, index) => {
           const sourceIndex = index;
           return `${sourceIndex % 2 ? 'm' : 'u'}-large-${Math.floor(sourceIndex / 2)}`;
         });
+        assert.deepEqual(
+          data.committedIds,
+          expectedIds,
+          'the complete timeline was not restored in order',
+        );
         const firstIds = initialReadFrames[0]!.messageIds;
         assert.ok(firstIds.length);
         assert.deepEqual(
@@ -990,10 +999,12 @@ try {
           expectedIds.slice(-firstIds.length),
           'initial messages are not the latest ordered suffix',
         );
+        const last = initialReadFrames.at(-1)!;
+        assert.equal(last.committedEntries, expectedInitialEntries);
         assert.deepEqual(
-          initialReadFrames.at(-1)!.messageIds,
-          expectedIds,
-          'the complete timeline was not restored in order',
+          last.messageIds,
+          expectedIds.slice(-nodeCounts.messages),
+          'the final viewport is not the latest ordered suffix',
         );
         if (shape === 'long') {
           const bodyCounts = await page.evaluate(() => ({

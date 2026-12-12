@@ -17,6 +17,27 @@ import type {
   StoredNativeWorktreeStart,
 } from '../electron/private-data';
 import type { NativeRequest } from '../src/native-bridge';
+import { unexpectedSessionWrites } from './native-request-observation.fixture';
+
+test('cold session audit accepts only the original Store lookup and selected session reconciliation', () => {
+  const lookup = {
+    method: 'POST',
+    path: '/internal/desktop/startup-worktree',
+    startup: { operation: 'lookup', expectedStoreId: 'store' },
+  };
+  const reconcile = { method: 'POST', path: '/v1/sessions/selected/reconcile' };
+  const unexpected = [
+    { ...lookup, startup: { ...lookup.startup, operation: 'start' } },
+    { ...lookup, startup: { ...lookup.startup, expectedStoreId: 'other' } },
+    { ...lookup, path: '/v1/sessions' },
+    { method: 'POST', path: lookup.path },
+    { ...reconcile, path: '/v1/sessions/other/reconcile' },
+    { ...reconcile, method: 'DELETE' },
+  ];
+  expect(
+    unexpectedSessionWrites([lookup, reconcile, ...unexpected], 'store', ['selected']),
+  ).toEqual(unexpected);
+});
 
 function request(
   commandId = 'first-input',

@@ -411,7 +411,9 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 恢复为新 Store 后，原源会话和封存 Fork 的已回答记录继续交原 ToolRow 展示。Main 核已观察 Message 的唯一原 Execution、原 Session／Run、明确封存的 Store 及终态／准确结果；原问题来自同一原 Store／Session／Run 中唯一较早的 Model call，或与原回执准确绑定的 Execution 参数，不把当前准入 Store 当作原出处。封存记录不读来源 Run 的后来状态，也不提供原授权或回答入口；当前活动工具与回答资格仍由原独立入口控制。恢复后的封存 Model 用量同样只核原成功 Execution，不借来源 Run 的后来状态补历史。
 
-[安装版问答回归](../test/isolated/native-restored-questionnaire-bundle.test.ts)使用默认 installed Main／Service／preload 与原 Questionnaire，保存一次选项和完整 Unicode／换行自由文本，再明确 Fork、退出并通过包内 CLI 备份恢复为新 Store。三个真实 macOS 窗口核源会话／分支的原问题、答案、Message／Execution／Run／Store、首次与冷读及切换清理；原回答 POST 仅一次、Provider 两次，读取 POST 与封存来源 Run GET 均为零，三次 Service 普通退出及双层 EX 可取。当前结果为 1pass／24Bun断言及全部 Node 流程／79.14秒；[Core 冷出处](../../../packages/agent/test/isolated/context/restored-origin.test.ts)、[投影](../../service/test/message-response.test.ts)与上述 Main／原 DOM 提供各自范围的证据，准确输入和失败归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09恢复后已保存问答回执)。本片不扩展取消回答、审批、通用交互历史的全部恢复组合或完整 PC 资格，公共 schema、原 UI 与持久格式保持。
+[安装版问答回归](../test/isolated/native-restored-questionnaire-bundle.test.ts)提交一次选择题和含空格、换行及 Unicode 的自由文本回答，再分叉、退出、备份并恢复到新 Store。原会话和封存分支都显示原问题、选项标签与答案，只有原会话提供交互历史。驱动核对首读、冷启动、切换清理和最终回复的原始身份与时间。测试在服务退出后比对备份前后的完整工具执行记录。
+
+[请求审计](../test/native-restored-requests.fixture.ts)核对原回答只提交一次，模型请求共两次。恢复阅读允许已选会话的状态核对和当前 Store 的工作树历史查询，禁止重放业务写入。封存分支不读取来源 Run。另见[来源校验](../../../packages/agent/test/isolated/context/restored-origin.test.ts)、[消息投影](../../service/test/message-response.test.ts)和[历史验证范围](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09恢复后已保存问答回执)。这组场景未覆盖取消回答、完整审批恢复或跨平台发布。
 
 取舍见[轮次展示决定](../../../.agents/notes/implemented/architecture/2026-10-08-native-run-transcript-presentation.md)。[Main／有限 IPC](../test/native-tool-messages.test.ts)、[正式 caller](../test/native-caller.test.ts)和[原 Conversation DOM](../test/isolated/native-transcript-dom.test.tsx)核身份、所属读取、原展开／复制及问答；原[源码外 macOS 窗口](../test/isolated/native-bundle.test.ts)核首次和冷读的折叠、展开与准确最终复制，保原预算和退出断言。实际执行输入与结果归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原轮次阅读聚合与问答回执)，有限展示证据不代替完整恢复、其他平台或整片独立审查。
 
@@ -489,9 +491,11 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 [壳层](../test/isolated/native-session-shell-dom.test.tsx)19项、[模型](../test/isolated/native-model-picker-dom.test.tsx)33项、[编辑器／读取门禁](../../../packages/ui/test/isolated/prompt-editor.test.tsx)9项全部通过；确认、历史、环境停止、页面五文件53项及环境／Agent／模型浮层三文件11项通过。新对话整文件78通过、3条既有异常可见文案断言失败：HEAD Native producer加未改动的异常展示同样复现，本轮没有改写其断言或宣称整文件通过。UI／Desktop类型、定向Biome、文档结构及影响、统一边界和测试归属通过。证据仅覆盖隔离renderer及模拟桥，不取得完整Electron安装制品、真实Service或其他平台资格；未请求真实模型。
 
-### 本次全量失败修复
+### 多会话并发与窗口切换
 
-2026-10-27，macOS arm64／Bun1.4.2／Electron44.3.0／Chromium152.0.7977.78，原[多会话完整窗口回归](../test/isolated/native-multi-session-stream-electron.test.ts)沿原runner、隔离HOME／Profile与生产制品完成：4个父会话、12个子会话、16条实际流及120次切换，1项／5条Bun断言、driver内原全过程断言通过，83549ms正常退出并确认所属进程清理。明确选择ready模型、私有草稿、准确父子正文、旧scope不混入、读取取消不停止业务、零新增Provider调用、准确父树和单子停止、剩余流继续及最终结算均保留；使用受控固定Provider，不代表真实付费模型或其他平台资格。
+[多会话窗口回归](../test/isolated/native-multi-session-stream-electron.test.ts)在隔离的用户配置中设置 `maxSubagents: 12`。同一 Service 的 4 个主会话共享[并发名额](../../../docs/handbook/features/models-and-configuration.md)，每个主会话同时运行 3 个子 Agent。双会话切换用例保留默认配置。
+
+受控模型提供 16 条流。120 次切换核对模型选择、私有草稿、父子正文隔离、取消读取不停止业务、无额外模型调用，以及停止指定父树或单个子任务后其余任务继续和结算。2026-10-27 的 macOS arm64 历史验证使用 Bun 1.4.2 和 Electron 44.3.0，未覆盖付费模型或其他平台。
 
 同一原负载的普通构建对照中，限定来源前有81个≥50ms长任务，限定后为0（原门槛少于12不变），切换P50／P95为397／589ms。暖态时间线曾记录单次样式重算85–101ms、涉及约2万个样式元素；当前共享绘制按每个文字来源限定`:where`规则，保持逐字素、240ms渐显、18ms普通间隔及420ms整批上限。StaticRange与同Document先读色后绘制也保持原完整Text／选区，不通过降载、分组渐显或修改后台节流取得结果。相关单机微基准的两次阴性结果不足以代表Native结构，最终修复以原实际窗口对照为依据。
 
@@ -698,7 +702,7 @@ Message Scroller 在已读长历史中挂载当前视口及前后各约一屏，
 
 2026-11-14，Windows x64 的隔离 Electron 夹具以 `--electron --turns=180 --churn` 核对 360 条消息。首个可读画面约 1.16 秒，随后看到流式正文原位更新，停止流式更新前完成三次增量读取。该样本使用合成传输，正文断点和旧读取迟到由上述 DOM 回归注入。本机原始证据已缺失。
 
-[独立初始渲染夹具](../test/initial-render-performance-browser-runner.fixture.ts)运行实际NativeDesktop与生产CSS、隔离NativeBridge，正文已随Message就绪；测量可信click到CDP PNG合成器首个可读帧，另记DOM就绪、loader退出、最长任务、可信输入往返及切走时序，不把DOM出现或RAF当作绘制。它不代表真实Main／SQLite、自动全文读取FIFO、完整安装版或跨平台性能。私有探针只存在于测试构建。
+[首屏渲染夹具](../test/initial-render-performance-browser-runner.fixture.ts)使用实际 NativeDesktop、生产样式和隔离的 NativeBridge。它核对全部历史的消息身份与顺序，并检查虚拟列表挂载的末尾区间。测量从真实点击到首个可读的合成帧，单列历史读完、DOM 就绪、加载结束和切走时间。[消息提交测量点](../test/conversation-commit-probe.fixture.ts)仅在测试构建中注入。正文由夹具预先提供，计时不含真实 Main、SQLite 或正文下载。
 
 本轮曾采用完整历史隐藏分批构建，保留其历史证据：[原决定](../../../.agents/notes/archived/architecture/2026-10-26-desktop-initial-render-staging.md)。2026-10-26，macOS arm64／Apple M4 Pro14核、Bun1.4.2、React19.2.7、Chrome155.0.8059.86 Headless／1440×800，基线`2777f7b81`的production600轮首个可读帧1066ms、最长任务995ms；dev为1229／1120ms。首轮分批构建将峰值降至273／392ms，但首读增至3169／5519ms，高频更新dev样本约24秒；单条600章节后来曾达到13–14秒。用户随后确定改为消息级按需加载，本轮不再使用完整隐藏构建或正文根块分片。以上是已替换方案的历史结果。本机原始证据已缺失。
 
@@ -745,7 +749,11 @@ Windows 的[导航与草稿回归](../test/session-navigation-browser-cases.fixt
 
 [Native正文适配](../src/native-model-output-message.tsx)在私有memo边界内保留未变的共享全文组件与默认renderText回调；公开ConversationActivityContext及resume语义保持，实际readActive、消息、Store、快照和reader变化仍更新。关闭的诊断工具仅在原入口实际显示时构造JSX；不增加普通dev／prod诊断能力。[正文回归](../test/isolated/native-model-output-cache-dom.test.tsx)核resume-only跳过正文以及真实门禁／消息更新，原保留全文、复制与释放边界继续覆盖。
 
-[缓存性能夹具](../test/session-cache-performance-browser-runner.fixture.ts)是独立测试制品：`bun apps/desktop/test/session-cache-performance-browser-runner.fixture.ts`运行生产Chrome，`--dev`运行隔离Vite开发renderer，`--electron`使用独立Profile的Electron窗口，`--dev --electron`组合验证开发renderer与Electron合成器。每页20轮／40条含代码表格，20个空间／100会话；先核后台记账完成和原节点，再测100次真实click。PNG compositor帧的原时间戳与可信click对齐，DOM可见时刻单列，色标先按同通道截图校准；私有采样与成本标记只由该夹具构建开启，普通dev／prod入口不装配。目标为热命中绘制P95≤32ms，另核500ms选择延迟、零首帧预算扫描、滚动／草稿、操作禁用与A→B→A迟到隔离。准确运行结果与限制在本节归位，不以首次DOM进入或固定sleep充当实际绘制。
+在仓库根目录执行 `bun apps/desktop/test/session-cache-performance-browser-runner.fixture.ts` 运行[缓存性能夹具](../test/session-cache-performance-browser-runner.fixture.ts)。默认用生产构建和 Chrome，`--dev` 切到隔离开发环境，`--electron` 使用独立配置的 Electron，两者可组合。
+
+夹具提供 20 个工作区、100 个会话，每个会话 20 轮。先核对 40 条消息的完整输入、已挂载区间、表格、代码与缓存节点身份，再测切换。默认 100 次，目标为从点击到首个正确合成帧的 P95 不超过 32 毫秒。DOM 时间另计。选择确认延迟期间，已核实内容允许本地复制，新读取与发送仍被阻止。另核首帧无预算扫描、手动滚动位置、草稿与迟到回执隔离。
+
+[回收检查](../test/session-navigation-browser-cases.fixture.ts)依次访问 25 个会话。当前页和最多 8 个缓存页可保留阅读区及私有草稿，首个会话应已释放。更新它的持久草稿后再打开，必须重读消息与草稿，并显示新值。
 
 2026-10-26，`820141f49`加本次工作树，macOS arm64／Darwin27／Apple M4 Pro14核、Bun1.4.2、React19.2.7，1440×800、浅色、普通动态效果、diagnostics=false、无Profiler：最终四组各100次普通热切换均通过精确P95≤32ms门槛。Chrome155.0.8059.86为DPR1；Electron44.3.0／Chrome152.0.7977.78按系统实际DPR2运行。Vite夹具在初始导航前等待实际依赖扫描与优化Promise完成，整段强制只有一次初始导航；测试构建的采样不装入普通入口。
 

@@ -180,29 +180,20 @@ test('unscoped legacy streaming keeps its body and reserves metadata for the set
 
 test('the process stays expanded through model, tool and wait phases and remains locked after interruption', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
-  const keys = [
-    'window',
-    'document',
-    'navigator',
-    'MutationObserver',
-    'IS_REACT_ACT_ENVIRONMENT',
-    'getComputedStyle',
-    'requestAnimationFrame',
-    'cancelAnimationFrame',
-  ] as const;
-  const previous = keys.map(
-    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
-  );
   const globals = {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
     MutationObserver: dom.window.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   };
+  const previous = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
   for (const [key, value] of Object.entries(globals))
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   const host = dom.window.document.getElementById('root')!;

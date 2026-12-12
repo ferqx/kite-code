@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,6 +9,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { directoryLink } from '../../../../tests/fixtures/test-filesystem';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 const require = createRequire(import.meta.url);
@@ -42,16 +43,9 @@ test.skipIf(process.platform !== 'darwin')(
         resolve(import.meta.dir, '../../../../node_modules'),
         join(root, 'node_modules'),
       );
-      const source = join(root, 'service.ts');
-      writeFileSync(
-        source,
-        readFileSync(
-          resolve(import.meta.dir, '../interaction-pages-child.fixture.ts'),
-          'utf8',
-        ).replace("'LEDGER_PATH'", JSON.stringify(join(root, 'ledger'))),
-      );
       const service = await Bun.build({
-        entrypoints: [source],
+        entrypoints: [resolve(import.meta.dir, '../interaction-pages-child.fixture.ts')],
+        define: { FIXTURE_LEDGER_PATH: JSON.stringify(join(root, 'ledger')) },
         target: 'bun',
         format: 'esm',
         packages: 'external',
@@ -78,33 +72,7 @@ test.skipIf(process.platform !== 'darwin')(
         outdir,
         { testDiagnostics: true },
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../interaction-pages-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      const built = await Bun.build({
-        entrypoints: [fixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'driver.js',
-      });
-      if (!built.success)
-        throw new AggregateError(built.logs, 'interaction_pages_driver_build_failed');
+      await buildNativeDriver(root, 'interaction-pages-electron.fixture.ts');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),

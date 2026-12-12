@@ -8,6 +8,7 @@ import react from '@vitejs/plugin-react';
 import { _electron, chromium, type ElectronApplication, type Page } from 'playwright';
 import ts from 'typescript';
 import { build, createServer, type ViteDevServer } from 'vite';
+import { conversationCommitProbe } from './conversation-commit-probe.fixture';
 import type {} from './session-cache-performance-browser.fixture';
 import { savedDraftLifetime } from './session-navigation-browser-cases.fixture';
 
@@ -34,16 +35,17 @@ const budgetReadiness = {
   enforce: 'pre' as const,
   transform(source: string, id: string) {
     if (!id.endsWith('/packages/ui/src/desktop/conversation-cache-cost.ts')) return;
-    assert.ok(source.includes('this.measured = { revision, bytes, nodes };'));
+    // The synchronous snapshot and scheduled walker both publish a measured revision.
+    const measured = /this\.measured = \{ revision(?:: this\.revision)?, \.\.\.cost \};/g;
+    const invalidated = 'this.measured = undefined;';
+    assert.equal(source.match(measured)?.length, 2);
+    assert.ok(source.includes(invalidated));
     return source
-      .replaceAll(
-        'this.measured = { revision, bytes, nodes };',
-        'this.measured = { revision, bytes, nodes }; this.container.dataset.fixtureCostReady = String(revision);',
+      .replace(
+        measured,
+        '{ $& this.container.dataset.fixtureCostReady = String(this.measured.revision); }',
       )
-      .replaceAll(
-        'this.measured = undefined;',
-        'this.measured = undefined; delete this.container.dataset.fixtureCostReady;',
-      );
+      .replaceAll(invalidated, '{ $& delete this.container.dataset.fixtureCostReady; }');
   },
 };
 // Profile-only wrappers identify React work without changing exported components.
@@ -54,8 +56,9 @@ const componentProfilers = {
     if (
       !profileMode ||
       ![
-        '/apps/desktop/src/native.tsx',
+        '/apps/desktop/src/desktop/render-session-page.tsx',
         '/packages/ui/src/desktop/SessionPage.tsx',
+        '/packages/ui/src/desktop/session-page/use-session-page.tsx',
         '/packages/ui/src/desktop/ConversationCache.tsx',
       ].some((path) => id.endsWith(path))
     )
@@ -82,7 +85,7 @@ const componentProfilers = {
             end = node.getEnd();
           edits.push({
             position: start,
-            text: `<FixtureProfiler id="${name}" onRender={window.sessionCachePerformanceFixture.recordComponentCommit}>`,
+            text: `<FixtureProfiler id="${name}" onRender={globalThis.sessionCachePerformanceFixture.recordComponentCommit}>`,
           });
           edits.push({ position: end, text: '</FixtureProfiler>' });
         }
@@ -94,12 +97,12 @@ const componentProfilers = {
       (a, b) => b.position - a.position || (a.text.startsWith('</') ? 1 : -1),
     ))
       source = source.slice(0, edit.position) + edit.text + source.slice(edit.position);
-    if (id.endsWith('/apps/desktop/src/native.tsx')) {
+    if (id.endsWith('/apps/desktop/src/desktop/render-session-page.tsx')) {
       const point = '  const sessionPage = (';
       assert.ok(source.includes(point));
       source = source.replace(
         point,
-        `  window.sessionCachePerformanceFixture.nativeRenders.push({
+        `  globalThis.sessionCachePerformanceFixture.nativeRenders.push({
         at: performance.timeOrigin + performance.now(), selected: selected.current,
         selection: selection?.session.id, view: selection?.viewSelection,
         pending: pendingReading?.sessionId, phase: historyState.phase,
@@ -117,7 +120,7 @@ const stateUpdateTrace = {
   name: 'fixture-only-state-update-trace',
   enforce: 'pre' as const,
   transform(source: string, id: string) {
-    if (!profileMode || !id.includes('/apps/desktop/src/native') || !/\.tsx?$/.test(id)) return;
+    if (!profileMode || !/\/apps\/desktop\/src\/(?:native|desktop\/).*\.tsx?$/.test(id)) return;
     const file = ts.createSourceFile(
       id,
       source,
@@ -138,7 +141,7 @@ const stateUpdateTrace = {
         edits.push({
           start,
           end: node.expression.getEnd(),
-          text: `(window.sessionCachePerformanceFixture.stateUpdates.push({at:performance.timeOrigin+performance.now(),source:${JSON.stringify(`${path.basename(id)}:${line}:${name}`)}}),${name})`,
+          text: `(globalThis.sessionCachePerformanceFixture.stateUpdates.push({at:performance.timeOrigin+performance.now(),source:${JSON.stringify(`${path.basename(id)}:${line}:${name}`)}}),${name})`,
         });
       }
       ts.forEachChild(node, visit);
@@ -162,6 +165,7 @@ if (mode === 'development') {
     configFile: false,
     envFile: false,
     plugins: [
+      conversationCommitProbe('sessionCachePerformanceFixture'),
       stateUpdateTrace,
       componentProfilers,
       budgetReadiness,
@@ -198,7 +202,14 @@ if (mode === 'development') {
     root: path.dirname(directory),
     configFile: false,
     envFile: false,
-    plugins: [stateUpdateTrace, componentProfilers, budgetReadiness, react(), tailwindcss()],
+    plugins: [
+      conversationCommitProbe('sessionCachePerformanceFixture'),
+      stateUpdateTrace,
+      componentProfilers,
+      budgetReadiness,
+      react(),
+      tailwindcss(),
+    ],
     base: './',
     logLevel: 'error',
     define,
@@ -292,7 +303,7 @@ const report = {
   browser: browser?.version() ?? 'Electron',
   iterations,
   method:
-    'Trusted click timeOrigin + event.timeStamp to first decoded matching PNG compositor screencast frame; raw timestamp and PNG retained. Marker requires correct title, 20 user/20 assistant messages, final reply, table and code. DOM timestamps are reported separately.',
+    'Time from a trusted click to the first matching PNG compositor frame. Verify all 40 committed messages, the title and the visible message range. The latest window includes the final reply, table and code. A manual scroll sets a separate reading position.',
   cases: [] as SwitchResult[],
   frames: [] as Omit<CapturedFrame, 'image'>[],
   errors: [] as string[],
@@ -341,7 +352,7 @@ try {
       reducedMotion,
     });
   }
-  page.on('pageerror', (error) => report.errors.push(error.message));
+  page.on('pageerror', (error) => report.errors.push(error.stack ?? error.message));
   page.on('framenavigated', (frame) => {
     if (frame === page.mainFrame()) report.navigations.push({ url: frame.url(), at: Date.now() });
   });
@@ -664,6 +675,7 @@ try {
     const viewport = document.querySelector<HTMLElement>('.conversation-viewport')!;
     const at = performance.timeOrigin + performance.now();
     viewport.scrollTop = 240;
+    window.sessionCachePerformanceFixture.parkReadingPosition(sessionId);
     viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
     return {
       sessionId,
@@ -675,6 +687,12 @@ try {
   scrollBaselines.push(parkedBaseline);
   const parked = parkedBaseline.scrollTop;
   const source = heldIndex;
+  // The virtual list now holds the manually selected range. Compare its exact nodes on return.
+  await ready(parkedBaseline.sessionId);
+  await page.evaluate(
+    (id) => window.sessionCachePerformanceFixture.remember(id),
+    parkedBaseline.sessionId,
+  );
   const privateDraft = `Private draft s-${source} 雪🙂`;
   const draftFeedback = await page.evaluateHandle(() => {
     const messages = new Set<string>();
@@ -709,9 +727,9 @@ try {
       const fixture = window.sessionCachePerformanceFixture;
       const start = fixture.requests.length;
       const fieldset = document.querySelector('fieldset.conversation-cache-entry')!;
-      const copy = document.querySelector<HTMLButtonElement>('.message-copy');
+      const copy = fieldset.querySelector<HTMLButtonElement>('[aria-label="复制本轮用户消息"]')!;
       const submit = document.querySelector<HTMLButtonElement>('.composer button[type="submit"]');
-      copy?.click();
+      copy.click();
       submit?.click();
       return {
         same: fixture.same(`s-${source}`),
@@ -719,15 +737,21 @@ try {
         scrollObservedAt: performance.timeOrigin + performance.now(),
         expectedScrollTop: parked,
         disabled: fieldset.getAttribute('aria-disabled'),
+        busy: fieldset.getAttribute('aria-busy'),
+        localCopies: fixture.localCopies,
         submitDisabled: submit?.disabled,
         newRequests: fixture.requests.slice(start),
-        draft: document.querySelector('[role="textbox"]')?.textContent,
+        draft: document.querySelector<HTMLTextAreaElement>('[aria-label="当前会话私有草稿"]')
+          ?.value,
       };
     },
     { source, parked },
   );
   assert.equal(gated.same, true);
-  assert.equal(gated.disabled, 'true');
+  assert.equal(gated.disabled, null);
+  assert.equal(gated.busy, 'true');
+  assert.equal(gated.localCopies.length, 1);
+  assert.ok(gated.localCopies[0]!.startsWith(`Question s-${source} turn `));
   assert.equal(gated.submitDisabled, true);
   assert.equal(gated.scrollTop, parked);
   assert.deepEqual(gated.newRequests, []);
@@ -774,7 +798,7 @@ try {
   await measure(source);
   const restoredDraft = await page
     .locator('[role="textbox"][aria-label="当前会话私有草稿"]')
-    .textContent();
+    .inputValue();
   assert.equal(restoredDraft, privateDraft);
   const persisted = await page.evaluate(
     (id) => window.sessionCachePerformanceFixture.readDraft(id),
@@ -839,7 +863,7 @@ try {
       assert.equal(
         sample.scrollTop,
         baseline.scrollTop,
-        `reading position moved after first paint for click ${result.click.index}`,
+        `reading position moved after first paint for click ${result.click.index}: ${JSON.stringify({ baseline, sample })}`,
       );
     }
     positionChecks.push({

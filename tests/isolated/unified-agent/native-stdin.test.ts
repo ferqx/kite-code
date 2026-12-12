@@ -258,7 +258,6 @@ test.skipIf(process.platform !== 'darwin')(
         'poll_command',
         'terminate_session',
         'load_skill',
-        'wait_agent',
         'follow_up_agent',
         'interrupt_agent',
         'list_agents',
@@ -268,9 +267,8 @@ test.skipIf(process.platform !== 'darwin')(
         ...(browserViews.length ? [] : browserToolIds.map((id) => id.replace('.', '_'))),
       ];
       const names = requests[0]!.tools.map((tool) => tool.function.name);
-      expect(names).toHaveLength(expectedNames.length);
-      expect(new Set(names).size).toBe(expectedNames.length);
       expect([...names].sort()).toEqual([...expectedNames].sort());
+      expect(names).not.toContain('wait_agent');
       const originalUsers = requests[0]!.messages.filter(
         (message) => message.role === 'user' && message.content === task,
       );

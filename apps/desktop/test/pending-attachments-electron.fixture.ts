@@ -48,7 +48,7 @@ async function launch() {
   });
   page = await nativeRootPage(application, 20000);
   page.setDefaultTimeout(15000);
-  await application.evaluate(({ ipcMain }) => {
+  await application.evaluate(({ webContents }, rootUrl) => {
     type Payload = { method?: string; generation?: number };
     type Reply = { ok: boolean; code?: string };
     type Handler = (event: unknown, payload: Payload) => Promise<Reply>;
@@ -57,9 +57,11 @@ async function launch() {
       __attachmentGeneration?: number;
       __attachmentTransfers: number;
     };
-    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })
-      ._invokeHandlers;
-    const handler = handlers.get('kite:native:request')!;
+    const renderer = webContents.getAllWebContents().find((page) => page.getURL() === rootUrl);
+    if (!renderer) throw Error('attachment_root_missing');
+    const handlers = Reflect.get(renderer.ipc, '_invokeHandlers') as Map<string, Handler>;
+    const handler = handlers.get('kite:native:request');
+    if (!handler) throw Error('attachment_root_handler_missing');
     host.__attachmentTrace = [];
     host.__attachmentTransfers = 0;
     handlers.set('kite:native:request', async (event, payload) => {
@@ -83,7 +85,7 @@ async function launch() {
         host.__attachmentTrace.push({ request: payload, result });
       return result;
     });
-  });
+  }, page.url());
   await page.evaluate(() => {
     const target = window as unknown as { attachmentFrames: unknown[] };
     target.attachmentFrames = [];

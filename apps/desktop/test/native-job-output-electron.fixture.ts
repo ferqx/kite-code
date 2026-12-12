@@ -4,17 +4,19 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { _electron } from 'playwright';
-import type { NativeState } from '../src/native-bridge';
+import {
+  type ObservedNativeRequest,
+  unexpectedSessionWrites,
+} from './native-request-observation.fixture';
+import { selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-type Physical = {
-  path: string;
+type Physical = ObservedNativeRequest & {
   query: string;
-  method: string;
   bytes?: number;
   entries?: number;
   complete?: boolean;
@@ -66,7 +68,6 @@ async function launch() {
     pages: app.windows().map((page) => page.url()),
   });
   await page.getByRole('button', { name: 'Job Output Window', exact: true }).waitFor();
-  await openSessionTools(page);
   childPid = Number(
     String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
       .trim()
@@ -94,6 +95,10 @@ async function launch() {
           query: url.search,
           method: args[1]?.method ?? 'GET',
         };
+        if (row.method === 'POST' && row.path === '/internal/desktop/startup-worktree') {
+          const { operation, expectedStoreId } = await new Request(...args).json();
+          row.startup = { operation, expectedStoreId };
+        }
         t.jobPhysical.push(row);
         const response = await original(...args);
         if (/\/output$/.test(url.pathname) && response.ok) {
@@ -138,16 +143,14 @@ try {
       .getByRole('region', { name: 'Runtime logs', exact: true })
       .locator('details')
       .filter({ has: page.locator('summary', { hasText: 'shell.command · succeeded' }) });
-  async function select(name: string) {
-    await page.getByRole('button', { name, exact: true }).click();
+  async function select(name: 'Job Output Window' | 'Second Output Window') {
+    const sessionId = name === 'Job Output Window' ? 'job-output-window' : 'second-output-window';
+    const state = await selectNativeFixtureSession(page, name, sessionId);
+    assert.equal(state.selection?.storeId, storeId);
+    await openSessionTools(page);
     await page
       .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
       .waitFor();
-    const state = await page.evaluate(
-      async () =>
-        (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
-    );
-    assert.equal(state.selection?.storeId, storeId);
   }
   async function open() {
     assert.equal(await details().count(), 1);
@@ -260,17 +263,9 @@ try {
   );
   stage('close_details_scope_reopen_and_explicit_refresh');
   physical.push(...(await app!.evaluate(() => (globalThis as FixtureGlobals).jobPhysical)));
-  assert.ok(
-    physical.every(
-      (row) =>
-        row.method === 'GET' ||
-        (row.method === 'POST' &&
-          [
-            '/v1/sessions/job-output-window/reconcile',
-            '/v1/sessions/second-output-window/reconcile',
-          ].includes(row.path)),
-    ),
-    JSON.stringify(physical),
+  assert.deepEqual(
+    unexpectedSessionWrites(physical, storeId!, ['job-output-window', 'second-output-window']),
+    [],
   );
   await page.context().tracing.stop({ path: join(home!, 'window-trace.zip') });
   await close();
@@ -278,14 +273,7 @@ try {
   await select('Job Output Window');
   await open();
   const coldPhysical = await app!.evaluate(() => (globalThis as FixtureGlobals).jobPhysical);
-  assert.ok(
-    coldPhysical.every(
-      (row) =>
-        row.method === 'GET' ||
-        (row.method === 'POST' && row.path === '/v1/sessions/job-output-window/reconcile'),
-    ),
-    JSON.stringify(coldPhysical),
-  );
+  assert.deepEqual(unexpectedSessionWrites(coldPhysical, storeId!, ['job-output-window']), []);
   await page.context().tracing.stop({ path: join(home!, 'cold-trace.zip') });
   await close();
   writeFileSync(

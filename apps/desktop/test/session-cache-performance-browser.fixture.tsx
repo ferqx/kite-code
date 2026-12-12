@@ -169,7 +169,11 @@ const scope = (request: Extract<NativeRequest, { readId: string }>) => ({
   viewSelection: 'viewSelection' in request ? request.viewSelection : view,
   historyEpoch: 0,
 });
-const bridge: NativeBridge = {
+const localCopies: string[] = [];
+const bridge: NativeBridge & { writeClipboardText(text: string): Promise<void> } = {
+  async writeClipboardText(text) {
+    localCopies.push(text);
+  },
   watch(listener) {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -420,6 +424,8 @@ Document.prototype.createTreeWalker = function (...args) {
     scans.push({ at: performance.timeOrigin + performance.now(), root: root.className });
   return originalWalker.apply(this, args);
 };
+const committed = new Set<string>();
+let parkedSession: string | undefined;
 const observe = () => {
   const viewport = document.querySelector<HTMLElement>('.conversation-viewport');
   const title = document.querySelector('.breadcrumb strong')?.textContent ?? '';
@@ -430,20 +436,29 @@ const observe = () => {
   const messages = viewport
     ? [...viewport.querySelectorAll<HTMLElement>('.message[data-message-id]')]
     : [];
+  const first = expected?.findIndex((entry) => entry.id === messages[0]?.dataset.messageId) ?? -1;
+  const parked = sessionId === parkedSession;
   const complete = !!(
     session &&
     sessionId &&
     title === session.title &&
+    committed.has(sessionId) &&
     expected &&
-    messages.length === expected.length &&
-    messages.every(
-      (message, index) =>
-        message.dataset.messageId === expected[index]!.id &&
-        message.textContent?.includes(expected[index]!.content!.split('\n')[0]!),
-    ) &&
+    first >= 0 &&
+    (viewport?.querySelector('[data-windowed-history]') || messages.length === expected.length) &&
+    messages.every((message, index) => {
+      const item = expected[first + index];
+      return (
+        item &&
+        message.dataset.messageId === item.id &&
+        message.textContent?.includes(item.content!.split('\n')[0]!)
+      );
+    }) &&
     viewport?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
-    viewport.querySelector('table') &&
-    viewport.querySelector('pre')
+    (parked ||
+      (first + messages.length === expected.length &&
+        viewport.querySelector('table') &&
+        viewport.querySelector('pre')))
   );
   if (complete && sessionId && sessionId !== paintedSession) {
     paintedSession = sessionId;
@@ -495,6 +510,26 @@ document.addEventListener(
 );
 const control = {
   colors,
+  localCopies,
+  observeCommittedMessages(messages: readonly { id: string; text: string }[]) {
+    const rows = messages.filter(({ id }) => /^[um]-s-\d+-\d+$/.test(id));
+    const id = rows[0]?.id.match(/^[um]-(s-\d+)-/)?.[1];
+    if (!id) return;
+    const expected = histories.get(id);
+    if (
+      expected &&
+      rows.length === expected.length &&
+      rows.every(
+        (row, index) => row.id === expected[index]!.id && row.text === expected[index]!.content,
+      )
+    )
+      committed.add(id);
+    else committed.delete(id);
+  },
+  parkReadingPosition(id: string) {
+    parkedSession = id;
+    observe();
+  },
   markerSession: () => marker.dataset.sessionId,
   requests,
   selections,

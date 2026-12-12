@@ -4,6 +4,7 @@ import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
+import { assertCompleteOutput, outputTail } from './native-large-output.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import {
   nativeRootPage,
@@ -14,6 +15,26 @@ import {
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+}
+
+async function selectNativeA(page: import('playwright').Page) {
+  await page.getByRole('button', { name: 'Native A', exact: true }).click();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
+  await page.waitForFunction(() => {
+    const input = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
+    );
+    return (
+      !!input &&
+      !input.readOnly &&
+      !input.disabled &&
+      !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
+    );
+  });
+  await openSessionTools(page);
 }
 
 const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, serviceEntry] =
@@ -84,24 +105,7 @@ try {
   });
   page.on('pageerror', (error) => console.error('renderer_error', error.message.slice(0, 300)));
   await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
-  await openSessionTools(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page
-    .locator('.session-header .breadcrumb')
-    .getByText('Native A', { exact: true })
-    .waitFor();
-  await page.waitForFunction(() => {
-    const input = document.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="当前会话私有草稿"]',
-    );
-    return (
-      !!input &&
-      !input.readOnly &&
-      !input.disabled &&
-      !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
-    );
-  });
-  await openSessionTools(page);
+  await selectNativeA(page);
   const beforeReload = (await page.evaluate(() =>
     window.kiteNative!.request({ method: 'state', generation: 1 }),
   )) as NativeState;
@@ -119,24 +123,7 @@ try {
   phase('initial_reload_begin');
   await page.reload();
   await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
-  await openSessionTools(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page
-    .locator('.session-header .breadcrumb')
-    .getByText('Native A', { exact: true })
-    .waitFor();
-  await page.waitForFunction(() => {
-    const input = document.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="当前会话私有草稿"]',
-    );
-    return (
-      !!input &&
-      !input.readOnly &&
-      !input.disabled &&
-      !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
-    );
-  });
-  await openSessionTools(page);
+  await selectNativeA(page);
   phase('initial_reload_ready');
   const selected = await waitForNativeFixtureSelection(page, { storeId, sessionId: 's' });
   const generation = selected.generation;
@@ -278,26 +265,9 @@ try {
   phase('live_reload_begin');
   await page.reload();
   await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
-  await openSessionTools(page);
   expect(await count()).toBe(1);
   process.kill(servicePid, 0);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page
-    .locator('.session-header .breadcrumb')
-    .getByText('Native A', { exact: true })
-    .waitFor();
-  await page.waitForFunction(() => {
-    const input = document.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="当前会话私有草稿"]',
-    );
-    return (
-      !!input &&
-      !input.readOnly &&
-      !input.disabled &&
-      !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
-    );
-  });
-  await openSessionTools(page);
+  await selectNativeA(page);
   phase('live_reload_ready');
   expect(await page.getByRole('textbox', { name: '当前会话私有草稿' }).inputValue()).toBe(
     'PRIVATE NATIVE DRAFT',
@@ -335,11 +305,17 @@ try {
   expect(await count()).toBe(1);
   await fetch(`${control}/release`);
   phase('provider_released');
-  await page.getByText('轮次：completed', { exact: true }).waitFor();
-  phase('run_completed');
-  // Ordinary messages load the same verified full body without a separate reader action.
+  // The final 18 MiB and the Run status arrive through separate reads. Both must
+  // reach the original page within one full-output window, in either order.
   phase('automatic_full_read_begin');
-  await page.getByText('MODEL OUTPUT COMPLETE TAIL', { exact: true }).waitFor({ timeout: 30000 });
+  await Promise.all([
+    page
+      .getByText('轮次：completed', { exact: true })
+      .waitFor({ timeout: 30000 })
+      .then(() => phase('run_completed')),
+    page.getByText(outputTail, { exact: false }).waitFor({ timeout: 30000 }),
+  ]);
+  await assertCompleteOutput(page);
   phase('full_tail_visible');
   expect(await count()).toBe(1);
   process.kill(servicePid, 0);
@@ -430,25 +406,9 @@ try {
   phase('final_reload_begin');
   await page.reload();
   await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
-  await openSessionTools(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page
-    .locator('.session-header .breadcrumb')
-    .getByText('Native A', { exact: true })
-    .waitFor();
-  await page.waitForFunction(() => {
-    const input = document.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="当前会话私有草稿"]',
-    );
-    return (
-      !!input &&
-      !input.readOnly &&
-      !input.disabled &&
-      !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
-    );
-  });
-  await openSessionTools(page);
-  await page.getByText('MODEL OUTPUT COMPLETE TAIL', { exact: true }).waitFor({ timeout: 30000 });
+  await selectNativeA(page);
+  await page.getByText(outputTail, { exact: false }).waitFor({ timeout: 30000 });
+  await assertCompleteOutput(page);
   expect(await page.getByRole('button', { name: '查看完整回复', exact: true }).count()).toBe(0);
   expect(await page.getByRole('button', { name: '收起完整回复', exact: true }).count()).toBe(0);
   expect(await count()).toBe(1);
@@ -498,7 +458,13 @@ try {
     'native_attach',
     await (await nativeRootPage(application, 10000)).evaluate(async () => {
       try {
-        return await window.kiteNative!.request({ method: 'attach' });
+        const state = (await window.kiteNative!.request({ method: 'attach' })) as NativeState;
+        return {
+          generation: state.generation,
+          sessionId: state.selection?.session.id,
+          runs: state.selection?.runs.map(({ status, isActive }) => ({ status, isActive })),
+          executions: state.selection?.executions.map(({ kind, status }) => ({ kind, status })),
+        };
       } catch (error) {
         return String(error);
       }

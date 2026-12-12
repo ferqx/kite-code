@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
 import type { NativeState } from '../src/native-bridge';
+import { assertCompleteOutput, outputTail } from './native-large-output.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
@@ -115,7 +116,8 @@ try {
   phase('fork_opened');
   await openSessionTools(page);
   phase('full_read_begin');
-  await page.getByText('MODEL OUTPUT COMPLETE TAIL', { exact: true }).waitFor({ timeout: 30000 });
+  const tail = page.getByText(outputTail, { exact: false });
+  await tail.waitFor({ timeout: 30000 });
   phase('full_tail_visible');
   const forked = await page.evaluate(async () => {
     const state = (await window.kiteNative!.request({
@@ -140,7 +142,7 @@ try {
   assert.equal(source?.originMessage?.sessionId, 's');
   assert.equal(source?.originMessage?.storeId, storeId);
   assert.equal(source?.runId, null);
-  assert.ok((await page.locator('main').innerText()).length > 17 * 1048576);
+  await assertCompleteOutput(page);
   assert.equal(await count(), 1);
   await panel.getByRole('button', { name: '读取当前会话管理事实' }).click();
   phase('cas_begin');
@@ -163,10 +165,7 @@ try {
   phase('rename_applied');
   await openSessionTools(page);
   assert.equal(await count(), 1);
-  assert.equal(
-    await page.getByText('MODEL OUTPUT COMPLETE TAIL', { exact: true }).isVisible(),
-    true,
-  );
+  assert.equal(await tail.isVisible(), true);
   assert.equal(await page.getByRole('button', { name: '查看完整回复', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '收起完整回复', exact: true }).count(), 0);
   const forkDivider = page.getByRole('button', { name: '从聊天中继续', exact: true });
@@ -191,7 +190,7 @@ try {
     .check();
   await panel.getByRole('button', { name: '删除当前会话' }).press('Enter');
   await page.locator('.new-conversation-page').waitFor();
-  assert.equal(await page.getByText('MODEL OUTPUT COMPLETE TAIL', { exact: true }).count(), 0);
+  assert.equal(await tail.count(), 0);
   await page.getByRole('button', { name: 'Native B', exact: true }).click();
   await openSessionTools(page);
   await panel.getByText(/delete：unknown/).waitFor();

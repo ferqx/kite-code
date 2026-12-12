@@ -36,12 +36,20 @@ export async function untilRecovery(check: () => Promise<boolean>) {
   }
 }
 
+export type RecoveryFixtureHost = {
+  root: string;
+  profile: ReturnType<typeof selectProfile>;
+  artifact: CLIServiceArtifact;
+  userConfiguration: ReturnType<typeof ownedUserConfiguration>;
+};
+
 /** Explicit task-review checker, actual compatible SDK/Auto card, SIGKILL and owned SQLite. */
 export async function recoveryProfile(
   options: {
     holdModelSessionId?: string;
     holdModelCommandId?: string;
     completeModelSessionId?: string;
+    beforeWork?: (host: RecoveryFixtureHost) => Promise<void>;
   } = {},
 ) {
   const root = temporaryDirectory('kite-client-recovery-'),
@@ -312,6 +320,9 @@ function configure(startup, context) {
         .store_id !== storeId
     )
       throw Error('recovery_observer_store_changed');
+    // A second, already running observer can exercise manual recovery after the owner exits.
+    if (options.beforeWork)
+      await options.beforeWork({ root, profile, artifact, userConfiguration });
     await client.startRun('s', {
       kind: 'run.start',
       expectedStoreId: storeId,

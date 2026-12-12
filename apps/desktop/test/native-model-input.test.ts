@@ -218,12 +218,12 @@ test('actual Core fixed Adapter records 205 original requests; Native public SDK
     profile = { dataRoot: join(root, 'data'), profile: 'new' };
   const store = await openSqliteStore(profile),
     storeId = (await store.getMetadata()).storeId;
-  const finish: ModelEvent = {
-    type: 'finish',
-    reason: 'stop',
-    usage: { inputTokens: 0, outputTokens: 0 },
-  };
-  const model = createFixedModel(Array.from({ length: 205 }, () => [finish]));
+  // Each page entry represents one original request. An empty reply would trigger retries.
+  const reply: ModelEvent[] = [
+    { type: 'text_delta', text: 'Done' },
+    { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
+  ];
+  const model = createFixedModel(Array.from({ length: 205 }, () => reply));
   const runtime = createRuntime({
     store,
     model,

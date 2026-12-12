@@ -10,6 +10,8 @@ import { developmentElectronExecutable } from '../../../../scripts/development/n
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
+import { largeOutputBody, outputPrefix } from '../native-large-output.fixture';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
 
 function gate() {
@@ -95,7 +97,7 @@ test.skipIf(process.platform !== 'darwin')(
                       choices: [
                         {
                           index: 0,
-                          delta: { role: 'assistant', content: 'NATIVE STREAM START' },
+                          delta: { role: 'assistant', content: outputPrefix },
                           finish_reason: null,
                         },
                       ],
@@ -114,7 +116,7 @@ test.skipIf(process.platform !== 'darwin')(
                         {
                           index: 0,
                           delta: {
-                            content: `${(`${'x'.repeat(65536)}\n\n`).repeat(288)}\n\nMODEL OUTPUT COMPLETE TAIL`,
+                            content: largeOutputBody(),
                           },
                           finish_reason: 'stop',
                         },
@@ -167,48 +169,7 @@ test.skipIf(process.platform !== 'darwin')(
       { testDiagnostics: true, nodeService: true },
     );
     directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
-    const fixture = join(root, 'driver.ts'),
-      driverPath = join(root, 'driver.js');
-    writeFileSync(
-      fixture,
-      readFileSync(resolve(import.meta.dir, '../native-model-output-electron.fixture.ts'), 'utf8')
-        .replace(
-          "'./native-model-selection.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-        )
-        .replace(
-          "'./native-root-page.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-        )
-        .replace(
-          "'../../../tests/fixtures/loopback-model-environment'",
-          JSON.stringify(
-            resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-          ),
-        )
-        .replace(
-          "'../../../tests/fixtures/unified-agent/native-service-process'",
-          JSON.stringify(
-            resolve(
-              import.meta.dir,
-              '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-            ),
-          ),
-        )
-        .replace(
-          "import { _electron } from 'playwright';",
-          `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-        ),
-    );
-    const built = await Bun.build({
-      entrypoints: [fixture],
-      target: 'node',
-      format: 'esm',
-      outdir: root,
-      naming: 'driver.js',
-      packages: 'external',
-    });
-    if (!built.success) throw new AggregateError(built.logs, 'driver_build_failed');
+    const driverPath = await buildNativeDriver(root, 'native-model-output-electron.fixture.ts');
     directoryLink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'));
     const driver = Bun.spawn(
       [

@@ -216,12 +216,12 @@ async function runScenario(options: Scenario) {
                 description: '观察测试网页',
                 code: "var page = await browser.open('https://example.test/'); await page.snapshot();",
               }
-            : { key: 'original', url: 'https://example.test/' },
+            : { url: 'https://example.test/' },
         ),
       },
       { ...finish, reason: 'tool_calls' },
     ],
-    [finish],
+    [{ type: 'text_delta', text: 'Browser result received' }, finish],
   ]);
   const reviewResponse = [
     {
@@ -284,16 +284,25 @@ async function runScenario(options: Scenario) {
   });
   runtime = createRuntime({
     store,
-    model: {
-      async *stream(request, context) {
-        if (!options.nested && model.requests.length === 1)
-          await until(() => controller.view('session')?.state === 'agent');
-        yield* model.stream(request, context);
-      },
-    },
-    modelId: 'fixed',
     extensions: [extension],
     permissions,
+    async resolveRunConfiguration() {
+      return {
+        modelId: 'fixed',
+        model: {
+          async *stream(request, context) {
+            if (!options.nested && model.requests.length === 1)
+              await until(() => controller.view('session')?.state === 'agent');
+            yield* model.stream(request, context);
+          },
+        },
+        permissions,
+        toolIds: extension.tools!.map((tool) => tool.id),
+        // Native exposes structured tools and keeps their underlying operations internal.
+        modelHiddenToolIds: options.nested ? base.tools!.map((tool) => tool.id) : [],
+        snapshot: { nested: options.nested ?? false },
+      };
+    },
     authorizationCheck: {
       id: 'browser-policy-review',
       version: '1',
@@ -327,6 +336,10 @@ async function runScenario(options: Scenario) {
       },
     });
     await runtime.waitForCommand('work', { timeoutMs: 5000 });
+    const toolNames = model.requests[0]!.tools.map((tool) => tool.id);
+    expect(toolNames).toContain(options.nested ? 'browser_execute' : 'browser_open');
+    expect(new Set(toolNames).size).toBe(toolNames.length);
+    if (options.nested) expect(toolNames).not.toContain('browser_open');
     const interactions = (
       await runtime.listInteractions({ expectedStoreId: storeId, sessionId: 'session' })
     ).interactions;

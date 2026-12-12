@@ -14,6 +14,7 @@ import { sessionTitleInstructions } from '../../../../packages/agent/src/busines
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import type { ProviderReport } from '../native-provider-electron.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 import { linkOwnedDefaultKeychain } from '../owned-default-keychain';
@@ -159,50 +160,7 @@ test.skipIf(process.platform !== 'darwin')(
         },
       });
       writeFileSync(userConfigurationPath(home), JSON.stringify({ models: [] }));
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../native-provider-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'./native-settings-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-settings-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [fixture],
-            target: 'node',
-            format: 'esm',
-            packages: 'external',
-            outdir: root,
-            naming: 'driver.js',
-          })
-        ).success,
-      ).toBe(true);
+      await buildNativeDriver(root, 'native-provider-electron.fixture.ts');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),
@@ -255,13 +213,13 @@ test.skipIf(process.platform !== 'darwin')(
       ]);
       expect(bodies.slice(4).map((x) => x.alias)).toEqual([
         'compatible',
-        'compatible',
+        'openai',
         'openai',
         'openai',
       ]);
       expect(bodies.slice(4).map((x) => x.body.reasoning_effort)).toEqual([
         'low',
-        'low',
+        'high',
         'high',
         'medium',
       ]);
@@ -319,6 +277,22 @@ test.skipIf(process.platform !== 'darwin')(
               .sort(),
           ).toEqual(titleIds);
           const cursor = (await cold.getMetadata()).lastChangeCursor;
+          expect(report.steers).toHaveLength(1);
+          const held = report.runs.find((run) => run.marker === 'NATIVE_compatible_held')!;
+          const steer = await cold.getCommand(report.steers[0]!.request.commandId);
+          const guidedModelId = report.models.find((model) => model.provider === 'openai')!.id;
+          expect(steer).toMatchObject({
+            status: 'applied',
+            sessionId: held.sessionId,
+            originStoreId: storeId,
+            request: {
+              kind: 'input.steer',
+              content: 'Follow up: NATIVE_plain_steer',
+              targetRunId: held.id,
+              modelId: guidedModelId,
+              reasoningEffort: 'high',
+            },
+          });
           let wireCursor = 0;
           async function expand(value: Json): Promise<unknown> {
             if (!value || typeof value !== 'object' || Array.isArray(value) || !value.body)
@@ -354,12 +328,20 @@ test.skipIf(process.platform !== 'darwin')(
             const executions = (await cold.listExecutions(run.sessionId)).filter(
               (x) => x.runId === run.id && x.kind === 'model',
             );
-            expect(executions.length).toBe(run.marker.endsWith('_held') ? 2 : 1);
-            const config = object(original!.configuration);
-            const configuration = object(object(config.snapshot).configuration);
-            expect(config.modelId).toBe(run.modelId);
-            expect(configuration.modelId).toBe(run.modelId);
-            for (const execution of executions) {
+            const guided = run.id === held.id;
+            expect(executions).toHaveLength(guided ? 2 : 1);
+            expect(object(original!.configuration).modelId).toBe(
+              guided ? guidedModelId : run.modelId,
+            );
+            for (const [index, execution] of executions.entries()) {
+              // The first dispatch retains its binding when guidance changes the continuing Run.
+              const input = object(index === 0 ? command!.request : steer!.request);
+              const modelId = index === 0 ? run.modelId : guidedModelId;
+              const settled = await cold.getRunAtSettledExecution(run.id, execution.id);
+              const config = object(settled.configuration);
+              const configuration = object(object(config.snapshot).configuration);
+              expect(config.modelId).toBe(modelId);
+              expect(configuration.modelId).toBe(modelId);
               const sealed = await cold.getModelInputSnapshot({
                 expectedStoreId: storeId!,
                 sessionId: run.sessionId,
@@ -369,10 +351,11 @@ test.skipIf(process.platform !== 'darwin')(
               const request = object(await expand(sealed.input)),
                 metadata = object(await expand(sealed.metadata)),
                 wire = bodies[wireCursor++]!;
-              expect(object(command!.request).reasoningEffort).toBe(wire.body.reasoning_effort);
-              expect(sealed.identity.modelId).toBe(run.modelId);
-              expect(request.modelId).toBe(run.modelId);
+              expect(input.reasoningEffort).toBe(wire.body.reasoning_effort);
+              expect(sealed.identity.modelId).toBe(modelId);
+              expect(request.modelId).toBe(modelId);
               expect(JSON.stringify(request)).toContain(JSON.stringify(run.content));
+              if (index > 0) expect(JSON.stringify(request)).toContain('NATIVE_plain_steer');
               expect(object(object(metadata.adapter).provider).family).toBe(
                 wire.alias === 'compatible' ? 'openai-compatible' : wire.alias,
               );
@@ -381,7 +364,7 @@ test.skipIf(process.platform !== 'darwin')(
                 wire.body.reasoning_effort,
               );
               if (!Array.isArray(configuration.models)) throw Error('expected fixture models');
-              const selected = configuration.models.map(object).find((m) => m.id === run.modelId)!;
+              const selected = configuration.models.map(object).find((m) => m.id === modelId)!;
               expect(selected.provider).toBe(wire.alias);
               expect(selected.model).toBe(wire.body.model);
               expect(selected.options ? object(selected.options).reasoningEffort : undefined).toBe(
@@ -397,15 +380,7 @@ test.skipIf(process.platform !== 'darwin')(
               );
             }
           }
-          expect(report.steers).toHaveLength(1);
-          const steer = await cold.getCommand(report.steers[0]!.request.commandId);
-          expect(steer!.request).toMatchObject({
-            kind: 'input.steer',
-            content: 'Follow up: NATIVE_plain_steer',
-            targetRunId: report.runs.find((r) => r.marker.endsWith('_held'))!.id,
-          });
-          expect('modelId' in object(steer!.request)).toBe(false);
-          expect('reasoningEffort' in object(steer!.request)).toBe(false);
+          expect(wireCursor).toBe(bodies.length);
           expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
           expect(bodies).toHaveLength(8);
         } finally {

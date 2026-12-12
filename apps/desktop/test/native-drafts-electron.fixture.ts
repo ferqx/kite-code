@@ -1,17 +1,34 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { _electron } from 'playwright';
+import { _electron, type Page } from 'playwright';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
-import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import { nativeRootPage } from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
-async function openSessionTools(page: import('playwright').Page) {
+async function openOriginalSession(page: Page) {
+  await page
+    .getByRole('navigation', { name: '当前项目会话', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true })
+    .click();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
+  );
+}
+
+async function openSessionTools(page: Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-async function openDraftTools(page: import('playwright').Page) {
+async function openDraftTools(page: Page) {
   await openSessionTools(page);
   const details = page.locator('#native-session-tools details').filter({
     has: page.locator('summary', { hasText: '目录与已保存草稿' }),
@@ -43,17 +60,7 @@ async function launch() {
   application = app;
   const page = await nativeRootPage(app, 10000);
   page.setDefaultTimeout(10000);
-  await selectNativeFixtureSession(page, 'Native A', 's');
-  await page
-    .locator('.session-header .breadcrumb')
-    .getByText('Native A', { exact: true })
-    .waitFor();
-  await page.waitForFunction(
-    () =>
-      document.querySelector(
-        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
-      ) !== null,
-  );
+  await openOriginalSession(page);
   await openDraftTools(page);
   return { app, page };
 }
@@ -89,20 +96,7 @@ try {
   ({ app, page } = await launch());
   assert.equal(await promptText(page.getByRole('textbox').first()), text);
   await page.reload();
-  await page
-    .getByRole('navigation', { name: '当前项目会话', exact: true })
-    .getByRole('button', { name: 'Native A', exact: true })
-    .click();
-  await page
-    .locator('.session-header .breadcrumb')
-    .getByText('Native A', { exact: true })
-    .waitFor();
-  await page.waitForFunction(
-    () =>
-      document.querySelector(
-        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
-      ) !== null,
-  );
+  await openOriginalSession(page);
   await openSessionTools(page);
   assert.equal(await promptText(page.getByRole('textbox').first()), text);
   assert.equal(await (await fetch(`${control}/count`)).text(), '0');
@@ -121,20 +115,7 @@ try {
   }, _storeId);
   assert.equal((rejected as { phase: string }).phase, 'rejected');
   await page.reload();
-  await page
-    .getByRole('navigation', { name: '当前项目会话', exact: true })
-    .getByRole('button', { name: 'Native A', exact: true })
-    .click();
-  await page
-    .locator('.session-header .breadcrumb')
-    .getByText('Native A', { exact: true })
-    .waitFor();
-  await page.waitForFunction(
-    () =>
-      document.querySelector(
-        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
-      ) !== null,
-  );
+  await openOriginalSession(page);
   await openSessionTools(page);
   assert.equal(await promptText(page.getByRole('textbox').first()), text);
   // Test-only Inspector instrumentation sends the real POST over Node's actual TCP socket.
@@ -173,10 +154,12 @@ try {
     .fill('first original draft after unknown creation');
   await selectNativeFixtureModel(page, 'local');
   await page.getByRole('button', { name: '发送首条消息', exact: true }).click();
+  await openOriginalSession(page);
   await openDraftTools(page);
   await page.getByRole('button', { name: '核实原创建命令', exact: true }).waitFor();
   assert.equal(await app.evaluate('globalThis.__creationPosts'), 1);
   await page.reload();
+  await openOriginalSession(page);
   await openDraftTools(page);
   await page.getByRole('button', { name: '核实原创建命令', exact: true }).waitFor();
   assert.equal(await app.evaluate('globalThis.__creationPosts'), 1);

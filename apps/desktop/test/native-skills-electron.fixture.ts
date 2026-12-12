@@ -4,18 +4,16 @@ import { dirname, join } from 'node:path';
 import { _electron } from 'playwright';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
+import { isNativeRead, type ObservedNativeRequest } from './native-request-observation.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
-import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
+import {
+  closeNativeSettingsPage,
+  openNativeSettingsPage,
+  reopenPluginTab,
+} from './native-settings-page.fixture';
 
-async function openSessionTools(page: import('playwright').Page) {
-  const toggle = page.getByRole('button', { name: '会话工具', exact: true });
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-}
-
-type Physical = {
-  path: string;
+type Physical = ObservedNativeRequest & {
   query: string;
-  method: string;
   bytes?: number;
   entries?: number;
   complete?: boolean;
@@ -46,7 +44,6 @@ async function launch() {
   const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(15000);
   await page.getByRole('button', { name: 'Skills Window', exact: true }).waitFor();
-  await openSessionTools(page);
   const children = nativeServicePids(app.process().pid!, electronExecutable, serviceEntry);
   assert.equal(children.length, 1);
   childPid = children[0]!;
@@ -66,6 +63,10 @@ async function launch() {
           query: url.search,
           method: args[1]?.method ?? 'GET',
         };
+        if (row.method === 'POST' && row.path === '/internal/desktop/startup-worktree') {
+          const { operation, expectedStoreId } = await new Request(...args).json();
+          row.startup = { operation, expectedStoreId };
+        }
         t.skillsPhysical.push(row);
         const response = await original(...args);
         if (/\/skills$/.test(url.pathname) && response.ok) {
@@ -115,7 +116,7 @@ try {
       .click();
     await settings
       .getByRole('region', { name: '插件设置', exact: true })
-      .getByRole('button', { name: '技能', exact: true })
+      .getByRole('tab', { name: '技能', exact: true })
       .click();
     return settings;
   }
@@ -158,7 +159,7 @@ try {
     assert.equal(await userRows().count(), count);
   }
   async function refresh(count: number) {
-    await panel().getByRole('button', { name: '刷新 Skills 目录', exact: true }).click();
+    await reopenPluginTab(settingsPage, '技能');
     await complete(count);
   }
   async function details(name: string, expected: string[], status?: '已禁用' | '需处理') {
@@ -233,10 +234,12 @@ try {
   await details('config-refresh', ['config-refresh'], '需处理');
   stage('owned_file_and_configuration_refresh');
   writeFileSync(userConfiguration, '{ malformed');
-  await panel().getByRole('button', { name: '刷新 Skills 目录', exact: true }).click();
+  await reopenPluginTab(settingsPage, '技能');
+  const retry = panel().getByRole('button', { name: '重试读取技能', exact: true });
+  await retry.waitFor();
   await settingsPage
-    .getByRole('status')
-    .filter({ hasText: /暂时无法读取 Skills 目录|Skills 目录读取失败/ })
+    .getByText(/暂时无法读取 Skills 目录|Skills 目录读取失败/)
+    .first()
     .waitFor();
   assert.equal(await userRows().count(), 307);
   await panel()
@@ -244,7 +247,8 @@ try {
     .waitFor();
   writeFileSync(join(workspace, 'kite-agent.jsonc'), JSON.stringify({ models: [], skills: [] }));
   writeFileSync(userConfiguration, JSON.stringify({ models: [], skills: [] }));
-  await refresh(0);
+  await retry.click();
+  await complete(0);
   assert.equal(await builtinRows().count(), builtinCount);
   assert.equal(
     await panel()
@@ -285,16 +289,13 @@ try {
   await complete(306);
   stage('user_scope_survives_session_and_workspace_switches');
   physical.push(...(await app!.evaluate(() => (globalThis as FixtureGlobals).skillsPhysical)));
-  assert.ok(
-    physical.every(
-      (row) =>
-        row.method === 'GET' ||
-        (row.method === 'POST' &&
-          /^\/v1\/sessions\/(skills-window|second-skills-window)\/reconcile$/.test(row.path)),
-    ),
-    JSON.stringify(physical.filter((row) => row.method !== 'GET')),
+  assert.deepEqual(
+    physical.filter((row) => !isNativeRead(row, storeId)).map(({ method, path }) => [method, path]),
+    [
+      ['POST', '/v1/sessions/second-skills-window/reconcile'],
+      ['POST', '/v1/sessions/skills-window/reconcile'],
+    ],
   );
-  assert.equal(physical.filter((row) => row.method === 'POST').length, 2);
   await page.context().tracing.stop({ path: join(home!, 'window-trace.zip') });
   await close();
   page = await launch();

@@ -166,6 +166,7 @@ let churnTimer: ReturnType<typeof setInterval> | undefined;
 let churnTick = 0;
 let committedVersion = 0;
 let committedTailId = `m-large-${turns - 1}`;
+let committedIds: string[] = [];
 const listeners = new Set<(event: NativeEvent) => void>();
 type Event = {
   kind: string;
@@ -582,6 +583,7 @@ const frames: {
   at: number;
   stage: number;
   messages: number;
+  committedEntries: number;
   messageIds: string[];
   entryKeys: string[];
   entryKinds: string[];
@@ -671,7 +673,6 @@ const sample = (frameTick = false) => {
   const entryKeys = entryNodes.map((entry) => entry.dataset.conversationEntryKey!);
   const entryKinds = entryNodes.map((entry) => entry.dataset.entryKind!);
   const entrySignature = entryKeys.join('\u0000');
-  const expectedInitialEntries = turns * 2;
   const loader = !!document.querySelector('.conversation-loading');
   const hidden = column?.getAttribute('aria-hidden') === 'true';
   const inert = !!column && (column.inert || column.hasAttribute('inert'));
@@ -700,7 +701,9 @@ const sample = (frameTick = false) => {
         const height = viewport.scrollHeight;
         if (frameTick)
           stable =
-            entryKeys.length === expectedInitialEntries &&
+            committedIds.length === turns * 2 &&
+            entryKeys.length > 0 &&
+            entryKeys.length === messages &&
             entrySignature === previousEntries &&
             height === previousHeight
               ? stable + 1
@@ -722,6 +725,7 @@ const sample = (frameTick = false) => {
       at: now(),
       stage,
       messages,
+      committedEntries: committedIds.length,
       messageIds,
       entryKeys,
       entryKinds,
@@ -783,6 +787,8 @@ const api = {
       break;
     }
     if (!tail) return;
+    // The viewport mounts a suffix. Keep the ordered input/reply IDs for the complete projection.
+    committedIds = messages.map(({ id }) => id).filter((id) => /^[um]-large-\d+$/.test(id));
     committedTailId = tail.id;
     committedVersion = versionOf(tail.text);
     if (enabled) events.push({ kind: 'props:committed', at: now(), version: committedVersion });
@@ -947,7 +953,7 @@ const api = {
   },
   end() {
     enabled = false;
-    return { events, clicks, frames, probes, commits, longTasks, heartbeats };
+    return { events, clicks, frames, probes, commits, longTasks, heartbeats, committedIds };
   },
 };
 declare global {

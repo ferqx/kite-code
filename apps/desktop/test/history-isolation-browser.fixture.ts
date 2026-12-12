@@ -13,7 +13,7 @@ declare global {
 /** Count even React executions that produce identical DOM. Only this test build has probes. */
 export function countHistoryRenders(): Plugin {
   const probes = [
-    ['Conversation.tsx', '  const [metadataNow,', 'message.id'],
+    ['conversation/messages.tsx', '  const [metadataNow,', 'message.id'],
     ['ConversationTrace.tsx', '  const first = steps[0];', 'steps[0]?.id'],
     [
       'native-user-images.tsx',
@@ -323,7 +323,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
       assert.equal(normal.initial.open, 'true');
       assert.equal(normal.initial.cards, 2);
       for (const probe of [
-        'Conversation.tsx:old-reply-1',
+        'conversation/messages.tsx:old-reply-1',
         'ConversationTrace.tsx:old-tool-1',
         'native-user-images.tsx:old-input-1',
         'native-output-files.tsx:old-run-1',

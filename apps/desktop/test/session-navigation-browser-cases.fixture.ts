@@ -362,6 +362,7 @@ export async function savedDraftLifetime(page: Page, url: string) {
     final.liveViewports.includes(24) &&
       final.liveViewports.length <= 9 &&
       !final.liveViewports.includes(0),
+    `expected only the current and up to 8 cached viewports after ${final.visited} visits, got [${final.liveViewports}]`,
   );
   const replacement = 'Updated saved draft for the evicted session';
   const before = await page.evaluate((value) => {
