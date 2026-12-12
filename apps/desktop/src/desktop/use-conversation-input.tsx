@@ -238,8 +238,6 @@ export function useConversationInput(
         nonce = viewIntent.current,
         sessionId = selection.session.id,
         commandId = crypto.randomUUID();
-      if (!selection.runs.some((run) => run.isActive))
-        setReplyPreparation({ commandId, scope: draftKey, generation: current });
       if (draftReferenceKeys(submittedDraft.content).length) {
         const normalized = await validateDraftReferences(
           submittedDraft.content,
@@ -394,9 +392,9 @@ export function useConversationInput(
       const attachmentIds = [...imageIds, ...files.map((file) => file.id)];
       // Hand off the submitted draft's presentation to the sending bubble.
       // The original draft and attachment bytes still belong to the session until acceptance.
-      setReplyPreparation((reply) =>
-        reply?.commandId === commandId ? { ...reply, submitted: true } : reply,
-      );
+      // Present the reply placeholder and its input together, after draft validation.
+      if (intent.kind === 'run.start')
+        setReplyPreparation({ commandId, scope: draftKey, generation: current });
       setDispatchingInputDraft({ key: draftKey, commandId, draft: submittedDraft, attachmentIds });
       setInputDeliveries((previous) => {
         const predecessor = [...previous]

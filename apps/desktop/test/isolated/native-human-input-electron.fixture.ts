@@ -57,15 +57,21 @@ async function launch() {
   return page;
 }
 async function assertOrder(page: import('playwright').Page, inputs: number) {
+  // Text can arrive before the Run settles and publishes its final reply metadata.
+  const replies = page.locator('.message.assistant[data-final-reply="true"]');
   await until(
     async () =>
-      (await page.getByText('HUMAN INPUT BUSINESS FINAL', { exact: true }).count()) === inputs &&
+      (await replies.getByText('HUMAN INPUT BUSINESS FINAL', { exact: true }).count()) === inputs &&
+      (await replies.locator('.message-meta time').count()) === inputs &&
+      (await page.locator('.message.user .message-meta time').count()) === inputs &&
       (await page.locator('.response-status').count()) === 0,
   );
   const order = await page.locator('.message.user,.message.assistant').evaluateAll((messages) =>
     messages.map((message) => ({
+      id: message.getAttribute('data-message-id'),
       role: message.classList.contains('user') ? 'user' : 'assistant',
-      text: message.textContent ?? '',
+      text: message.querySelector('.user-message-body, .typeset')?.textContent ?? '',
+      timestamp: message.querySelector('time')?.dateTime,
     })),
   );
   assert.equal(
@@ -73,12 +79,14 @@ async function assertOrder(page: import('playwright').Page, inputs: number) {
     inputs * 2,
     'each real input has one ordinary reply and no attribution reply',
   );
+  assert.equal(new Set(order.map((message) => message.id)).size, inputs * 2);
+  assert.ok(order.every((message) => message.id && message.timestamp));
   for (let index = 0; index < inputs; index++) {
     const offset = index * 2;
     assert.equal(order[offset]!.role, 'user', 'user message precedes its actual reply');
     assert.ok(order[offset]!.text.includes('HUMAN INPUT ELECTRON'));
     assert.equal(order[offset + 1]!.role, 'assistant');
-    assert.ok(order[offset + 1]!.text.includes('HUMAN INPUT BUSINESS FINAL'));
+    assert.equal(order[offset + 1]!.text, 'HUMAN INPUT BUSINESS FINAL');
   }
   assert.equal((await page.locator('body').innerText()).includes('INTERPRETATION'), false);
   return order;
@@ -152,12 +160,8 @@ try {
       value.processing === 0 && value.business >= 2 && value.active === 0 && value.userRows === 2
     );
   });
-  await until(async () => (await page.locator('.message.user').count()) === 2);
-  await until(
-    async () =>
-      (await page.getByText('HUMAN INPUT BUSINESS FINAL', { exact: true }).count()) === 2 &&
-      (await page.locator('.response-status').count()) === 0,
-  );
+  const finalOrder = await assertOrder(page, 2);
+  assert.deepEqual(finalOrder.slice(0, 2), firstOrder);
   for (const message of await page.locator('.message.user').all())
     assert.ok((await message.innerText()).includes('HUMAN INPUT ELECTRON'));
   const final = await facts();
@@ -166,7 +170,6 @@ try {
   assert.equal(new Set(final.rawIds).size, 0);
   assert.equal(new Set(final.publicIds).size, 2);
   assert.equal((await page.locator('body').innerText()).includes('input_command_id'), false);
-  const finalOrder = await assertOrder(page, 2);
   await page.screenshot({ path: join(evidence!, '03-distinct-identical-inputs.png') });
   const pid = app!.process().pid!;
   const descendants = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=']))

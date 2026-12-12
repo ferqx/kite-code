@@ -269,7 +269,7 @@ Windows／44.3.0／150%缩放以真实Main、preload、生产SessionPage／Pane�
 
 086在该修正后重新冻结2070份源码，生产helper／Main准入不变，5559ms内完成同一真实header放大／还原、八段拖边及回宽，准确原页／表单／阅读保持。Main26320和Service26329实际退出0、kernel absence，未触发watchdog；source／artifact drift均0，504条模型账本未增加。Display已解码763帧并导出42表334样本：313个动作样本PTS0–6.466667秒、21个尾样本19.608333–19.991667秒。主Agent核放大、还原、拖边及尾部关键片段，独立复核全部42表；本轮未确认旧内部灰L、右灰带或明显工具栏／Page边界不同步。中段未审看，Window已解码但未授完整审看，不称物理同帧或跨平台无缝。原材料归本机`resize-integrated-086/runs/candidate`，只授本机本轮范围，不覆盖收展、设置返回及Cmd+W的历史反例。
 
-本轮核心两文件回归5pass／25assert，含真实新副本重签、源不变、半补丁／payload漂移拒绝及实际加载路径；Main生命周期38pass／3skip／440assert、类型／格式及适用边界检查通过。最终完整Native候选实际构建和搬迁manifest均过；`native-bundle`原版与初始补丁版先在“Native bundled”会话按钮定位超时，退出修正后最新运行越过该处，在[旧夹具](../test/native-bundle-electron.fixture.ts)使用BrowserWindow.getAllWindows()[0]读取background时得到undefined，当前主窗已为显式BaseWindow，完整测试仍失败，不计整包生命周期通过。`native-browser`先在first.visible失败；发现夹具固定Windows/Mica与macOS生产布局不符后，仅改[夹具HTML平台](../test/native-browser-electron.fixture.ts)为真实生产同值，未放宽Pane／CSS或断言。重跑已越过原可见性和沙箱隔离，随后在窄栏“后退”按钮定位超时，完整测试仍失败；当前完整客户端原页可见与连续resize证据不覆盖这些夹具失败。
+本轮核心两文件回归5pass／25assert，含真实新副本重签、源不变、半补丁／payload漂移拒绝及实际加载路径；Main生命周期38pass／3skip／440assert、类型／格式及适用边界检查通过。当时的内嵌窗口夹具依赖旧窗口类型，未完成整包生命周期验证。当前的[候选包回归](planning-and-settings.md)按主页面定位窗口。`native-browser`先在first.visible失败；发现夹具固定Windows/Mica与macOS生产布局不符后，仅改[夹具HTML平台](../test/native-browser-electron.fixture.ts)为真实生产同值，未放宽Pane／CSS或断言。重跑已越过原可见性和沙箱隔离，随后在窄栏“后退”按钮定位超时，当时未取得整例通过；当前完整客户端原页可见与连续resize证据不覆盖这些夹具失败。
 
 当前链路是同一Pane的DOM网页矩形／panel layout → 当前owner、pageToken、Root frame、revision及窗口几何校验 → Main唯一几何应用入口。原生resize投影与Renderer校准共用计算，向内取整、同值不写；稳定校准单个异步在途、完成后重测最新DOM。首次显示与隐藏后恢复同步提交，旧scope／Root／布局不能复活旧页。Pane保留同一owner的量测effect，pageToken或visible更新不再先cleanup撤页；同次React提交的失选tab撤下在提交末尾合并，准确目标同步准入成功后取消待发旧null。Main先放置准确目标再撤旧页；不存在目标明确拒绝，不能以ok:null当成功。覆盖、真正owner替换和卸载仍立即撤下并推进revision，旧异步校准不能复活。已高于Root的drawable页保持兄弟位置，新文档从Root下完成才升层，输入屏障独立在当前页上方。正常resize不隐藏网页。
 
@@ -755,7 +755,7 @@ Native 统一路径关闭默认轮询截图和动作后自动截图。控制装�
 
 同selection刷新还复现了独立展示缺口：NativeCaller保留准确加载身份时，Main原present误用fresh写入scope而拒绝；Renderer又在ACK前锁存bounds，使相同尺寸的后续layout事件被吞掉。现仅展示使用Main既有同selection身份，明确失效的私有provider不fallback，导航／授权仍核fresh scope；Renderer成功ACK后才记住bounds，迟到ACK不能覆盖新尺寸，失败等待真实layout／visibility事件再报，不增加定时重试。[Main IPC回归](../test/isolated/native-browser-grant-ipc.test.ts)8项98断言、[Pane回归](../test/isolated/native-browser-pane-dom.test.tsx)6项218断言及截图24项175断言通过。该机制能造成零视口或旧尺寸停留；004未记录当时present拒绝，不能据此补造其唯一故障原因。
 
-完整NativeDesktop根组件另复现了刷新文案：每次同selection的viewLoading让restore入口暂时消失，继而插入“正在核对保留页面…”正常流状态行，并在fresh后重复恢复读取。现仅在原只读restore确已成功、完整scope及request key仍一致时，加载投影保留该展示身份；首次loading、新选择和实际读取失败仍等待fresh核实，canRead／canInvoke不沿旧值准入。[根恢复回归](../test/isolated/native-browser-restore-root-dom.test.tsx)观察三轮loading／fresh无状态行插入、无重复恢复、同一tab节点，并保留真实切换等待和读失败后重新核实；SessionTabs既有去重合同未改。此为已复现文案链的受控修复，不代称用户实机中所有闪烁已消失。
+[会话选择](../src/desktop/use-session-selection.tsx)将只有目录、缺少当前选择的画面标为仅供展示。此时保留原网页，暂停新建标签页，等 Main 重新确认该会话后再恢复一次。若同一选择仍在，只是后台刷新，[恢复逻辑](../src/desktop/use-desktop-workspace.tsx)复用已核实的页面和读取身份。选择、权限、来源或租约实际失效时仍需重新核实。[根组件回归](../test/isolated/native-browser-restore-root-dom.test.tsx)检查标签页和视口身份、恢复次数、失败重试及延迟返回的旧页面。
 
 上述根恢复最终1项36断言；包含它的7文件补验共73通过／0失败／3项Windows专用跳过／1116断言，覆盖普通人工继续／停止／unknown、真实根选择等待、SessionTabs、面板输入后禁写、原生面板与桥、Main生命周期。Main文件在普通OS权限下运行本机loopback夹具，未启动第五个验收客户端或外部模型；沙箱EPERM和修前文案断言留在原日志。Desktop／UI最终类型检查、定向格式及文档检查通过。JSDOM证明状态节点与因果顺序，不取得真实像素、物理输入或安装资格。
 

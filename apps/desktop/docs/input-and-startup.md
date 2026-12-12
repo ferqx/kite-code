@@ -229,7 +229,7 @@ Agent输出图片与消息本地图片链接在[右侧预览](../electron/output
 
 旧处理／业务双记录继续通过 [呈现投影](../src/native-presentation.ts)消费准确 `Message.humanInput` 证明，只有本次读取含同 Session／原输入／公开提交身份的替代 Message 才合并副本。业务对象在原输入位置呈现，保原 ID/seq/Run/正文/附件；不改 SQL 顺序、不删除原历史、不按正文去重，Fork 只映射本分支已封存的替代行。证明来源归 [输入 owner](../../../packages/agent/src/storage/sqlite/inputs/README.md)。
 
-[普通页面回归](../test/isolated/native-new-conversation-dom.test.tsx)保旧历史、缺替代行和独立同文的展示兼容。[真实普通 Electron 回归](../test/isolated/native-human-input-electron.test.ts)使用实际 Main/Service/SQLite 与受控业务 Provider、关闭产品调试入口，核首次为用户→实际回复、正常退出冷重开零新提交，以及同文重交仍为独立用户→回复；SQL 不生成 raw/decision/processing，新请求无分类调用。
+[普通页面回归](../test/isolated/native-new-conversation-dom.test.tsx)覆盖旧历史、缺少替代行和重复提交相同正文。[普通 Electron 回归](../test/isolated/native-human-input-electron.test.ts)使用真实 Main、Service、SQLite 和受控业务模型，关闭产品调试入口。回复正文可先于轮次结束出现，等最终回复与时间就绪后再核对消息身份、正文和记录时间。正常退出后冷重开保持原顺序和身份，零新提交。再次发送同文产生独立的一对输入和回复。SQL 不生成 raw、decision 或 processing 记录，新请求无分类调用。
 
 2026-10-25，新对话准备闪烁修复：Windows x64／Bun1.4.3，原[新对话DOM回归](../test/isolated/native-new-conversation-dom.test.tsx)82项／1666断言、Desktop类型检查与定向Biome通过，新增暂停读取期间的目标展示、同项目控件节点保持、失败禁发及重试恢复断言。实际NativeDesktop／共享CSS在隔离浏览器中逐步观察重复点击→读取暂停→完成、其他空间→全局默认空间→迟到读取返回；目标高亮与项目名直接更新，重复点击期间分支节点保留，选择器不变淡，草稿保持，原请求不覆盖后选空间，页面无错误。该夹具使用模拟NativeBridge，覆盖此前仅共享SessionPage夹具遗漏的宿主异步准备过程，不替代完整安装版Electron或真实IPC验收。
 
@@ -253,7 +253,7 @@ Agent输出图片与消息本地图片链接在[右侧预览](../electron/output
 
 轮次摘要沿[共享 Conversation](../../../packages/ui/src/desktop/Conversation.tsx)使用中性进度和耗时。每轮开始执行后，过程首次可显示时默认展开，无展开动画。成功轮次可通过「用时」开合，并沿用原阅读状态。失败、异常中断或主动停止的轮次在结算与重开后始终展开，用时保持为静态文本。结束后显示已核实用时，无可靠时间时显示「用时未知」。重开后仍可在原处理过程中阅读旧轮次已保存的连接终态失败原因。普通异常说明卡随当次会话阅读显示。
 
-普通客户端的[异常提示](../../../packages/ui/src/desktop/TurnFailure.tsx)使用公共 Alert，以中性信息图标、圆角细边框和灰色正文显示详细原因与检查建议。主会话与子详情使用原 Run 原因和当前阅读窗口呈现临时说明。重新加载会话后，说明卡退场，原终态和用时保留。展示缓存保存正文及持久过程。暂时性模型故障期间保留原轮次「进行中」和侧栏活动指示，期间省略活动计时。工具消息在请求派发后出现，各次派发共用「正在尝试重连」文案及 Wi-Fi 图标。收到输出后恢复普通计时，停止与结算沿原 Run 状态。已知上下文读取失败或请求体超限沿用准确说明，缺少分类时明确记录不足。原输入拒绝尚无 Run 时继续保留未启动事实。普通历史只显示可读说明，原失败码及恢复诊断限于隔离诊断制品，重发仍由用户操作。
+普通客户端的[异常提示](../../../packages/ui/src/desktop/TurnFailure.tsx)使用公共 Alert，以中性信息图标、圆角细边框和灰色正文显示详细原因与检查建议。主会话与子详情使用原 Run 原因和当前阅读窗口呈现临时说明。[轮次投影](../src/native-transcript.ts)用 `failure.readingOnly` 标记只属于当次阅读的说明。[本地展示缓存](../src/native-transcript-display.ts)和[共享页面缓存](../../../packages/ui/src/desktop/session-page/shared.tsx)在恢复前排除这类提示，保留原终态、用时、工具回执及已保存的连接终态原因。暂时性模型故障期间保留原轮次「进行中」和侧栏活动指示，期间省略活动计时。工具消息在请求派发后出现，各次派发共用「正在尝试重连」文案及 Wi-Fi 图标。收到输出后恢复普通计时，停止与结算沿原 Run 状态。已知上下文读取失败或请求体超限沿用准确说明，缺少分类时明确记录不足。原输入拒绝尚无 Run 时继续保留未启动事实。普通历史只显示可读说明，原失败码及恢复诊断限于隔离诊断制品，重发仍由用户操作。
 
 [模型重试历史读取](../electron/model-retry-history.ts)在执行 View 达到 200 条窗口时，用现有轨迹按固定上界分页定位原模型重试，再读取同 Store、会话和轮次的原执行回执。Main 按窗口选择和历史代际取消旧读取。回读为每次已派发的普通网络重连、历史空回复及旧轮次实际失败提供可展示的记录。历史读取沿既有只读协议和可见范围。[回归](../test/isolated/native-transcript-dom.test.tsx)核对实时与历史执行窗口接管、诊断读取、原轮次顺序和零额外派发。
 

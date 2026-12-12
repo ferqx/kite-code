@@ -44,7 +44,7 @@ export type ConversationCacheAdmission = (
   key: string,
   scope: ConversationCacheScope,
 ) => boolean | 'viewport';
-type ResumeContent = (content: ReactElement, resume: number) => ReactElement;
+type ResumeContent = (content: ReactElement, resume: number, replaying: boolean) => ReactElement;
 
 const MAX_INACTIVE = 8;
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -147,6 +147,7 @@ function CacheHost({
 
 const CacheEntry = memo(function CacheEntry({
   active,
+  replaying,
   readActive,
   localActive,
   interactive,
@@ -158,6 +159,7 @@ const CacheEntry = memo(function CacheEntry({
   children,
 }: {
   active: boolean;
+  replaying: boolean;
   readActive: boolean;
   localActive: boolean;
   interactive: boolean;
@@ -226,8 +228,8 @@ const CacheEntry = memo(function CacheEntry({
     [readsPermitted, localActive, contextualResume, retention],
   );
   const content = useMemo(
-    () => (children && resumeContent ? resumeContent(children, resume) : children),
-    [children, resumeContent, resume],
+    () => (children && resumeContent ? resumeContent(children, resume, replaying) : children),
+    [children, resumeContent, resume, replaying],
   );
   return (
     <fieldset
@@ -515,6 +517,7 @@ export function ConversationCache({
         createPortal(
           <CacheEntry
             active={entry === activeTree}
+            replaying={entry === activeTree && loading && !!entry.content}
             resumeContent={resumeContent}
             resources={entry.resources}
             cost={entry.cost}

@@ -144,11 +144,13 @@ export function useTrajectoryMaterials({
         })
       : [];
   const readKey = canonicalSerialize({ targets: boundTargets.map(({ key }) => key), revision });
+  const selectedKey = useRef(request.key);
   const onMaterialsChange = useCallback(
     (targets: readonly TrajectoryMaterialTarget[]) => {
       if (!alive.current) return;
       const unique = [...new Map(targets.map((target) => [targetKey(target), target])).values()];
       const key = materialTargetsKey(unique);
+      selectedKey.current = key;
       setRequest((prior) =>
         prior.key === key && prior.source === source && prior.scopeKey === scopeKey
           ? prior
@@ -182,6 +184,9 @@ export function useTrajectoryMaterials({
   }, [cache, relatedSnapshots]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: readKey contains the requested originals, their exact authorizations and retry revision.
   useEffect(() => {
+    // The panel can publish a new selection in its layout effect before this
+    // render's read starts. Never open the previous target on a renewed grant.
+    if (selectedKey.current !== request.key) return;
     const current = ++epoch.current;
     const task = new AbortController();
     const urls = new Set<string>();
@@ -302,9 +307,10 @@ export function useTrajectoryMaterials({
           }))
         : result.cache === cache && result.key === readKey
           ? result.materials
-          : boundTargets.map(({ target, key }) => {
+          : boundTargets.flatMap(({ target, targetSnapshot, key }) => {
+              if (!targetSnapshot) return [];
               const saved = cache.entries.get(key);
-              return saved && !saved.image ? saved.view : identity(target);
+              return [saved && !saved.image ? saved.view : identity(target)];
             });
   return { materials, onMaterialsChange, onMaterialsRetry };
 }

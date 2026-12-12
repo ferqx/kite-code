@@ -192,6 +192,8 @@ Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下
 
 数字 Shell 会话的 [Main 回执校验](../electron/tool-message-fact.ts)核对原 Tool、Job、Session、Store、请求和已保存正文。[会话投影](../src/native-transcript.ts)按原 Job 与启动 Tool 绑定同轮连续的读取页，按游标追加原输出并在同一命令行更新终态。缺少启动记录、跨轮或无法确认相接的页继续按原记录展示。未被轮询的终态可沿原 Job 复核，输出以已读取的内容为准。旧回执没有起始游标时只接入首个可用的后续页。元数据读取不重跑命令。[过程回归](../test/isolated/native-tool-messages-dom.test.tsx)覆盖首张回执、分段追加、非零退出、展开节点保留和重新打开。[后台目录回归](../../../packages/agent/test/isolated/tools/shell/reference-runtime.test.ts)验证同一原 Job 在会话交回和终态之间保留来源事实。
 
+命令立即返回时，已保存的回执可能仍为等待执行。[桌面消息](../src/native-transcript.ts)核对原 Store、会话、轮次、工具和 Job 归属。只读观察确认该 Job 正在运行时，原工具行改为执行中。明确未派发时保留等待状态。原始输出、已核实的终态和操作权限保持不变。[数字会话回归](../test/isolated/native-tool-messages-dom/collaboration.cases.tsx) · [混合负载](background.md#多会话压力回归)
+
 桌面工具失败标题按原工具定义和已支持版本选择。Git 工作树、浏览器标签页和图片复看使用原执行输入中可核实的操作，动态 MCP 和其他扩展使用通用失败标题及原身份。原回执的错误详情仍在同一工具行展开。
 
 2026-12-06，Windows Chrome 隔离桌面夹具在浅色 1280px 和深色 780px 检查原 Shell 行从运行、等待回执核实到「命令执行失败」的过程。两种主题下，前缀沿用运行时的常规文字颜色，输出和退出码在原行展开后可读。回执接管时工具行、输出节点、键盘焦点以及输入草稿保留。数字会话冷读由上面的过程回归覆盖。本次浏览器观察使用受控回执。
@@ -212,7 +214,7 @@ Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下
 
 [NativeToolPresentation](../src/native-tool-messages.tsx)同时保留完整行及该行此前准入的准确展示 fact，父会话与[只读子详情](../src/native-child-detail.tsx)在回到原scope、当前metadata仍待核验时沿用同一工具类型，避免先画通用图标再替换。fact 只在原展示键和原消息ID一致时复用，与完整行共同计入既有有界缓存；来源冲突、输入未完成、bridge／generation 重置及缺失记录均撤销。它只支持已核实展示：文件打开仍取 fresh fileTargets，子详情导航须有当前工具 fact，图片新读还须当前 fact 已完成核验，不从缓存描述授予操作资格。[回执实际DOM](../test/isolated/native-tool-receipt-render-dom.test.tsx)核已知、混合和图片工具的多次快速往返、核验挂起／接管、原SVG身份及图片新读门禁；[来源回归](../test/isolated/native-tool-targets-dom.test.tsx)核准确身份和撤销。
 
-主会话与子详情共用工具形态和待核对轮次的判断。重读暂时缺少同一回执时，沿用已确认的展示行、状态和分组身份。子 Agent 启动等待期间保留排序边界，首个可见行直接使用已确认的名称与工作状态。已存在的审批、失败和结果未知仍按原工具回执出现。分支继承轮次的开头或工具事实尚待补读时，原回复和「用时」开关先可使用。展开后等待原轮次结构核实，再提交其中的工具组。已经打开的组保留原位显示。[工具行回归](../test/isolated/native-tool-messages-dom.test.tsx) · [活动顺序回归](../test/isolated/native-live-tool-aggregation-dom.test.tsx)
+主会话与子详情共用工具形态和待核对轮次的判断。重读暂时缺少同一回执时，沿用已确认的展示行、状态和分组身份。实时工具的起始顺序只在原分组内使用。已归档的其他轮次工具也构成排序边界。子 Agent 启动等待期间保留原位置，首个可见行直接使用已确认的名称与工作状态。已存在的审批、失败和结果未知仍按原工具回执出现。分支继承轮次的开头或工具事实尚待补读时，原回复和「用时」开关先可使用。展开后等待原轮次结构核实，再提交其中的工具组。已经打开的组保留原位显示。[工具行回归](../test/isolated/native-tool-messages-dom.test.tsx) · [活动顺序回归](../test/isolated/native-live-tool-aggregation-dom.test.tsx)
 
 2026-12-10，在真实 Windows Electron、配套 Service 和 SQLite 中用「测试浏览器自动化（分支）」的隔离副本复测。修复前有 100 个采样帧只显示部分工具，随后在同一展开过程中换成完整分组。修复后的常规回放和推迟早期分页、执行回执的回放共核对 1,050 个工具可见帧和 12 次回切。工具组从首次出现起保持同一形态，子 Agent 行各次回切保留原节点，纵向偏移为 0 CSS px。通过实际点击打开的普通组回切后仍展开。常规回放从选择会话到首次取到展开工具组约 970 ms，受控延迟回放约 1,759 ms，均包含测试中的一次过程展开点击。
 
@@ -347,7 +349,7 @@ Chrome生产组件／编译CSS在浅1280／深780px核工具聚合200px、viewpo
 
 [Main 与有限 IPC](../test/native-tool-messages.test.ts)、[正式 caller 路由](../test/native-caller.test.ts)、[原工具 DOM](../test/isolated/native-tool-messages-dom.test.tsx)和原[源码外窗口](../test/isolated/native-bundle.test.ts)分别核关联、作用域、原交互和真实执行／Files读取失败及冷读；准确输入和结果归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08原工具过程与结果阅读)。轮次阅读、聚合与已知 Ask 回执的后续接入见下一节；自动审批历史、完整 PC、安装版全路径及其他平台资格仍未闭合。取舍见[工具消息观察决定](../../../.agents/notes/implemented/architecture/2026-10-08-native-tool-message-observations.md)。
 
-原Native整窗口夹具只对准确尚未处理的pending卡要求“等待人工审批”，同一write行必须在原loop剩余期限内完成该文案后再核原断言；已提交的同一卡仍可见时不要求工具倒退到pending。此前完整默认暴露该重复／提前观察的可达错误，原红未保存失败时完整text/status，不能称唯一现场因果。生产renderer／Main／审批行为保持，原96条完整assert及顺序、whole文件bytes和10／45／120秒预算均保留；原三driver整文件1pass／13Bun断言／82.859秒，正常退出、双锁、冷正文和启动诊断均通过，具体证据与新完整默认收束归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-mcp-失败建立与完整连接恢复)。
+[审批窗口](../test/native-bundle-electron.fixture.ts)在尚未答复的原卡上核对 Shell 行的「等待人工审批」图标。切换会话、返回和批准都核对同一交互 ID。答复后等待原执行成功和当前权限观察生效，再继续受控模型输出。已提交的卡片短暂保留时，工具行沿用最新状态。
 
 ## 原轮次阅读、聚合与问答回执
 
@@ -469,7 +471,7 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 2026-12-07，Windows x64 的 Chrome 隔离夹具使用生产桌面渲染器逐帧核对。普通冷开与增量追赶时，按时返回的技能失败和其他工具行在原过程的首个可见帧就绪。慢读时正文先出现，切回缓存时已显示的技能行直接恢复。增量中新完成的工具结果补入时，手动上翻的位置、当前草稿和输入焦点保持。
 
-原生窗口启动后由可信配套 Service 接续符合条件的原轮次，历史读取本身保持只读。已停止的旧模型尝试所留下的正文标记为「已中断的回复片段」；有已确认的未知工具效果时，中断提示说明原工具和新消息仍可发送。macOS 实窗入口在[会话异常恢复回归](../test/isolated/native-session-anomalies-electron.test.ts)，运行与安全边界见 [Agent owner](../../../packages/agent/src/storage/sqlite/run-resume.README.md)。
+[异常恢复回归](../test/isolated/native-session-anomalies-electron.test.ts)检查断线、回执丢失、服务与桌面进程中断和冷重开。普通发送完成草稿核验后，[输入组件](../src/desktop/use-conversation-input.tsx)同时交出原文和回复占位，画面中原文始终在前。执行中的未知效果在[当次阅读](input-and-startup.md#普通客户端与测试诊断)说明。启动核实完成后才打开会话时，读取原轮次终态和用时。用户明确续发后核对补齐的原工具回执及零重放。[恢复契约](../../../docs/handbook/features/recovery.md) · [执行边界](../../../packages/agent/src/storage/sqlite/run-resume.README.md)
 
 模型请求归档明确报告 `model_body_storage_full` 时，原轮次的失败区域说明 Kite 数据磁盘空间不足，并提示释放空间后核对已保存结果。该状态来自 Core 在派发模型前的归档失败。Chromium 隔离页面逐帧核对进行中、磁盘空间不足及发送后续轮次，原输入节点及位置保持，已保存正文仍可见，原轮只显示一次提示。 [会话展示回归](../test/isolated/native-transcript-dom.test.tsx) · [模型归档 owner](../../../packages/agent/src/model-body/README.md)
 
@@ -495,11 +497,11 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 [多会话窗口回归](../test/isolated/native-multi-session-stream-electron.test.ts)在隔离的用户配置中设置 `maxSubagents: 12`。同一 Service 的 4 个主会话共享[并发名额](../../../docs/handbook/features/models-and-configuration.md)，每个主会话同时运行 3 个子 Agent。双会话切换用例保留默认配置。
 
-受控模型提供 16 条流。120 次切换核对模型选择、私有草稿、父子正文隔离、取消读取不停止业务、无额外模型调用，以及停止指定父树或单个子任务后其余任务继续和结算。2026-10-27 的 macOS arm64 历史验证使用 Bun 1.4.2 和 Electron 44.3.0，未覆盖付费模型或其他平台。
+受控模型提供 16 条流。120 次切换验证模型选择、私有草稿、父子正文隔离、取消读取和模型调用次数。停止某个父树或单个子任务后，其余任务继续运行。[输出文件读取](../src/native-output-files.tsx)按会话、轮次和来源发布分页状态。翻页回调只引用当前页和翻页所需的状态，避免通过旧的来源表保留历次会话页面。内存测量方法见[多会话压力回归](background.md#多会话压力回归)。
 
 同一原负载的普通构建对照中，限定来源前有81个≥50ms长任务，限定后为0（原门槛少于12不变），切换P50／P95为397／589ms。暖态时间线曾记录单次样式重算85–101ms、涉及约2万个样式元素；当前共享绘制按每个文字来源限定`:where`规则，保持逐字素、240ms渐显、18ms普通间隔及420ms整批上限。StaticRange与同Document先读色后绘制也保持原完整Text／选区，不通过降载、分组渐显或修改后台节流取得结果。相关单机微基准的两次阴性结果不足以代表Native结构，最终修复以原实际窗口对照为依据。
 
-缓存仍沿原8项预算和完整成本扫描准入。实际保留链定位到旧渲染闭包捎带旧entries Map及空portal，entry回调改为只捕获原retire函数、准确key和entry。检查点按准确root、唯一container和唯一TICK核已拥有的追加正文；结构节点从483到672（增189，原400限额），监听器970到968（原30限额），没有排除未知或重复树、扩大缓存或丢弃正文。原始失败、暖态trace、API分步记录、阴性微基准与通过日志保留在本轮该组原始材料及对应隔离测试证据中；完整全仓结果由当前整体runner记录，局部通过不覆盖未取得的发布／平台资格。本机原始证据已缺失。
+[会话缓存](../../../packages/ui/src/desktop/ConversationCache.tsx)按完整成本决定保留哪些页面。每个条目的变化回调只引用该条目、键和回收函数，避免间接保留整个旧目录和已移除的容器。
 
 本轮相关原caller／recovery、context／compression、grants／models／drafts／sessions、extensions／Job输出／bundled Files、交互／问卷／历史／恢复／reasoning、Provider／实时权限及协作窗口，均通过原完整文件定向回归。夹具沿实际菜单明确选模型、准确冻结binding、同隔离HOME与fresh权限观察；保原完整字节／SHA、准确scope和ID、冷查回零业务重放、终态和lease／所属进程清理，未新增普通客户端诊断入口。Native产品与共享UI的本轮实现说明在本文和[UI owner](../../../packages/ui/README.md#markdown-消息内容)，历史日期的验证记录保留原事实。
 
@@ -692,7 +694,7 @@ Message Scroller 在已读长历史中挂载当前视口及前后各约一屏，
 
 2026-11-18，M4 Pro 上的生产 Electron 44.3 隔离夹具从点击测到合成器首个可读帧，180 轮由 599 ms 降至 225 ms，600 轮由 1,848 ms 降至 576 ms。构建 600 轮时再次选择小会话，点击排队由 1,749 ms 降至 8 ms，新目标在这次点击后 27 ms 可读。小会话缓存命中的 100 次切换 P95 为 31.22 ms。[真实 Service 与 SQLite 回归](../test/isolated/native-history-electron.test.ts)另核对 5,051 条历史、超长回复分段阅读、迟到分页和两次物理断线后的恢复。本机原始证据已缺失。
 
-[双活动会话 Electron 回归](../test/isolated/native-multi-session-stream-electron.test.ts)使用普通构建、真实 Service 与 SQLite，以及两个持续输出的本机模型流。B 展开单条思考后切到 A，再返回 B，观察原思考随两次文件读取变为多步过程。A 同时展开思考和失败工具，回复继续输出时追加公开思考并保留选区。回归在另一条思考读取尚未返回时切到静态会话，再与 B 快速互切，核对详情、代码块、表格、草稿和阅读位置。最后让 B 在后台先完成，核对两条最终回复和原模型调用次数。
+[双活动会话 Electron 回归](../test/isolated/native-multi-session-stream-electron.test.ts)使用普通构建、真实 Service 与 SQLite，以及两个持续输出的本机模型流。B 展开单条思考后切到 A，再返回 B，观察原思考随两次文件读取变为多步过程。A 同时展开思考和失败工具，回复继续输出时追加公开思考并保留选区。回归在另一条思考读取尚未返回时切到静态会话，再与 B 快速互切，核对详情、代码块、表格、草稿和阅读位置。最后让 B 在后台先完成，核对两条最终回复和原模型调用次数。 [切换驱动](../test/live-session-switch.fixture.ts)分别核对已挂载正文的完整顺序与滚动到末尾的实际显示。长回复的离屏段落可由 Chromium 延迟绘制，单独读取 `innerText` 会漏掉这些段落。
 
 思考展开期间，内联思考和长思考都按原消息的思考字节数补读。只有回复正文增长时沿用已显示的思考，同一模型后来追加思考时原位更新。旧 Service 省略内联字节数时按该消息的变更补读。读取期间积累的更新合并为一次最新补读，切走、收起或失去读取资格即撤销原读取。双活动会话回归核对实际 Model 输出请求次数，并将两条最终回复中的片段逐一与对应输出端比对。
 

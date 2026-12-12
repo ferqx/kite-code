@@ -1232,13 +1232,7 @@ export function useMessagePresentation(
           row.systemKind !== 'turn_timing' &&
           row.systemKind !== 'turn_terminal'),
     )
-      ? [
-          ...sharedHistoryFacts,
-          editBlockReason,
-          canForkMessage,
-          plainPrefix,
-          ...outputFiles.plainTurnFacts,
-        ]
+      ? [...sharedHistoryFacts, canForkMessage, plainPrefix, ...outputFiles.plainTurnFacts]
       : undefined;
   const historyEntryFacts: NonNullable<SessionPageProps['historyEntryFacts']> = (rows, turnId) => {
     return [
@@ -1254,9 +1248,10 @@ export function useMessagePresentation(
             forkToQuery(row.id)?.intent.commandId,
           );
         if (row.role === 'user' && editableUserMessage(original)) {
-          facts.push(editBlockReason, editorScope?.sessionId, !!messageEditor.draft);
+          facts.push(editorScope?.sessionId, !!messageEditor.draft);
           if (isEditingMessage(row.id))
             facts.push(
+              editBlockReason,
               messageEditor.draft,
               messageEditor.busy,
               confirmedNextModel?.modelId,

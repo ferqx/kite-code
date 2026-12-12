@@ -67,7 +67,6 @@ export function useDesktopNavigation(
     showOperationMessage,
     showInputError,
     setSending,
-    setReplyPreparation,
     bridge,
     setFirstSubmission,
     historyObservation,
@@ -224,7 +223,6 @@ export function useDesktopNavigation(
         if (code !== 'native_selection_changed')
           showInputError(nativeInputErrorText('failed', code));
       } finally {
-        setReplyPreparation((reply) => (reply?.submitted ? reply : undefined));
         setSending(false);
       }
     }, requiresHistory);

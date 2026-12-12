@@ -7,7 +7,7 @@ import {
   outputLibraryFileKey,
   SessionPage,
 } from '@kite-ai/ui/desktop';
-import { Fragment } from 'react';
+import { createContext, Fragment } from 'react';
 import { BrowserAnnotationCards } from '../browser-annotation-cards';
 import { inputImageCount } from '../input-images-bridge';
 import { editableUserMessage } from '../message-edit';
@@ -37,6 +37,9 @@ import type { useFirstSubmission } from './use-first-submission';
 import type { useMessagePresentation } from './use-message-presentation';
 import type { useSessionSelection } from './use-session-selection';
 import type { useTranscript } from './use-transcript';
+
+// A live Run can block edits without invalidating saved message bodies and attachments.
+const EditBlockReason = createContext<string | undefined>(undefined);
 
 export function renderSessionPage(
   desktopState: ReturnType<typeof useDesktopState>,
@@ -544,15 +547,19 @@ export function renderSessionPage(
         return (
           <>
             {editableUserMessage(message) && (
-              <MessageEditButton
-                blocked={!!messageEditor.draft || !!editBlockReason}
-                onClick={(event) => {
-                  if (messageEditor.draft)
-                    showOperationMessage('请先发送或取消当前正在编辑的消息。');
-                  else if (editBlockReason) showOperationMessage(editBlockReason);
-                  else messageEditor.open(message, editorScope, event.currentTarget);
-                }}
-              />
+              <EditBlockReason.Consumer>
+                {(reason) => (
+                  <MessageEditButton
+                    blocked={!!messageEditor.draft || !!reason}
+                    onClick={(event) => {
+                      if (messageEditor.draft)
+                        showOperationMessage('请先发送或取消当前正在编辑的消息。');
+                      else if (reason) showOperationMessage(reason);
+                      else messageEditor.open(message, editorScope, event.currentTarget);
+                    }}
+                  />
+                )}
+              </EditBlockReason.Consumer>
             )}
             {canForkMessage && canForkReply(model, message) && (
               <MessageForkButton
@@ -1720,5 +1727,9 @@ export function renderSessionPage(
       }
     />
   );
-  return { sessionPage };
+  return {
+    sessionPage: (
+      <EditBlockReason.Provider value={editBlockReason}>{sessionPage}</EditBlockReason.Provider>
+    ),
+  };
 }

@@ -88,7 +88,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 [SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让首发行在正文准备期间取得唯一导航高亮，同时显示宿主提供的会话标题。宿主提供 `SessionSummary.pendingFirstSend` 时，侧栏展开所属项目并将临时行放在顶部，导航和管理动作在正式目录接管后才可用。两阶段用同一 Session ID 保留原行。正文的 `selected`、输入节点和操作准入继续由原链路控制。首次目录与回执的过程验证见[Desktop owner](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)。
 
-宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。可见运行中的会话行通过同一个文档动画时间轴同步转圈。重新显示和列表重排触发的动画启动都接回同一相位。减少动效设置沿原样式。 [侧栏浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)
+宿主可以通过 `pendingSessionMutationIds` 标记当前目录内有待确认写入的会话。侧栏按会话行禁用管理菜单，导航仍可用。可见运行中的会话行通过同一个文档动画时间轴同步转圈。[侧栏](src/desktop/Sidebar.tsx)在列表提交布局和指针移出时同步可见圆环，避免重排或结束悬停后的首帧从零开始。减少动效设置沿原样式。 [侧栏浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)
 
 [Conversation](src/desktop/Conversation.tsx) 允许宿主在首轮尚无 Run 时显示本地准备状态，使用同一原提交的展示键过渡到核实后的 Run。状态行位于所属轮次，接收宿主的模型派发事实，正文和已有过程按原顺序显示。自动打开的实时过程直接使用完整高度，用户手动展开已结束的过程时仍播放过渡。若完成的 Run 仍对应尚未更新的流式正文，已显示的过程和正文保留至最终消息接管，轮次完成状态即时生效。业务事实和实窗验证见 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。
 
@@ -182,7 +182,7 @@ Desktop入口导出现有[Popover](src/desktop/components/ui/popover.tsx)的 Roo
 
 [Conversation](src/desktop/Conversation.tsx)的 `.message-meta` 将复制与时间放在正文下方同一行，用户消息反向排列为时间在左、复制在右。渲染按真实位置区分独立消息、Turn 过程和轮次结果。首条输入、用户引导及符合复制资格的最终回复使用信息栏。过程内的非用户正文和子 Agent 结果通知没有信息栏，也不为它留空。点击复制直接写入原文。信息栏使用 `user-select: none`，聊天全选寻找正文端点时同样排除它。[时间格式](src/desktop/message-time.ts)只接宿主 `Message.createdAtMs`，按本地日历区分当天、昨天、本年日期和其他年份；不以24小时差推断昨天，完整 `time` 语义保留 ISO instant、秒与原时刻 UTC 偏移。悬停／聚焦消息重新计算日期标签；缺失或无效时间保持未知，不调用当前时间补造来源。格式回归见[日期边界](test/desktop-message-time.test.ts)，复制与全选回归沿原[消息复制文件](test/isolated/desktop-message-copy.test.tsx)。
 
-桌面轮次的正文可先于 Run 终态保存。回复的信息栏随最终回复资格一起显示，正文先保存时悬停也不会提前出现单独的时间。最新最终回复的信息栏默认可见。[浏览器回归](../../apps/desktop/test/history-isolation-browser.fixture.ts)分开投递这两个状态。
+桌面轮次的正文可先于 Run 终态保存。回复的信息栏随最终回复资格一起显示，正文先保存时悬停也不会提前出现单独的时间。最新最终回复的信息栏默认可见。[浏览器回归](../../apps/desktop/test/history-isolation-browser.fixture.ts)分开投递这两个状态，并在新一轮输出期间核对旧消息、工具和附件列表的渲染次数。编辑按钮独立更新禁用状态，迟到的文件只更新所属轮次。
 
 2026-10-23，macOS／Bun1.4.2：消息复制、轮次过程、Agent 邮件与 Native transcript DOM 四个完整文件31项／1800断言通过，UI／Desktop typecheck、格式及边界检查通过。实际 SessionPage／Conversation 与生产编译 CSS 在隔离浏览器的深浅主题、1280／390px四组场景中逐步核悬停、聚焦、流式到完成、折叠展开及冷重挂；原信息栏28px高度与38px预留可复现，修复后过程中间正文和 Agent 邮件不生成信息栏，首条输入、引导及最终回复通过浏览器 Clipboard API 写入和读回的原文一致。268条布局／复制观察和补充长历史136条观察没有额外信息栏误现、横向溢出或页面错误；上翻阅读期间追加和完成均保持400px位置。夹具不读取用户 Store、不启用生产诊断；未重验完整安装版 Electron 或 Native 系统剪贴板。本机原始证据已缺失。
 
@@ -395,7 +395,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 会话工具、思考和轮次详情共用按展开状态挂载的内容。首开和恢复只为实际展开的内容建立 DOM，避免挂载时同步查询折叠动画样式。触发器关联同一内容 ID。打开短会话中的工具时保存当时的阅读位置，后续正文首次撑满视口也保持原位置，用户回到底部可恢复跟随。 [折叠内容](src/desktop/DeferredProcessContent.tsx) · [桌面回归](test/isolated/desktop-deferred-process.test.tsx)
 
-历史边界变化和 [输出文件卡](src/desktop/OutputFiles.tsx) 增减在各自的布局提交中校正阅读视口。尺寸观察负责其他布局变化，例如媒体加载和折叠展开时的高度变化。
+[阅读位置](src/desktop/conversation-window.ts)优先跟随视口顶部正在阅读的内容。顶部落在处理过程时，思考详情随后补齐也保持该过程的位置。顶部落在正文时，按原消息身份恢复。[滚动处理](src/desktop/conversation/use-conversation-state.tsx)让尚未投递的手动滚动先确定新位置，避免尺寸观察或流式更新抢先写回旧位置。首屏测量结束后，[输出文件卡](src/desktop/OutputFiles.tsx)只在自身数量发生变化时请求校正。[锚点回归](test/isolated/desktop-conversation-window.test.ts) · [滚动回归](test/isolated/desktop-conversation-scroll.test.tsx)
 
 启用双向窗口的长会话按行身份维护实测高度，挂载当前视口与前后各约一屏。快速滚动沿运动方向再扩展约一屏，原生滑块越过已挂载范围时同步补齐。宽度变化后旧行高暂供离屏区估算，挂载后按小数像素重测。后到的输出附件改变原行高度，手动阅读继续使用附件出现前的消息锚点，已经贴底的视口随新高度贴底。聚焦行及文本选区覆盖的行保留在树中。已有思维链的折叠容器在后续步骤暂未核实期间继续使用原开合状态。[行高与锚点](src/desktop/conversation-window.ts) · [思维链](src/desktop/ConversationTrace.tsx)
 
@@ -455,7 +455,7 @@ Native 的 SessionPage 传入 `preserveReadingAnchor`，让 Conversation 在一�
 
 消息元素沿稳定身份和相对视口偏移恢复阅读位置，覆盖同会话更新和缓存重开。未保留整页 DOM 的长历史在本窗口已有完整布局测量时，先挂载阅读位置周围的真实消息，随后分批补齐同一个滚动区。测量复用要求原阅读范围、消息顺序、列宽及设备像素比匹配。无法核对时沿用完整布局。跨段定位会先挂载目标内容，键盘遍历与全选会补齐原有正文范围。折叠详情继续按需读取。 [范围计算](src/desktop/conversation-window.ts) · [会话恢复回归](test/isolated/desktop-conversation-window-dom.test.tsx)
 
-[DeferredProcessContent](src/desktop/DeferredProcessContent.tsx)使默认折叠的turn过程和[ToolActivity](src/desktop/ToolActivity.tsx)聚合明细在首次展开时才调用内部投影工厂。冷关闭不创建Content，展开后继续使用原Radix退出动画及卸载；关闭动画期间采用当前事实，不冻结旧身份或factory。原来关闭的Radix内容本就不挂载reader，本次减少的是提前构造明细和空Content的工作；不改变读取、审批、复制与恢复资格。
+[DeferredProcessContent](src/desktop/DeferredProcessContent.tsx)在首次展开时才创建轮次过程和[工具组](src/desktop/ToolActivity.tsx)的明细。单行变为默认折叠的组时只显示摘要，避免收起动画短暂显示未打开的内容。已经展开的步骤保留原节点。用户手动收起时，明细在退出动画期间继续更新，动画结束后卸载。[挂载回归](test/isolated/desktop-deferred-process.test.tsx) · [窗口逐帧回归](../../apps/desktop/test/isolated/native-reasoning-render-electron.test.ts)
 
 主消息区使用上述原生viewport，会话中的嵌套详情由ScrollArea的原生分支承载。CodeBlock的header／footer间距选择器限定在同一个块内，避免外层`group:has()`使追加消息反复失效整棵turn样式树；默认及small尺寸的间距和现有Shell／Markdown覆盖规则保持。成本登记以不可变token区分同resource的新旧登记，迟到注销不能删除新登记或owner释放责任；DOM缓存预算和完整成本测量准入不变。缓存entry变更回调在渲染闭包外构造，只捕获原retire函数、准确key和entry，避免仍在缓存的entry经共享闭包保留旧entries Map及已退役的空portal；保留原成本扫描、暂停、释放与所属scope核验。
 

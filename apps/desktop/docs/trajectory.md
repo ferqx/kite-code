@@ -133,7 +133,7 @@ macOS arm64／Bun1.4.4／Chrome156.0.8078.81，当前生产编译制品通过`bu
 
 [分型详情](../../../packages/ui/src/desktop/trajectory/TrajectoryDetails.tsx)按节点选择概述／预览，Tool使用概述／参数／结果；系统、消息和思考使用各自专属Tab，没有通用生命周期列表，原事件／phase／修订继续保存。普通操作概述与筛选使用轻量索引；系统、输入上下文、思考与输出切片在各自阶段Tab读取准确event/ref/contentVersion，其他材料按预览、参数和结果读取。所有节点均无原始内容入口，底层原事件及获准公开材料继续保存和沿原导出规则使用；不开放私有reasoning、权限、transport或任意私有payload；原正式model_output已保存且获准公开的reasoning在Agent loop思考详情直接可读，压缩预览抑制reasoning。结构分组不合成整组输入／输出；Tool接纳、Job终态与child返回保持独立。
 
-[材料owner](../src/trajectory-materials.ts)在同一所选材料集合内管理有界读取，绑定generation、来源scope、fixed upper、cursor、展示行／原观察、Tab、ref／版本及请求epoch。A→B→A、切Tab／来源、隐藏／关闭与权限变化清理旧结果、取消原读取并关闭准确lease；迟到open也沿原资源关闭。分块仍核连续offset、总长和view SHA。换筛选不替换原选择／版本时不重开材料；浏览器document隐藏同样释放当前读取。旧游标不使用普通正文reader的latest放宽。
+[材料读取](../src/trajectory-materials.ts)按来源、快照上界、事件、页签、材料版本和本次请求核实身份。详情选择变化时先更新目标，再启动读取，恢复授权不会打开上一个目标。关联子会话失去授权时，当帧撤下正文和加载占位，取消读取并关闭原租约。迟到的打开结果也要关闭。其他子会话变化不影响仍有资格的缓存。切换来源、隐藏页面或关闭面板会释放读取。分块检查连续偏移、总长和内容摘要，旧游标保持原上界。[关联范围回归](../test/isolated/trajectory-related-dom.test.tsx) · [材料回归](../test/isolated/trajectory-materials-dom.test.tsx)
 
 [材料解码](../src/trajectory-evidence-view.ts)消费受限公开DTO。`tool_input`为原Tool执行请求JSON，空对象、null、缺封存和不可读分别表示；历史Reader不读今天intent或相邻Model补参数。工具结果按原definition／version确定的白名单presentation复用只读结果视图；Files原差异、Shell保留输出／gap、浏览器与PDF正式图片只沿原Artifact读取，不按路径或URL重新获取。旧材料缺少typed字段时仍用原公开文本／JSON回退，不按工具名猜成功或媒体。
 

@@ -124,6 +124,7 @@ test('native Conversation follows, restores manual reading and retires its obser
     text = 'stream text',
     initialPresentationPending = false,
     settled = false,
+    preserveReadingAnchor = false,
   ) =>
     act(async () =>
       root.render(
@@ -133,6 +134,7 @@ test('native Conversation follows, restores manual reading and retires its obser
             guidance ? guidedMessages(text) : [{ id: 'message', role: 'assistant', text, settled }]
           }
           initialReading={initialReading}
+          preserveReadingAnchor={preserveReadingAnchor}
           turnActivity={
             guidance && !terminal ? { turnId: 'original-run', status: 'running' } : undefined
           }
@@ -309,6 +311,27 @@ test('native Conversation follows, restores manual reading and retires its obser
     expect(host.querySelectorAll('.message')).toHaveLength(0);
     expect(!!host.querySelector('.conversation-loading')).toBe(true);
     await act(async () => root.render(null));
+
+    // The browser may resize content after scrolling but before dispatching the event.
+    await render(2, 'manual reading', false, false, true);
+    const manual = host.querySelector<HTMLElement>('.conversation-viewport')!;
+    Object.defineProperties(manual, {
+      scrollHeight: { value: 1500 },
+      clientHeight: { value: 500 },
+    });
+    manual.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 600, 500);
+    const entry = manual.querySelector<HTMLElement>('[data-conversation-entry-key]')!;
+    entry.getBoundingClientRect = () => new dom.window.DOMRect(0, -manual.scrollTop, 600, 1500);
+    manual.scrollTop = 60;
+    await act(async () => manual.dispatchEvent(new dom.window.Event('scroll')));
+    manual.scrollTop = 120;
+    resize(manual);
+    await render(2, 'manual reading with new text', false, false, true);
+    expect(manual.scrollTop).toBe(120);
+    await act(async () => manual.dispatchEvent(new dom.window.Event('scroll')));
+    await act(async () => root.render(null));
+    expect(saved).toMatchObject({ follow: false, top: 120 });
+
     for (let index = 1; index <= 100; index++) {
       await render(index);
       const node = host.querySelector<HTMLDivElement>('.conversation-viewport')!;

@@ -510,6 +510,7 @@ export function useDesktopWorkspace(
     state &&
     !state.callerUnavailable &&
     !state.backgroundUnavailable &&
+    !frame.selectionForDisplayOnly &&
     selection &&
     !selection.session.parentSessionId &&
     !selectionHandoff &&

@@ -46,7 +46,7 @@
 
 同一准确 scope 的普通 View／历史校准保留已观察队列的 DOM 和全文悬浮层，只暂停编辑、删除和调序；重新核实时不靠卸载组件重置展示。真实观察失败仍显示错误并禁写；切换 Store、会话或读取代次不复用旧队列。
 
-[Composer 队列](../../../packages/ui/src/desktop/QueuedMessages.tsx)位于输入框同一外框顶部，单行 Markdown 与全文 Tooltip、常显拖柄／编辑／删除、拖拽与 Alt+↑／↓均受宿主控制。编辑先对已观察原 ID 精确 `input.withdraw`，只有核原 Command 的 applied／`input_withdrawn`、target、subject、request digest 和当前 scope 后才返回 Main 保留的原文，填入普通草稿并聚焦；用户自行重新发送，没有特殊编辑态、取消或自动放回。删除同样只撤回 pending 输入；已消费竞争刷新，不取消活动 Run。图片／文件或 extensionInputs／selectedSkills 不能无损转为普通 draft 时禁编辑，附件 only 行用展示占位，保删除和完整集合调序。
+[队列](../../../packages/ui/src/desktop/QueuedMessages.tsx)显示在输入框上方，支持拖动和 Alt+↑／↓ 调序。编辑时 Main 撤回选中的待处理输入，核对原命令、目标、主体、摘要和当前会话，并确认收到 `applied` 与 `input_withdrawn` 后才将原文交给草稿。用户自行重新发送。删除保留当前草稿。输入已被消费时刷新队列，活动轮次继续执行。
 
 [queue journal](../electron/native-input-queue-journal.ts)沿 [private-data](../electron/private-data.ts)懒迁移 DB11 `input_queue_intents`，保存 Main 分配的原操作 ID、闭合 request、scope、subject、digest 与编辑原文。首次 POST 前持久提交；未知／冷记录只 GET 原 ID，不重发。read 恢复未决元数据和已 applied 未交付编辑，但不自动回填；显式 lookup 核实后返回原文，renderer 成功填入普通输入框后以 `input.queue.ack` 标记交付，之后不再提示或返回旧文。草稿沿原普通编辑／显式保存合同，不将交付 ack 当作草稿已落盘。128行／16MiB局部容量不裁未决或未交付编辑，已交付终态记录有界剪裁。切会话、Store、代次或关闭撤销原读取，晚到结果只记账，不向替换视图回填。
 
@@ -56,13 +56,13 @@
 
 [运行中权限窗口](../test/isolated/native-live-permissions-bundle.test.ts)用原派发 ID、子目标和完整报告确认子任务完成。新轮次等待宿主投递完成通知。已封存的旧轮次见[协作工具契约](../../../packages/agent/src/extensions/task/README.md#完成通知与观察)。
 
-早期窗口验证覆盖显式编辑、撤回和冷重开。当前[输入意图](../src/native-input.ts)会附带规划设置，[主进程队列](../electron/native-input-queue.ts)对含扩展输入的消息禁用纯文本编辑。macOS 实窗回归中的排队消息可以调序和删除，但在取回原文时编辑按钮不可用。该场景仍保留[编辑与重新发送断言](../test/native-live-permissions-electron.fixture.ts)，先前的通过记录不代表当前路径已通过。
+[普通发送](../src/native-input.ts)携带的默认规划标记 `builtin.planning@1`（`mode: revision`）可由重新发送还原。[主进程](../electron/native-input-queue.ts)沿用[队列输入判定](../../../packages/agent/src/business/planning/queued-input.ts)，仅允许空扩展或这一项准确标记。携带显式计划、已选技能、未知扩展或附件的输入不能通过纯文本编辑。附件仍可随原输入引导、调序或删除。[单测](../test/native-input-queue.test.ts)覆盖保护条件，[Electron 回归](../test/native-live-permissions-electron.fixture.ts)核对取回原文和重新发送。
 
 取舍和未采用方案见[紧凑审批与队列决定](../../../.agents/notes/implemented/feature/2026-10-22-native-approval-input-queue.md)。
 
 直接历史只沿当前已观察 Message 的准确原 Execution 读取；Fork／Include 的封存 `originMessage` 不取得来源 Execution 后来的审批。原外部 Store／恢复边界继续适用。观察是现有响应的可选字段，不改持久格式，不公开私有审查正文或上下文；审批事实也不让未知工具版本进入旧结果分类。具体取舍见[审批观察决定](../../../.agents/notes/implemented/architecture/2026-10-09-native-approval-observations.md)。
 
-[Core 授权测试](../../../packages/agent/test/isolated/execution/authorization-check.test.ts)、[真实 HTTP／Client](../../../tests/isolated/unified-agent/client-interactions.test.ts)、[Main](../test/native-tool-messages.test.ts)和[原组件 DOM](../test/isolated/native-approval-dom.test.tsx)分别核原授权门禁、公开字段、封存隔离及完整请求与标签；[源码外默认窗口](../test/isolated/native-bundle.test.ts)核首次和冷读的原人工审批及已保存标签，[计划窗口](../test/isolated/native-plan-review-bundle.test.ts)核独立审批与大请求。实际结果归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原审批面板与授权观察)。原记录阅读见[交互历史](#原交互记录只读历史)，当前 Store 的 Auto 窗口与原输入区控制见下一节；全部封存／恢复组合及整片独立审查仍待核对，本节不代表完整 PC 退出。
+[Core 授权](../../../packages/agent/test/isolated/execution/authorization-check.test.ts)、[HTTP 与 Client](../../../tests/isolated/unified-agent/client-interactions.test.ts)、[Main](../test/native-tool-messages.test.ts)和[审批卡](../test/isolated/native-approval-dom.test.tsx)分别验证权限判断、公开字段、封存隔离与原申请展示。[打包窗口](../test/isolated/native-bundle.test.ts)覆盖人工批准和 Auto 决定的冷读，[计划窗口](../test/isolated/native-plan-review-bundle.test.ts)核对计划答复和实际工具执行的独立记录。详见[交互历史](#原交互记录只读历史)与[权限规则](../../../docs/handbook/features/tools-and-approvals.md)。
 
 ## 原会话输入区权限与停止
 

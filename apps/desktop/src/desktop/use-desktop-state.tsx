@@ -185,6 +185,7 @@ export function useDesktopState(
     models?: NativePreparedModels;
     preparation: boolean;
     pendingSessionId?: string;
+    selectionForDisplayOnly?: boolean;
     preview?: CachedComposer;
   }>({ draft: '', preparation: false });
   const { state, models: preparedModels } = frame;
@@ -799,7 +800,6 @@ export function useDesktopState(
     commandId: string;
     scope: string;
     generation: number;
-    submitted?: true;
   }>();
   const firstWorktreeOwnsPreparation =
     !!firstSubmission?.worktree &&

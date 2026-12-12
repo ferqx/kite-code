@@ -5,7 +5,7 @@ import { act } from 'react';
 import { nativeToolMessageFact } from '../../../electron/tool-message-fact';
 import { NativeToolMessages } from '../../../electron/tool-messages';
 import type { NativeBridge, NativeRequest, NativeSelection } from '../../../src/native-bridge';
-import type { NativeToolMessageFact } from '../../../src/tool-messages-bridge';
+import type { NativeToolExecution, NativeToolMessageFact } from '../../../src/tool-messages-bridge';
 import {
   Conversation,
   desktopToolMessage,
@@ -30,7 +30,7 @@ export function registerCollaborationTests() {
     const command = 'printf one && printf two';
     function receipt(
       seq: number,
-      status: 'dispatching' | 'running' | 'failed',
+      status: 'planned' | 'dispatching' | 'running' | 'failed',
       output: string,
       start: number | undefined,
       end: number,
@@ -128,12 +128,26 @@ export function registerCollaborationTests() {
     const starter = receipt(1, 'dispatching', '', undefined, 0);
     const running = receipt(2, 'running', 'one\n', 0, 1);
     const failed = receipt(3, 'failed', 'two\n', 1, 2, true);
-    const project = (receipts: ReturnType<typeof receipt>[]) => {
+    const project = (receipts: ReturnType<typeof receipt>[], job?: NativeToolExecution) => {
       const messages = receipts.map(({ message }) => message);
       return desktopTranscript({
         storeId: 'store',
         sessionId: 's',
-        runs: [],
+        runs: job
+          ? [
+              {
+                id: 'run',
+                originStoreId: 'store',
+                sessionId: 's',
+                status: 'running',
+                isActive: true,
+                createdAt: 1,
+                finishedAt: null,
+                reason: null,
+              },
+            ]
+          : [],
+        executions: job ? [job] : [],
         messages,
         tools: receipts.map(({ execution, message }) => {
           const fact = nativeToolMessageFact({ execution, message, messages, sessionId: 's' })!;
@@ -162,6 +176,31 @@ export function registerCollaborationTests() {
       return messages;
     };
     try {
+      const planned = receipt(1, 'planned', '', undefined, 0);
+      const job: NativeToolExecution = {
+        id: 'job',
+        sessionId: 's',
+        originStoreId: 'store',
+        runId: null,
+        parentExecutionId: 'starter',
+        kind: 'job',
+        definitionId: 'shell.command',
+        definitionVersion: '1',
+        status: 'running',
+        authorization: { dispatched: true },
+        resultRevision: '0',
+        cancelRequestedAt: null,
+      };
+      const state = (observed?: NativeToolExecution) =>
+        project([planned], observed).find((row) => row.id === 'starter')?.shell?.jobStatus;
+      expect(state()).toBe('planned');
+      expect(state({ ...job, sessionId: 'other' })).toBe('planned');
+      expect(state({ ...job, parentExecutionId: 'other' })).toBe('planned');
+      expect(state({ ...job, originStoreId: 'foreign' })).toBe('planned');
+      expect(state({ ...job, status: 'planned' })).toBe('planned');
+      expect(state({ ...job, authorization: { dispatched: false } })).toBe('planned');
+      expect(state({ ...job, authorization: undefined })).toBe('running');
+      expect(state(job)).toBe('running');
       expect((await render([starter]))[0]?.shell?.jobStatus).toBe('dispatching');
       const row = f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
       await act(async () => row.click());

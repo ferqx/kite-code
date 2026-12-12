@@ -75,6 +75,56 @@ export function registerHistoryTests() {
     }
   });
 
+  test('an interrupted Shell reports its unknown outcome only during the affected reading', async () => {
+    const f = fixture();
+    const draw = (failureNoticesSince: number) =>
+      act(async () =>
+        f.root.render(
+          <Conversation
+            {...desktopTranscript({
+              messages: [message('original-input', 'user', '1', '检查执行结果')],
+              runs: [{ ...run(), status: 'interrupted', reason: 'owner_lost' }],
+              executions: [
+                {
+                  id: 'shell',
+                  kind: 'tool',
+                  originStoreId: 'store',
+                  sessionId: 's',
+                  runId: 'r',
+                  definitionId: 'shell.execute',
+                  definitionVersion: '1',
+                  status: 'outcome_unknown',
+                  resultRevision: '1',
+                  cancelRequestedAt: null,
+                },
+              ],
+              tools: [],
+              storeId: 'store',
+              sessionId: 's',
+              failureNoticesSince,
+            })}
+            selected
+            connected
+            loading={false}
+            saveReading={() => {}}
+          />,
+        ),
+      );
+    try {
+      await draw(1000);
+      const warning = f.host.querySelectorAll('.turn-failure[aria-label="本轮执行已中断"]');
+      expect(warning).toHaveLength(1);
+      expect(warning[0]?.textContent).toContain('「运行命令」的执行结果待核实');
+      expect(warning[0]?.textContent).toContain('仍可发送新消息');
+      await act(async () => f.root.render(null));
+      await draw(3001);
+      expect(f.host.querySelector('.turn-failure')).toBeNull();
+      expect(f.host.querySelector('[data-message-id="original-input"]')).not.toBeNull();
+    } finally {
+      await f.close();
+    }
+  });
+
   test('private provider diagnostics remain private in live and restored retry rows', async () => {
     const { removeTemporaryDirectory, temporaryDirectory } = await import(
       '../../../../../tests/fixtures/test-filesystem'

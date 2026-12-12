@@ -291,6 +291,7 @@ export function useSessionSelection(
               : undefined;
           return {
             ...previousFrame,
+            selectionForDisplayOnly: true,
             state: {
               ...value,
               selection: retained ? { ...retained, viewLoading: true } : undefined,
@@ -317,6 +318,7 @@ export function useSessionSelection(
           // refreshed. Preserve its display and wait for a current observation to write.
           return {
             ...previousFrame,
+            selectionForDisplayOnly: true,
             state: {
               ...value,
               selection: {
@@ -344,6 +346,7 @@ export function useSessionSelection(
             : value.selection;
         return {
           ...previousFrame,
+          selectionForDisplayOnly: false,
           state: { ...value, selection: observedSelection },
           ...(preparedView && {
             ...preparedView,

@@ -197,18 +197,35 @@ try {
     overview().getByRole('article', { name: `后台执行 · ${id}`, exact: true });
   const log = (id: string) =>
     card(id).getByRole('region', { name: `子 Agent 完整日志 · ${id}`, exact: true });
+  async function assertCompleteLogBody(id: string) {
+    const bodies = log(id).locator('article .typeset');
+    const formatted = unicode.trimEnd();
+    const read = async () =>
+      (await bodies.allTextContents()).filter((text) => text === unicode || text === formatted);
+    // The verified plain body retains its final newline until the Markdown worker commits.
+    const first = await read();
+    assert.equal(
+      first.length,
+      1,
+      'exact complete original Unicode model output, no preview truncation',
+    );
+    if (first[0] === unicode) {
+      await until(
+        read,
+        (texts) => texts.length === 1 && texts[0] === formatted,
+        'complete Unicode body after Markdown preparation',
+      );
+      stage('complete_child_log_formatted', { id });
+    }
+    assert.equal(await log(id).getByRole('alert').count(), 0);
+  }
   async function fullLog(id: string) {
     await log(id).getByRole('button', { name: '读取完整子日志', exact: true }).click();
     await log(id)
       .getByText(/^已完整读取子会话日志。/)
       .waitFor();
     assert.ok((await log(id).innerText()).includes(`原会话 ${completed.childSessionId} 截至序号`));
-    const texts = await log(id).locator('article .typeset').allTextContents();
-    assert.ok(
-      texts.includes(unicode.trimEnd()),
-      'exact complete original Unicode model output, no preview truncation',
-    );
-    assert.equal(await log(id).getByRole('alert').count(), 0);
+    await assertCompleteLogBody(id);
   }
   const count = () =>
     fetch(`${control}/count`).then((response) => response.json()) as Promise<{
@@ -635,12 +652,7 @@ try {
   await log(completed.id)
     .getByText(/^已完整读取子会话日志。/)
     .waitFor();
-  assert.equal(await log(completed.id).getByRole('alert').count(), 0);
-  assert.ok(
-    (await log(completed.id).locator('article .typeset').allTextContents()).includes(
-      unicode.trimEnd(),
-    ),
-  );
+  await assertCompleteLogBody(completed.id);
   await overview().getByRole('button', { name: '刷新后台总览', exact: true }).click();
   await card(completed.id).waitFor();
   const coldPhysical = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);

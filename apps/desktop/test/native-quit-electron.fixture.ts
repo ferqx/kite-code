@@ -112,11 +112,49 @@ async function launch() {
     timeout: 10000,
   });
 }
+async function observeOwnedQuit(owner: NonNullable<typeof app>, servicePid: number) {
+  let quitEvents = '';
+  owner.process().stdout!.on('data', (chunk: Buffer) => {
+    quitEvents += chunk.toString();
+  });
+  await owner.evaluate(({ dialog, BaseWindow }, pid) => {
+    const record = (event: string, facts?: unknown) =>
+      process
+        .getBuiltinModule('node:fs')
+        .writeSync(1, `owned_quit_event:${JSON.stringify({ event, at: Date.now(), facts })}\n`);
+    type Child = { pid?: number; once(event: string, callback: () => void): void };
+    const owned = (process as unknown as { _getActiveHandles(): Child[] })
+      ._getActiveHandles()
+      .find((child) => child.pid === pid);
+    if (!owned) throw Error('owned_paired_child_unavailable');
+    owned.once('close', () => record('service-closed'));
+    BaseWindow.getAllWindows()[0]!.once('hide', () => record('window-hidden'));
+    BaseWindow.getAllWindows()[0]!.once('closed', () => record('window-closed'));
+    Reflect.set(globalThis, 'ownedRecordQuitEvent', record);
+    Reflect.set(globalThis, 'ownedQuitPromptCount', 0);
+    dialog.showMessageBox = (async () => {
+      Reflect.set(
+        globalThis,
+        'ownedQuitPromptCount',
+        Number(Reflect.get(globalThis, 'ownedQuitPromptCount')) + 1,
+      );
+      throw Error('explicit_quit_must_not_prompt');
+    }) as typeof dialog.showMessageBox;
+  }, servicePid);
+  await observeQuitPresentation(owner);
+  return () => quitEvents;
+}
+
+async function preparedWindow(owner: NonNullable<typeof app>) {
+  const page = await nativeRootPage(owner, 10000);
+  page.setDefaultTimeout(10000);
+  await page.getByRole('textbox', { name: '新对话草稿', exact: true, disabled: false }).waitFor();
+  await page.getByRole('button', { name: '项目', exact: true, disabled: false }).waitFor();
+  return page;
+}
 try {
   app = await launch();
-  const page = await nativeRootPage(app, 10000);
-  page.setDefaultTimeout(10000);
-  await page.locator('.session-header').waitFor();
+  const page = await preparedWindow(app);
   child = ownedChild(app.process().pid!);
   const count = await (await fetch(`${control}/count`)).text();
   assert.deepEqual(await locks(), { outer: true, inner: true });
@@ -154,36 +192,7 @@ try {
     visible: true,
   });
 
-  let quitEvents = '';
-  app.process().stdout!.on('data', (chunk: Buffer) => {
-    quitEvents += chunk.toString();
-  });
-  await app.evaluate(({ dialog, BaseWindow }, pid) => {
-    const record = (event: string, facts?: unknown) =>
-      process
-        .getBuiltinModule('node:fs')
-        .writeSync(1, `owned_quit_event:${JSON.stringify({ event, at: Date.now(), facts })}\n`);
-    type Child = { pid?: number; once(event: string, callback: () => void): void };
-    const owned = (process as unknown as { _getActiveHandles(): Child[] })
-      ._getActiveHandles()
-      .find((child) => child.pid === pid);
-    if (!owned) throw Error('owned_paired_child_unavailable');
-    Reflect.set(globalThis, 'ownedObservedPairedChild', owned);
-    owned.once('close', () => record('service-closed'));
-    BaseWindow.getAllWindows()[0]!.once('hide', () => record('window-hidden'));
-    BaseWindow.getAllWindows()[0]!.once('closed', () => record('window-closed'));
-    Reflect.set(globalThis, 'ownedRecordQuitEvent', record);
-    Reflect.set(globalThis, 'ownedQuitPromptCount', 0);
-    dialog.showMessageBox = (async () => {
-      Reflect.set(
-        globalThis,
-        'ownedQuitPromptCount',
-        Number(Reflect.get(globalThis, 'ownedQuitPromptCount')) + 1,
-      );
-      throw Error('explicit_quit_must_not_prompt');
-    }) as typeof dialog.showMessageBox;
-  }, child.pid);
-  await observeQuitPresentation(app);
+  const quitEvents = await observeOwnedQuit(app, child.pid);
   const stoppedProcesses = candidateProcesses();
   signalOwned('SIGSTOP');
   const quitProcess = app.process();
@@ -199,11 +208,11 @@ try {
     record('quit-returned');
   });
   await until(
-    async () => quitEvents.includes(quitPresentationPrefix),
+    async () => quitEvents().includes(quitPresentationPrefix),
     Math.max(0, committedAt + 1000 - Date.now()),
     'explicit quit did not hide the UI after its draft save barrier',
   );
-  const presentation = quitPresentation(quitEvents);
+  const presentation = quitPresentation(quitEvents());
   assert.equal(page.isClosed(), false, 'original renderer must remain alive for lease release');
   assert.ok(Date.now() - committedAt < 1000, 'explicit quit kept UI visible for one second');
   process.kill(quitProcess.pid!, 0);
@@ -260,7 +269,7 @@ try {
     'forced exit did not release both candidate locks within five seconds',
   );
   assert.ok(Date.now() - committedAt < 5000);
-  const events = quitEvents
+  const events = quitEvents()
     .split('\n')
     .filter((line) => line.startsWith('owned_quit_event:'))
     .map(
@@ -285,45 +294,10 @@ try {
   });
 
   app = await launch();
-  const normalPage = await nativeRootPage(app, 10000);
-  await normalPage.locator('.session-header').waitFor();
-  await until(
-    () => normalPage.getByRole('button', { name: '项目', exact: true }).isEnabled(),
-    10000,
-    'normal quit sample did not finish initial project preparation',
-  );
+  await preparedWindow(app);
   child = ownedChild(app.process().pid!);
   const normalProcesses = candidateProcesses();
-  let normalEvents = '';
-  app.process().stdout!.on('data', (chunk: Buffer) => {
-    normalEvents += chunk.toString();
-  });
-  await app.evaluate(({ dialog, BaseWindow }, pid) => {
-    const record = (event: string, facts?: unknown) =>
-      process
-        .getBuiltinModule('node:fs')
-        .writeSync(1, `owned_quit_event:${JSON.stringify({ event, at: Date.now(), facts })}\n`);
-    type Child = { pid?: number; once(event: string, callback: () => void): void };
-    const owned = (process as unknown as { _getActiveHandles(): Child[] })
-      ._getActiveHandles()
-      .find((child) => child.pid === pid);
-    if (!owned) throw Error('owned_paired_child_unavailable');
-    Reflect.set(globalThis, 'ownedObservedPairedChild', owned);
-    owned.once('close', () => record('service-closed'));
-    BaseWindow.getAllWindows()[0]!.once('hide', () => record('window-hidden'));
-    BaseWindow.getAllWindows()[0]!.once('closed', () => record('window-closed'));
-    Reflect.set(globalThis, 'ownedRecordQuitEvent', record);
-    Reflect.set(globalThis, 'ownedQuitPromptCount', 0);
-    dialog.showMessageBox = (async () => {
-      Reflect.set(
-        globalThis,
-        'ownedQuitPromptCount',
-        Number(Reflect.get(globalThis, 'ownedQuitPromptCount')) + 1,
-      );
-      throw Error('explicit_quit_must_not_prompt');
-    }) as typeof dialog.showMessageBox;
-  }, child.pid);
-  await observeQuitPresentation(app);
+  const readNormalEvents = await observeOwnedQuit(app, child.pid);
   const normalProcess = app.process();
   const normalExit = new Promise<number | null>((resolve) => normalProcess.once('close', resolve));
   const normalCommittedAt = Date.now();
@@ -338,23 +312,10 @@ try {
       record('quit-returned', { prompts: Reflect.get(globalThis, 'ownedQuitPromptCount') });
     }, 0);
   });
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  if (normalProcess.exitCode === null) {
-    const pending = await app.evaluate(() => {
-      const owned = Reflect.get(globalThis, 'ownedObservedPairedChild') as {
-        stdin: { writableEnded: boolean };
-        exitCode: number | null;
-        signalCode: string | null;
-      };
-      return {
-        serviceEofRequested: owned.stdin.writableEnded,
-        serviceExitCode: owned.exitCode,
-        serviceSignalCode: owned.signalCode,
-      };
-    });
-    stage('ordinary-cleanup-pending', { elapsedMs: Date.now() - normalCommittedAt, ...pending });
-  }
+  // Main can close its debugger before Node reports the process exit.
+  // Read the preinstalled event stream after close, when stdout is drained.
   const normalCode = await exitWithin(normalExit, normalCommittedAt);
+  const normalEvents = readNormalEvents();
   stage('normal-quit-observed', {
     exitCode: normalCode,
     elapsedMs: Date.now() - normalCommittedAt,
@@ -411,8 +372,7 @@ try {
   });
 
   app = await launch();
-  const failedPage = await nativeRootPage(app, 10000);
-  await failedPage.locator('.session-header').waitFor();
+  await preparedWindow(app);
   child = ownedChild(app.process().pid!);
   let failedEvents = '';
   app.process().stdout!.on('data', (chunk: Buffer) => {

@@ -343,6 +343,17 @@ export function useConversationState({
   // A manual disclosure may grow later when its body reader finishes.
   const traceDisclosure = useRef<ConversationScrollAnchor | boolean>(false);
   const writtenScrollTop = useRef<number | undefined>(undefined);
+  const restore = useRef(true);
+  // A layout commit or ResizeObserver can run after a manual scroll but before
+  // its scroll event. Let the event capture the new position and follow state.
+  const manualScrollPending = useCallback((element: HTMLElement) => {
+    const { top, follow, anchor } = reading.current;
+    if (restore.current || follow || anchor?.keepTailSpace) return false;
+    const actual = element.scrollTop;
+    if (Math.abs(actual - top) < 1) return false;
+    // Shrinking content can clamp the viewport before an anchor is restored.
+    return actual > top || actual < element.scrollHeight - element.clientHeight - 1;
+  }, []);
   const markerTargets = useRef<HTMLElement[]>([]);
   const jumpedMarker = useRef<string | undefined>(undefined);
   const [activeMarker, setActiveMarker] = useState<string>();
@@ -408,7 +419,6 @@ export function useConversationState({
         .map(([id]) => id),
     ),
   );
-  const restore = useRef(true);
   const [following, setFollowing] = useState(reading.current.follow);
   const [expanded, setExpanded] = useState(reading.current.expanded);
   const committedOpenTurns = useRef<readonly string[]>([]);
@@ -601,14 +611,17 @@ export function useConversationState({
     },
     [],
   );
+  // Opening measurements close over the incoming messages. Once presented,
+  // streaming updates must not invalidate every saved output list's context.
+  const measurePendingOpening = openingLayoutPending ? measureOpening : undefined;
   const synchronizeScroll = useCallback(() => {
     const element = viewport.current;
     if (!element?.isConnected || loading) return;
-    if (openingLayoutPending) {
-      measureOpening(element);
+    if (measurePendingOpening) {
+      measurePendingOpening(element);
       return;
     }
-    if (restore.current) return;
+    if (restore.current || manualScrollPending(element)) return;
     preserveOpenDisclosure(element);
     if (reading.current.follow) writeFollowing(element);
     else if (
@@ -624,8 +637,8 @@ export function useConversationState({
     else syncMessageNavigation(element);
   }, [
     loading,
-    measureOpening,
-    openingLayoutPending,
+    measurePendingOpening,
+    manualScrollPending,
     preserveOpenDisclosure,
     writeFollowing,
     writeScroll,
@@ -670,6 +683,7 @@ export function useConversationState({
       windowHistory &&
       (previous?.count !== messages.length || previous.first !== first || previous.last !== last);
     if (historyChanged) laidOutHistory.current = { count: messages.length, first, last };
+    if (manualScrollPending(element)) return;
     // The previous top puts the saved message near the active viewport before
     // reading its rect, even when the offscreen rows are still represented by space.
     if (restore.current && restoreRows && !reading.current.follow)
@@ -713,6 +727,7 @@ export function useConversationState({
   }, [
     expanded,
     loading,
+    manualScrollPending,
     messages,
     openingLayoutPending,
     preserveOpenDisclosure,
@@ -815,6 +830,7 @@ export function useConversationState({
     followingAnchor,
     synchronizeScroll,
     writtenScrollTop,
+    manualScrollPending,
     setShowAllHistory,
     measureOffscreenRows,
     emptyState,

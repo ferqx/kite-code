@@ -42,9 +42,18 @@ export const InitialConversationPresentationContext = createContext<
   (() => (() => void) | undefined) | undefined
 >(undefined);
 
-export function resumeConversation(content: ReactElement, resumeVersion: number) {
-  return cloneElement(content as ReactElement<ComponentProps<typeof Conversation>>, {
+export function resumeConversation(
+  content: ReactElement,
+  resumeVersion: number,
+  replaying: boolean,
+) {
+  const conversation = content as ReactElement<ComponentProps<typeof Conversation>>;
+  const { messages } = conversation.props;
+  return cloneElement(conversation, {
     resumeVersion,
+    ...(replaying && messages.some((message) => message.failure?.readingOnly)
+      ? { messages: messages.filter((message) => !message.failure?.readingOnly) }
+      : {}),
   });
 }
 

@@ -364,19 +364,17 @@ export class NativeToolPresentation {
       if (!keep.has(key) && this.started.delete(key)) snapshotDirty = true;
     // Preserve observed live tool order through receipt handoff. Archived
     // tools use their persisted positions, regardless of the page read order.
-    const positions: { key: string; indices: number[] }[] = [];
+    const positions: { key: string | undefined; indices: number[] }[] = [];
     groupNativeToolMessages(result).forEach((message, index) => {
-      if (
-        message.role !== 'tool' ||
-        !message.presentationGroupId ||
-        !this.liveOrder.has(message.presentationKey ?? message.id)
-      )
-        return;
-      if (positions.at(-1)?.key !== message.presentationGroupId)
-        positions.push({ key: message.presentationGroupId, indices: [] });
-      positions.at(-1)!.indices.push(index);
+      if (message.role !== 'tool') return;
+      // Even an archived tool from another turn separates the two live groups.
+      const key = message.presentationGroupId;
+      if (positions.at(-1)?.key !== key) positions.push({ key, indices: [] });
+      if (key && this.liveOrder.has(message.presentationKey ?? message.id))
+        positions.at(-1)!.indices.push(index);
     });
     for (const { indices } of positions) {
+      if (indices.length < 2) continue;
       const tools = indices
         .map((index) => result[index]!)
         .sort(

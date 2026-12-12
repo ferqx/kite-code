@@ -296,13 +296,23 @@ Worker只导入公开纯子路径 `@kite-ai/ui/desktop/markdown`；[共享构建
 
 资源采样在20／60／100轮先等实际HTTP body归零、两帧与微任务后再GC，heap分别15625972／15347028／16380200字节，最终再次settled GC为16302688字节；DOM477、监听器211、documents2均恒定。有限body读取最终active0、峰值1；主模型2次、子A/B各1次，导航没有重放任务。该负载未观察到资源累积异常；采样不直接证明Main私有lease Map为零，其关闭由单元／DOM持有读取回归核对，也不代表数百条子历史、任意超长冷读或其他平台资格。所有测量均由隔离runner／外部CDP完成，普通dev／prod无测试入口。
 
-[多根真实窗口压力](../test/isolated/native-multi-session-stream-electron.test.ts)和[driver](../test/native-multi-session-stream-electron.fixture.ts)将范围扩大到4根各3子：先核 `spawn_agent` 的准确 `task.spawn@1` Tool 与所属 carrier 真正派发、16个Model同时流式运行，再完成120次跨根／主子／子子切换，逐次核正文marker和私有草稿归属、活动更新、读取中断、零导航重放及准确根／child停止。夹具使用当前六工具的 prompt／task_name 输入，原角色、key 和 required 字段不进入模型目录。可信Host显式16个Model槽仅用于压力，生产默认仍4；Model输出由本机compatible SSE Provider提供，Service／SQLite／Runtime及普通sandbox窗口均真实运行。
+### 多会话压力回归
+
+[多会话窗口测试](../test/isolated/native-multi-session-stream-electron.test.ts)启动 4 个根会话，每个根会话通过 `spawn_agent` 派发 3 个子任务。夹具使用 `prompt` 和 `task_name`，核对 `task.spawn@1` 与原载体身份。本机受控模型通过 SSE 提供 16 条并发流，普通沙箱窗口、Service、SQLite 和 Runtime 实际运行。仅测试宿主启用 16 个模型槽，生产默认仍为 4 个。
+
+根会话与子会话之间切换 120 轮，逐次核对正文、草稿归属、活动更新和读取取消。切换不重复派发任务。停止操作仅影响指定的根任务树或子任务。
+
+[窗口驱动](../test/native-multi-session-stream-electron.fixture.ts)在第 20、60、120 轮切换及稳定后主动回收垃圾并采样。比较第 20 轮与稳定后的结果，渲染进程 JavaScript 堆增长须小于 16 MiB，额外结构节点增长小于 400，监听器增长小于 30。堆采样包含追加的有效内容。该上限只用于这组固定负载。运行时[页面缓存](../../../packages/ui/src/desktop/ConversationCache.tsx)按非活跃页面数量、估算字节和节点预算淘汰旧页面，后台任务继续执行。
+
+[结构节点统计](../test/native-stream-cache.fixture.ts)从 DOM 总数扣除当前文档，以及脱离文档的主、子会话缓存中可核实归属的 `TICK` 段落。Markdown 在相邻段落之间生成的单个换行文本节点，仅在两侧紧邻已核实的标记段落时计入正文。测试先从真实派发和轮次建立映射，再按原轮次或提交身份匹配容器。重复的会话树、重复段落、归属不明或串到其他会话的标记都会使测试失败。空容器、控件和其他节点仍计入结构预算。
 
 2026-10-19本轮未提交工作树沿上述原整文件复验：普通Model组1项5条Bun断言、35.11秒，保20次Provider、16条同时流和120次导航，937次有限读取最终active0、峰值2、主动取消17次，全局observe一条，导航长任务0。原混合Shell模式另1项5条Bun断言、47.40秒，16条Model流与16棵真实Shell树重叠30.131秒、32次Provider及120次导航保持；1284次有限读取最终active0、峰值2、主动取消114次，导航长任务0。根停止将16条流准确收束到12，另停单child剩11，原完整输出、资源与所有所属进程收尾断言通过。两组均保原190秒整例、160秒driver及所有阶段预算，未以较轻负载替代；历史测量仍按各自日期与环境解释。
 
 2026-10-15 production React制品完整通过：切换P50／P95为146／183ms，50ms以上长任务为0；944次有限正文／目录读取最终active0、峰值2、主动中断8次，全局SSE始终仅一条。settled GC三次heap为11.67／12.88／13.02MB，最后13.02MB；连接DOM随活动正文由357增至425，但脱离document的节点始终59，监听器227／227／228，没有再出现旧消息树累积。显式停止一根后16条模型流剩12，另停一child剩11，其余继续，正常结束后所属Service和Electron实际退出。此前99次长任务来自开发React制品及同步parser，两轮构建环境不同，不能把全部差异归因Worker。
 
-同一测试的私有 `KITE_NATIVE_MULTI_SHELL=1` 仅选择隔离runner负载，不进入普通renderer／Main构建。混合组沿Service的[同一真实Shell脚本与配置](../../service/test/isolated/multi-session-shell-load.shared.ts)为每根／子启动一个Shell，生产React窗口在16个Model、16个coalition Shell和16个真实sleep后代重叠30.004秒时完整完成120次切换：P50／P95为176／223ms，长任务0。普通页面核实际中文Shell工具与运行状态；完整stdout／stderr经原私有固定H读取协议核204条／462848字节、H204、UTF-8及gap0，held输出在换根时被abort而16个脚本仍运行。没有开启测试诊断菜单或新增普通完整输出入口。
+隔离测试设置 `KITE_NATIVE_MULTI_SHELL=1` 时，每个根会话和子会话还会通过 `exec_command` 显式请求后台任务。测试共用一个工作区，授权前先读取已有的信任设置，避免重复提交影响尚未派发的任务。[受控脚本](../../service/test/isolated/multi-session-shell-load.shared.ts)分别记录 16 个 Shell 及其子进程的 CPU 和输出。窗口按原命令与任务 ID 核对工具行和会话摘要。固定上界读取分别核对标准输出、标准错误、UTF-8 和缺口。切换时取消读取，任务仍应继续运行。测试参数只由隔离夹具使用。
+
+原混合组记录中，16 条模型流、16 个 Shell 和 16 个后代进程重叠 30.004 秒。120 轮切换 P50／P95 为 176／223 ms，长任务为 0。固定上界读取 204 条、462848 字节，无缺口。
 
 混合组1516次有限正文／目录／输出读取最终active0、峰值2、主动中断58次，全局observe仍一条；32次实际Model调用不因导航增加。GC后三次heap为12.02／12.73／12.89MB、最终12.77MB，连接节点随正文增长425→503，脱离document节点59和监听器236恒定。根停止准确结束所属4条Model与4棵Shell树，另一个child停止只结束自身Model与Shell，其余11组继续tick／输出；显式finish后全部剩余Run及观察到的OS PID结束，Service与Electron实际退出。
 
@@ -428,7 +438,7 @@ ANGLE Metal同期123.22→15.59MiB、Skia资源4.79MiB→4096字节，SharedImag
 
 [Main/IPC 与原 journal 测试](../test/native-background.test.ts)、[实际 DOM](../test/native-background-panel.test.tsx)、[公共分页测试](../../../packages/client/test/background-directory.test.ts)与[真实 Store/Runtime/HTTP](../../../tests/isolated/unified-agent/background-directory.test.ts)核完整目录、原轮次、完整原输出／子日志、精确停止和迟到释放。
 
-[独立制品窗口](../test/isolated/native-background-bundle.test.ts)与[驱动](../test/native-background-electron.fixture.ts)在同一主会话中启动三个子任务。首个结果可读时，其余任务仍在执行，报告应标记为 `child_batch_pending`。测试核对非当前会话日志、只停止指定任务、原报告最终接纳和冷启动不重复派发。两次备份均使用 v21 清单。移除项目之前核对 DB12，移除后核对 DB13 及新 Store 中原选中会话的附件删除记录。实际结果与剩余资格见[进度](../../../docs/plans/unified-agent-refactor-v1-progress.md)；当前恢复历史资格不外推默认可信 Shell、旧用户数据库转换或全部平台，持久取舍见[已实施决定](../../../.agents/notes/implemented/architecture/2026-10-07-native-background-overview.md)。
+[独立制品窗口](../test/isolated/native-background-bundle.test.ts)与[驱动](../test/native-background-electron.fixture.ts)在同一主会话中启动三个子任务。首个结果可读时，其余任务仍在执行，报告应标记为 `child_batch_pending`。测试核对非当前会话日志、只停止指定任务、原报告最终接纳和冷启动不重复派发。长日志首次显示和刷新时都核对完整的 Unicode 正文。若先显示原文，再核对 Markdown 排版后只显示一份完整正文。两次备份均使用 v21 清单。移除项目之前核对 DB12，移除后核对 DB13 及新 Store 中原选中会话的附件删除记录。实际结果与剩余资格见[进度](../../../docs/plans/unified-agent-refactor-v1-progress.md)；当前恢复历史资格不外推默认可信 Shell、旧用户数据库转换或全部平台，持久取舍见[已实施决定](../../../.agents/notes/implemented/architecture/2026-10-07-native-background-overview.md)。
 
 ## Native Job 完整已保存输出
 

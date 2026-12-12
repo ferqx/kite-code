@@ -11,7 +11,7 @@ import type {
   OfficePreviewInteraction,
   OfficeSelection,
 } from '../../src/output-files-bridge';
-import { prepareDesktopDom } from '../native-page-dom.fixture';
+import { nextDesktopPresentation, prepareDesktopDom } from '../native-page-dom.fixture';
 
 // Radix chooses its DOM effects when imported. Load it in the browser realm before SSR checks.
 const bootstrap = new JSDOM('<!doctype html>');
@@ -259,7 +259,9 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
     const count = layouts.length;
     viewportX = 160;
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 60));
+      // Changing the mock rect alone cannot notify the layout observer.
+      dom.window.dispatchEvent(new dom.window.Event('scroll'));
+      await nextDesktopPresentation(dom);
     });
     expect(layouts.at(-1)).toMatchObject({
       bounds: { x: 160 },

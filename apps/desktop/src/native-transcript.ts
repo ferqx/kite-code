@@ -20,6 +20,7 @@ import {
   type NativeToolExecution,
   type NativeToolMessageFact,
   nativeRunFact,
+  nativeShellJobMatches,
   nativeShellJobSettlement,
   presentableRun,
 } from './tool-messages-bridge';
@@ -1051,25 +1052,34 @@ export function desktopTranscript({
       : undefined;
     const shell = factMessage?.shell;
     if (fact?.shellSession && shell?.jobStatus) shellPages.set(message.id, fact.shellSession);
-    const jobSettlement =
-      shell?.jobExecutionId && fact && run && !message.originMessage
-        ? executionsById
-            .get(shell.jobExecutionId)
-            ?.map((job) =>
-              nativeShellJobSettlement(
-                job,
-                {
-                  executionId: fact.executionId,
-                  originStoreId: run.originStoreId,
-                  sessionId,
-                  runId: run.id,
-                  jobExecutionId: shell.jobExecutionId!,
-                },
-                !!fact.shellSession,
-              ),
-            )
-            .find(Boolean)
-        : undefined;
+    let jobUpdate: NativeToolMessageFact['shellJobSettlement'] | { jobStatus: 'running' };
+    if (shell?.jobExecutionId && fact && run && !message.originMessage) {
+      const launch = {
+        executionId: fact.executionId,
+        originStoreId: run.originStoreId,
+        sessionId,
+        runId: run.id,
+        jobExecutionId: shell.jobExecutionId,
+      };
+      const jobs = executionsById.get(launch.jobExecutionId);
+      jobUpdate = jobs
+        ?.map((job) => nativeShellJobSettlement(job, launch, !!fact.shellSession))
+        .find(Boolean);
+      // A zero-wait receipt can predate dispatch. The read-only observation
+      // carries the Job's state even when it omits authorization details.
+      if (
+        !jobUpdate &&
+        fact.shellSession &&
+        shell.jobStatus === 'planned' &&
+        jobs?.some(
+          (job) =>
+            nativeShellJobMatches(job, launch) &&
+            job.status === 'running' &&
+            job.authorization?.dispatched !== false,
+        )
+      )
+        jobUpdate = { jobStatus: 'running' };
+    }
     const result: DesktopMessage = {
       ...(factMessage ?? model),
       ...(manualCompression && compressionTitle
@@ -1098,12 +1108,12 @@ export function desktopTranscript({
             },
           }
         : {}),
-      ...(jobSettlement && shell
+      ...(jobUpdate && shell
         ? {
             shell: {
               ...shell,
               ...(inputCompatible ? inputPresentation : undefined),
-              ...jobSettlement,
+              ...jobUpdate,
             },
           }
         : {}),
@@ -1430,6 +1440,7 @@ export function desktopTranscript({
               text: toolNotice ?? failure.text,
               failure: {
                 summary: failure.summary,
+                ...(!timedOut && { readingOnly: true as const }),
                 ...(run.reason ? { reasonCode: run.reason } : {}),
               },
             }),

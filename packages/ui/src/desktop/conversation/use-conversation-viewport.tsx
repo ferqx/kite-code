@@ -106,6 +106,7 @@ export function useConversationViewport(
     followingAnchor,
     synchronizeScroll,
     writtenScrollTop,
+    manualScrollPending,
     setShowAllHistory,
     measureOffscreenRows,
     emptyState,
@@ -282,6 +283,7 @@ export function useConversationViewport(
     const element = viewport.current;
     if (!virtualRows || !element || openingLayoutPending) return;
     savedRowLayout.current = virtualRows.layout;
+    if (manualScrollPending(element)) return;
     if (reading.current.follow) writeFollowing(element);
     else if (
       reading.current.anchor &&
@@ -297,6 +299,7 @@ export function useConversationViewport(
     previewTail,
     viewport,
     savedRowLayout,
+    manualScrollPending,
     openingLayoutPending,
     virtualRows,
     writeFollowing,

@@ -187,6 +187,44 @@ function fixture() {
   };
 }
 
+test('text edits can recreate only the default follow-up revision marker', async () => {
+  const f = fixture();
+  const followUp = (id: string, mode: string, selectedSkills: string[] = []) => {
+    const entry = pending(id);
+    entry.kind = 'input.follow_up';
+    entry.request = {
+      kind: 'input.follow_up',
+      afterRunId: 'run',
+      contextSelectionId: 'context',
+      content: '保留原文',
+      selectedSkills,
+      extensionInputs: [
+        { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode } },
+      ],
+    };
+    return entry;
+  };
+  f.setCommands([
+    followUp('ordinary', 'revision'),
+    followUp('explicit', 'plan'),
+    followUp('skill', 'revision', ['fixture-skill']),
+    followUp('unknown', 'future'),
+  ]);
+  const owner = f.create();
+  const observed = await owner.read(read);
+  expect(observed.entries.map((row) => row.editable)).toEqual([true, false, false, false]);
+  await expect(
+    owner.mutate({
+      method: 'input.queue.withdraw',
+      generation: 1,
+      observationId: observed.observationId,
+      targetCommandId: 'explicit',
+      purpose: 'edit',
+    }),
+  ).rejects.toThrow('input_queue_target_unavailable');
+  expect(f.calls).toBe(0);
+});
+
 test('guidance uses Main-owned complete queued input, rejects stale scope and consumes observation once without a renderer body', async () => {
   const f = fixture();
   f.setActive(true);
