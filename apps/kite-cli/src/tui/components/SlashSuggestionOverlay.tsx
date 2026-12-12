@@ -1,7 +1,10 @@
 import { Box, Text } from 'ink';
 import { ScrollList } from 'ink-scroll-list';
 import stringWidth from 'string-width';
-import type { SlashSuggestionData, SuggestionItem } from '#kite-cli/tui/hooks/useSlashSuggestions';
+import type {
+  SlashSuggestionData,
+  SuggestionItem,
+} from '#kite-cli/tui/hooks/use-slash-suggestions';
 import { useI18n } from '#kite-cli/tui/i18n';
 import { useTheme } from '#kite-cli/tui/theme';
 import OverlayFrame, { OverlayShortcutBar, OverlayStatusColumn } from './OverlayFrame';

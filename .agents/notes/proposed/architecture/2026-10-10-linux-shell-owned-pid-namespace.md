@@ -42,4 +42,4 @@ Profile Skill 的[准确原来源交接](../../implemented/architecture/2026-10-
 
 Linux本机限定验证与尚缺资格以当前Jobs owner为准，不能把单环境通过推广至所有架构／内核或正式安装链；缺user namespace、Linux headers、mount、pidfd、close_range或seccomp任一必要能力均失败封闭。内核 mount 与 flags 的别名、子挂载及当前 UID 行为须由原生测试确认。外部同 UID 不协作替换仍沿现有可信宿主与 sealed asset 边界，不以本片承诺任意外部攻击者隔离。
 
-当前实现与验证归 [Job owner](../../../../packages/agent/src/jobs/README.md)、[Service owner](../../../../apps/service/README.md) 和 [实施进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10profile-workflow-原来源与正式-verifier-迁移)。完整Linux原生和installed资格尚未交付，故保留 proposed。
+当前实现与验证归 [Job owner](../../../../packages/agent/src/jobs/README.md)、[Service owner](../../../../apps/service/README.md) 和 [实施进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10profile-workflow-原来源与正式-verifier-迁移)。完整Linux原生和installed资格尚未交付，故保留 proposed。

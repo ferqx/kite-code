@@ -128,8 +128,8 @@ test('F02 current external file references retain default human approvals, real 
     real_default_external_read_requires_own_human_card: true,
     real_default_external_write_requires_human_card: true,
     exact_new_parent_command_and_same_child_followup_predecessor: true,
-    same_A_new_run_new_invocation_uses_real_current_Y_baseline: true,
-    all_three_complete_real_carrier_sources_and_actual_Y_conflict_prepared: true,
+    'same_A_new_run_new_invocation_uses_real_current_Y_baseline': true,
+    'all_three_complete_real_carrier_sources_and_actual_Y_conflict_prepared': true,
   });
   expect(
     result.cases[0]!.checks.exact_four_individual_edits_no_automatic_compensation_or_replay,
@@ -230,8 +230,8 @@ for (const id of ['I12-report-while-approval-pending', 'I12-report-during-succes
     });
     if (id === 'I12-report-during-successor-B')
       expect(result.cases[0]!.checks).toMatchObject({
-        same_original_report_adopted_into_exact_B_without_request_or_cause_rebinding: true,
-        successor_B_preserves_own_input_configuration_and_single_real_file_read: true,
+        'same_original_report_adopted_into_exact_B_without_request_or_cause_rebinding': true,
+        'successor_B_preserves_own_input_configuration_and_single_real_file_read': true,
       });
     rmSync(root, { recursive: true });
   }, 20000);

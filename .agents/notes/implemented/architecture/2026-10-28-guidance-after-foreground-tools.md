@@ -28,4 +28,4 @@ Loop 的 Tool 批次期间不应用用户 steer，所有原前台 Tool（包括�
 
 引导不能用来绕过或取消原待批工具，显式停止仍使用原停止入口。含新 Plan／Skill 选择的队列输入保持后继任务；转引导不替换活动模型配置。转换原申请的有意撤下不作为启动失败显示，队列和持久消息各自只展示一次。
 
-验证入口、实际样本和未验平台范围归[Store 输入 owner](../../../../packages/agent/src/storage/sqlite/inputs/README.md)、[Native 队列 owner](../../../../apps/desktop/README.md#原运行中消息队列)和[真实模型验收](../../../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。
+验证入口、实际样本和未验平台范围归[Store 输入 owner](../../../../packages/agent/src/storage/sqlite/inputs/README.md)、[Native 队列 owner](../../../../apps/desktop/docs/session-controls.md#原运行中消息队列)和[真实模型验收](../../../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。

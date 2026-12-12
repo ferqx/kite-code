@@ -14,7 +14,7 @@ Provider update沿原command/read-set/CAS与两介质回执链新增有限upsert
 
 所有新增/编辑/确认沿既有RightSidebar与最右host。新增不另开模板列表，列表和表单均不展示历史回执内容或内部ID；仅未知更改显示简短提示和原提交查询，内部账本及未知锁保留。草稿与其读入连接事实绑定；异步结果不能覆盖后来的表单，外部刷新不能把旧字段与新read-set拼接成有效写入。保存失败保留草稿，直接提交或查询原提交确认成功后都先刷新再关闭原面板，删除后焦点返回新增入口；身份、编辑代次与原目标核验防止晚到回执关闭后来编辑器。
 
-本决定补充[原Provider原意图与下一次选择](2026-10-06-native-provider-intents-and-next-run-selection.md)：原Vault/JSONC事实、冷GET、活动运行冻结和权限边界继续有效。当前产品行为归[模型配置手册](../../../../docs/handbook/features/models-and-configuration.md)，实现与测试归[Desktop owner](../../../../apps/desktop/README.md#native-provider-与下一次模型选择)及[Service owner](../../../../apps/service/README.md#native-provider-与下一次模型绑定)。
+本决定补充[原Provider原意图与下一次选择](2026-10-06-native-provider-intents-and-next-run-selection.md)：原Vault/JSONC事实、冷GET、活动运行冻结和权限边界继续有效。当前产品行为归[模型配置手册](../../../../docs/handbook/features/models-and-configuration.md)，实现与测试归[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-provider-与下一次模型选择)及[Service owner](../../../../apps/service/README.md#native-provider-与下一次模型绑定)。
 
 ## Alternatives considered
 

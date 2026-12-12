@@ -86,8 +86,8 @@ test.each([
       const delta = call
         ? { tool_calls: [{ index: 0, id: `call-${index}`, type: 'function', function: call }] }
         : { content };
-      const frame = (part: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: `files-${index}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta: part, finish_reason }] })}\n\n`;
+      const frame = (part: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: `files-${index}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta: part, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         `${frame(delta, null)}${frame({}, call ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
         {

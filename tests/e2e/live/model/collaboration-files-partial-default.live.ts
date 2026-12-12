@@ -1237,7 +1237,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
                   const expected = object(JSON.parse(completeBody));
                   const refs = object(action.result).artifactRefs;
                   if (!Array.isArray(refs) || refs.length === 0) return false;
-                  const content_refs = refs.map((raw, index) => {
+                  const contentRefs = refs.map((raw, index) => {
                     const ref = object(raw);
                     return {
                       content_ref: `artifact.${Buffer.from(JSON.stringify([action.executionId, '1', index])).toString('base64url')}`,
@@ -1251,7 +1251,7 @@ export async function runLiveFilesPartialDefault(options: Options): Promise<{ ca
                   });
                   return isDeepStrictEqual(JSON.parse(message.content), {
                     ...expected,
-                    content_refs,
+                    content_refs: contentRefs,
                   });
                 } catch {
                   return false;

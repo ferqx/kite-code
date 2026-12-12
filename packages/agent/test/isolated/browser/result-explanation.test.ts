@@ -171,10 +171,10 @@ test('reselecting the original tab returns new targets without navigating or swi
   const id = 'browser.structured.tabs';
   const listed = await runStructuredBrowser({ id, input: { action: 'list' }, state, call });
   const { tabs } = listed.value as { tabs: { tab_id: string; title: string }[] };
-  const tab_id = tabs.find(({ title }) => title === 'Original tab')!.tab_id;
+  const tabId = tabs.find(({ title }) => title === 'Original tab')!.tab_id;
   const selected = await runStructuredBrowser({
     id,
-    input: { action: 'select', tab_id },
+    input: { action: 'select', tab_id: tabId },
     state,
     call,
   });

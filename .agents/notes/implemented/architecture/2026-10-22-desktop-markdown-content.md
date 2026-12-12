@@ -30,4 +30,4 @@ Mermaid的初始化与绘图共享全局状态，所以在同一串行队列运�
 
 ## Consequences
 
-新增依赖与图表模块增加静态制品体积，Mermaid按需加载。代码高亮与公式排版在renderer运行，Worker仍只负责纯语法解析。图表不承诺完整Mermaid配置、交互或任意大小；公式采用KaTeX支持的语法。背景、尺寸限制和错误回退以[UI owner](../../../../packages/ui/README.md#markdown-消息内容)为准，操作及客户端范围归[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)，实际浏览器、Worker与平台证据归[Desktop owner](../../../../apps/desktop/README.md#markdown-与附件输入)。
+新增依赖与图表模块增加静态制品体积，Mermaid按需加载。代码高亮与公式排版在renderer运行，Worker仍只负责纯语法解析。图表不承诺完整Mermaid配置、交互或任意大小；公式采用KaTeX支持的语法。背景、尺寸限制和错误回退以[UI owner](../../../../packages/ui/README.md#markdown-消息内容)为准，操作及客户端范围归[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)，实际浏览器、Worker与平台证据归[Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。

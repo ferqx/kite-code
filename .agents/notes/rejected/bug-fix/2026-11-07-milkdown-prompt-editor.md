@@ -25,4 +25,4 @@ Status: rejected — 用户在交付前取消输入框Markdown渲染，原生纯
 
 ## Consequences
 
-增加锁定编辑器依赖与打包许可收集，删除手写源码坐标、原生DOM回滚、独立撤销栈和F2源码弹窗。编辑控件的DOM可以不同于只读正文，Markdown解释及排版契约保持一致。第三方CodeMirror和表格节点的DOM由各自node view管理，不能误当用户输入重新解析；未改变公式的选中更新不重建KaTeX子树。验证、客户端范围和剩余资格沿[UI owner](../../../../packages/ui/README.md#markdown-提示词编辑)及[Desktop owner](../../../../apps/desktop/README.md#markdown-与附件输入)，产品行为沿[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)。
+增加锁定编辑器依赖与打包许可收集，删除手写源码坐标、原生DOM回滚、独立撤销栈和F2源码弹窗。编辑控件的DOM可以不同于只读正文，Markdown解释及排版契约保持一致。第三方CodeMirror和表格节点的DOM由各自node view管理，不能误当用户输入重新解析；未改变公式的选中更新不重建KaTeX子树。验证、客户端范围和剩余资格沿[UI owner](../../../../packages/ui/README.md#markdown-提示词编辑)及[Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)，产品行为沿[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)。

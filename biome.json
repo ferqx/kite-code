@@ -21,16 +21,72 @@
   "overrides": [
     {
       "includes": ["tests/fixtures/extensions/unseen-compat-prior/counted-tool-v1.js"],
-      "formatter": { "enabled": false },
-      "assist": { "enabled": false },
-      "linter": { "enabled": false }
+      "formatter": {
+        "enabled": false
+      },
+      "assist": {
+        "enabled": false
+      },
+      "linter": {
+        "enabled": false
+      }
     },
     {
-      "includes": ["apps/desktop/src/native-tailwind.css", "packages/ui/src/desktop/style.css"],
-      "css": { "parser": { "tailwindDirectives": true } }
+      "includes": [
+        "apps/desktop/src/native-tailwind.css",
+        "packages/ui/src/desktop/style.css",
+        "packages/ui/src/desktop/styles/**/*.css"
+      ],
+      "css": {
+        "parser": {
+          "tailwindDirectives": true
+        }
+      }
+    },
+    {
+      "includes": [
+        "packages/client/src/generated/api.ts",
+        "packages/client/src/generated/schema.json",
+        "apps/service/generated/openapi.json"
+      ],
+      "formatter": {
+        "enabled": false
+      }
+    },
+    {
+      "includes": ["packages/client/src/generated/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "useNamingConvention": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["**/*.tsx", "**/*.jsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "useFilenamingConvention": {
+              "level": "error",
+              "options": {
+                "strictCase": false,
+                "filenameCases": ["kebab-case", "PascalCase"]
+              }
+            }
+          }
+        }
+      }
     }
   ],
-  "assist": { "actions": { "source": { "organizeImports": "on" } } },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
   "linter": {
     "enabled": true,
     "rules": {
@@ -41,7 +97,50 @@
       },
       "style": {
         "useImportType": "error",
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "off",
+        "useNamingConvention": {
+          "level": "error",
+          "options": {
+            "strictCase": false,
+            "conventions": [
+              {
+                "selector": {
+                  "kind": "objectLiteralMember"
+                },
+                "formats": ["camelCase", "PascalCase", "snake_case", "CONSTANT_CASE"],
+                "match": "(?:[a-zA-Z0-9]+_)+[a-zA-Z0-9]+|[$_]*([^$_].*?)_*"
+              },
+              {
+                "selector": {
+                  "kind": "typeMember"
+                },
+                "formats": ["camelCase", "PascalCase", "snake_case", "CONSTANT_CASE"],
+                "match": "(?:[a-zA-Z0-9]+_)+[a-zA-Z0-9]+|[$_]*([^$_].*?)_*"
+              },
+              {
+                "selector": {
+                  "kind": "const"
+                },
+                "formats": ["camelCase", "PascalCase", "CONSTANT_CASE"],
+                "match": "[$_]*([^$_].*?)_*"
+              },
+              {
+                "selector": {
+                  "kind": "importNamespace"
+                },
+                "formats": ["camelCase", "PascalCase", "CONSTANT_CASE"]
+              }
+            ],
+            "requireAscii": false
+          }
+        },
+        "useFilenamingConvention": {
+          "level": "error",
+          "options": {
+            "strictCase": false,
+            "filenameCases": ["kebab-case"]
+          }
+        }
       },
       "suspicious": {
         "noArrayIndexKey": "off",
@@ -57,7 +156,8 @@
       "quoteStyle": "single",
       "semicolons": "always",
       "trailingCommas": "all",
-      "arrowParentheses": "always"
+      "arrowParentheses": "always",
+      "quoteProperties": "preserve"
     }
   }
 }

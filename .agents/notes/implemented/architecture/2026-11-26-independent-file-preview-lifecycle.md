@@ -20,4 +20,4 @@ Main 监听独立视图的进程退出，按活跃实例匹配并释放对应资
 
 ## Consequences
 
-重试事件和几何写入都使用原预览身份，新标签只消费自己的事件。新加入的位置动画若能改变视口且不改变尺寸，需要进入相同位置订阅边界。办公子帧隔离的适用范围见[原决定](2026-11-24-office-preview-iframe.md)，实现和窗口验证归[Desktop owner](../../../../apps/desktop/README.md#办公输出文件)。
+重试事件和几何写入都使用原预览身份，新标签只消费自己的事件。新加入的位置动画若能改变视口且不改变尺寸，需要进入相同位置订阅边界。办公子帧隔离的适用范围见[原决定](2026-11-24-office-preview-iframe.md)，实现和窗口验证归[Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件)。

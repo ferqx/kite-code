@@ -85,8 +85,8 @@ test.skipIf(process.platform !== 'darwin')(
           expect(body.tools ?? []).toEqual([]);
           const titleUsers = body.messages.filter((message) => message.role === 'user');
           expect(titleUsers).toEqual([{ role: 'user', content: '完整 Native stdin 申请 中🪁' }]);
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: 'stdin-title', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: 'stdin-title', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(
             `${frame({ content: '输入问答' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
             { headers: { 'content-type': 'text/event-stream' } },
@@ -94,8 +94,8 @@ test.skipIf(process.platform !== 'darwin')(
         }
         requests.push(body);
         const asking = requests.length === 1;
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'native-stdin', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'native-stdin', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           frame(
             asking
@@ -258,7 +258,6 @@ test.skipIf(process.platform !== 'darwin')(
         'poll_command',
         'terminate_session',
         'load_skill',
-        'wait_agent',
         'follow_up_agent',
         'interrupt_agent',
         'list_agents',
@@ -268,9 +267,8 @@ test.skipIf(process.platform !== 'darwin')(
         ...(browserViews.length ? [] : browserToolIds.map((id) => id.replace('.', '_'))),
       ];
       const names = requests[0]!.tools.map((tool) => tool.function.name);
-      expect(names).toHaveLength(expectedNames.length);
-      expect(new Set(names).size).toBe(expectedNames.length);
       expect([...names].sort()).toEqual([...expectedNames].sort());
+      expect(names).not.toContain('wait_agent');
       const originalUsers = requests[0]!.messages.filter(
         (message) => message.role === 'user' && message.content === task,
       );

@@ -32,4 +32,4 @@ Status: implemented
 
 本机 macOS 原生整例实际核 Workspace／Full 来源读取和拒绝、原子树／祖先保护、来源漂移零启动、准确取消／超时整树证明；正式 Service 整例另经真实 Runtime／SQLite／激活／独立审批／原 verifier proof 和冷全等零重放。Linux 纯准备／交接与 C 语法适配只证明对应断言，Linux mount／Bun 加载／退出及 installed 资格尚待执行。原 RSS／观测、Windows 权限和完整阶段退出门禁保持。
 
-当前实现与验收由[Jobs owner](../../../../packages/agent/src/jobs/README.md#profile-skill-的准确只读来源)、[Workflow owner](../../../../packages/agent/src/business/skill-workflow/README.md)与[Service owner](../../../../apps/service/README.md#有条件-skill-workflow)维护，准确运行范围和保留失败归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10profile-workflow-原来源与正式-verifier-迁移)。
+当前实现与验收由[Jobs owner](../../../../packages/agent/src/jobs/README.md#profile-skill-的准确只读来源)、[Workflow owner](../../../../packages/agent/src/business/skill-workflow/README.md)与[Service owner](../../../../apps/service/README.md#有条件-skill-workflow)维护，准确运行范围和保留失败归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10profile-workflow-原来源与正式-verifier-迁移)。

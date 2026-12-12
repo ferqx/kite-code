@@ -51,6 +51,7 @@ test('Root preload exposes byte-only render/cancel, rejects extra authority and 
     },
   });
   runInNewContext(await bundle('../../electron/preload.ts'), {
+    process: { platform: process.platform },
     module: { exports: {} },
     exports: {},
     document: { getElementById: () => ({ inert: false }) },

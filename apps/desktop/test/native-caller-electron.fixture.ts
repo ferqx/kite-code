@@ -92,6 +92,16 @@ async function launch(cold = false) {
   const page = await nativeRootPage(app, 15000);
   renderer = page;
   page.setDefaultTimeout(15000);
+  // The active follow-up needs this command GET to load its view. Observe the lost
+  // first lookup in Main before selecting it, or the held second GET blocks selection.
+  if (cold && input.kind === 'input.follow_up') {
+    await page.getByRole('button', { name: 'Original recovery', exact: true }).waitFor();
+    return { app, page };
+  }
+  await openOriginalSession(page);
+  return { app, page };
+}
+async function openOriginalSession(page: import('playwright').Page) {
   await selectNativeFixtureSession(page, 'Original recovery', 's');
   await page.locator('[role="textbox"][aria-label="当前会话私有草稿"]').waitFor();
   await openSessionTools(page);
@@ -102,7 +112,6 @@ async function launch(cold = false) {
   );
   assert.equal(ready.selection?.session.id, 's');
   assert.equal(ready.selection?.viewLoading, false);
-  return { app, page };
 }
 const rows = (commandId: string = input.commandId) => {
   const db = new DatabaseSync(corePath!, { readOnly: true });
@@ -113,6 +122,11 @@ const rows = (commandId: string = input.commandId) => {
           'SELECT id,kind,status,subject_id,request_digest,receipt_json FROM command WHERE id=?',
         )
         .all(commandId),
+      resumes: db
+        .prepare(
+          "SELECT id,status,json_extract(request_json,'$.runId') AS runId FROM command WHERE session_id='s' AND kind='run.resume'",
+        )
+        .all(),
       runs: db
         .prepare(
           'SELECT id,origin_command_id,status,is_active,initialization_state,reason FROM run',
@@ -128,35 +142,69 @@ const rows = (commandId: string = input.commandId) => {
     db.close();
   }
 };
+function assertStartupResume(facts: ReturnType<typeof rows>, runId: string) {
+  const resumes = facts.resumes.filter((row) => row.runId === runId);
+  assert.equal(resumes.length, 1);
+  assert.equal(resumes[0]!.status, 'applied');
+  assert.match(String(resumes[0]!.id), /^desktop-startup-resume-/);
+}
+
+async function verifyColdExecutions(before: ReturnType<typeof rows>) {
+  const expected = new Set(before.executions.map((row) => row.id));
+  let after = rows();
+  if (input.kind === 'input.follow_up') {
+    // The interrupted model may resume once. The already completed tool must not run again.
+    const run = before.runs.find((row) => row.origin_command_id === input.commandId);
+    assert.ok(run && typeof run.id === 'string');
+    const held = before.executions.find(
+      (row) => row.run_id === run.id && row.kind === 'model' && row.state === 'dispatching',
+    );
+    assert.ok(held);
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      const resumed = after.executions.find((row) => !expected.has(row.id));
+      if (resumed?.state === 'dispatching' && resumed.dispatched === 1) {
+        assertStartupResume(after, run.id);
+        const interrupted = after.executions.find((row) => row.id === held.id);
+        assert.equal(interrupted?.state, 'failed');
+        assert.equal(JSON.parse(String(interrupted.result_json)).code, 'model_attempt_interrupted');
+        assert.equal(resumed.run_id, run.id);
+        assert.equal(resumed.kind, 'model');
+        assert.equal(resumed.adapter_id, held.adapter_id);
+        expected.add(resumed.id);
+        break;
+      }
+      if (Date.now() >= deadline) throw Error('input_follow_up_not_resumed');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      after = rows();
+    }
+  }
+  assert.equal(after.commands.length, 1);
+  assert.deepEqual(after.runs.map((row) => row.id).sort(), before.runs.map((row) => row.id).sort());
+  assert.deepEqual(after.executions.map((row) => row.id).sort(), [...expected].sort());
+}
+
 try {
   let { app, page } = await launch();
-  let steerApproval: { id: string; revision: string } | undefined;
-  if (input.kind === 'input.steer') {
-    // Selection reconciles the seeded orphan. Steering needs a live owner, so
-    // explicitly resume this same original Run before preparing its exact input.
-    await page.getByLabel('Recovery operation', { exact: true }).selectOption('run');
-    await page.getByLabel('Original recovery ID', { exact: true }).fill(input.targetRunId);
-    await page.getByRole('button', { name: 'Prepare original recovery', exact: true }).click();
-    await page.getByRole('button', { name: 'Submit original recovery once', exact: true }).click();
-    await page.getByText(/Recovery run · resumed/).waitFor();
+  let originalApproval: { id: string; revision: string } | undefined;
+  if (input.kind === 'input.steer' || input.kind === 'input.follow_up') {
+    // At paired startup, Service resumes the original Run and its exact pending approval.
+    const runId = input.kind === 'input.steer' ? input.targetRunId : input.afterRunId;
     const live = await observedState(page, (value) => {
       const selected = value.selection;
       return (
         selected?.session.id === 's' &&
-        selected.runs.some((run) => run.id === input.targetRunId && run.isActive) &&
-        selected.interactions.some(
-          (card) => card.runId === input.targetRunId && card.state === 'pending',
-        )
+        selected.runs.some((run) => run.id === runId && run.isActive) &&
+        selected.interactions.some((card) => card.runId === runId && card.state === 'pending')
       );
     });
-    assert.equal(live.selection!.runs.find((run) => run.id === input.targetRunId)!.isActive, true);
-    assert.equal(typeof live.selection!.session.contextSelectionId, 'string');
-    input.contextSelectionId = live.selection!.session.contextSelectionId;
+    assertStartupResume(rows(), runId);
+    assert.equal(live.selection!.session.contextSelectionId, input.contextSelectionId);
     const card = live.selection!.interactions.find(
-      (card) => card.runId === input.targetRunId && card.state === 'pending',
+      (card) => card.runId === runId && card.state === 'pending',
     )!;
     assert.equal(card.definitionId, 'files.write');
-    steerApproval = { id: card.id, revision: card.revision };
+    originalApproval = { id: card.id, revision: card.revision };
   }
   let siblingId: string | undefined;
   let parentBusiness: { runId: string; businessCommandId: string } | undefined;
@@ -232,11 +280,11 @@ try {
     input.executionId = jobs[0]!.id;
     siblingId = jobs[1]!.id;
   }
-  // Hold warm automatic lookups for steer until this process is killed. The
+  // Hold warm automatic lookups for both inputs until this process is killed. The
   // original batch may finish, but this case must retain an unknown caller row
   // so the cold original-ID lookup, rather than a warm GET, resolves the loss.
   await app.evaluate(
-    `(()=>{const original=globalThis.fetch,http=process.getBuiltinModule('node:http');globalThis.__callerPosts=0;globalThis.__callerGets=[];globalThis.fetch=async(url,init)=>{const path=new URL(String(url)).pathname;if(${JSON.stringify(input.kind === 'input.steer')}&&(init?.method??'GET')==='GET'&&path===${JSON.stringify(`/v1/commands/${input.commandId}`)})return new Promise(()=>{});if(init?.method!=='POST'||path!=='/v1/sessions/s/commands'||JSON.parse(init.body).commandId!==${JSON.stringify(input.commandId)})return original(url,init);globalThis.__callerPosts++;return new Promise((resolve,reject)=>{const request=http.request(String(url),{method:'POST',headers:init.headers},response=>{const socket=response.socket;const body=new ReadableStream({start(controller){response.on('data',()=>{socket.destroy();controller.error(Error('owned_physical_response_loss'));});response.on('error',error=>controller.error(error));}});resolve(new Response(body,{status:response.statusCode,headers:{'content-type':'application/json'}}));});request.on('error',reject);request.end(init.body);});};})()`,
+    `(()=>{const original=globalThis.fetch,http=process.getBuiltinModule('node:http');globalThis.__callerPosts=0;globalThis.__callerGets=[];globalThis.fetch=async(url,init)=>{const path=new URL(String(url)).pathname;if(${JSON.stringify(input.kind === 'input.steer' || input.kind === 'input.follow_up')}&&(init?.method??'GET')==='GET'&&path===${JSON.stringify(`/v1/commands/${input.commandId}`)})return new Promise(()=>{});if(init?.method!=='POST'||path!=='/v1/sessions/s/commands'||JSON.parse(init.body).commandId!==${JSON.stringify(input.commandId)})return original(url,init);globalThis.__callerPosts++;return new Promise((resolve,reject)=>{const request=http.request(String(url),{method:'POST',headers:init.headers},response=>{const socket=response.socket;const body=new ReadableStream({start(controller){response.on('data',()=>{socket.destroy();controller.error(Error('owned_physical_response_loss'));});response.on('error',error=>controller.error(error));}});resolve(new Response(body,{status:response.statusCode,headers:{'content-type':'application/json'}}));});request.on('error',reject);request.end(init.body);});};})()`,
   );
   let draft: { id: string; revision: string; textDigest: string } | undefined;
   if (input.kind === 'input.steer') {
@@ -292,14 +340,14 @@ try {
   assert.equal(await app.evaluate('globalThis.__callerPosts'), 1);
   assert.deepEqual(await readNativeCallerRequest(page, 1, input.commandId), input);
   assert.equal(rows().commands.length, 1);
-  if (steerApproval) {
-    // Steer waits behind the original ordinary Tool batch. Answer its original
+  if (originalApproval) {
+    // Both inputs wait behind the original Tool batch. Answer its original
     // Files approval; the new input must not retire, bypass or replay that Tool.
     await observedState(page, (state) =>
       state.selection!.interactions.some(
         (card) =>
-          card.id === steerApproval!.id &&
-          card.revision === steerApproval!.revision &&
+          card.id === originalApproval!.id &&
+          card.revision === originalApproval!.revision &&
           card.state === 'pending',
       ),
     );
@@ -311,7 +359,7 @@ try {
         revision,
         answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
       });
-    }, steerApproval);
+    }, originalApproval);
   }
   if (input.kind === 'input.follow_up' || input.kind === 'input.steer') {
     // Capture the original input's first legitimate dispatch before crashing:
@@ -341,11 +389,12 @@ try {
       if (Date.now() >= deadline) throw Error('original_input_model_not_started');
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    if (input.kind === 'input.steer') {
+    if (originalApproval) {
       assert.equal(readFileSync(join(workspace!, 'effect'), 'utf8'), 'ORIGINAL_EFFECT_ONCE');
       const writes = rows().executions.filter(
         (execution) =>
-          execution.run_id === input.targetRunId && execution.adapter_id === 'files.write',
+          execution.run_id === (input.targetRunId ?? input.afterRunId) &&
+          execution.adapter_id === 'files.write',
       );
       assert.equal(writes.length, 1);
       assert.equal(writes[0]!.state, 'succeeded');
@@ -411,10 +460,19 @@ try {
     'unknown',
   );
   if (!(await app.evaluate('globalThis.__callerFirstGetLost'))) {
-    console.error('caller checkpoint first original GET click');
-    await page
-      .getByRole('button', { name: `只查原申请 · ${input.commandId}`, exact: true })
-      .click();
+    if (input.kind === 'input.follow_up') {
+      const lost = await page.evaluate(
+        async (commandId) =>
+          window.kiteNative!.request({ method: 'caller.lookup', generation: 1, commandId }),
+        input.commandId,
+      );
+      assert.ok(lost && 'phase' in lost && lost.phase === 'unknown');
+    } else {
+      console.error('caller checkpoint first original GET click');
+      await page
+        .getByRole('button', { name: `只查原申请 · ${input.commandId}`, exact: true })
+        .click();
+    }
   }
   await app.evaluate(async () => {
     const fault = globalThis as typeof globalThis & { __callerFirstGetLost: boolean };
@@ -424,7 +482,8 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   });
-  await page.getByText(new RegExp(`原申请 ${input.commandId}.*unknown`)).waitFor();
+  if (input.kind !== 'input.follow_up')
+    await page.getByText(new RegExp(`原申请 ${input.commandId}.*unknown`)).waitFor();
   await observedState(
     page,
     (state) =>
@@ -434,11 +493,17 @@ try {
   assert.equal(await app.evaluate('globalThis.__callerFirstGetLost'), true);
   assert.equal(await app.evaluate('globalThis.__callerPosts'), 0);
   await app.evaluate('globalThis.__releaseColdLookups()');
-  console.error('caller checkpoint original GET click');
-  await page.getByRole('button', { name: `只查原申请 · ${input.commandId}`, exact: true }).click();
-  await page
-    .getByText(new RegExp(`原申请 ${input.commandId}.*(applied|accepted|rejected)`))
-    .waitFor();
+  if (input.kind === 'input.follow_up') await openOriginalSession(page);
+  const status = page.getByText(
+    new RegExp(`原申请 ${input.commandId}.*(applied|accepted|rejected)`),
+  );
+  if (input.kind !== 'input.follow_up' || !(await status.isVisible())) {
+    console.error('caller checkpoint original GET click');
+    await page
+      .getByRole('button', { name: `只查原申请 · ${input.commandId}`, exact: true })
+      .click();
+  }
+  await status.waitFor();
   assert.equal(await app.evaluate('globalThis.__callerPosts'), 0);
   const gets = (await app.evaluate('globalThis.__callerGets')) as string[];
   const coldPosts = (await app.evaluate('globalThis.__callerPostRequests')) as {
@@ -468,16 +533,7 @@ try {
   // selection completes. Every read must still query this one original ID.
   assert.ok(gets.length >= 2 && gets.length <= 3);
   assert.ok(gets.every((path) => path === `/v1/commands/${input.commandId}`));
-  const afterFacts = rows();
-  assert.equal(afterFacts.commands.length, 1);
-  assert.deepEqual(
-    afterFacts.runs.map((row) => row.id).sort(),
-    beforeFacts.runs.map((row) => row.id).sort(),
-  );
-  assert.deepEqual(
-    afterFacts.executions.map((row) => row.id).sort(),
-    beforeFacts.executions.map((row) => row.id).sort(),
-  );
+  await verifyColdExecutions(beforeFacts);
   await page.getByRole('button', { name: `原完整请求 · ${input.commandId}`, exact: true }).click();
   await page.getByLabel('原申请全文', { exact: true }).waitFor();
   const body = await page.getByLabel('原申请全文', { exact: true }).textContent();

@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
@@ -22,6 +23,11 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
+import {
+  type ObservedNativeRequest,
+  unexpectedSessionWrites,
+} from '../native-request-observation.fixture';
 
 const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
@@ -114,29 +120,7 @@ test.skipIf(process.platform !== 'darwin')(
         }
       })();
       writeFileSync(join(home, 'original-job.json'), JSON.stringify({ ...seeded, baseline }));
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(
-          resolve(import.meta.dir, '../native-job-output-electron.fixture.ts'),
-          'utf8',
-        ).replace(
-          "import { _electron } from 'playwright';",
-          `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-        ),
-      );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [fixture],
-            target: 'node',
-            format: 'esm',
-            packages: 'external',
-            outdir: root,
-            naming: 'driver.js',
-          })
-        ).success,
-      ).toBe(true);
+      await buildNativeDriver(root, 'native-job-output-electron.fixture.ts');
       writeFileSync(
         join(root, 'candidate-evidence.json'),
         JSON.stringify({
@@ -182,31 +166,22 @@ test.skipIf(process.platform !== 'darwin')(
       }
       const report = JSON.parse(readFileSync(join(home, 'job-output-report.json'), 'utf8')) as {
         pids: number[];
-        physical: { method: string; path: string }[];
-        coldPhysical: { method: string; path: string }[];
+        physical: ObservedNativeRequest[];
+        coldPhysical: ObservedNativeRequest[];
         bytePages: { highWaterSeq: string; items: number; bytes: number }[];
       };
       expect(report.pids).toHaveLength(2);
       for (const pid of report.pids) expect(() => process.kill(pid, 0)).toThrow();
       expect(producerCalls).toBe(0);
       expect(
-        report.physical.every(
-          (row) =>
-            row.method === 'GET' ||
-            (row.method === 'POST' &&
-              [
-                '/v1/sessions/job-output-window/reconcile',
-                '/v1/sessions/second-output-window/reconcile',
-              ].includes(row.path)),
-        ),
-      ).toBe(true);
-      expect(
-        report.coldPhysical.every(
-          (row) =>
-            row.method === 'GET' ||
-            (row.method === 'POST' && row.path === '/v1/sessions/job-output-window/reconcile'),
-        ),
-      ).toBe(true);
+        unexpectedSessionWrites(report.physical, storeId, [
+          'job-output-window',
+          'second-output-window',
+        ]),
+      ).toEqual([]);
+      expect(unexpectedSessionWrites(report.coldPhysical, storeId, ['job-output-window'])).toEqual(
+        [],
+      );
       expect(report.bytePages.length).toBeGreaterThan(1);
       expect(report.bytePages.every((row) => row.bytes <= 524288)).toBe(true);
       expect(new Set(report.bytePages.map((row) => row.highWaterSeq)).size).toBe(1);
@@ -400,7 +375,7 @@ async function seedJob({
   profile: ReturnType<typeof selectProfile>;
   providerURL: string;
 }) {
-  const block = '原始完整输出中文🙂'.repeat(100) + '\n';
+  const block = `${'原始完整输出中文🙂'.repeat(100)}\n`;
   const repeats = 210;
   const script = join(workspace, 'produce.sh');
   writeFileSync(
@@ -533,6 +508,7 @@ async function seedJob({
   const runtime = createRuntime({
     ...host,
     store,
+    artifacts: createArtifactStore({ profile, store }),
     permissions: host.permissions!,
     modelConcurrency: 1,
     processConcurrency: 1,
@@ -602,6 +578,9 @@ async function seedJob({
     expect((await runtime.waitForCommand('produce-original', { timeoutMs: 20000 })).status).toBe(
       'applied',
     );
+    expect((await store.getView('job-output-window')).runs).toMatchObject([
+      { originCommandId: 'produce-original', status: 'completed' },
+    ]);
     const executions = await store.listExecutions('job-output-window');
     const job = executions.find((row) => row.definitionId === 'shell.command')!;
     expect(job?.status).toBe('succeeded');

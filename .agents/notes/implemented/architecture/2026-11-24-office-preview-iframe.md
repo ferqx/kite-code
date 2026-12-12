@@ -17,7 +17,7 @@ Word、Excel、PPT、PDF 使用沙箱 iframe。Main 按当前 Root、直系子�
 
 ## Consequences
 
-正文、宿主菜单与缩放几何由同页布局。原预览授权、源摘要和选区核对继续由 Main 拥有，输入表单留在可信独立视图。此决定替代 [Excel](2026-11-16-xlsx-native-preview.md)、[Word／PPT](2026-11-16-word-ppt-native-preview.md)的独立文件视图，以及 [工具栏决定](../simplification/2026-11-24-native-file-preview-toolbar.md)中办公菜单的原生浮层。验证归 [Desktop owner](../../../../apps/desktop/README.md#预览工具栏与修改请求)。
+正文、宿主菜单与缩放几何由同页布局。原预览授权、源摘要和选区核对继续由 Main 拥有，输入表单留在可信独立视图。此决定替代 [Excel](2026-11-16-xlsx-native-preview.md)、[Word／PPT](2026-11-16-word-ppt-native-preview.md)的独立文件视图，以及 [工具栏决定](../simplification/2026-11-24-native-file-preview-toolbar.md)中办公菜单的原生浮层。验证归 [Desktop owner](../../../../apps/desktop/docs/preview-and-plugins.md#预览工具栏与修改请求)。
 
 子帧等待窗口可见后再初始化需要动画帧的渲染器。Chrome 调试连接释放时，Main 同时撤销文件清单和预览输入，宿主显示预览中断与重试。
 

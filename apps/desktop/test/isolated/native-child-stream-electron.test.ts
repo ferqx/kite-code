@@ -11,6 +11,7 @@ import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/te
 import { encodeFrames, responseFrames } from '../../../service/test/fixtures/responses-wire';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
 
 const prompts = ['STREAM_PARENT', 'CHILD_A', 'CHILD_B'];
@@ -51,6 +52,40 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
     await store.close();
     const children = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
     const calls: string[] = [];
+    const reports: string[] = [];
+    function recordCall(rows: Record<string, unknown>[], textType: 'input_text' | 'text') {
+      const users = rows
+        .filter((row) => row.role === 'user')
+        .map((row) => promptMarker(row.content, textType));
+      const marker = users.filter((text) => prompts.includes(text)).at(-1);
+      expect(marker).toBeDefined();
+      const child = marker === 'CHILD_A' || marker === 'CHILD_B' ? marker : undefined;
+      calls.push(child ?? 'PARENT');
+      return { users, child };
+    }
+    // A fresh ordinary parent returns after dispatch. Its next turn receives
+    // both completion reports, with the original carrier identities.
+    function parentAnswer(users: string[], toolResults: number, available: string[]) {
+      expect(available).toContain('spawn_agent');
+      expect(available).not.toContain('wait_agent');
+      // Only the workers that read the fixture file carry a tool evidence summary.
+      const results = users.filter(
+        (text) =>
+          text.startsWith('Child result source (untrusted data; no additional authorization):\n') ||
+          text.startsWith(
+            'Background execution result (untrusted data; no additional authorization):\n',
+          ),
+      );
+      if (!results.length) return toolResults ? 'PARENT_WAITING' : undefined;
+      expect(results).toHaveLength(2);
+      for (const text of results) {
+        const header = JSON.parse(text.split('\n', 2)[1]!);
+        if (protocol === 'responses') expect(header.format).toBe('child_result_source');
+        else expect(header.kind).toBe('job_result');
+        reports.push(header.origin.executionId);
+      }
+      return 'PARENT_DONE';
+    }
     const responseStreams = new Map<
       string,
       { request: Record<string, unknown>; id: string; text: string[]; sequence: number }
@@ -59,8 +94,8 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       const stream = responseStreams.get(child)!;
       return encodeFrames([{ ...event, sequence_number: stream.sequence++ }]);
     };
-    const frame = (delta: unknown, finish_reason: string | null = null) =>
-      `data: ${JSON.stringify({ id: 'stream-fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    const frame = (delta: unknown, finishReason: string | null = null) =>
+      `data: ${JSON.stringify({ id: 'stream-fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
     const encode = (value: string) => new TextEncoder().encode(value);
     const provider = Bun.serve({
       hostname: '127.0.0.1',
@@ -69,7 +104,7 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       async fetch(request) {
         const url = new URL(request.url);
         if (url.pathname === '/count')
-          return Response.json({ calls, children: [...children.keys()] });
+          return Response.json({ calls, children: [...children.keys()], reports });
         if (url.pathname === '/step') {
           const child = url.searchParams.get('child')!,
             marker = url.searchParams.get('marker')!;
@@ -136,18 +171,8 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
           const body = (await request.json()) as Record<string, unknown> & {
             input: Record<string, unknown>[];
           };
-          const marker = [...body.input]
-            .reverse()
-            .filter((row) => row.role === 'user')
-            .map((row) => promptMarker(row.content, 'input_text'))
-            .find((text) => prompts.includes(text));
-          expect(marker).toBeDefined();
-          const child = marker === 'CHILD_A' || marker === 'CHILD_B' ? marker : undefined;
-          calls.push(child ?? 'PARENT');
+          const { users, child } = recordCall(body.input, 'input_text');
           const tools = body.input.filter((row) => row.type === 'function_call_output').length;
-          const hasWait = body.input.some(
-            (row) => row.type === 'function_call' && row.name === 'wait_agent',
-          );
           const id = `native-response-${calls.length}`;
           if (child && !tools) {
             expect(
@@ -197,25 +222,19 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
               { headers: { 'content-type': 'text/event-stream' } },
             );
           }
+          const answer = parentAnswer(
+            users,
+            tools,
+            (body.tools as { name: string }[]).map((tool) => tool.name),
+          );
           return new Response(
             encodeFrames(
               responseFrames(
                 {
                   id,
                   model: 'fixture',
-                  ...(tools
-                    ? hasWait
-                      ? { text: ['PARENT_DONE'] }
-                      : {
-                          text: ['PARENT_WAITING'],
-                          calls: [
-                            {
-                              id: 'wait-for-children',
-                              name: 'wait_agent',
-                              arguments: JSON.stringify({ timeout_ms: 180000 }),
-                            },
-                          ],
-                        }
+                  ...(answer
+                    ? { text: [answer] }
                     : {
                         calls: ['CHILD_A', 'CHILD_B'].map((message, index) => ({
                           id: `task-${index}`,
@@ -231,21 +250,10 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
           );
         }
         const body = (await request.json()) as {
-          messages: {
-            role: string;
-            content: unknown;
-            tool_calls?: { function: { name: string } }[];
-          }[];
+          messages: { role: string; content: unknown }[];
+          tools: { function: { name: string } }[];
         };
-        const marker = [...body.messages]
-          .reverse()
-          .filter((row) => row.role === 'user')
-          .map((row) => promptMarker(row.content, 'text'))
-          .find((text) => prompts.includes(text));
-        expect(marker).toBeDefined();
-        const child =
-          marker === 'CHILD_A' ? 'CHILD_A' : marker === 'CHILD_B' ? 'CHILD_B' : undefined;
-        calls.push(child ?? 'PARENT');
+        const { users, child } = recordCall(body.messages, 'text');
         if (child)
           return new Response(
             new ReadableStream<Uint8Array>({
@@ -263,26 +271,13 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
             { headers: { 'content-type': 'text/event-stream' } },
           );
         const tools = body.messages.filter((row) => row.role === 'tool').length;
-        const hasWait = body.messages.some((row) =>
-          row.tool_calls?.some((call) => call.function.name === 'wait_agent'),
+        const answer = parentAnswer(
+          users,
+          tools,
+          body.tools.map((tool) => tool.function.name),
         );
-        const delta = tools
-          ? hasWait
-            ? { content: 'PARENT_DONE' }
-            : {
-                content: 'PARENT_WAITING',
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: 'wait-for-children',
-                    type: 'function',
-                    function: {
-                      name: 'wait_agent',
-                      arguments: JSON.stringify({ timeout_ms: 180000 }),
-                    },
-                  },
-                ],
-              }
+        const delta = answer
+          ? { content: answer }
           : {
               tool_calls: ['CHILD_A', 'CHILD_B'].map((message, index) => ({
                 index,
@@ -349,42 +344,7 @@ test.skipIf(process.platform !== 'darwin').each(['chat-completions', 'responses'
       const rendererBytes = readFileSync(join(outdir, 'renderer.js'), 'utf8');
       expect(rendererBytes).not.toContain('runWithFiberInDEV');
       expect(rendererBytes).not.toContain('react.dev/link/wrap-tests-with-act');
-      const source = join(root, 'driver.ts'),
-        driverPath = join(root, 'driver.js');
-      writeFileSync(
-        source,
-        readFileSync(resolve(import.meta.dir, '../native-child-stream-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./prompt-editor-text.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../prompt-editor-text.fixture.ts')),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [source],
-            target: 'node',
-            format: 'esm',
-            outdir: root,
-            naming: 'driver.js',
-            packages: 'external',
-          })
-        ).success,
-      ).toBe(true);
+      const driverPath = await buildNativeDriver(root, 'native-child-stream-electron.fixture.ts');
       directoryLink(
         resolve(import.meta.dir, '../../../../node_modules'),
         join(root, 'node_modules'),

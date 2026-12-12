@@ -33,6 +33,7 @@ async function preload(entry: string) {
   runInNewContext(await result.outputs[0]!.text(), {
     exports: {},
     module: { exports: {} },
+    process: { platform: process.platform },
     document: {
       getElementById: () => root,
       documentElement: {

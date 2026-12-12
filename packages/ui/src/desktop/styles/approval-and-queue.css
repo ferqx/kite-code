@@ -1,0 +1,981 @@
+/* The standalone compression row supplies the spacing after the reply. */
+.kite-client .reading-column
+  > .agent-turn:has(
+    + .conversation-entry > .message-group > .context-compacted,
+    + .message-group > .context-compacted
+  ) {
+  margin-block-end: 0;
+
+  & > .agent-turn-final,
+  & > .conversation-trace-turn:last-child > .agent-turn-final {
+    padding-block-end: 0;
+
+    & .message.assistant {
+      margin-block-end: 0;
+    }
+  }
+}
+.kite-client .context-compacted {
+  margin: 8px 0;
+  font-size: var(--conversation-text-size);
+  font-family: var(--font-ui);
+  line-height: 24px;
+  color: var(--muted-foreground);
+}
+.kite-client .reading-column > .message-group > .context-compacted,
+.kite-client .reading-column > .conversation-entry > .message-group > .context-compacted {
+  margin-block: 0;
+  padding-block: 8px;
+}
+.kite-client .context-compacted > .conversation-trace-line {
+  color: inherit;
+}
+.kite-client .context-compression-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+.kite-client .context-compression-result strong {
+  color: var(--foreground);
+  font-weight: var(--font-weight-semibold);
+}
+.kite-client .context-compacted p {
+  margin: 8px 0 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kite-client .agent-turn-final .message.assistant {
+    transition: none;
+  }
+  .kite-client .collapsible-motion-content[data-state="closed"] {
+    animation: none;
+  }
+  .kite-client .collapsible-motion-reveal {
+    transition: none;
+  }
+}
+
+.full-permission-dialog {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  gap: 20px;
+  padding: 24px;
+  border-radius: 12px;
+  transition-property: opacity, transform;
+}
+.full-permission-header {
+  gap: 12px;
+}
+.full-permission-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--foreground);
+  font-size: 16px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 24px;
+}
+.full-permission-title-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: inherit;
+}
+.full-permission-description {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+.full-permission-intro {
+  margin: 0;
+}
+.full-permission-risks {
+  display: grid;
+  gap: 8px;
+  margin: 20px 0 0;
+  padding: 0 0 0 18px;
+  list-style: disc outside;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+.full-permission-dialog .full-permission-risks > li {
+  margin: 0;
+  padding-left: 2px;
+}
+.full-permission-dialog .full-permission-risks > li::marker {
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+.full-permission-footer {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 0;
+  border: 0;
+}
+.full-permission-footer > button {
+  min-height: 32px;
+  padding: 5px 12px;
+  font-weight: 400;
+  box-shadow: none;
+}
+.kite-client .approval-actions {
+  --button-radius: 9999px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.kite-client .approval-confirm {
+  display: inline-flex;
+  min-width: 0;
+}
+.kite-client .approval-actions .button {
+  margin: 0;
+  height: 32px;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+.kite-client .approval-actions .approval-deny {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.kite-client .approval-actions .approval-deny:hover:not(:disabled) {
+  background: var(--control-hover);
+  color: var(--foreground);
+}
+.kite-client .approval-confirm > .button:first-child {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.kite-client .approval-once-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .approval-split > .button:first-child {
+  border-radius: var(--button-radius) 0 0 var(--button-radius);
+}
+.kite-client .approval-split > .button:last-child {
+  border-radius: 0 var(--button-radius) var(--button-radius) 0;
+  border-left: 1px solid color-mix(in srgb, var(--background) 25%, transparent);
+  width: 32px;
+  padding: 0;
+}
+.kite-client .tool-approval-form .approval-actions {
+  margin-top: 12px;
+}
+.kite-client .approval-command {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 22px;
+}
+.kite-client .native-approval-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 10px 12px;
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 4px 16px var(--composer-shadow-color);
+  font-size: 12px;
+  line-height: 20px;
+}
+.kite-client .approval-heading,
+.kite-client .approval-heading-label,
+.kite-client .approval-heading-end,
+.kite-client .approval-application,
+.kite-client .approval-child,
+.kite-client :is(.approval-pager, .questionnaire-progress),
+.kite-client .approval-tool-line,
+.kite-client .approval-tool-label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.kite-client .approval-heading {
+  height: 20px;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kite-client .tool-approval-form > .approval-heading {
+  margin-block-end: 6px;
+}
+.kite-client .approval-heading-label {
+  gap: 6px;
+}
+.kite-client .approval-heading-label > svg {
+  color: var(--muted-foreground);
+}
+.kite-client .approval-heading strong {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.kite-client .approval-heading-end {
+  flex: 0 1 auto;
+  gap: 8px;
+}
+.kite-client .approval-application {
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.kite-client .approval-application > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.kite-client .approval-application-action {
+  flex: none;
+}
+.kite-client .approval-application > :is(bdi, .approval-application-purpose) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client .approval-application > bdi {
+  max-inline-size: 16em;
+  color: var(--foreground);
+  font-weight: 600;
+}
+.kite-client .approval-application-purpose {
+  max-inline-size: 24em;
+  flex-shrink: 2;
+}
+.kite-client .approval-child {
+  gap: 5px;
+  margin-left: 4px;
+  color: var(--muted-foreground);
+}
+.kite-client .approval-child-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .approval-child-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.kite-client .child-agent-icon-slot {
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ui-icon-size, 14px);
+  block-size: var(--ui-icon-size, 14px);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+.kite-client [data-child-color="0"] {
+  --child-agent-color: var(--child-agent-blue);
+}
+.kite-client [data-child-color="1"] {
+  --child-agent-color: var(--child-agent-purple);
+}
+.kite-client [data-child-color="2"] {
+  --child-agent-color: var(--child-agent-green);
+}
+.kite-client [data-child-color="3"] {
+  --child-agent-color: var(--child-agent-amber);
+}
+.kite-client [data-child-color="4"] {
+  --child-agent-color: var(--child-agent-pink);
+}
+.kite-client [data-child-color="5"] {
+  --child-agent-color: var(--child-agent-lime);
+}
+.kite-client [data-child-color="6"] {
+  --child-agent-color: var(--child-agent-orange);
+}
+.kite-client [data-child-color="7"] {
+  --child-agent-color: var(--child-agent-cyan);
+}
+.kite-client [data-child-color="8"] {
+  --child-agent-color: var(--child-agent-indigo);
+}
+.kite-client [data-child-color="9"] {
+  --child-agent-color: var(--child-agent-orchid);
+}
+.kite-client .approval-child-icon[data-child-color] {
+  color: var(--child-agent-color);
+}
+.kite-client .approval-child-icon[data-neutral] {
+  color: inherit;
+}
+.kite-client .approval-heading-label svg,
+.kite-client .approval-tool-label svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.kite-client :is(.approval-pager, .questionnaire-progress) {
+  gap: 3px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.kite-client .approval-pager .button {
+  margin: 0;
+  border: 0;
+}
+.kite-client :is(.approval-pager, .questionnaire-progress) > span {
+  min-width: 28px;
+  text-align: center;
+  font-size: 11px;
+}
+@container questionnaire (max-width: 240px) {
+  .kite-client .questionnaire-header {
+    gap: 6px;
+  }
+  .kite-client .questionnaire-header h3 {
+    font-size: 14px;
+  }
+  .kite-client .questionnaire-progress {
+    --icon-button-size-xs: 20px;
+    gap: 2px;
+  }
+  .kite-client .questionnaire-progress > span {
+    min-width: 20px;
+  }
+}
+.kite-client .native-approval-group article,
+.kite-client .native-approval-group article > section {
+  min-width: 0;
+}
+.kite-client .approval-tool-line {
+  height: 24px;
+  gap: 8px;
+}
+.kite-client .approval-tool-label {
+  flex-shrink: 0;
+  max-width: 35%;
+  gap: 5px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client .approval-tool-line > .approval-command {
+  flex: 1;
+}
+.kite-client .approval-edit-line-counts {
+  display: inline-flex;
+  flex: none;
+  gap: 7px;
+  font: 600 12px / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.kite-client .approval-edit-line-counts > span:first-child {
+  color: var(--success);
+}
+.kite-client .approval-edit-count-description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.kite-client .approval-edit-list {
+  list-style: none;
+  min-width: 0;
+  max-height: min(24vh, 156px);
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+}
+.kite-client .approval-edit-list > li {
+  padding: 0 2px;
+  height: 26px;
+}
+.kite-client .approval-edit-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.kite-client .native-approval-group .approval-actions {
+  margin-top: 6px;
+  gap: 12px;
+}
+.kite-client .approval-submission {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.kite-client .approval-scope-option {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .approval-session-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kite-client .approval-session-option small {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.kite-client.approval-command-tooltip {
+  max-width: min(680px, calc(100vw - 32px));
+  max-height: min(360px, var(--radix-tooltip-content-available-height));
+  overflow: auto;
+  text-align: left;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+}
+.kite-client.approval-command-tooltip[data-shell-command] {
+  box-sizing: border-box;
+  max-height: min(160px, 30vh, var(--radix-tooltip-content-available-height));
+}
+.kite-client.approval-command-tooltip code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.kite-client.composer-queue-tooltip {
+  width: max-content;
+  max-width: min(600px, calc(100vw - 32px));
+  max-height: min(360px, var(--radix-tooltip-content-available-height));
+  overflow: auto;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 16px var(--composer-shadow-color);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.kite-client.composer-queue-tooltip .typeset {
+  font-size: 12px;
+}
+.kite-client .settings-layout {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 24px;
+}
+.kite-client .settings-layout > nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kite-client .settings-layout > nav button {
+  justify-content: flex-start;
+  border: 0;
+}
+.kite-client .settings-layout > nav button[aria-pressed="true"],
+.kite-client
+  .settings-layout
+  > nav
+  button[aria-pressed="true"]:hover:is(:not(:disabled), [data-read-gated="true"]) {
+  background: var(--control-selected);
+}
+.kite-client .settings-content {
+  min-width: 0;
+}
+.kite-client .extension-card {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--sidebar);
+  overflow-wrap: anywhere;
+}
+.kite-client .extension-card ul {
+  padding-left: 20px;
+}
+.kite-client .workbench-scroll {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+}
+.kite-client .workbench {
+  width: 100%;
+  max-width: 844px;
+  margin-inline: auto;
+  padding: 28px 0 32px;
+}
+.kite-client .workbench-section {
+  margin-bottom: 16px;
+}
+.kite-client .workbench-section > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  height: 32px;
+}
+.kite-client .workbench-section h2 {
+  width: 472px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 22px;
+}
+.kite-client .workbench-section header span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+}
+.kite-client .workbench-items {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.kite-client .workbench-item {
+  width: 100%;
+  min-height: 48px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 4px 12px 4px 32px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius);
+}
+.kite-client .workbench-item:hover:is(:not(:disabled), [data-read-gated="true"]) {
+  background: var(--control-hover);
+}
+.kite-client .workbench-item > span:first-child {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.kite-client .workbench-item strong,
+.kite-client .workbench-item small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .workbench-item strong {
+  font-size: var(--ui-text-size);
+  font-weight: var(--font-weight-semibold);
+}
+.kite-client .workbench-item small {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.kite-client .workbench-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--muted-foreground);
+}
+@media (max-width: 960px) {
+  .kite-client .workbench {
+    padding-inline: 28px;
+  }
+}
+@media (max-width: 600px) {
+  .kite-client .workbench {
+    padding: 20px 12px;
+  }
+  .kite-client .workbench-section h2 {
+    width: auto;
+    flex: 1;
+  }
+}
+@media (max-width: 600px) {
+  .kite-client .settings-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .kite-client .settings-layout > nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+.kite-client .new-conversation-welcome {
+  container: welcome / size;
+  width: 100%;
+  margin-inline: auto;
+  padding: 12px var(--conversation-inline-padding);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 14px;
+}
+.kite-client .welcome-kite {
+  width: min(240px, 80cqi);
+  height: min(126px, 32cqb);
+  color: var(--primary);
+  overflow: hidden;
+  pointer-events: none;
+  flex: none;
+}
+.kite-client .new-conversation-welcome h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 42px;
+  font-weight: 400;
+  text-align: center;
+  text-wrap: balance;
+}
+.kite-client .new-conversation-welcome h1 span {
+  display: inline-block;
+  max-width: 100%;
+}
+@container welcome (height < 180px) {
+  .kite-client .welcome-kite {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kite-client .kite-sail {
+    transform-origin: 116px 87px;
+    animation: kite-lift 540ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .kite-client .kite-faces {
+    animation: kite-fade 540ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .kite-client .kite-thread {
+    stroke-dasharray: 1;
+    animation: kite-unwind 520ms var(--control-easing);
+  }
+}
+@keyframes kite-lift {
+  from {
+    transform: rotate(-15deg) scale(0.88);
+  }
+}
+@keyframes kite-fade {
+  from {
+    opacity: 0.5;
+  }
+}
+@keyframes kite-unwind {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+.kite-client .new-conversation-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 -6px;
+  padding: 5px 6px 11px;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--select-font-size);
+  line-height: var(--select-line-height);
+}
+.kite-client .new-conversation-worktree-summary {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 240px;
+  gap: 5px;
+  padding-inline: 7px;
+}
+.kite-client .new-conversation-worktree-summary svg,
+.new-conversation-settings-popover .new-conversation-settings-label svg {
+  flex: none;
+  inline-size: var(--ui-icon-size, 14px);
+  block-size: var(--ui-icon-size, 14px);
+}
+.kite-client .new-conversation-worktree-summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .context-more-settings {
+  flex: none;
+  border-radius: 50%;
+  color: var(--muted-foreground);
+}
+.new-conversation-settings-popover {
+  width: min(280px, calc(100vi - 32px));
+  padding: 6px;
+}
+.new-conversation-settings-row,
+.new-conversation-settings-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.new-conversation-settings-row {
+  min-height: 38px;
+  justify-content: space-between;
+  padding-inline: 8px;
+}
+.new-conversation-settings-label {
+  white-space: nowrap;
+}
+.new-conversation-settings-popover [data-slot="switch"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: none;
+  inline-size: 34px;
+  block-size: 19px;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--muted-foreground);
+}
+.new-conversation-settings-popover [data-slot="switch"][data-state="checked"] {
+  background: var(--foreground);
+}
+.new-conversation-settings-popover [data-slot="switch-thumb"] {
+  display: block;
+  flex: none;
+  inline-size: 13px;
+  block-size: 13px;
+  border-radius: 50%;
+  background: var(--card);
+}
+.new-conversation-settings-popover [data-slot="switch"]:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.new-conversation-settings-popover .context-selector {
+  max-width: 66%;
+}
+.new-conversation-settings-popover .context-trigger {
+  color: var(--muted-foreground);
+}
+.new-conversation-settings-popover .context-trigger:not(:hover) {
+  background: transparent;
+}
+.new-conversation-settings-popover .context-trigger:hover:enabled {
+  background: var(--control-hover);
+}
+.new-conversation-settings-note {
+  margin: 2px 8px 6px;
+  color: var(--muted-foreground);
+}
+.context-selector {
+  position: relative;
+  min-width: 0;
+  max-width: 240px;
+}
+.context-trigger:disabled:not([data-read-gated="true"]) {
+  opacity: 1;
+}
+.context-menu,
+.kite-client .compact-select-menu {
+  --selection-menu-min-width: 160px;
+  width: max-content;
+  max-inline-size: min(240px, var(--selection-available-width), calc(100vi - 16px));
+  max-block-size: min(280px, var(--selection-available-height));
+}
+.project-search-menu {
+  --project-search-label-inset: calc(
+    var(--select-padding-inline) +
+    var(--select-icon-size) +
+    var(--select-trigger-gap)
+  );
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  overflow: hidden;
+}
+.project-search-field {
+  position: relative;
+  flex: none;
+}
+.project-search-menu .project-search-field > svg {
+  position: absolute;
+  inset-inline-start: var(--select-padding-inline);
+  inset-block-start: 50%;
+  inline-size: var(--select-icon-size);
+  block-size: var(--select-icon-size);
+  color: var(--muted-foreground);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.project-search-menu .project-search-field > input {
+  block-size: var(--select-min-height);
+  padding-inline: var(--project-search-label-inset) var(--select-padding-inline);
+  background: transparent;
+  font: inherit;
+}
+.project-search-menu > .selection-divider {
+  inline-size: auto;
+  margin-inline: var(--select-padding-inline);
+}
+.project-search-option {
+  appearance: none;
+  display: grid;
+  grid-template-columns: var(--select-icon-size) minmax(0, 1fr) var(--select-icon-size);
+  align-items: center;
+  column-gap: var(--select-trigger-gap);
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.project-search-option:is(:enabled:hover, [aria-pressed="true"]) {
+  background: var(--control-hover);
+}
+.project-search-option:disabled {
+  color: var(--muted-foreground);
+}
+.project-search-menu .project-search-option > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-search-menu .project-search-option > svg {
+  inline-size: var(--select-icon-size);
+  block-size: var(--select-icon-size);
+}
+.project-search-option > svg:first-child {
+  color: var(--muted-foreground);
+}
+.project-search-empty {
+  margin: 0;
+  padding: var(--select-padding-block) var(--select-padding-inline);
+  padding-inline-start: var(--project-search-label-inset);
+  color: var(--muted-foreground);
+}
+.context-menu-item {
+  width: 100%;
+  text-align: start;
+}
+.context-menu-label {
+  min-width: 0;
+  flex: 1;
+  line-height: inherit;
+}
+.context-menu[data-single-line="true"] .context-menu-label {
+  display: flex;
+  white-space: nowrap;
+}
+.context-menu[data-single-line="true"] .context-menu-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.context-menu-option-suffix {
+  flex: none;
+}
+.kite-client .context-menu small {
+  display: block;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-size: inherit;
+  line-height: var(--select-line-height);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-menu .context-menu-action {
+  color: var(--muted-foreground);
+}
+.kite-client .new-conversation-page .composer {
+  position: relative;
+}
+[data-theme="dark"] .kite-client :where(.context-trigger, .new-session, .space-new-session) img {
+  filter: invert(1);
+}
+
+.kite-client .tool-ask-answers {
+  display: grid;
+  gap: 4px;
+  padding-block: 4px 8px;
+  line-height: 24px;
+}
+.kite-client .tool-ask-answer {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+.kite-client .tool-ask-prefix {
+  flex: none;
+  white-space: pre;
+}
+.kite-client .tool-ask-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
+  max-height: 120px;
+  overflow: hidden;
+}
+
+.kite-client .agent-turn-summary,
+.kite-client .conversation-trace-trigger > .conversation-trace-line,
+.kite-client .tool-activity-summary {
+  column-gap: 6px;
+}
+/* Turn summary chevrons stay visible. Other disclosure arrows keep their space. */
+.kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .prompt-markdown-chevron),
+.kite-client .search-receipt-control > svg {
+  opacity: 0;
+}
+.kite-client
+  .conversation-trace-trigger:is(:hover, :focus-visible, [aria-expanded="true"])
+  > .conversation-trace-line
+  > .conversation-trace-chevron,
+.kite-client
+  .tool-activity-summary:is(:hover, :focus-visible, [aria-expanded="true"])
+  .tool-activity-chevron,
+.kite-client .prompt-markdown:is(:hover, [data-expanded]) .prompt-markdown-chevron,
+.kite-client .prompt-markdown-toggle:focus-visible .prompt-markdown-chevron,
+.kite-client .search-receipt-control:is(:hover, :focus-visible, [aria-expanded="true"]) > svg {
+  opacity: 1;
+}
+.kite-client .conversation details:not([open]) > summary:not(:hover, :focus-visible)::marker {
+  color: transparent;
+}
+.kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .agent-turn-chevron) > svg {
+  transform: rotate(-90deg);
+  transform-origin: center;
+  transition: transform 120ms ease;
+}
+.kite-client
+  .conversation-trace-trigger[aria-expanded="true"]
+  > .conversation-trace-line
+  > .conversation-trace-chevron
+  > svg,
+.kite-client .tool-activity-summary[aria-expanded="true"] > .tool-activity-chevron > svg,
+.kite-client .agent-turn-summary[aria-expanded="true"] > .agent-turn-chevron > svg {
+  transform: rotate(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .agent-turn-chevron) > svg {
+    transition: none;
+  }
+}

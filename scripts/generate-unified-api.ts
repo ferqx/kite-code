@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import Ajv2020 from 'ajv/dist/2020';
 import standalone from 'ajv/dist/standalone';
+import ts from 'typescript';
 import { z } from 'zod';
 import { apiRoutes, apiSchemas } from '../apps/service/src/http/schema';
 import { traceExtensionRoutes } from '../apps/service/src/trace-extensions/schemas';
@@ -283,29 +284,30 @@ const validatorCompiler = new Ajv2020({
 });
 validatorCompiler.addFormat('uuid', z.regexes.uuid());
 const validatorRefs: Record<string, string> = {};
+const strictResponses = new Set([
+  'WorkspaceRemoval',
+  'HostStatus',
+  'PluginReadiness',
+  'SkillCataloguePage',
+  'UserSkillCataloguePage',
+  'UserSkillDocument',
+  'WebSearchEvidence',
+  'WebSearchSettingsView',
+  'UserMcpSettingsView',
+  'UserMcpOperationResult',
+  'UserMcpToolsPage',
+  'SessionLogPage',
+  'BackgroundExecutionPage',
+  'FileCheckpointPage',
+  'FileCheckpointDetail',
+  'FileRestoreStatus',
+  'FileCheckpointRecoveryBoundary',
+]);
 function registerValidators(prefix: 'response' | 'request', names: readonly string[]) {
   for (const name of names) {
     const key = `${prefix}_${name}`;
     validatorCompiler.addSchema(
-      (prefix === 'response' &&
-      !name.startsWith('Trace') &&
-      name !== 'WorkspaceRemoval' &&
-      name !== 'HostStatus' &&
-      name !== 'PluginReadiness' &&
-      name !== 'SkillCataloguePage' &&
-      name !== 'UserSkillCataloguePage' &&
-      name !== 'UserSkillDocument' &&
-      name !== 'WebSearchEvidence' &&
-      name !== 'WebSearchSettingsView' &&
-      name !== 'UserMcpSettingsView' &&
-      name !== 'UserMcpOperationResult' &&
-      name !== 'UserMcpToolsPage' &&
-      name !== 'SessionLogPage' &&
-      name !== 'BackgroundExecutionPage' &&
-      name !== 'FileCheckpointPage' &&
-      name !== 'FileCheckpointDetail' &&
-      name !== 'FileRestoreStatus' &&
-      name !== 'FileCheckpointRecoveryBoundary'
+      (prefix === 'response' && !name.startsWith('Trace') && !strictResponses.has(name)
         ? allowFutureFields(schemas[name])
         : schemas[name]) as object,
       key,
@@ -323,25 +325,33 @@ validatorCompiler.addSchema(
 validatorRefs.queryInput = 'queryInput';
 // AJV assigns numeric identifiers in registration order. Append contracts after the published set
 // so adding a response does not renumber the existing request validators.
-for (const [prefix, names, additions] of [
-  ['response', responseNames, ['WebSearchEvidence', 'WebSearchSettingsView']],
-  ['request', requestNames, ['WebSearchSettingsRequest', 'WebSearchTestRequest']],
+for (const [prefix, additions] of [
+  ['response', ['WebSearchEvidence', 'WebSearchSettingsView']],
+  ['request', ['WebSearchSettingsRequest', 'WebSearchTestRequest']],
+  ['response', ['OutputLibraryPage']],
+  ['request', ['OutputLibraryQuery']],
+  ['response', ['OutputLibraryRemoval', 'ConversationWindow']],
+  ['request', ['ConversationWindowQuery']],
 ] as const) {
   registerValidators(prefix, additions);
+  const names = prefix === 'response' ? responseNames : requestNames;
   names.push(...additions);
 }
-registerValidators('response', ['OutputLibraryPage']);
-responseNames.push('OutputLibraryPage');
-registerValidators('request', ['OutputLibraryQuery']);
-requestNames.push('OutputLibraryQuery');
-registerValidators('response', ['OutputLibraryRemoval']);
-responseNames.push('OutputLibraryRemoval');
-registerValidators('response', ['ConversationWindow']);
-responseNames.push('ConversationWindow');
-registerValidators('request', ['ConversationWindowQuery']);
-requestNames.push('ConversationWindowQuery');
 // Bundle only AJV's static runtime helpers; no AJV compiler or Function/eval enters the Client.
 const validatorTemp = mkdtempSync(resolve('packages/client/.validator-build-'));
+// Keep one top-level declaration per line. A parser preserves strings and regular
+// expressions, including arbitrary schema literals containing semicolons.
+function validatorDeclarationsSource(source: string) {
+  const file = ts.createSourceFile(
+    'validators.js',
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.JS,
+  );
+  return file.statements.map((statement) => statement.getText(file)).join('\n') + '\n';
+}
+
 let validatorSource: string;
 try {
   const entry = join(validatorTemp, 'index.js');
@@ -350,11 +360,15 @@ try {
     `export const requestValidators = {${requestNames.map((name) => `${name}:request_${name}`).join(',')}};`,
   ].join('\n');
   writeFileSync(entry, `${standalone(validatorCompiler, validatorRefs)}\n${tables}\n`);
-  const bundle = await Bun.build({ entrypoints: [entry], target: 'browser', format: 'esm' });
+  const bundle = await Bun.build({
+    entrypoints: [entry],
+    target: 'browser',
+    format: 'esm',
+    minify: { whitespace: true },
+  });
   if (!bundle.success || bundle.outputs.length !== 1) throw new Error('Validator bundle failed');
-  validatorSource = (await bundle.outputs[0]!.text()).replaceAll(
-    basename(validatorTemp),
-    'http-schema-validators',
+  validatorSource = validatorDeclarationsSource(
+    (await bundle.outputs[0]!.text()).replaceAll(basename(validatorTemp), 'http-schema-validators'),
   );
 } finally {
   rmSync(validatorTemp, { recursive: true, force: true });
@@ -373,12 +387,17 @@ for (const [name, schema] of Object.entries(schemas)) {
     declarations += `type ${name}_${definition.replaceAll(/[^A-Za-z0-9_]/g, '_')} = ${type(value, name)};\n`;
   declarations += `export type ${name} = ${type(schema, name)};\n`;
 }
-const formatted = Bun.spawnSync(
-  ['./node_modules/.bin/biome', 'format', '--stdin-file-path=api.ts'],
-  { stdin: new TextEncoder().encode(declarations), stdout: 'pipe', stderr: 'pipe' },
-);
-if (formatted.exitCode !== 0) throw new Error(formatted.stderr.toString());
-declarations = formatted.stdout.toString();
+// Generated API files are indexed by contract. Keep a diff local to one
+// definition even when its nested schema or route changes.
+function jsonEntries(entries: Record<string, unknown>) {
+  return (
+    '{\n' +
+    Object.entries(entries)
+      .map(([name, schema]) => '  ' + JSON.stringify(name) + ': ' + JSON.stringify(schema))
+      .join(',\n') +
+    '\n}'
+  );
+}
 function openApiReferences(value: unknown, name: string): unknown {
   if (Array.isArray(value)) return value.map((item) => openApiReferences(item, name));
   if (value !== null && typeof value === 'object')
@@ -463,51 +482,39 @@ for (const route of apiRoutes)
       ),
     },
   };
+const components = Object.fromEntries(
+  Object.entries(schemas).map(([name, schema]) => [name, openApiReferences(schema, name)]),
+);
 const outputs = {
   'packages/client/src/generated/api.ts': declarations,
-  'packages/client/src/generated/schema.json': `${JSON.stringify(schemas, null, 2)}\n`,
+  'packages/client/src/generated/schema.json': `${jsonEntries(schemas)}\n`,
   'packages/client/src/generated/validators.js': `// Generated from apps/service/src/http/schema. No runtime code generation.\n${validatorSource}`,
   'packages/client/src/generated/validators.d.ts': `// Generated from apps/service/src/http/schema.\n${validatorDeclarations}\n`,
-  'apps/service/generated/openapi.json': `${JSON.stringify({ openapi: '3.1.0', info: { title: 'Kite Agent API', version: '1.0.0' }, paths, components: { schemas: Object.fromEntries(Object.entries(schemas).map(([name, schema]) => [name, openApiReferences(schema, name)])) } }, null, 2)}\n`,
+  'apps/service/generated/openapi.json': `{
+  "openapi": "3.1.0",
+  "info": { "title": "Kite Agent API", "version": "1.0.0" },
+  "paths": ${jsonEntries(paths)},
+  "components": { "schemas": ${jsonEntries(components)} }
+}\n`,
 };
-const formatDirectory = mkdtempSync(resolve('packages/client/.validator-format-'));
-try {
-  for (const [path, source] of Object.entries(outputs)) {
-    // The checked-in validator is excluded from Biome. Format a temporary file
-    // to keep its multi-megabyte contents out of the Windows subprocess pipe.
-    const formatPath = join(
-      formatDirectory,
-      path === 'packages/client/src/generated/validators.js'
-        ? 'http-schema-validators.js'
-        : basename(path),
+for (const [path, raw] of Object.entries(outputs)) {
+  // Only the hand-sized declaration table uses the repository formatter.
+  let content = raw;
+  if (path.endsWith('.d.ts')) {
+    const formatted = Bun.spawnSync(
+      ['./node_modules/.bin/biome', 'format', '--stdin-file-path=validators.d.ts'],
+      { stdin: new TextEncoder().encode(raw), stdout: 'pipe', stderr: 'pipe' },
     );
-    try {
-      writeFileSync(formatPath, source);
-      const formatted = Bun.spawnSync(
-        [
-          './node_modules/.bin/biome',
-          'format',
-          '--write',
-          `--files-max-size=${Math.max(1048576, Buffer.byteLength(source) + 1)}`,
-          formatPath,
-        ],
-        { stdout: 'pipe', stderr: 'pipe' },
-      );
-      if (formatted.exitCode !== 0) throw new Error(formatted.stderr.toString());
-      const content = readFileSync(formatPath, 'utf8');
-      if (!content.trim()) throw new Error(`Generated API output is empty: ${path}`);
-      const destination = resolve(path);
-      if (process.argv.includes('--check')) {
-        if (readFileSync(destination, 'utf8') !== content)
-          throw new Error(`Generated API drift: ${path}`);
-      } else {
-        mkdirSync(dirname(destination), { recursive: true });
-        writeFileSync(destination, content);
-      }
-    } finally {
-      rmSync(formatPath, { force: true });
-    }
+    if (formatted.exitCode !== 0) throw new Error(formatted.stderr.toString());
+    content = formatted.stdout.toString();
   }
-} finally {
-  rmdirSync(formatDirectory);
+  if (!content.trim()) throw new Error(`Generated API output is empty: ${path}`);
+  const destination = resolve(path);
+  if (process.argv.includes('--check')) {
+    if (readFileSync(destination, 'utf8') !== content)
+      throw new Error(`Generated API drift: ${path}`);
+  } else {
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, content);
+  }
 }

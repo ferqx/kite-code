@@ -1,0 +1,1031 @@
+import { ClientError } from '@kite-ai/client';
+import { questionDraftKey } from '@kite-ai/ui';
+import { annotationReceiptRefs } from '../browser-annotation-content';
+import type { NativeDirectory, NativeResult, NativeState } from '../native-bridge';
+import { type NativePreparedModels, nativeModelScope } from '../native-model-picker';
+import { afterNativePresentation } from '../native-presentation-frame';
+import { nativeReadDeadline } from '../native-read-deadline';
+import { resolveNativeWorktreeExit } from '../native-worktree-navigation';
+import { isCommittedPlainDraftClear } from '../note-draft-revision';
+import { outputDraftLabel, outputDraftUri } from '../output-files-bridge';
+import {
+  firstConversationPublished,
+  idleDraftQueue,
+  imageScope,
+  nativeHistoryScope,
+  type StateReadIntent,
+} from './shared';
+import type { useDesktopNavigation } from './use-desktop-navigation';
+import type { useDesktopState } from './use-desktop-state';
+import type { useDesktopWorkspace } from './use-desktop-workspace';
+import type { useFirstSubmission } from './use-first-submission';
+
+export function useSessionSelection(
+  desktopState: ReturnType<typeof useDesktopState>,
+  getWorkspaceView: () => Pick<
+    ReturnType<typeof useDesktopWorkspace>,
+    'setModelInputTarget' | 'selection'
+  >,
+  getNavigationActions: () => Pick<
+    ReturnType<typeof useDesktopNavigation>,
+    | 'prepareConversation'
+    | 'settleWorktreeDraft'
+    | 'consumeInputDraft'
+    | 'rememberConsumedDraft'
+    | 'reconcileRestoredPlainDraft'
+    | 'rememberRestoredWorktreeDraft'
+    | 'trimSavedDrafts'
+  >,
+  getFirstSubmissionFlow: () => Pick<
+    ReturnType<typeof useFirstSubmission>,
+    'persistPreparationDraft' | 'persistNoteDraft' | 'isPendingFirstDraft' | 'saveBrowserDraft'
+  >,
+) {
+  const {
+    generation,
+    setDirectoryObservation,
+    startupPhase,
+    startupDirectoryUnavailable,
+    setStartupError,
+    setStartup,
+    selected,
+    rememberDraft,
+    viewIntent,
+    selectionRead,
+    history,
+    setFrame,
+    setDraft,
+    preparationPage,
+    utilityView,
+    acceptRemovedSelection,
+    noteReceipts,
+    submittedWorktreeDrafts,
+    browserNotesRef,
+    imageDraftsRef,
+    historyEpoch,
+    interactionDrafts,
+    setDispatchingQuestions,
+    draftCache,
+    editorDraft,
+    setError,
+    readLifecycle,
+    bridge,
+    stateRefresh,
+    setFailedReads,
+    parentHistoryVisible,
+    state,
+    grantFacts,
+    setGrantFacts,
+    setAgentBrowserOpen,
+    preparing,
+    noteSaveQueue,
+    directory,
+    composerSnapshots,
+    composerSource,
+    firstRef,
+    frame,
+    firstOpenPage,
+    pageIntent,
+    failureNoticeWindow,
+    setPreparing,
+    setPrimaryUtility,
+    scheduledOpenPage,
+    coveredHistoryNotice,
+    worktreeExitRead,
+    setWorktreeExitPending,
+    setWorktreeExitNotice,
+    settingsRevision,
+    modelSnapshots,
+    draftOwner,
+    noteDraftStates,
+    imageDrafts,
+    submittedDrafts,
+    draftRevision,
+    firstSubmission,
+    setPreparationHandoff,
+    preparationDrafts,
+    dirtyDrafts,
+    setNewDraft,
+  } = desktopState;
+
+  function acceptDirectory(value: NativeDirectory) {
+    const currentGeneration = generation.current;
+    setDirectoryObservation((previous) => {
+      const oldLayout = previous?.value.sessionSidebar;
+      const layout = value.sessionSidebar;
+      return {
+        generation: currentGeneration,
+        value:
+          previous?.generation === currentGeneration &&
+          previous.value.storeId === value.storeId &&
+          oldLayout?.revision !== undefined &&
+          layout?.revision !== undefined &&
+          oldLayout.revision > layout.revision
+            ? { ...value, sessionSidebar: oldLayout }
+            : value,
+      };
+    });
+    if (startupPhase.current === 'loading' && value.unavailable) {
+      startupDirectoryUnavailable.current = true;
+      startupPhase.current = 'failed';
+      setStartupError('native_directory_unavailable');
+      setStartup('failed');
+    } else if (
+      !value.unavailable &&
+      (startupPhase.current === 'loading' || startupDirectoryUnavailable.current)
+    ) {
+      // A complete observation from this generation may recover while the user
+      // is still on the retry page. Explicit retries revoke the old generation.
+      startupDirectoryUnavailable.current = false;
+      startupPhase.current = 'ready';
+      setStartupError('');
+      setStartup('ready');
+    }
+  }
+  function finishRemovedSelection(value: NativeState) {
+    const removed = value.removedSelection;
+    if (
+      !removed ||
+      selected.current !== removed.sessionId ||
+      (value.directory && value.directory.storeId !== removed.storeId)
+    )
+      return;
+    rememberDraft();
+    selected.current = undefined;
+    viewIntent.current++;
+    selectionRead.current = undefined;
+    history.current?.clearReading();
+    setFrame((previous) => ({
+      ...previous,
+      models: undefined,
+      pendingSessionId: undefined,
+      preview: undefined,
+    }));
+    setDraft('');
+    if (!preparationPage && !utilityView)
+      getNavigationActions().prepareConversation(removed.workspaceId);
+  }
+  function apply(
+    result: NativeResult,
+    preparedView?: { draft: string; models?: NativePreparedModels },
+  ) {
+    if (result && 'generation' in result && result.generation === generation.current) {
+      acceptRemovedSelection.current(result);
+      const reading = selectionRead.current;
+      const hold = reading?.holdPresentation && result.selection?.session.id === reading.sessionId;
+      if (reading?.holdPresentation) reading.latest = result;
+      // Global failures and directory facts still publish while the current
+      // reading stays paused until the target footer can be painted coherently.
+      const value: NativeState = hold ? { ...result, selection: undefined } : result;
+      noteReceipts.current = value.callerSubmissions ?? [];
+      for (const caller of value.callerSubmissions ?? []) {
+        const key = imageScope(caller.scope.storeId, caller.scope.sessionId);
+        const phase = caller.withdrawn ? 'accepted' : caller.phase;
+        const submitted = submittedWorktreeDrafts.current.get(key);
+        if (
+          submitted?.commandId === caller.request.commandId &&
+          caller.draft?.id === submitted.id &&
+          caller.draft.revision === String(submitted.revision) &&
+          (phase === 'accepted' || phase === 'applied' || phase === 'rejected')
+        )
+          getNavigationActions().settleWorktreeDraft(
+            key,
+            caller.scope.sessionId,
+            submitted.commandId,
+            phase !== 'rejected',
+          );
+        if (caller.draft?.browserAnnotations)
+          browserNotesRef.current.restoreBinding(
+            caller.request.commandId,
+            key,
+            caller.draft.browserAnnotations,
+            phase,
+          );
+        browserNotesRef.current.settle(caller.request.commandId, phase, key);
+        if (caller.attachmentDraft && ['accepted', 'applied'].includes(phase)) {
+          const proof = caller.attachmentDraft;
+          const attachmentKey =
+            proof.sessionId === 'new-conversation'
+              ? JSON.stringify([caller.scope.storeId, 'new-conversation', proof.workspaceId])
+              : imageScope(caller.scope.storeId, proof.sessionId);
+          // The connection watcher outlives render closures. Receipt reconciliation
+          // must use the current attachment owner, not its pre-attach generation.
+          imageDraftsRef.current.accepted(attachmentKey, proof.revision, proof.ids);
+        }
+      }
+      if (value.directory)
+        for (const attempt of value.conversationWorktrees ?? [])
+          if (attempt.status === 'cancelled' || attempt.status === 'failed')
+            getNavigationActions().settleWorktreeDraft(
+              imageScope(value.directory.storeId, attempt.sessionId),
+              attempt.sessionId,
+              attempt.commandId,
+              false,
+            );
+      for (const input of value.inputSubmissions)
+        if (input.withdrawn || ['accepted', 'applied', 'terminal'].includes(input.phase))
+          getNavigationActions().consumeInputDraft(
+            input.intent.commandId,
+            input.intent.expectedStoreId,
+            input.sessionId,
+          );
+      for (const caller of value.callerSubmissions ?? [])
+        if (caller.withdrawn || ['accepted', 'applied'].includes(caller.phase)) {
+          getNavigationActions().rememberConsumedDraft(
+            caller.request.commandId,
+            caller.scope,
+            caller.draft,
+          );
+          getNavigationActions().consumeInputDraft(
+            caller.request.commandId,
+            caller.scope.storeId,
+            caller.scope.sessionId,
+          );
+          getNavigationActions().reconcileRestoredPlainDraft(caller);
+        }
+      if (value.directory) acceptDirectory(value.directory);
+      historyEpoch.current = value.historyEpoch;
+      // Main has verified the exact answer_saved receipt. Promise resolution and
+      // omission from a bounded pending page are not confirmation of an answer.
+      for (const submission of value.interactionSubmissions)
+        if (submission.phase === 'accepted' && submission.receipt)
+          interactionDrafts.current.delete(questionDraftKey(submission.interaction));
+      if (value.interactionSubmissions.length)
+        setDispatchingQuestions((previous) => {
+          const observed = value.interactionSubmissions.map((row) =>
+            questionDraftKey(row.interaction),
+          );
+          if (!observed.some((key) => previous.has(key))) return previous;
+          const next = new Set(previous);
+          for (const key of observed) next.delete(key);
+          return next;
+        });
+      for (const card of value.selection?.interactions ?? []) {
+        const currentKey = questionDraftKey(card);
+        for (const [key, saved] of interactionDrafts.current)
+          if (
+            saved.storeId === card.originStoreId &&
+            saved.sourceSessionId === card.sessionId &&
+            saved.presentationSessionId === card.presentationSessionId &&
+            saved.cardId === card.id &&
+            (key !== currentKey || card.state !== 'pending')
+          )
+            interactionDrafts.current.delete(key);
+      }
+      const selecting = !!selectionRead.current;
+      // A receipt in this selection can consume its cached draft before the prepared frame is published.
+      const preparedDraft =
+        preparedView && value.selection
+          ? draftCache.current.get(imageScope(value.selection.storeId, value.selection.session.id))
+          : undefined;
+      if (preparedView) editorDraft.current = undefined;
+      setFrame((previousFrame) => {
+        const previous = previousFrame.state;
+        // Main notifications cannot publish a pending navigation's business
+        // selection before its complete prepared frame, including after failure.
+        if (previousFrame.pendingSessionId && !preparedView) {
+          const retained =
+            previous?.generation === value.generation &&
+            (!value.directory || value.directory.storeId === previous.selection?.storeId)
+              ? previous.selection
+              : undefined;
+          return {
+            ...previousFrame,
+            selectionForDisplayOnly: true,
+            state: {
+              ...value,
+              selection: retained ? { ...retained, viewLoading: true } : undefined,
+            },
+          };
+        }
+        const retainedSelection = previous?.selection;
+        if (
+          !value.selection &&
+          retainedSelection &&
+          previous.generation === value.generation &&
+          (!value.directory || value.directory.storeId === retainedSelection.storeId) &&
+          (selecting ||
+            (selected.current === retainedSelection.session.id &&
+              !value.backgroundUnavailable &&
+              !value.callerUnavailable &&
+              (!value.directory ||
+                (!value.directory.unavailable &&
+                  value.directory.sessions.some(
+                    (session) => session.id === retainedSelection.session.id && !session.deletedAt,
+                  )))))
+        )
+          // Main can return a directory-only state while the selected view is being
+          // refreshed. Preserve its display and wait for a current observation to write.
+          return {
+            ...previousFrame,
+            selectionForDisplayOnly: true,
+            state: {
+              ...value,
+              selection: {
+                ...retainedSelection,
+                viewLoading: true,
+                permissionUnavailable: true,
+                permissions: undefined,
+                permissionModeFacts: undefined,
+              },
+            },
+          };
+        const sameReading =
+          previous?.generation === value.generation &&
+          previous?.selection?.storeId === value.selection?.storeId &&
+          previous?.selection?.session.id === value.selection?.session.id;
+        const observedSelection =
+          sameReading &&
+          value.selection?.viewLoading &&
+          !value.backgroundUnavailable &&
+          !value.callerUnavailable
+            ? {
+                ...value.selection,
+                permissions: value.selection.permissions ?? previous?.selection?.permissions,
+              }
+            : value.selection;
+        return {
+          ...previousFrame,
+          selectionForDisplayOnly: false,
+          state: { ...value, selection: observedSelection },
+          ...(preparedView && {
+            ...preparedView,
+            draft: preparedDraft?.content ?? preparedView.draft,
+            preparation: false,
+            pendingSessionId: undefined,
+            preview: undefined,
+          }),
+        };
+      });
+    }
+  }
+  async function report(
+    action: () => Promise<unknown>,
+    clearError = true,
+    business: boolean | string = false,
+  ) {
+    try {
+      if (clearError && business) {
+        setError('');
+      }
+      return await action();
+    } catch (cause) {
+      if (!business) return undefined;
+      const code =
+        cause && typeof cause === 'object'
+          ? ((cause as { code?: unknown }).code ?? (cause as { message?: unknown }).message)
+          : undefined;
+      setError(
+        typeof code === 'string' && /^[a-z][a-z0-9_]{0,80}$/.test(code) ? code : undefined,
+        typeof business === 'string' ? business : undefined,
+      );
+      return undefined;
+    }
+  }
+  function isCurrentRead(current: number, epoch: number, nonce?: number) {
+    return (
+      !readLifecycle.current.quitting &&
+      current === generation.current &&
+      epoch === readLifecycle.current.epoch &&
+      (nonce === undefined || nonce === viewIntent.current)
+    );
+  }
+  function refresh(): Promise<void> {
+    if (!bridge || !generation.current || readLifecycle.current.quitting) return Promise.resolve();
+    const intent = {
+      nonce: viewIntent.current,
+      current: generation.current,
+      epoch: readLifecycle.current.epoch,
+    };
+    const owned = (promise: Promise<void>) =>
+      promise.catch((cause) => {
+        if (isCurrentRead(intent.current, intent.epoch, intent.nonce)) throw cause;
+      });
+    if (!stateRefresh.current.active) return owned(startStateRead(intent));
+    const queued = stateRefresh.current.queued;
+    if (queued) {
+      queued.intent = intent;
+      return owned(queued.promise);
+    }
+    let resolve!: () => void;
+    let reject!: (cause: unknown) => void;
+    const promise = new Promise<void>((success, failure) => {
+      resolve = success;
+      reject = failure;
+    });
+    stateRefresh.current.queued = { intent, promise, resolve, reject };
+    return owned(promise);
+  }
+  function startStateRead({ current, nonce, epoch }: StateReadIntent): Promise<void> {
+    const promise = (async () => {
+      if (!bridge || !isCurrentRead(current, epoch, nonce)) return;
+      let value: NativeResult;
+      try {
+        value = await nativeReadDeadline(bridge.request({ method: 'state', generation: current }));
+      } catch (cause) {
+        if (!isCurrentRead(current, epoch, nonce)) return;
+        setFailedReads((previous) => ({
+          ...previous,
+          state: JSON.stringify([current, epoch, nonce]),
+        }));
+        throw cause;
+      }
+      if (!isCurrentRead(current, epoch, nonce)) return;
+      setFailedReads((previous) => (previous.state ? { ...previous, state: undefined } : previous));
+      apply(value);
+      if (
+        value &&
+        'generation' in value &&
+        value.selection &&
+        !value.backgroundUnavailable &&
+        selected.current === value.selection.session.id &&
+        !selectionRead.current?.holdPresentation &&
+        parentHistoryVisible.current
+      )
+        history.current?.select(current, value.selection, value.historyEpoch);
+    })();
+    const active = { promise };
+    stateRefresh.current.active = active;
+    const finish = () => {
+      if (stateRefresh.current.active !== active) return;
+      const queued = stateRefresh.current.queued;
+      stateRefresh.current = {};
+      if (queued) {
+        const { current, epoch, nonce } = queued.intent;
+        if (!isCurrentRead(current, epoch, nonce)) queued.resolve();
+        else void startStateRead(queued.intent).then(queued.resolve, queued.reject);
+      }
+    };
+    // Settling a forced refresh does not wait forever for notifications arriving later.
+    void promise.then(finish, finish);
+    return promise;
+  }
+  async function readDirectory(): Promise<NativeDirectory | undefined> {
+    if (!bridge || readLifecycle.current.quitting) return;
+    const current = generation.current,
+      epoch = readLifecycle.current.epoch;
+    try {
+      const value = await bridge.request({
+        method: 'directory',
+        generation: current,
+      });
+      if (!isCurrentRead(current, epoch)) return;
+      if (!value || !('workspaces' in value)) throw Error('native_directory_unavailable');
+      acceptDirectory(value);
+      setFailedReads((previous) => ({
+        ...previous,
+        directory: value.unavailable ? JSON.stringify([current, epoch]) : undefined,
+      }));
+      return value;
+    } catch (cause) {
+      if (!isCurrentRead(current, epoch)) return;
+      // Main's observer reset replaces this GET; the next directory state owns the display.
+      const code = (cause as { code?: string; message?: string }).code ?? (cause as Error).message;
+      if (code === 'directory_observation_changed') return;
+      setFailedReads((previous) => ({
+        ...previous,
+        directory: JSON.stringify([current, epoch]),
+      }));
+      throw cause;
+    }
+  }
+  async function readGrants(nextPage = false) {
+    const scope = state?.selection;
+    if (!bridge || !scope?.canReadPermissionGrants) return;
+    const current = generation.current,
+      nonce = viewIntent.current;
+    const previous = nextPage ? grantFacts?.page : undefined;
+    setGrantFacts(undefined);
+    const value = await bridge.request({
+      method: 'grants.read',
+      generation: current,
+      sessionId: scope.session.id,
+      ...(previous
+        ? {
+            afterSeq: previous.nextAfterSeq!,
+            upperSeq: previous.upperSeq,
+            revision: previous.revision,
+          }
+        : {}),
+    });
+    if (
+      current !== generation.current ||
+      nonce !== viewIntent.current ||
+      selected.current !== scope.session.id
+    )
+      return;
+    if (value && 'observationId' in value && 'page' in value && 'items' in value.page)
+      setGrantFacts({ observationId: value.observationId, page: value.page });
+  }
+  async function select(
+    sessionId: string,
+    keepCurrentDraft = true,
+    keepPage?: 'scheduled' | 'outputLibrary',
+    admitted?: NativeState,
+  ) {
+    if (!bridge || readLifecycle.current.quitting) return;
+    setAgentBrowserOpen(false);
+    if (preparing)
+      void getFirstSubmissionFlow()
+        .persistPreparationDraft.current()
+        .catch(() => {});
+    if (keepCurrentDraft) rememberDraft();
+    const savedDraft = keepCurrentDraft
+      ? getFirstSubmissionFlow().persistNoteDraft.current()
+      : noteSaveQueue.current;
+    const target = directory?.sessions.find(
+      (session) => session.id === sessionId && !session.deletedAt && !session.parentSessionId,
+    );
+    const retained =
+      directory && composerSnapshots.current.get(imageScope(directory.storeId, sessionId));
+    const preview =
+      retained?.sourceId === composerSource.current?.id &&
+      retained?.workspaceId === target?.workspaceId
+        ? retained
+        : undefined;
+    const firstHandoff =
+      preparing && !keepCurrentDraft && firstRef.current?.creation.sessionId === sessionId;
+    const freshPresentation =
+      utilityView ||
+      (preparing && !firstHandoff && state?.selection?.session.id !== sessionId) ||
+      (!frame.preparation && frame.pendingSessionId !== undefined) ||
+      !!preview;
+    if (!keepPage)
+      setFrame((previous) =>
+        freshPresentation || (!previous.preparation && previous.pendingSessionId !== undefined)
+          ? {
+              ...previous,
+              state: previous.state ? { ...previous.state, selection: undefined } : undefined,
+              draft: '',
+              models: undefined,
+              preparation: false,
+              pendingSessionId: sessionId,
+              preview,
+            }
+          : { ...previous, pendingSessionId: sessionId, preview: undefined },
+      );
+    // Keep the submitted preparation visible until its own selected facts arrive.
+    if (firstHandoff) firstOpenPage.current = pageIntent.current;
+    else failureNoticeWindow.current = Date.now();
+    if (keepPage !== 'scheduled') {
+      if (!firstHandoff) setPreparing(false);
+      if (!keepPage) setPrimaryUtility(undefined);
+    }
+    const nonce = ++viewIntent.current,
+      current = generation.current,
+      epoch = readLifecycle.current.epoch;
+    if (keepPage === 'scheduled') scheduledOpenPage.current = { page: pageIntent.current, nonce };
+    selected.current = sessionId;
+    coveredHistoryNotice.current = undefined;
+    // Revoke actions now; any retained target display remains presentation only.
+    history.current?.pause();
+    getWorkspaceView().setModelInputTarget(undefined);
+    setGrantFacts(undefined);
+    // Keep the target presentation immediate, but finish the old owner's local
+    // save before Main changes its selected authority. Never write it into the target.
+    if (savedDraft !== idleDraftQueue) await savedDraft.catch(() => {});
+    if (!isCurrentRead(current, epoch, nonce)) return;
+    try {
+      await readSelection(sessionId, current, nonce, epoch, { freshPresentation, admitted });
+    } catch (error) {
+      // The existing read recovery can confirm this same activation. Keep the
+      // schedule page visible while the selected conversation is being verified.
+      const code = error instanceof ClientError ? error.code : (error as Error)?.message;
+      if (keepPage !== 'scheduled' || code !== 'native_selection_changed') throw error;
+    }
+  }
+  async function exitWorktree() {
+    const original = getWorkspaceView().selection;
+    if (
+      !original ||
+      selected.current !== original.session.id ||
+      preparing ||
+      utilityView ||
+      worktreeExitRead.current ||
+      readLifecycle.current.quitting
+    )
+      return;
+    const current = generation.current,
+      nonce = viewIntent.current,
+      epoch = readLifecycle.current.epoch,
+      operation = {};
+    worktreeExitRead.current = operation;
+    setWorktreeExitPending(true);
+    setWorktreeExitNotice(undefined);
+    try {
+      const fresh = await readDirectory();
+      if (!isCurrentRead(current, epoch, nonce) || selected.current !== original.session.id) return;
+      const target = resolveNativeWorktreeExit(fresh, original);
+      if (target.kind !== 'source') {
+        setWorktreeExitNotice({
+          key: imageScope(original.storeId, original.session.id),
+          nonce,
+          text:
+            target.kind === 'already_source'
+              ? '当前已是工作树的创建来源会话；返回来源只切换查看的会话，不改变执行目录或删除工作树。'
+              : '无法核实工作树的唯一来源会话。请从侧栏选择来源项目或会话；草稿和工作树均已保留，未发送模型任务。',
+        });
+        return;
+      }
+      pageIntent.current++;
+      await select(target.sessionId);
+      if (isCurrentRead(current, epoch, nonce + 1) && selected.current === target.sessionId)
+        setWorktreeExitNotice({
+          key: imageScope(original.storeId, target.sessionId),
+          nonce: nonce + 1,
+          text: '已返回来源会话；工作树、未发送草稿和原任务均保留。',
+        });
+    } finally {
+      if (worktreeExitRead.current === operation) {
+        worktreeExitRead.current = undefined;
+        setWorktreeExitPending(false);
+      }
+    }
+  }
+  async function readSelection(
+    sessionId: string,
+    current: number,
+    nonce: number,
+    epoch: number,
+    {
+      freshPresentation = false,
+      preserveHistory = false,
+      admitted,
+    }: {
+      freshPresentation?: boolean;
+      preserveHistory?: boolean;
+      admitted?: NativeState;
+    } = {},
+  ) {
+    if (!isCurrentRead(current, epoch, nonce)) return;
+    const original: NonNullable<typeof selectionRead.current> = {
+      sessionId,
+      holdPresentation: true,
+      preservedHistoryScope: preserveHistory ? nativeHistoryScope(state) : undefined,
+    };
+    selectionRead.current = original;
+    const retainedPresentation =
+      !preparing &&
+      state?.selection?.session.id !== sessionId &&
+      directory &&
+      !directory.unavailable &&
+      composerSnapshots.current.get(imageScope(directory.storeId, sessionId)) &&
+      directory.sessions.some(
+        (session) => session.id === sessionId && !session.deletedAt && !session.parentSessionId,
+      )
+        ? afterNativePresentation(window)
+        : undefined;
+    let preparedDraft: { value: NativeResult } | { error: unknown } | undefined;
+    let preparedView: { draft: string; models?: NativePreparedModels } | undefined;
+    try {
+      // Attach already activates a restored selection in this new generation.
+      // Rebuild its readers without creating a second selection/reconciliation.
+      let value: NativeResult =
+        admitted ??
+        (await nativeReadDeadline(
+          bridge.request({
+            method: 'select',
+            generation: current,
+            sessionId,
+            activationId: nonce,
+          }),
+        ));
+      // Verify the target while its retained tree resumes, then adopt the fresh view.
+      if (retainedPresentation) await retainedPresentation;
+      if (!isCurrentRead(current, epoch, nonce)) return;
+      if (value && 'generation' in value && value.selection?.session.id === sessionId) {
+        const targetSelection = value.selection;
+        let targetModels: NativePreparedModels | undefined;
+        const draftRead =
+          !targetSelection.session.parentSessionId &&
+          !draftCache.current.has(imageScope(targetSelection.storeId, sessionId))
+            ? nativeReadDeadline(
+                bridge.request({ method: 'draft.read', generation: current, sessionId }),
+              ).then(
+                (value) => ({ value }),
+                (error: unknown) => ({ error }),
+              )
+            : undefined;
+        const scope = nativeModelScope(
+          current,
+          targetSelection,
+          undefined,
+          String(settingsRevision),
+        );
+        original.latest = undefined;
+        if (
+          !targetSelection.canReadHistoryPreviews &&
+          (freshPresentation || !state?.selection || !modelSnapshots.current.get(scope))
+        ) {
+          const prepared = await modelSnapshots.current.prepare(
+            bridge,
+            current,
+            targetSelection,
+            undefined,
+            String(settingsRevision),
+          );
+          if (!isCurrentRead(current, epoch, nonce)) return;
+          const latestStore = selectionRead.current?.latest?.directory?.storeId;
+          if (latestStore && latestStore !== targetSelection.storeId) return;
+          if (prepared.facts) modelSnapshots.current.set(scope, prepared.facts);
+          targetModels = prepared;
+        }
+        if (draftRead) {
+          preparedDraft = await draftRead;
+          if (!isCurrentRead(current, epoch, nonce)) return;
+          const latestStore = selectionRead.current?.latest?.directory?.storeId;
+          if (latestStore && latestStore !== targetSelection.storeId) return;
+        }
+        if (preparedDraft && 'error' in preparedDraft) throw preparedDraft.error;
+        const latest = selectionRead.current?.latest;
+        if (latest) {
+          const matching =
+            latest.selection?.session.id === sessionId &&
+            latest.selection.storeId === targetSelection.storeId &&
+            latest.selection.viewSelection === targetSelection.viewSelection;
+          value = matching
+            ? latest
+            : {
+                ...latest,
+                // The acknowledged identity remains readable, but a later withdrawal
+                // must revoke its facts rather than resurrect the earlier permissions.
+                selection: {
+                  ...targetSelection,
+                  permissions: undefined,
+                  permissionUnavailable: true,
+                  viewLoading: !latest.backgroundUnavailable && !latest.callerUnavailable,
+                },
+              };
+        }
+        original.holdPresentation = false;
+        if (!preserveHistory) history.current?.preview(sessionId);
+        draftOwner.current = imageScope(targetSelection.storeId, sessionId);
+        const saved = preparedDraft && 'value' in preparedDraft ? preparedDraft.value : undefined;
+        preparedView = {
+          draft:
+            draftCache.current.get(draftOwner.current)?.content ??
+            (saved &&
+            'content' in saved &&
+            'storeId' in saved &&
+            saved.storeId === targetSelection.storeId
+              ? saved.content
+              : ''),
+          models: targetModels,
+        };
+      }
+      if (!preparedView) throw Error('native_selection_unavailable');
+      apply(value, preparedView);
+      if (!isCurrentRead(current, epoch, nonce)) return;
+      if (
+        value &&
+        'generation' in value &&
+        value.selection &&
+        !value.backgroundUnavailable &&
+        parentHistoryVisible.current
+      )
+        history.current?.select(current, value.selection, value.historyEpoch);
+      if (value && 'generation' in value && !value.selection?.session.parentSessionId) {
+        if (preparedDraft && 'error' in preparedDraft) throw preparedDraft.error;
+        const saved = preparedDraft
+          ? preparedDraft.value
+          : await nativeReadDeadline(
+              bridge.request({ method: 'draft.read', generation: current, sessionId }),
+            );
+        if (!isCurrentRead(current, epoch, nonce)) return;
+        if (saved && 'content' in saved && 'revision' in saved) {
+          const key = imageScope(saved.storeId, sessionId);
+          const known = noteDraftStates.current.get(key);
+          const submitted = submittedWorktreeDrafts.current.get(key);
+          if (
+            submitted?.id === saved.id &&
+            isCommittedPlainDraftClear(
+              saved,
+              submitted.revision,
+              firstRef.current?.commandId === submitted.commandId
+                ? (firstRef.current.result?.worktree?.continuation?.commandId ??
+                    submitted.commandId)
+                : submitted.commandId,
+            )
+          )
+            getNavigationActions().settleWorktreeDraft(key, sessionId, submitted.commandId, true);
+          const cached = draftCache.current.get(key);
+          let restoredPlain: NonNullable<typeof known>['restoredPlain'];
+          if (
+            cached &&
+            known?.restoredPlain?.snapshot === cached &&
+            known.id === saved.id &&
+            known.workspaceId === saved.workspaceId &&
+            saved.rootSessionId === sessionId &&
+            isCommittedPlainDraftClear(saved, known.revision)
+          ) {
+            draftCache.current.set(key, { content: '' });
+          } else if (
+            saved.content &&
+            saved.storeId === value.selection?.storeId &&
+            saved.workspaceId === value.selection.session.workspaceId &&
+            saved.rootSessionId === sessionId &&
+            !saved.browserAnnotations?.length &&
+            !saved.outputFiles?.length &&
+            !saved.annotationImageOffset &&
+            (!cached ||
+              (known?.restoredPlain?.snapshot === cached && known.revision === saved.revision))
+          ) {
+            const snapshot = cached ?? { content: saved.content };
+            draftCache.current.set(key, snapshot);
+            restoredPlain = { snapshot, reading: false };
+          }
+          getNavigationActions().rememberRestoredWorktreeDraft(key, saved);
+          setDraft(draftCache.current.get(key)?.content ?? saved.content);
+          browserNotesRef.current.restore(key, saved.browserAnnotations);
+          imageDrafts.addFiles(
+            key,
+            (saved.outputFiles ?? []).map((output) => ({
+              id: output.id,
+              name: outputDraftLabel(output),
+              uri: outputDraftUri(output),
+              prepared: true,
+              output,
+            })),
+          );
+          for (const caller of noteReceipts.current)
+            if (
+              imageScope(caller.scope.storeId, caller.scope.sessionId) === key &&
+              caller.draft?.browserAnnotations
+            )
+              browserNotesRef.current.restoreBinding(
+                caller.request.commandId,
+                key,
+                caller.draft.browserAnnotations,
+                caller.phase,
+              );
+          let signature =
+            known?.revision === saved.revision
+              ? known.signature
+              : JSON.stringify({
+                  content: saved.content,
+                  browserAnnotations: saved.browserAnnotations ?? [],
+                  annotationImageOffset: saved.annotationImageOffset ?? 0,
+                  outputFiles: saved.outputFiles ?? [],
+                });
+          for (const caller of noteReceipts.current)
+            if (
+              caller.scope.storeId === saved.storeId &&
+              caller.scope.sessionId === sessionId &&
+              caller.draft?.id === saved.id &&
+              caller.draft.revision === String(saved.revision) &&
+              caller.draft.browserAnnotations &&
+              JSON.stringify(caller.draft.browserAnnotations) ===
+                JSON.stringify(annotationReceiptRefs(saved))
+            ) {
+              const restored = draftCache.current.get(key) ?? {
+                content: saved.content,
+              };
+              if (!draftCache.current.has(key)) draftCache.current.set(key, restored);
+              submittedDrafts.current.set(caller.request.commandId, {
+                storeId: saved.storeId,
+                sessionId,
+                draft: restored.content === saved.content ? restored : { content: saved.content },
+              });
+              signature = JSON.stringify({
+                content: saved.content,
+                browserAnnotations: saved.browserAnnotations,
+                annotationImageOffset: saved.annotationImageOffset ?? 0,
+              });
+            }
+          noteDraftStates.current.delete(key);
+          noteDraftStates.current.set(key, {
+            id: saved.id,
+            workspaceId: saved.workspaceId,
+            revision: saved.revision,
+            savedContent: saved.content,
+            signature,
+            restoredPlain,
+            managed:
+              !!saved.content ||
+              !!saved.browserAnnotations?.length ||
+              !!saved.outputFiles?.length ||
+              known?.managed,
+          });
+          draftRevision.current = saved.revision;
+          for (const caller of noteReceipts.current)
+            getNavigationActions().reconcileRestoredPlainDraft(caller);
+          getNavigationActions().trimSavedDrafts(key);
+        }
+      }
+      if (isCurrentRead(current, epoch, nonce)) {
+        setFailedReads((previous) =>
+          previous.selection ? { ...previous, selection: undefined } : previous,
+        );
+        if (
+          scheduledOpenPage.current?.page === pageIntent.current &&
+          scheduledOpenPage.current.nonce === nonce
+        ) {
+          scheduledOpenPage.current = undefined;
+          pageIntent.current++;
+          setPrimaryUtility(undefined);
+          setPreparing(false);
+        }
+        // A recovered first selection completes the same handoff as its initial
+        // read. Keep this here so an automatic retry cannot leave preparing set.
+        if (
+          !original.holdPresentation &&
+          selected.current === sessionId &&
+          firstOpenPage.current === pageIntent.current &&
+          firstRef.current?.creation.sessionId === sessionId &&
+          value &&
+          'generation' in value &&
+          value.selection?.storeId === firstRef.current.creation.expectedStoreId &&
+          (!firstRef.current.worktree ||
+            (firstRef.current.result && firstConversationPublished(firstRef.current.result)))
+        )
+          await completeFirstSelection(firstRef.current, current, epoch, nonce);
+      }
+    } catch (cause) {
+      if (retainedPresentation) await retainedPresentation;
+      if (!isCurrentRead(current, epoch, nonce)) return;
+      setFailedReads((previous) => ({
+        ...previous,
+        selection: {
+          key: JSON.stringify([current, epoch, nonce]),
+          sessionId,
+          freshPresentation,
+          preserveHistory,
+        },
+      }));
+      throw cause;
+    } finally {
+      if (selectionRead.current === original && epoch === readLifecycle.current.epoch)
+        selectionRead.current = undefined;
+    }
+  }
+  async function completeFirstSelection(
+    first: NonNullable<typeof firstSubmission>,
+    current: number,
+    epoch: number,
+    nonce: number,
+  ) {
+    const sourceKey = first.preparationScope;
+    const sessionId = first.creation.sessionId;
+    // Commit edits made during first-send handoff before retiring their
+    // preparation copy. Exact object/CAS ownership preserves later edits.
+    if (!first.worktree && sourceKey && first.savedPreparationRevision !== undefined) {
+      setPreparationHandoff(true);
+      try {
+        while (isCurrentRead(current, epoch, nonce)) {
+          const source = preparationDrafts.current.get(sourceKey);
+          const targetKey = imageScope(first.creation.expectedStoreId, sessionId);
+          const target = draftCache.current.get(targetKey);
+          const owns = () =>
+            preparationDrafts.current.get(sourceKey) === source &&
+            draftCache.current.get(targetKey) === target &&
+            isCurrentRead(current, epoch, nonce);
+          if (!getFirstSubmissionFlow().isPendingFirstDraft(targetKey))
+            await getFirstSubmissionFlow().saveBrowserDraft(targetKey, sessionId, {
+              content: target?.content ?? '',
+              browserAnnotations: browserNotesRef.current.document(targetKey),
+              annotationImageOffset: imageDrafts.get(targetKey).length,
+              outputFiles: imageDrafts
+                .files(targetKey)
+                .flatMap((file) => (file.output ? [file.output] : [])),
+            });
+          if (!owns()) continue;
+          await getFirstSubmissionFlow().saveBrowserDraft(
+            sourceKey,
+            'new-conversation',
+            {
+              content: '',
+              browserAnnotations: [],
+              annotationImageOffset: 0,
+              outputFiles: [],
+            },
+            first.creation.workspaceId,
+            owns,
+          );
+          if (!owns()) continue;
+          preparationDrafts.current.set(sourceKey, { content: '' });
+          dirtyDrafts.current.delete(sourceKey);
+          setDraft(target?.content ?? '');
+          break;
+        }
+      } finally {
+        setPreparationHandoff(false);
+      }
+    }
+    if (!isCurrentRead(current, epoch, nonce)) return;
+    setNewDraft('');
+    setPreparing(false);
+  }
+  return {
+    finishRemovedSelection,
+    report,
+    refresh,
+    isCurrentRead,
+    readSelection,
+    readDirectory,
+    apply,
+    select,
+    acceptDirectory,
+    exitWorktree,
+    readGrants,
+  };
+}

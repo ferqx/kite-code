@@ -13,7 +13,7 @@ declare global {
 /** Count even React executions that produce identical DOM. Only this test build has probes. */
 export function countHistoryRenders(): Plugin {
   const probes = [
-    ['Conversation.tsx', '  const [metadataNow,', 'message.id'],
+    ['conversation/messages.tsx', '  const [metadataNow,', 'message.id'],
     ['ConversationTrace.tsx', '  const first = steps[0];', 'steps[0]?.id'],
     [
       'native-user-images.tsx',
@@ -190,6 +190,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
       });
       await page.goto(url.toString());
       const oldReply = page.locator('[data-message-id="old-reply-1"]');
+      const oldEdit = page.locator('[data-message-id="old-input-1"] [data-message-edit]');
       const oldTurn = oldReply.locator('xpath=ancestor::*[@data-entry-kind="turn"]');
       await oldReply.evaluate((element) => element.scrollIntoView({ block: 'center' }));
       await oldTurn.getByText('成果-1', { exact: true }).waitFor();
@@ -217,6 +218,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         const answer = document.querySelector('[data-message-id="old-reply-1"]')!;
         const entry = answer.closest('[data-entry-kind="turn"]')!;
         const input = document.querySelector('[data-message-id="old-input-1"]')!;
+        const edit = input.querySelector('[data-message-edit]')!;
         const attachment = input.querySelector('.native-user-images')!;
         const body = answer.querySelector('.typeset-chat')!;
         const cards = [...answer.querySelectorAll('.output-file-card')];
@@ -230,14 +232,22 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
           open: summary.getAttribute('aria-expanded'),
           cards: answer.querySelectorAll('.output-file-card').length,
         });
-        const mutations: { added: number; removed: number; type: string }[] = [];
+        const mutations: (
+          | { added: number; removed: number; type: string }
+          | { editDisabled: string | null }
+        )[] = [];
         const observer = new MutationObserver((records) => {
-          for (const record of records)
-            mutations.push({
-              type: record.type,
-              added: record.addedNodes.length,
-              removed: record.removedNodes.length,
-            });
+          for (const record of records) {
+            if (record.target === edit && record.attributeName === 'aria-disabled') {
+              mutations.push({ editDisabled: edit.getAttribute('aria-disabled') });
+            } else {
+              mutations.push({
+                type: record.type,
+                added: record.addedNodes.length,
+                removed: record.removedNodes.length,
+              });
+            }
+          }
         });
         for (const node of [entry, input])
           observer.observe(node, {
@@ -276,6 +286,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         };
       });
       const editor = page.locator('textarea.prompt-editor');
+      assert.equal(await oldEdit.getAttribute('aria-disabled'), null);
       await editor.fill('新轮次输入');
       await editor.press('Enter');
       await page.getByText('新轮次输入', { exact: true }).waitFor();
@@ -284,6 +295,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         window.promptSendFixture.save();
       });
       await page.locator('[data-message-id="saved-1"]').waitFor({ state: 'attached' });
+      await oldEdit.and(page.locator('[aria-disabled="true"]')).waitFor({ state: 'attached' });
       for (let index = 1; index <= 8; index++) {
         const chunk = `流式片段-${index}。`;
         await page.evaluate((text) => window.promptSendFixture.stream(text), chunk);
@@ -296,6 +308,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
       const newReply = page.locator('[data-message-id="reply-1"][data-final-reply="true"]');
       await newReply.waitFor({ state: 'attached' });
       await newReply.locator('.message-meta[data-default-visible]').waitFor({ state: 'attached' });
+      await oldEdit.and(page.locator(':not([aria-disabled])')).waitFor({ state: 'attached' });
       assert.equal(await oldLatest.count(), 0);
       const normal = await observed.evaluate(async (state) => {
         for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame);
@@ -312,7 +325,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
       assert.equal(normal.initial.open, 'true');
       assert.equal(normal.initial.cards, 2);
       for (const probe of [
-        'Conversation.tsx:old-reply-1',
+        'conversation/messages.tsx:old-reply-1',
         'ConversationTrace.tsx:old-tool-1',
         'native-user-images.tsx:old-input-1',
         'native-output-files.tsx:old-run-1',
@@ -324,7 +337,7 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         normal.frames.every((frame) => JSON.stringify(frame) === JSON.stringify(normal.initial)),
       );
       assert.deepEqual(normal.renders, [], `${theme}: a saved entry rendered during a new Turn`);
-      assert.deepEqual(normal.mutations, []);
+      assert.deepEqual(normal.mutations, [{ editDisabled: 'true' }, { editDisabled: null }]);
       assert.deepEqual(normal.queries, []);
       assert.deepEqual(late.queries, ['old-run-1']);
       assert.deepEqual(late.mutations, [{ type: 'childList', added: 1, removed: 0 }]);

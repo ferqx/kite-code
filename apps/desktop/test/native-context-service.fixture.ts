@@ -1,12 +1,12 @@
 import { appendFileSync } from 'node:fs';
-import { AgentError } from '@kite-ai/agent';
-import { createConfigurationSnapshot } from '@kite-ai/agent/config';
-import type { Json } from '@kite-ai/agent/extensions';
 import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
 import { runServiceProcess } from '@kite-ai/service/main';
+import { fixedNativeModel } from './native-fixed-model.fixture';
 
-const control = 'CONTROL_URL',
-  ledger = 'LEDGER_PATH';
+declare const FIXTURE_CONTROL_URL: string;
+declare const FIXTURE_LEDGER_PATH: string;
+const control = FIXTURE_CONTROL_URL,
+  ledger = FIXTURE_LEDGER_PATH;
 const finish: ModelEvent = {
   type: 'finish',
   reason: 'stop',
@@ -35,60 +35,7 @@ const model: ModelAdapter = {
 };
 await runServiceProcess({
   configure: async () => ({
-    model,
-    modelId: 'fixed',
-    resolveRunConfiguration: async () => ({
-      model,
-      modelId: 'fixed',
-      snapshot: createConfigurationSnapshot({
-        models: [{ id: 'fixed', provider: 'compatible', model: 'fixed' }],
-      }) as unknown as Json,
-    }),
-    configurationManagement(runtime) {
-      const readonly = async (): Promise<never> => {
-        throw new AgentError('fixture_configuration_readonly');
-      };
-      return {
-        async readModels(input) {
-          if (!runtime) throw new AgentError('data_unavailable');
-          const { storeId } = await runtime.getMetadata();
-          if (input.expectedStoreId !== storeId) throw new AgentError('store_mismatch');
-          if (input.scope === 'workspace') {
-            if (!input.workspaceId || !(await runtime.getWorkspace(input.workspaceId)))
-              throw new AgentError('workspace_missing');
-          } else if (input.workspaceId !== undefined)
-            throw new AgentError('invalid_configuration_scope');
-          return {
-            storeId,
-            scope: input.scope,
-            ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-            readSet: null,
-            defaultModelId: 'fixed',
-            models: [
-              {
-                id: 'fixed',
-                enabled: true,
-                configured: true,
-                provider: 'compatible',
-                model: 'fixed',
-                diagnostics: [],
-              },
-            ],
-            errors: [],
-          };
-        },
-        read: readonly,
-        updateModels: readonly,
-        readProviders: readonly,
-        discoverProviders: readonly,
-        updateProviders: readonly,
-        patch: readonly,
-        repair: readonly,
-        putCredential: readonly,
-        revokeCredential: readonly,
-        getMutation: readonly,
-      };
-    },
+    ...fixedNativeModel(model),
     permissions: {
       async authorize() {
         return { allowed: true, revision: 'trusted-fixture-only' };

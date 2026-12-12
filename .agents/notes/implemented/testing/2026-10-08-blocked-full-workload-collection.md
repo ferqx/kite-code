@@ -14,11 +14,11 @@ macOS显式 `--profile=qualification --collect-blocked`沿同一原runner执行�
 
 默认两Service追加独立closed v1资源leaf，保原persisted native packet和v1／v2验收边界；通过原公开spawn端口获取出生身份，在原READY／preclose采当前RSS／FD，原close／exited后核同身份退出，再使用原cold读比较生成收据。有字段必须严格解码；旧缺字段不赋新资格。观察不给Runtime配置、Tool／Job／权限adapter，也不通过信号改变退出结果。它只覆盖两个原Service，不改变原全局未具备条件；SDK close可fallback，收据不声明已证明无fallback。
 
-正式MCP stdio的原connection Job现沿独立launchd coalition关闭setsid／orphan后代，closed v2区分Service直接broker、launchd guardian及直接server；只有真正父方观察记录exit／reap，guardian保exit:null。原scope／owner重核、progress／terminal及cold零重放继续；旧v1保两进程合同，不补新树证明。该生产所有权扩展及实际失败修正见[决定](../architecture/2026-10-10-macos-mcp-owned-coalition.md)、[MCP owner](../../../../packages/agent/src/mcp/README.md#显式-stdio-guardian-port)与[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10正式-mcp-完整所属进程树与旧组路径退役)。MCP自己的完整树不补全Runtime graph；原RSS失败、activeResources／handles缺项和完整报告拒绝保持。
+正式MCP stdio的原connection Job现沿独立launchd coalition关闭setsid／orphan后代，closed v2区分Service直接broker、launchd guardian及直接server；只有真正父方观察记录exit／reap，guardian保exit:null。原scope／owner重核、progress／terminal及cold零重放继续；旧v1保两进程合同，不补新树证明。该生产所有权扩展及实际失败修正见[决定](../architecture/2026-10-10-macos-mcp-owned-coalition.md)、[MCP owner](../../../../packages/agent/src/mcp/README.md#显式-stdio-guardian-port)与[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10正式-mcp-完整所属进程树与旧组路径退役)。MCP自己的完整树不补全Runtime graph；原RSS失败、activeResources／handles缺项和完整报告拒绝保持。
 
 macOS 原 mcp_churn stdio caller 已切到实际默认 Source／Core／connection Job；原 server 脚本、Tool unknown、HTTP drift／release及所有旧断言保持。独立 closed v1 [Job交接](../../../../scripts/runtime/unified-soak-mcp-handoff.ts)消费原 ready／terminal、真实 Execution 身份及 cold 完整原结果／输出／两个Command／Run／reference、cursor与Provider零重放；纯公开 decoder 不执行原生观察。Job 独立 operation Command／runId:null 与 connect／call 原Run分别核实。READY broker 由所属 port 在核原私有身份后实际读取内核状态，不把出生记录或固定 unavailable 当成存活证明。该扩展只覆盖原 Job，完整 Runtime 与原资源拒绝不变。
 
-平台路径在调用前明确选择：Mac 正式 owner 失败不回退；非Mac保原公开 adapter 协议诊断，不生成上述收据。正式 Source stdio 后端在非Mac仍未具备，诊断通过不取得生产资格。原跨平台函数 body、case／预算及旧expect保全；新 Mac 收据断言仅覆盖实际具备的 owner。具体生产入口归[MCP owner](../../../../packages/agent/src/mcp/README.md#显式-stdio-guardian-port)，实际失败和冻结原完整回归归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10原-soak-stdio-caller-迁移与冷结果保全)。
+平台路径在调用前明确选择：Mac 正式 owner 失败不回退；非Mac保原公开 adapter 协议诊断，不生成上述收据。正式 Source stdio 后端在非Mac仍未具备，诊断通过不取得生产资格。原跨平台函数 body、case／预算及旧expect保全；新 Mac 收据断言仅覆盖实际具备的 owner。具体生产入口归[MCP owner](../../../../packages/agent/src/mcp/README.md#显式-stdio-guardian-port)，实际失败和冻结原完整回归归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10原-soak-stdio-caller-迁移与冷结果保全)。
 
 持续lifecycle的滚动数组另经真实两秒probe确认会删除中段。当前按首个cycle warmup及实际窗口分布固定边界，窗口中继续原业务周期，不用等待补时；同一180秒timer涵盖整个point，报告核连续序号。原红／绿和后续原完整回归分别保留，不以修正前通过覆盖后续输入。
 
@@ -37,4 +37,4 @@ macOS 原 mcp_churn stdio caller 已切到实际默认 Source／Core／connectio
 
 ## Consequences
 
-完整采集依然可能报告真实失败；原60—168分钟及180秒operation预算没有增加。已通过的源码外两cycle／40Command编译消费者只证明固定候选接线、原行为与cold零重放，不等于完整8outer或全局资源资格。当前真实完整执行与剩余缺项归[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08macos-完整负载采集与冻结候选)，现行门禁归[Runtime资格边界](../../../../docs/active/runtime-resilience-qualification.md)。默认Shell保持macOS宿主语义，Windows／Linux按用户要求在重构完成后由GitHub Actions另验。
+完整采集依然可能报告真实失败；原60—168分钟及180秒operation预算没有增加。已通过的源码外两cycle／40Command编译消费者只证明固定候选接线、原行为与cold零重放，不等于完整8outer或全局资源资格。当前真实完整执行与剩余缺项归[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08macos-完整负载采集与冻结候选)，现行门禁归[Runtime资格边界](../../../../docs/active/runtime-resilience-qualification.md)。默认Shell保持macOS宿主语义，Windows／Linux按用户要求在重构完成后由GitHub Actions另验。

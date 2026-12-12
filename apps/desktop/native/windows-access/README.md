@@ -14,7 +14,7 @@ Main 核实原 broker 映像后，在独立的完整文件扫描之前读取两�
 
 Profile factory在 Main 启动 child 前核 canonical dataRoot、原 current SID 私有目录/锁与 restore journal，固定 SHA256(dataRoot + NUL + profile) 协调键。新 namespace只使用 private CREATE_NEW descriptor，普通准入仍对既有不安全对象拒绝且不修 ACL；没有打开 core/UI 数据库。Artifact factory采用公共可读候选政策，root/parent核 current SID owner及DACL，current SID、SYSTEM、Administrators之外只允许读/执行；保留整个原祖先 HANDLE，拒绝 reparse、link/identity漂移和delete sharing。原 sibling锁仍要求严格private普通单链接对象。
 
-独立的 Main-only `profilePermissions(dataRoot,profile)` 只检查固定所选 Profile 元数据；异常返回封存原对象的 observation，不启动 Service 或打开 SQLite。明确用户选择后 observation 的单次 `repair()` 才可调用[有限维护实现](profile-permissions.h)：只移除原私有对象额外的只读授权，先 Flush 私有 CREATE_NEW 权限备份，保原 root/target FileID 与 ACL 快照和数据根排他 pin，按原 HANDLE 改 DACL 后重核。正常 factory 不调用它；可写暴露、foreign owner、链接、deny／未知授权、未保护目录、busy、漂移或备份失败继续拒绝。该维护不递归传播到子项，不接 arbitrary path/SID/ACL/HANDLE；原 Lease 与维护 observation 使用独立 N-API type tag，互借 receiver 拒绝。完整职责、UI 流程与验证归 [Desktop owner](../../README.md#windows-数据权限预检与恢复)。
+独立的 Main-only `profilePermissions(dataRoot,profile)` 只检查固定所选 Profile 元数据；异常返回封存原对象的 observation，不启动 Service 或打开 SQLite。明确用户选择后 observation 的单次 `repair()` 才可调用[有限维护实现](profile-permissions.h)：只移除原私有对象额外的只读授权，先 Flush 私有 CREATE_NEW 权限备份，保原 root/target FileID 与 ACL 快照和数据根排他 pin，按原 HANDLE 改 DACL 后重核。正常 factory 不调用它；可写暴露、foreign owner、链接、deny／未知授权、未保护目录、busy、漂移或备份失败继续拒绝。该维护不递归传播到子项，不接 arbitrary path/SID/ACL/HANDLE；原 Lease 与维护 observation 使用独立 N-API type tag，互借 receiver 拒绝。完整职责、UI 流程与验证归 [Desktop owner](../../docs/input-and-startup.md#windows-数据权限预检与恢复)。
 
 Node hash 读取完成到 `require(path)` 之间不能自行绑定原 Windows 对象。新安装的原生 C 前门先固定自身、验证脚本和首装候选的 Electron 库存，再以该 Electron 的 Node 模式运行验证器。验证器在创建活动候选的 Electron Main 前取得完整 outer/inner 原文件和双 SH。Main 在该保护下调用 candidate factory，独立核对大小、EOF、SHA、ACL、FileID 与空目录，再取得自己的双 SH。C 到验证器及验证器到 Main 各提供 32 字节原创建证书，交接使用两个私有地址。factory 从管道取得实际 server PID、原进程 HANDLE 和 FILETIME，并按安装格式核对首装候选的 Electron 或旧验证器映像。证书分别绑定原 helper 和当前 Main。缺 handoff 仍拒绝 `native_windows_bootstrap_unqualified`，仅有 PPID、marker 或映像名无法取得准入。 [前门构建](../../../../scripts/release/windows-native-build.ts)
 
@@ -45,11 +45,12 @@ Windows transport/release CI在真实消费之前调用[有限准备脚本](../.
 
 [固定Office扩展](office-access.h)只接受genuine、live且已preparePrivateUi的原Profile lease，宿主只传固定root、64位摘要稿ID及0–100版本的有限文件名。它不创建目录或文件，不接任意路径、SID、ACL或HANDLE，不提供Office写锁、flush与修权限接口。owner-only DACL定义账户边界，不承诺隔离同SID恶意进程或管理员。每个guard独立取得同原协调锁SH并固定完整祖先；原Profile关闭后，已取得的guard保自己的使用权，新请求拒绝。
 
-历史文件以read/no-write/no-delete HANDLE覆盖元数据、query、hash及流读取，拒绝reparse、hardlink、宽权限、异主和身份漂移。reader没有batch/publish或原件恢复；close等待实际子进程及流关闭。测试和资格归[Desktop owner](../../README.md#办公输出文件)，取舍见[Office历史决定](../../../../.agents/notes/implemented/architecture/2026-11-11-windows-office-private-leases.md)。
+历史文件以read/no-write/no-delete HANDLE覆盖元数据、query、hash及流读取，拒绝reparse、hardlink、宽权限、异主和身份漂移。reader没有batch/publish或原件恢复；close等待实际子进程及流关闭。测试和资格归[Desktop owner](../../docs/window-and-navigation.md#办公输出文件)，取舍见[Office历史决定](../../../../.agents/notes/implemented/architecture/2026-11-11-windows-office-private-leases.md)。
 
 ## 窗口外观
 
-桌面 Main 通过 `applyWindowAcrylic` 为较早 Windows 的自有顶层窗口设置 DWM 毛玻璃。后端检查句柄长度和进程归属，结合系统偏好应用模糊和客户区玻璃，两项成功时才返回透明可用。renderer 通过当前窗口外观查询读取材质配置，窗口句柄和材质操作留在 Main。该入口与上述租约、ACL、清单及发布准入分别运作。[窗口外观 owner](../../README.md#windows-原生-mica)
+桌面 Main 通过 `applyWindowAcrylic` 为较早 Windows 的自有顶层窗口设置 DWM 毛玻璃。后端检查句柄长度和进程归属，结合系统偏好应用模糊和客户区玻璃，两项成功时才返回透明可用。renderer 通过当前窗口外观查询读取材质配置，窗口句柄和材质操作留在 Main。该入口与上述租约、ACL、清单及发布准入分别运作。[窗口外观 owner](../../docs/input-and-startup.md#windows-原生-mica)
+
 
 ## 地址建议
 

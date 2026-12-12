@@ -31,4 +31,4 @@ Status: implemented
 
 ## Consequences
 
-新增边界只属于桌面共享展示及Native适配，不改变Service事件、业务消息、复制来源或读取权限。稳定元素组件避免重复执行，但整条消息的语法解析和HAST转换仍有成本；文字run占用当前正文节点，离开后的保留继续服从原会话DOM缓存预算，不增加全局React节点缓存。实际验证和适用环境归[UI owner](../../../../packages/ui/README.md#markdown-消息内容)与[Desktop owner](../../../../apps/desktop/README.md#会话消息渲染验证)，不由本Note推导安装版或其他平台资格。
+新增边界只属于桌面共享展示及Native适配，不改变Service事件、业务消息、复制来源或读取权限。稳定元素组件避免重复执行，但整条消息的语法解析和HAST转换仍有成本；文字run占用当前正文节点，离开后的保留继续服从原会话DOM缓存预算，不增加全局React节点缓存。实际验证和适用环境归[UI owner](../../../../packages/ui/README.md#markdown-消息内容)与[Desktop owner](../../../../apps/desktop/docs/conversation.md#会话消息渲染验证)，不由本Note推导安装版或其他平台资格。

@@ -29,4 +29,4 @@ Status: implemented
 
 [Core冷读](../../../../packages/agent/test/isolated/context/result-presentation-estimate.test.ts)与[子Loop](../../../../apps/service/test/isolated/child-configuration.test.ts)两个完整文件13项／123断言通过，核metadata字段不变、冷读前后计数相等、当前格式器不运行、终态／正文／来源冲突拒绝及子Loop自己的工具预算。[HTTP／压缩](../../../../apps/service/test/isolated/context-token-estimate.test.ts)4项／64断言通过，含205次本地模型调用及冷读。
 
-Windows本机原会话数据库只读核对为42944／262144 tokens（约16%），前两次请求42434与42450，业务游标保持不变，无迁移、无工具或模型重放。该查询证明原数据可统计；不单凭此宣称运行中Electron已加载当前后端。当前实现归[Core owner](../../../../packages/agent/src/context-estimate.README.md)，界面过程证据归[Desktop owner](../../../../apps/desktop/README.md#输入区上下文占用)。
+Windows本机原会话数据库只读核对为42944／262144 tokens（约16%），前两次请求42434与42450，业务游标保持不变，无迁移、无工具或模型重放。该查询证明原数据可统计；不单凭此宣称运行中Electron已加载当前后端。当前实现归[Core owner](../../../../packages/agent/src/context-estimate.README.md)，界面过程证据归[Desktop owner](../../../../apps/desktop/docs/session-controls.md#输入区上下文占用)。

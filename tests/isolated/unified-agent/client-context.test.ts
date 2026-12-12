@@ -6,9 +6,16 @@ import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { openSqliteStore, resolveProfile } from '@kite-ai/agent/sqlite';
-import { createFixedModel } from '@kite-ai/ai';
+import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { startService } from '../../../apps/service/src';
 import { createClient } from '../../../packages/client/src';
+
+function reply(text: string): ModelEvent[] {
+  return [
+    { type: 'text_delta', text },
+    { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
+  ];
+}
 
 async function code(work: Promise<unknown>, expected: string) {
   let error: unknown;
@@ -26,12 +33,9 @@ test('actual HTTP context selection is idle CAS with original durable receipt an
   const store = await openSqliteStore(selected);
   const expectedStoreId = (await store.getMetadata()).storeId;
   const model = createFixedModel([
-    [
-      { type: 'text_delta', text: 'old assistant' },
-      { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
-    ],
-    [{ type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } }],
-    [{ type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } }],
+    reply('old assistant'),
+    reply('fresh selected answer'),
+    reply('full context answer'),
   ]);
   const runtime = createRuntime({
     store,
@@ -236,9 +240,7 @@ test('real detached Job blocks live rewind, terminal result is suppressed by idl
   });
   let starts = 0;
   let executionId = '';
-  const model = createFixedModel([
-    [{ type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } }],
-  ]);
+  const model = createFixedModel([reply('included result answer')]);
   let releaseModel!: () => void;
   const modelGate = new Promise<void>((resolve) => {
     releaseModel = resolve;

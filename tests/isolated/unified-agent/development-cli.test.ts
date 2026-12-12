@@ -249,8 +249,8 @@ test('actual CLI development argv stores complete history in the owned user home
       ) {
         titleRequests++;
         expect(body.tools ?? []).toEqual([]);
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           `${frame({ content: 'Dev task' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
@@ -549,8 +549,8 @@ test('actual development wrapper new argv binds original Work, cold caller, File
         }
         seedStep++;
       } else expect(user).toBe('New task: 完整 wrapper work 😀\r\n');
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         frame(
           call
@@ -895,8 +895,8 @@ test('actual development JSON Work completes ordinary input and cold same-intent
       );
       if (requests === 2) expect(current).toBe(true);
       const content = current ? clarification : 'Original A completed.';
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'clarification-host', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'clarification-host', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(`${frame({ content }, null)}${frame({}, 'stop')}data: [DONE]\n\n`, {
         headers: { 'content-type': 'text/event-stream' },
       });

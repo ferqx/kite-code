@@ -51,11 +51,11 @@ function message(pos: number, text: string, annotations: Row[] = []) {
       delta: text,
     }) +
     annotations
-      .map((a, annotation_index) =>
+      .map((a, annotationIndex) =>
         frame('response.output_text.annotation.added', {
           item_id: id,
           content_index: 0,
-          annotation_index,
+          annotation_index: annotationIndex,
           output_index: pos,
           annotation: a,
         }),

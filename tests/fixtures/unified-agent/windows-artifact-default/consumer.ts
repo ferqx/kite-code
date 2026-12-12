@@ -43,8 +43,8 @@ const provider = Bun.serve({
   port: 0,
   async fetch(request) {
     requests.push((await request.json()) as (typeof requests)[number]);
-    const frame = (delta: unknown, finish_reason: string | null) =>
-      `data: ${JSON.stringify({ id: 'owned-default-media', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    const frame = (delta: unknown, finishReason: string | null) =>
+      `data: ${JSON.stringify({ id: 'owned-default-media', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
     return new Response(
       `${frame({ content: 'DEFAULT_MEDIA_COMPLETE' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
       { headers: { 'content-type': 'text/event-stream' } },

@@ -22,6 +22,7 @@ import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-r
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import type { PlanReviewReport } from '../native-plan-review-electron.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
@@ -54,8 +55,6 @@ test.skipIf(process.platform !== 'darwin')(
       tools?: { function: { name: string } }[];
       messages: { role: string; content?: unknown }[];
     }[] = [];
-    const businessBodies: (typeof bodies)[number][] = [];
-    const authorizationReviews: { sessionId: string; executionId: string; runId: string }[] = [];
     const questionsReady = new Map<number, () => void>();
     let provider: ReturnType<typeof Bun.serve> | undefined;
     let driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
@@ -133,9 +132,8 @@ test.skipIf(process.platform !== 'darwin')(
             return new Response(
               String(
                 sessionId
-                  ? businessBodies.filter((body) => hasOriginalTask(body, planTask(sessionId)))
-                      .length
-                  : businessBodies.length,
+                  ? bodies.filter((body) => hasOriginalTask(body, planTask(sessionId))).length
+                  : bodies.length,
               ),
             );
           }
@@ -211,40 +209,10 @@ test.skipIf(process.platform !== 'darwin')(
           });
           const frame = (delta: unknown, reason: string | null) =>
             `data: ${JSON.stringify({ id: `plan-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
-          if (reviews.length) {
-            assert.equal(reviews.length, 1);
-            assert.deepEqual(body.tools ?? [], []);
-            const review = reviews[0];
-            const { sessionId, executionId, runId, definitionId, input } = review.target;
-            assert.ok(sessionId === 'a' || sessionId === 'b');
-            assert.equal(definitionId, 'files.write');
-            assert.equal(review.target.definitionVersion, '3');
-            assert.equal(input.path, `effect-${sessionId}.txt`);
-            assert.equal(review.policy.appliesToExecutionId, executionId);
-            assert.ok(
-              observed.some(
-                (entry) => entry.sessionId === sessionId && entry.decision === 'approve',
-              ),
-            );
-            assert.equal(existsSync(join(workspace, input.path)), false);
-            authorizationReviews.push({ sessionId, executionId, runId });
-            return new Response(
-              frame(
-                {
-                  content: JSON.stringify({
-                    decision: 'approve_once',
-                    reason: 'Exact approved-plan file write',
-                  }),
-                },
-                null,
-              ) +
-                frame({}, 'stop') +
-                'data: [DONE]\n\n',
-              { headers: { 'content-type': 'text/event-stream' } },
-            );
-          }
-          businessBodies.push(body);
-          const serial = businessBodies.length;
+          // Auto dispatches these verified in-workspace writes directly after
+          // plan approval. Unexpected review requests must never be approved here.
+          expect(reviews).toEqual([]);
+          const serial = bodies.length;
           if (hasOriginalTask(body, parentTask) && !hasOriginalTask(body, planTask('b'))) {
             await new Promise<void>((release) => questionsReady.set(serial, release));
             return new Response(
@@ -280,7 +248,11 @@ test.skipIf(process.platform !== 'darwin')(
             : undefined;
           if (sessionId === 'd' && previous === 'request_plan_review')
             throw Error('plan_denial_must_not_request_another_model');
-          if (previous?.startsWith('planning.') && value === undefined) {
+          if (
+            previous &&
+            ['write_plan', 'request_plan_review', 'update_plan_progress'].includes(previous) &&
+            value === undefined
+          ) {
             // Preserve the actual semantic failure while letting Electron observe and report it.
             const failure = {
               sessionId,
@@ -381,7 +353,7 @@ test.skipIf(process.platform !== 'darwin')(
                 createHash('sha256').update(sessionId).digest('hex'),
                 'plans',
                 createHash('sha256').update(`p-${sessionId}`).digest('hex'),
-                'plan.md',
+                `plan-v${value.version}.md`,
               ),
             );
             expect(typeof value.plan_ref).toBe('string');
@@ -462,12 +434,26 @@ test.skipIf(process.platform !== 'darwin')(
             input = planWrite(1, `# Revised original plan\n${value.feedback}\n新版正文尾部`);
           } else if (previous === 'request_plan_review' && value?.decision === 'approve') {
             expect(value).not.toHaveProperty('mode');
+            expect(existsSync(join(workspace, `effect-${sessionId}.txt`))).toBe(false);
+            name = 'update_plan_progress';
+            input = {
+              plan_ref: pointer.planRef,
+              progress_ref: null,
+              step_id: 'write',
+              status: 'running',
+            };
+          } else if (previous === 'update_plan_progress' && !pointer.progressRef) {
+            // Only the exact start receipt can authorize the next step transition.
+            assert.ok(typeof value?.progress_ref === 'string' && value.progress_ref);
+            expect(existsSync(join(workspace, `effect-${sessionId}.txt`))).toBe(false);
+            pointer.progressRef = value.progress_ref;
             name = 'write_file';
             input = {
               path: `effect-${sessionId}.txt`,
               content: `approved ${sessionId} exact effect\n雪🙂`,
             };
           } else if (previous === 'write_file' && value?.path) {
+            assert.ok(pointer.progressRef);
             const reader = await openSqliteStore({
               dataRoot: profile.dataRoot,
               profile: profile.profile,
@@ -552,51 +538,7 @@ test.skipIf(process.platform !== 'darwin')(
           tools: [{ id: 'files.write', definitionVersion: '3' }],
         }),
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../native-plan-review-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'./prompt-editor-text.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../prompt-editor-text.fixture.ts')),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      const result = await Bun.build({
-        entrypoints: [fixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'driver.js',
-      });
-      expect(result.success).toBe(true);
+      await buildNativeDriver(root, 'native-plan-review-electron.fixture.ts');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),
@@ -641,9 +583,7 @@ test.skipIf(process.platform !== 'darwin')(
         { sessionId: 'a', decision: 'approve', feedback: '开始实施此计划' },
         { sessionId: 'b', decision: 'approve', feedback: '开始实施此计划' },
       ]);
-      expect(authorizationReviews.map((review) => review.sessionId)).toEqual(['a', 'b']);
-      expect(bodies).toHaveLength(businessBodies.length + authorizationReviews.length);
-      for (const body of businessBodies)
+      for (const body of bodies)
         if (!hasOriginalTask(body, parentTask) || hasOriginalTask(body, planTask('b')))
           expect(body.tools?.some((tool) => tool.function.name === 'write_plan')).toBe(true);
       const report = JSON.parse(
@@ -654,7 +594,7 @@ test.skipIf(process.platform !== 'darwin')(
         providerRequestsBeforeCancel: number;
         exitChoice: { calls: number; visible: boolean; via: string };
       };
-      expect(report.providerRequestsBeforeCancel).toBe(businessBodies.length);
+      expect(report.providerRequestsBeforeCancel).toBe(bodies.length);
       expect(report.exitChoice).toEqual({
         calls: 0,
         visible: false,
@@ -893,7 +833,11 @@ test.skipIf(process.platform !== 'darwin')(
               (e) => e.definitionId === 'files.write' && e.status === 'succeeded',
             );
             if (['a', 'b'].includes(run.sessionId)) {
+              const updates = executions.filter((e) => e.definitionId === 'planning.update');
+              expect(updates.map((e) => e.status)).toEqual(['succeeded', 'succeeded']);
               expect(effects).toHaveLength(1);
+              expect(executions.indexOf(updates[0]!)).toBeLessThan(executions.indexOf(effects[0]!));
+              expect(executions.indexOf(effects[0]!)).toBeLessThan(executions.indexOf(updates[1]!));
               expect(effects[0]).toMatchObject({
                 originStoreId: storeId,
                 sessionId: run.sessionId,
@@ -906,12 +850,12 @@ test.skipIf(process.platform !== 'darwin')(
                 },
                 authorization: { dispatched: true },
               });
-              expect(effects[0]!.authorization?.check?.decision).toBe('approve_once');
-              expect(authorizationReviews).toContainEqual({
-                sessionId: run.sessionId,
-                executionId: effects[0]!.id,
-                runId: run.id,
-              });
+              expect(effects[0]!.authorization?.check).toBeUndefined();
+              expect(
+                executions.some(
+                  (e) => e.kind === 'model' && e.parentExecutionId === effects[0]!.id,
+                ),
+              ).toBe(false);
               expect(readFileSync(join(workspace, `effect-${run.sessionId}.txt`), 'utf8')).toBe(
                 `approved ${run.sessionId} exact effect\n雪🙂`,
               );

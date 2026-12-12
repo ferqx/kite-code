@@ -329,7 +329,9 @@ test('a desktop development Service generation replaces stale worktree process a
     const workspaces = ['agent', 'ai', 'client', 'trajectory'].map((name) => `packages/${name}`);
     for (const workspace of workspaces) {
       mkdirSync(join(root, workspace), { recursive: true });
-      for (const file of ['package.json', 'src', 'dist'])
+      const files = ['package.json', 'src', 'dist'];
+      if (workspace === 'packages/agent') files.push('assets');
+      for (const file of files)
         cpSync(join(repository, workspace, file), join(root, workspace, file), {
           recursive: true,
           mode: constants.COPYFILE_FICLONE,

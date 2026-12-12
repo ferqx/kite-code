@@ -1,6 +1,6 @@
 # 终端输出与 RenderEpoch
 
-用户可观察行为见[终端指南](../../../docs/handbook/clients/tui/guides/terminal-behavior.md)。入口：[OutputArea](../src/tui/OutputArea.tsx)、[useStaticContent](../src/tui/render/useStaticContent.tsx)、[Timeline](../src/tui/presentation/timeline.ts)。
+用户可观察行为见[终端指南](../../../docs/handbook/clients/tui/guides/terminal-behavior.md)。入口：[OutputArea](../src/tui/OutputArea.tsx)、[useStaticContent](../src/tui/render/use-static-content.tsx)、[Timeline](../src/tui/presentation/timeline.ts)。
 
 主屏与原生 scrollback 是输出载体。Static 位于 OutputArea 的零高 overflow hidden Box 内，不外置到 App root。render 只消费 Timeline，不再决定业务完成；只有连续安全前缀取得静态物理所有权，后方 mutable item 留在 dynamic tree。
 

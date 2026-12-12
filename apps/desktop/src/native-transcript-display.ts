@@ -217,13 +217,11 @@ export class NativeTranscriptDisplay {
       this.cache.set(input.key, {
         messages: input.messages,
         replies: input.replies,
-        transcript: input.transcript.messages.some(
-          (message) => message.systemKind === 'turn_failure',
-        )
+        transcript: input.transcript.messages.some((message) => message.failure?.readingOnly)
           ? {
               ...input.transcript,
               messages: input.transcript.messages.filter(
-                (message) => message.systemKind !== 'turn_failure',
+                (message) => !message.failure?.readingOnly,
               ),
             }
           : input.transcript,

@@ -316,12 +316,12 @@ try {
             originalTimer = timer;
           } else probe.violations.push(`${kind}:${probe.phase}:replaced_timer`);
         }
-        if (
-          !turn ||
-          turn !== runningTurn ||
-          !summary ||
-          (summary !== turn.firstElementChild && summary.parentElement !== turn.firstElementChild)
-        )
+        // Follow the first child through the trace segment and its optional summary row.
+        let first = turn?.firstElementChild;
+        if (first?.matches('.conversation-trace-turn, .agent-turn-process'))
+          first = first.firstElementChild;
+        if (first?.matches('.agent-turn-summary-row')) first = first.firstElementChild;
+        if (!turn || turn !== runningTurn || !summary || summary !== first)
           probe.violations.push(`${kind}:${probe.phase}:timer_left_original_turn_start`);
         if (
           kind === 'frame' &&
@@ -425,7 +425,7 @@ try {
       if (
         ['tools-complete', 'tools-complete-open'].includes(probe.phase) &&
         (segments.length !== 2 ||
-          segments[1]?.text !== '已读取 read-only.txt' ||
+          segments[1]?.text !== '已读取文件 read-only.txt' ||
           segments[1].running)
       )
         probe.violations.push(`${kind}:${probe.phase}:unfinished_trace_lost_latest_tool`);
@@ -741,7 +741,7 @@ try {
     '.conversation-trace-trigger:not(.conversation-trace-steps *)',
   );
   const toolHeading = traceHeadings.nth(1);
-  const latestReadTitle = '已读取 read-only.txt';
+  const latestReadTitle = '已读取文件 read-only.txt';
   await until(
     () => traceHeadings.allTextContents(),
     (labels) => labels.length === 2 && labels[1] === latestReadTitle,

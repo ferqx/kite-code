@@ -59,7 +59,7 @@ Remove 对准确 owned 域先检查后端可用性，声明发布后才本地清
 
 共享 TUI 的 HTTP Source 详情提供 Authentication；四动作先 Review，再独立 Enter Confirm。只显示安全状态和原 IDs，成功提示另行申请重连。原申请复用 `ui/caller-intents.json`，冷列表和选择零 GET，明确 Check 才查原 Caller 与有限结果；未知先核原申请，不重 POST。关闭、Esc、Ctrl+C 和切 Session 仅结束 Reader，取消业务需准确原 execution.cancel 独立申请。
 
-Native MCP 设置通过有限 Main manager封存完整非秘密原申请；四Auth先Review/Confirm再走独立普通Job Ask，原结果沿正式Query核C/E/binding，连接另行申请。冷列表零GET/POST、明确Check只查原ID；未知在当前Store阻止另一次写入。Native来源发表已确认但cleanup失败/未知时保原声明证据和总体unknown。[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)负责实际窗口资格，DB7/manifest15原字节备份恢复由独立maintenance codec验证。
+Native MCP 设置通过有限 Main manager封存完整非秘密原申请；四Auth先Review/Confirm再走独立普通Job Ask，原结果沿正式Query核C/E/binding，连接另行申请。冷列表零GET/POST、明确Check只查原ID；未知在当前Store阻止另一次写入。Native来源发表已确认但cleanup失败/未知时保原声明证据和总体unknown。[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)负责实际窗口资格，DB7/manifest15原字节备份恢复由独立maintenance codec验证。
 
 现有 Caller 资产实际含 Auth 请求时选择 closed backup v13，没有新增认证 journal。旧 v2–v12 请求语法和物理白名单保持；恢复保原字节、Store/subject/Session/phase，不能授予新 POST、审批或 Vault 权限。[维护 owner](../../packages/agent/src/maintenance/README.md)负责准确格式。
 
@@ -70,6 +70,6 @@ Native MCP 设置通过有限 Main manager封存完整非秘密原申请；四Au
 现行 [workflow](../../.github/workflows/mcp-native-keyring-smoke.yml)以 CI-only [native credential test](../../tests/isolated/unified-agent/native-credential-platform.test.ts)检查新正式候选的普通凭据，不能从其存在推导本轮 OAuth 资格。旧 Phase 3 的[历史证据](https://github.com/ferqx/kite-code/blob/8aa02d4ca07350f37d3805c17ac9f10bf828e6a9/docs/space/execution/completed/2026-07-16-mcp-auth-phase3.md)只属旧 Manager/Store/TUI，不承接为当前实现证明。
 
 
-[Native人工系统浏览器入口](../../apps/desktop/scripts/qualify-native-mcp-browser.ts)已取得本机macOS默认Chrome与默认OS vault组合资格：四项Auth、准确原Login取消、真实document导航/PKCE、fresh Service复用、冷原GET零POST和清理后fresh absence全部通过最终passed及原wire/report。自有HTTPS准备页到达后才启动原Login的默认opener与120秒callback；若出现浏览器证书提示仍由用户处理，没有fetch callback替代或系统信任修改。本机固定loopback/测试证书不代表生产默认网络、外部AS/账号或其他平台；完整边界归[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)，准确运行证据归[进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-07native-mcp-chrome-与默认-vault-验收)。
+[Native人工系统浏览器入口](../../apps/desktop/scripts/qualify-native-mcp-browser.ts)已取得本机macOS默认Chrome与默认OS vault组合资格：四项Auth、准确原Login取消、真实document导航/PKCE、fresh Service复用、冷原GET零POST和清理后fresh absence全部通过最终passed及原wire/report。自有HTTPS准备页到达后才启动原Login的默认opener与120秒callback；若出现浏览器证书提示仍由用户处理，没有fetch callback替代或系统信任修改。本机固定loopback/测试证书不代表生产默认网络、外部AS/账号或其他平台；完整边界归[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)，准确运行证据归[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07native-mcp-chrome-与默认-vault-验收)。
 
 目录自动观察通过严格可选 onlyLoginEligible=true 消费既有目标登录资格；不具资格的未 challenge auto HTTP 返回有限 eligible:false，而不是凭据缺失或失败结论，保持零 Vault 读取。显式安全状态、Remove 清理和原 ID 结果查询保原输入及行为。CLI 完整 envelope 与 Source／目标 Scope 校验继续有效；过滤只归 Service 接口装配，不产生 Agent 权限策略。

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 
 const require = createRequire(import.meta.url);
 async function bounded<T>(promise: Promise<T>) {
@@ -98,16 +99,13 @@ test.skipIf(process.platform !== 'darwin')(
         return new Response('missing', { status: 404 });
       },
     });
-    const serviceSource = join(root, 'service.ts');
-    writeFileSync(
-      serviceSource,
-      readFileSync(resolve(import.meta.dir, '../native-context-service.fixture.ts'), 'utf8')
-        .replace("'CONTROL_URL'", JSON.stringify(`http://127.0.0.1:${control.port}`))
-        .replace("'LEDGER_PATH'", JSON.stringify(ledger)),
-    );
     directoryLink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'));
     const service = await Bun.build({
-      entrypoints: [serviceSource],
+      entrypoints: [resolve(import.meta.dir, '../native-context-service.fixture.ts')],
+      define: {
+        FIXTURE_CONTROL_URL: JSON.stringify(`http://127.0.0.1:${control.port}`),
+        FIXTURE_LEDGER_PATH: JSON.stringify(ledger),
+      },
       target: 'bun',
       format: 'esm',
       packages: 'external',
@@ -133,36 +131,7 @@ test.skipIf(process.platform !== 'darwin')(
       outdir,
       { testDiagnostics: true },
     );
-    const fixture = join(root, 'driver.ts');
-    writeFileSync(
-      fixture,
-      readFileSync(resolve(import.meta.dir, '../native-context-electron.fixture.ts'), 'utf8')
-        .replace(
-          "'./native-root-page.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-        )
-        .replace(
-          "'./native-model-selection.fixture'",
-          JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-        )
-        .replace(
-          "import { _electron } from 'playwright';",
-          `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-        )
-        .replace(
-          "import {_electron} from 'playwright';",
-          `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-        ),
-    );
-    const build = await Bun.build({
-      entrypoints: [fixture],
-      target: 'node',
-      format: 'esm',
-      packages: 'external',
-      outdir: root,
-      naming: 'driver.js',
-    });
-    if (!build.success) throw new AggregateError(build.logs, 'driver_build_failed');
+    await buildNativeDriver(root, 'native-context-electron.fixture.ts');
     const driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),

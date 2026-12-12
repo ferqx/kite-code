@@ -75,12 +75,14 @@ export function DeferredProcessContent({
 }) {
   const expanded = open !== false;
   const panel = useRef<HTMLDivElement>(null);
-  const [visited, setVisited] = useState(expanded);
+  // An inline step can become a closed group. Only an opened disclosure
+  // should retain its details for the exit animation.
+  const [visited, setVisited] = useState(open === true);
   const [showBody, setShowBody] = useState(expanded);
-  if (expanded && !visited) setVisited(true);
+  if (open === true && !visited) setVisited(true);
   if (expanded && !showBody) setShowBody(true);
   useLayoutEffect(() => {
-    if (expanded || !showBody) return;
+    if (expanded || !visited || !showBody) return;
     // Opening and restoring do not need a style or size read. Only an actual
     // exit animation can keep the closing descendants mounted.
     const exits = panel.current
@@ -100,7 +102,7 @@ export function DeferredProcessContent({
     return () => {
       closing = false;
     };
-  }, [expanded, showBody]);
+  }, [expanded, visited, showBody]);
   if (open === false && !visited) return null;
   return (
     <div

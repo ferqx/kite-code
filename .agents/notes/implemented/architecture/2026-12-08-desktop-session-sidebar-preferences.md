@@ -20,4 +20,4 @@ Status: implemented
 
 ## Consequences
 
-布局随同一应用用户数据与 Store 重开。现有 Profile 的离线备份没有覆盖这份桌面显示偏好，恢复到新 Store 不沿用旧布局。在同一窗口和 Profile 之外的权限与执行语义以原会话为准。用户入口及实际验证见[Desktop owner](../../../../apps/desktop/README.md#native-会话管理与分支)。
+布局随同一应用用户数据与 Store 重开。现有 Profile 的离线备份没有覆盖这份桌面显示偏好，恢复到新 Store 不沿用旧布局。在同一窗口和 Profile 之外的权限与执行语义以原会话为准。用户入口及实际验证见[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-会话管理与分支)。

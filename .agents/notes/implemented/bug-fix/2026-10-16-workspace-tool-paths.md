@@ -34,4 +34,4 @@ IO、字节恢复和持久 capture 保原相对路径合同，原调用／权限
 
 外部授权分类现在实际打开并关闭原生父目录／文件以取得元数据；派发复用自己的父目录 owner，读取仍核完整正文与 baseline。分类不再依赖 Node 与 Win32 元数据格式偶然一致；既有 Windows 审批摘要发生身份变化时须按现行请求重新核对，不迁移为新的授权。
 
-现有 [Windows 原 HANDLE 提案](../../proposed/architecture/2026-10-10-windows-workspace-files-owned-handles.md)的完整资格要求继续适用，不因本轮有限用例改为 implemented。实现、实际 Windows 用例及剩余客户端／安装范围归 [Files owner](../../../../packages/agent/src/tools/files/README.md#模型工具路径)，显示范围归 [Native owner](../../../../apps/desktop/README.md#原工具过程与结果阅读)。
+现有 [Windows 原 HANDLE 提案](../../proposed/architecture/2026-10-10-windows-workspace-files-owned-handles.md)的完整资格要求继续适用，不因本轮有限用例改为 implemented。实现、实际 Windows 用例及剩余客户端／安装范围归 [Files owner](../../../../packages/agent/src/tools/files/README.md#模型工具路径)，显示范围归 [Native owner](../../../../apps/desktop/docs/conversation.md#原工具过程与结果阅读)。

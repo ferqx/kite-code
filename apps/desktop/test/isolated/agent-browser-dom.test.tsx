@@ -100,16 +100,17 @@ async function setup() {
 
 test('live browser DOM walks handoff, scaled region picker, quoted draft, explicit input, invalidation and resume through Main', async () => {
   const x = await setup();
+  const waitForAction = (label: string) => x.until(() => x.button(label)?.disabled === false);
   try {
     await x.render();
-    await x.until(() => !!x.button('暂停并接管'));
+    await waitForAction('暂停并接管');
     expect(x.host.body.textContent).toContain('Agent 正在操作');
     expect(x.f.submitted).toHaveLength(0);
     await x.flush(() => {
       x.button('暂停并接管').click();
       x.button('暂停并接管')?.click();
     });
-    await x.until(() => !!x.button('交还 Agent') && !x.button('交还 Agent').disabled);
+    await waitForAction('交还 Agent');
     expect(x.f.submitted.map((item) => item.actionId)).toEqual(['browser.handoff']);
     expect(x.host.body.textContent).toContain('由你控制');
     const image = x.host.querySelector('img')!;
@@ -135,7 +136,7 @@ test('live browser DOM walks handoff, scaled region picker, quoted draft, explic
       ),
     );
     await x.showMore();
-    await x.until(() => !!x.button('点击所选元素') && !x.button('点击所选元素').disabled);
+    await waitForAction('点击所选元素');
     const fill = x.host.querySelector<HTMLInputElement>('[aria-label="填入内容"]')!;
     expect(x.host.getElementById(fill.getAttribute('aria-describedby')!)?.textContent).toBe(
       '普通填写内容会进入会话记录；此入口不支持输入密码、验证码或其他凭据。',
@@ -181,6 +182,7 @@ test('live browser DOM walks handoff, scaled region picker, quoted draft, explic
       ),
     );
     await x.showMore();
+    await waitForAction('点击所选元素');
     await x.flush(() => x.button('点击所选元素').click());
     await x.until(() => x.f.submitted.length === 3 && !x.button('点击所选元素'));
     expect(x.f.submitted[2]).toMatchObject({
@@ -188,10 +190,12 @@ test('live browser DOM walks handoff, scaled region picker, quoted draft, explic
       input: { command: { action: 'click', ref: '@e1', seq: '1' } },
     });
     expect(x.host.body.textContent).toMatch(/原引用已失效|此画面尚未重新核实，操作与引用暂不可用/);
+    // The stale reference disappears before Main confirms the next actionable view.
+    await waitForAction('交还 Agent');
     expect(x.button('点击所选元素')).toBeUndefined();
     expect(x.quotes).toHaveLength(1);
     await x.flush(() => x.button('交还 Agent').click());
-    await x.until(() => !!x.button('暂停并接管') && !x.button('暂停并接管').disabled);
+    await waitForAction('暂停并接管');
     expect(x.host.querySelector('select')).toBeNull();
     expect(x.f.submitted.map((item) => item.actionId)).toEqual([
       'browser.handoff',

@@ -133,169 +133,6 @@ test('an unknown close queries once without replay, while a pure empty Root tab 
   }
 });
 
-test('real NativeDesktop keeps manual draft pages separate and restores the same draft after Session changes or a Root remount', async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-      url: 'http://localhost/',
-      pretendToBeVisual: true,
-    }),
-    restoreDom = prepareDesktopDom(dom);
-  Object.assign(globalThis, {
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-  const control = sessionSwitchBridge({ active: false }),
-    requests: NativeBrowserRequest[] = [],
-    methods: string[] = [],
-    drafts: string[] = [],
-    inventory = new Map<string, NativeBrowserState[]>(),
-    listeners = new Set<(page: NativeBrowserState) => void>();
-  dom.window.sessionStorage.setItem(
-    'kite.browserDraft:"foreign-store"',
-    'ffeeddccbbaa99887766554433221100',
-  );
-  dom.window.sessionStorage.setItem('kite.browserDraft:"store"', 'invalid-token');
-  const bridge = {
-    ...control.bridge,
-    async request(input: Parameters<NativeBridge['request']>[0]) {
-      methods.push(input.method);
-      return control.bridge.request(input);
-    },
-    async restoreBrowser(scope: NativeBrowserRestoreScope) {
-      return { scope, page: null };
-    },
-    async restoreBrowserDraft(draft: string) {
-      drafts.push(draft);
-      const pages = inventory.get(draft) ?? [];
-      return { pages, ...(pages[0] ? { activeId: pages[0].id } : {}) };
-    },
-    async browserRequest(input: NativeBrowserRequest) {
-      requests.push(input);
-      if (!('draft' in input) || !input.draft) return null;
-      const pages = inventory.get(input.draft) ?? [];
-      let page = 'id' in input ? pages.find((page) => page.id === input.id) : undefined;
-      if (input.action === 'navigate') {
-        page = {
-          id: input.id,
-          title: '草稿百度',
-          pageToken: 'draft-main-page',
-          display: 'ready',
-          url: input.input,
-          loading: false,
-          canGoBack: false,
-          canGoForward: false,
-        };
-        inventory.set(input.draft, [...pages.filter((page) => page.id !== input.id), page]);
-        for (const listener of listeners) listener(page);
-      }
-      if (input.action === 'close')
-        inventory.set(
-          input.draft,
-          pages.filter((page) => page.id !== input.id),
-        );
-      return page ?? null;
-    },
-    watchBrowser(listener: (page: NativeBrowserState) => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-  Object.defineProperty(dom.window, 'kiteNative', { value: bridge, writable: true });
-  const host = document.getElementById('root')!;
-  let root = createRoot(host);
-  const flush = (action: () => void = () => {}) =>
-    act(async () => {
-      action();
-      await Bun.sleep(35);
-    });
-  const until = async (check: () => boolean) => {
-    const end = Date.now() + 2500;
-    while (!check()) {
-      if (Date.now() > end) throw Error('draft_root_transition_timeout');
-      await flush();
-    }
-  };
-  const button = (label: string) =>
-    [...host.querySelectorAll<HTMLButtonElement>('button')].find(
-      (node) => node.textContent === label,
-    )!;
-  try {
-    await flush(() => root.render(<NativeDesktop />));
-    await until(() => !!button('新对话'));
-    await flush(() => button('新对话').click());
-    await until(() => drafts.length > 0);
-    const draft = drafts[0]!;
-    expect(draft).toMatch(/^[a-f0-9]{32}$/);
-    expect(draft).not.toBe('ffeeddccbbaa99887766554433221100');
-    await flush(() =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="浏览面板"]')!.click(),
-    );
-    await until(() => !!host.querySelector('.native-browser-address'));
-    await flush(() => {
-      const address = host.querySelector<HTMLInputElement>('.native-browser-address')!;
-      address.focus();
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(
-        address,
-        'https://www.baidu.com/',
-      );
-      address.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      address
-        .closest('form')!
-        .dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await until(() => host.textContent?.includes('草稿百度') === true);
-    const navigation = requests.find((request) => request.action === 'navigate')!;
-    expect(navigation).toMatchObject({ draft, input: 'https://www.baidu.com/' });
-    expect('scope' in navigation).toBe(false);
-    expect(inventory.get(draft)?.[0]?.control).toBeUndefined();
-    await flush(() => button('Session A').click());
-    await until(() => !host.querySelector('.new-conversation-welcome'));
-    expect(
-      requests.some(
-        (request) =>
-          request.action === 'present' && request.bounds === null && request.draft === draft,
-      ),
-    ).toBe(true);
-    expect(host.textContent).not.toContain('草稿百度');
-    await flush(() => button('新对话').click());
-    await until(() => host.textContent?.includes('草稿百度') === true);
-    expect(new Set(drafts).size).toBe(1);
-    expect(requests.filter((request) => request.action === 'navigate')).toHaveLength(1);
-    expect(methods).not.toContain('conversation.send');
-    expect(methods).not.toContain('session.create');
-    expect(requests.some((request) => request.action === 'grant')).toBe(false);
-    expect(dom.window.sessionStorage.getItem('kite.browserDraft:"store"')).toBe(draft);
-    await act(() => root.unmount());
-    root = createRoot(host);
-    await flush(() => root.render(<NativeDesktop />));
-    await until(() => !!button('新对话'));
-    await flush(() => button('新对话').click());
-    await until(() => host.textContent?.includes('草稿百度') === true);
-    expect(new Set(drafts).size).toBe(1);
-    expect(requests.filter((request) => request.action === 'navigate')).toHaveLength(1);
-    expect(methods).not.toContain('conversation.send');
-    await flush(() =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="关闭标签页：草稿百度"]')!.click(),
-    );
-    expect(requests.filter((request) => request.action === 'close')).toEqual([
-      {
-        action: 'close',
-        id: inventory.get(draft)?.[0]?.id ?? ('id' in navigation ? navigation.id : ''),
-        draft,
-        pageToken: 'draft-main-page',
-      },
-    ]);
-    expect(inventory.get(draft)).toHaveLength(0);
-  } finally {
-    await act(() => root.unmount());
-    restoreDom();
-    dom.window.close();
-  }
-});
-
 test('real NativeDesktop never restores A into the immediately presented B tree before Main select B is confirmed', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
@@ -662,6 +499,10 @@ test('a fresh Root rebuilds the selected conversation and retained page from the
         selectedGeneration = current;
       return rebase(value, current) as Awaited<ReturnType<NativeBridge['request']>>;
     },
+    async restoreBrowserDraft(draft) {
+      events.push(`restore-draft:${draft}`);
+      return { pages: [] };
+    },
     async restoreBrowser(scope) {
       expect(scope.generation).toBe(generation);
       expect(selectedGeneration).toBe(generation);
@@ -729,6 +570,22 @@ test('a fresh Root rebuilds the selected conversation and retained page from the
     expect(host.textContent).not.toContain('准备新对话');
     expect(page.control?.incarnation).toBe('original-incarnation');
     expect(page.control?.navigation).toBe(4);
+    // The preparation page has no browser owner. A previous draft token in
+    // sessionStorage must not reopen a page or give access to its controls.
+    const draftKey = 'kite.browserDraft:"store"';
+    const savedToken = '00112233445566778899aabbccddeeff';
+    dom.window.sessionStorage.setItem(draftKey, savedToken);
+    const beforeNew = events.length;
+    const expectNoBrowser = () => {
+      expect(dom.window.sessionStorage.getItem(draftKey)).toBe(savedToken);
+      expect(host.querySelector('[aria-label="浏览面板"], #session-tabs')).toBeNull();
+      expect(host.textContent).not.toContain(page.title);
+      const duringPreparation = events.slice(beforeNew);
+      for (const action of ['restore-draft:', 'restore:', 'session.create:', 'conversation.send:'])
+        expect(duringPreparation.some((event) => event.startsWith(action))).toBe(false);
+      for (const action of ['create', 'navigate', 'grant', 'close'])
+        expect(duringPreparation).not.toContain(`browser:${action}`);
+    };
     await flush(() =>
       [...host.querySelectorAll('button')].find((node) => node.textContent === '新对话')!.click(),
     );
@@ -738,6 +595,7 @@ test('a fresh Root rebuilds the selected conversation and retained page from the
       const input = preparation();
       return !!input && !input.disabled && !input.readOnly;
     });
+    expectNoBrowser();
     await act(() => setPromptText(preparation()!, 'keep this unsent preparation'));
     expect(promptValue(preparation())).toBe('keep this unsent preparation');
     const beforePreparation = events.length,
@@ -750,6 +608,7 @@ test('a fresh Root rebuilds the selected conversation and retained page from the
     });
     await until(() => generation > beforeGeneration && !!preparation());
     expect(promptValue(preparation())).toBe('keep this unsent preparation');
+    expectNoBrowser();
     expect(events.slice(beforePreparation)).not.toContain(`select:${generation}`);
   } finally {
     await act(() => root.unmount());

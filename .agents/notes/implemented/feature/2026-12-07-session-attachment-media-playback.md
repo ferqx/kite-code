@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-GIF 在已有首帧基础上按需生成有界动图副本，在右侧预览和图片浮层提供播放与停止。MP4 由隔离视图里的播放器点按播放，按字节范围读取来源已经核实的私有快照。文件资源与准确预览实例绑定，收起时暂停，离开时取消请求。 [桌面实现](../../../../apps/desktop/README.md#markdown-与附件输入)
+GIF 在已有首帧基础上按需生成有界动图副本，在右侧预览和图片浮层提供播放与停止。MP4 由隔离视图里的播放器点按播放，按字节范围读取来源已经核实的私有快照。文件资源与准确预览实例绑定，收起时暂停，离开时取消请求。 [桌面实现](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)
 
 ## Alternatives considered
 

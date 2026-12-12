@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-用户确认已打开阅读的会话在完整退出后再次出现蓝点。原实现把记录放在 renderer localStorage，开发客户端每次随机端口改变 origin，原记录因而不可读；在同一 DOM 重挂载的测试没有覆盖此边界。用户要求优先使用数据库。当前产品行为归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)，实现归[Native owner](../../../../apps/desktop/README.md#native-项目会话目录)。
+用户确认已打开阅读的会话在完整退出后再次出现蓝点。原实现把记录放在 renderer localStorage，开发客户端每次随机端口改变 origin，原记录因而不可读；在同一 DOM 重挂载的测试没有覆盖此边界。用户要求优先使用数据库。当前产品行为归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)，实现归[Native owner](../../../../apps/desktop/docs/session-controls.md#native-项目会话目录)。
 
 ## Decision
 

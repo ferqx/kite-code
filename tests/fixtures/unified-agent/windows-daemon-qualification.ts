@@ -141,8 +141,8 @@ export async function qualifyInstalledWindowsDaemon(
           }),
         ]);
       } else assert(JSON.stringify(requestBody).includes('windows daemon ordinary task'));
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'windows-daemon-fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'windows-daemon-fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         `${frame({ content: fixedBody }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
         { headers: { 'content-type': 'text/event-stream' } },

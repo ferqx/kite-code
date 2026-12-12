@@ -54,10 +54,10 @@ async function fixture() {
     }, [label]);
     return <p data-probe="">{label}</p>;
   }
-  const render = (open: boolean, label: string, restored = false) =>
+  const render = (open: boolean | 'inline', label: string, restored = false) =>
     act(async () =>
       root.render(
-        <Collapsible open={open} onOpenChange={(next) => toggles.push(next)}>
+        <Collapsible open={open !== false} onOpenChange={(next) => toggles.push(next)}>
           <div data-restored-expanded={restored || undefined}>
             <CollapsibleTrigger>Process summary</CollapsibleTrigger>
             <DeferredProcessContent
@@ -134,6 +134,22 @@ test('a cold closed process does not create content, project descendants or star
     expect(f.host.querySelector('.collapsible-motion-reveal-inner')?.textContent).toBe(
       'latest hidden history',
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test('an inline step becoming a closed group never projects its new details for a closing animation', async () => {
+  const f = await fixture();
+  try {
+    await f.render('inline', 'first tool');
+    expect(f.mounted).toEqual(['first tool']);
+    await f.render(false, 'two tools');
+    expect(f.projections).toEqual(['first tool']);
+    expect(f.host.querySelector('.agent-turn-content')).toBeNull();
+    expect(f.released).toEqual(['first tool']);
+    await f.render(true, 'two tools');
+    expect(f.mounted).toEqual(['first tool', 'two tools']);
   } finally {
     await f.close();
   }

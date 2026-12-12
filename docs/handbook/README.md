@@ -65,4 +65,4 @@ Kite Code 帮助你在工作区内理解代码、执行任务、检查结果并�
 
 开发者从[任务入口](../development/README.md)进入实现与测试。
 
-[通用 Agent 一体化重构方案](../plans/unified-agent-refactor-v1.md)正在逐段实施，实际完成范围和未验证项见[进度证据](../plans/unified-agent-refactor-v1-progress.md)。根正式入口、默认测试与 CI 已使用八个新 workspace；37 项能力和完整平台发行仍未完成。当前功能与限制按本手册、当前 owner 和实际交付证据理解，单个宿主闭环不能代替整个 §35。
+[通用 Agent 一体化重构方案](../plans/unified-agent-refactor-v1.md)的开发交付与平台验证分别记录在[验证边界](../plans/unified-agent-refactor-v1-progress.md)。根正式入口、默认测试与 CI 使用[十个 workspace](../development/README.md#当前模块与职责)。完整平台发行仍受[发布门禁](../active/release-control.md)约束。

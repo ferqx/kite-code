@@ -20,4 +20,4 @@ Desktop 把同一原启动 Tool 和 Job 的连续输出补入原命令行。持�
 
 ## Consequences
 
-同轮已核实并可相接的输出共享一个命令详情。旧记录无法确认后续页相接时保留读取入口。环境卡的停止仍只对当前有资格的实际运行 Job 生效。实现和验证分别归 [Desktop 工具过程](../../../../apps/desktop/README.md#原工具过程与结果阅读)、[Store 目录](../../../../packages/agent/src/storage/README.md#跨会话原-job-目录)。
+同轮已核实并可相接的输出共享一个命令详情。旧记录无法确认后续页相接时保留读取入口。环境卡的停止仍只对当前有资格的实际运行 Job 生效。实现和验证分别归 [Desktop 工具过程](../../../../apps/desktop/docs/conversation.md#原工具过程与结果阅读)、[Store 目录](../../../../packages/agent/src/storage/README.md#跨会话原-job-目录)。

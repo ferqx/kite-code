@@ -11,23 +11,10 @@ import type {
   NativeState,
 } from '../../src/native-bridge';
 import { backgroundItem } from '../background-item.fixture';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-const bootstrap = new JSDOM('<div></div>', { pretendToBeVisual: true });
-const globals = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, globals);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 const raw = 'PRIVATE_RAW_RECEIPT_SENTINEL';
 function tool(index: number, overrides: Partial<Execution> = {}): Execution {
@@ -469,7 +456,7 @@ test('Native exploration starts as one collapsed activity and retains it across 
     await f.flush();
     collapsed(f.host);
     const summary = f.host.querySelector('.conversation-trace-trigger');
-    expect(summary?.textContent).toBe('已读取 file-execution-3.ts');
+    expect(summary?.textContent).toBe('已读取文件 file-execution-3.ts');
     expect(summary?.querySelector('[data-status="running"]')).toBeNull();
     expect(f.host.textContent).not.toContain('已完成 3 项');
     // Each tool now has a complete receipt; the accurate parent Run is still active.
@@ -498,15 +485,15 @@ test('Native follows tool start order, then keeps the latest concrete tool betwe
       expect(title.textContent).toBe(label);
       expect(line.getAttribute('data-status') === 'running').toBe(running);
     };
-    checkLabel('读取 file-execution-2.ts', true);
+    checkLabel('读取文件 file-execution-2.ts', true);
     await f.start([{ ...a, status: 'running' }, b]);
-    checkLabel('读取 file-execution-1.ts', true);
+    checkLabel('读取文件 file-execution-1.ts', true);
     await f.complete(1);
     await f.flush();
-    checkLabel('读取 file-execution-2.ts', true);
+    checkLabel('读取文件 file-execution-2.ts', true);
     await f.complete(2);
     await f.flush();
-    checkLabel('已读取 file-execution-2.ts', false);
+    checkLabel('已读取文件 file-execution-2.ts', false);
     expect(f.host.querySelector('.agent-turn-running')).not.toBeNull();
     expect(f.host.querySelector('.response-status')).toBeNull();
     collapsed(f.host);
@@ -649,14 +636,14 @@ test('a tool-call-only Model remains inside one Native activity while its histor
     const activity = topActivities(f.host)[0]!;
     const firstRead = activity.querySelector('.tool-activity-step')!;
     const firstTitle = firstRead.querySelector('.tool-step-title')!;
-    expect(firstTitle.textContent).toBe('已读取');
+    expect(firstTitle.textContent).toBe('已读取文件');
     expect(firstRead.textContent).toContain('file-execution-1.ts');
     expect(firstRead.getAttribute('data-status')).not.toBe('running');
     expect(activity.querySelector('.conversation-trace-trigger')).toBeNull();
     await f.appendToolCallModel();
     expect(activity.querySelector('.tool-activity-step') === firstRead).toBe(true);
     expect(firstRead.querySelector('.tool-step-title') === firstTitle).toBe(true);
-    expect(firstTitle.textContent).toBe('已读取');
+    expect(firstTitle.textContent).toBe('已读取文件');
     expect(f.host.querySelectorAll('.model-output-message')).toHaveLength(0);
     await f.finishToolCallModelAndStart([tool(2, { status: 'running' })]);
     // The current View has admitted Tool B, while the independent history GET
@@ -665,7 +652,7 @@ test('a tool-call-only Model remains inside one Native activity while its histor
     expect(topActivities(f.host)[0] === activity).toBe(true);
     const summary = activity.querySelector('.conversation-trace-trigger')!;
     const title = summary.querySelector('[data-slot="trace-title"]')!;
-    expect(summary.textContent).toBe('读取 file-execution-2.ts');
+    expect(summary.textContent).toBe('读取文件 file-execution-2.ts');
     expect(summary.querySelector('[data-status="running"]')).not.toBeNull();
     await f.releaseHistory();
     collapsed(f.host);
@@ -681,7 +668,7 @@ test('a tool-call-only Model remains inside one Native activity while its histor
     expect(f.host.querySelector('.conversation-trace-trigger')).toBe(summary);
     expect(summary.querySelector('[data-slot="trace-title"]')).toBe(title);
     expect(summary.getAttribute('aria-expanded')).toBe('true');
-    expect(summary.textContent).toBe('已读取 file-execution-2.ts');
+    expect(summary.textContent).toBe('已读取文件 file-execution-2.ts');
     expect(summary.querySelector('[data-status="running"]')).toBeNull();
     expect(f.host.querySelector('.conversation-trace-steps')).toBe(steps);
     expect(steps.children).toHaveLength(rows.length);
@@ -731,7 +718,7 @@ test.each([
       expect(f.host.textContent).not.toContain(raw);
     }
     expect(f.host.querySelectorAll('.response-status')).toHaveLength(0);
-    expect(summary?.textContent).toBe('已读取 file-execution-2.ts');
+    expect(summary?.textContent).toBe('已读取文件 file-execution-2.ts');
     await f.appendStage([]);
     expect(f.host.querySelector('.conversation-trace-trigger')).toBe(summary);
     expect(summary?.getAttribute('aria-expanded')).toBe('true');
@@ -878,7 +865,7 @@ test('Native readable stage prose separates exploration activities without shari
     const first = f.host.querySelector('.conversation-trace-trigger');
     expect(first).not.toBeNull();
     expect(first?.getAttribute('aria-expanded')).toBe('true');
-    expect(first?.textContent).toBe('已读取 file-execution-2.ts');
+    expect(first?.textContent).toBe('已读取文件 file-execution-2.ts');
     expect(first?.querySelector('[data-status="running"]')).toBeNull();
     const title = first?.querySelector('[data-slot="trace-title"]');
     const steps = f.host.querySelector('.conversation-trace-steps');
@@ -894,7 +881,7 @@ test('Native readable stage prose separates exploration activities without shari
     expect(summaries[0]?.textContent).toBe('读取了文件');
     expect(summaries[0]?.querySelector('[data-status="running"]')).toBeNull();
     expect(summaries[1]?.getAttribute('aria-expanded')).toBe('false');
-    expect(summaries[1]?.textContent).toBe('读取 file-execution-3.ts');
+    expect(summaries[1]?.textContent).toBe('读取文件 file-execution-3.ts');
     expect(summaries[1]?.querySelector('[data-status="running"]')).not.toBeNull();
     expect(f.host.querySelectorAll('.conversation-trace-steps')).toHaveLength(1);
     expect(f.host.querySelector('.conversation-trace-steps')).toBe(steps);

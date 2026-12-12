@@ -208,8 +208,8 @@ async function fixture(browserEnabled: boolean | 'missing' = true) {
       requests.push(body);
       const call = Array.isArray(body.tools) ? toolCall : undefined;
       if (call) toolCall = undefined;
-      const chunk = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const chunk = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         chunk(
           call
@@ -441,7 +441,7 @@ test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())
         'If browser_tabs is unavailable, report that the retained tab cannot be selected',
       );
       expect(body).toContain(
-        'If you need to release a tab and the tool is unavailable, report that limitation',
+        "Switching tabs releases the previous page's control and leaves that tab open",
       );
       expect(existsSync(f.browser.runtimeDirectory!)).toBe(false);
     } finally {

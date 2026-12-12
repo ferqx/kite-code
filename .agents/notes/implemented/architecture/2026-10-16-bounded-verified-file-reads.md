@@ -25,4 +25,4 @@ POSIX Artifact三类消费共用原文件验证：公开chunk独占且按剩余�
 
 启动校验工作buffer与单次Artifact验证scratch有明确上限；完整read保留一份必需的结果载荷，进程heap／RSS／footprint仍不受这些局部上限直接约束。未将局部分配降幅承诺为完整应用物理内存降幅。Native外部采样从原Job proof加入launchd guardian，以原birth复核角色；联合footprint、RSS加总和每PID历史峰值分别报告，不把不同时发生的峰值求和。
 
-[启动回归](../../../../packages/agent/test/isolated/jobs/launch-identity-bounded.test.ts)与[Artifact回归](../../../../packages/agent/test/isolated/artifacts/artifact-files.test.ts)分别核分配、完整字节、竞态拒绝及FD关闭；真实Shell的取消／父EOF／SIGKILL／setsid和原scope仍由原owner测试核实。本轮同负载的准确前后结果及限制由[Native owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)维护，原[完整制品分块SHA决定](2026-10-04-native-complete-closure-and-cli-registration.md)继续仅适用于其Service资产核验路径，不授跨租约缓存或替代本leaf新鲜度。
+[启动回归](../../../../packages/agent/test/isolated/jobs/launch-identity-bounded.test.ts)与[Artifact回归](../../../../packages/agent/test/isolated/artifacts/artifact-files.test.ts)分别核分配、完整字节、竞态拒绝及FD关闭；真实Shell的取消／父EOF／SIGKILL／setsid和原scope仍由原owner测试核实。本轮同负载的准确前后结果及限制由[Native owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)维护，原[完整制品分块SHA决定](2026-10-04-native-complete-closure-and-cli-registration.md)继续仅适用于其Service资产核验路径，不授跨租约缓存或替代本leaf新鲜度。

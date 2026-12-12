@@ -20,8 +20,8 @@ Status: implemented
 
 本决定部分更新[原生缩略图缓存](../architecture/2026-10-20-native-image-preview-cache.md)和[会话缓存视觉生命周期](2026-10-19-conversation-cache-visual-resources.md)的离屏 URL 释放与每次重入原图读取。原读取与显示分离、派生内容缓存、DOM 预算和可见性规则继续适用。窗口会为快速重现保留有限的额外展示资源，首次、缓存淘汰后或冷重开仍需原准入。
 
-实现与验证入口见 [Desktop owner](../../../../apps/desktop/README.md#markdown-与附件输入)。
+实现与验证入口见 [Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。
 
 ## 资料空间
 
-资料列表的行内图标只需 160px 副本，按当前目录中准入的文件版本复用。窗口与 Main 各保留有界缓存，Main 在重新查询后的命中仍核对当前目录和连接。批量交付逐条保存时，仅在 Renderer 合并查询会留下 Main 逐条撤销图片读的往返。Main 对不可变交付新增合并目录通知，移除和读取资格变化仍即时撤销。右栏原件读取继续独立准入。当前范围及验证见 [Desktop owner](../../../../apps/desktop/README.md#办公输出文件)。
+资料列表的行内图标只需 160px 副本，按当前目录中准入的文件版本复用。窗口与 Main 各保留有界缓存，Main 在重新查询后的命中仍核对当前目录和连接。批量交付逐条保存时，仅在 Renderer 合并查询会留下 Main 逐条撤销图片读的往返。Main 对不可变交付新增合并目录通知，移除和读取资格变化仍即时撤销。右栏原件读取继续独立准入。当前范围及验证见 [Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件)。

@@ -6,7 +6,7 @@ Status: implemented
 
 正式 Native 的已保存执行只有结果摘要，不能完整消费已存在的 stdout/stderr/progress。默认新 Shell 后端尚未满足普通开发子进程与权限/清理契约；若把所有历史读取都排在其后，会使可独立迁移的只读用户入口长期缺失。另一方面，公开输出页只有 items/highWaterSeq，正常行与 per-stream coalesced gap 可重叠，不能以一个有限页或终态摘要冒充完整输出。
 
-当前依据是[执行手册](../../../../docs/handbook/features/execution.md)的执行/实际停止区别与环境不可用不自动退为不受限，以及[会话手册](../../../../docs/handbook/features/sessions.md)的原身份、迟到隔离和历史零重放；具体实现归 [Native owner](../../../../apps/desktop/README.md#native-job-完整已保存输出)。
+当前依据是[执行手册](../../../../docs/handbook/features/execution.md)的执行/实际停止区别与环境不可用不自动退为不受限，以及[会话手册](../../../../docs/handbook/features/sessions.md)的原身份、迟到隔离和历史零重放；具体实现归 [Native owner](../../../../apps/desktop/docs/background.md#native-job-完整已保存输出)。
 
 ## Decision
 
@@ -25,4 +25,4 @@ Native 从实际选中准确 Job 详情提供完整保存输出的主动读取�
 
 已有真实输出的正式 Native 用户入口可独立迁移。保存预算与 producer 丢弃不可逆，页面准确显示缺口；有限传输预算不成为累计数据 quota。期间产生的新输出须显式刷新。消费者不获得执行权，不替代原精确取消 journal。
 
-本机真实 producer、搬迁 source-free 默认冷窗口、普通所属 Service 退出及原 public readonly Store 的证据见[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07正式-native-job-完整已保存输出)。默认后端、持续负载、其他平台和旧路径最终退役仍按[阶段范围](../../../../docs/plans/unified-agent-refactor-v1.md#3022-当前-native-job-完整已保存输出消费者)处理，单个消费者通过不推出完整 V1.3。
+本机真实 producer、搬迁 source-free 默认冷窗口、普通所属 Service 退出及原 public readonly Store 的证据见[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07正式-native-job-完整已保存输出)。默认后端、持续负载、其他平台和旧路径最终退役仍按[阶段范围](../../../../docs/plans/unified-agent-refactor-v1-delivery.md#3022-当前-native-job-完整已保存输出消费者)处理，单个消费者通过不推出完整 V1.3。

@@ -13,7 +13,7 @@ import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import type { McpSelectedSourceSnapshot } from '../../src/mcp-source-configuration';
 
-type Scenario = 'allowed' | 'deny' | 'drift' | 'cold' | 'completion' | 'followup' | 'unconnected';
+type Scenario = 'allowed' | 'deny' | 'drift' | 'completion' | 'followup' | 'unconnected';
 
 test(
   'a failed child retains successful MCP metadata receipts without claiming a remote business effect',
@@ -30,6 +30,10 @@ test(
         content: 'child_tool_scope_exceeds_parent',
       });
       const child = await f.store.getView(carrier.childSessionId!);
+      expect(child.runs[0]).toMatchObject({
+        status: 'failed',
+        reason: 'child_tool_scope_exceeds_parent',
+      });
       const tools = (await f.store.listExecutions(carrier.childSessionId!)).filter(
         (entry) => entry.kind === 'tool',
       );
@@ -174,10 +178,12 @@ async function fixture(scenario: Scenario) {
       const body = (await request.json()) as Record<string, unknown>;
       bodies.push(body);
       const messages = body.messages as { role: string; content: unknown; tool_call_id?: string }[];
+      // An adopted child report also mentions its assignment in the parent's history.
       const child = messages.some(
         (message) =>
           message.role === 'user' &&
-          /CHILD_(?:OWNED|FOLLOW_UP)_REQUEST/.test(JSON.stringify(message.content)),
+          (message.content === 'CHILD_OWNED_REQUEST' ||
+            message.content === 'CHILD_FOLLOW_UP_REQUEST'),
       );
       const index = counts[child ? 'child' : 'parent']++;
       providerTimeline.push({ at: Date.now(), role: child ? 'child' : 'parent', index });
@@ -208,9 +214,9 @@ async function fixture(scenario: Scenario) {
           name: 'follow_up_agent',
           input: { target: originalTarget, message: 'CHILD_FOLLOW_UP_REQUEST' },
         };
-      } else if (!child && scenario !== 'cold' && scenario !== 'unconnected' && index === 0)
+      } else if (!child && scenario !== 'unconnected' && index === 0)
         call = { name: 'connect_mcp_server', input: { server_id: safeId } };
-      else if (!child && index === (scenario === 'cold' || scenario === 'unconnected' ? 0 : 1)) {
+      else if (!child && index === (scenario === 'unconnected' ? 0 : 1)) {
         if (scenario === 'followup') originalSpawnCallId = `call-${bodies.length}`;
         call = {
           name: 'spawn_agent',
@@ -254,8 +260,8 @@ async function fixture(scenario: Scenario) {
               : []),
           ]
         : [];
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: `fixed-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: `fixed-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         frame(
           call
@@ -896,22 +902,19 @@ test(
 );
 
 test(
-  'default child deny, captured-source drift and cold parent schema boundary preserve exact zero forbidden IO',
+  'default child denial and captured-source drift preserve exact zero forbidden IO',
   async () => {
-    for (const scenario of ['deny', 'drift', 'cold'] as const) {
+    for (const scenario of ['deny', 'drift'] as const) {
       const f = await fixture(scenario);
       try {
         const cards = await f.run();
         expect(f.effects).toBe(0);
         expect(f.opens).toBe(1);
-        const carrier = (await f.store.listExecutions('parent')).find(
-          (execution) => execution.definitionId === 'agent/general',
-        )!;
-        const child = (await f.store.getView(carrier.childSessionId!)).runs[0]!;
-        if (scenario === 'cold') {
-          expect(child.status).toBe('failed');
-          expect(child.reason).toBe('child_tool_scope_exceeds_parent');
-        }
+        expect(
+          (await f.store.listExecutions('parent')).some(
+            (execution) => execution.definitionId === 'agent/general' && !!execution.childSessionId,
+          ),
+        ).toBe(true);
         if (scenario === 'deny')
           expect(
             cards.filter((card) => card.definitionId === 'mcp.source.connection'),

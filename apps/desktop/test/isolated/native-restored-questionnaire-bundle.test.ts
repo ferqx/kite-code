@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
@@ -11,6 +11,7 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 const maintenanceTimeoutMs = 15_000;
@@ -139,6 +140,32 @@ test.skipIf(process.platform !== 'darwin')(
           await Promise.all([output, error]);
         }
       };
+      // A sealed card may reuse its saved receipt. Verify the exact execution at rest without
+      // depending on whether Main needs another HTTP read to render it.
+      const readQuestion = (storeId: string, executionId: string) =>
+        withStoppedNativeStore(profile, async (coldProfile) => {
+          const cold = await openSqliteStore({
+            dataRoot: coldProfile.dataRoot,
+            profile: coldProfile.profile,
+            mode: 'readonly',
+          });
+          try {
+            expect((await cold.getMetadata()).storeId).toBe(storeId);
+            expect((await cold.getSession('s'))!.title).toBe('Source questions');
+            const execution = await cold.getExecution(executionId);
+            expect(execution).toMatchObject({
+              id: executionId,
+              originStoreId: originalStoreId,
+              sessionId: 's',
+              definitionId: 'ask_user',
+              status: 'succeeded',
+            });
+            return execution!;
+          } finally {
+            await cold.close();
+          }
+        });
+      let originalQuestion: Awaited<ReturnType<typeof readQuestion>> | undefined;
       provider = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
@@ -155,6 +182,7 @@ test.skipIf(process.platform !== 'darwin')(
             // This control request remains open across both sequential installed CLI commands.
             server.timeout(request, (2 * maintenanceTimeoutMs) / 1000 + 5);
             unlocked();
+            originalQuestion = await readQuestion(originalStoreId, await request.text());
             const common = ['--data-root', profile.dataRoot, '--profile', profile.profile],
               backup: ProfileBackup = (
                 await maintenance(['backup', ...common, '--destination', join(root, 'backups')])
@@ -193,8 +221,8 @@ test.skipIf(process.platform !== 'darwin')(
                 .answers,
             ).toEqual(answers);
           const call = requests === 1;
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: 'original-model', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: 'original-model', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(
             `${frame(call ? { tool_calls: [{ index: 0, id: 'original-ask-call', type: 'function', function: { name: 'ask_user', arguments: JSON.stringify({ questions }) } }] } : { content }, null)}${frame({}, call ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
             {
@@ -219,50 +247,7 @@ test.skipIf(process.platform !== 'darwin')(
         }),
         { mode: 0o600 },
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(
-          resolve(import.meta.dir, '../native-restored-questionnaire-electron.fixture.ts'),
-          'utf8',
-        )
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      const result = await Bun.build({
-        entrypoints: [fixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'driver.js',
-      });
-      expect(result.success).toBe(true);
+      await buildNativeDriver(root, 'native-restored-questionnaire-electron.fixture.ts');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),
@@ -299,19 +284,8 @@ test.skipIf(process.platform !== 'darwin')(
       }
       expect(requests).toBe(2);
       expect(restores).toBe(1);
-      await withStoppedNativeStore(profile, async (coldProfile) => {
-        const cold = await openSqliteStore({
-          dataRoot: coldProfile.dataRoot,
-          profile: coldProfile.profile,
-          mode: 'readonly',
-        });
-        try {
-          expect((await cold.getMetadata()).storeId).toBe(currentStoreId);
-          expect((await cold.getSession('s'))!.title).toBe('Source questions');
-        } finally {
-          await cold.close();
-        }
-      });
+      expect(originalQuestion).toBeDefined();
+      expect(await readQuestion(currentStoreId, originalQuestion!.id)).toEqual(originalQuestion!);
       unlocked();
       uninstallNativeBundle(prefix);
     } finally {

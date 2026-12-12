@@ -12,6 +12,7 @@ import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-r
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 test.skipIf(process.platform !== 'darwin')(
@@ -42,6 +43,9 @@ test.skipIf(process.platform !== 'darwin')(
       workspace = join(home, 'workspace');
     mkdirSync(workspace);
     mkdirSync(join(workspace, 'missing-tool-target.txt'));
+    const sourceFile = join(home, 'bundle-source.txt');
+    writeFileSync(sourceFile, 'actual bundled bytes\r\n');
+    const autoMode = Promise.withResolvers<void>();
     const externalImage = join(home, '下载 样本.jpg');
     writeFileSync(
       externalImage,
@@ -112,6 +116,10 @@ test.skipIf(process.platform !== 'darwin')(
         async fetch(request) {
           const path = new URL(request.url).pathname;
           if (path === '/count') return new Response(String(requests));
+          if (path === '/auto-ready' && request.method === 'POST') {
+            autoMode.resolve();
+            return new Response(null, { status: 204 });
+          }
           if (path === '/locks') {
             const state: { outer: boolean; inner: boolean } = { outer: false, inner: false };
             for (const [name, path] of [
@@ -143,9 +151,11 @@ test.skipIf(process.platform !== 'darwin')(
             expect(body.tools ?? []).toEqual([]);
             const users = body.messages.filter((message) => message.role === 'user');
             console.log('native_title_request', JSON.stringify(users));
-            expect(users).toEqual([{ role: 'user', content: 'write one real bundled file' }]);
-            const frame = (delta: unknown, finish_reason: string | null) =>
-              `data: ${JSON.stringify({ id: 'native-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+            expect(users).toEqual([
+              { role: 'user', content: 'write one real bundled file using ../bundle-source.txt' },
+            ]);
+            const frame = (delta: unknown, finishReason: string | null) =>
+              `data: ${JSON.stringify({ id: 'native-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
             return new Response(
               `${frame({ content: 'File write' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
               { headers: { 'content-type': 'text/event-stream' } },
@@ -171,22 +181,22 @@ test.skipIf(process.platform !== 'darwin')(
                 definitionId: 'shell.execute',
                 definitionVersion: '1',
                 input: {
-                  command: "printf '%s' 'bundle approval probe'",
+                  command: "printf '%s' 'auto denial probe'",
                   filesystem: 'workspace_write',
                   network: 'none',
                 },
               });
               answer = {
                 risk: 'high',
-                reason: 'This Shell probe requires independent human approval.',
+                reason: 'Simulated high risk must stop the original Shell call.',
               };
             } else {
               expect(fileReview).toBeUndefined();
               const { executionId, sessionId, runId } = review.target;
               expect(review.target).toMatchObject({
-                definitionId: 'files.write',
-                definitionVersion: '3',
-                input: { path: 'bundled.txt', content: 'actual bundled bytes\r\n' },
+                definitionId: 'files.read',
+                definitionVersion: '5',
+                input: { path: sourceFile },
               });
               expect(review.policy.appliesToExecutionId).toBe(executionId);
               expect(review.requireApproval).toBe(false);
@@ -197,7 +207,9 @@ test.skipIf(process.platform !== 'darwin')(
                   runId,
                   rootSessionId: sessionId,
                 });
-                expect(review.markdown).toContain('> write one real bundled file');
+                expect(review.markdown).toContain(
+                  '> write one real bundled file using ../bundle-source.txt',
+                );
               } else {
                 expect(review.authorizationContext).toMatchObject({
                   availability: 'available',
@@ -207,7 +219,7 @@ test.skipIf(process.platform !== 'darwin')(
                       source: 'user',
                       sessionId,
                       runId,
-                      content: 'write one real bundled file',
+                      content: 'write one real bundled file using ../bundle-source.txt',
                     }),
                   ],
                 });
@@ -215,12 +227,12 @@ test.skipIf(process.platform !== 'darwin')(
               fileReview = { executionId, sessionId, runId };
               answer = {
                 decision: 'approve_once',
-                reason: 'The original input authorizes this exact workspace file write.',
+                reason: 'The original input names this exact external source file.',
               };
             }
             authorizationReviewCalls++;
-            const frame = (delta: unknown, finish_reason: string | null) =>
-              `data: ${JSON.stringify({ id: `native-review-${authorizationReviewCalls}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+            const frame = (delta: unknown, finishReason: string | null) =>
+              `data: ${JSON.stringify({ id: `native-review-${authorizationReviewCalls}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
             return new Response(
               frame({ content: JSON.stringify(answer) }, null) +
                 frame({}, 'stop') +
@@ -230,79 +242,66 @@ test.skipIf(process.platform !== 'darwin')(
           }
           requests++;
           const probe = requests === 1;
-          const call = requests === 2;
-          const read = requests === 3;
+          const review = requests === 2;
+          const write = requests === 3;
+          // The driver switches the same live session only after answering the original card.
+          if (review) await autoMode.promise;
           const sample = [
             [100, 40],
             [200, 160],
             [100, 0],
             [100, 0],
           ][requests - 1]!;
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: `native-${requests}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }], ...(finish_reason ? { usage: { prompt_tokens: sample[0], completion_tokens: 4, total_tokens: sample[0]! + 4, prompt_tokens_details: { cached_tokens: sample[1] } } } : {}) })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: `native-${requests}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }], ...(finishReason ? { usage: { prompt_tokens: sample[0], completion_tokens: 4, total_tokens: sample[0]! + 4, prompt_tokens_details: { cached_tokens: sample[1] } } } : {}) })}\n\n`;
+          const tool = (index: number, id: string, name: string, input: object) => ({
+            index,
+            id,
+            type: 'function',
+            function: { name, arguments: JSON.stringify(input) },
+          });
+          const calls = probe
+            ? [
+                tool(0, 'bundled-permission-probe', 'exec_command', {
+                  cmd: "printf '%s' 'bundle approval probe'",
+                  filesystem: 'full_access',
+                  network: 'none',
+                }),
+              ]
+            : review
+              ? [
+                  tool(0, 'bundled-auto-denial', 'exec_command', {
+                    cmd: "printf '%s' 'auto denial probe'",
+                    filesystem: 'workspace_write',
+                    network: 'none',
+                  }),
+                  tool(1, 'bundled-source', 'read_file', { path: sourceFile }),
+                ]
+              : write
+                ? [
+                    tool(0, 'bundled-write', 'write_file', {
+                      path: 'bundled.txt',
+                      content: 'actual bundled bytes\r\n',
+                    }),
+                    tool(1, 'bundled-failed-read', 'read_file', {
+                      path: 'missing-tool-target.txt',
+                    }),
+                  ]
+                : undefined;
           return new Response(
             frame(
-              probe
-                ? {
-                    tool_calls: [
-                      {
-                        index: 0,
-                        id: 'bundled-permission-probe',
-                        type: 'function',
-                        function: {
-                          name: 'exec_command',
-                          arguments: JSON.stringify({
-                            cmd: "printf '%s' 'bundle approval probe'",
-                            filesystem: 'workspace_write',
-                            network: 'none',
-                          }),
-                        },
-                      },
-                    ],
-                  }
-                : call
-                  ? {
-                      tool_calls: [
-                        {
-                          index: 0,
-                          id: 'bundled-write',
-                          type: 'function',
-                          function: {
-                            name: 'write_file',
-                            arguments: JSON.stringify({
-                              path: 'bundled.txt',
-                              content: 'actual bundled bytes\r\n',
-                            }),
-                          },
-                        },
-                      ],
-                    }
-                  : read
-                    ? {
-                        tool_calls: [
-                          {
-                            index: 0,
-                            id: 'bundled-failed-read',
-                            type: 'function',
-                            function: {
-                              name: 'read_file',
-                              arguments: JSON.stringify({
-                                path: 'missing-tool-target.txt',
-                              }),
-                            },
-                          },
-                        ],
-                      }
-                    : {
-                        content:
-                          'bundled complete\n\n[查看文件](bundled.txt) [查看缺失文件](missing.txt) ' +
-                          '[查看项目外图片](<' +
-                          externalImage +
-                          '>)',
-                      },
+              calls
+                ? { tool_calls: calls }
+                : {
+                    content:
+                      'bundled complete\n\n[查看文件](bundled.txt) [查看缺失文件](missing.txt) ' +
+                      '[查看项目外图片](<' +
+                      externalImage +
+                      '>)',
+                  },
               null,
             ) +
-              frame({}, probe || call || read ? 'tool_calls' : 'stop') +
+              frame({}, calls ? 'tool_calls' : 'stop') +
               'data: [DONE]\n\n',
             { headers: { 'content-type': 'text/event-stream' } },
           );
@@ -329,63 +328,15 @@ test.skipIf(process.platform !== 'darwin')(
       );
       privateDirectory(join(home, 'old-user-data'));
       writeFileSync(join(home, 'old-user-data/old-database'), 'must remain independent');
-      writeFileSync(
-        join(root, 'prompt-editor-text.fixture.ts'),
-        readFileSync(resolve(import.meta.dir, '../prompt-editor-text.fixture.ts')),
-      );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../native-bundle-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "'./native-settings-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-settings-page.fixture.ts')),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
       observe('primary_driver_build_begin');
-      const result = await Bun.build({
-        entrypoints: [fixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'driver.js',
-      });
+      const primaryDriver = await buildNativeDriver(root, 'native-bundle-electron.fixture.ts');
       observe('primary_driver_build_end');
-      expect(result.success).toBe(true);
       console.log('native_bundle_stage: relocated launch');
       observe('primary_spawn_begin');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),
-          join(root, 'driver.js'),
+          primaryDriver,
           moved,
           home,
           provider.url.href.replace(/\/$/, ''),
@@ -442,12 +393,28 @@ test.skipIf(process.platform !== 'darwin')(
           )!;
           expect(titleSession.title).toBe('File write');
           const titleExecutions = await cold.listExecutions(titleSession.id);
-          const write = titleExecutions.find((row) => row.callId === 'bundled-write');
-          const check = write?.authorization?.check;
-          if (!write?.runId || !check) throw Error('original_file_write_review_unavailable');
-          expect(write).toMatchObject({
+          const byCall = (id: string) => titleExecutions.find((row) => row.callId === id);
+          const approved = byCall('bundled-permission-probe');
+          expect(approved).toMatchObject({
+            status: 'succeeded',
+            authorization: { dispatched: true, human: { decision: 'approve', optionId: 'once' } },
+          });
+          const denied = byCall('bundled-auto-denial');
+          expect(denied).toMatchObject({
+            status: 'failed',
+            authorization: {
+              dispatched: false,
+              check: { status: 'succeeded', decision: 'ask_user' },
+            },
+            result: { details: { code: 'permission_denied' } },
+          });
+          expect(denied?.authorization?.human).toBeUndefined();
+          const source = byCall('bundled-source');
+          const check = source?.authorization?.check;
+          if (!source?.runId || !check) throw Error('original_file_read_review_unavailable');
+          expect(source).toMatchObject({
             kind: 'tool',
-            definitionId: 'files.write',
+            definitionId: 'files.read',
             sessionId: titleSession.id,
             status: 'succeeded',
             authorization: {
@@ -456,16 +423,27 @@ test.skipIf(process.platform !== 'darwin')(
             },
           });
           expect(fileReview).toEqual({
-            executionId: write.id,
-            sessionId: write.sessionId,
-            runId: write.runId,
+            executionId: source.id,
+            sessionId: source.sessionId,
+            runId: source.runId,
           });
           expect(await cold.getExecution(check.executionId)).toMatchObject({
             kind: 'model',
-            parentExecutionId: write.id,
+            parentExecutionId: source.id,
             sessionId: titleSession.id,
             status: 'succeeded',
           });
+          const write = byCall('bundled-write')!;
+          expect(write).toMatchObject({
+            kind: 'tool',
+            definitionId: 'files.write',
+            sessionId: titleSession.id,
+            runId: source.runId,
+            status: 'succeeded',
+            authorization: { dispatched: true },
+          });
+          expect(write.authorization?.check).toBeUndefined();
+          expect(write.authorization?.human).toBeUndefined();
           const originalWrite = JSON.parse((write.result as { content: string }).content) as {
             path: string;
             baseline: { size: number; hash: string };
@@ -525,50 +503,14 @@ test.skipIf(process.platform !== 'darwin')(
       expect(requests).toBe(4);
       expect(authorizationReviewCalls).toBe(2);
       expect(physicalRequests).toBe(requests + authorizationReviewCalls + titleCalls);
-      const quitFixture = join(root, 'quit-driver.ts');
-      writeFileSync(
-        quitFixture,
-        readFileSync(resolve(import.meta.dir, '../native-quit-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
       observe('quit_driver_build_begin');
-      const quitBuild = await Bun.build({
-        entrypoints: [quitFixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'quit-driver.js',
-      });
+      const quitDriver = await buildNativeDriver(root, 'native-quit-electron.fixture.ts');
       observe('quit_driver_build_end');
-      expect(quitBuild.success).toBe(true);
       observe('quit_spawn_begin');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),
-          join(root, 'quit-driver.js'),
+          quitDriver,
           moved,
           home,
           provider.url.href.replace(/\/$/, ''),
@@ -631,33 +573,17 @@ test.skipIf(process.platform !== 'darwin')(
         'existing file must not be overwritten',
         { mode: 0o600 },
       );
-      const diagnosticFixture = join(root, 'diagnostic-driver.ts');
-      writeFileSync(
-        diagnosticFixture,
-        readFileSync(
-          resolve(import.meta.dir, '../native-startup-diagnostic-electron.fixture.ts'),
-          'utf8',
-        ).replace(
-          "import { _electron } from 'playwright';",
-          `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-        ),
-      );
       observe('diagnostic_driver_build_begin');
-      const diagnosticBuild = await Bun.build({
-        entrypoints: [diagnosticFixture],
-        target: 'node',
-        format: 'esm',
-        packages: 'external',
-        outdir: root,
-        naming: 'diagnostic-driver.js',
-      });
+      const diagnosticDriver = await buildNativeDriver(
+        root,
+        'native-startup-diagnostic-electron.fixture.ts',
+      );
       observe('diagnostic_driver_build_end');
-      expect(diagnosticBuild.success).toBe(true);
       observe('diagnostic_spawn_begin');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),
-          join(root, 'diagnostic-driver.js'),
+          diagnosticDriver,
           moved,
           diagnosticHome,
           provider.url.href.replace(/\/$/, ''),
@@ -770,6 +696,7 @@ test.skipIf(process.platform !== 'darwin')(
         await driver.exited;
         observe('finally_driver_exited');
       }
+      autoMode.resolve();
       provider?.stop(true);
       observe('finally_provider_stopped');
       // A driver SIGKILL cannot run its finally. Only processes whose actual command

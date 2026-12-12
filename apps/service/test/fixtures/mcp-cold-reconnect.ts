@@ -1,12 +1,15 @@
 import { appendFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { runServiceProcess } from '@kite-ai/service/main';
 
 // This compiled, source-free Host uses the same public process assembly as default Main.
 // The only test policy is independent Ask for Actions/connection Jobs and a loopback port.
-const settings = JSON.parse(readFileSync(join(import.meta.dir, 'settings.json'), 'utf8')) as {
+const settings = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'settings.json'), 'utf8'),
+) as {
   root: string;
   phase: 'warm' | 'cold';
 };

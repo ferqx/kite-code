@@ -26,14 +26,26 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
+import {
+  type ObservedNativeRequest,
+  unexpectedSessionWrites,
+} from '../native-request-observation.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 const installedMaintenanceTimeoutMs = 30_000;
 
-function desktopDatabaseVersion(path: string) {
+function desktopDatabaseState(path: string) {
   const db = new Database(path, { readonly: true });
   try {
-    return db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version;
+    const version = db
+      .query<{ user_version: number }, []>('PRAGMA user_version')
+      .get()?.user_version;
+    const deletedSessions =
+      version === 13
+        ? db.query('SELECT store_id, session_id FROM pending_attachment_deleted_sessions').all()
+        : [];
+    return { version, deletedSessions };
   } finally {
     db.close(true);
   }
@@ -108,9 +120,9 @@ test.skipIf(process.platform !== 'darwin')(
               profile,
               async (copy) => ({
                 before: await snapshot(copy),
-                desktopUserVersion: desktopDatabaseVersion(
+                desktopUserVersion: desktopDatabaseState(
                   join(copy.profilePath, 'desktop-private/data.sqlite'),
-                ),
+                ).version,
               }),
               { desktopPrivate: true },
             );
@@ -287,7 +299,7 @@ test.skipIf(process.platform !== 'darwin')(
           await new Promise<void>((resolve) => releases.set(child, resolve));
           delta = { content: child === 'UNICODE_CHILD' ? unicode : `${child}_DONE` };
         } else delta = { content: `${isOriginal ? 'ORIGINAL' : 'NEWER'}_PARENT_DONE` };
-        return new Response(frame(delta, null) + frame({}, reason) + 'data: [DONE]\n\n', {
+        return new Response(`${frame(delta, null)}${frame({}, reason)}data: [DONE]\n\n`, {
           headers: { 'content-type': 'text/event-stream' },
         });
       },
@@ -405,50 +417,7 @@ test.skipIf(process.platform !== 'darwin')(
         join(home, 'original-background.json'),
         JSON.stringify({ unicode, stopPrompt, stopCallId }),
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(resolve(import.meta.dir, '../native-background-electron.fixture.ts'), 'utf8')
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'../../../tests/fixtures/unified-agent/native-service-process'",
-            JSON.stringify(
-              resolve(
-                import.meta.dir,
-                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
-              ),
-            ),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [fixture],
-            target: 'node',
-            format: 'esm',
-            packages: 'external',
-            outdir: root,
-            naming: 'driver.js',
-          })
-        ).success,
-      ).toBe(true);
+      await buildNativeDriver(root, 'native-background-electron.fixture.ts');
       writeFileSync(
         join(root, 'candidate-evidence.json'),
         JSON.stringify({
@@ -501,8 +470,8 @@ test.skipIf(process.platform !== 'darwin')(
       }
       const report = JSON.parse(readFileSync(join(home, 'background-report.json'), 'utf8')) as {
         pids: number[];
-        physical: { method: string; path: string }[];
-        coldPhysical: { method: string; path: string }[];
+        physical: ObservedNativeRequest[];
+        coldPhysical: ObservedNativeRequest[];
         coldProviderCalls: number;
         callsBeforeCold: number;
         executionIds: string[];
@@ -518,13 +487,11 @@ test.skipIf(process.platform !== 'darwin')(
       expect(report.pids).toHaveLength(3);
       for (const pid of report.pids) expect(() => process.kill(pid, 0)).toThrow();
       expect(
-        report.coldPhysical.every(
-          (row) =>
-            row.method === 'GET' ||
-            (row.method === 'POST' &&
-              /^\/v1\/sessions\/(original-root|newer-root)\/reconcile$/.test(row.path)),
-        ),
-      ).toBe(true);
+        unexpectedSessionWrites(report.coldPhysical, report.restoredStoreId, [
+          'original-root',
+          'newer-root',
+        ]),
+      ).toEqual([]);
       expect(report.coldProviderCalls).toBe(report.callsBeforeCold);
       expect(calls.length).toBe(report.callsBeforeCold);
       expect(report.executionIds).toHaveLength(4);
@@ -591,12 +558,17 @@ test.skipIf(process.platform !== 'darwin')(
       ]);
       expect(backupResult.status).toBe('verified');
       const currentBackup = backupResult.backup as ProfileBackup;
-      const desktopUserVersion = await withStoppedNativeStore(
+      const { version: desktopUserVersion, deletedSessions } = await withStoppedNativeStore(
         profile,
-        (copy) => desktopDatabaseVersion(join(copy.profilePath, 'desktop-private/data.sqlite')),
+        (copy) => desktopDatabaseState(join(copy.profilePath, 'desktop-private/data.sqlite')),
         { desktopPrivate: true },
       );
-      expect(desktopUserVersion).toBe(12);
+      // Removing the selected session records its attachment tombstone in DB13.
+      expect(desktopUserVersion).toBe(13);
+      expect(deletedSessions).toContainEqual({
+        store_id: report.restoredStoreId,
+        session_id: 'newer-root',
+      });
       expect(currentBackup.manifest.version).toBe(21);
       expect(desktopUserVersion).toBe(currentBackup.manifest.assets.desktopUi.format?.userVersion);
       expect(

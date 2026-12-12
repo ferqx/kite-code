@@ -176,8 +176,8 @@ function provider(shellCommand: (label: string) => string, slots: number) {
       if (root === undefined) return new Response('invalid fixture root', { status: 400 });
       const isChild = body.model === 'mixed-child';
       const label = isChild ? `child-${child?.[1]}-${child?.[2]}` : `root-${root}`;
-      const chunk = (delta: unknown, finish_reason: string | null = null) =>
-        `data: ${JSON.stringify({ id: label, object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const chunk = (delta: unknown, finishReason: string | null = null) =>
+        `data: ${JSON.stringify({ id: label, object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       if (!body.messages.some((message) => message.role === 'tool')) {
         const calls = [
           {
@@ -194,14 +194,14 @@ function provider(shellCommand: (label: string) => string, slots: number) {
               }))
             : []),
         ];
-        const tool_calls = calls.map((call, index) => ({
+        const toolCalls = calls.map((call, index) => ({
           index,
           id: `call-${label}-${index}`,
           type: 'function',
           function: { name: call.name, arguments: JSON.stringify(call.args) },
         }));
         return new Response(
-          `${chunk({ role: 'assistant', tool_calls })}${chunk({}, 'tool_calls')}data: [DONE]\n\n`,
+          `${chunk({ role: 'assistant', tool_calls: toolCalls })}${chunk({}, 'tool_calls')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
         );
       }
@@ -319,6 +319,8 @@ for (const slots of [4, 16])
         join(profile.profilePath, 'config.jsonc'),
         JSON.stringify({
           modelId: 'mixed-parent',
+          // The default host enforces one global limit across all four roots.
+          maxSubagents: 4 * 3,
           models: ['mixed-parent', 'mixed-child'].map((id) => ({
             id,
             provider: 'compatible',

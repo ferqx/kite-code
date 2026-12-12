@@ -49,7 +49,7 @@ import { DockSectionHeading } from '../DockSectionHeading';
 import { cn } from '../lib/utils';
 import { SessionDockTitle } from '../RightSidebar';
 import { Button } from '../ui';
-import { useDockSectionMotion } from '../useDockSectionMotion';
+import { useDockSectionMotion } from '../use-dock-section-motion';
 import { trajectoryFactAnchor } from './fact-anchor';
 import { loopPartLabel, loopPartSnippet } from './loop-materials';
 import { manualApprovalStatus } from './operations';

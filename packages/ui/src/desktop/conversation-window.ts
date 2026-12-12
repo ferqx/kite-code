@@ -139,6 +139,9 @@ export function captureConversationScrollAnchor(
       for (const message of entry.querySelectorAll<HTMLElement>(selector)) {
         const body = message.getBoundingClientRect();
         if (body.height && body.top < bounds.bottom && body.bottom > bounds.top) {
+          // The reader is in the process above this reply. A disclosure filling
+          // in below the viewport's top must not move the process out of view.
+          if (!preferProse && position.top < bounds.top && body.top > bounds.top) break;
           anchor.message = { id: message.dataset.messageId!, offset: body.top - bounds.top };
           readingEntries.set(viewport, new WeakRef(message));
           return anchor;

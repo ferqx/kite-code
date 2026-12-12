@@ -39,10 +39,45 @@ function completeLineTrim(content: Element, cutoff: number) {
 }
 
 type PromptMeasurement = (height: number) => (() => void) | undefined;
-const measurements = new WeakMap<
-  Window,
-  { observe(element: Element, measure: PromptMeasurement): () => void }
->();
+type ObservePrompt = (element: Element, measure: PromptMeasurement) => () => void;
+const measurements = new WeakMap<Window, ObservePrompt>();
+
+// A window can outlive every conversation. Keep its listeners outside the scope
+// of the first prompt so that unobserving it releases the entire message tree.
+function createPromptObserver(view: Window & typeof globalThis): ObservePrompt {
+  const prompts = new Map<Element, { measure: PromptMeasurement; height?: number }>();
+  function publish(updates: ((() => void) | undefined)[]) {
+    if (updates.some(Boolean))
+      flushSync(() => {
+        for (const apply of updates) apply?.();
+      });
+  }
+  const resize = () =>
+    publish(
+      Array.from(prompts.values(), ({ height, measure }) => (height ? measure(height) : undefined)),
+    );
+  const sizes = new view.ResizeObserver((entries) => {
+    publish(
+      entries.map((entry) => {
+        const prompt = prompts.get(entry.target);
+        if (!prompt) return undefined;
+        const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+        prompt.height = height;
+        return height ? prompt.measure(height) : undefined;
+      }),
+    );
+  });
+  return (element, measure) => {
+    if (!prompts.size) view.addEventListener('resize', resize);
+    prompts.set(element, { measure });
+    sizes.observe(element);
+    return () => {
+      sizes.unobserve(element);
+      prompts.delete(element);
+      if (!prompts.size) view.removeEventListener('resize', resize);
+    };
+  };
+}
 
 function observePromptLayout(element: Element, measure: PromptMeasurement) {
   const view = element.ownerDocument.defaultView!;
@@ -52,47 +87,12 @@ function observePromptLayout(element: Element, measure: PromptMeasurement) {
     view.addEventListener('resize', resize);
     return () => view.removeEventListener('resize', resize);
   }
-  let observer = measurements.get(view);
-  if (!observer) {
-    const prompts = new Map<Element, { measure: PromptMeasurement; height?: number }>();
-    function publish(updates: ((() => void) | undefined)[]) {
-      if (updates.some(Boolean))
-        flushSync(() => {
-          for (const apply of updates) apply?.();
-        });
-    }
-    const resize = () =>
-      publish(
-        Array.from(prompts.values(), ({ height, measure: update }) =>
-          height ? update(height) : undefined,
-        ),
-      );
-    const sizes = new view.ResizeObserver((entries) => {
-      publish(
-        entries.map((entry) => {
-          const prompt = prompts.get(entry.target);
-          if (!prompt) return undefined;
-          const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
-          prompt.height = height;
-          return height ? prompt.measure(height) : undefined;
-        }),
-      );
-    });
-    observer = {
-      observe(element, measure) {
-        if (!prompts.size) view.addEventListener('resize', resize);
-        prompts.set(element, { measure });
-        sizes.observe(element);
-        return () => {
-          sizes.unobserve(element);
-          prompts.delete(element);
-          if (!prompts.size) view.removeEventListener('resize', resize);
-        };
-      },
-    };
-    measurements.set(view, observer);
+  let observe = measurements.get(view);
+  if (!observe) {
+    observe = createPromptObserver(view);
+    measurements.set(view, observe);
   }
-  return observer.observe(element, measure);
+  return observe(element, measure);
 }
 
 /** Submitted prompts share the complete renderer used by Agent replies. */

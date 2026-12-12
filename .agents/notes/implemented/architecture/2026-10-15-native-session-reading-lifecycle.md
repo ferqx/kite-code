@@ -42,4 +42,4 @@ Status: implemented
 
 缓存预算约束可保留的展示载荷，不是进程 heap／RSS 上限；活动超长历史仍可完整读取，Model 完整快照与 IPC wire 在传输期间仍会产生整块内存。原单树的反复挂载成本现由后续 KeepAlive 决定在预算内缓解；极长超预算或已淘汰历史仍有挂载成本，不能仅凭单元测试承诺任意长度会话零阻塞或绝对无泄漏。
 
-现行产品行为与验证入口由 [Native owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)和[桌面手册](../../../../docs/handbook/clients/desktop/README.md)维护。旧客户端[主子历史缓存决定](../feature/2026-09-29-desktop-child-session-history-cache.md)的数据与权限分离理由仍适用于其自身路径；本决定限定新 Native 的读取实现，不将旧客户端资格迁移为新客户端证据。
+现行产品行为与验证入口由 [Native owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)和[桌面手册](../../../../docs/handbook/clients/desktop/README.md)维护。旧客户端[主子历史缓存决定](../feature/2026-09-29-desktop-child-session-history-cache.md)的数据与权限分离理由仍适用于其自身路径；本决定限定新 Native 的读取实现，不将旧客户端资格迁移为新客户端证据。

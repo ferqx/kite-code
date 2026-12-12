@@ -59,6 +59,7 @@ await runServiceProcess({
                 await Bun.sleep(5);
               }
               appendFileSync(join(profile.profilePath, 'child-finished'), 'one\n');
+              yield { type: 'text_delta', text: 'child completed' } as const;
               yield finish;
             },
           },

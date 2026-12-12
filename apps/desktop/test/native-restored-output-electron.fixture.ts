@@ -7,6 +7,7 @@ import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { assertNoReplay, observeRestoredRequests } from './native-restored-requests.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 
 const [launcher, home, control, originalStoreId, serviceRuntime, serviceEntry] = process.argv.slice(
@@ -28,7 +29,7 @@ process.on('SIGTERM', () => {
   app?.process().kill('SIGKILL');
   process.exitCode = 1;
 });
-async function launch() {
+async function launch(storeId = originalStoreId) {
   app = await _electron.launch({
     executablePath: launcher,
     args: [`--user-data-dir=${join(home, 'electron-data')}`],
@@ -65,10 +66,7 @@ async function launch() {
     }),
     { disabled: false, sandbox: true, contextIsolation: true, nodeIntegration: false },
   );
-  // Observation only: the real SDK fetch, returned response, Main and renderer stay unchanged.
-  await app.evaluate(
-    `(()=>{const original=globalThis.fetch;globalThis.__outputAudit={requests:[],outputs:[],models:[]};globalThis.fetch=async(input,init)=>{const request=new Request(input,init);const path=new URL(request.url).pathname;globalThis.__outputAudit.requests.push(request.method+' '+path);const response=await original(input,init);if(response.ok&&request.method==='GET'){if(path.includes('/model-output'))globalThis.__outputAudit.outputs.push(await response.clone().json());else if(path.startsWith('/v1/executions/'))globalThis.__outputAudit.models.push(await response.clone().json());}return response;};})()`,
-  );
+  await observeRestoredRequests(app, storeId);
   await page
     .getByRole('button', { name: 'Source original', exact: true })
     .and(page.locator('button.session-row'))
@@ -119,10 +117,15 @@ async function readFull(page: import('playwright').Page, storeId: string, sealed
   await page.getByText('RESTORED ORIGINAL COMPLETE TAIL', { exact: false }).waitFor();
   assert.equal(await page.getByRole('button', { name: '查看完整回复', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '收起完整回复', exact: true }).count(), 0);
-  const audit = (await app!.evaluate('globalThis.__outputAudit')) as {
-    requests: string[];
+  const audit = (await app!.evaluate('globalThis.__restoredAudit')) as {
     outputs: ModelOutputSnapshot[];
-    models: { id: string; kind: string; sessionId: string; runId: string; originStoreId: string }[];
+    executions: {
+      id: string;
+      kind: string;
+      sessionId: string;
+      runId: string;
+      originStoreId: string;
+    }[];
   };
   const output = audit.outputs.at(-1)!;
   assert.ok(output);
@@ -136,7 +139,7 @@ async function readFull(page: import('playwright').Page, storeId: string, sealed
   if (!bodyHash) bodyHash = output.bodyHash;
   else assert.equal(output.bodyHash, bodyHash);
   if (sealed) {
-    const model = audit.models.find((entry) => entry.id === output.executionId)!;
+    const model = audit.executions.find((entry) => entry.id === output.executionId)!;
     assert.ok(model);
     assert.equal(model.kind, 'model');
     assert.equal(model.originStoreId, originalStoreId);
@@ -149,19 +152,6 @@ async function readFull(page: import('playwright').Page, storeId: string, sealed
     assert.equal(await copy.isEnabled(), true);
   }
   assert.equal(await count(), 1);
-}
-async function noWrites() {
-  const requests = (await app!.evaluate('globalThis.__outputAudit.requests')) as string[];
-  // Current activation reconciles only each explicitly selected Session; it creates no business work.
-  const reconciliation = new Set(
-    ['s', 'other', forkId]
-      .filter(Boolean)
-      .map((id) => `POST /v1/sessions/${encodeURIComponent(id)}/reconcile`),
-  );
-  assert.deepEqual(
-    requests.filter((entry) => !entry.startsWith('GET ') && !reconciliation.has(entry)),
-    [],
-  );
 }
 async function close() {
   const pid = servicePid!;
@@ -202,9 +192,9 @@ try {
   assert.equal(message.runId, null);
   assert.equal(message.originMessage!.storeId, originalStoreId);
   assert.equal(message.originMessage!.sessionId, 's');
-  await app!.evaluate('globalThis.__outputAudit.requests=[]');
+  await app!.evaluate('globalThis.__restoredAudit.requests=[]');
   await readFull(page, originalStoreId, true);
-  await noWrites();
+  await assertNoReplay(app!, forkId);
   console.log('native_restored_output: original source and sealed Fork complete');
   await close();
   const restored = (await (await fetch(`${control}/restore`, { method: 'POST' })).json()) as {
@@ -214,7 +204,7 @@ try {
   assert.notEqual(restored.storeId, originalStoreId);
   assert.equal(restored.originalStoreId, originalStoreId);
   for (const cold of [false, true]) {
-    page = await launch();
+    page = await launch(restored.storeId);
     await select(page, 'Sealed Fork');
     assert.equal((await state(page)).selection!.storeId, restored.storeId);
     const copy = (await history(page, forkId)).find((entry) => entry.id === message.id)!;
@@ -237,7 +227,7 @@ try {
       await select(page, 'Other original');
       assert.equal(await copy.count(), 0);
     }
-    await noWrites();
+    await assertNoReplay(app!, forkId);
     await close();
     console.log(`native_restored_output: restored ${cold ? 'cold' : 'first'} read and owned exit`);
   }

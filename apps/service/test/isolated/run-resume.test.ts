@@ -336,8 +336,8 @@ test.each([
                 arguments: JSON.stringify({ path: index === 0 ? 'seed.txt' : 'target.txt' }),
               }
             : undefined;
-      const chunk = (delta: object, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const chunk = (delta: object, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         chunk(
           call

@@ -16,13 +16,13 @@ Status: implemented
 
 交付按准确 Store、Session、producer 和相对路径取得稳定身份，以不可变 Artifact 保存；文件列表与来源轮次通过索引独立读取，不进入模型正文。部分成功重试只补首次冻结集合，不重新执行生产者，不把后来新增文件混入旧结果。继续编辑必须经过合法 input import 和绑定 command 的工作副本；命令受理后不能以重试或恢复覆盖已修改的副本。
 
-2026-11-19，交付命令在把已保存的成品复制到当前 Job 暂存后，把实际源文件的绝对路径与可直接用于 Markdown 的路径通过 stdout 提供给下一次模型请求。独立归档可以晚于正文。模型引用它收到的路径，桌面沿现有本地文件入口检查实际地址和权限。不可变快照由文件卡读取，保留当次交付的内容。 [交付回执](../../../../packages/agent/src/tools/documents/README.md#成品路径与交付) · [Desktop Markdown](../../../../apps/desktop/README.md#markdown-与附件输入)
+2026-11-19，交付命令在把已保存的成品复制到当前 Job 暂存后，把实际源文件的绝对路径与可直接用于 Markdown 的路径通过 stdout 提供给下一次模型请求。独立归档可以晚于正文。模型引用它收到的路径，桌面沿现有本地文件入口检查实际地址和权限。不可变快照由文件卡读取，保留当次交付的内容。 [交付回执](../../../../packages/agent/src/tools/documents/README.md#成品路径与交付) · [Desktop Markdown](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)
 
-桌面定位产物在用户明确点击后从准确快照创建下载副本。副本使用独立目录，资源管理器定位和本地修改作用于该副本。 [Desktop owner](../../../../apps/desktop/README.md#办公输出文件)
+桌面定位产物在用户明确点击后从准确快照创建下载副本。副本使用独立目录，资源管理器定位和本地修改作用于该副本。 [Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件)
 
 原生目录枚举具有独立的有界能力。旧同 ABI addon 没有该能力时明确拒绝收集，不能退回先枚举完整目录的兼容路径。旧无限额 Files 调用保持原合同，未为局部实现升级 Tool 或 native 协议版本。
 
-2026-11-16，子 Agent 的 Shell 导出继续保留原 child Session／Run 身份。父会话从原授权后台目录核实发起轮次，显示同一不可变引用；不要求父再复制导出，也不让结果邮件的后续接收轮次改变产物出处。明确输出目录已经表达交付意图，父展示不增加第二次采用／审批机制；是否完成业务任务仍由原任务核验，附件出现不代表父已确认全部要求。UI只读来源与重试、保存、显式输入导入分别准入，当前代码及验证归[Desktop owner](../../../../apps/desktop/README.md#子-agent-文件归属与父会话呈现)。
+2026-11-16，子 Agent 的 Shell 导出继续保留原 child Session／Run 身份。父会话从原授权后台目录核实发起轮次，显示同一不可变引用；不要求父再复制导出，也不让结果邮件的后续接收轮次改变产物出处。明确输出目录已经表达交付意图，父展示不增加第二次采用／审批机制；是否完成业务任务仍由原任务核验，附件出现不代表父已确认全部要求。UI只读来源与重试、保存、显式输入导入分别准入，当前代码及验证归[Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#子-agent-文件归属与父会话呈现)。
 
 ## Alternatives considered
 
@@ -36,7 +36,7 @@ Status: implemented
 
 ## Consequences
 
-同日按用户确认的基础交互范围，新增的预览选区与PPT插入仍遵守上述分离：固定isolated world只返回有界描述，可信工具栏经有限命令操作宿主私有副本；不为文档HTML开放preload／Native bridge。曾考虑让HTML直接写回或每次插入再调用模型，前者扩大不可信内容权限，后者增加轮次且难以确定保存版本，均未采用。编辑副本作为新的准确InputFile进入原工作副本链，不伪造成Shell生产的输出，也不覆盖历史Artifact。当前范围和实际验证由[Desktop owner](../../../../apps/desktop/README.md#办公输出文件)负责。
+同日按用户确认的基础交互范围，新增的预览选区与PPT插入仍遵守上述分离：固定isolated world只返回有界描述，可信工具栏经有限命令操作宿主私有副本；不为文档HTML开放preload／Native bridge。曾考虑让HTML直接写回或每次插入再调用模型，前者扩大不可信内容权限，后者增加轮次且难以确定保存版本，均未采用。编辑副本作为新的准确InputFile进入原工作副本链，不伪造成Shell生产的输出，也不覆盖历史Artifact。当前范围和实际验证由[Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件)负责。
 
 生产、归档、另存和预览分别报告结果。列表及预览不能取得执行权；Fork只继承已验证原快照，不继承待收集任务。文件损坏、暂存过期、清理未知与平台未验证都必须保持可见，不能以另一路径成功替代。
 

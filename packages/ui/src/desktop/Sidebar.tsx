@@ -91,8 +91,8 @@ function SessionTooltipTime({ updatedAt }: { updatedAt?: string }) {
   return time ? <span>{time}</span> : null;
 }
 
-function synchronizeSessionSpinner(node: HTMLSpanElement | null) {
-  for (const animation of node?.getAnimations?.() ?? []) {
+function synchronizeSessionSpinners(node: HTMLElement | null) {
+  for (const animation of node?.getAnimations?.({ subtree: true }) ?? []) {
     if (
       'animationName' in animation &&
       animation.animationName === 'loading-ring-rotate' &&
@@ -442,6 +442,7 @@ const SessionRow = memo(function SessionRow({
           className={`session-heading${selected ? ' selected' : ''}`}
           data-menu-active={menuVisible || undefined}
           data-session-id={session.sessionId}
+          onPointerLeave={(event) => synchronizeSessionSpinners(event.currentTarget)}
         >
           <SidebarNavigationButton
             ref={row}
@@ -492,11 +493,10 @@ const SessionRow = memo(function SessionRow({
               <Badge>待用户输入</Badge>
             ) : runBusy || worktreeLabel || session.pendingFirstSend ? (
               <Spinner
-                ref={synchronizeSessionSpinner}
+                ref={synchronizeSessionSpinners}
                 onAnimationStart={(event) => {
-                  // Moving a retained row can restart its CSS animation without remounting it.
                   if (event.animationName === 'loading-ring-rotate')
-                    synchronizeSessionSpinner(event.currentTarget);
+                    synchronizeSessionSpinners(event.currentTarget);
                 }}
                 aria-label={
                   session.pendingFirstSend
@@ -713,9 +713,7 @@ function SessionList({
     // Moving a keyed row can restart its animation before animationstart fires.
     // Rejoin the document timeline before paint without remounting the spinner.
     if (!sessions.some((item, index) => item.sessionId !== previous[index]?.sessionId)) return;
-    list.current
-      ?.querySelectorAll<HTMLSpanElement>('.session-row [data-slot="spinner"]')
-      .forEach(synchronizeSessionSpinner);
+    synchronizeSessionSpinners(list.current);
   }, [sessions]);
   return (
     <SidebarNavigationList

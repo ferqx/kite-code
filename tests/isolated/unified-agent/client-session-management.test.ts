@@ -29,7 +29,7 @@ test('actual HTTP Fork/rename/delete commit once across lost physical replies; o
     expectedStoreId = (await store.getMetadata()).storeId;
   const model = createFixedModel([
     [{ type: 'text_delta', text: 'Recorded original answer' }, finish],
-    [finish],
+    [{ type: 'text_delta', text: 'Recorded other answer' }, finish],
   ]);
   const runtime = createRuntime({
     store,

@@ -177,6 +177,9 @@ export function useNativeOutputFiles(input: {
     cache.publish();
   });
   const reader = {
+    bridge: input.bridge,
+    generation: input.generation,
+    storeId: input.storeId,
     cache,
     rootKey,
     available: input.available,
@@ -596,8 +599,9 @@ export function useNativeOutputFiles(input: {
     references: <NativeOutputReferences active={input.referencesVisible} />,
     withReferences: (children: ReactNode) => (
       <OutputReferenceReaders
-        {...input}
         {...reader}
+        sessionId={input.sessionId}
+        turnLabel={input.turnLabel}
         sources={sources}
         fileRevision={fileRevision}
         actions={actions}
@@ -627,7 +631,6 @@ export function useNativeOutputFiles(input: {
           }
         >
           <OutputFileReader
-            {...input}
             {...reader}
             sessionId={displaySessionId}
             runId={runId}
@@ -639,7 +642,6 @@ export function useNativeOutputFiles(input: {
           {childSources.map(({ source, key }) => (
             <OutputFileReader
               key={key}
-              {...input}
               {...reader}
               sessionId={source.sessionId}
               runId={source.runId}
@@ -679,7 +681,6 @@ export function useNativeOutputFiles(input: {
         >
           {(source || openingPage) && (
             <OutputFileReader
-              {...input}
               {...reader}
               sessionId={sessionId}
               runId={runId}
@@ -822,9 +823,26 @@ type OutputReaderInput = {
   sourceLabel?: string;
   opening?: NativeOpeningOutputs;
   openingPage?: NativeOpeningOutputs['pages'][number];
-  onState?: (state: OutputReadState) => void;
+  onState?: (key: string, state: OutputReadState) => void;
   actions: Omit<OutputFilesProps, 'items'>;
 };
+
+// A parent retains "more" across reads. Keep that callback's closure limited to
+// the current page so it cannot link prior reference maps and session trees.
+function useOutputPaging(page: FilePage | undefined, scrollPaging: boolean) {
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const [read, setRead] = useState<{ cursor: string }>();
+  const requestedPage = useRef<FilePage | undefined>(undefined);
+  const more = useCallback(() => {
+    if (!page?.nextCursor || pageRef.current !== page) return;
+    if (scrollPaging && requestedPage.current === page) return;
+    requestedPage.current = page;
+    setRead({ cursor: page.nextCursor });
+  }, [page, scrollPaging]);
+  return { pageRef, read, setRead, more };
+}
+
 function OutputFileReader(input: OutputReaderInput) {
   const active = useConversationReadActive();
   const turnActive = useContext(TurnOutputReadContext);
@@ -882,19 +900,10 @@ function OutputFileReader(input: OutputReaderInput) {
     seedRevision,
     current?.revoked,
   ]);
-  const pageRef = useRef(page);
-  pageRef.current = page;
   const [loading, setLoading] = useState(false);
-  const [read, setRead] = useState<{ cursor: string }>();
   const nextCursor = page?.nextCursor;
   const scrollPaging = input.onState !== undefined;
-  const requestedPage = useRef<FilePage | undefined>(undefined);
-  const more = useCallback(() => {
-    if (!page?.nextCursor || pageRef.current !== page) return;
-    if (scrollPaging && requestedPage.current === page) return;
-    requestedPage.current = page;
-    setRead({ cursor: page.nextCursor });
-  }, [page, scrollPaging]);
+  const { pageRef, read, setRead, more } = useOutputPaging(page, scrollPaging);
   const [retryRevision, setRetryRevision] = useState(0);
   const readFailures = useRef(0);
   const lastRevision = useRef<string | undefined>(undefined);
@@ -1062,15 +1071,16 @@ function OutputFileReader(input: OutputReaderInput) {
     readActive,
     retryRevision,
     read,
+    pageRef,
+    setRead,
     setPage,
     scopeValid,
     scrollPaging,
   ]);
-  const onState = useRef(input.onState);
-  onState.current = input.onState;
+  const { onState } = input;
   useLayoutEffect(() => {
-    onState.current?.({ page, loading, more });
-  }, [page, loading, more]);
+    onState?.(windowKey, { page, loading, more });
+  }, [onState, windowKey, page, loading, more]);
   if (input.onState) return null;
   const items = (page?.items ?? []).map((file) =>
     input.sourceLabel ? { ...file, sourceLabel: input.sourceLabel } : file,
@@ -1277,7 +1287,10 @@ function OutputReferenceReaders(
     setVisibleConsumers((count) => count + 1);
     return () => setVisibleConsumers((count) => count - 1);
   }, []);
-  const [states, setStates] = useState(new Map<string, OutputReadState>());
+  const [states, setStates] = useState(() => new Map<string, OutputReadState>());
+  const publish = useCallback((key: string, state: OutputReadState) => {
+    setStates((previous) => new Map(previous).set(key, state));
+  }, []);
   const readers = [
     ...(input.sessionId
       ? [
@@ -1297,7 +1310,7 @@ function OutputReferenceReaders(
     })),
   ].map((source) => ({
     ...source,
-    key: JSON.stringify([input.rootKey, source.sessionId, source.sourceKey]),
+    key: outputWindowKey(input.rootKey, source.sessionId, source.runId, source.sourceKey),
   }));
   const unique = [...new Map(readers.map((source) => [source.key, source])).values()];
   const membership = JSON.stringify(unique.map((source) => source.key));
@@ -1339,13 +1352,19 @@ function OutputReferenceReaders(
       {unique.map((source) => (
         <OutputFileReader
           key={source.key}
-          {...input}
+          cache={input.cache}
+          rootKey={input.rootKey}
+          available={input.available}
+          bridge={input.bridge}
+          generation={input.generation}
+          storeId={input.storeId}
+          actions={input.actions}
           readEnabled={visibleConsumers > 0}
           sessionId={source.sessionId}
           runId={source.runId}
           sourceKey={source.sourceKey}
           fileRevision={input.fileRevision(source.sessionId, source.runId)}
-          onState={(state) => setStates((previous) => new Map(previous).set(source.key, state))}
+          onState={publish}
         />
       ))}
       <OutputReferencesContext.Provider

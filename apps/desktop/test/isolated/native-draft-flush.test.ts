@@ -95,6 +95,7 @@ test('Root preload keeps input inert through ACK until explicit cancellation and
   let bridge!: NativeBridge;
   Object.assign(ipc, { send: (...v: unknown[]) => sent.push(v) });
   runInNewContext(await build.outputs[0]!.text(), {
+    process: { platform: process.platform },
     exports: {},
     module: { exports: {} },
     document: { getElementById: () => root },

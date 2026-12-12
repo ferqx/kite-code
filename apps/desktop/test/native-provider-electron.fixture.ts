@@ -131,7 +131,6 @@ async function launch() {
   const page = await nativeRootPage(app, 10000);
   page.setDefaultTimeout(15000);
   await page.getByRole('button', { name: 'Provider A', exact: true }).waitFor();
-  await openSessionTools(page);
   const children = nativeServicePids(app.process().pid!, electron, serviceEntry);
   assert.equal(children.length, 1);
   childPid = children[0]!;
@@ -209,6 +208,7 @@ try {
   }
   await select('a');
   assert.equal((await state()).selection?.storeId, storeId);
+  await openSessionTools(page);
   await page
     .getByRole('checkbox', { name: '我已核对所显示的工作区与读取范围', exact: true })
     .check();
@@ -496,7 +496,6 @@ try {
   await page.getByRole('button', { name: '在 Providers 中新建对话', exact: true }).focus();
   await page.keyboard.press('Enter');
   await page.locator('.new-conversation-page').waitFor();
-  await openSessionTools(page);
   assert.equal(Number(await (await fetch(`${control}/count`)).text()), beforeCreate);
   assert.equal(await page.getByRole('textbox', { name: '新对话草稿', exact: true }).count(), 1);
   // A valid explicit same-Store recommendation restores A's last deliberate OpenAI choice,

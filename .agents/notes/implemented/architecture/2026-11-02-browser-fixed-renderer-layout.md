@@ -6,7 +6,7 @@ Status: implemented
 
 浏览器空标签、加载、稳定网页与关闭返回主界面曾分属 Root 和独立 Chrome Renderer。Main 为防原生网页遮住聊天，把 Root 的物理区域裁到左栏，又用独占 CDP metrics 让其按完整窗口逻辑尺寸排版。因此一次布局涉及不同宿主、逻辑与物理尺寸、Root witness、Chrome ACK 和准备／返回交接。原页保持及最终 bounds 正确，均不能证明工具栏、中间 loading 或系统缩放过程没有灰空、闪回和遮挡。
 
-用户于2026-11-02确认以 VS Code 的实际实现为主要参照，收敛浏览器布局与呈现，不扩展 Agent Loop、工具、权限或协议版本。原页面身份、控制租约和观察／输入安全不能因删除展示补偿而放宽。完整实施步骤与验收归[固定 Renderer 方案](../../../../docs/plans/2026-11-02-browser-renderer-layout.md)，实际交付与证据归[Desktop owner](../../../../apps/desktop/README.md#固定-renderer-布局收敛2026-11-02)。
+用户于2026-11-02确认以 VS Code 的实际实现为主要参照，收敛浏览器布局与呈现，不扩展 Agent Loop、工具、权限或协议版本。原页面身份、控制租约和观察／输入安全不能因删除展示补偿而放宽。完整实施步骤与验收归[固定 Renderer 方案](../../../../docs/plans/2026-11-02-browser-renderer-layout.md)，实际交付与证据归[Desktop owner](../../../../apps/desktop/docs/browser.md#固定-renderer-布局收敛2026-11-02)。
 
 ## Decision
 
@@ -20,7 +20,7 @@ Root 持续拥有同一套标签栏、地址栏、空标签、loading 和错误�
 
 Windows拖拽的可见边缘进一步交给Main：两个普通View只画侧栏内的分隔线和active拖拽把手，与准确原Page沿同一几何入口提交；Root仍保完整工具栏、真实DOM分隔线、键盘与可访问性。有界主题RGBA与布局数据不授页面或控制权限，旧layout和非Windows不要求原生装饰。静止hover／focus保留DOM把手，原生把手仅在Root已捕获的active拖拽期间显示，避免其参与命中阻断下一次操作；结束及所属展示退休即撤下。此处只替代Windows边缘的绘制归属，原文档、页面隔离、Root完整bounds及其余结构决定继续适用。具体过程证据归Desktop owner，不据此宣称整个Root与Page所有像素跨surface原子提交。
 
-网络加载失败由Root呈现浏览器式错误页，按用户最终参考图展示主机、可读建议、单行原生错误名与显式重新加载。当前Electron的默认错误文档为空，直接放行不能提供参考图的交互，因此不采用空错误文档作为正常显示路径。错误页不进入原生网页文档，也不增加或替换WebContents；原失败历史、网页身份与正常首帧门保持。Main只传有限分类与格式核验的错误名，不传日志；导航／Agent文档失败仍为失败，重试沿当前页面和原控制门禁，证书检查不放宽。此处只明确网络失败的Root展示归属，固定Renderer、真实原页及其余安全边界继续适用。具体实现与证据归[Desktop错误页owner](../../../../apps/desktop/README.md#浏览器加载失败页2026-11-03)。
+网络加载失败由Root呈现浏览器式错误页，按用户最终参考图展示主机、可读建议、单行原生错误名与显式重新加载。当前Electron的默认错误文档为空，直接放行不能提供参考图的交互，因此不采用空错误文档作为正常显示路径。错误页不进入原生网页文档，也不增加或替换WebContents；原失败历史、网页身份与正常首帧门保持。Main只传有限分类与格式核验的错误名，不传日志；导航／Agent文档失败仍为失败，重试沿当前页面和原控制门禁，证书检查不放宽。此处只明确网络失败的Root展示归属，固定Renderer、真实原页及其余安全边界继续适用。具体实现与证据归[Desktop错误页owner](../../../../apps/desktop/docs/browser.md#浏览器加载失败页2026-11-03)。
 
 同一 owner 的量测 effect 不因 visible／pageToken 更新而先 cleanup 撤页。失选页的 null 在同次 React 提交末尾合并，准确目标同步成功后退休待发旧 null；Main 先放置目标再撤来源，缺失页的正向请求明确拒绝。真正 owner 替换、卸载、覆盖仍立即撤下。这样消除的是应用主动制造的两个独立原生可见性事务，不声称 Root 与网页已跨 surface 原子提交；053及055的有限连续画面未再捕获052切页空档。
 
@@ -73,7 +73,7 @@ Windows拖拽的可见边缘进一步交给Main：两个普通View只画侧栏�
 
 059 将准确 activate 的 show 私有路由到 showInactive 后保留 Main focus，一次有限生命周期画面未采到首灰，不构成修复。060 再补原 show 以保留激活语义，立即捕获同型首灰；061 将候选用于普通完整链路复验，又确认重开首灰、resize 窗内灰条及设置返回旧卡片残片。061 的 activation helper 因此已精确回滚，回滚记录确认当时2042份源码输入与060逐字一致；既有 coalescing、隐藏意图及迟到状态防线保持，失败制品和证据保留。不能把059有限绿或系统焦点正确写成候选有效。
 
-062 隔离副本 A/B 已实际运行、确认加载原／候选字节，两臂仍有灰带及跨栏错位；最终有效 deadline 未取得证明。067–069进一步确认父几何通知、Root／Page geometry embed与新surface激活处于不同阶段，提前回调、原生布局或仅换BrowserWindow均无完整修复资格。Root Panel中间DOM也不等于该状态实际paint。具体因果证据与限制由[Desktop owner](../../../../apps/desktop/README.md#固定-renderer-布局收敛2026-11-02)维护，不把入口policy、最终bounds、较早回调或有限画面当作跨surface同帧保证。用户先确认运动中灰边与双击绘制不同步是实际反馈，Cmd+W空底保留实验失败并后置；随后将全局对话框与临时消息调整为当前优先，具体决定见专用浮层 Note；这些诊断未改变本Note的结构决定，候选未接入普通客户端。
+062 隔离副本 A/B 已实际运行、确认加载原／候选字节，两臂仍有灰带及跨栏错位；最终有效 deadline 未取得证明。067–069进一步确认父几何通知、Root／Page geometry embed与新surface激活处于不同阶段，提前回调、原生布局或仅换BrowserWindow均无完整修复资格。Root Panel中间DOM也不等于该状态实际paint。具体因果证据与限制由[Desktop owner](../../../../apps/desktop/docs/browser.md#固定-renderer-布局收敛2026-11-02)维护，不把入口policy、最终bounds、较早回调或有限画面当作跨surface同帧保证。用户先确认运动中灰边与双击绘制不同步是实际反馈，Cmd+W空底保留实验失败并后置；随后将全局对话框与临时消息调整为当前优先，具体决定见专用浮层 Note；这些诊断未改变本Note的结构决定，候选未接入普通客户端。
 
 ## Risks
 

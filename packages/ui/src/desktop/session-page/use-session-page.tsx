@@ -1,0 +1,1109 @@
+import { BrowserIcon, FileDiffIcon, Flowchart01Icon, ListIcon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import type { CSSProperties } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { Composer } from '../Composer';
+import { Conversation } from '../Conversation';
+import { ConversationCache, type ConversationCacheAdmission } from '../ConversationCache';
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../components/ui/resizable';
+import { NativeScrollbars } from '../components/ui/scroll-area';
+import { Spinner } from '../components/ui/spinner';
+import { FileChanges } from '../FileChanges';
+import { WebLinkContext } from '../MessageContent';
+import { NewConversationContext, NewConversationWelcome } from '../NewConversation';
+import {
+  RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH,
+  RIGHT_SIDEBAR_MIN_WIDTH,
+  RightSidebar,
+  RightSidebarCloseButton,
+  SessionDockTitle,
+} from '../RightSidebar';
+import { ReadingStateCache } from '../reading-state';
+import { ScheduledTasks } from '../ScheduledTasks';
+import { SessionTabs } from '../SessionTabs';
+import { Button } from '../ui';
+import { Workbench } from '../Workbench';
+import {
+  composerInFooter,
+  InitialConversationPresentationContext,
+  MemoizedSidebar,
+  NAVIGATION_MAX_WIDTH,
+  NAVIGATION_MIN_WIDTH,
+  NAVIGATION_WIDTH_STORAGE_KEY,
+  NavigationPanel,
+  NavigationSidebarToggleIcon,
+  PrepareConversationLayout,
+  resumeConversation,
+  SESSION_DOCK_MIN_WIDTH,
+  SESSION_SUMMARY_WIDTH,
+  sessionHeaderLabel,
+  setLayoutSize,
+  useNavigationCallbacks,
+} from './shared';
+import type { useSessionLayout } from './use-session-layout';
+
+export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout>) {
+  const {
+    props,
+    hostDetailsOpen,
+    activeDock,
+    closeToolPanel,
+    rightSidebarOpen,
+    tabsOpen,
+    detailClose,
+    changeTabsOpen,
+    focusControlAfterCommit,
+    tabsToggle,
+    collapseDetails,
+    focusComposerAfterCommit,
+    sidebarOpen,
+    setSidebarOpen,
+    conversationPage,
+    preparingConversation,
+    welcoming,
+    environmentMode,
+    standalonePage,
+    mainPanelElement,
+    headerElement,
+    footerElement,
+    messages,
+    tabsDocked,
+    canShowDetails,
+    dockFits,
+    hasSummary,
+    environmentToggle,
+    environmentVisible,
+    setEnvironmentPreference,
+    changesAvailable,
+    changesToggle,
+    workspaceChangesVisible,
+    changesDocked,
+    openToolPanel,
+    trajectoryAvailable,
+    trajectoryToggle,
+    trajectoryDocked,
+    toolPanelVisible,
+    hasTabs,
+    tabModel,
+    pendingEmptyBrowser,
+    tabsScopeKey,
+    panelGroupElement,
+    navigationAnimating,
+    stopNavigationAnimationOnResize,
+    navigationWidth,
+    navigationPanel,
+    navigationSizing,
+    workspaceSizing,
+    canOverlayDetails,
+    contentGroupElement,
+    detailsCollapsed,
+    updateEnvironmentFit,
+    setDetailsCollapsed,
+    dockOpen,
+    dockWidth,
+    detailsOverlay,
+    contentSizing,
+    setSessionViewElement,
+    newConversationContext,
+    composerInput,
+    scrollbarProbe,
+    environmentInformation,
+    detailsPanel,
+    detailsSizing,
+    closingTabsVisible,
+    dockArrangement,
+    defaultDockLayout,
+    dockGroup,
+    dockLayers,
+    dockOrder,
+    hasOpenTool,
+    tabsVisible,
+    tabReaders,
+    exactChildActive,
+    tabsPresented,
+    trajectoryVisible,
+    showTrajectoryPreview,
+    showChangesPreview,
+    fileChanges,
+    dockPaneCount,
+  } = sessionLayout;
+
+  const readings = useRef(new ReadingStateCache());
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        props.covered ||
+        document.querySelector('dialog[open]') ||
+        document.querySelector('[role="dialog"]')
+      )
+        return;
+      if (!hostDetailsOpen && (activeDock === 'changes' || activeDock === 'trajectory')) {
+        closeToolPanel(activeDock);
+        return;
+      }
+      if (rightSidebarOpen || tabsOpen) {
+        detailClose.current?.();
+        if (tabsOpen) {
+          changeTabsOpen(false);
+          focusControlAfterCommit(tabsToggle);
+        } else collapseDetails();
+        return;
+      }
+    };
+    window.addEventListener('keydown', cancel);
+    return () => window.removeEventListener('keydown', cancel);
+  }, [
+    detailClose,
+    tabsToggle,
+    activeDock,
+    props.covered,
+    hostDetailsOpen,
+    closeToolPanel,
+    tabsOpen,
+    rightSidebarOpen,
+    focusControlAfterCommit,
+    collapseDetails,
+    changeTabsOpen,
+  ]);
+  const handleHeaderMouseDown = (event: React.MouseEvent<HTMLElement>) => {
+    if (
+      event.button !== 0 ||
+      (event.detail !== 1 && event.detail !== 2) ||
+      (event.target as HTMLElement).closest(
+        'button, a, input, select, textarea, label, summary, [role="button"], [role="link"]',
+      )
+    )
+      return;
+    event.preventDefault();
+    props.onHeaderMouseDown?.(event.detail);
+  };
+  const navigation = useNavigationCallbacks(props, focusComposerAfterCommit);
+  const sidebarToggle = (
+    <Button
+      className="ghost sidebar-toggle"
+      size="icon"
+      aria-controls="navigation"
+      aria-expanded={sidebarOpen}
+      aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+      title={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+      disabled={props.covered}
+      onClick={() => setSidebarOpen(!sidebarOpen)}
+    >
+      <NavigationSidebarToggleIcon expanded={sidebarOpen} />
+    </Button>
+  );
+  const sidebarPanel = (
+    <div className="client-sidebar-panel">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: Desktop uses the header surface for native window dragging. */}
+      <header className="sidebar-header" onMouseDown={handleHeaderMouseDown}>
+        <strong className="brand">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="var(--primary)">
+            <path fill="var(--kite-wing)" d="M0 0h10L0 14Z" />
+            <path d="M17 0h7L14 14H7ZM0 14h7L0 24Z" />
+            <path fill="var(--kite-fold)" d="M10 14h8l6 9h-8Z" />
+          </svg>
+          Kite
+        </strong>
+      </header>
+      <aside className="sidebar" aria-label="项目与会话">
+        <MemoizedSidebar
+          workspaces={props.workspaces}
+          sessionSearch={props.covered ? undefined : props.sessionSearch}
+          searchTriggerHost={props.windowNavigationHosts?.search}
+          selectedWorkspace={
+            conversationPage && !props.newConversation?.sessionBound && !props.sidebarSelected
+              ? props.workspaces.find(
+                  (workspace) => workspace.id === props.newConversation?.workspace,
+                )?.id
+              : undefined
+          }
+          selected={
+            conversationPage
+              ? (props.sidebarSelected ?? (preparingConversation ? undefined : props.selected))
+              : undefined
+          }
+          busy={props.busy}
+          mutationBusy={props.mutationBusy}
+          actions={navigation.actions}
+          connectionLabel={props.connectionLabel}
+          activePage={
+            props.outputLibraryPage
+              ? 'outputLibrary'
+              : props.pluginsPage
+                ? 'plugins'
+                : props.scheduledTasks
+                  ? 'scheduledTasks'
+                  : props.workbench
+                    ? 'workbench'
+                    : preparingConversation && !props.sidebarSelected
+                      ? 'newConversation'
+                      : 'conversation'
+          }
+          onExpand={navigation.onExpand}
+          defaultExpanded={props.defaultExpanded}
+          onOpen={navigation.onOpen}
+        />
+      </aside>
+    </div>
+  );
+  const closeBrowserPanel = (reason?: 'last-tab') => {
+    if (!tabsOpen) return;
+    changeTabsOpen(false, reason !== 'last-tab');
+    focusControlAfterCommit(tabsToggle);
+  };
+  const closeRightSidebar = () => {
+    if (props.detailPanel) {
+      collapseDetails();
+      props.detailPanel.onClose();
+    } else if (activeDock === 'changes' || activeDock === 'trajectory') {
+      closeToolPanel(activeDock);
+    } else if (tabsOpen) {
+      closeBrowserPanel();
+    }
+  };
+  const rightSidebarPanel = props.detailPanel ? (
+    <RightSidebar
+      key="host-details"
+      label={props.detailPanel.label}
+      title={props.detailPanel.title}
+      tabs={
+        props.detailPanel.title
+          ? undefined
+          : [
+              {
+                value: 'details',
+                label: props.detailPanel.label,
+                content: props.detailPanel.content,
+              },
+            ]
+      }
+      onClose={closeRightSidebar}
+    >
+      {props.detailPanel.title ? props.detailPanel.content : undefined}
+    </RightSidebar>
+  ) : null;
+  const historyVisible = conversationPage && !props.diagnosticView;
+  const visiblePresentationIdentity = historyVisible
+    ? JSON.stringify([props.conversationCache?.scope, props.readingKey])
+    : undefined;
+  const bypassedPresentation = useRef<string | undefined>(undefined);
+  if (!props.synchronizePresentation && !props.loading)
+    bypassedPresentation.current = visiblePresentationIdentity;
+  else if (bypassedPresentation.current !== visiblePresentationIdentity)
+    bypassedPresentation.current = undefined;
+  const presentationIdentity = props.synchronizePresentation
+    ? visiblePresentationIdentity
+    : undefined;
+  const cacheAdmission = useRef<ConversationCacheAdmission | undefined>(undefined);
+  // Bind the first-frame decision to this activation, including an A -> B -> A
+  // round trip. Starting a new activation does not need a second page render.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Admission and bypass are sampled only when the visible presentation changes.
+  const activation = useMemo(() => {
+    const cached =
+      props.retainedPresentation && props.conversationCache
+        ? cacheAdmission.current?.(props.readingKey, props.conversationCache)
+        : false;
+    return {
+      identity: presentationIdentity,
+      cached,
+      previewRevision: cached === 'viewport' ? props.conversationCache?.revision : undefined,
+      // The first input was already visible before saved history enabled the gate.
+      ready:
+        !props.synchronizePresentation ||
+        welcoming ||
+        cached === true ||
+        (presentationIdentity !== undefined &&
+          bypassedPresentation.current === presentationIdentity),
+      holdExpired: false,
+      layoutPrepared: false,
+      readers: new Set<symbol>(),
+    };
+  }, [presentationIdentity]);
+  const [recorded, setPresentation] = useState<{
+    activation: typeof activation;
+    ready: boolean;
+    holdExpired: boolean;
+  }>();
+  const presentation = recorded?.activation === activation ? recorded : activation;
+  const [invalidViewportPreview, setInvalidViewportPreview] = useState<typeof activation>();
+  const presentationGuard = useRef({ activation, admitted: false, ready: false });
+  const canPresent = !props.loading && !props.initialPresentationPending;
+  const presentationHold =
+    presentationIdentity &&
+    canPresent &&
+    !props.retainedPresentation &&
+    !presentation.ready &&
+    !presentation.holdExpired
+      ? props.initialPresentationHoldMs
+      : undefined;
+  useEffect(() => {
+    if (!presentationHold) return;
+    const timer = setTimeout(() => {
+      if (presentationGuard.current.activation !== activation || presentationGuard.current.ready)
+        return;
+      setPresentation((previous) =>
+        previous?.activation === activation && previous.ready
+          ? previous
+          : { activation, ready: false, holdExpired: true },
+      );
+    }, presentationHold);
+    return () => clearTimeout(timer);
+  }, [presentationHold, activation]);
+  presentationGuard.current = {
+    activation,
+    ready: presentation.ready,
+    admitted: activation.cached === true || (canPresent && !presentationHold),
+  };
+  const finishPresentation = useCallback((identity: string | undefined) => {
+    const guard = presentationGuard.current;
+    if (guard.activation.identity !== identity) return;
+    guard.activation.layoutPrepared = true;
+    if (!guard.admitted || guard.ready || guard.activation.readers.size) return;
+    setPresentation((previous) =>
+      previous?.activation === guard.activation && previous.ready
+        ? previous
+        : { activation: guard.activation, ready: true, holdExpired: false },
+    );
+  }, []);
+  const holdInitialPresentation = useCallback(() => {
+    const guard = presentationGuard.current;
+    if (!activation.identity || guard.activation !== activation || guard.ready) return;
+    const reader = Symbol();
+    activation.readers.add(reader);
+    return () => {
+      if (!activation.readers.delete(reader) || activation.readers.size) return;
+      // A replacement reader may register during the same layout commit.
+      queueMicrotask(() => {
+        if (presentationGuard.current.activation === activation && activation.layoutPrepared)
+          finishPresentation(activation.identity);
+      });
+    };
+  }, [activation, finishPresentation]);
+  const awaitingPresentation = !!(
+    props.synchronizePresentation &&
+    historyVisible &&
+    !welcoming &&
+    !presentation.ready
+  );
+  const showViewportPreview = !!(
+    awaitingPresentation &&
+    props.conversationCache?.warmViewport &&
+    activation.previewRevision === props.conversationCache.revision &&
+    invalidViewportPreview !== activation
+  );
+  const presentationPending = awaitingPresentation && !showViewportPreview;
+  const onConversationPresented = props.onConversationPresented;
+  const conversationPresented =
+    historyVisible && !welcoming && presentation.ready && !props.loading;
+  useEffect(
+    () => (conversationPresented ? onConversationPresented?.() : undefined),
+    [conversationPresented, onConversationPresented],
+  );
+  // Descendant transitions can keep inherited visibility painted after hiding.
+  // Composite the whole prepared subtree away without changing its measured layout.
+  const presentationStyle: CSSProperties | undefined = presentationPending
+    ? { visibility: 'hidden', opacity: 0 }
+    : undefined;
+  const hasComposer = !!props.composer;
+  const promptHidden = !!(
+    props.composer?.promptHidden ||
+    (props.interaction && props.interactionHidesPrompt !== false)
+  );
+  const alignSummaryToComposer = environmentMode === 'overlay' && hasComposer && !promptHidden;
+  const headerSessionLabel = sessionHeaderLabel(props.sessionLabel);
+  const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
+  const [scheduledBackLinkHost, setScheduledBackLinkHost] = useState<HTMLDivElement | null>(null);
+  const headerInWindow = sessionHeaderHost !== undefined;
+  const showSessionHeader = !standalonePage && (!preparingConversation || !!props.sidebarSelected);
+  const headerOverlay = showSessionHeader && historyVisible && !props.beforeConversation;
+  // Update the measurements when the preparation page switches to a session.
+  // ResizeObserver also covers a new title wrapping or a changed composer height before paint.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Composer mounting changes geometry before message layout effects resume.
+  const prepareConversationLayout = useCallback(() => {
+    const panel = mainPanelElement.current;
+    if (!panel) return;
+    const height = headerElement.current?.getBoundingClientRect().height ?? 0;
+    const footer = historyVisible ? footerElement.current : null;
+    const footerBounds = footer?.getBoundingClientRect();
+    const composer = alignSummaryToComposer ? composerInFooter(footer) : undefined;
+    // Capture all geometry before writing the styles consumed by the message viewport.
+    const composerTop = composer?.getBoundingClientRect().top;
+    setLayoutSize(
+      panel.style,
+      '--session-header-height',
+      !showSessionHeader || headerInWindow || height > 0 ? height : undefined,
+    );
+    setLayoutSize(panel.style, '--conversation-footer-height', footerBounds?.height ?? 0);
+    // The footer ends at the bottom of the session view in both layouts.
+    setLayoutSize(
+      panel.style,
+      '--conversation-composer-top-inset',
+      composerTop !== undefined && footerBounds ? footerBounds.bottom - composerTop : undefined,
+    );
+  }, [historyVisible, hasComposer, headerInWindow, showSessionHeader, alignSummaryToComposer]);
+  useLayoutEffect(() => {
+    const header = headerElement.current;
+    const footer = historyVisible ? footerElement.current : null;
+    prepareConversationLayout();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(prepareConversationLayout);
+    if (header) observer.observe(header, { box: 'border-box' });
+    if (footer) observer.observe(footer, { box: 'border-box' });
+    const composer = alignSummaryToComposer ? composerInFooter(footer) : undefined;
+    if (composer) observer.observe(composer, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [
+    footerElement,
+    headerElement,
+    historyVisible,
+    prepareConversationLayout,
+    alignSummaryToComposer,
+  ]);
+  const keepAlive = !!props.conversationCache && typeof document !== 'undefined';
+  const conversation = (
+    <Conversation
+      key={props.readingKey}
+      messages={messages}
+      renderMessage={props.renderMessage}
+      renderMessageContent={props.renderMessageContent}
+      renderTurnOutputs={props.renderTurnOutputs}
+      renderTurnDetails={props.renderTurnDetails}
+      historyEntryFacts={props.historyEntryFacts}
+      forkDivider={props.forkDivider}
+      plainHistoryFacts={props.plainHistoryFacts}
+      focusMessage={props.focusMessage}
+      renderMessageAttachments={props.renderMessageAttachments}
+      renderMessageActions={props.renderMessageActions}
+      renderToolActivity={props.renderToolActivity}
+      traceTurns={props.traceTurns}
+      pendingTraceToolTurns={props.pendingTraceToolTurns}
+      openingInputIds={props.openingInputIds}
+      renderReasoning={props.renderReasoning}
+      turnActivity={props.turnActivity}
+      preserveReadingAnchor={keepAlive}
+      windowHistory={props.conversationCache?.restoreInteractive !== undefined}
+      restoreViewport={showViewportPreview}
+      messageNavigation
+      loading={props.loading}
+      historyStart={props.historyStart}
+      earlierHistoryPending={props.earlierHistoryPending}
+      onOpeningNeedsHistory={props.onOpeningNeedsHistory}
+      initialPresentationPending={props.initialPresentationPending}
+      onPresentationReady={
+        props.synchronizePresentation ? () => finishPresentation(presentationIdentity) : undefined
+      }
+      selected={!!props.selected}
+      emptyState={
+        props.hideEmptyWelcome
+          ? null
+          : !props.composer
+            ? {
+                title: props.selected
+                  ? '暂无消息'
+                  : props.workspaces.length
+                    ? '选择会话'
+                    : '暂无可查看的会话',
+                detail: props.selected
+                  ? '当前会话没有可展示的历史消息。'
+                  : '从左侧项目列表中选择会话即可加载消息。',
+              }
+            : undefined
+      }
+      connected={props.connected}
+      initialReading={readings.current.get(props.readingKey)}
+      saveReading={(state) => {
+        readings.current.save(props.readingKey, state);
+      }}
+      openFile={props.actions.openFile}
+      writeClipboardText={props.writeClipboardText}
+      childSessionIdsByTaskId={props.childSessionIdsByTaskId}
+      onOpenChildSession={props.onOpenChildSession}
+      onOpenAgentResultChild={props.onOpenAgentResultChild}
+    />
+  );
+  const tabsExpanded = tabsDocked && canShowDetails && !hostDetailsOpen && !props.covered;
+  const tabToolsWidthHint = dockFits ? undefined : '拉宽窗口或收起左栏以显示右侧面板';
+  const changesCloseButton = (
+    <RightSidebarCloseButton label="关闭变更" onClose={() => closeToolPanel('changes')} />
+  );
+  const sessionHeader = (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Desktop uses the header surface for native window dragging.
+    <header
+      ref={headerInWindow ? undefined : headerElement}
+      className="session-header"
+      onMouseDown={handleHeaderMouseDown}
+    >
+      <div className="session-header-heading">
+        {!props.windowNavigationHosts && (
+          <div className="session-sidebar-toggle" data-open={!sidebarOpen ? 'true' : undefined} />
+        )}
+        <div
+          className="breadcrumb"
+          ref={props.scheduledTasks ? setScheduledBackLinkHost : undefined}
+        >
+          {props.scheduledTasks ? null : props.workbench ? (
+            <strong>工作台</strong>
+          ) : headerSessionLabel === props.sessionLabel ? (
+            <strong>{props.sessionLabel}</strong>
+          ) : (
+            <strong>
+              <span aria-hidden="true">{headerSessionLabel}</span>
+              <span className="sr-only">{props.sessionLabel}</span>
+            </strong>
+          )}
+        </div>
+      </div>
+      {props.headerActions}
+      {hasSummary && (
+        <Button
+          ref={environmentToggle}
+          className="ghost environment-information-toggle"
+          size="icon-sm"
+          aria-expanded={environmentVisible}
+          aria-controls="session-environment-information"
+          aria-label={environmentVisible ? '隐藏会话摘要' : '显示会话摘要'}
+          title={environmentVisible ? '隐藏会话摘要' : '显示会话摘要'}
+          onClick={() => setEnvironmentPreference(environmentVisible ? 'closed' : 'open')}
+        >
+          <HugeiconsIcon icon={ListIcon} />
+        </Button>
+      )}
+      {changesAvailable && (
+        <Button
+          ref={changesToggle}
+          type="button"
+          className="ghost session-tool-toggle"
+          size="icon-sm"
+          aria-label="变更"
+          title={tabToolsWidthHint ?? '变更'}
+          aria-expanded={workspaceChangesVisible}
+          aria-controls="session-changes-panel"
+          disabled={props.loading}
+          onClick={() => {
+            if (changesDocked && !hostDetailsOpen) closeToolPanel('changes');
+            else openToolPanel('changes');
+          }}
+        >
+          <HugeiconsIcon icon={FileDiffIcon} aria-hidden="true" />
+        </Button>
+      )}
+      {trajectoryAvailable && (
+        <Button
+          ref={trajectoryToggle}
+          type="button"
+          className="ghost session-tool-toggle"
+          size="icon-sm"
+          aria-label="执行轨迹"
+          title={tabToolsWidthHint ?? '执行轨迹'}
+          aria-expanded={trajectoryDocked && toolPanelVisible}
+          aria-controls="session-trajectory-panel"
+          disabled={props.loading}
+          onClick={() => {
+            if (trajectoryDocked && !hostDetailsOpen) closeToolPanel('trajectory');
+            else openToolPanel('trajectory');
+          }}
+        >
+          <HugeiconsIcon icon={Flowchart01Icon} aria-hidden="true" />
+        </Button>
+      )}
+      {hasTabs && (
+        <Button
+          ref={tabsToggle}
+          className="ghost session-tool-toggle session-tabs-toggle"
+          aria-expanded={tabsExpanded}
+          size="icon-sm"
+          aria-label="浏览面板"
+          title={
+            dockFits
+              ? tabsExpanded
+                ? '收起浏览面板'
+                : '展开浏览面板'
+              : '拉宽窗口或收起左栏以显示浏览面板'
+          }
+          aria-controls="session-tabs"
+          onClick={() => {
+            if (tabsExpanded) {
+              closeBrowserPanel();
+              return;
+            }
+            if (tabModel.tabs.length === 0 && !tabModel.openMessageBrowser())
+              pendingEmptyBrowser.current = { scope: tabsScopeKey };
+            props.detailPanel?.onClose();
+            changeTabsOpen(true);
+          }}
+        >
+          <HugeiconsIcon icon={BrowserIcon} aria-hidden="true" />
+        </Button>
+      )}
+    </header>
+  );
+  return (
+    <div
+      className={`kite-client shell ${sidebarOpen ? 'sidebar-visible' : ''}`}
+      data-native-scrollbars={conversationPage ? 'true' : undefined}
+      style={
+        { '--right-sidebar-form-width': `${RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH}px` } as CSSProperties
+      }
+    >
+      <ResizablePanelGroup
+        id="client-layout"
+        orientation="horizontal"
+        elementRef={panelGroupElement}
+        className="client-panels"
+        data-animate-width={navigationAnimating ? 'true' : undefined}
+        onPointerDownCapture={stopNavigationAnimationOnResize}
+        onKeyDownCapture={stopNavigationAnimationOnResize}
+        aria-hidden={props.covered || undefined}
+        inert={props.covered}
+        style={props.covered ? { opacity: 0, pointerEvents: 'none' } : undefined}
+        onLayoutChanged={(layout, meta) => {
+          if (!meta.isUserInteraction || !sidebarOpen) return;
+          const groupWidth = Array.from(
+            panelGroupElement.current?.querySelectorAll<HTMLElement>(':scope > [data-panel]') ?? [],
+          ).reduce((width, panel) => width + panel.offsetWidth, 0);
+          const width = Math.round(((layout.navigation ?? 0) / 100) * groupWidth);
+          if (width < NAVIGATION_MIN_WIDTH || width > NAVIGATION_MAX_WIDTH) return;
+          navigationWidth.current = width;
+          try {
+            window.localStorage.setItem(NAVIGATION_WIDTH_STORAGE_KEY, String(width));
+          } catch {
+            // Resizing remains available when preference storage is unavailable.
+          }
+        }}
+      >
+        <NavigationPanel
+          id="navigation"
+          className="collapsible-sidebar-viewport"
+          style={{ overflow: 'hidden' }}
+          panelRef={navigationPanel}
+          defaultSize={`${navigationWidth.current}px`}
+          {...navigationSizing}
+          data-native-browser-layout={JSON.stringify(navigationSizing)}
+        >
+          <div
+            className="collapsible-sidebar-content"
+            style={{ minWidth: '200px' }}
+            aria-hidden={!sidebarOpen}
+            inert={!sidebarOpen}
+          >
+            <NativeScrollbars enabled={!props.workbench}>{sidebarPanel}</NativeScrollbars>
+          </div>
+        </NavigationPanel>
+        <ResizableHandle
+          key={sidebarOpen ? 'navigation-open' : 'navigation-closed'}
+          id="navigation-resize"
+          aria-label="项目侧栏宽度"
+          disabled={!sidebarOpen}
+          disableDoubleClick
+          className="collapsible-sidebar-handle"
+          data-open={sidebarOpen ? 'true' : 'false'}
+        />
+        {props.windowNavigationHosts ? (
+          props.windowNavigationHosts.sidebar &&
+          createPortal(sidebarToggle, props.windowNavigationHosts.sidebar)
+        ) : (
+          <div className="desktop-sidebar-toggle" data-open={sidebarOpen ? 'true' : undefined}>
+            {sidebarToggle}
+          </div>
+        )}
+        <ResizablePanel
+          id="workspace"
+          {...workspaceSizing}
+          data-native-browser-layout={JSON.stringify(workspaceSizing)}
+          style={{ overflow: 'visible' }}
+        >
+          <div
+            className="client-content-frame"
+            data-library-preview={canOverlayDetails ? 'true' : undefined}
+          >
+            <ResizablePanelGroup
+              id="content-layout"
+              orientation="horizontal"
+              elementRef={contentGroupElement}
+              className="client-content-panels"
+              onLayoutChange={(layout) => {
+                const collapsed = (layout.details ?? 0) === 0;
+                if (!hasSummary && collapsed === detailsCollapsed) return;
+                const width = contentGroupElement.current?.getBoundingClientRect().width ?? 0;
+                if (width <= 0) return;
+                // Match the measured fit at whole-pixel precision; split percentages are rounded.
+                // Apply it with the split so the next observer notification cannot shift the column again.
+                if (hasSummary && layout.content !== undefined)
+                  updateEnvironmentFit((width * layout.content) / 100);
+                if (collapsed !== detailsCollapsed) setDetailsCollapsed(collapsed);
+              }}
+              onLayoutChanged={(layout, meta) => {
+                const groupWidth = contentGroupElement.current?.getBoundingClientRect().width ?? 0;
+                if (
+                  meta.isUserInteraction &&
+                  dockOpen &&
+                  groupWidth >= SESSION_DOCK_MIN_WIDTH &&
+                  (layout.details ?? 0) > 0
+                )
+                  dockWidth.current = (groupWidth * layout.details!) / 100;
+                if (
+                  meta.isUserInteraction &&
+                  rightSidebarOpen &&
+                  (layout.details ?? 0) === 0 &&
+                  groupWidth >= SESSION_DOCK_MIN_WIDTH
+                )
+                  closeRightSidebar();
+              }}
+            >
+              <ResizablePanel
+                id="content"
+                inert={canOverlayDetails && detailsOverlay}
+                {...contentSizing}
+                data-native-browser-layout={JSON.stringify(contentSizing)}
+                style={{ overflow: 'hidden' }}
+              >
+                <div
+                  ref={mainPanelElement}
+                  className="client-main-panel"
+                  style={
+                    hasSummary
+                      ? ({ '--environment-width': `${SESSION_SUMMARY_WIDTH}px` } as CSSProperties)
+                      : undefined
+                  }
+                  data-header-overlay={headerOverlay || undefined}
+                  data-environment-mode={hasSummary ? environmentMode : undefined}
+                >
+                  {showSessionHeader &&
+                    (headerInWindow
+                      ? sessionHeaderHost &&
+                        !props.covered &&
+                        createPortal(sessionHeader, sessionHeaderHost)
+                      : sessionHeader)}
+                  <main
+                    className={
+                      preparingConversation
+                        ? 'new-conversation-page'
+                        : props.scheduledTasks
+                          ? 'scheduled-tasks-page'
+                          : props.outputLibraryPage
+                            ? 'output-library-page'
+                            : props.pluginsPage
+                              ? 'plugins-page'
+                              : props.workbench
+                                ? 'workbench-page'
+                                : undefined
+                    }
+                  >
+                    {props.notices}
+                    <div className="session-body">
+                      <div
+                        className="session-view"
+                        ref={setSessionViewElement}
+                        data-presentation-pending={presentationPending || undefined}
+                        aria-busy={awaitingPresentation || undefined}
+                      >
+                        {props.beforeConversation}
+                        {standalonePage ??
+                          (props.scheduledTasks ? (
+                            <ScheduledTasks
+                              {...props.scheduledTasks}
+                              backLinkHost={scheduledBackLinkHost}
+                            />
+                          ) : props.workbench ? (
+                            <Workbench workspaces={props.workspaces} onOpen={props.onOpen} />
+                          ) : (
+                            props.diagnosticView
+                          ))}
+                        <PrepareConversationLayout prepare={prepareConversationLayout} />
+                        <section
+                          className="history-panel"
+                          style={{
+                            display: historyVisible ? undefined : 'none',
+                            ...presentationStyle,
+                          }}
+                          inert={presentationPending || undefined}
+                          role={props.historyPanel ? 'tabpanel' : undefined}
+                          id={props.historyPanel?.id}
+                          aria-labelledby={props.historyPanel?.labelledBy}
+                        >
+                          <InitialConversationPresentationContext value={holdInitialPresentation}>
+                            {historyVisible &&
+                              (welcoming ? (
+                                <NewConversationWelcome
+                                  projectless={newConversationContext?.projectless?.selected}
+                                />
+                              ) : keepAlive ? null : (
+                                <WebLinkContext.Provider value={props.onOpenMessageLink}>
+                                  {conversation}
+                                </WebLinkContext.Provider>
+                              ))}
+                            {keepAlive && (
+                              <WebLinkContext.Provider value={props.onOpenMessageLink}>
+                                <ConversationCache
+                                  resumeContent={resumeConversation}
+                                  admission={cacheAdmission}
+                                  identity={props.readingKey}
+                                  loading={props.loading}
+                                  visible={historyVisible && !welcoming}
+                                  cache={props.conversationCache!}
+                                  presented={!awaitingPresentation}
+                                  showViewportPreview={showViewportPreview}
+                                  onViewportPreviewInvalid={() =>
+                                    setInvalidViewportPreview(activation)
+                                  }
+                                >
+                                  {conversation}
+                                </ConversationCache>
+                              </WebLinkContext.Provider>
+                            )}
+                          </InitialConversationPresentationContext>
+                        </section>
+                        {conversationPage && (
+                          <footer
+                            ref={footerElement}
+                            className="conversation-footer"
+                            style={presentationStyle}
+                            inert={presentationPending || undefined}
+                          >
+                            <div className="bottom-controls">
+                              {props.statusNotice}
+                              {props.interaction && (
+                                <div className="interaction-area">{props.interaction}</div>
+                              )}
+                              {props.composer ? (
+                                <Composer
+                                  {...props.composer}
+                                  onNewConversation={
+                                    props.covered || props.busy || props.mutationBusy
+                                      ? undefined
+                                      : navigation.actions.newSession
+                                  }
+                                  hideContextWhenUnavailable={!!props.newConversation}
+                                  scopeKey={props.composer.scopeKey ?? props.readingKey}
+                                  promptHidden={promptHidden}
+                                  inputRef={composerInput}
+                                  context={
+                                    <>
+                                      {props.composer.context}
+                                      {newConversationContext && (
+                                        <NewConversationContext {...newConversationContext} />
+                                      )}
+                                    </>
+                                  }
+                                />
+                              ) : (
+                                props.readOnlyReason && (
+                                  <p className="hint" role="status">
+                                    {props.readOnlyReason}
+                                  </p>
+                                )
+                              )}
+                            </div>
+                          </footer>
+                        )}
+                        {presentationPending && (
+                          <div
+                            className="conversation-loading"
+                            role="status"
+                            aria-label="正在加载聊天"
+                          >
+                            <Spinner aria-hidden="true" size={16} />
+                          </div>
+                        )}
+                        <div
+                          ref={scrollbarProbe}
+                          className="conversation-scrollbar-probe"
+                          aria-hidden="true"
+                        />
+                      </div>
+                    </div>
+                  </main>
+                  {typeof environmentInformation === 'function'
+                    ? environmentInformation(
+                        changesAvailable &&
+                          !props.covered &&
+                          !props.loading &&
+                          props.fileChangesContent
+                          ? () => openToolPanel('changes')
+                          : undefined,
+                        environmentMode === 'docked' ? (
+                          <RightSidebarCloseButton
+                            label="关闭会话摘要"
+                            onClose={() => {
+                              setEnvironmentPreference('closed');
+                              focusControlAfterCommit(environmentToggle);
+                            }}
+                          />
+                        ) : undefined,
+                      )
+                    : environmentInformation}
+                </div>
+              </ResizablePanel>
+              <ResizableHandle
+                key={rightSidebarOpen ? 'details-open' : 'details-closed'}
+                id="details-resize"
+                aria-label="会话详情栏宽度"
+                className="collapsible-sidebar-handle"
+                data-open={rightSidebarOpen ? 'true' : 'false'}
+                disabled={!rightSidebarOpen}
+                disableDoubleClick
+              />
+              <ResizablePanel
+                id="details"
+                className="collapsible-sidebar-viewport"
+                style={{ overflow: 'hidden' }}
+                panelRef={detailsPanel}
+                disabled={!rightSidebarOpen}
+                {...detailsSizing}
+                data-native-browser-layout={JSON.stringify(detailsSizing)}
+                collapsedSize="0px"
+                defaultSize="0px"
+              >
+                <div
+                  className="collapsible-sidebar-content"
+                  style={{
+                    minWidth: canOverlayDetails
+                      ? 'min(300px, 100cqi)'
+                      : `${RIGHT_SIDEBAR_MIN_WIDTH}px`,
+                  }}
+                  aria-hidden={!rightSidebarOpen && !closingTabsVisible}
+                  inert={!rightSidebarOpen && !closingTabsVisible}
+                >
+                  {hasTabs && (
+                    <ResizablePanelGroup
+                      orientation="vertical"
+                      className="session-dock-panels"
+                      data-session-dock={dockArrangement}
+                      defaultLayout={defaultDockLayout}
+                      groupRef={dockGroup}
+                      hidden={hostDetailsOpen || (!dockLayers.length && !closingTabsVisible)}
+                      disabled={!dockOpen || !!props.covered || !!props.loading}
+                    >
+                      {dockOrder.map((layer, index) => {
+                        const allocated =
+                          layer === 'trajectory'
+                            ? trajectoryDocked
+                            : layer !== 'tabs' || tabsDocked || !hasOpenTool;
+                        const content =
+                          layer === 'tabs' ? (
+                            <SessionTabs
+                              key={tabsScopeKey}
+                              model={tabModel}
+                              workspace={
+                                props.workspaceTab
+                                  ? {
+                                      render: props.workspaceTab.render,
+                                      onClose: props.workspaceTab.onClose,
+                                    }
+                                  : undefined
+                              }
+                              visible={
+                                tabsVisible &&
+                                (tabReaders.current.ready || exactChildActive) &&
+                                !props.covered &&
+                                !hostDetailsOpen
+                              }
+                              retainSelectedFile={
+                                tabsDocked &&
+                                tabReaders.current.ready &&
+                                !props.covered &&
+                                !hostDetailsOpen
+                              }
+                              present={tabsPresented}
+                              renderBrowser={props.renderBrowser}
+                              renderChildSession={props.renderChildSession}
+                              childConversationCache={props.childConversationCache}
+                              renderShell={props.renderShell}
+                              renderFile={props.renderFile}
+                              onChildSessionChange={props.onChildSessionChange}
+                              onClose={closeBrowserPanel}
+                            />
+                          ) : layer === 'trajectory' ? (
+                            <aside
+                              id="session-trajectory-panel"
+                              className="right-sidebar"
+                              aria-label="执行轨迹面板"
+                              hidden={!trajectoryVisible && !showTrajectoryPreview}
+                              inert={props.trajectoryPreview || undefined}
+                            >
+                              {props.renderTrajectory?.({
+                                visible: trajectoryVisible,
+                                closeButton: (
+                                  <RightSidebarCloseButton
+                                    label="关闭执行轨迹"
+                                    onClose={() => closeToolPanel('trajectory')}
+                                  />
+                                ),
+                              })}
+                            </aside>
+                          ) : toolPanelVisible || showChangesPreview ? (
+                            <aside
+                              id="session-changes-panel"
+                              className="right-sidebar"
+                              aria-label="变更"
+                            >
+                              {typeof props.fileChangesContent !== 'function' && (
+                                <header className="right-sidebar-heading session-dock-heading">
+                                  <SessionDockTitle kind="changes" />
+                                  {changesCloseButton}
+                                </header>
+                              )}
+                              <div className="session-changes-content">
+                                {typeof props.fileChangesContent === 'function'
+                                  ? props.fileChangesContent(changesCloseButton)
+                                  : (props.fileChangesContent ?? (
+                                      <FileChanges
+                                        messages={fileChanges ?? []}
+                                        openFile={props.actions.openFile}
+                                      />
+                                    ))}
+                              </div>
+                            </aside>
+                          ) : null;
+                        return (
+                          <Fragment key={layer}>
+                            {index > 0 && allocated && dockPaneCount > 1 && (
+                              <ResizableHandle
+                                className="session-dock-separator"
+                                aria-label={
+                                  layer === 'tabs'
+                                    ? '调整浏览面板高度'
+                                    : layer === 'changes'
+                                      ? '调整变更面板高度'
+                                      : '调整执行轨迹面板高度'
+                                }
+                                disableDoubleClick
+                              />
+                            )}
+                            <ResizablePanel
+                              id={`session-dock-${layer}`}
+                              defaultSize={`${defaultDockLayout[`session-dock-${layer}`]}%`}
+                              minSize={allocated ? '18%' : '0%'}
+                              maxSize={allocated ? '100%' : '0%'}
+                              disabled={!allocated}
+                              style={{ overflow: 'hidden' }}
+                            >
+                              {content}
+                            </ResizablePanel>
+                          </Fragment>
+                        );
+                      })}
+                    </ResizablePanelGroup>
+                  )}
+                  {rightSidebarPanel}
+                </div>
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          </div>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+      {props.overlays}
+    </div>
+  );
+}

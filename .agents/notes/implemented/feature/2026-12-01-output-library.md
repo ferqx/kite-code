@@ -21,4 +21,4 @@ Status: implemented
 
 ## Consequences
 
-目录中可查看仍登记的多个版本。只有具有原来源和权限的条目可打开，旧记录保留已知时间或无时间状态。查询和预览边界见 [Service owner](../../../../apps/service/README.md#办公文件交付与工作副本) 与 [Desktop owner](../../../../apps/desktop/README.md#办公输出文件)。
+目录中可查看仍登记的多个版本。只有具有原来源和权限的条目可打开，旧记录保留已知时间或无时间状态。查询和预览边界见 [Service owner](../../../../apps/service/README.md#办公文件交付与工作副本) 与 [Desktop owner](../../../../apps/desktop/docs/window-and-navigation.md#办公输出文件)。

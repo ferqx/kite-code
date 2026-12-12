@@ -18,4 +18,4 @@ Status: implemented
 
 ## Consequences
 
-Main 继续持有已导航的网页，直到明确关闭或宿主退出。每个存活网页都占用 Chromium 资源，工具和详情 reader 仍只由可见活动页持有。页授权、控制权、有效期、请求背压和同 scope 恢复校验继续独立于打开的标签数。替代[浏览器隔离](2026-10-20-sidebar-browser-isolation.md)、[子详情标签](../feature/2026-10-21-native-child-detail-tabs.md)和[执行轨迹](../feature/2026-11-08-trajectory-workbench.md)决定中的数量部分。当前行为和验证见[Desktop owner](../../../../apps/desktop/README.md#会话标签页与内置浏览器)。
+Main 继续持有已导航的网页，直到明确关闭或宿主退出。每个存活网页都占用 Chromium 资源，工具和详情 reader 仍只由可见活动页持有。页授权、控制权、有效期、请求背压和同 scope 恢复校验继续独立于打开的标签数。替代[浏览器隔离](2026-10-20-sidebar-browser-isolation.md)、[子详情标签](../feature/2026-10-21-native-child-detail-tabs.md)和[执行轨迹](../feature/2026-11-08-trajectory-workbench.md)决定中的数量部分。当前行为和验证见[Desktop owner](../../../../apps/desktop/docs/conversation.md#会话标签页与内置浏览器)。

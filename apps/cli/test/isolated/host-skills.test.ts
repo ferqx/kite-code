@@ -46,8 +46,8 @@ async function fixture(duplicateNames = false) {
       ) {
         titleCalls++;
         expect(input.tools ?? []).toEqual([]);
-        const chunk = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const chunk = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'title', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           `${chunk({ content: 'Readable skills conversation' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
@@ -253,9 +253,10 @@ test('actual argv selects only discovered Skill names/IDs, loads full body throu
       .get() as { id: string; config_json: string };
     const modelSources = database
       .query(
-        "SELECT decision_source_json FROM execution WHERE kind='model' AND session_id IN (SELECT id FROM session WHERE parent_id IS NULL) ORDER BY rowid",
+        "SELECT decision_source_json FROM execution WHERE kind='model' AND run_id=? ORDER BY rowid",
       )
-      .all() as { decision_source_json: string }[];
+      .all(original.id) as { decision_source_json: string }[];
+    expect(modelSources).toHaveLength(2);
     expect(modelSources[1]!.decision_source_json).toContain('skill.body:alpha');
     database.close();
     const sealed = JSON.parse(original.config_json) as {

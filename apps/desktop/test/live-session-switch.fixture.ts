@@ -117,11 +117,13 @@ export async function exerciseLiveSessionSwitches(
           link: 'button.session-row',
           title: '.session-header .breadcrumb strong',
           viewport: '.history-panel .conversation-viewport',
+          reply: '.message.assistant',
         }
       : {
           link: 'nav a[href*="/sessions/"]',
           title: '.conversation-header h1',
           viewport: 'section[aria-label="History"]',
+          reply: undefined,
         };
   const choose = (id: number) =>
     (client === 'desktop'
@@ -145,10 +147,20 @@ export async function exerciseLiveSessionSwitches(
         !viewport.closest('[hidden]') &&
         !viewport.closest('.conversation')?.querySelector('.conversation-loading');
       const visibleText = visible ? viewport!.innerText : '';
-      const owners = [
-        ...new Set([...visibleText.matchAll(/ROOT_([012])/g)].map((m) => Number(m[1]))),
-      ];
-      const ticks = [...visibleText.matchAll(/ROOT_\d+_TICK_(\d+)/g)].map((m) => Number(m[1]));
+      // Chromium omits distant content-visibility:auto paragraphs from innerText.
+      // Read the mounted final reply without scrolling a manual reader to the tail.
+      const replies =
+        visible && selectors.reply
+          ? [...viewport!.querySelectorAll<HTMLElement>(selectors.reply)].filter((row) =>
+              row.checkVisibility(),
+            )
+          : [];
+      const outputText = replies.some((row) => row.dataset.finalReply === 'true')
+        ? replies.map((row) => row.textContent).join('\n')
+        : visibleText;
+      const allText = outputText === visibleText ? visibleText : `${visibleText}\n${outputText}`;
+      const owners = [...new Set([...allText.matchAll(/ROOT_([012])/g)].map((m) => Number(m[1])))];
+      const ticks = [...outputText.matchAll(/ROOT_\d+_TICK_(\d+)/g)].map((m) => Number(m[1]));
       return {
         at: performance.now(),
         title,
@@ -160,9 +172,9 @@ export async function exerciseLiveSessionSwitches(
         errorDetail: /文件不存在|ROOT_[01]_TOOL_ERROR/.test(visibleText),
         successDetail: /ROOT_[01]_TOOL_OK/.test(visibleText),
         reasoningReadError: visibleText.includes('暂时无法读取思考内容'),
-        finalCount: [...visibleText.matchAll(/ROOT_[012]_(?:FINAL|DONE)/g)].length,
-        body: /ROOT_\d+_(?:INITIAL_TAIL|FINAL|DONE)/.test(visibleText),
-        done: /ROOT_\d+_(?:DONE|FINAL)/.test(visibleText),
+        finalCount: [...outputText.matchAll(/ROOT_[012]_(?:FINAL|DONE)/g)].length,
+        body: /ROOT_\d+_(?:INITIAL_TAIL|FINAL|DONE)/.test(outputText),
+        done: /ROOT_\d+_(?:DONE|FINAL)/.test(outputText),
         running:
           !!viewport?.querySelector('.agent-turn-running') ||
           document
@@ -218,6 +230,16 @@ export async function exerciseLiveSessionSwitches(
   try {
     await waitForBody(0, 1);
     const viewport = page.locator(selectors.viewport);
+    const waitForPaintedTail = (id: number, tick: number) =>
+      page.waitForFunction(
+        ({ selector, id, tick }) => {
+          const panel = document.querySelector<HTMLElement>(selector);
+          if (!panel || panel.scrollHeight - panel.clientHeight - panel.scrollTop > 2) return false;
+          const text = panel.innerText;
+          return text.includes(`ROOT_${id}_TICK_${tick}`) && text.includes(`ROOT_${id}_DONE`);
+        },
+        { selector: selectors.viewport, id, tick },
+      );
     const verifyFinalReply = async (id: number, lastProduced: number) => {
       assert.ok(Number.isSafeInteger(lastProduced) && lastProduced > 0);
       const marker = `ROOT_${id}`;
@@ -225,7 +247,8 @@ export async function exerciseLiveSessionSwitches(
         .locator('[data-final-reply="true"]')
         .filter({ hasText: `${marker}_DONE` });
       await reply.waitFor();
-      const ticks = (await reply.innerText()).match(/\bROOT_\d+_TICK_\d+\b/g) ?? [];
+      const text = client === 'desktop' ? await reply.textContent() : await reply.innerText();
+      const ticks = text?.match(/\bROOT_\d+_TICK_\d+\b/g) ?? [];
       assert.deepEqual(
         ticks,
         Array.from({ length: lastProduced }, (_, i) => `${marker}_TICK_${i + 1}`),
@@ -459,6 +482,7 @@ export async function exerciseLiveSessionSwitches(
     assert.ok(await capture.evaluate(({ frames }) => frames.at(-1)!.gap <= 2));
     await verifyFinalReply(1, finalTickB);
     if (client === 'desktop') {
+      await waitForPaintedTail(1, finalTickB);
       // An already read process can stay open when a Run finishes behind another Session.
       const summary = viewport.getByRole('button', { name: /^用时 .*本轮处理过程$/ });
       if ((await summary.getAttribute('aria-expanded')) === 'true') await summary.click();
@@ -478,6 +502,11 @@ export async function exerciseLiveSessionSwitches(
       await capture.evaluate(({ frames }, top) => Math.abs(frames.at(-1)!.top - top) <= 1, parked),
     );
     await screenshot('finished-a');
+    if (client === 'desktop') {
+      // After verifying A's reading position, follow it and check the actual painted tail.
+      await page.getByRole('button', { name: '回到最新消息', exact: true }).click();
+      await waitForPaintedTail(0, finalTickA);
+    }
     const observation = await capture.evaluate(({ frames, clicks }) => ({ frames, clicks }));
     assert.ok(observation.frames.length > 10);
     const wrong = observation.frames.filter((f) =>

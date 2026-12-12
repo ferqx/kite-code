@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { RuntimeClientEvent } from '@kite-ai/runtime-contract';
 import { createInitialState } from '../src/tui/App';
-import { handleClientEventAction } from '../src/tui/reducers/handleClientEvent';
+import { handleClientEventAction } from '../src/tui/reducers/handle-client-event';
 import type { OutputBlock, TuiState } from '../src/tui/types';
 import { acceptedEnvelope } from './helpers/accepted-envelope';
 

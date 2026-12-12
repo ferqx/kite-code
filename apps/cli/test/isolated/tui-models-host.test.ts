@@ -57,8 +57,8 @@ for (const mode of ['paired', 'shared'] as const)
         calls.push({ model: body.model, reasoning_effort: body.reasoning_effort });
         if (body.messages.some((m) => m.content === 'held-original') && calls.length === 1)
           await held;
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
           frame({ content: `DONE ${body.model}` }, null) + frame({}, 'stop') + 'data: [DONE]\n\n',
           { headers: { 'content-type': 'text/event-stream' } },

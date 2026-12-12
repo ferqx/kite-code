@@ -23,6 +23,7 @@ import type {
   NativeExtensionsRequest,
 } from '../../src/extensions-bridge';
 import type { NativeState } from '../../src/native-bridge';
+import { attachAndSelectSession } from '../native-caller/fixture';
 import { memoryPrivateData } from '../private-data.fixture';
 
 test('Native formal extensions caller completes mini-review through real SQLite, HTTP and Client without replaying read or cold intents', async () => {
@@ -134,14 +135,6 @@ test('Native formal extensions caller completes mini-review through real SQLite,
     wire.filter((entry) => entry.method === 'POST' && entry.path === '/v1/sessions/s/commands')
       .length;
   const send = (request: NativeExtensionsRequest) => caller!.invoke(request);
-  async function select() {
-    const attached = (await caller!.invoke({ method: 'attach' })) as NativeState;
-    await caller!.invoke({ method: 'select', generation: attached.generation, sessionId: 's' });
-    const state = caller!.state();
-    expect(state.selection?.canReadExtensions).toBe(true);
-    expect(state.selection?.canInvokeExtensions).toBe(true);
-    return state;
-  }
   async function body<T>(head: NativeExtensionHead): Promise<T> {
     const chunks: Buffer[] = [];
     let offset = 0;
@@ -182,7 +175,9 @@ test('Native formal extensions caller completes mini-review through real SQLite,
     const execution = source.executions.find((entry) => entry.kind === 'model')!;
     expect(execution.status).toBe('succeeded');
     caller = new NativeCaller(tracked, () => {}, data);
-    const state = await select();
+    const state = await attachAndSelectSession(caller, 's');
+    expect(state.selection?.canReadExtensions).toBe(true);
+    expect(state.selection?.canInvokeExtensions).toBe(true);
     const generation = state.generation;
     const head = (await send({
       method: 'extensions.open',

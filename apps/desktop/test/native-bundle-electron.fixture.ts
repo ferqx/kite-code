@@ -223,10 +223,19 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
     modelFacts.models.some((model) => model.id === 'fixed' && model.enabled && model.configured),
   );
   const settings = await openSettingsCategory(page, '常规');
-  const editor = settings.getByRole('combobox', { name: '默认编辑器', exact: true });
-  assert.equal((await editor.textContent())?.trim(), 'VS Code');
+  const editor = settings.getByRole('combobox', {
+    name: '默认文件打开位置',
+    exact: true,
+    disabled: false,
+  });
+  const preferred = (await editor.textContent())?.trim();
   await editor.click();
-  await settings.getByRole('option', { name: 'TextEdit', exact: true }).click();
+  const finder = settings.getByRole('option', { name: 'Finder', exact: true });
+  await finder.waitFor();
+  const vscode = settings.getByRole('option', { name: 'VS Code', exact: true });
+  assert.equal(preferred, (await vscode.count()) ? 'VS Code' : '系统默认应用');
+  await finder.click();
+  await editor.filter({ hasText: 'Finder' }).waitFor();
   await closeNativeSettingsPage(app!);
   const {
     selection,
@@ -338,7 +347,7 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
         method: 'fileChanges.open',
         generation: 1,
         changeId: 'unobserved',
-        editor: 'textedit',
+        editor: 'file-manager',
       });
       return '';
     } catch (error) {
@@ -359,10 +368,10 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   assert.equal(
     (
       await reopenedSettings
-        .getByRole('combobox', { name: '默认编辑器', exact: true })
+        .getByRole('combobox', { name: '默认文件打开位置', exact: true, disabled: false })
         .textContent()
     )?.trim(),
-    'TextEdit',
+    'Finder',
   );
   await closeNativeSettingsPage(app!);
   assert.equal(await (await fetch(`${control}/count`)).text(), '4');
@@ -656,36 +665,39 @@ try {
   const retainedDraft = 'source-free retained draft\n雪🙂';
   await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).fill(retainedDraft);
   await page.getByRole('button', { name: '定时任务', exact: true }).click();
-  await page.getByRole('main', { name: '定时任务', exact: true }).waitFor();
+  const schedules = page.getByRole('region', { name: '定时任务', exact: true });
+  await schedules.waitFor();
   assert.equal(
     await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).count(),
     0,
   );
   assert.equal(await page.getByRole('button', { name: '工作台', exact: true }).count(), 0);
-  await page
-    .getByRole('main', { name: '定时任务', exact: true })
-    .getByRole('button', { name: '新建', exact: true })
-    .click();
-  const scheduledEditor = page.getByRole('complementary', { name: '新建定时任务', exact: true });
+  await schedules.getByRole('button', { name: '新建', exact: true }).click();
+  const scheduledEditor = page.getByRole('dialog', { name: '新建定时任务', exact: true });
   await scheduledEditor.getByRole('textbox', { name: '名称', exact: true }).fill('原页面任务草稿');
   await scheduledEditor
-    .getByRole('textbox', { name: '定时任务说明', exact: true })
+    .getByRole('textbox', { name: '任务说明', exact: true })
     .fill('核对原项目\n🙂');
   const projectChoice = scheduledEditor.getByRole('button', { name: '项目', exact: true });
   await projectChoice.click();
-  const projects = scheduledEditor.getByRole('menuitemradio');
-  assert.deepEqual(await projects.allTextContents(), ['Native bundled']);
-  await projects.getByText('Native bundled', { exact: true }).click();
+  const projects = page.getByRole('menuitemradio');
+  const workspace = page.getByRole('menuitemradio', { name: 'Native bundled', exact: true });
+  await workspace.waitFor();
+  const current = await observedState(page, (state) => !!state.directory, Date.now() + 10000);
+  assert.deepEqual(await projects.allTextContents(), [
+    'Native bundled',
+    ...(current.directory!.canStartProjectless ? ['不关联项目'] : []),
+  ]);
+  await workspace.click();
   assert.equal((await projectChoice.textContent())?.trim(), 'Native bundled');
   // The current editor fixes execution to the local environment and has no environment selector.
   assert.equal(await scheduledEditor.getByRole('combobox', { name: /^运行环境/ }).count(), 0);
   await scheduledEditor.getByRole('button', { name: '重复频率', exact: true }).click();
   await page.getByRole('menuitemradio', { name: '每周', exact: true }).click();
-  await scheduledEditor.getByRole('radio', { name: '星期一', exact: true }).check();
-  assert.equal(
-    await scheduledEditor.getByRole('radio', { name: '星期一', exact: true }).isChecked(),
-    true,
-  );
+  const weekday = scheduledEditor.getByRole('button', { name: /^运行星期：/ });
+  await weekday.click();
+  await page.getByRole('menuitemradio', { name: '星期一', exact: true }).click();
+  assert.equal(await weekday.getAttribute('aria-label'), '运行星期：星期一');
   // Invalid draft must not create work; complete CRUD has its own isolated suite.
   await scheduledEditor.getByRole('textbox', { name: '名称', exact: true }).fill('');
   assert.equal(
@@ -696,6 +708,8 @@ try {
     .locator('form')
     .evaluate((form) => (form as HTMLFormElement).requestSubmit());
   assert.equal(await page.locator('.scheduled-card').count(), 0);
+  await scheduledEditor.getByRole('button', { name: '取消', exact: true }).click();
+  await scheduledEditor.waitFor({ state: 'hidden' });
   await page
     .getByRole('button', { name: 'Native bundled', exact: true })
     .and(page.locator('button.session-row'))
@@ -824,12 +838,18 @@ try {
   );
   assert.equal(beforeFirst.creationSubmissions.length, 0);
   assert.equal(beforeFirst.inputSubmissions.length, 0);
-  await page.getByRole('textbox', { name: '新对话草稿' }).fill('write one real bundled file');
+  await page
+    .getByRole('textbox', { name: '新对话草稿' })
+    .fill('write one real bundled file using ../bundle-source.txt');
   assert.equal(
     await page.getByRole('textbox', { name: '新对话草稿' }).inputValue(),
-    'write one real bundled file',
+    'write one real bundled file using ../bundle-source.txt',
   );
   await selectNativeFixtureModel(page, 'fixed');
+  const permission = page.locator('[data-permission-trigger]');
+  await permission.click();
+  await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
+  await permission.filter({ hasText: '工作区内修改' }).waitFor();
   await page.getByRole('button', { name: '发送首条消息' }).click();
   assert.equal(
     await page.evaluate(() => (Reflect.get(window, '__bundleInputEvents') as unknown[]).length),
@@ -840,7 +860,7 @@ try {
     deadline = Date.now() + 10000;
   while (Date.now() < deadline) {
     if (await page.getByText('轮次：completed', { exact: true }).isVisible()) break;
-    const approve = page.getByRole('button', { name: '允许运行', exact: true });
+    const approve = page.getByRole('button', { name: '允许写入工作区外', exact: true });
     if (await approve.isVisible()) {
       const state = await page.evaluate(
           async () =>
@@ -878,7 +898,9 @@ try {
           const pendingProcess = page.locator('.agent-turn-summary[aria-expanded="false"]').first();
           if (await pendingProcess.count()) await pendingProcess.click();
           for (const group of await page
-            .locator('.tool-activity-aggregate > .tool-activity-summary')
+            .locator(
+              'button.conversation-trace-trigger, .tool-activity-aggregate > .tool-activity-summary',
+            )
             .all())
             if ((await group.getAttribute('aria-expanded')) === 'false') await group.click();
           if (Date.now() >= deadline) {
@@ -944,10 +966,13 @@ try {
             (value) =>
               value.selection?.session.id === actualSession &&
               !value.selection.viewLoading &&
+              !value.selection.permissionUnavailable &&
+              !!value.selection.permissions &&
               value.selection.interactions.some((interaction) => interaction.id === card.id),
             deadline,
           );
           assert.equal(original.selection?.session.id, actualSession);
+          assert.equal(original.selection?.permissions?.mode.mode, 'accept_edits');
           assert.ok(
             original.selection?.interactions.some((interaction) => interaction.id === card.id),
           );
@@ -958,9 +983,28 @@ try {
         approvals.push(card.id);
         const originalApproval = page
           .getByRole('article', { name: `approval ${card.id}`, exact: true })
-          .getByRole('button', { name: '允许运行', exact: true });
+          .getByRole('button', { name: '允许写入工作区外', exact: true });
         assert.equal(await originalApproval.getAttribute('aria-description'), '仅批准此次');
         await originalApproval.click();
+        await observedState(
+          page,
+          (value) =>
+            value.selection?.executions.some(
+              (row) => row.id === card.executionId && row.status === 'succeeded',
+            ) === true,
+          deadline,
+        );
+        await permission.click();
+        await page.getByRole('menuitemradio', { name: /自动审核/ }).click();
+        await observedState(
+          page,
+          (value) =>
+            value.selection?.session.id === state.selection?.session.id &&
+            value.selection?.permissions?.mode.mode === 'auto' &&
+            !value.selection.permissionUnavailable,
+          deadline,
+        );
+        assert.equal((await fetch(`${control}/auto-ready`, { method: 'POST' })).status, 204);
       }
     }
     await page.waitForTimeout(20);
@@ -999,7 +1043,7 @@ try {
     ),
   );
   await page.getByText('轮次：completed', { exact: true }).waitFor();
-  assert.ok(approvals.length > 0);
+  assert.equal(approvals.length, 1);
   console.log('native_driver_stage: completed');
   assert.equal(
     readFileSync(join(home, 'workspace/bundled.txt'), 'utf8'),
@@ -1034,7 +1078,12 @@ try {
   assert.equal(afterFirst.selection?.session.id, conversationId);
   assert.equal(afterFirst.inputSubmissions.length, 1);
   assert.equal(afterFirst.callerSubmissions?.length, 1);
-  assert.equal(await page.getByText('write one real bundled file', { exact: true }).count(), 1);
+  assert.equal(
+    await page
+      .getByText('write one real bundled file using ../bundle-source.txt', { exact: true })
+      .count(),
+    1,
+  );
   await page.getByText('正在发送', { exact: true }).waitFor({ state: 'hidden' });
   assert.equal(await page.getByText('正在发送', { exact: true }).count(), 0);
   console.log('native_driver_stage: deferred original preparation and one exact first send');

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { render } from 'ink-testing-library';
 import stringWidth from 'string-width';
 import SlashSuggestionOverlay from '../src/tui/components/SlashSuggestionOverlay';
-import type { SlashSuggestionData } from '../src/tui/hooks/useSlashSuggestions';
+import type { SlashSuggestionData } from '../src/tui/hooks/use-slash-suggestions';
 
 const commandSuggestion: SlashSuggestionData = {
   kind: 'command',

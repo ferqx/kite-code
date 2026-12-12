@@ -97,6 +97,7 @@ test('actual preload and host IPC persist only bounded model preferences from th
     expect(built.success).toBe(true);
     let bridge!: NativeModelPreferenceBridge & NativePlanModeBridge;
     runInNewContext(await built.outputs[0]!.text(), {
+      process: { platform: process.platform },
       document: { defaultView: null },
       exports: {},
       module: { exports: {} },

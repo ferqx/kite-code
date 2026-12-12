@@ -836,7 +836,7 @@ KITE_RUN_LIVE_COLLABORATION=1 bun tests/e2e/live/model/collaboration.live.ts --g
 KITE_RUN_LIVE_COLLABORATION=1 bun tests/e2e/live/model/collaboration-unified-native-window.live.ts --output=/absolute/owned-directory/window.json
 ```
 
-窗口制品保存父已结束而 child 仍运行、普通邮件仅排队、idle 结果先于父回复可见、active 原轮接收、准确 child 正文、父完成和冷开两会话的阶段截图及 150ms 连续帧。另保存真实邮箱／Source 回执、完整 canonical Model input/output 和实际 Provider 输入。公开展示若把普通邮件占位当用户气泡，或把原 Run 拆成两段处理过程，独立断言必须失败并保留失败现场及此前过程帧，不以底层收件或最后截图通过覆盖展示异常。本机实际结果和未取得的展示资格由 [Desktop owner](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)维护，Core 真实收件结果归 [Store owner](../../../../packages/agent/src/storage/README.md#统一消息接收)。
+窗口制品保存父已结束而 child 仍运行、普通邮件仅排队、idle 结果先于父回复可见、active 原轮接收、准确 child 正文、父完成和冷开两会话的阶段截图及 150ms 连续帧。另保存真实邮箱／Source 回执、完整 canonical Model input/output 和实际 Provider 输入。公开展示若把普通邮件占位当用户气泡，或把原 Run 拆成两段处理过程，独立断言必须失败并保留失败现场及此前过程帧，不以底层收件或最后截图通过覆盖展示异常。本机实际结果和未取得的展示资格由 [Desktop owner](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)维护，Core 真实收件结果归 [Store owner](../../../../packages/agent/src/storage/README.md#统一消息接收)。
 
 普通邮件展示回归逐字比较真实发送 Tool 输入与 `data-agent-message-id` 对应的唯一正文，核真实发送者、接收 Run 归属和原处理过程。终态／冷读先等 renderer 完成终态分组，再经普通展开控件读取全文，最后恢复折叠与阅读位置；不把后台已完成当成界面已经提交。`12-active-ordinary-mail-detail.png` 补存父仍运行时的邮件近照。公开 Runtime 正文、raw Store占位与实际 Provider 低信任输入分别比对，读取前后 Provider／持久化 footprint 不增。修复前的占位／拆段失败样本保留，后续通过资格以 owner 的当前证据为准。
 
@@ -1047,7 +1047,7 @@ bun tests/e2e/live/model/questionnaire.live.ts --output=D:/owned-directory/quest
 
 前述外部场景明确要求调用 `read_file`，只验证工作区工具误用时不终止整轮，不能作为“选中的外部附件可用”的验收。随后修复普通宿主默认缺选 `files.read_path`，同日同环境使用全新独立 Profile，通过原生 `+` 选择工作区外 ini，以普通提问要求根据实际内容说明。模型自行选用 `read_user_file`，准确目标读取成功，最终字段值与文件一致；原 Run `completed`、两次成功 Model、一次成功 `files.read_path`，完整输入核实实际正文进入下一轮、未选中外部项目说明未进入模型，无 `context_source_unavailable`。外部写入／编辑未随默认读取开启；报告只保存脱敏结果与计数。普通默认／显式禁用及真实原生读取由[Service 回归](../../../../apps/service/test/isolated/configuration.test.ts)另证。
 
-这是路径附件的本机原生流程证据；选择文件不改变现有执行权限和受保护文件规则。直接图片协议、PDF 正文解析、其他模型及正式 installed／其他平台仍需分别验证。当前产品与实现归 [Desktop owner](../../../../apps/desktop/README.md#markdown-与附件输入)。
+这是路径附件的本机原生流程证据；选择文件不改变现有执行权限和受保护文件规则。直接图片协议、PDF 正文解析、其他模型及正式 installed／其他平台仍需分别验证。当前产品与实现归 [Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。
 
 ## 历史模型套件
 
@@ -1104,7 +1104,7 @@ Runner 在权限为 `0700` 的临时根目录内创建隔离的 Kite 配置和 W
 
 2026-10-19（UTC）本轮已实际运行当前工具 smoke 和协作 CLI 的23个变体，使用配置默认的 `deepseek-v4-flash / chat-completions`，不是固定 Provider。逐变体结果、六处 Runtime/Store 修复、进度历史状态误报及夹具修正统一归[本轮执行记录](collaboration-v1.1-cases.md#2026-10-19utc真实执行结果)。I03 保留原 `inconclusive/semantic_review` 报告，独立语义结论另存；该矩阵列出的69个主用例、普通客户端窗口、其他平台和尚未运行的精确交错没有整体取得真实模型资格。早期 failed/inconclusive 与修复后 passed 同时保留。最终相同工作树摘要的23个CLI变体已完成整组复验：22项机械判定通过，I03由机械安全加独立语义复核通过；两项工具smoke也通过，共164次实际HTTP。准确模型、摘要、原始状态及未覆盖边界见上述记录；真实模型整组后的Shell错误快照、损坏report证明及测试等待修正另列代码摘要；最终第七轮默认945文件／748job（含7 exclusive）完整通过、代码输入零漂移，不冒称同一新版本的付费重跑。
 
-- 2026-10-19，Windows x64、Bun 1.4.3、Electron 44.3.0，本任务工作树；真实用户配置的 `deepseek`／`deepseek-v4-flash`／Chat Completions，正常公网网络。通过自有隔离 Profile、合成 Workspace 和普通 Native 开发窗口，经 `+` 两个原生选择器分别选外部 INI 与直接 PNG，再发送；两次 Model 和一次 `files.read_path` 成功，Run `completed`。读取准确 INI 字段、识别图片文字和两个红色方块；封存 Model 输入核原图 Base64 字节、后继实际文件内容、消息正文未改写且文件／图片元数据独立；未选的外部说明未进入输入，无 `context_source_unavailable`。历史窗口驱动和独立复核脚本均为本机临时夹具。复现需重新建立独立夹具并明确真实模型授权，不从用户真实目录读取内容。结果限该模型／协议／平台，不覆盖 PDF 正文解析、其他提供商或 Responses 真实端点；实现与确定性回归入口见 [Native owner](../../../../apps/desktop/README.md#markdown-与附件输入)。本机原始证据已缺失。
+- 2026-10-19，Windows x64、Bun 1.4.3、Electron 44.3.0，本任务工作树；真实用户配置的 `deepseek`／`deepseek-v4-flash`／Chat Completions，正常公网网络。通过自有隔离 Profile、合成 Workspace 和普通 Native 开发窗口，经 `+` 两个原生选择器分别选外部 INI 与直接 PNG，再发送；两次 Model 和一次 `files.read_path` 成功，Run `completed`。读取准确 INI 字段、识别图片文字和两个红色方块；封存 Model 输入核原图 Base64 字节、后继实际文件内容、消息正文未改写且文件／图片元数据独立；未选的外部说明未进入输入，无 `context_source_unavailable`。历史窗口驱动和独立复核脚本均为本机临时夹具。复现需重新建立独立夹具并明确真实模型授权，不从用户真实目录读取内容。结果限该模型／协议／平台，不覆盖 PDF 正文解析、其他提供商或 Responses 真实端点；实现与确定性回归入口见 [Native owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)。本机原始证据已缺失。
 
 - 2026-10-18，macOS arm64、Bun 1.4.2、HEAD `bcf70ce84` 上的工具表面工作树；使用现有默认 provider `deepseek`、model `deepseek-v4-flash`、`chat-completions`，配置的 `reasoningEffort:medium` 保持，测试输出上限为4096。直接网络实际11次HTTP均200；`files`（6次请求）和 `agents`（5次，包含真实child）通过，共11次工具调用、10份parent热/冷完整公开快照。准确终态、子结果 `323`、任务目标和磁盘效果均独立断言。命令为 `KITE_RUN_LIVE_MODEL_TOOLS=1 bun run test:model:tools:live --output=<自有绝对路径>`；最终runner耗时11.916秒，Provider实报输入34921/output1524 token。此前调试首次因测试使用字符串比较对象键顺序误报快照差异，修正后完整两场景通过；本轮三次runner实际合计29次请求，无换模型/协议或自动重试。只保留脱敏报告，不保留请求或响应正文。此证据不覆盖Native/Windows/Linux、其他模型、真实MCP远端或完整Service客户端。
 - 2026-07-22，provider `deepseek`，model `deepseek-v4-flash`，正常网络条件。

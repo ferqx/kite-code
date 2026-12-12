@@ -30,7 +30,7 @@ import {
   type ImageGalleryRegion,
 } from './ImageGalleryDetail';
 import { useReadGate } from './ReadGate';
-import { useImageGalleryViewport } from './useImageGalleryViewport';
+import { useImageGalleryViewport } from './use-image-gallery-viewport';
 
 /** The host admits the image. The gallery never fetches paths or remote URLs. */
 export type ImagePreviewSource =

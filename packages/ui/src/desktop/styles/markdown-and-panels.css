@@ -1,0 +1,1153 @@
+.kite-client .typeset-chat {
+  --markdown-rule: color-mix(in srgb, var(--foreground) 24%, transparent);
+  --markdown-block-gap: var(--conversation-block-gap);
+  --markdown-text-color: var(--foreground);
+  min-width: 0;
+  color: var(--markdown-text-color);
+  font-size: var(--conversation-text-size);
+  line-height: var(--conversation-line-height);
+  overflow-wrap: anywhere;
+}
+.kite-client .plan-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.kite-client .plan-review.answer-interaction {
+  padding: 8px 12px;
+  gap: 8px;
+}
+.kite-client .plan-review-composer {
+  min-width: 0;
+  padding: 11px 13px 9px;
+  border-radius: var(--input-radius);
+  background: var(--field-background);
+}
+.kite-client .interaction-area > * + .plan-review-composer {
+  margin-block-start: 6px;
+}
+.kite-client .plan-review-composer > form {
+  display: grid;
+  gap: 8px;
+}
+.kite-client .plan-review-composer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.kite-client .plan-review-composer-heading h3 {
+  margin: 0;
+  font-size: var(--ui-text-size);
+  font-weight: var(--font-weight-semibold);
+}
+.kite-client .plan-review-composer-decisions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-inline-size: 0;
+  margin: 0;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+}
+.kite-client .plan-review-composer button {
+  transition-property: box-shadow;
+}
+.kite-client .plan-review-composer button[data-variant="secondary"] {
+  background: var(--control-selected);
+  color: var(--foreground);
+}
+.kite-client .plan-review-composer button[data-variant="secondary"]:hover:not(:disabled) {
+  background: var(--control-pressed);
+}
+.kite-client .plan-review-composer button[data-variant="ghost"] {
+  color: var(--muted-foreground);
+}
+.kite-client .plan-review-composer button[data-variant="ghost"]:hover:not(:disabled) {
+  background: var(--control-hover);
+  color: var(--foreground);
+}
+.kite-client .plan-review-composer button:disabled {
+  opacity: 0.5;
+}
+.kite-client .plan-review-composer .composer-action:disabled {
+  background: var(--control-hover);
+  color: var(--muted-foreground);
+}
+.kite-client .plan-review-composer p {
+  margin: 0;
+  font-size: 12px;
+}
+.kite-client .plan-review-composer-note {
+  color: var(--muted-foreground);
+}
+.kite-client .plan-review-locate {
+  justify-self: start;
+  margin-inline-start: -8px;
+  color: var(--info-foreground);
+}
+.kite-client .plan-review-composer-reply {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--border);
+}
+.kite-client .plan-review :where(h3, h4, h5, p, pre) {
+  margin-block: 0;
+}
+.kite-client .plan-review-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .plan-review-header h3 {
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+.kite-client .plan-review-status {
+  margin-inline-start: auto;
+}
+.kite-client .plan-review-document {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.kite-client .plan-review-title {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.kite-client .plan-review-document-card {
+  gap: 8px;
+  padding: 10px 12px;
+}
+.kite-client .plan-review-document-card .plan-review-document {
+  gap: 6px;
+}
+.kite-client .plan-review-document-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.kite-client .plan-review-document-heading > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-block-start: 4px;
+  color: var(--muted-foreground);
+}
+.kite-client .plan-review-document-heading .plan-review-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+}
+.kite-client .plan-review-document-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px 6px;
+  min-height: 24px;
+  max-width: 60%;
+}
+.kite-client .plan-review-document-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-align: end;
+}
+.kite-client .plan-review-document-toggle {
+  --button-radius: 9999px;
+  color: var(--muted-foreground);
+}
+.kite-client .plan-review-document-toggle:hover {
+  color: var(--foreground);
+}
+.kite-client .plan-review-document-toggle[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.kite-client .plan-review-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.kite-client .plan-review-excerpt:focus-within {
+  -webkit-line-clamp: unset;
+}
+.kite-client .plan-review-excerpt .typeset {
+  margin: 0;
+}
+.kite-client
+  .plan-review-document-card
+  :is(
+    .plan-review-excerpt,
+    .plan-review-expanded,
+    .plan-review-attachment,
+    .plan-review-feedback,
+    .plan-review-original
+  ) {
+  margin-inline-start: 22px;
+}
+.kite-client .plan-review-expanded {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 8px;
+}
+.kite-client .plan-review-reading {
+  height: auto;
+  max-height: min(360px, 32dvh);
+  padding-inline-end: 10px;
+}
+.kite-client .plan-review-reading:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.kite-client .plan-review-reading > div {
+  width: 100%;
+  table-layout: fixed;
+}
+.kite-client .plan-review-steps {
+  margin-block-start: 12px;
+}
+.kite-client .plan-review-steps h5,
+.kite-client .plan-review-feedback h4 {
+  font-size: 13px;
+  font-weight: 600;
+  margin-block-end: 4px;
+}
+.kite-client .plan-review-feedback p,
+.kite-client .plan-review-source,
+.kite-client .plan-review-original pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kite-client .plan-review-form .questionnaire-choices {
+  margin-block-end: 8px;
+}
+.kite-client .plan-review-attachment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kite-client .plan-review :is(textarea, button):disabled {
+  opacity: 0.55;
+}
+.kite-client .plan-review [role="alert"] {
+  color: var(--error-foreground);
+}
+.kite-client .plan-review-attachment [role="alert"] {
+  flex-basis: 100%;
+}
+.kite-client .plan-review-original {
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .plan-review-original > summary {
+  cursor: pointer;
+}
+.kite-client .message-edit-form > [data-slot="textarea"] {
+  display: block;
+  min-width: 0;
+  min-block-size: 2lh;
+  max-block-size: min(12lh, 42dvh);
+  resize: none;
+  padding: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  font: inherit;
+  line-height: var(--conversation-line-height);
+}
+@media (forced-colors: active) {
+  .kite-client .message-edit-form > [data-slot="textarea"]:focus-visible {
+    outline: 1px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+.kite-client .message-edit-actions > [data-variant="outline"] {
+  border: 1px solid var(--input);
+  background: transparent;
+  box-shadow: none;
+}
+.kite-client .message-edit-actions > [data-variant="outline"]:hover:enabled {
+  background: var(--control-hover);
+}
+.kite-client .message-edit-actions > button:disabled,
+.kite-client .message-edit-actions > button[aria-disabled="true"],
+.kite-client [data-message-edit][aria-disabled="true"] {
+  opacity: 0.55;
+}
+.kite-client .message-edit-actions > button[aria-busy="true"] {
+  position: relative;
+}
+.kite-client .message-edit-actions > button[aria-busy="true"] .button-label {
+  visibility: hidden;
+}
+.kite-client .message-edit-actions > button > [data-slot="spinner"] {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+.kite-client .prompt-markdown {
+  --prompt-collapsed-height: max(
+    120px,
+    calc(min(360px, 50dvh) - 2 * var(--user-message-padding-block, 12px))
+  );
+  --prompt-toggle-height: 28px;
+  --prompt-toggle-gap: 8px;
+  min-width: 0;
+}
+.kite-client .prompt-markdown-viewport {
+  max-height: var(--prompt-collapsed-height);
+  overflow: clip;
+}
+.kite-client .prompt-markdown-viewport:has(.prompt-inline-capability) {
+  margin-inline: calc(-1 * var(--prompt-mention-padding-inline));
+  padding-inline: var(--prompt-mention-padding-inline);
+}
+.kite-client
+  .prompt-markdown:not([data-expanded]):has(> .prompt-markdown-controls:not([hidden]))
+  > .prompt-markdown-viewport {
+  max-height: calc(
+    var(--prompt-collapsed-height) -
+    var(--prompt-toggle-height) -
+    var(--prompt-toggle-gap) -
+    var(--prompt-line-trim, 0px)
+  );
+  margin-block-end: var(--prompt-line-trim, 0px);
+}
+.kite-client .prompt-markdown[data-expanded] > .prompt-markdown-viewport {
+  max-height: none;
+}
+.kite-client .prompt-markdown-controls {
+  display: flex;
+  justify-content: center;
+  max-height: var(--prompt-collapsed-height);
+  padding-block-start: var(--prompt-toggle-gap);
+  user-select: none;
+}
+.kite-client .prompt-markdown-controls[hidden] {
+  display: none;
+}
+.kite-client .prompt-markdown-controls > .prompt-markdown-toggle {
+  min-height: var(--prompt-toggle-height);
+  height: var(--prompt-toggle-height);
+  gap: 4px;
+  padding: 0 10px;
+  border-radius: var(--button-radius);
+  background: transparent;
+  font-size: 12px;
+}
+.kite-client .prompt-markdown-chevron {
+  width: 14px;
+  height: 14px;
+}
+.kite-client .prompt-markdown[data-expanded] .prompt-markdown-chevron {
+  transform: rotate(180deg);
+}
+.kite-client .typeset-chat :where(p, ul, ol, li, pre, blockquote, table, hr) {
+  margin-block: 0;
+}
+.kite-client .typeset-chat > * + * {
+  margin-block-start: var(--markdown-block-gap);
+}
+.kite-client .typeset-chat :where(h1, h2, h3, h4, h5, h6) {
+  margin-block: calc(var(--markdown-block-gap) * 2) 0;
+  color: inherit;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+  text-transform: none;
+}
+.kite-client .typeset-chat h1 {
+  font-size: 1.6em;
+}
+.kite-client .typeset-chat h2 {
+  font-size: 1.3em;
+}
+.kite-client .typeset-chat h3 {
+  font-size: 1.15em;
+}
+.kite-client .typeset-chat h4 {
+  font-size: 1.05em;
+}
+.kite-client .typeset-chat :where(h5, h6) {
+  --markdown-text-color: var(--muted-foreground);
+  font-size: 1em;
+  color: var(--markdown-text-color);
+}
+.kite-client .typeset-chat :where(h1, h2, h3, h4, h5, h6) + * {
+  margin-block-start: var(--markdown-block-gap);
+}
+.kite-client .typeset-chat :where(strong, b) {
+  font-weight: 600;
+}
+.kite-client .typeset-chat :where(ul, ol) {
+  padding-inline-start: 1.6em;
+}
+.kite-client .typeset-chat ul {
+  list-style-type: disc;
+}
+.kite-client .typeset-chat ol {
+  list-style-type: decimal;
+}
+.kite-client .typeset-chat ul ul {
+  list-style-type: circle;
+}
+.kite-client .typeset-chat ul ul ul {
+  list-style-type: square;
+}
+.kite-client .typeset-chat li {
+  padding-inline-start: 0.2em;
+}
+.kite-client .typeset-chat li::marker {
+  color: var(--muted-foreground);
+}
+.kite-client .typeset-chat li + li {
+  margin-block-start: calc(var(--markdown-block-gap) * 2 / 3);
+}
+.kite-client .typeset-chat li li + li {
+  margin-block-start: calc(var(--markdown-block-gap) / 2);
+}
+.kite-client
+  .typeset-chat
+  li
+  > :where(p, ul, ol, pre, blockquote, .markdown-table-scroll, .markdown-code-block)
+  + :where(p, ul, ol, pre, blockquote, .markdown-table-scroll, .markdown-code-block),
+.kite-client
+  .typeset-chat
+  li
+  > :where(pre, blockquote, .markdown-table-scroll, .markdown-code-block) {
+  margin-block-start: var(--markdown-block-gap);
+}
+.kite-client .typeset-chat li > :where(ul, ol) {
+  margin-block-start: calc(var(--markdown-block-gap) * 2 / 3);
+}
+.kite-client .typeset-chat ul.contains-task-list {
+  padding-inline-start: 0;
+  list-style-type: none;
+}
+.kite-client .typeset-chat .task-list-item input[type="checkbox"] {
+  inline-size: 1em;
+  block-size: 1em;
+  margin-inline: 0 0.6em;
+  vertical-align: calc((1cap - 1em) / 2);
+  accent-color: var(--foreground);
+}
+.kite-client .typeset-chat blockquote {
+  margin-inline: 0;
+  padding: 0.15em 1em;
+  border-inline-start: 2px solid var(--markdown-rule);
+  border-radius: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--foreground) 85%, var(--background));
+}
+.kite-client .typeset-chat blockquote > * + * {
+  margin-block-start: 0.7em;
+}
+.kite-client .typeset-chat :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border: 0;
+  border-radius: var(--markdown-inline-code-radius);
+  background: var(--markdown-inline-code-background);
+  color: inherit;
+  font-family: var(--typeset-font-mono, var(--font-mono));
+  font-size: 0.875em;
+  letter-spacing: 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.kite-client .typeset-chat pre {
+  max-width: 100%;
+  max-height: 520px;
+  padding: 14px 16px;
+  overflow: auto;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--markdown-code-background);
+  color: var(--foreground);
+  font-family: var(--typeset-font-mono, var(--font-mono));
+  font-size: 0.875em;
+  line-height: 1.7;
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 2;
+}
+.kite-client .typeset-chat pre code {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+/* One code surface; PRE keeps the original scrolling and keyboard focus behavior. */
+.kite-client .typeset-chat .markdown-code-block {
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--markdown-code-background);
+  color: var(--foreground);
+  font-size: inherit;
+}
+.kite-client .typeset-chat .markdown-code-block:has(.markdown-diagram-scroll) {
+  background: transparent;
+}
+.kite-client .markdown-code-block [data-slot="code-block-header"] {
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 0;
+  color: var(--muted-foreground);
+}
+.kite-client .markdown-code-block [data-slot="code-block-title"] {
+  font-size: 12px;
+  font-weight: 400;
+}
+.kite-client .typeset-chat .markdown-code-block [data-slot="code-block-content"] {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.kite-client .typeset-chat .markdown-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.kite-client .typeset-chat .markdown-table-scroll:focus-visible {
+  outline: 2px solid var(--ring, var(--input));
+  outline-offset: 2px;
+}
+.kite-client .typeset-chat table {
+  display: table;
+  color: inherit;
+  width: 100%;
+  max-width: none;
+  border: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.9em;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+.kite-client .typeset-chat :where(th, td) {
+  min-width: 7rem;
+  padding: 10px 14px;
+  border: 0;
+  text-align: start;
+  vertical-align: top;
+}
+.kite-client .typeset-chat :where(th, td) + :where(th, td) {
+  border-inline-start: 1px solid var(--border);
+}
+.kite-client .typeset-chat thead th {
+  border-block-end: 1px solid var(--border);
+  background: transparent;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.kite-client .typeset-chat :where(tbody, tfoot) :where(th, td) {
+  border-block-end: 1px solid var(--border);
+}
+.kite-client .typeset-chat table > :last-child > tr:last-child > :where(th, td) {
+  border-block-end: 0;
+}
+.kite-client .typeset-chat :is(a, .file-link) {
+  --markdown-text-color: var(--markdown-link-color);
+  color: var(--markdown-text-color);
+  text-decoration-line: none;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.kite-client .typeset-chat a[href] {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 60%, transparent);
+}
+.kite-client .typeset-chat a[href]:is(:hover, :focus-visible) {
+  text-decoration-line: underline;
+  text-decoration-color: currentColor;
+}
+.kite-client .typeset-chat :is(a, button).file-link {
+  text-decoration-line: none;
+  text-decoration-style: dashed;
+  text-decoration-thickness: 0.65px;
+  overflow-wrap: anywhere;
+}
+.kite-client .typeset-chat :is(a, button).file-link:is(:hover, :focus-visible) {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 70%, transparent);
+}
+.kite-client .typeset-chat .file-reference-icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 0.28em;
+  vertical-align: calc((1cap - 1em) / 2);
+}
+.kite-client.directory-tooltip.markdown-file-tooltip {
+  font-size: 13px;
+  text-align: center;
+}
+.kite-client .typeset-chat :is(a, button).file-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.kite-client .typeset-chat hr {
+  margin-block: 1.6em;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+}
+.kite-client .typeset-chat :where(.footnotes, [data-footnotes]) {
+  --markdown-text-color: var(--muted-foreground);
+  margin-block-start: 1.6em;
+  padding-block-start: 0.8em;
+  border-block-start: 1px solid var(--border);
+  color: var(--markdown-text-color);
+  font-size: 0.85em;
+}
+.kite-client .typeset-chat > :first-child,
+.kite-client .typeset-chat :where(blockquote, th, td) > :first-child,
+.kite-client .typeset-chat li > p:first-child {
+  margin-block-start: 0;
+}
+.kite-client .typeset-chat > :last-child,
+.kite-client .typeset-chat :where(blockquote, th, td, li) > :last-child {
+  margin-block-end: 0;
+}
+
+.kite-client .typeset-chat .markdown-alert {
+  --markdown-alert-accent: var(--info-foreground);
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--button-radius);
+  background: color-mix(in srgb, var(--markdown-alert-accent) 9%, transparent);
+  color: inherit;
+}
+.kite-client .typeset-chat .markdown-alert > * + * {
+  margin-block-start: 0.4em;
+}
+.kite-client .typeset-chat .markdown-alert-title {
+  --markdown-text-color: var(--markdown-alert-accent);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--markdown-text-color);
+  font-size: 0.9em;
+  font-weight: 600;
+}
+.kite-client .markdown-alert-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.kite-client .typeset-chat .markdown-alert[data-alert="tip"] {
+  --markdown-alert-accent: var(--success);
+}
+.kite-client .typeset-chat .markdown-alert[data-alert="important"] {
+  --markdown-alert-accent: var(--important-foreground);
+}
+.kite-client .typeset-chat .markdown-alert[data-alert="warning"] {
+  --markdown-alert-accent: var(--attention-foreground);
+}
+.kite-client .typeset-chat .markdown-alert[data-alert="caution"] {
+  --markdown-alert-accent: var(--destructive);
+}
+.kite-client .markdown-source-toggle {
+  text-underline-offset: 3px;
+}
+.kite-client .markdown-source-toggle:hover,
+.kite-client .markdown-source-toggle[aria-pressed="true"] {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+
+.kite-client .typeset-chat .markdown-diagram-status {
+  padding: 10px 16px 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .markdown-code-block:has(.markdown-diagram) {
+  contain: inline-size;
+  contain-intrinsic-inline-size: 400px;
+}
+.kite-client .markdown-diagram[data-complete] {
+  height: var(--markdown-diagram-height);
+  overflow: auto;
+}
+.kite-client .markdown-diagram-scroll {
+  padding: 20px;
+  max-height: 520px;
+  overflow: auto;
+}
+.kite-client .markdown-diagram[data-complete] > .markdown-diagram-scroll {
+  height: 100%;
+}
+.kite-client .markdown-diagram-scroll img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: none;
+  margin-inline: auto;
+}
+.kite-client .typeset-chat .katex-display {
+  margin: 0;
+  padding-block: 0.5em;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.kite-client .typeset-chat .markdown-math-display {
+  margin: 0;
+}
+.kite-client .typeset-chat .katex {
+  font-size: 1.08em;
+  text-align: initial;
+}
+.kite-client .typeset-chat .katex-error {
+  font-family: var(--typeset-font-mono, var(--font-mono));
+}
+.kite-client .typeset-chat .hljs-comment,
+.kite-client .typeset-chat .hljs-quote {
+  color: var(--muted-foreground);
+}
+.kite-client .typeset-chat .hljs-keyword,
+.kite-client .typeset-chat .hljs-selector-tag,
+.kite-client .typeset-chat .hljs-type {
+  color: light-dark(#713ca4, #cba2ee);
+}
+.kite-client .typeset-chat .hljs-string {
+  color: light-dark(#236544, #92c9a2);
+}
+.kite-client .typeset-chat .hljs-addition {
+  color: var(--diff-added-foreground);
+}
+.kite-client .typeset-chat .hljs-title,
+.kite-client .typeset-chat .hljs-built_in,
+.kite-client .typeset-chat .hljs-attr {
+  color: light-dark(#275e90, #9bbfe0);
+}
+.kite-client .typeset-chat .hljs-number,
+.kite-client .typeset-chat .hljs-literal {
+  color: light-dark(#a33e31, #e4a095);
+}
+.kite-client .typeset-chat .hljs-deletion {
+  color: var(--diff-removed-foreground);
+}
+
+.kite-client .history-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Empty React notice fragments must not disable the full-height reading surface. */
+.kite-client .client-main-panel[data-header-overlay]:has(> main > .session-body:first-child) {
+  isolation: isolate;
+  > .session-header {
+    position: relative;
+    z-index: 1;
+    background: color-mix(in srgb, var(--page-background) 85%, transparent);
+    backdrop-filter: blur(12px);
+  }
+  .conversation-container {
+    isolation: auto;
+  }
+  .conversation {
+    z-index: auto;
+  }
+  .conversation > [data-slot="scroll-area-scrollbar"][data-orientation="vertical"] {
+    margin-top: var(--session-header-height, var(--app-header-height));
+    height: calc(100% - var(--session-header-height, var(--app-header-height)));
+  }
+  .history-panel {
+    margin-top: calc(-1 * var(--session-header-height, var(--app-header-height)));
+  }
+  .conversation-viewport {
+    position: relative;
+    z-index: 0;
+    padding-top: calc(24px + var(--session-header-height, var(--app-header-height)));
+    padding-bottom: calc(16px + var(--conversation-footer-height, 0px));
+    scroll-padding-top: var(--session-header-height, var(--app-header-height));
+    scroll-padding-bottom: var(--conversation-footer-height, 0px);
+  }
+  .conversation-message-navigation {
+    --navigation-top: calc(var(--session-header-height, var(--app-header-height)) + 12px);
+    --navigation-bottom: calc(var(--conversation-footer-height, 0px) + 12px);
+  }
+  .conversation-footer {
+    position: absolute;
+    z-index: 1;
+    inset: auto 0 0;
+    background: linear-gradient(to bottom, transparent, var(--page-background) 16px);
+    pointer-events: none;
+  }
+  .conversation-footer > .bottom-controls {
+    pointer-events: auto;
+  }
+  .conversation-jump {
+    bottom: var(--conversation-footer-height, 0px);
+    height: auto;
+  }
+}
+
+.kite-client
+  .conversation-footer:has(> .bottom-controls > .composer):has([data-answer-interaction]) {
+  display: flex;
+  flex-direction: column;
+  max-height: min(100%, max(360px, 72%));
+  &:has(.questionnaire-text-answer) {
+    max-height: min(100%, max(400px, 72%));
+  }
+  > .bottom-controls {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    > .interaction-area {
+      min-height: 0;
+      margin-bottom: 6px;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+    }
+    > .composer {
+      flex-shrink: 0;
+    }
+  }
+  .questionnaire-content {
+    max-height: var(--questionnaire-content-max-height, min(18vh, 156px));
+  }
+  .questionnaire-content:has(.questionnaire-text-answer) {
+    flex-shrink: 0;
+  }
+}
+.kite-client
+  .conversation-footer
+  .interaction-area:has(
+    > .question-interaction:only-child,
+    > :only-child > .question-interaction:only-child
+  ) {
+  display: flex;
+  flex-direction: column;
+  > div,
+  .question-interaction {
+    display: flex;
+    flex-direction: column;
+  }
+  > div,
+  .question-interaction,
+  .questionnaire,
+  .questionnaire-content {
+    min-height: 0;
+  }
+  .questionnaire-header,
+  .questionnaire-actions,
+  .question-submission,
+  .questionnaire > .questionnaire-error {
+    flex-shrink: 0;
+  }
+}
+.kite-client .conversation-footer:has(.plan-review-composer) {
+  max-height: min(100%, max(300px, 65%));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.kite-client .session-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+.kite-client .session-view {
+  min-width: 0;
+}
+.kite-client .right-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  flex: 1;
+  background: var(--page-background);
+  overflow-wrap: anywhere;
+}
+[data-slot="sheet-overlay"][data-state="open"] {
+  animation: sidebar-overlay-in var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+}
+[data-slot="sheet-overlay"][data-state="closed"] {
+  animation: sidebar-overlay-out var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+  pointer-events: none;
+}
+[data-slot="sheet-content"] {
+  --sidebar-sheet-x: 0%;
+  --sidebar-sheet-y: 0%;
+}
+[data-slot="sheet-content"][data-side="left"] {
+  --sidebar-sheet-x: -100%;
+}
+[data-slot="sheet-content"][data-side="right"] {
+  --sidebar-sheet-x: 100%;
+}
+[data-slot="sheet-content"][data-side="top"] {
+  --sidebar-sheet-y: -100%;
+}
+[data-slot="sheet-content"][data-side="bottom"] {
+  --sidebar-sheet-y: 100%;
+}
+[data-slot="sheet-content"][data-state="open"] {
+  animation: sidebar-sheet-in var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+}
+[data-slot="sheet-content"][data-state="closed"] {
+  animation: sidebar-sheet-out var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+  pointer-events: none;
+}
+@keyframes jump-latest-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes sidebar-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes sidebar-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes sidebar-sheet-in {
+  from {
+    transform: translate(var(--sidebar-sheet-x), var(--sidebar-sheet-y));
+    opacity: 0;
+  }
+  to {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+}
+@keyframes sidebar-sheet-out {
+  from {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+  to {
+    transform: translate(var(--sidebar-sheet-x), var(--sidebar-sheet-y));
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sidebar-motion-duration: 0ms;
+  }
+  :is([data-slot="sheet-overlay"], [data-slot="sheet-content"])[data-state] {
+    animation: none;
+  }
+}
+.kite-client .right-sidebar-tabs {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.kite-client .session-header,
+.kite-client .right-sidebar-heading {
+  box-shadow: inset 0 -1px var(--border);
+}
+
+.kite-client .right-sidebar-heading,
+.kite-client .settings-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kite-client .right-sidebar-heading {
+  flex: none;
+  min-height: var(--app-header-height, 48px);
+  padding: 6px 16px;
+}
+.kite-client .right-sidebar-heading h2,
+.kite-client .settings h2 {
+  font-size: 14px;
+  font-weight: var(--font-weight-semibold);
+  margin: 0;
+}
+.kite-client .right-sidebar-heading [data-slot="tabs-list"] {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+.kite-client .right-sidebar-heading [data-slot="tabs-trigger"] {
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--button-radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--ui-text-size);
+}
+.kite-client .right-sidebar-heading [data-slot="tabs-trigger"][data-state="active"] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px #20221e12;
+}
+.kite-client .right-sidebar-close {
+  flex: none;
+}
+.kite-client .session-panel-close-row > .right-sidebar-close {
+  margin-inline-start: auto;
+}
+.kite-client .right-sidebar-scroll {
+  min-height: 0;
+  flex: 1;
+}
+.kite-client .right-sidebar-content,
+.kite-client .right-sidebar [data-slot="tabs-content"] {
+  padding: 18px;
+}
+.kite-client .right-sidebar-content:has(.right-sidebar-editor) {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: 0;
+}
+.kite-client :is(.settings, .right-sidebar-editor) {
+  --input-radius: var(--form-control-radius);
+  --select-trigger-radius: var(--form-control-radius);
+}
+.kite-client .right-sidebar-editor {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.kite-client .right-sidebar-editor-body {
+  /* Keep absolute form helpers inside the body's scrolling and clipping boundary. */
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.kite-client .right-sidebar-editor-footer {
+  display: flex;
+  min-width: 0;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+.kite-client .scheduled-dialog .scheduled-editor-body {
+  padding: 10px 18px 14px;
+}
+.kite-client .scheduled-dialog .scheduled-editor-footer {
+  padding: 12px 18px;
+  border: 0;
+}
+.kite-client .right-sidebar [data-slot="tabs-content"] {
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kite-client .client-panels[data-animate-width="true"] > [data-panel],
+  .kite-client .client-panels[data-animate-width="true"] .session-sidebar-toggle,
+  .kite-client .client-panels[data-animate-width="true"] .desktop-sidebar-toggle > .sidebar-toggle,
+  .kite-client .collapsible-sidebar-handle {
+    transition: none;
+  }
+}
+.kite-client .file-change {
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.kite-client .file-change > summary {
+  padding: 12px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.kite-client .file-change > .file-link {
+  margin: 0 12px 8px;
+  max-width: calc(100% - 24px);
+  text-align: left;
+}
+.kite-client .change-scope {
+  margin-top: 20px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.kite-client .response-status,
+.kite-client .tool-activity {
+  color: var(--muted-foreground);
+  font-size: var(--conversation-text-size);
+  font-family: var(--font-ui);
+}
+:where(
+  .response-status > span,
+  .context-compacted.waiting [data-slot="trace-title"],
+  [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"],
+  [data-slot="attachment"]:is([data-state="processing"], [data-state="uploading"])
+    [data-slot="attachment-title"]
+) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    [data-theme="dark"] & {
+      color: color-mix(in srgb, currentColor 76%, var(--background));
+    }
+  }
+  @media (forced-colors: active) {
+    animation: none;
+    background-image: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}

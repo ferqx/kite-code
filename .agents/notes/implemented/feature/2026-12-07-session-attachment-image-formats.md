@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-在现有隔离图片解码进程中读取 BMP、SVG、HEIC 和 TIFF。BMP 校验头和像素范围后转换，SVG 以无基址的缓冲区栅格化，HEIC 用随包且经摘要核对的 libheif WASM 取主图，TIFF 仅按请求页解码。SVG 预览只使用生成的图像，解码失败在面板内提示。 [桌面实现](../../../../apps/desktop/README.md#markdown-与附件输入)
+在现有隔离图片解码进程中读取 BMP、SVG、HEIC 和 TIFF。BMP 校验头和像素范围后转换，SVG 以无基址的缓冲区栅格化，HEIC 用随包且经摘要核对的 libheif WASM 取主图，TIFF 仅按请求页解码。SVG 预览只使用生成的图像，解码失败在面板内提示。 [桌面实现](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)
 
 ## Alternatives considered
 

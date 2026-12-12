@@ -68,6 +68,35 @@ test('anchor restoration follows the visible entry itself and ignores simultaneo
   }
 });
 
+test('a reader in the process above a reply stays there as reasoning and later text arrive', () => {
+  const dom = new JSDOM(
+    '<main><div data-conversation-entry-key="turn"><article class="message assistant" data-message-id="reply"></article></div></main>',
+  );
+  try {
+    const { document, DOMRect } = dom.window;
+    const viewport = document.querySelector('main')!;
+    const reply = document.querySelector('article')!;
+    let reasoningHeight = 280;
+    let prepended = 0;
+    viewport.scrollTop = 120;
+    viewport.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600);
+    const top = () => 112 + prepended - viewport.scrollTop;
+    reply.parentElement!.getBoundingClientRect = () => new DOMRect(0, top(), 400, 1500);
+    reply.getBoundingClientRect = () => new DOMRect(0, top() + reasoningHeight, 400, 900);
+    const anchor = captureConversationScrollAnchor(viewport)!;
+    expect(anchor).toEqual({ entryKey: 'turn', offset: -8 });
+    reasoningHeight += 31;
+    expect(restoreConversationScrollAnchor(viewport, anchor)).toBe('visible');
+    expect(viewport.scrollTop).toBe(120);
+    prepended = 80;
+    expect(restoreConversationScrollAnchor(viewport, anchor)).toBe('visible');
+    expect(viewport.scrollTop).toBe(200);
+    expect(captureConversationScrollAnchor(viewport, true)?.message?.id).toBe('reply');
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('a visible message keeps its own position when saved metadata regroups its entry', () => {
   const dom = new JSDOM('<main id="viewport"></main>');
   try {

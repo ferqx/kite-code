@@ -34,4 +34,4 @@ ExecutionEngine在每次普通Model请求快照中统一记录已消费工具的
 
 [子Agent装配](../../../../apps/service/test/isolated/child-configuration.test.ts)整文件10项通过，核子Loop至少两步使用自己的实际工具与预算、私有结果证据及完成后的只读预测；[HTTP／压缩](../../../../apps/service/test/isolated/context-token-estimate.test.ts)4项通过，包括205次本地模型调用与冷只读；[metadata](../../../../packages/agent/test/isolated/model-snapshot/metadata.test.ts)4项定向通过，核私有／非法／重复证据及真实子元数据。该metadata文件另有17MiB SDK用例超时和Windows Artifact chmod EPERM；对照HEAD原runtime／execution／model-snapshot实现仍复现，保留为当前环境既有失败，不宣称整文件通过。
 
-当前机制及限制归[Core owner](../../../../packages/agent/src/context-estimate.README.md)、[Service owner](../../../../apps/service/README.md)；前次弹层／读取恢复验证仍归[Desktop owner](../../../../apps/desktop/README.md#输入区上下文占用)。未重放用户原会话；旧记录缺证据不能视为修后实机已验证。
+当前机制及限制归[Core owner](../../../../packages/agent/src/context-estimate.README.md)、[Service owner](../../../../apps/service/README.md)；前次弹层／读取恢复验证仍归[Desktop owner](../../../../apps/desktop/docs/session-controls.md#输入区上下文占用)。未重放用户原会话；旧记录缺证据不能视为修后实机已验证。

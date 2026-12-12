@@ -88,8 +88,8 @@ async function fixture(
           ),
           { headers: { 'content-type': 'text/event-stream' } },
         );
-      const chunk = (delta: unknown, finish_reason: string | null = null) =>
-        `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const chunk = (delta: unknown, finishReason: string | null = null) =>
+        `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       const delegate = delegateChild && requests.length === 1;
       const followUpTarget = queuedFollowUp;
       queuedFollowUp = undefined;

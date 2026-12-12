@@ -107,7 +107,7 @@ enforcement；不得复制 2A 的预算默认值/composition 或 1C 的 reservat
 | 1B.5 | 1B.1–1B.4 | shared protected-path policy、registry/harness integration tests | `bun test tests/policies/protected-path.test.ts` | 跟随 `executionBoundaryV1`；production 缺 gate 时拒绝写 |
 | 1B.6 | 1B.1、1B.5、`D-09:CLOSED` | `src/app/workspace/worktree-controller.ts`、`change-handoff.ts`、真实 Git repo E2E | `bun test tests/workspace/worktree-controller.test.ts` | `worktreeControllerV1=false`；后台/并发 writer 随之关闭 |
 | 1B.7 | 1B.1、1B.4–1B.6 | `src/app/release/execution-status.ts`、CLI/TUI composition/status、`tests/sandbox/status-projection.test.ts`、TUI scenario | `bun test tests/sandbox/status-projection.test.ts tests/tui-system/scenarios/sandbox-mode.test.ts` | 状态 UI 可回退，但 production admission 不可绕过 |
-| 1B.8 | 1B.1、1B.4、1B.5、`T:1A:1A.6` | `src/core/mcp/supervisor.ts`、`manager.ts`、`runtime-provider.ts`、`src/app/tui/hooks/useMcpController.ts`、transport boundary/concurrency tests | `bun test tests/mcp-supervisor.test.ts tests/mcp-manager.test.ts tests/mcp-transport-boundary.test.ts tests/mcp-transport-boundary-concurrency.test.ts` | conformance 前 limited 排除 local stdio MCP；HTTP MCP enforcement 不可回退为环境代理 |
+| 1B.8 | 1B.1、1B.4、1B.5、`T:1A:1A.6` | `src/core/mcp/supervisor.ts`、`manager.ts`、`runtime-provider.ts`、`src/app/tui/hooks/use-mcp-controller.ts`、transport boundary/concurrency tests | `bun test tests/mcp-supervisor.test.ts tests/mcp-manager.test.ts tests/mcp-transport-boundary.test.ts tests/mcp-transport-boundary-concurrency.test.ts` | conformance 前 limited 排除 local stdio MCP；HTTP MCP enforcement 不可回退为环境代理 |
 | 1B.9 | 1B.2–1B.8、`T:2A:2A.0` | `scripts/release/execution-boundary-smoke.ts`、platform/adversarial/parallel-batch matrix、artifact workflows；唯一产生 `MS:1B-DONE` | `bun run release:smoke`；声明支持组合 native conformance | 任一 bypass 关闭对应 platform/capability |
 
 ### Task 1B.0：平台 backend 可行性与支持矩阵
@@ -349,7 +349,7 @@ Runtime/MCP/Skill 前失败。
 - `src/core/mcp/supervisor.ts`
 - `src/core/mcp/manager.ts`
 - `src/core/mcp/runtime-provider.ts`
-- `src/app/tui/hooks/useMcpController.ts`
+- `src/app/tui/hooks/use-mcp-controller.ts`
 - `tests/mcp-transport-boundary.test.ts`
 - `tests/mcp-supervisor.test.ts`
 - `tests/mcp-manager.test.ts`

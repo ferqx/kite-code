@@ -1151,6 +1151,7 @@ try {
   await openChild(original.child.carrierId!, true);
   await screenshot('07-child-terminal');
   await returnFromChild();
+  await page.getByText(livePermissionExpected.main.finalReply, { exact: true }).waitFor();
   await visibleMode('full');
   await screenshot('08-root-terminal');
   const network = await app.evaluate(() => {

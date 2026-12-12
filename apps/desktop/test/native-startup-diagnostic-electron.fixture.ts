@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { existsSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
+import { nativeRootPage } from './native-root-page.fixture';
 
 const [candidate, home, control, database] = process.argv.slice(2) as [
   string,
@@ -35,7 +36,7 @@ try {
     timeout: 10000,
   });
   observe('launch_end');
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 10000);
   observe('window');
   page.setDefaultTimeout(10000);
   const save = page.getByRole('button', { name: '保存诊断', exact: true });
@@ -119,7 +120,7 @@ try {
   observe('retry_begin');
   await page.getByRole('button', { name: '重新尝试', exact: true }).click();
   observe('retry_clicked');
-  await page.locator('.session-header').waitFor();
+  await page.getByRole('textbox', { name: '新对话草稿', exact: true, disabled: false }).waitFor();
   observe('ready');
   assert.equal(await page.locator('main[aria-label="kite 启动页"]').count(), 0);
   assert.deepEqual(await page.evaluate(() => window.kiteNative!.startupStatus!()), {

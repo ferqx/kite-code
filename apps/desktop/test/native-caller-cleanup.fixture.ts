@@ -133,7 +133,12 @@ export async function cleanupNativeCaller(
       signals.push({ pid: identity.pid, signal: 9 });
     }
   const stopped = Date.now() + 5000;
-  while (observed.some((identity) => observation.present(identity)) && Date.now() < stopped)
+  // A helper can appear after the initial snapshot and exit with its parent.
+  // Wait for its row to disappear, but only signal identities verified above.
+  while (
+    Date.now() < stopped &&
+    (observed.some((identity) => observation.present(identity)) || rows().some(related))
+  )
     await Bun.sleep(20);
   const remaining = observed.filter((identity) => observation.present(identity));
   const remainingRows = rows().filter(related);

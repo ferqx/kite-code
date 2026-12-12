@@ -103,8 +103,8 @@ async function qualify(terminal: string, combined: string, desktop: string) {
       }
       const reply = replies[calls.length];
       calls.push(task);
-      const frame = (delta: object, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'split', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: object, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'split', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         `${frame({ content: reply }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
         {

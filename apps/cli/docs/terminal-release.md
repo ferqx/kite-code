@@ -161,7 +161,7 @@ B仅修改manifest版本标签，TUI仅help/version；此工具即使通过也�
 
 [ConPTY driver](../../../tests/fixtures/unified-agent/windows-installed-tui-pty-driver.ts)由 [PTY owner](../../../tests/fixtures/unified-agent/windows-installed-tui-pty.ts)通过创建前原 Windows Job 启动，再执行真实 80×24 `Bun.Terminal`。原成员 HANDLE／FILETIME／映像核 TUI／Service 和注册 Native 前门归属，数字 PID 只定位已证成员；普通退出须产品／PTY exit0、全部有序输出和 EOF、原 Job0／wait／strict Close 且未请求 Terminate，强制收尾不计成功。各模式独立 120 秒、每 PTY 30 秒、写操作最多 10 秒，失败保首次错误和原 owner。
 
-运行命令为 `bun run tests/fixtures/unified-agent/windows-installed-tui.qualification.ts --terminal=<absolute-terminal> --native=<absolute-native>`；workflow 在双方完整 build／verify／smoke 后强制执行，守卫拒绝删步骤、错候选／平台、过滤、忽略失败和顺序错误。最后 Native 撤登记恢复独立前门，两者卸载保原 Store／配置／九份 TUI 私有数据。该链未切换两个真实代码候选，不代跨代码、Shell／MCP、完整恢复发布窗口、RSS／全资源或阶段门禁。当前 macOS 仅完成源码／CI／适用原测试，Win/Linux 实机按用户安排交后续 GitHub Actions；[持久取舍](../../../.agents/notes/proposed/testing/2026-10-11-windows-installed-tui-caller.md)与 [准确证据](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11windows-installed-tui-私有持久化与正式调用者)保资格未闭合。
+运行命令为 `bun run tests/fixtures/unified-agent/windows-installed-tui.qualification.ts --terminal=<absolute-terminal> --native=<absolute-native>`；workflow 在双方完整 build／verify／smoke 后强制执行，守卫拒绝删步骤、错候选／平台、过滤、忽略失败和顺序错误。最后 Native 撤登记恢复独立前门，两者卸载保原 Store／配置／九份 TUI 私有数据。该链未切换两个真实代码候选，不代跨代码、Shell／MCP、完整恢复发布窗口、RSS／全资源或阶段门禁。当前 macOS 仅完成源码／CI／适用原测试，Win/Linux 实机按用户安排交后续 GitHub Actions；[持久取舍](../../../.agents/notes/proposed/testing/2026-10-11-windows-installed-tui-caller.md)与 [准确证据](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11windows-installed-tui-私有持久化与正式调用者)保资格未闭合。
 
 ## Windows 真实代码升级与冷回退调用者
 
@@ -171,7 +171,7 @@ B仅修改manifest版本标签，TUI仅help/version；此工具即使通过也�
 
 [Terminal 链](../../../tests/fixtures/unified-agent/windows-terminal-cross-version.qualification.ts)从稳定 `kite.exe` 执行 A 原任务，原 A paired CLI／Service 和使用锁仍 live 时选择 B，正常退出后 B 读取原历史并明确继续，再冷回退 A 读取 B、继续原会话，最终 B 冷读全部三任务。B 的352041 UTF-8字节完整 Unicode 正文必须实际进入回退后 A 的新 Provider 请求。各自安装候选的公开 Runtime 读取普通完整短正文及 sealed 长正文，核原 Store／Command／Run／Execution、完整 body／bytes／hash／出处及 readonly 游标；正式 `context read` 核完整原消息身份，不冒称该页面打印 sealed 全文。冷读零模型重放，指针切换不恢复数据；原 Job／HANDLE／FILETIME核进程，成功必须实际 exit0、双流 EOF、自然 Job0／未 Terminate、严格 Close、所有候选 EX及唯一卸载保原 DB／config。
 
-执行 `bun run tests/fixtures/unified-agent/windows-cross-version.qualification.ts --terminal=<absolute-terminal> --native=<absolute-native>`；统一绝对期限1140000ms，分别保物化180秒、Terminal360秒／每命令30秒、Native基础420秒和维护180秒，并包含收尾。原同代码安装120秒、TUI及POSIX调用者／预算／断言保持；原 CI 步骤位于三条 Windows caller 之后，曾核准确双输入、六个无条件 build／verify／smoke、真实 Windows matrix／MSVC 和顺序。当前源码与macOS读取验证不授Windows原生资格；当前原生安装和回退按 [发布门禁](../../../docs/active/release-control.md#winlinux-后续-actions-接线) 验证。Native窗口与维护行为归[Native owner](../../desktop/docs/native-release.md#windows-managed-native-当前实现)，准确证据归[当前进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11windows-真实代码升级与冷回退正式调用者)。
+执行 `bun run tests/fixtures/unified-agent/windows-cross-version.qualification.ts --terminal=<absolute-terminal> --native=<absolute-native>`；统一绝对期限1140000ms，分别保物化180秒、Terminal360秒／每命令30秒、Native基础420秒和维护180秒，并包含收尾。原同代码安装120秒、TUI及POSIX调用者／预算／断言保持；原 CI 步骤位于三条 Windows caller 之后，曾核准确双输入、六个无条件 build／verify／smoke、真实 Windows matrix／MSVC 和顺序。当前源码与macOS读取验证不授Windows原生资格；当前原生安装和回退按 [发布门禁](../../../docs/active/release-control.md#winlinux-后续-actions-接线) 验证。Native窗口与维护行为归[Native owner](../../desktop/docs/native-release.md#windows-managed-native-当前实现)，准确证据归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11windows-真实代码升级与冷回退正式调用者)。
 
 ## 验证边界
 
@@ -183,7 +183,7 @@ macOS arm64 实测新版 Terminal 从归档搬迁后安装、升级、回退并�
 
 同轮对原三个历史 context 的锁输入追加封闭配对：新增 Markdown／PDF 依赖、Radix 清理 patch 和准确 PDF live 脚本；原当前 SHA 仍保留为历史合法配对。163项新增 resolved 条目逐一核对，原 resolved 条目仅有 `highlight.js@10.7.3` 从根移至 `cli-highlight/highlight.js`，其完整 URL／依赖／integrity 保持。当前独有 Radix patch 以独立 `additionalCurrentInputs` 核准确路径和完整 SHA，不伪造旧声明；旧11项输入及 SQL 拒绝边界不放宽。开发依赖镜像仅排除 renderer 所属准确 `.vite`／`.vite-desktop-dev` 真实生成目录，符号链接和其他非链接依赖仍走原守卫。
 
-完整选择器与独立 Service／Daemon 使用[同一 Terminal verifier](../../service/src/runtime-assets.ts)，普通资产完整 SHA 的大小文件分流与多块／短尾拒绝证据归[Service owner](../../service/README.md)。目录、链接、实际引擎与使用锁守卫保持；当前正式入口的分段时钟及完整默认结果归[本轮进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09普通启动完整回归与制品读取)。
+完整选择器与独立 Service／Daemon 使用[同一 Terminal verifier](../../service/src/runtime-assets.ts)，普通资产完整 SHA 的大小文件分流与多块／短尾拒绝证据归[Service owner](../../service/README.md)。目录、链接、实际引擎与使用锁守卫保持；当前正式入口的分段时钟及完整默认结果归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09普通启动完整回归与制品读取)。
 
 原有本机资格为 macOS arm64、Bun 1.4.2；新增 Linux 当前安装链见下节。macOS 实际验证包括：搬迁后删除原输出、独立 HOME/PATH、两个安装入口、固定模型一次实际 Run、SQLite Worker 读回原历史、共享 daemon/TUI PTY、升级/回滚原实例固定、live 使用时拒绝卸载、停止后卸载和独立用户数据保持。测试入口：
 
@@ -212,11 +212,11 @@ macOS arm64 实测新版 Terminal 从归档搬迁后安装、升级、回退并�
 
 两类前驱依赖镜像均不消费开发 renderer 声明的准确缓存目录 `apps/desktop/node_modules/.vite-desktop-dev`，只跳过该路径的真实目录，不清理当前缓存。该路径若为符号链接仍走原映射与逃逸检查，其他非链接依赖仍拒绝，旧 builder 继续核实际依赖闭包。
 
-实际安装前门依次完成 A 任务、升级 B 后新任务、正常停止后回退 A 并冷读 B 的完整正文、A 继续原会话、再切换 B 冷读全部原记录。公共 Client 与各自候选内只读 Store 核同一 Store、原 Command/Run/Model 身份和正文/ref/hash；352041 UTF-8 字节 Unicode 正文也完整进入回退后的新模型请求。冷 GET 不增加模型请求或持久游标，四次启动为不同实例；公开 stop 核准确 PID/startIdentity 已退出、全部安装候选 EX 可取，卸载保留原数据库 inode、完整字节和配置。没有恢复旧数据库。2026-10-11当时的macOS在Service精确来源入口匹配修复后，原完整文件1pass／336条Bun断言／actual0／118.88秒，原360秒整例／30秒命令不变；当时准确输入与结果归[本轮进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11native-完整历史校准与正文解析)。此前126.184秒只保[原输入范围](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10db9-版本切换与安装版维护恢复)，249.85秒结果也只保原冻结组合；原失败和历史阶段完整默认结果归[原进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07terminal-真实代码升级与冷回退)。
+实际安装前门依次完成 A 任务、升级 B 后新任务、正常停止后回退 A 并冷读 B 的完整正文、A 继续原会话、再切换 B 冷读全部原记录。公共 Client 与各自候选内只读 Store 核同一 Store、原 Command/Run/Model 身份和正文/ref/hash；352041 UTF-8 字节 Unicode 正文也完整进入回退后的新模型请求。冷 GET 不增加模型请求或持久游标，四次启动为不同实例；公开 stop 核准确 PID/startIdentity 已退出、全部安装候选 EX 可取，卸载保留原数据库 inode、完整字节和配置。没有恢复旧数据库。2026-10-11当时的macOS在Service精确来源入口匹配修复后，原完整文件1pass／336条Bun断言／actual0／118.88秒，原360秒整例／30秒命令不变；当时准确输入与结果归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11native-完整历史校准与正文解析)。此前126.184秒只保[原输入范围](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10db9-版本切换与安装版维护恢复)，249.85秒结果也只保原冻结组合；原失败和历史阶段完整默认结果归[原进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07terminal-真实代码升级与冷回退)。
 
 原 a2b Terminal 另有独立240秒拒绝整例：当前公共 Runtime 生成真实0002和已完成原历史，经实际安装旧 CLI／旧 Store leaf 核 `store_incompatible`、诊断 `data_unavailable`、原历史拒绝，旧进程正常退出后核EX、原Core／配置bytes与inode、当前完整View／cursor不变；不恢复或复制数据库。
 
-历史跨代码测试曾沿默认 isolated 每文件进程、进程内 concurrency=1 运行，可与其他隔离文件共享槽；构建输出、旧 clone、reader、安装和数据均位于自有临时根。Linux arm64 的历史 1b796 组合沿完整文件通过336条Bun断言，实际0／60.741秒；该结果只适用于当时锁输入与源码。固定 12628a616 的 Linux 兼容组合未取得实测资格。原整例期限为 360 秒，命令期限为 30 秒。准确环境、候选、失败和执行归[本轮进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。release candidate现对macOS/Linux另调用整个跨代码文件，守卫拒绝错误平台、关闭、echo或过滤命令。原生平台CI仍待执行，Windows 安装源码与待验资格归上节。已发布旧样本、断电恢复、平台签名、生产sandbox/exporter、全部平台资格及完整T/E仍未由本机Terminal组合证明。
+历史跨代码测试曾沿默认 isolated 每文件进程、进程内 concurrency=1 运行，可与其他隔离文件共享槽；构建输出、旧 clone、reader、安装和数据均位于自有临时根。Linux arm64 的历史 1b796 组合沿完整文件通过336条Bun断言，实际0／60.741秒；该结果只适用于当时锁输入与源码。固定 12628a616 的 Linux 兼容组合未取得实测资格。原整例期限为 360 秒，命令期限为 30 秒。准确环境、候选、失败和执行归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。release candidate现对macOS/Linux另调用整个跨代码文件，守卫拒绝错误平台、关闭、echo或过滤命令。原生平台CI仍待执行，Windows 安装源码与待验资格归上节。已发布旧样本、断电恢复、平台签名、生产sandbox/exporter、全部平台资格及完整T/E仍未由本机Terminal组合证明。
 
 ## Linux 当前引擎与安装维护链
 
@@ -226,7 +226,7 @@ macOS arm64 实测新版 Terminal 从归档搬迁后安装、升级、回退并�
 
 Linux 分支的[源码外公共 Store reader](../../../tests/fixtures/unified-agent/terminal-bundle-store.ts)由 installed candidate 的 Bun 执行，裸 imports 只解析该候选。两个真实 Worker 交替并发完成 24 次 WAL 写入，再以实际 `bin/kite maintenance backup/inspect/restore/status` 核原 Store、manifest 引擎和源数据库完整字节。恢复生成新 Store，cold readonly 核原 Workspace/Session/Message/Execution、Session owner generation 精确加一且 owner 清空、配置原字节及无残留 restore journal；维护与冷查回不增加原一次模型调用。原最终卸载保数据库和配置断言继续执行。
 
-本机有限结果为 1 pass、2545 条 Bun 断言、84.250 秒，运行于 Apple Silicon Docker Linux VM 中的 x64 仿真环境。它不替代 GitHub-hosted 原生 Ubuntu CI、Native、Windows、已发布 predecessor/T029、真实跨代码组合或完整持续负载。release candidate CI 已在 macOS 和 Linux 调用整个原测试，守卫拒绝 Mac-only、echo 和过滤到零案例；实际执行与原失败归[当前进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-当前-terminal-安装与维护链)。该 Linux 测试环境不接入默认 Shell，普通 Shell 保留宿主执行语义。
+本机有限结果为 1 pass、2545 条 Bun 断言、84.250 秒，运行于 Apple Silicon Docker Linux VM 中的 x64 仿真环境。它不替代 GitHub-hosted 原生 Ubuntu CI、Native、Windows、已发布 predecessor/T029、真实跨代码组合或完整持续负载。release candidate CI 已在 macOS 和 Linux 调用整个原测试，守卫拒绝 Mac-only、echo 和过滤到零案例；实际执行与原失败归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-当前-terminal-安装与维护链)。该 Linux 测试环境不接入默认 Shell，普通 Shell 保留宿主执行语义。
 
 ## 发布引擎与双发行包选择
 

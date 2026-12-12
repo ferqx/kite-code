@@ -116,8 +116,8 @@ test('actual packaged default SDK three scopes seal durable raw digests, indepen
         throw Error(
           `actual_file_recovery_tool_not_advertised:${user}:${requestedTool}:${JSON.stringify(body.tools?.map((tool) => tool.function.name) ?? [])}`,
         );
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: `fixed-${providerBodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: `fixed-${providerBodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         frame(
           call

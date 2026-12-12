@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseSlashCommand } from '../src/tui/hooks/useSlashCommand';
+import { parseSlashCommand } from '../src/tui/hooks/use-slash-command';
 
 describe('parseSlashCommand', () => {
   test('returns null for non-slash input', () => {

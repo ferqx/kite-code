@@ -37,14 +37,14 @@ type ChatMessage = {
 type ChatRequest = { model: string; messages: ChatMessage[]; reasoning_effort?: string };
 
 function reply(index: number) {
-  const frame = (delta: object, finish_reason: string | null = null) =>
+  const frame = (delta: object, finishReason: string | null = null) =>
     'data: ' +
     JSON.stringify({
       id: `fixture-reply-${index}`,
       object: 'chat.completion.chunk',
       created: 1,
       model: providerModel,
-      choices: [{ index: 0, delta, finish_reason }],
+      choices: [{ index: 0, delta, finish_reason: finishReason }],
     }) +
     '\n\n';
   const reason = index === 0 ? firstReason : index === 1 ? secondReason : '';

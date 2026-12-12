@@ -21,4 +21,4 @@ Windows MCP 官方 SDK OAuth 示例已完成浏览器回跳和 PKCE 换码，但
 
 每次更新和删除都有有限额外原生调用；Windows真实65536字节、Unicode及缩小更新与fresh读／删除检查通过。多项原生写入不构成事务，失败保持原 publication unknown；不自动回滚，也不声称跨进程写／删原子化。完整性核对使混合／并发替换不能成为可用材料。所有槽仍属于同一已授权 owned 域，普通引用接口不能访问槽，无账户枚举、文件回退或公开协议版本变化。
 
-实现与必要故障断言归[Windows分段](../../../../packages/agent/src/config/windows-owned-credential.ts)及[回归](../../../../packages/agent/test/isolated/config/windows-owned-credential.test.ts)；客户端流程及其资格限制归[Desktop owner](../../../../apps/desktop/README.md#native-mcp-完整设置)，不从这篇取舍推导系统浏览器或正式安装资格。
+实现与必要故障断言归[Windows分段](../../../../packages/agent/src/config/windows-owned-credential.ts)及[回归](../../../../packages/agent/test/isolated/config/windows-owned-credential.test.ts)；客户端流程及其资格限制归[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)，不从这篇取舍推导系统浏览器或正式安装资格。

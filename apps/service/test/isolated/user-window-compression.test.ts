@@ -67,8 +67,8 @@ for (const mode of ['legacy-1m', 'default-256k', 'explicit-threshold'] as const)
               }
             : { content: 'Understood the current project from the original evidence.' };
         const reason = reading ? 'tool_calls' : 'stop';
-        const frame = (value: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'owned', object: 'chat.completion.chunk', created: 1, model: 'deepseek-v4-flash', choices: [{ index: 0, delta: value, finish_reason }] })}\n\n`;
+        const frame = (value: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'owned', object: 'chat.completion.chunk', created: 1, model: 'deepseek-v4-flash', choices: [{ index: 0, delta: value, finish_reason: finishReason }] })}\n\n`;
         return new Response(`${frame(delta, null)}${frame({}, reason)}data: [DONE]\n\n`, {
           headers: { 'content-type': 'text/event-stream' },
         });

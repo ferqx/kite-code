@@ -1,6 +1,6 @@
 # Kite 桌面端新对话工作树实施方案
 
-适用于 Kite Desktop Native 的全局和项目内「新对话」入口。macOS 已完成真实 Git 与普通开发窗口主流程验收。Windows x64 已接入受管 Job、后台补偿和普通窗口回归，实际 Windows 主机验收仍待运行。Linux 宿主已接入，尚未实机验收。已交付事实与证据见[桌面 owner](../../apps/desktop/README.md#native-新对话准备与首次发送)和[Service owner](../../apps/service/README.md#会话执行工作树)。
+适用于 Kite Desktop Native 的全局和项目内「新对话」入口。macOS 已完成真实 Git 与普通开发窗口主流程验收。Windows x64 已接入受管 Job、后台补偿和普通窗口回归，实际 Windows 主机验收仍待运行。Linux 宿主已接入，尚未实机验收。已交付事实与证据见[桌面 owner](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)和[Service owner](../../apps/service/README.md#会话执行工作树)。
 
 ## 产品交互
 
@@ -57,7 +57,7 @@
 | 1 | 建立持久尝试、私有端口和 Store 准入 | 相同身份的重复请求返回原回执，并发取消与接纳只允许一方提交。首轮只接纳当前获资格的输入。验证会话和消息先于 Git 可读，以及旧会话与普通首发、主体隔离和 Store 迁移。 |
 | 2 | 接通受管 Git、根交接、附件和后台补偿 | 在隔离 HOME 和真实 Git 仓库中验证目录与 HEAD、来源 HEAD 与脏文件、Files、Shell、配置、附件与检查点。逐点中断并重开，核实实际 Git 资源、进程和锁，确认已接纳输入的准确次数。 |
 | 3 | 接通桌面选择器、工具行与恢复 | 普通窗口核对开关两态、起始分支、草稿、输入区停止、结果接管、后台恢复和重发。取消时不出现虚假的回复，真实首条用户消息接管时不重叠或闪现，工具行与阅读位置稳定。 |
-| 4 | 同步交付事实 | 实现后按实际差异更新[桌面手册](../handbook/clients/desktop/README.md)、[首次发送 owner](../../apps/desktop/README.md#native-新对话准备与首次发送)、[Service owner](../../apps/service/README.md#会话执行工作树)及受影响的[跨包根与恢复契约](../active/unified-agent-boundary.md)。归位真实验证记录，再执行 `iteration_complete`。 |
+| 4 | 同步交付事实 | 实现后按实际差异更新[桌面手册](../handbook/clients/desktop/README.md)、[首次发送 owner](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)、[Service owner](../../apps/service/README.md#会话执行工作树)及受影响的[跨包根与恢复契约](../active/unified-agent-boundary.md)。归位真实验证记录，再执行 `iteration_complete`。 |
 
 ### 重点回归
 

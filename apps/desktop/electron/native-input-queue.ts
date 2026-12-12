@@ -190,24 +190,23 @@ export class NativeInputQueue {
           inputs.set(command.id, structuredClone(input));
           bytes += Buffer.byteLength(input.content);
           if (bytes > 3 * 1048576) throw new ClientError('input_queue_too_large');
+          // The default revision marker is recreated by an ordinary send.
+          // Explicit plans and skills cannot be reconstructed from the text.
+          const plainFollowUp = input.kind === 'input.follow_up' && canSteerQueuedFollowUp(input);
           const editable =
             !!input.content.trim() &&
             Buffer.byteLength(input.content) <= 1048576 &&
             !input.images?.length &&
             !input.files?.length &&
-            !(
-              input.kind === 'input.follow_up' &&
-              (input.extensionInputs?.length || input.selectedSkills?.length)
-            );
+            (input.kind !== 'input.follow_up' || plainFollowUp);
           const afterRunId = input.kind === 'input.follow_up' ? input.afterRunId : null;
           const steerable =
-            input.kind === 'input.follow_up' &&
+            plainFollowUp &&
             !!afterRunId &&
             (completed.has(afterRunId) ||
               (afterRunId === active?.id && activeCommand?.kind !== 'context.compression.reset')) &&
             input.contextSelectionId === view.session.contextSelectionId &&
-            !!input.content.trim() &&
-            canSteerQueuedFollowUp(input);
+            !!input.content.trim();
           const guidance =
             input.kind === 'input.steer' &&
             input.queuedInputCommandId &&

@@ -18,4 +18,4 @@ Status: implemented
 
 ## Consequences
 
-Run 终态和最终回复分别到达。聊天中原轮的终态结果和可读历史接管实时进度，已经打开的列表可以继续阅读。同一会话暂时读取失败时保留最后一次已确认的进度。后续 Run 复用同一计划版本时，原轮回看使用原批准和已提交的原步骤修订。产品入口见[计划手册](../../../../docs/handbook/features/planning-and-tasks.md)，实现与验证归[Desktop owner](../../../../apps/desktop/README.md#native-计划入口与完整审核)。
+Run 终态和最终回复分别到达。聊天中原轮的终态结果和可读历史接管实时进度，已经打开的列表可以继续阅读。同一会话暂时读取失败时保留最后一次已确认的进度。后续 Run 复用同一计划版本时，原轮回看使用原批准和已提交的原步骤修订。产品入口见[计划手册](../../../../docs/handbook/features/planning-and-tasks.md)，实现与验证归[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-计划入口与完整审核)。

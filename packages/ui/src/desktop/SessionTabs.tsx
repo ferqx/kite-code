@@ -20,7 +20,7 @@ import { ButtonLabel } from './components/ui/button-label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { RightSidebarCloseButton, SessionDockTitle } from './RightSidebar';
 import { Button } from './ui';
-import { type AddressPopup, useBrowserAddressPopup } from './useBrowserAddressPopup';
+import { type AddressPopup, useBrowserAddressPopup } from './use-browser-address-popup';
 
 export interface SessionBrowserPageProps {
   readonly id: string;

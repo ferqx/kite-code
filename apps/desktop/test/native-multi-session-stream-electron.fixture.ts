@@ -21,6 +21,11 @@ import { exerciseLiveSessionSwitches } from './live-session-switch.fixture';
 import { collectNativeGpuMemory } from './native-gpu-memory.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage, nativeRootWithChild } from './native-root-page.fixture';
+import {
+  countDetachedStreamNodes,
+  readStreamCaches,
+  streamOwner,
+} from './native-stream-cache.fixture';
 
 type ProviderStatus = {
   calls: string[];
@@ -211,7 +216,7 @@ try {
       return;
     }
     const jobs = new Map<number, { id: string; childId: string; marker: string }[]>();
-    const rootWork: { sessionId: string; runId: string; commandId: string }[] = [];
+    const streams: ReturnType<typeof streamOwner>[] = [];
     async function select(index: number) {
       await page.getByRole('button', { name: `Live Root ${index}`, exact: true }).click();
       await page
@@ -235,7 +240,10 @@ try {
               method: 'permission.refresh',
               generation: 1,
             })) as NativeState;
-            const observationId = fresh.selection!.permissions!.observationId;
+            const { observationId, trust, mode } = fresh.selection!.permissions!;
+            // All four roots share the workspace. Rewriting its trust can
+            // invalidate a sibling Shell's authorization before dispatch.
+            if (kind === 'permission.trust' ? trust.trusted : mode.mode === 'full') return;
             try {
               await window.kiteNative!.request(
                 kind === 'permission.trust'
@@ -517,7 +525,8 @@ try {
       );
       const run = observed.selection!.runs.find((row) => row.isActive);
       assert.ok(run);
-      rootWork.push({ sessionId: run.sessionId, runId: run.id, commandId: run.originCommandId });
+      assert.equal(run.sessionId, `root-${index}`);
+      streams.push(streamOwner(`ROOT_${index}`, run));
       const toolRows = observed.selection!.executions.filter(
         (row) => row.kind === 'tool' && row.definitionId === 'task.spawn',
       );
@@ -591,9 +600,8 @@ try {
     const backgroundHealth = await page.evaluate(async () => {
       const readId = crypto.randomUUID(),
         entries: {
-          marker?: string;
           execution: { id: string; status: string };
-          childRun: { status: string; isActive: boolean } | null;
+          childRun: NativeBackgroundPage['entries'][number]['childRun'];
         }[] = [];
       try {
         let result = await window.kiteNative!.request({
@@ -608,10 +616,7 @@ try {
           for (const entry of page.entries)
             entries.push({
               execution: { id: entry.execution.id, status: entry.execution.status },
-              childRun: entry.childRun && {
-                status: entry.childRun.status,
-                isActive: entry.childRun.isActive,
-              },
+              childRun: entry.childRun,
             });
           if (page.complete) return entries;
           result = await window.kiteNative!.request({
@@ -635,6 +640,16 @@ try {
       ),
       JSON.stringify(backgroundHealth),
     );
+    // An inactive child tab can own a retained transcript just like a root.
+    // Bind its marker to the actual spawn and Run before inspecting any DOM.
+    for (const job of [...jobs.values()].flat()) {
+      const run = childHealth.find((row) => row.execution.id === job.id)?.childRun;
+      assert.ok(run);
+      assert.equal(run.sessionId, job.childId);
+      assert.equal(run.originCommandId, `child-start-${job.id}`);
+      streams.push(streamOwner(job.marker, run));
+    }
+    assert.equal(new Set(streams.map((stream) => stream.submission)).size, 16);
     if (mixed)
       assert.equal(
         backgroundHealth.filter(
@@ -661,26 +676,32 @@ try {
         .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
         .fill(`PRIVATE_DRAFT_ROOT_${index}`);
       if (mixed) {
-        // Native's verified built-in adapter uses the product title, rather
-        // than exposing the shell.launch implementation identifier.
+        // exec_command returns a receipt while its attached background Job is live.
+        const executions = observed.selection!.executions;
+        const tool = executions.find((row) => row.definitionId === 'shell.execute');
+        assert.ok(tool && tool.status === 'succeeded');
+        const job = executions.find(
+          (row) => row.definitionId === 'shell.command' && row.parentExecutionId === tool.id,
+        );
+        assert.ok(job && job.status === 'running');
+        const marker = `'ROOT_${index}'`;
         const activity = page
           .locator('.history-panel .conversation')
-          .getByRole('article', { name: '启动后台 Shell · 成功', exact: true });
+          .getByRole('article', { name: '已请求运行 · 执行中', exact: true });
         await activity.waitFor();
         await until(
           () => activity.innerText(),
-          (value) => value.includes(`'ROOT_${index}'`),
+          (value) => value.includes(marker),
           'ordinary transcript renders the actual Shell tool call',
         );
         if (!(await environment.isVisible()))
           await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
+        const task = environment
+          .getByRole('region', { name: '后台 Shell', exact: true })
+          .locator(`li[data-execution-id="${job.id}"]`);
         await until(
-          () =>
-            environment
-              .getByRole('region', { name: '当前运行的 Shell', exact: true })
-              .locator('li')
-              .count(),
-          (count) => count > 0,
+          () => task.innerText(),
+          (value) => value.includes(marker),
           'ordinary environment card renders current running Shell state',
         );
       }
@@ -994,58 +1015,12 @@ try {
           const cacheSummary = await cdp.send('Runtime.callFunctionOn', {
             objectId: cacheObjects.objects.objectId!,
             returnByValue: true,
-            arguments: [{ value: rootWork }],
-            functionDeclaration: `function(rootWork) {
-              const count = node => { const walker = document.createTreeWalker(node, NodeFilter.SHOW_ALL); let n = 1; while (walker.nextNode()) n++; return n; };
-              return this.filter(node => node.classList.contains('conversation-cache-container')).map(node => {
-                const keys = [...node.querySelectorAll('[data-conversation-entry-key]')].map(entry => entry.getAttribute('data-conversation-entry-key'));
-                const roots = rootWork.filter(work => keys.some(key => key.includes(work.runId) || key.includes(work.commandId))).map(work => work.sessionId);
-                const ticks = [...node.querySelectorAll('article.message.assistant .typeset p')].filter(p => /^ROOT_[0-3]_TICK_[0-9]+$/.test(p.textContent) && p.closest('.conversation-cache-container') === node);
-                return { roots, connected: node.isConnected, nodes: count(node), ticks: ticks.map(p => p.textContent), tickNodes: ticks.reduce((total, p) => total + count(p), 0) };
-              });
-            }`,
+            arguments: [{ value: streams }],
+            functionDeclaration: readStreamCaches.toString(),
           });
           await cdp.send('Runtime.releaseObjectGroup', { objectGroup: cacheGroup });
-          const cacheRows = cacheSummary.result.value as {
-            roots: string[];
-            connected: boolean;
-            nodes: number;
-            ticks: string[];
-            tickNodes: number;
-          }[];
-          assert.ok(Array.isArray(cacheRows));
-          assert.ok(
-            cacheRows.length <= 9,
-            'retained portal containers stay within eight inactive plus the active tree',
-          );
-          const cacheRoots = cacheRows.flatMap((row) => row.roots);
-          assert.equal(
-            new Set(cacheRoots).size,
-            cacheRoots.length,
-            'one retained body tree per original root',
-          );
-          assert.ok(cacheRoots.length <= 4);
-          for (const row of cacheRows) {
-            assert.ok(row.roots.length <= 1);
-            if (row.roots.length === 1)
-              assert.ok(
-                row.ticks.length > 0,
-                'owned live root body tick measurement must be present',
-              );
-            assert.equal(
-              new Set(row.ticks).size,
-              row.ticks.length,
-              'cached ticks are not duplicated',
-            );
-            for (const tick of row.ticks)
-              assert.ok(
-                tick.startsWith(`ROOT_${row.roots[0]?.slice(-1)}_TICK_`),
-                `cached tick ${tick} belongs to its original root ${row.roots.join(', ')}`,
-              );
-          }
-          const ownedDetachedTickNodes = cacheRows
-            .filter((row) => !row.connected && row.roots.length === 1)
-            .reduce((total, row) => total + row.tickNodes, 0);
+          const cacheRows = cacheSummary.result.value as ReturnType<typeof readStreamCaches>;
+          const ownedDetachedTickNodes = countDetachedStreamNodes(cacheRows);
           const processRow = execFileSync(
             '/bin/ps',
             ['-p', String(servicePid), '-o', '%cpu=,rss='],
@@ -1392,9 +1367,9 @@ try {
     );
     // Raw DOM is expected to grow with the deliberately appended live Markdown
     // paragraphs. Keep the original 400-node retention allowance after subtracting
-    // the current document and exact unique TICK paragraphs in the documented
-    // detached root caches. Cache chrome, empty/unknown trees and all other
-    // detached nodes still consume the same 400-node structural allowance.
+    // the current document, verified TICK paragraphs in detached root and
+    // child caches and the single newlines between them. All other detached
+    // nodes, including empty trees and controls, consume the same allowance.
     assert.ok(
       settled.structuralRetainedNodes < samples[0]!.structuralRetainedNodes + 400,
       `retained DOM excess grew: raw ${samples[0]!.nodes}→${settled.nodes}, connected ${samples[0]!.connectedNodes}→${settled.connectedNodes}, excess ${samples[0]!.retainedOutsideDocumentNodes}→${settled.retainedOutsideDocumentNodes}`,

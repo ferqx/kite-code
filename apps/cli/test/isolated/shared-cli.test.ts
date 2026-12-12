@@ -315,16 +315,16 @@ nativeTest(
         content: 'New task: hold external',
       });
       await until(() => existsSync(join(f.base, 'entered-other')));
-      const proof_other = await f.proof('other', 'New task: hold external');
-      expect(proof_other.run.isActive).toBe(true);
+      const proofOther = await f.proof('other', 'New task: hold external');
+      expect(proofOther.run.isActive).toBe(true);
       expect(
-        proof_other.tools.find(
+        proofOther.tools.find(
           (execution) => execution.id === readFileSync(join(f.base, 'entered-other'), 'utf8'),
         ),
       ).toMatchObject({
         definitionId: 'fixture.held',
-        runId: proof_other.run.id,
-        originCommandId: proof_other.run.originCommandId,
+        runId: proofOther.run.id,
+        originCommandId: proofOther.run.originCommandId,
       });
       expect(await limit(f.run(f.args('ordinary complete answer', 'cli')))).toBe(0);
       const first = await f.proof('cli', 'ordinary complete answer');
@@ -437,39 +437,39 @@ nativeTest(
         content: 'New task: hold external',
       });
       await until(() => existsSync(join(f.base, 'entered-other')));
-      const proof_other = await f.proof('other', 'New task: hold external');
-      expect(proof_other.run.isActive).toBe(true);
+      const proofOther = await f.proof('other', 'New task: hold external');
+      expect(proofOther.run.isActive).toBe(true);
       expect(
-        proof_other.tools.find(
+        proofOther.tools.find(
           (execution) => execution.id === readFileSync(join(f.base, 'entered-other'), 'utf8'),
         ),
       ).toMatchObject({
         definitionId: 'fixture.held',
-        runId: proof_other.run.id,
-        originCommandId: proof_other.run.originCommandId,
+        runId: proofOther.run.id,
+        originCommandId: proofOther.run.originCommandId,
       });
       const cancel = new AbortController();
       const running = f.run(f.args('New task: hold external', 'cancel-own'), {
         signal: cancel.signal,
       });
       await until(() => existsSync(join(f.base, 'entered-cancel-own')));
-      const proof_cancel_own = await f.proof('cancel-own', 'New task: hold external');
-      expect(proof_cancel_own.run.isActive).toBe(true);
+      const proofCancelOwn = await f.proof('cancel-own', 'New task: hold external');
+      expect(proofCancelOwn.run.isActive).toBe(true);
       expect(
-        proof_cancel_own.tools.find(
+        proofCancelOwn.tools.find(
           (execution) => execution.id === readFileSync(join(f.base, 'entered-cancel-own'), 'utf8'),
         ),
       ).toMatchObject({
         definitionId: 'fixture.held',
-        runId: proof_cancel_own.run.id,
-        originCommandId: proof_cancel_own.run.originCommandId,
+        runId: proofCancelOwn.run.id,
+        originCommandId: proofCancelOwn.run.originCommandId,
       });
       cancel.abort();
       expect(await limit(running)).toBe(130);
       expect(existsSync(join(f.base, 'cancelled-cancel-own'))).toBe(true);
-      expect(await f.client.getRun(proof_cancel_own.run.id)).toMatchObject({
+      expect(await f.client.getRun(proofCancelOwn.run.id)).toMatchObject({
         status: 'cancelled',
-        originCommandId: proof_cancel_own.run.originCommandId,
+        originCommandId: proofCancelOwn.run.originCommandId,
       });
       expect(readFileSync(join(f.base, 'cancelled-cancel-own'), 'utf8')).toBe(
         readFileSync(join(f.base, 'entered-cancel-own'), 'utf8'),
@@ -511,16 +511,16 @@ nativeTest(
       const errors = new Response(child.stderr).text();
       child.stdin.end();
       await until(() => existsSync(join(f.base, 'entered-terminated')));
-      const proof_terminated = await f.proof('terminated', 'New task: hold external');
-      expect(proof_terminated.run.isActive).toBe(true);
+      const proofTerminated = await f.proof('terminated', 'New task: hold external');
+      expect(proofTerminated.run.isActive).toBe(true);
       expect(
-        proof_terminated.tools.find(
+        proofTerminated.tools.find(
           (execution) => execution.id === readFileSync(join(f.base, 'entered-terminated'), 'utf8'),
         ),
       ).toMatchObject({
         definitionId: 'fixture.held',
-        runId: proof_terminated.run.id,
-        originCommandId: proof_terminated.run.originCommandId,
+        runId: proofTerminated.run.id,
+        originCommandId: proofTerminated.run.originCommandId,
       });
       child.kill('SIGTERM');
       expect(await limit(child.exited)).toBe(2);
@@ -531,17 +531,17 @@ nativeTest(
       await f.alive();
       const running = f.run(f.args('New task: hold external', 'network-lost'));
       await until(() => existsSync(join(f.base, 'entered-network-lost')));
-      const proof_network_lost = await f.proof('network-lost', 'New task: hold external');
-      expect(proof_network_lost.run.isActive).toBe(true);
+      const proofNetworkLost = await f.proof('network-lost', 'New task: hold external');
+      expect(proofNetworkLost.run.isActive).toBe(true);
       expect(
-        proof_network_lost.tools.find(
+        proofNetworkLost.tools.find(
           (execution) =>
             execution.id === readFileSync(join(f.base, 'entered-network-lost'), 'utf8'),
         ),
       ).toMatchObject({
         definitionId: 'fixture.held',
-        runId: proof_network_lost.run.id,
-        originCommandId: proof_network_lost.run.originCommandId,
+        runId: proofNetworkLost.run.id,
+        originCommandId: proofNetworkLost.run.originCommandId,
       });
       const calls = readFileSync(join(f.base, 'models'), 'utf8');
       process.kill(f.bootstrap.pid, 'SIGKILL');

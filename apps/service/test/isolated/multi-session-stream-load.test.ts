@@ -38,10 +38,10 @@ function provider() {
       const isChild = body.model === 'load-child';
       const childIndex = text.match(/child-index-(\d+)/)?.[1];
       const label = isChild ? `root-${root}-child-${childIndex}` : `root-${root}`;
-      const chunk = (delta: unknown, finish_reason: string | null = null) =>
-        `data: ${JSON.stringify({ id: label, object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const chunk = (delta: unknown, finishReason: string | null = null) =>
+        `data: ${JSON.stringify({ id: label, object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       if (!isChild && !body.messages.some((message) => message.role === 'tool')) {
-        const tool_calls = Array.from({ length: 3 }, (_, index) => ({
+        const toolCalls = Array.from({ length: 3 }, (_, index) => ({
           index,
           id: `task-${root}-${index}`,
           type: 'function',
@@ -54,7 +54,7 @@ function provider() {
           },
         }));
         return new Response(
-          `${chunk({ role: 'assistant', tool_calls })}${chunk({}, 'tool_calls')}data: [DONE]\n\n`,
+          `${chunk({ role: 'assistant', tool_calls: toolCalls })}${chunk({}, 'tool_calls')}data: [DONE]\n\n`,
           { headers: { 'content-type': 'text/event-stream' } },
         );
       }

@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-思维链依据原模型阶段、当前 Interaction 与工具事实更新原标题和思考行。需要用户处理的等待优先于执行和思考，失去确认时撤下活动提示。结束摘要只使用明确允许的动作短语，沿原步骤顺序去重。前后台 Shell 共享实际执行结算的口径，MCP 只收录原远端工具调用。创建子 Agent 和计划审阅使用独立消息行，其余可见子 Agent 工具保留在链内供阅读。具体显示规则归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)，实现与验证归[Desktop owner](../../../../apps/desktop/README.md#原工具过程与结果阅读)。
+思维链依据原模型阶段、当前 Interaction 与工具事实更新原标题和思考行。需要用户处理的等待优先于执行和思考，失去确认时撤下活动提示。结束摘要只使用明确允许的动作短语，沿原步骤顺序去重。前后台 Shell 共享实际执行结算的口径，MCP 只收录原远端工具调用。创建子 Agent 和计划审阅使用独立消息行，其余可见子 Agent 工具保留在链内供阅读。具体显示规则归[桌面手册](../../../../docs/handbook/clients/desktop/README.md)，实现与验证归[Desktop owner](../../../../apps/desktop/docs/conversation.md#原工具过程与结果阅读)。
 
 本决定替代[连续工具聚合](../bug-fix/2026-10-25-native-contiguous-tool-aggregation.md)中 Native 主会话 Trace 的默认汇总与状态规则。原稳定身份、读写范围、结果核验与开合交接继续适用。
 

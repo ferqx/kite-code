@@ -127,6 +127,8 @@ export interface Message {
   readonly failure?: {
     readonly summary: string;
     readonly reasonCode?: string;
+    /** Shown only in the reading that observed the failure, never on cache replay. */
+    readonly readingOnly?: true;
     readonly outcome?: {
       readonly status:
         | 'completed'

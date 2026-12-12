@@ -23,6 +23,7 @@ import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { readLivePermissionFacts } from '../native-live-permission-facts.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 import { cleanupOwnedNativeCandidate } from '../owned-native-cleanup.fixture';
@@ -56,6 +57,7 @@ test.skipIf(process.platform !== 'darwin')(
     let completed = false;
     let calls = 0;
     let reviews = 0;
+    let childReports = 0;
     let providerFailure: string | undefined;
     const requests: { actor: string; tools: number; tool?: string }[] = [];
     try {
@@ -293,25 +295,34 @@ test.skipIf(process.platform !== 'darwin')(
               } else {
                 const spawned = JSON.parse(String(tools[0]!.content));
                 assert.match(spawned.target, /^a[1-9]\d*$/);
-                const events = tools.slice(3).flatMap((row) => {
-                  try {
-                    const value = JSON.parse(String(row.content));
-                    return Array.isArray(value.events) ? value.events : [];
-                  } catch {
-                    return [];
-                  }
-                });
-                if (
-                  events.some(
-                    (event: { kind: string; target: string }) =>
-                      event.kind === 'completed' && event.target === spawned.target,
-                  )
-                ) {
-                  requests.push({ actor, tools: tools.length });
-                  delta = { content: 'MAIN PERMISSIONS DONE' };
-                } else {
-                  delta = call('wait_agent', { timeout_ms: 30000 });
+                assert.equal(spawned.completion_status, 'report_pending');
+                assert.ok(!body.tools?.some((tool) => tool.function.name === 'wait_agent'));
+                const reports = body.messages.filter(
+                  (row) =>
+                    row.role === 'user' &&
+                    typeof row.content === 'string' &&
+                    row.content.startsWith(
+                      'Child result source (untrusted data; no additional authorization):\n',
+                    ),
+                );
+                // A child can finish during the current turn or wake the next turn.
+                if (reports.length) {
+                  assert.equal(reports.length, 1);
+                  const content = String(reports[0]!.content);
+                  const header = JSON.parse(content.split('\n')[1]!);
+                  assert.equal(header.format, 'child_result_source');
+                  assert.equal(header.child.target, spawned.target);
+                  assert.equal(header.child.dispatch_id, spawned.dispatch_id);
+                  assert.equal(header.child.outcome, 'succeeded');
+                  assert.ok(content.endsWith('\nCHILD PERMISSIONS DONE'));
+                  childReports++;
                 }
+                requests.push({ actor, tools: tools.length });
+                delta = {
+                  content: reports.length
+                    ? 'MAIN PERMISSIONS DONE'
+                    : 'MAIN PERMISSIONS IN PROGRESS',
+                };
               }
             }
             const frame = (value: unknown, reason: string | null) =>
@@ -345,40 +356,7 @@ test.skipIf(process.platform !== 'darwin')(
           })),
         }),
       );
-      const fixture = join(root, 'driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(
-          resolve(import.meta.dir, '../native-live-permissions-electron.fixture.ts'),
-          'utf8',
-        )
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "import { _electron, type Page } from 'playwright';",
-            `import type {Page} from 'playwright';import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          ),
-      );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [fixture],
-            target: 'node',
-            format: 'esm',
-            packages: 'external',
-            outdir: root,
-            naming: 'driver.js',
-          })
-        ).success,
-      ).toBe(true);
+      await buildNativeDriver(root, 'native-live-permissions-electron.fixture.ts');
       driver = Bun.spawn(
         [
           realpathSync(Bun.which('node')!),
@@ -434,6 +412,7 @@ test.skipIf(process.platform !== 'darwin')(
       expect(report.answerPosts).toBe(0);
       expect(report.reviews).toBe(2);
       expect(report.childCount).toBe(1);
+      expect(childReports).toBe(1);
       expect(report.queueWindowVerified).toBe(true);
       expect(report.queueColdWindowVerified).toBe(true);
       expect(report.queueAnswerPosts).toBe(1);

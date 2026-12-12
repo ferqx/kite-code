@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { AgentClient, McpSourceIdentity, McpSourceItem } from '@kite-ai/client';
+import { decodeNativeRequest } from '../../electron/decode-native-request';
 import { mcpSha } from '../../electron/mcp-journal';
 import { NativeMcpSettings } from '../../electron/mcp-settings';
 import type { NativeWorkspaceMcpRequest } from '../../src/mcp-bridge';
@@ -32,7 +33,7 @@ function source(
   enabled = true,
 ): McpSourceItem {
   return {
-    id: 'mcp-' + mcpSha(JSON.stringify({ name })),
+    id: `mcp-${mcpSha(JSON.stringify({ name }))}`,
     name,
     source: identity,
     rawEntryDigest: digest,
@@ -108,11 +109,10 @@ function fixture(hold?: () => Promise<void>) {
   };
 }
 
-test('workspace MCP request is closed and cannot carry write or source credentials', () => {
-  expect(isNativeSettingsRequest(request)).toBe(true);
-  expect(isNativeSettingsRequest({ ...request, workspaceId: undefined })).toBe(false);
-  expect(isNativeSettingsRequest({ ...request, operation: 'remove' })).toBe(false);
-  expect(isNativeSettingsRequest({ ...request, serverId: 'server' })).toBe(false);
+test('the root accepts only a scoped workspace MCP read without write or source credentials', () => {
+  expect(decodeNativeRequest(request)).toEqual(request);
+  for (const extra of [{ workspaceId: undefined }, { operation: 'remove' }, { serverId: 'server' }])
+    expect(() => decodeNativeRequest({ ...request, ...extra })).toThrow('invalid_native_request');
 });
 test('Main exposes only selected custom workspace names and configuration status', async () => {
   const f = fixture();
@@ -156,17 +156,10 @@ test('an in-flight result cannot cross selection boundaries', async () => {
   await expect(result).rejects.toThrow('native_selection_changed');
 });
 
-test('Main workspace MCP facts survive the Settings host and preload reply gate without leaking source data', async () => {
+test('the Settings window accepts neither workspace MCP requests nor their results', async () => {
+  expect(isNativeSettingsRequest(request)).toBe(false);
   const facts = await fixture().mcp.workspaceDirectory(request);
   const reply = (value: unknown) => isNativeSettingsReply(structuredClone({ ok: true, value }));
-  expect(reply(facts)).toBe(true);
-  expect(reply({ ...facts, sources: [] })).toBe(true);
-  expect(reply({ ...facts, expectedReadSet: { scopeDigest: digest } })).toBe(false);
-  expect(
-    reply({ ...facts, directoryScope: { ...facts.directoryScope, sessionId: undefined } }),
-  ).toBe(false);
-  expect(
-    reply({ ...facts, sources: [{ ...facts.sources[0], url: 'https://fixture.example/mcp' }] }),
-  ).toBe(false);
-  expect(reply({ ...facts, sources: [{ ...facts.sources[0], state: 'connected' }] })).toBe(false);
+  expect(reply(facts)).toBe(false);
+  expect(reply({ ...facts, sources: [] })).toBe(false);
 });

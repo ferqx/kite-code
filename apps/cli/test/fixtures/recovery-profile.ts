@@ -36,12 +36,20 @@ export async function untilRecovery(check: () => Promise<boolean>) {
   }
 }
 
+export type RecoveryFixtureHost = {
+  root: string;
+  profile: ReturnType<typeof selectProfile>;
+  artifact: CLIServiceArtifact;
+  userConfiguration: ReturnType<typeof ownedUserConfiguration>;
+};
+
 /** Explicit task-review checker, actual compatible SDK/Auto card, SIGKILL and owned SQLite. */
 export async function recoveryProfile(
   options: {
     holdModelSessionId?: string;
     holdModelCommandId?: string;
     completeModelSessionId?: string;
+    beforeWork?: (host: RecoveryFixtureHost) => Promise<void>;
   } = {},
 ) {
   const root = temporaryDirectory('kite-client-recovery-'),
@@ -98,8 +106,8 @@ export async function recoveryProfile(
             if (typeof human !== 'string') throw Error('original_recovery_work_missing');
             if (row?.session_id === options.completeModelSessionId) {
               // Plain caller completion is independent of the original Files recovery approval.
-              const frame = (delta: unknown, finish_reason: string | null) =>
-                `data: ${JSON.stringify({ id: 'completed-caller', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+              const frame = (delta: unknown, finishReason: string | null) =>
+                `data: ${JSON.stringify({ id: 'completed-caller', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
               return new Response(
                 `${frame({ content: 'ORIGINAL_CALLER_DONE' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
                 { headers: { 'content-type': 'text/event-stream' } },
@@ -312,6 +320,9 @@ function configure(startup, context) {
         .store_id !== storeId
     )
       throw Error('recovery_observer_store_changed');
+    // A second, already running observer can exercise manual recovery after the owner exits.
+    if (options.beforeWork)
+      await options.beforeWork({ root, profile, artifact, userConfiguration });
     await client.startRun('s', {
       kind: 'run.start',
       expectedStoreId: storeId,

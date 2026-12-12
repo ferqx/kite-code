@@ -1,10 +1,8 @@
 # 开发入口
 
-产品预期由[产品手册](../handbook/README.md)和用户确认需求定义；实现与运行证据说明当前交付范围。[通用 Agent V1.3](../plans/unified-agent-refactor-v1.md)仍在实施，37 项能力和三平台资格见[进度证据](../plans/unified-agent-refactor-v1-progress.md)。当前根正式入口、默认测试与 CI 已选择以下精确十个 workspace；入口切换不表示整个 §35 已完成。
+[产品手册](../handbook/README.md)与用户确认的需求定义预期。根构建、默认测试与 CI 使用[十个正式 workspace](../../scripts/runtime-workspaces.ts)。[通用 Agent 方案](../plans/unified-agent-refactor-v1.md)的开发交付范围和仍未通过的发布门禁见[验证边界](../plans/unified-agent-refactor-v1-progress.md)。
 
-2026-10-26 已删除其余旧架构 workspace；仅保留 `apps/kite-cli` 的历史源码，且其运行依赖闭包已移除。当前构建、测试与正式入口仍只选择以下十 workspace，删除决定见[取舍](../../.agents/notes/implemented/architecture/2026-10-26-remove-legacy-modules-retain-kite-cli.md)。旧源码删除不代替现有平台、资源、恢复或发布门禁。
-
-`native/` 的独立原生后端与观测资产，以及通用发布、运维和测试基础设施不属于旧 workspace 删除范围。保留范围与通用 helper 的 owner 迁移见上述删除决定；源码保留不表示已接入新 Runtime 或取得平台资格。
+`apps/` 放客户端和本机服务，`packages/` 放共用协议、执行与界面。`native/` 放原生后端，`scripts/` 放构建、检查和发布工具，`tests/` 放跨包测试和共享夹具。单包回归放在对应 workspace 的 `test/` 下。保留的历史源码 [apps/kite-cli](../../apps/kite-cli/README.md) 已无运行依赖，当前命令行入口在 [apps/cli](../../apps/cli/README.md)。[保留范围与原因](../../.agents/notes/implemented/architecture/2026-10-26-remove-legacy-modules-retain-kite-cli.md)
 
 ## 当前模块与职责
 
@@ -22,6 +20,14 @@
 | [Web](../../apps/web/README.md) | 只读浏览器与敏感内容二次确认 |
 
 运行、默认测试和真实 PTY 命令见[本地开发](local-development.md)与[测试体系](../../tests/README.md)。源码运行默认选择已构建 Terminal 候选；显式 `cli:dev`、`tui:dev`、`web:dev` 使用独立 development profile。发行和安装归[发布边界](../active/release-control.md)、[Terminal owner](../../apps/cli/docs/terminal-release.md)与[Native owner](../../apps/desktop/docs/native-release.md)。
+
+## 源码组织与命名
+
+先找上表中的模块，再从对应 README 进入源码和测试。公开入口负责装配和导出，在相邻目录按职责维护实现。例如 [Runtime](../../packages/agent/src/runtime.ts) 的命令分派在 [runtime/commands.ts](../../packages/agent/src/runtime/commands.ts)。[大套件](../../tests/README.md#用例结构)在原测试入口组织夹具和分组。
+
+- [Biome](../../biome.json) 检查 JS 和 TS 命名。文件使用 `kebab-case`，JSX 和 TSX 组件可以用 `PascalCase`。函数、参数和局部变量用 `camelCase`，类型和组件用 `PascalCase`，常量可用 `CONSTANT_CASE`。外部字段、协议键和自动生成的 API 保留原拼写。
+- `bun run lint` 同时执行命名和[行数检查](../../scripts/check-source-size.ts)。单个文本文件最多 2,000 行，包含测试、文档和生成接口。二进制文件与包管理器维护的 `bun.lock`、`Cargo.lock` 除外。按职责拆分源文件，生成物从对应生成器调整。
+- `bun run check:source-size` 覆盖 Git 已跟踪和未忽略的新文件。`bun run check:source-size --staged` 只读本次暂存快照。提交钩子检查暂存内容，CI 检查全仓。
 
 ## 从产品问题进入实现
 

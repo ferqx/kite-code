@@ -7,7 +7,7 @@ import {
   type TerminalFocusOutput,
   TerminalFocusStore,
 } from '#kite-cli/tui/hooks/terminal-focus-store';
-import { useTerminalFocus } from '#kite-cli/tui/hooks/useTerminalFocus';
+import { useTerminalFocus } from '#kite-cli/tui/hooks/use-terminal-focus';
 
 describe('TerminalFocusStore', () => {
   test('identifies complete and Ink-stripped DEC focus reports only', () => {

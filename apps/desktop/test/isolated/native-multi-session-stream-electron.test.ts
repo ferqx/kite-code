@@ -23,8 +23,14 @@ import {
 } from '../../../service/test/isolated/multi-session-shell-load.shared';
 import { buildNativeDesktop } from '../../scripts/build-native';
 import { liveSwitchDelta, liveSwitchReply } from '../live-session-switch.fixture';
+import { buildNativeDriver } from '../native-driver-build.fixture';
 import { NativeMemoryCensus } from '../native-memory-census.fixture';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
+import {
+  countDetachedStreamNodes,
+  readStreamCaches,
+  streamOwner,
+} from '../native-stream-cache.fixture';
 
 const require = createRequire(import.meta.url);
 // Test-host inputs only: neither value is forwarded to a normal desktop build.
@@ -98,7 +104,7 @@ globalThis.fetch = Object.assign(async (...args) => {
 }, { preconnect: originalFetch.preconnect });
 `;
 
-const revealCostInstrumentation = String.raw`
+const revealCostInstrumentation = `
 (() => {
   const metrics = globalThis.multiRevealCosts = {};
   const record = (name, start) => {
@@ -157,6 +163,49 @@ const revealCostInstrumentation = String.raw`
   } });
 })();
 `;
+
+test('detached stream accounting checks the original child Run and excludes only its unique paragraphs', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM();
+  try {
+    const child = streamOwner('CHILD_1_2', {
+      id: 'run',
+      originStoreId: 'store',
+      sessionId: 'child',
+      originCommandId: 'child-start-job',
+    });
+    const node = dom.window.document.createElement('div');
+    node.className = 'conversation-cache-container';
+    node.innerHTML =
+      '<article class="message assistant"><div class="typeset"><p>CHILD_1_2_TICK_1</p><p>Other text</p></div></article>';
+    const measure = (...nodes: HTMLDivElement[]) =>
+      countDetachedStreamNodes(readStreamCaches.call(nodes, [child]));
+    const row = node.querySelector('article')!;
+    expect(() => measure(node)).toThrow('foreign tick');
+    row.dataset.conversationEntryKey = child.submission;
+    expect(measure(node)).toBe(2);
+    row.dataset.conversationEntryKey = child.turn;
+    expect(measure(node)).toBe(2);
+    expect(() => measure(node, node)).toThrow('one body tree');
+    dom.window.document.body.append(node);
+    expect(measure(node)).toBe(0);
+    node.remove();
+    const other = node.querySelector('p:last-child')!;
+    const gap = dom.window.document.createTextNode('\n');
+    other.before(gap);
+    expect(measure(node)).toBe(2);
+    other.textContent = 'CHILD_1_2_TICK_2';
+    expect(measure(node)).toBe(5);
+    gap.nodeValue = 'unrelated';
+    expect(measure(node)).toBe(4);
+    other.textContent = 'ROOT_1_TICK_1';
+    expect(() => measure(node)).toThrow('foreign tick');
+    other.textContent = 'CHILD_1_2_TICK_1';
+    expect(() => measure(node)).toThrow('duplicated');
+  } finally {
+    dom.window.close();
+  }
+});
 
 const scenarios = [
   {
@@ -392,7 +441,7 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
             { headers: { 'content-type': 'text/event-stream' } },
           );
         if (switching && !tools) {
-          const tool_calls = ['record', 'missing'].map((file, index) => ({
+          const toolCalls = ['record', 'missing'].map((file, index) => ({
             index,
             id: `${original}-read-${index}`,
             type: 'function',
@@ -409,7 +458,7 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
                 );
                 const sendTools = () => {
                   controller.enqueue(
-                    encode(`${frame({ tool_calls }, 'tool_calls')}data: [DONE]\n\n`),
+                    encode(`${frame({ tool_calls: toolCalls }, 'tool_calls')}data: [DONE]\n\n`),
                   );
                   controller.close();
                 };
@@ -442,6 +491,7 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
                         name: 'exec_command',
                         arguments: JSON.stringify({
                           cmd: shell.shellCommand(original),
+                          background: true,
                           wait_ms: 0,
                         }),
                       },
@@ -504,6 +554,8 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
         configuration.path,
         JSON.stringify({
           modelId: 'fixture',
+          // All four roots share the Service's child slots. Keep three live children per root.
+          ...(!switching && !workerProbeOnly ? { maxSubagents: 12 } : {}),
           models: [
             {
               id: 'fixture',
@@ -584,53 +636,10 @@ await runServiceProcess({ configure: (startup, host) => ({ ...createDefaultProce
         const rendererPath = join(outdir, 'renderer.js');
         writeFileSync(rendererPath, revealCostInstrumentation + readFileSync(rendererPath, 'utf8'));
       }
-      const source = join(root, 'driver.ts'),
-        driverPath = join(root, 'driver.js');
-      writeFileSync(
-        source,
-        readFileSync(
-          resolve(import.meta.dir, '../native-multi-session-stream-electron.fixture.ts'),
-          'utf8',
-        )
-          .replace(
-            "'./live-session-switch.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../live-session-switch.fixture.ts')),
-          )
-          .replace(
-            "'../../../tests/fixtures/loopback-model-environment'",
-            JSON.stringify(
-              resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
-            ),
-          )
-          .replace(
-            "'./native-root-page.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-          )
-          .replace(
-            "'./native-model-selection.fixture'",
-            JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
-          )
-          .replace(
-            "import { _electron } from 'playwright';",
-            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-          )
-          .replace(
-            "from './native-gpu-memory.fixture';",
-            `from ${JSON.stringify(resolve(import.meta.dir, '../native-gpu-memory.fixture.ts'))};`,
-          ),
+      const driverPath = await buildNativeDriver(
+        root,
+        'native-multi-session-stream-electron.fixture.ts',
       );
-      expect(
-        (
-          await Bun.build({
-            entrypoints: [source],
-            target: 'node',
-            format: 'esm',
-            outdir: root,
-            naming: 'driver.js',
-            packages: 'external',
-          })
-        ).success,
-      ).toBe(true);
       directoryLink(
         resolve(import.meta.dir, '../../../../node_modules'),
         join(root, 'node_modules'),

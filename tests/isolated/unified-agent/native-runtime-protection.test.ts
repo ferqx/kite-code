@@ -90,8 +90,8 @@ test.skipIf(process.platform !== 'darwin')(
           const body = (await request.json()) as { messages: Message[] };
           requests.push(body.messages);
           const call = calls[requests.length - 1];
-          const frame = (delta: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: `native-protection-${requests.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const frame = (delta: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: `native-protection-${requests.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           const delta = call
             ? {
                 tool_calls: [

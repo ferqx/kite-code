@@ -4,7 +4,7 @@ Status: proposed
 
 ## Problem
 
-用户希望考虑现有浏览器Cookie导入，以便受管网页沿用指定站点状态。当前手动WebContentsView与Agent受管Chrome分属不同owner，前者是非持久Session，后者使用私有临时Profile。自动复制日常资料会扩大账户权限、混入无关站点，并可能使认证材料进入模型或日志。本轮只交付方案，未读取Cookie、密码或Profile；实际边界归[Desktop owner](../../../../apps/desktop/README.md#agent-浏览器观察与人工操作)。
+用户希望考虑现有浏览器Cookie导入，以便受管网页沿用指定站点状态。当前手动WebContentsView与Agent受管Chrome分属不同owner，前者是非持久Session，后者使用私有临时Profile。自动复制日常资料会扩大账户权限、混入无关站点，并可能使认证材料进入模型或日志。本轮只交付方案，未读取Cookie、密码或Profile；实际边界归[Desktop owner](../../../../apps/desktop/docs/conversation.md#agent-浏览器观察与人工操作)。
 
 ## Proposal
 

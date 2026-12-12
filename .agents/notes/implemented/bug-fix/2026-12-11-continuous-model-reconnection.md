@@ -20,7 +20,7 @@ Runtime 保留首五次的 100 至 1600 毫秒指数退避。随后每次在实�
 
 ## Consequences
 
-暂时性故障持续时，原轮次继续等待和尝试，后续真实请求各自保留执行记录。停止仍能直接中断等待。历史只读恢复每次尝试的身份，无需继续发起请求。运行时和证据入口见 [Agent owner](../../../../packages/agent/README.md) 与 [Desktop owner](../../../../apps/desktop/README.md#普通客户端与测试诊断)。
+暂时性故障持续时，原轮次继续等待和尝试，后续真实请求各自保留执行记录。停止仍能直接中断等待。历史只读恢复每次尝试的身份，无需继续发起请求。运行时和证据入口见 [Agent owner](../../../../packages/agent/README.md) 与 [Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#普通客户端与测试诊断)。
 
 本决定更新了[默认重连决定](2026-11-05-default-model-reconnection.md)中的普通重连上限。原决定的失败分类、净化和重试资格继续适用。
 

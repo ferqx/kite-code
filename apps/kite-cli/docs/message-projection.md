@@ -1,6 +1,6 @@
 # TUI 消息投影与终态
 
-产品预期见[对话展示](../../../docs/handbook/clients/tui/guides/conversation.md)。入口：[事件 reducer](../src/tui/reducers/handleClientEvent.ts)、[Timeline](../src/tui/presentation/timeline.ts)、[状态 reducer](../src/tui/reducers/index.ts)。
+产品预期见[对话展示](../../../docs/handbook/clients/tui/guides/conversation.md)。入口：[事件 reducer](../src/tui/reducers/handle-client-event.ts)、[Timeline](../src/tui/presentation/timeline.ts)、[状态 reducer](../src/tui/reducers/index.ts)。
 
 只消费 accepted client presentation envelope，保留 Session、generation、durability、revision、Run/Task/Turn 与 stream identity。未知或不可安全投影的事实明确 unavailable，不传入 raw Store event 或 any。
 

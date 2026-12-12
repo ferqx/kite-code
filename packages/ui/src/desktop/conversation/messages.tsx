@@ -1,0 +1,961 @@
+import {
+  ArrowDown01Icon,
+  ArrowDown02Icon,
+  Mail01Icon,
+  ReduceParagraphIcon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { useMessageScroller } from '@shadcn/react/message-scroller';
+import {
+  type ComponentProps,
+  createContext,
+  memo,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { useConversationActivity } from '../../conversation-activity';
+import { ChildAgentIcon } from '../ApprovalHeader';
+import { ChildAgentStatusButton } from '../ChildAgentCreationLine';
+import { CodeCopyEligibilityContext } from '../clipboard';
+import { NativeButton } from '../components/ui/button';
+import { Collapsible, CollapsibleTrigger } from '../components/ui/collapsible';
+import { ScrollArea } from '../components/ui/scroll-area';
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from '../components/ui/trace';
+import type { ConversationRowLayout, ConversationScrollAnchor } from '../conversation-window';
+import { DeferredProcessContent } from '../DeferredProcessContent';
+import { cn } from '../lib/utils';
+import { MessageContent } from '../MessageContent';
+import { MessageCopyButton, type MessageCopyRole } from '../MessageCopyButton';
+import { ModelConnection } from '../ModelConnection';
+import { formatMessageTime } from '../message-time';
+import { PromptMarkdown } from '../PromptMarkdown';
+import { statusLabel } from '../status';
+import { childAgentStatusLabels, ToolActivity } from '../ToolActivity';
+import { TurnFailure } from '../TurnFailure';
+import { formatTokenQuantity } from '../token-quantity';
+import type { Message, TurnActivity } from '../types';
+import { Button } from '../ui';
+
+export interface ReadingState {
+  top: number;
+  follow: boolean;
+  expanded: Record<string, boolean>;
+  anchor?: ConversationScrollAnchor;
+  rowLayout?: ConversationRowLayout;
+}
+
+export interface ToolActivityState {
+  aggregate?: boolean;
+  inTrace?: boolean;
+  directTraceDetails?: boolean;
+  traceSummaryTitle?: string;
+  parentDisclosureOpen?: boolean;
+  expanded?: boolean;
+  defaultImageOpen?: boolean;
+  activityId: string;
+  restoredExpanded: ReadonlySet<string>;
+  expandedItems: Readonly<Record<string, boolean>>;
+  onToggle: (open: boolean) => void;
+  onToggleItem: (id: string, open: boolean) => void;
+}
+
+export type RetainedEntry = {
+  facts: readonly unknown[];
+  content: ReactNode;
+  turnStatus?: string;
+  openTurns: string[];
+  traceProcesses: Map<string, boolean>;
+};
+
+export type SharedTurnSummary =
+  | { kind: 'running'; startedAtMs?: number; timerUntilMs?: number; label: string }
+  | { kind: 'elapsed'; duration?: number }
+  | { kind: 'notice'; label: string };
+
+export function sameEntryFacts(before: readonly unknown[], after: readonly unknown[]) {
+  return before.length === after.length && before.every((fact, i) => Object.is(fact, after[i]));
+}
+export function savedMessageSignature(cache: WeakMap<Message, string>, row: Message) {
+  let signature = cache.get(row);
+  if (signature === undefined) {
+    signature = JSON.stringify(row);
+    cache.set(row, signature);
+  }
+  return signature;
+}
+
+/** Only confirmed guidance shares its original Turn's process, including local sending. */
+export function processTurnId(message: Message): string | undefined {
+  if (
+    message.role === 'user' &&
+    (message.inputKind !== 'input.steer' ||
+      message.delivery === 'failed' ||
+      message.delivery === 'unknown')
+  )
+    return undefined;
+  return message.turnId;
+}
+
+export function isNavigationMessage(message: Message) {
+  return (
+    message.role === 'user' && !message.inputKind && !message.agentMessage && !message.agentResult
+  );
+}
+
+export function isTurnFailure(message: Message): boolean {
+  return (
+    message.role === 'system' &&
+    (message.systemKind === 'turn_failure' ||
+      (message.status === 'failed' && message.id === `failure:${message.turnId}`))
+  );
+}
+
+export function isOngoingTurn(activity?: TurnActivity): boolean {
+  return (
+    !!activity &&
+    [
+      'creating_session',
+      'preparing',
+      'queued',
+      'running',
+      'waiting',
+      'cancelling',
+      'recovery_required',
+    ].includes(activity.status)
+  );
+}
+
+export function isLiveTurn(activity?: TurnActivity): boolean {
+  return isOngoingTurn(activity) && !activity?.executionUnconfirmed;
+}
+
+export function isVisibleTool(message: Message): boolean {
+  if (message.role !== 'tool') return false;
+  if (message.presentationOwner) return false;
+  if (message.presentation !== 'hidden') return true;
+  return (
+    message.status === 'failed' ||
+    message.status === 'rejected' ||
+    message.status === 'cancelled' ||
+    message.status === 'unknown'
+  );
+}
+
+export function formatTurnElapsed(milliseconds: number): string {
+  const totalSeconds = Math.floor(milliseconds / 1000);
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (days) return `${days} 天 ${hours} 小时 ${minutes} 分 ${seconds} 秒`;
+  if (hours) return `${hours} 小时 ${minutes} 分 ${seconds} 秒`;
+  if (minutes) return `${minutes} 分 ${seconds} 秒`;
+  return `${seconds} 秒`;
+}
+
+export function turnElapsedMilliseconds(
+  startedAtMs?: number,
+  endedAtMs?: number,
+): number | undefined {
+  if (
+    startedAtMs === undefined ||
+    endedAtMs === undefined ||
+    !Number.isFinite(startedAtMs) ||
+    !Number.isFinite(endedAtMs) ||
+    endedAtMs < startedAtMs
+  )
+    return undefined;
+  return endedAtMs - startedAtMs;
+}
+
+export const runningTurnLabel = '进行中';
+export const agentSummaryTurnLabel = '正在汇总子 Agent 结果';
+
+export function RunningTurnStatus({
+  startedAtMs,
+  timerUntilMs,
+  label = runningTurnLabel,
+}: {
+  startedAtMs?: number;
+  timerUntilMs?: number;
+  label?: string;
+}) {
+  const { readActive } = useConversationActivity();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!readActive || startedAtMs === undefined || !Number.isFinite(startedAtMs)) return;
+    let timeout: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      const elapsed = Math.max(0, current - startedAtMs);
+      if (timerUntilMs === undefined || current < timerUntilMs)
+        timeout = setTimeout(
+          tick,
+          Math.min(1000 - (elapsed % 1000), (timerUntilMs ?? Infinity) - current),
+        );
+    };
+    tick();
+    return () => clearTimeout(timeout);
+  }, [readActive, startedAtMs, timerUntilMs]);
+  const displayedAt = Math.max(
+    startedAtMs ?? now,
+    Math.min(Math.max(now, startedAtMs ?? now) + 1000, timerUntilMs ?? Infinity),
+  );
+  const elapsed = turnElapsedMilliseconds(startedAtMs, displayedAt);
+  return (
+    <span className="agent-turn-status-label agent-turn-running">
+      <span role="status">{label}</span>
+      {elapsed !== undefined && ` ${formatTurnElapsed(elapsed)}`}
+    </span>
+  );
+}
+
+export function TurnElapsed({
+  startedAtMs,
+  finishedAtMs,
+  prefix,
+}: {
+  startedAtMs?: number;
+  finishedAtMs?: number;
+  prefix: string;
+}) {
+  const elapsed = turnElapsedMilliseconds(startedAtMs, finishedAtMs);
+  if (elapsed === undefined) return null;
+  return (
+    <span>
+      {prefix}
+      {formatTurnElapsed(elapsed)}
+    </span>
+  );
+}
+
+export function TurnSummary({
+  label,
+  open,
+  contentIds,
+  children,
+}: {
+  label: string;
+  open: boolean;
+  contentIds?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="agent-turn-summary-row">
+      <CollapsibleTrigger asChild>
+        <Button
+          className="agent-turn-summary"
+          variant="ghost"
+          aria-label={`${label}，${open ? '收起' : '展开'}本轮处理过程`}
+          {...(contentIds ? { 'aria-controls': contentIds } : {})}
+        >
+          {children}
+          <TraceIcon className="agent-turn-chevron" data-icon="inline-end">
+            <HugeiconsIcon icon={ArrowDown01Icon} />
+          </TraceIcon>
+        </Button>
+      </CollapsibleTrigger>
+    </div>
+  );
+}
+
+export function latestReplyStore() {
+  let current: string | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set(next: string | undefined) {
+      if (next === current) return;
+      current = next;
+      for (const notify of listeners) notify();
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+  };
+}
+
+export const LatestReplyContext = createContext<ReturnType<typeof latestReplyStore> | undefined>(
+  undefined,
+);
+const noReplySubscription = () => () => {};
+
+function MessageMetadata({ replyId, children }: { replyId?: string; children: ReactNode }) {
+  const latestReply = useContext(LatestReplyContext);
+  const defaultVisible = () => !!replyId && replyId === latestReply?.get();
+  const visible = useSyncExternalStore(
+    replyId && latestReply ? latestReply.subscribe : noReplySubscription,
+    defaultVisible,
+    defaultVisible,
+  );
+  return (
+    <footer className="message-meta" data-default-visible={visible || undefined}>
+      {children}
+    </footer>
+  );
+}
+
+function AgentNoticeDisclosure({
+  title,
+  heading = title,
+  description,
+  ariaLabel,
+  expanded,
+  renderDetails,
+}: {
+  title: string;
+  heading?: string;
+  description?: string;
+  ariaLabel?: string;
+  expanded: boolean;
+  renderDetails: () => ReactNode;
+}) {
+  const panelId = useId();
+  return (
+    <>
+      <TraceCollapsibleTrigger asChild aria-controls={panelId}>
+        <TraceLine asChild className="tool-activity-summary">
+          <Button variant="ghost" aria-label={ariaLabel} title={title}>
+            <TraceIcon className="tool-activity-marker-icon">
+              <HugeiconsIcon icon={Mail01Icon} />
+            </TraceIcon>
+            <TraceTitle className="tool-label">{heading}</TraceTitle>
+            {description && <TraceDescription>· {description}</TraceDescription>}
+            <TraceIcon className="tool-activity-chevron">
+              <HugeiconsIcon icon={ArrowDown01Icon} />
+            </TraceIcon>
+          </Button>
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <DeferredProcessContent
+        trace
+        id={panelId}
+        className="tool-activity-content"
+        open={expanded}
+        render={renderDetails}
+      />
+    </>
+  );
+}
+
+export function AgentResultNotice({
+  messageId,
+  result,
+  opening,
+  expanded,
+  restoredExpanded,
+  onToggle,
+  onOpenChild,
+}: {
+  messageId: string;
+  result: NonNullable<Message['agentResult']>;
+  opening?: true;
+  expanded: boolean;
+  restoredExpanded: boolean;
+  onToggle: (open: boolean) => void;
+  onOpenChild?: (messageId: string, executionId: string) => void;
+}) {
+  const panelId = useId();
+  const receiptLabel = '报告已接收';
+  const members =
+    result.members &&
+    result.members.length > 1 &&
+    new Set(result.members.map(({ executionId }) => executionId)).size === result.members.length &&
+    result.members.some(
+      (member) =>
+        member.executionId === result.executionId &&
+        member.childSessionId === result.childSessionId &&
+        member.outcome === result.outcome,
+    )
+      ? result.members
+      : undefined;
+  const counts = new Map<string, number>();
+  const positions = new Map<string, number>();
+  for (const { name } of members ?? []) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const children = members?.map((member) => {
+    const { name } = member;
+    if (counts.get(name) === 1) return member;
+    const position = (positions.get(name) ?? 0) + 1;
+    positions.set(name, position);
+    return { ...member, name: `${name || '子 Agent'} #${position}` };
+  });
+  const received = result.outcome !== 'outcome_unknown';
+  const outcomeLabel = childAgentStatusLabels[result.outcome];
+  const heading = children
+    ? children.map(({ name }) => name || '子 Agent').join('、')
+    : result.name || '子 Agent';
+  const child = { ...result, identity: result.identity ?? result.childSessionId };
+  const openingLabel = children
+    ? `${children.length} 项子 Agent 结果已到齐`
+    : result.outcome === 'succeeded'
+      ? '子 Agent 报告已到'
+      : outcomeLabel;
+  const title = opening
+    ? `${heading} · ${openingLabel}`
+    : children
+      ? `${heading} · ${receiptLabel}`
+      : [
+          heading,
+          ...(result.outcome === 'succeeded' ? [] : [outcomeLabel]),
+          ...(received ? [receiptLabel] : []),
+        ].join(' · ');
+  const row = (
+    child: {
+      executionId: string;
+      name: string;
+      identity: string;
+      outcome: NonNullable<Message['agentResult']>['outcome'];
+    },
+    receivedLabel?: string,
+  ) => (
+    <ChildAgentStatusButton
+      key={child.executionId}
+      receiptLabel={receivedLabel}
+      child={{
+        name: child.name || '子 Agent',
+        identity: child.identity,
+        status: child.outcome,
+        onOpen: onOpenChild ? () => onOpenChild(messageId, child.executionId) : undefined,
+      }}
+    />
+  );
+  const article = (
+    <article
+      className={cn(
+        'message tool-activity agent-result',
+        opening ? 'agent-result-opening' : children && 'agent-result-group conversation-trace',
+      )}
+      aria-label={title}
+      data-agent-result-source={result.sourceId}
+      data-agent-result-group={children ? true : undefined}
+      data-agent-result-outcome={children ? undefined : result.outcome}
+      data-message-id={messageId}
+      data-restored-expanded={(opening || children) && restoredExpanded ? true : undefined}
+    >
+      {opening ? (
+        <AgentNoticeDisclosure
+          title={title}
+          heading={heading}
+          description={openingLabel}
+          ariaLabel={title}
+          expanded={expanded}
+          renderDetails={() => (
+            <Trace className="conversation-trace-steps">
+              {(children ?? [child]).map((member) => row(member))}
+            </Trace>
+          )}
+        />
+      ) : children ? (
+        <>
+          <TraceCollapsibleTrigger asChild aria-controls={panelId}>
+            <NativeButton
+              type="button"
+              className="conversation-trace-trigger"
+              aria-label={title}
+              title={title}
+            >
+              <TraceLine className="conversation-trace-line child-agent-creation-line">
+                <span className="child-agent-creation-icons" aria-hidden="true">
+                  {children.map(({ executionId, identity }) => (
+                    <ChildAgentIcon key={executionId} identity={identity} />
+                  ))}
+                </span>
+                <TraceTitle>{heading}</TraceTitle>
+                <TraceDescription>· {receiptLabel}</TraceDescription>
+                <TraceIcon className="conversation-trace-chevron">
+                  <HugeiconsIcon icon={ArrowDown01Icon} />
+                </TraceIcon>
+              </TraceLine>
+            </NativeButton>
+          </TraceCollapsibleTrigger>
+          <DeferredProcessContent
+            trace
+            id={panelId}
+            open={expanded}
+            render={() => (
+              <Trace className="conversation-trace-steps" data-grouped>
+                {children.map((child) => row(child))}
+              </Trace>
+            )}
+          />
+        </>
+      ) : (
+        row(child, received ? receiptLabel : undefined)
+      )}
+    </article>
+  );
+  return opening || children ? (
+    <TraceCollapsible asChild open={expanded} onOpenChange={onToggle}>
+      {article}
+    </TraceCollapsible>
+  ) : (
+    article
+  );
+}
+
+export function AgentMailNotice({
+  message,
+  mail,
+  expanded,
+  restoredExpanded,
+  onToggle,
+  openFile,
+  renderContent,
+}: {
+  message: Message;
+  mail: NonNullable<Message['agentMessage']>;
+  expanded: boolean;
+  restoredExpanded: boolean;
+  onToggle: (open: boolean) => void;
+  openFile?: (path: string) => void;
+  renderContent?: (message: Message, open?: boolean) => ReactNode;
+}) {
+  const title = `${mail.name || '子'} Agent 来信${mail.contentComplete ? '' : ' · 正文未完整读取'}`;
+  return (
+    <TraceCollapsible asChild open={expanded} onOpenChange={onToggle}>
+      <article
+        className="message tool-activity agent-message"
+        aria-label={title}
+        data-agent-message-id={mail.messageId}
+        data-message-id={message.id}
+        data-restored-expanded={restoredExpanded || undefined}
+      >
+        <AgentNoticeDisclosure
+          title={title}
+          expanded={expanded}
+          renderDetails={() => (
+            <section className="agent-message-details" aria-label="来信正文">
+              <CodeCopyEligibilityContext.Provider value={false}>
+                {renderContent
+                  ? renderContent(message, expanded)
+                  : message.text && <MessageContent text={message.text} openFile={openFile} />}
+              </CodeCopyEligibilityContext.Provider>
+            </section>
+          )}
+        />
+      </article>
+    </TraceCollapsible>
+  );
+}
+
+export const MessageItem = memo(function MessageItem({
+  message,
+  expanded,
+  onToggle,
+  openFile,
+  copyText,
+  copyRole,
+  writeClipboardText,
+  showProcess = true,
+  inlineProcess = false,
+  childTools = [],
+  expandedItems = {},
+  restoredExpanded,
+  childDetail,
+  renderContent,
+  renderAttachments,
+  renderActions,
+  showMetadata = true,
+  latestReplyCandidate = false,
+  turnOutputs,
+}: {
+  message: Message;
+  expanded?: boolean;
+  showProcess?: boolean;
+  inlineProcess?: boolean;
+  childTools?: readonly Message[];
+  expandedItems?: Record<string, boolean>;
+  restoredExpanded?: ReadonlySet<string>;
+  onToggle: (id: string, open: boolean) => void;
+  openFile?: (path: string) => void;
+  copyText?: string;
+  copyRole?: MessageCopyRole;
+  writeClipboardText?: (text: string) => Promise<void>;
+  childDetail?: { readonly label: string; readonly onOpen: () => void };
+  renderContent?: (message: Message) => ReactNode;
+  renderAttachments?: (message: Message) => ReactNode;
+  renderActions?: (message: Message) => ReactNode;
+  showMetadata?: boolean;
+  latestReplyCandidate?: boolean;
+  turnOutputs?: ReactNode;
+}) {
+  const [metadataNow, setMetadataNow] = useState(() => Date.now());
+  // Raw model reasoning is never part of the readable transcript.
+  if (message.role === 'thinking') return null;
+  if (message.role === 'tool') return null;
+  if (message.role === 'subagent') {
+    if (!showProcess) return null;
+    const taskId = message.id.startsWith('subagent:')
+      ? message.id.slice('subagent:'.length)
+      : message.id;
+    const childEnded =
+      message.settled &&
+      ['completed', 'failed', 'interrupted', 'cancelled'].includes(message.status ?? '');
+    const steps = (message.steps ?? []).map((step) => {
+      const id = `subagent-step:${step.id}`;
+      const unresolved = childEnded && step.status === 'started';
+      return (
+        <ToolActivity
+          key={id}
+          childProcess
+          messages={[
+            {
+              id,
+              role: 'tool',
+              toolName: step.toolName,
+              title: step.text,
+              arguments: step.arguments,
+              text: step.summary ?? '',
+              settled: unresolved || step.status !== 'started',
+              status: unresolved ? 'unknown' : step.status === 'started' ? 'running' : step.status,
+            },
+          ]}
+          expanded={expandedItems[id]}
+          activityId={id}
+          restoredExpanded={restoredExpanded}
+          onToggle={(open) => onToggle(id, open)}
+          openFile={openFile}
+          renderChildren={() => null}
+        />
+      );
+    });
+    const tools = childTools.map((tool) => (
+      <ToolActivity
+        key={tool.id}
+        childProcess
+        messages={[
+          childEnded &&
+          !tool.settled &&
+          ['creating', 'queued', 'running', 'waiting', 'auto_checking', 'auto_reviewing'].includes(
+            tool.status ?? '',
+          )
+            ? { ...tool, settled: true, status: 'unknown' }
+            : tool,
+        ]}
+        expanded={expandedItems[tool.id]}
+        activityId={tool.id}
+        restoredExpanded={restoredExpanded}
+        onToggle={(open) => onToggle(tool.id, open)}
+        openFile={openFile}
+        renderChildren={() => null}
+      />
+    ));
+    const process = (
+      <ScrollArea
+        key={message.id}
+        className="subagent-process"
+        fade="y"
+        chainScroll
+        viewportClassName="subagent-process-viewport"
+        viewportProps={{
+          role: 'region',
+          tabIndex: 0,
+          'aria-label': `${message.title || '子 Agent'}的工具步骤`,
+        }}
+      >
+        {steps}
+        {tools}
+      </ScrollArea>
+    );
+    // Child prose/results belong to the task result; the parent transcript shows tool activity only.
+    if (inlineProcess) return process;
+    return (
+      <ToolActivity
+        messages={[
+          {
+            ...message,
+            role: 'tool',
+            toolName: 'task',
+            title: '运行子 Agent',
+            arguments: { name: message.title, task_id: taskId },
+            text: '',
+          },
+        ]}
+        expanded={expanded}
+        activityId={message.id}
+        restoredExpanded={restoredExpanded}
+        onToggle={(open) => onToggle(message.id, open)}
+        openFile={openFile}
+        childDetail={childDetail}
+        renderChildren={() => process}
+      />
+    );
+  }
+  if (message.systemKind === 'model_connection')
+    return (
+      <ModelConnection
+        message={message}
+        expanded={expanded}
+        onToggle={(open) => onToggle(message.id, open)}
+        restoredExpanded={restoredExpanded?.has(message.id)}
+      />
+    );
+  if (message.systemKind === 'compaction') {
+    const accounting = message.status === 'completed' ? message.compressionAccounting : undefined;
+    const reductionPercent =
+      accounting && accounting.beforeTokens > accounting.afterTokens
+        ? Math.floor(
+            ((accounting.beforeTokens - accounting.afterTokens) / accounting.beforeTokens) * 100,
+          )
+        : 0;
+    const accountingLabel = accounting
+      ? `估算的上下文 token 数从 ${accounting.beforeTokens} 变为 ${accounting.afterTokens}${
+          reductionPercent > 0 ? `，减少约 ${reductionPercent}%` : ''
+        }`
+      : undefined;
+    return (
+      <article className={`message context-compacted ${message.status ?? ''}`}>
+        <TraceLine
+          className="conversation-trace-line"
+          status={
+            message.status === 'running'
+              ? 'running'
+              : message.status === 'failed'
+                ? 'error'
+                : undefined
+          }
+          role="status"
+        >
+          <TraceIcon>
+            <HugeiconsIcon icon={ReduceParagraphIcon} />
+          </TraceIcon>
+          <TraceTitle
+            className={message.status === 'waiting' ? 'motion-safe:shimmer' : undefined}
+            title={accountingLabel}
+          >
+            {accounting ? (
+              <>
+                <span className="sr-only">已压缩上下文。{accountingLabel}</span>
+                <span className="context-compression-result" aria-hidden="true">
+                  <span>
+                    上下文已压缩至约{' '}
+                    <span className="whitespace-nowrap">
+                      <strong>{formatTokenQuantity(accounting.afterTokens)}</strong> tokens
+                    </span>
+                  </span>
+                  <span className="whitespace-nowrap">
+                    压缩前约 {formatTokenQuantity(accounting.beforeTokens)}
+                  </span>
+                </span>
+              </>
+            ) : (
+              message.title
+            )}
+          </TraceTitle>
+        </TraceLine>
+        {message.status === 'failed' && message.text && <p>{message.text}</p>}
+      </article>
+    );
+  }
+  if (message.systemKind === 'ask')
+    return (
+      <ToolActivity
+        messages={[
+          {
+            ...message,
+            role: 'tool',
+            toolName: 'ask_user',
+            status: message.status ?? (message.settled ? 'completed' : 'waiting'),
+          },
+        ]}
+        expanded={expanded}
+        activityId={message.id}
+        restoredExpanded={restoredExpanded}
+        onToggle={(open) => onToggle(message.id, open)}
+        renderChildren={() => null}
+      />
+    );
+  if (isTurnFailure(message))
+    return (
+      <TurnFailure
+        message={message}
+        expanded={expanded}
+        onToggle={(open) => onToggle(message.id, open)}
+        restoredExpanded={restoredExpanded?.has(message.id)}
+      />
+    );
+  if (message.role === 'system')
+    return (
+      <article className={`message system ${message.status ?? ''}`}>
+        <p>
+          {message.title}
+          {message.status && <span className="message-status">{statusLabel(message.status)}</span>}
+        </p>
+        {message.text && <pre>{message.text}</pre>}
+      </article>
+    );
+  const hasMetadata = showMetadata && (message.role !== 'assistant' || message.settled);
+  const actions = hasMetadata ? renderActions?.(message) : null;
+  const timestamp = hasMetadata ? formatMessageTime(message.createdAtMs, metadataNow) : undefined;
+  return (
+    <article
+      className={cn('message', message.role, message.delivery, {
+        responding: message.role === 'assistant' && !message.settled,
+      })}
+      data-final-reply={message.role === 'assistant' ? Boolean(message.finalReply) : undefined}
+      onPointerEnter={hasMetadata ? () => setMetadataNow(Date.now()) : undefined}
+      onFocus={hasMetadata ? () => setMetadataNow(Date.now()) : undefined}
+      data-input-kind={message.inputKind}
+      data-message-id={message.id}
+      aria-label={message.role === 'user' ? '用户消息' : '助手消息'}
+      tabIndex={-1}
+    >
+      {message.role === 'user' && renderAttachments?.(message)}
+      <CodeCopyEligibilityContext.Provider value={Boolean(copyText)}>
+        {message.role === 'user' ? (
+          <div className="user-message-body">
+            {renderContent ? (
+              renderContent(message)
+            ) : (
+              <>
+                {message.text && <PromptMarkdown text={message.text} openFile={openFile} />}
+                {message.delivery && (
+                  <small
+                    className="delivery-status"
+                    role={message.delivery === 'sending' ? 'status' : 'alert'}
+                  >
+                    {message.delivery === 'sending'
+                      ? '正在发送…'
+                      : message.delivery === 'failed'
+                        ? '发送失败，可在输入框中重试'
+                        : '发送结果待确认，请检查会话状态'}
+                  </small>
+                )}
+              </>
+            )}
+          </div>
+        ) : renderContent ? (
+          renderContent(message)
+        ) : message.role === 'assistant' ? (
+          message.text && (
+            <MessageContent text={message.text} openFile={openFile} streaming={!message.settled} />
+          )
+        ) : (
+          <>
+            <p className="user-text">{message.text}</p>
+            {message.delivery && (
+              <small
+                className="delivery-status"
+                role={message.delivery === 'sending' ? 'status' : 'alert'}
+              >
+                {message.delivery === 'sending'
+                  ? '正在发送…'
+                  : message.delivery === 'failed'
+                    ? '发送失败，可在输入框中重试'
+                    : '发送结果待确认，请检查会话状态'}
+              </small>
+            )}
+          </>
+        )}
+      </CodeCopyEligibilityContext.Provider>
+      {turnOutputs}
+      {hasMetadata && (
+        <MessageMetadata replyId={latestReplyCandidate ? message.id : undefined}>
+          {message.role !== 'assistant' && actions}
+          {copyText !== undefined && (
+            <MessageCopyButton
+              text={copyText}
+              copyRole={copyRole}
+              writeClipboardText={writeClipboardText}
+            />
+          )}
+          {message.role === 'assistant' && actions}
+          {timestamp ? (
+            <time className="message-time" dateTime={timestamp.dateTime} title={timestamp.full}>
+              <span aria-hidden="true">{timestamp.label}</span>
+              <span className="sr-only">{timestamp.full}</span>
+            </time>
+          ) : message.pendingSave ? null : (
+            <span className="message-time" title="没有可核实的消息记录时间">
+              时间未知
+            </span>
+          )}
+        </MessageMetadata>
+      )}
+    </article>
+  );
+});
+
+export const ConversationTurnElementContext = createContext<
+  RefObject<HTMLElement | null> | undefined
+>(undefined);
+
+export const ConversationTurnEntry = memo(function ConversationTurnEntry({
+  children,
+  ...props
+}: ComponentProps<'div'>) {
+  const ref = useRef<HTMLDivElement>(null);
+  return (
+    <div {...props} ref={ref}>
+      <ConversationTurnElementContext value={ref}>{children}</ConversationTurnElementContext>
+    </div>
+  );
+});
+
+export function ConversationTraceSegment({
+  children,
+  open,
+  onOpenChange,
+  ...sectionProps
+}: ComponentProps<'section'> & Pick<ComponentProps<typeof Collapsible>, 'open' | 'onOpenChange'>) {
+  const ref = useRef<HTMLElement>(null);
+  return (
+    <Collapsible asChild open={open} onOpenChange={onOpenChange}>
+      <section {...sectionProps} ref={ref}>
+        <ConversationTurnElementContext value={ref}>{children}</ConversationTurnElementContext>
+      </section>
+    </Collapsible>
+  );
+}
+
+export function ConversationJump({
+  busy,
+  onJump,
+}: {
+  busy: boolean;
+  onJump: (scrollToEnd: ReturnType<typeof useMessageScroller>['scrollToEnd']) => void;
+}) {
+  const { scrollToEnd } = useMessageScroller();
+  return (
+    <div className="conversation-jump">
+      <Button
+        className="jump-latest"
+        size="icon"
+        aria-label="回到最新消息"
+        title="回到最新消息"
+        onClick={() => onJump(scrollToEnd)}
+      >
+        {busy ? (
+          <span className="jump-latest-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+        ) : (
+          <HugeiconsIcon icon={ArrowDown02Icon} aria-hidden="true" />
+        )}
+      </Button>
+    </div>
+  );
+}
+
+export const initialHistoryRows = 12;
+export const olderHistoryRowsPerCommit = 32;

@@ -3,9 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import type { ElectronApplication, Page } from 'playwright';
+import type { ElectronApplication, Locator, Page } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
+import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 import {
@@ -321,6 +322,9 @@ async function launch() {
           const terminalStatus =
             notice.matches('.agent-turn .conversation-turn-terminal') &&
             /^(本轮执行已中断|本轮异常结束|你已停止)$/.test(notice.textContent?.trim() ?? '');
+          const preparingReply =
+            notice.matches('.agent-turn .conversation-turn-notice') &&
+            notice.textContent?.trim() === '正在准备回复…';
           if (
             probe.allowDisconnected &&
             notice.matches('.session-header [role="status"]') &&
@@ -342,6 +346,7 @@ async function launch() {
           if (
             !expectedTurnFailure &&
             !terminalStatus &&
+            !preparingReply &&
             !notice.closest(
               `${allowed},.tool-activity,[data-tool-call-id],.response-status,.agent-turn-summary,.agent-turn-status-label`,
             ) &&
@@ -870,25 +875,65 @@ async function killPairedWindow() {
   return { mainPid: main.pid, servicePid: service };
 }
 
+async function openSavedProcess(turn: Locator) {
+  // Interrupted turns have a static summary and keep their process visible.
+  const summary = turn.locator('.agent-turn-summary');
+  await summary.waitFor();
+  if ((await summary.getAttribute('aria-expanded')) === 'false') await summary.click();
+  await turn.locator('.conversation-trace').first().waitFor();
+  for (const trigger of await turn
+    .locator('.conversation-trace-trigger[aria-expanded="false"]')
+    .all())
+    await trigger.click();
+}
+
+async function verifyInterruptedReceipt(page: Page) {
+  const turn = page.locator('.agent-turn[data-turn-status="aborted"]');
+  await openSavedProcess(turn);
+  const shell = turn.locator('.shell-activity');
+  await shell.waitFor();
+  const summary = shell.locator('button[aria-expanded="false"]').first();
+  if (await summary.count()) await summary.click();
+  await shell.getByText('结果未知', { exact: true }).waitFor({ state: 'visible' });
+  assert.equal(await turn.locator('.turn-failure').count(), 0);
+}
+
+async function verifyReloadedTerminal(page: Page, status: 'failed' | 'aborted') {
+  const turn = page.locator(`.agent-turn[data-turn-status="${status}"]`);
+  const elapsed = turn.locator('.agent-turn-summary-static');
+  await elapsed.waitFor();
+  assert.match(await elapsed.innerText(), /^用时 \d/);
+  assert.equal(await turn.locator('.turn-failure').count(), 0);
+}
+
 async function reopenInterruptedTool(page: Page) {
-  await page.evaluate(() => {
-    window.__sessionAnomalyProbe!.allowedTurnFailure = '本轮执行已中断';
-  });
+  // Recovery has settled the previous owner's operation before this reading starts.
+  await until(
+    async () => original(await readFacts(), 'ANOMALY_TOOL_CRASH').run.status === 'interrupted',
+    'original Shell interruption settled before selection',
+  );
   await select(page, '工具中断验证');
   const toolCrash = original(await readFacts(), 'ANOMALY_TOOL_CRASH');
   assert.equal(toolCrash.run.status, 'interrupted');
   const preserved = (await readFacts()).executions.filter((row) => row.run_id === toolCrash.run.id);
-  assert.equal(
-    preserved.filter((row) => row.adapter_id === 'shell.execute' && row.state === 'outcome_unknown')
-      .length,
-    1,
+  const unknown = preserved.filter(
+    (row) => row.adapter_id === 'shell.execute' && row.state === 'outcome_unknown',
   );
-  const warning = page.locator(
-    '.agent-turn[data-turn-status="aborted"] .turn-failure[aria-label="本轮执行已中断"]',
-  );
-  await warning.waitFor({ state: 'visible' });
-  assert.equal(await warning.count(), 1);
-  assert.match(await warning.innerText(), /「运行命令」的执行结果待核实/);
+  assert.equal(unknown.length, 1);
+  assert.equal(unknown[0]!.dispatched, 1);
+  await verifyReloadedTerminal(page, 'aborted');
+  const selection = await page.evaluate(async () => {
+    const state = (await window.kiteNative!.request({
+      method: 'state',
+      generation: 1,
+    })) as NativeState;
+    return state.selection;
+  });
+  assert.equal(selection?.session.id, toolCrash.run.session_id);
+  const shell = selection?.executions.find((row) => row.id === unknown[0]!.id);
+  assert.equal(shell?.runId, toolCrash.run.id);
+  assert.equal(shell?.status, 'outcome_unknown');
+  assert.equal(shell?.authorization?.dispatched, true);
   await capture(page, '11-tool-outcome-unknown');
   stage = 'tool_cold_reopen';
   await close();
@@ -901,21 +946,13 @@ async function reopenInterruptedTool(page: Page) {
     toolCrash.run.session_id,
   );
   const savedTurn = page.locator('.agent-turn[data-turn-status="completed"]').last();
-  const savedSummary = savedTurn.locator('button.agent-turn-summary');
-  if ((await savedSummary.getAttribute('aria-expanded')) === 'false') await savedSummary.click();
-  await savedTurn.locator('.conversation-trace').first().waitFor();
-  for (const trace of await savedTurn
-    .locator('.conversation-trace-trigger[aria-expanded="false"]')
-    .all())
-    await trace.click();
+  await openSavedProcess(savedTurn);
   const savedTool = savedTurn.locator('.tool-activity').first();
   await savedTool.waitFor();
   const toolSummary = savedTool.locator('button[aria-expanded="false"]').first();
   if (await toolSummary.count()) await toolSummary.click();
   await savedTool.getByText('ANOMALY_DISCONNECT_CONTINUE.txt', { exact: false }).first().waitFor();
-  const interruptedTurn = page.locator('.agent-turn[data-turn-status="aborted"]');
-  await interruptedTurn.waitFor();
-  assert.equal(await interruptedTurn.locator('.turn-failure').count(), 0);
+  await verifyReloadedTerminal(page, 'aborted');
   assert.deepEqual(businessIdentity(await readFacts()), businessIdentity(beforeReopen));
   await capture(page, '11-cold-reopen-preserves-history');
   await send(page, 'ANOMALY_TOOL_CRASH_CONTINUE');
@@ -938,15 +975,8 @@ async function reopenInterruptedTool(page: Page) {
 async function verifyColdToolReceipt(page: Page) {
   await select(page, '工具中断验证');
   await completed(page, 'ANOMALY_TOOL_CRASH_CONTINUE', 0);
-  const reopenedTurn = page.locator('.agent-turn[data-turn-status="aborted"]');
-  await reopenedTurn.getByRole('button', { name: '工具执行', exact: true }).click();
-  const savedShell = reopenedTurn.locator('.shell-activity');
-  await savedShell.waitFor();
-  const shellSummary = savedShell.locator('button[aria-expanded="false"]').first();
-  if (await shellSummary.count()) await shellSummary.click();
-  await reopenedTurn.getByText('结果未知', { exact: true }).waitFor({ state: 'visible' });
-  assert.equal(await reopenedTurn.locator('.turn-failure').count(), 0);
-  await capture(page, '13-tool-warning-expired');
+  await verifyInterruptedReceipt(page);
+  await capture(page, '13-tool-unknown-receipt-preserved');
 }
 
 async function verifyReopenOnly() {
@@ -960,7 +990,7 @@ async function verifyReopenOnly() {
   await startInterruptedTool(page);
   await capture(page, '08-before-SIGKILL');
   await killPairedWindow();
-  stage = 'show_new_interruption';
+  stage = 'read_recovered_interruption';
   page = await reopenInterruptedTool(await launch());
   stage = 'read_saved_unknown_receipt';
   const before = await readFacts();
@@ -1225,8 +1255,12 @@ async function verifyAnomalies() {
     assert.equal(original(await readFacts(), 'ANOMALY_TEMP_FAILURE').run.status, 'failed');
     await capture(page, '13-current-client-failure-notice');
     await select(page, '强杀验证');
+    await page.evaluate(() => {
+      window.__sessionAnomalyProbe!.allowedTurnFailure = null;
+    });
     await select(page, '回执验证');
-    await notice.waitFor({ state: 'visible' });
+    await verifyReloadedTerminal(page, 'failed');
+    await capture(page, '13-reselected-failure-terminal');
   }
   const stable = await readFacts();
   for (const marker of [
@@ -1323,7 +1357,7 @@ try {
         sourceFiles: JSON.parse(readFileSync(join(evidence!, 'metadata.json'), 'utf8')).sourceFiles,
         scenarios: reopenOnly
           ? [
-              'interrupted Shell warning expires after normal quit and cold launch, preserved tool receipt and history stay readable, new input completes in the same session',
+              'cold launches preserve the interrupted Shell receipt and history without redisplaying a transient warning, new input completes in the same session',
             ]
           : [
               'Main-Service physical disconnect and automatic reconnect',
@@ -1331,13 +1365,15 @@ try {
               'active Model with owned Service/Main SIGKILL and automatic same-Run recovery at startup',
               ...(fullCrashCoverage
                 ? [
-                    'dispatched Shell with owned Service/Main SIGKILL, normal quit and cold launch remove the warning while preserving history and earlier tool results, then a new input completes in the same session',
+                    'dispatched Shell with owned Service/Main SIGKILL, cold launches retain the unknown outcome and earlier tool results without a stale warning, then a new input completes in the same session',
                     'owned Main SIGKILL with paired Service EOF drain and startup same-Run recovery',
                     'deliberate quit cancels the original active Run and cold launch retains the status without the old warning',
                   ]
                 : []),
               ...(!live
-                ? ['model failure notice survives session switches and expires on cold launch']
+                ? [
+                    'model failure notice belongs to the original reading, reselect and cold launch retain the failed turn and elapsed time',
+                  ]
                 : []),
             ],
         completedInputs: reopenOnly ? 2 : fullCrashCoverage ? 8 : 6,

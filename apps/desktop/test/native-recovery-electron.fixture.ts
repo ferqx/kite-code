@@ -1,8 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { _electron } from 'playwright';
 import type { NativeState } from '../src/native-bridge';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
@@ -26,10 +27,8 @@ async function openSessionTools(page: import('playwright').Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const { _electron } = createRequire(process.argv[11]!)('playwright') as typeof import('playwright');
-
-const [outdir, root, electronExecutable, runId, cardId, revision, kind, ledger, workspace] =
-  process.argv.slice(2) as string[];
+const [outdir, root, electronExecutable, kind] = process.argv.slice(2);
+const title = kind === 'report' ? 'Original report' : 'Original recovery';
 let application: Awaited<ReturnType<typeof _electron.launch>> | undefined;
 async function launch() {
   console.error('native checkpoint launch');
@@ -43,12 +42,6 @@ async function launch() {
   application = app;
   const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(15000);
-  await selectNativeFixtureSession(
-    page,
-    kind === 'report' ? 'Original report' : 'Original recovery',
-    's',
-  );
-  await openSessionTools(page);
   return { app, page };
 }
 async function quit(app: Awaited<ReturnType<typeof _electron.launch>>) {
@@ -59,6 +52,19 @@ async function quit(app: Awaited<ReturnType<typeof _electron.launch>>) {
 }
 try {
   let { app, page } = await launch();
+  if (kind !== 'report') {
+    await page.getByRole('button', { name: title, exact: true }).waitFor();
+    writeFileSync(join(root!, 'recovery-observer-ready'), '', { flag: 'wx' });
+  }
+  const { runId, cardId, revision, ledger, workspace } = JSON.parse(await text(process.stdin)) as {
+    runId: string;
+    cardId?: string;
+    revision?: string;
+    ledger: string;
+    workspace: string;
+  };
+  await selectNativeFixtureSession(page, title, 's');
+  await openSessionTools(page);
   await app.evaluate(
     `(()=>{const original=globalThis.fetch,http=process.getBuiltinModule('node:http');globalThis.__recoveryPosts=0;
     globalThis.fetch=async(input,init)=>{
@@ -159,6 +165,8 @@ try {
   application = undefined;
   console.error('native checkpoint cold crash');
   ({ app, page } = await launch());
+  await selectNativeFixtureSession(page, title, 's');
+  await openSessionTools(page);
   await page.getByText(/Recovery (run|report|interrupt) · outcome_unknown/).waitFor();
   const cold = (await page.evaluate(async () =>
     window.kiteNative!.request({ method: 'state', generation: 1 }),
@@ -192,20 +200,15 @@ try {
     ),
   );
   if (kind === 'run') {
-    // The fixture's second SIGKILL creates a second cold binding boundary. The old
-    // GET is observational; only another explicit prepared intent resumes it.
-    await page.getByLabel('Original recovery ID', { exact: true }).fill(runId!);
-    await page.getByRole('button', { name: 'Prepare original recovery', exact: true }).click();
-    await page.getByRole('button', { name: 'Submit original recovery once', exact: true }).click();
-    await page
-      .getByText(/Recovery run · resumed/)
-      .nth(1)
-      .waitFor();
-    const fresh = (await page.evaluate(async () =>
-      window.kiteNative!.request({ method: 'state', generation: 1 }),
-    )) as unknown as { recoverySubmissions: { commandId: string }[] };
-    assert.equal(fresh.recoverySubmissions.length, 2);
-    assert.notEqual(fresh.recoverySubmissions[1]!.commandId, original);
+    assert.ok(cardId && revision);
+    // The paired Service now owns cold resumption. The journal keeps the first manual intent.
+    const fresh = await observedState(
+      page,
+      (state) => state.selection?.runs.some((run) => run.id === runId && run.isActive) === true,
+    );
+    assert.ok(fresh.recoverySubmissions);
+    assert.equal(fresh.recoverySubmissions.length, 1);
+    assert.equal(fresh.recoverySubmissions[0]!.commandId, original);
     // A resumed receipt precedes the refreshed interaction observation. Keep the
     // original card identity and revision; answer only after Main has observed it.
     await observedState(

@@ -13,7 +13,7 @@ import {
 } from '../src/tui/App';
 import { formatElapsed, formatToolResultForDisplay } from '../src/tui/components/render-utils';
 import { isTuiRunActive } from '../src/tui/presentation/selectors';
-import { handleClientEventAction } from '../src/tui/reducers/handleClientEvent';
+import { handleClientEventAction } from '../src/tui/reducers/handle-client-event';
 import type { RunStatusTone } from '../src/tui/run-status';
 import { deriveRunStatusSnapshot, formatRunStatusLine, phaseBaseTone } from '../src/tui/run-status';
 import type { OutputBlock, TuiState } from '../src/tui/types';

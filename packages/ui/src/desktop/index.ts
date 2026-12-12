@@ -278,8 +278,8 @@ export type {
   WorkspaceSummary,
 } from './types';
 export { Button } from './ui';
-export { useDockSectionMotion } from './useDockSectionMotion';
-export { useTerminalText } from './useTerminalText';
+export { useDockSectionMotion } from './use-dock-section-motion';
+export { useTerminalText } from './use-terminal-text';
 export { WebSearchSources } from './WebSearchSources';
 export { WorktreePreparationActivity } from './WorktreePreparationActivity';
 export * from './web-search-citations';

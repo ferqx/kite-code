@@ -12,7 +12,7 @@ Windows 沙箱或其他工具可能向 Kite 私有数据根追加只读用户组
 
 原生 observation 封存 root／target FileID 与原 ACL；确认后以 dataRoot 的 MAXIMUM_ALLOWED HANDLE 排除现有消费者并阻止新消费者，重核身份／快照，CREATE_NEW 私有权限备份并完整写入／Flush 后，只对原 target HANDLE 改 DACL。该访问模式下 SetSecurityInfo 不向子项传播，见 [Windows API 合同](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo)。不修改 owner/group/SACL、不使用管理员权限，不自动恢复旧授权。busy、漂移、备份失败、写后结果／关闭未知保持阻断；原生资源严格关闭，退出期间迟到确认无写入，成功后仍通过全部原准入。
 
-此项仅为用户明确发起的 Desktop 维护例外；[原对象保护决定](2026-10-17-windows-original-object-sharing.md)中的祖先 pin、独立使用锁、候选创建链和关闭未知约束仍适用，普通准入不修既有 ACL 的约束保持。当前行为与实现归 [Desktop owner](../../../../apps/desktop/README.md#windows-数据权限预检与恢复)，跨包边界归 [发布控制](../../../../docs/active/release-control.md)。
+此项仅为用户明确发起的 Desktop 维护例外；[原对象保护决定](2026-10-17-windows-original-object-sharing.md)中的祖先 pin、独立使用锁、候选创建链和关闭未知约束仍适用，普通准入不修既有 ACL 的约束保持。当前行为与实现归 [Desktop owner](../../../../apps/desktop/docs/input-and-startup.md#windows-数据权限预检与恢复)，跨包边界归 [发布控制](../../../../docs/active/release-control.md)。
 
 ## Alternatives considered
 

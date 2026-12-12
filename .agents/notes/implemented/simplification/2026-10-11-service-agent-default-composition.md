@@ -27,4 +27,4 @@ Runtime 的既有 `accountEntry` 作为公共 admission 首次同步封门位置
 
 本轮核对八个 workspace 的入口和依赖、Service 默认业务装配及 Agent Runtime/Loop/Execution/ExtensionHost/Store 主链；没有逐行重写所有 SQLite、平台、OAuth、UI 与维护叶子。各 authority 的并发、恢复与未知结果记录仍保留。本轮验收和未闭合门禁归[进度证据](../../../../docs/plans/unified-agent-refactor-v1-progress.md)；原[权限独立模块决定](../architecture/2026-10-11-agent-permissions-module.md)继续适用。
 
-Web／Task 的本次有限退役及原完整权限／Workflow 消费者验证归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-12资格收尾来源与-web-固定能力归属)。这不表示全部八workspace逐叶精简、RSS／资源观测或阶段退出完成。
+Web／Task 的本次有限退役及原完整权限／Workflow 消费者验证归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-12资格收尾来源与-web-固定能力归属)。这不表示全部八workspace逐叶精简、RSS／资源观测或阶段退出完成。

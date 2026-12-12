@@ -14,23 +14,10 @@ import type {
   NativeWindowMenuBridge,
   NativeWindowMenuRequest,
 } from '../../src/native-menu-bridge';
+import { loadNativeDesktop } from '../native-desktop.fixture';
 import { prepareDesktopDom, promptValue, setPromptText } from '../native-page-dom.fixture';
 
-const bootstrap = new JSDOM('<!doctype html><div></div>', { pretendToBeVisual: true });
-const originals = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeDesktop } = await import('../../src/native');
-Object.assign(globalThis, originals);
-bootstrap.window.close();
+const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
 test('actual Native page retains window actions and connects Windows menus to the existing controller without sending work', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -160,7 +147,6 @@ test('actual Native page retains window actions and connects Windows menus to th
         .querySelector<HTMLDivElement>('.client-main-panel')
         ?.style.getPropertyValue('--session-header-height'),
     ).toBe('0px');
-    expect(sidebar).not.toBeNull();
     expect(dom.window.document.querySelector('.native-toast')).toBeNull();
     expect(promptValue(draft)).toBe('原草稿\n雪🙂');
     const before = calls.length;

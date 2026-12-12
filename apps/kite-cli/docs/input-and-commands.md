@@ -1,6 +1,6 @@
 # 输入、队列与命令
 
-产品入口：[输入](../../../docs/handbook/clients/tui/guides/input-and-queue.md)、[命令](../../../docs/handbook/clients/tui/reference/commands.md)、[按键](../../../docs/handbook/clients/tui/reference/keyboard.md)。源码：[InputLine](../src/tui/components/InputLine.tsx)、[CtrlSafeTextInput](../src/tui/components/CtrlSafeTextInput.tsx)、[slash handler](../src/tui/hooks/useSlashCommand.ts)、[FIFO](../src/tui/prompt-submission-queue.ts)。
+产品入口：[输入](../../../docs/handbook/clients/tui/guides/input-and-queue.md)、[命令](../../../docs/handbook/clients/tui/reference/commands.md)、[按键](../../../docs/handbook/clients/tui/reference/keyboard.md)。源码：[InputLine](../src/tui/components/InputLine.tsx)、[CtrlSafeTextInput](../src/tui/components/CtrlSafeTextInput.tsx)、[slash handler](../src/tui/hooks/use-slash-command.ts)、[FIFO](../src/tui/prompt-submission-queue.ts)。
 
 非空输入 Enter 只有 InputLine 消费，OutputArea 通过当前 prompt ref 禁止同次 Enter 展开工具。suggestion 只拥有补全，完整命令走主输入提交一次。Modal 可见时隐藏主输入和 suggestion，嵌套 Esc 按局部 owner 返回。
 

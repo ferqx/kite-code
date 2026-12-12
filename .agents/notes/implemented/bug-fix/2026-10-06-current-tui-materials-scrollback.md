@@ -28,7 +28,7 @@ Status: implemented
 
 ## Consequences
 
-新增两项真实按键覆盖空／非空 Enter、排队原文、同会话刷新、clear 后版本变化、思考缓存／原文控制字符、焦点及跨 Session。完整本机 Terminal 候选包的正式 entrypoints/tui.js、包内 Bun/Service 与默认 Profile 从 checkout 外的真实80×24 PTY 另核9MiB原全文、准确尾部 Artifact refs 收起／展开、原 reasoning 显示／隐藏及两次0600导出、Provider精确2次与原SQL事实和所属正常退出；17个断言通过，原90秒预算保持。夹具独立 SQL reader 在首DB前核并选择候选的完整 SQLite manifest/source identity。原有限port/headless VT 169断言复验，仍保状态／输入／长问题／JSON的上滚位置与零业务调用。准确运行、原红和当前完整默认归[整体进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08正式-tui-的工具结果与思考查看)。这些结果不替代安装指针切换、GUI终端、其他平台或全能力退出。
+新增两项真实按键覆盖空／非空 Enter、排队原文、同会话刷新、clear 后版本变化、思考缓存／原文控制字符、焦点及跨 Session。完整本机 Terminal 候选包的正式 entrypoints/tui.js、包内 Bun/Service 与默认 Profile 从 checkout 外的真实80×24 PTY 另核9MiB原全文、准确尾部 Artifact refs 收起／展开、原 reasoning 显示／隐藏及两次0600导出、Provider精确2次与原SQL事实和所属正常退出；17个断言通过，原90秒预算保持。夹具独立 SQL reader 在首DB前核并选择候选的完整 SQLite manifest/source identity。原有限port/headless VT 169断言复验，仍保状态／输入／长问题／JSON的上滚位置与零业务调用。准确运行、原红和当前完整默认归[整体进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-08正式-tui-的工具结果与思考查看)。这些结果不替代安装指针切换、GUI终端、其他平台或全能力退出。
 
 实际有限port/80×24 PTY 保留90段完成正文、40段活动正文、35行原问题及60行选项描述，状态/编辑/改选不重发材料且上滚位置保持；多行自由输入与软换行另核光标。复杂 question 的30项Unicode原JSON paste及12行逐行输入也保上滚位置和零重发，原JSON值、字符簇编辑与卡/revision草稿隔离由实际键盘验证。源码外默认 Process/Service/SQLite/Client/ask_user 与 compatible Provider 仍只提交唯一原答案、保持 Unicode/空格/多行及同字自由ID，9MiB全文/导出消费者保持原全文尾部、文件和正常退出。实际运行、冻结输入、原失败及未覆盖范围归[整体进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)。
 

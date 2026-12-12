@@ -154,6 +154,59 @@ test.skipIf(process.platform !== 'darwin')(
   30000,
 );
 
+test.skipIf(process.platform !== 'darwin')(
+  'cleanup waits for a late helper row to disappear without signalling an unverified PID',
+  async () => {
+    const directory = realpathSync(temporaryDirectory('kite-caller-exit-'));
+    const root = join(directory, 'original');
+    const main = {
+      pid: 123456,
+      parent: 1,
+      command: `${process.execPath} ${root}/native --user-data-dir=${root}/caller-electron-data`,
+    };
+    const identity = {
+      ...main,
+      executable: realpathSync(process.execPath),
+      unique: 'original',
+      version: 1,
+      coalition: 'owned',
+      processGroup: main.pid,
+    };
+    const signals: number[] = [];
+    let late = true;
+    try {
+      writeFileSync(
+        `${root}-native-caller-window-fault.pid.json`,
+        JSON.stringify({ pid: main.pid }),
+      );
+      await cleanupNativeCaller(
+        {
+          root,
+          kind: 'fault',
+          electronExecutable: process.execPath,
+          serviceExecutable: process.execPath,
+          serviceEntrypoint: join(root, 'service.js'),
+          observation: {
+            observe: () => identity,
+            present: () => signals.length === 0,
+            signal: ({ pid }) => signals.push(pid),
+          },
+        },
+        () => {
+          if (!signals.length) return [main];
+          if (!late) return [];
+          late = false;
+          return [{ ...main, pid: main.pid + 1, parent: main.pid }];
+        },
+      );
+      expect(late).toBe(false);
+      expect(signals).toEqual([main.pid]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 for (const drift of ['arguments', 'parent'] as const)
   test.skipIf(process.platform !== 'darwin')(
     `parent cleanup refuses a changed ${drift} identity before any signal`,

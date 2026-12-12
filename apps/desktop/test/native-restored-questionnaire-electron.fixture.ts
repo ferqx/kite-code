@@ -6,6 +6,11 @@ import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import {
+  assertNoReplay,
+  observeRestoredRequests,
+  restoredRequests,
+} from './native-restored-requests.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 
 const [launcher, home, control, originalStoreId, serviceRuntime, serviceEntry] = process.argv.slice(
@@ -28,7 +33,7 @@ process.on('SIGTERM', () => {
   app?.process().kill('SIGKILL');
   process.exitCode = 1;
 });
-async function launch() {
+async function launch(storeId = originalStoreId) {
   app = await _electron.launch({
     executablePath: launcher,
     args: [`--user-data-dir=${join(home, 'electron-data')}`],
@@ -66,10 +71,7 @@ async function launch() {
     }),
     { disabled: false, sandbox: true, contextIsolation: true, nodeIntegration: false },
   );
-  // Observe the actual SDK response; never substitute HTTP facts or Main/renderer consumers.
-  await app.evaluate(
-    `(()=>{const original=globalThis.fetch;globalThis.__questionAudit={requests:[],executions:[]};globalThis.fetch=async(input,init)=>{const request=new Request(input,init);const path=new URL(request.url).pathname;globalThis.__questionAudit.requests.push(request.method+' '+path);const response=await original(input,init);if(response.ok&&request.method==='GET'&&path.startsWith('/v1/executions/'))globalThis.__questionAudit.executions.push(await response.clone().json());return response;};})()`,
-  );
+  await observeRestoredRequests(app, storeId);
   await page
     .getByRole('button', { name: 'Source questions', exact: true })
     .and(page.locator('button.session-row'))
@@ -140,17 +142,12 @@ async function openTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
-async function receipt(
-  page: import('playwright').Page,
-  original: Message,
-  scope: 'source' | 'sealed' = 'source',
-) {
+async function receipt(page: import('playwright').Page, original: Message) {
   const process = page.getByRole('button', { name: /展开本轮处理过程/ });
   if (await process.count()) await process.click();
   for (const group of await page.locator('.tool-activity-aggregate > .tool-activity-summary').all())
     if ((await group.getAttribute('aria-expanded')) === 'false') await group.click();
-  const name = scope === 'sealed' ? '询问用户 · 2 项 · 成功' : '询问了用户 · 成功';
-  const row = page.getByRole('article', { name, exact: true });
+  const row = page.getByRole('article', { name: '询问了用户 · 成功', exact: true });
   await row.waitFor();
   const summary = row.locator('.tool-activity-summary');
   if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
@@ -164,11 +161,12 @@ async function receipt(
   assert.equal(await page.getByRole('form', { name: 'Questionnaire' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '取消回答', exact: true }).count(), 0);
-  const audit = (await app!.evaluate('globalThis.__questionAudit')) as {
-      requests: string[];
-      executions: Execution[];
-    },
-    execution = audit.executions.find((entry) => entry.id === original.sourceIds![0])!;
+  assert.deepEqual(JSON.parse(original.content).answers, facts.answers);
+  assert.equal(await count(), 2);
+}
+async function originalExecution(original: Message) {
+  const executions = (await app!.evaluate('globalThis.__restoredAudit.executions')) as Execution[];
+  const execution = executions.find((entry) => entry.id === original.sourceIds![0]);
   assert.ok(execution);
   assert.equal(execution.originStoreId, originalStoreId);
   assert.equal(execution.sessionId, 's');
@@ -180,8 +178,7 @@ async function receipt(
   assert.ok(result && typeof result === 'object' && !Array.isArray(result));
   assert.equal(result.outcome, 'succeeded');
   assert.equal(result.content, original.content);
-  assert.deepEqual(JSON.parse(original.content).answers, facts.answers);
-  assert.equal(await count(), 2);
+  return execution.id;
 }
 async function records(
   page: import('playwright').Page,
@@ -223,24 +220,6 @@ async function records(
   await details.locator('> summary').click();
   await panel.waitFor({ state: 'detached' });
   return saved;
-}
-async function noWrites(sealed = false) {
-  const requests = (await app!.evaluate('globalThis.__questionAudit.requests')) as string[];
-  // Current activation reconciles only each explicitly selected Session; it creates no business work.
-  const reconciliation = new Set(
-    ['s', 'other', forkId]
-      .filter(Boolean)
-      .map((id) => `POST /v1/sessions/${encodeURIComponent(id)}/reconcile`),
-  );
-  assert.deepEqual(
-    requests.filter((entry) => !entry.startsWith('GET ') && !reconciliation.has(entry)),
-    [],
-  );
-  if (sealed)
-    assert.deepEqual(
-      requests.filter((entry) => entry.startsWith('GET /v1/runs/')),
-      [],
-    );
 }
 async function close() {
   const pid = servicePid!;
@@ -324,7 +303,7 @@ try {
   );
   await page.getByText('当前模式：accept_edits；默认模式：auto', { exact: true }).waitFor();
   await page.getByText(/^工作区：w；信任状态：trusted；版本：/).waitFor();
-  await app!.evaluate('globalThis.__questionAudit.requests=[]');
+  await app!.evaluate('globalThis.__restoredAudit.requests=[]');
   await page
     .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
     .fill('沿原 PC 问卷填写并保存回答');
@@ -362,7 +341,9 @@ try {
       );
     })
   ).selection!;
-  const sourceRunId = sourceView.runs[0]!.id;
+  const sourceRun = sourceView.runs[0]!;
+  const sourceRunId = sourceRun.id;
+  assert.ok(sourceRun.finishedAt !== null);
   const source = await history(page, 's', originalStoreId, sourceView.session.nextSeq),
     original = source.find(
       (message) => message.role === 'tool' && message.toolCallId === 'original-ask-call',
@@ -376,12 +357,15 @@ try {
   assert.equal(final.status, 'complete');
   assert.equal(final.content, facts.content);
   await receipt(page, original);
+  const executionId = await originalExecution(original);
   const originalCard = await records(page);
   assert.ok(originalCard);
-  const requests = (await app!.evaluate('globalThis.__questionAudit.requests')) as string[];
+  const requests = await restoredRequests(app!);
   assert.equal(
-    requests.filter((entry) => /^POST \/v1\/sessions\/s\/interactions\/[^/]+\/answer$/.test(entry))
-      .length,
+    requests.filter(
+      ({ method, path }) =>
+        method === 'POST' && /^\/v1\/sessions\/s\/interactions\/[^/]+\/answer$/.test(path),
+    ).length,
     1,
   );
   const panel = page.getByRole('region', { name: '会话管理', exact: true });
@@ -390,9 +374,13 @@ try {
   await panel.getByRole('button', { name: '从当前所选上下文分叉', exact: true }).click();
   const openFork = panel.getByRole('button', { name: '打开已确认分叉', exact: true });
   await openFork.waitFor();
-  const forkRequests = (await app!.evaluate('globalThis.__questionAudit.requests')) as string[];
-  assert.equal(forkRequests.filter((entry) => entry === 'POST /v1/sessions/s/fork').length, 1);
-  await app!.evaluate('globalThis.__questionAudit.requests=[]');
+  const forkRequests = await restoredRequests(app!);
+  assert.equal(
+    forkRequests.filter(({ method, path }) => method === 'POST' && path === '/v1/sessions/s/fork')
+      .length,
+    1,
+  );
+  await app!.evaluate('globalThis.__restoredAudit.requests=[]');
   await openFork.click();
   await page
     .locator('.session-header .breadcrumb')
@@ -411,41 +399,47 @@ try {
       sessionId: 's',
       messageId: message.id,
       runId: message.runId,
+      ...(message.id === final.id && {
+        completedReply: true,
+        turnTiming: { startedAtMs: sourceRun.createdAt, finishedAtMs: sourceRun.finishedAt },
+      }),
     });
     assert.equal(copy.runId, null);
     assert.equal(copy.seq, message.seq);
     assert.equal(copy.content, message.content);
     assert.deepEqual(copy.toolCalls, message.toolCalls);
   }
-  await receipt(page, original, 'sealed');
+  await receipt(page, original);
   await records(page, undefined, true);
-  assert.equal(await page.locator('.agent-turn-final').count(), 0);
-  await noWrites(true);
+  await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
+  await assertNoReplay(app!, forkId, true);
   await close();
   console.log('native_restored_questionnaire: original UI answer and sealed receipt complete');
-  const restored = (await (await fetch(`${control}/restore`, { method: 'POST' })).json()) as {
+  const restored = (await (
+    await fetch(`${control}/restore`, { method: 'POST', body: executionId })
+  ).json()) as {
     storeId: string;
     originalStoreId: string;
   };
   assert.notEqual(restored.storeId, originalStoreId);
   assert.equal(restored.originalStoreId, originalStoreId);
   for (const cold of [false, true]) {
-    page = await launch();
+    page = await launch(restored.storeId);
     await select(page, 'Sealed questions');
     assert.equal((await state(page)).selection!.storeId, restored.storeId);
     assert.deepEqual(await history(page, forkId, restored.storeId), copies);
-    await receipt(page, original, 'sealed');
+    await receipt(page, original);
     await records(page, undefined, true);
-    assert.equal(await page.locator('.agent-turn-final').count(), 0);
-    await noWrites(true);
+    await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
+    await assertNoReplay(app!, forkId, true);
     await select(page, 'Other questions');
     assert.equal(await page.locator('.tool-ask-answers').count(), 0);
-    await app!.evaluate('globalThis.__questionAudit.requests=[]');
+    await app!.evaluate('globalThis.__restoredAudit.requests=[]');
     await select(page, 'Source questions');
     assert.deepEqual(await history(page, 's', restored.storeId), source);
     await receipt(page, original);
     await records(page, originalCard);
-    await noWrites();
+    await assertNoReplay(app!, forkId);
     await close();
     console.log(
       `native_restored_questionnaire: restored ${cold ? 'cold' : 'first'} source/Fork read and owned exit`,
@@ -476,7 +470,7 @@ try {
         'native_restored_questionnaire_failure',
         JSON.stringify({
           selection: (await state(page)).selection?.session.id,
-          audit: await app.evaluate('globalThis.__questionAudit.requests'),
+          audit: await app.evaluate('globalThis.__restoredAudit.requests'),
           visible: await page.locator('body').innerText(),
         }),
       );

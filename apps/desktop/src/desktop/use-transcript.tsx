@@ -1,0 +1,1752 @@
+import { ClientError, type Interaction } from '@kite-ai/client';
+import {
+  InteractionCard,
+  isMcpSourceReview,
+  ModelInputs,
+  PermissionGrantsPanel,
+  PermissionPanel,
+  PermissionSubmissionStatus,
+  questionDraftKey,
+} from '@kite-ai/ui';
+import {
+  type ApprovalHeaderProps,
+  type Message as DesktopMessage,
+  NativeButton,
+  type SessionPageProps,
+} from '@kite-ai/ui/desktop';
+import { useCallback, useMemo } from 'react';
+import {
+  nativeAgentActivityForSpawn,
+  nativeAgentActivityForTool,
+  nativeAgentWaitRemaining,
+  nativeLiveAgentWaitDispatchIds,
+} from '../native-agent-activity';
+import { projectNativeAgentGroups } from '../native-agent-groups';
+import { NativeApproval, nativeApplicationApprovalPurpose } from '../native-approval';
+import { NativeApprovalGroup } from '../native-approval-group';
+import { isOrdinaryNativeApproval, nativeApprovalPriority } from '../native-approval-priority';
+import { NativeBackgroundPanel } from '../native-background-panel';
+import type { NativeResult } from '../native-bridge';
+import { NativeCallerView } from '../native-caller';
+import { NativeContextView } from '../native-context';
+import { NativeDiagnostic } from '../native-diagnostics';
+import { NativeFileRecoveryPanel } from '../native-file-recovery';
+import { canAnswerWithoutWorkspace, isNativeAskUserQuestion } from '../native-input';
+import { NativeInteractionHistory } from '../native-interaction-history';
+import { NativeJobOutputPanel } from '../native-job-output-panel';
+import { nativeMcpLoginQuestionCopy } from '../native-mcp-auth-status';
+import { nativeMcpRegistrationQuestionCopy } from '../native-mcp-registration-question';
+import { desktopMessages } from '../native-presentation';
+import {
+  isProjectlessWorkspace,
+  preparationWorkspaceId,
+  projectlessDraftWorkspace,
+  projectlessWorkspaceLabel,
+} from '../native-projectless';
+import { NativeRecoveryView } from '../native-recovery';
+import { NativeExecutionResult, NativeExecutionResultRead } from '../native-result';
+import { useNativeScheduledTasks } from '../native-scheduled-tasks';
+import { NativeSessionPanel } from '../native-sessions';
+import { groupNativeToolMessages, nativeToolPresentationKey } from '../native-tool-messages';
+import { insertNativePlanReviewHistory, nativePendingInputMessage } from '../native-transcript';
+import { visibleCompressionMessages, visibleEditPrefix } from '../native-transcript-display';
+import { useNativeTurnNotifications } from '../native-turn-notifications';
+import { insertWorktreePreparation } from '../native-worktree-preparation';
+import type { NativeToolMessageFact } from '../tool-messages-bridge';
+import { type InteractionDraft, savedNativeInput } from './shared';
+import type { useConversationInput } from './use-conversation-input';
+import type { useConversationSummary } from './use-conversation-summary';
+import type { useDesktopNavigation } from './use-desktop-navigation';
+import type { useDesktopState } from './use-desktop-state';
+import type { useDesktopWorkspace } from './use-desktop-workspace';
+import type { useSessionSelection } from './use-session-selection';
+
+export function useTranscript(
+  desktopState: ReturnType<typeof useDesktopState>,
+  sessionSelection: ReturnType<typeof useSessionSelection>,
+  workspaceView: ReturnType<typeof useDesktopWorkspace>,
+  conversationSummary: ReturnType<typeof useConversationSummary>,
+  navigationActions: ReturnType<typeof useDesktopNavigation>,
+  conversationInput: ReturnType<typeof useConversationInput>,
+) {
+  const {
+    preparing,
+    worktreeInSession,
+    bridge,
+    state,
+    directory,
+    inputDeliveries,
+    firstSubmission,
+    historyState,
+    selected,
+    historyObservation,
+    viewIntent,
+    interactionDrafts,
+    approvalPresentation,
+    generation,
+    readLifecycle,
+    setDispatchingQuestions,
+    showOperationMessage,
+    grantFacts,
+    setGrantFacts,
+    diagnostics,
+    setInteractionHistoryOpen,
+    interactionHistoryOpen,
+    setSavedDrafts,
+    savedDrafts,
+    setOriginalDraft,
+    originalDraft,
+    pending,
+    setExpandedExecutions,
+    expandedExecutions,
+    directoryProjection,
+    utilityView,
+    settingsOpen,
+    primaryUtility,
+    scheduledDetail,
+    settingsRevision,
+    searchStore,
+  } = desktopState;
+  const { report, isCurrentRead, refresh, readGrants, readDirectory, apply, select } =
+    sessionSelection;
+  const {
+    executionObservation,
+    selection,
+    executionRecords,
+    displayMessages,
+    toolMessages,
+    liveTools,
+    savedToolSelection,
+    inputQueue,
+    environment,
+    executionUnconfirmed,
+    savedHistorySelection,
+    scopedActiveRun,
+    planDocuments,
+    lastPlanDocument,
+    planDocumentScope,
+    attachmentReader,
+    modelInputPort,
+    modelInputTarget,
+    setModelInputTarget,
+    selectedModelForCheckpoint,
+    manualCompressionStarting,
+    manualCompressionObserved,
+  } = workspaceView;
+  const { replyDisplayScope, confirmedNextModel, selectedModelId } = conversationSummary;
+  const { enterConversation, write, setPermissionMode } = navigationActions;
+  const {
+    toolPresentation,
+    transcript,
+    awaitingOpeningTurn,
+    creationKeys,
+    firstHasAttachments,
+    firstWorktreeMessage,
+    pendingInputModels,
+    rejectedInputs,
+    firstVisible: inputVisible,
+    firstSaved,
+    displayedFirstWorktreeStatus,
+    firstWorktreeInputWithdrawn,
+    firstInputConfirmed,
+    preparationWorktrees,
+    pendingEdit,
+    editCommandId,
+    savedEdit,
+    editedTailIds,
+    creationBatches,
+    acceptedEditMessageId,
+    transcriptComplete,
+    transcriptUnavailable,
+    pendingPlanReviews,
+    footerInteractions,
+    hasPendingInteraction,
+    firstTitleScope,
+    initialFirstTitle,
+    pendingFirstRow,
+    firstSidebarSelection,
+  } = conversationInput;
+  const firstVisible = firstSubmission && inputVisible;
+
+  const messageModels = useMemo(() => {
+    const creationUpper = executionObservation?.session.nextSeq ?? selection?.session.nextSeq;
+    const knownExecutions = new Set(executionRecords?.map(({ id }) => id));
+    // History can publish a receipt ahead of the fast execution reading.
+    // Its original Model batch must decide whether the first Tool is standalone.
+    const earlyCreations = new Set(
+      creationUpper === undefined
+        ? []
+        : displayMessages
+            .filter(
+              (message) =>
+                message.role === 'tool' &&
+                !message.originMessage &&
+                message.sessionId === selection?.session.id &&
+                message.sourceIds?.length === 1 &&
+                !knownExecutions.has(message.sourceIds[0]!) &&
+                BigInt(message.seq) > BigInt(creationUpper),
+            )
+            .map(({ id }) => id),
+    );
+    const models =
+      preparing &&
+      (!worktreeInSession ||
+        worktreeInSession.sessionId !== selection?.session.id ||
+        worktreeInSession.expectedStoreId !== selection.storeId)
+        ? []
+        : toolPresentation.current.project(
+            replyDisplayScope,
+            transcript.messages.filter(
+              (message) => message.toolName !== 'spawn_agent' || !earlyCreations.has(message.id),
+            ),
+            toolMessages.entries,
+            awaitingOpeningTurn
+              ? liveTools.filter(({ message }) => message.turnId !== awaitingOpeningTurn)
+              : liveTools,
+            {
+              bridge,
+              key: JSON.stringify([state?.generation, directory?.storeId ?? selection?.storeId]),
+            },
+            toolMessages.pendingMessageIds,
+            creationKeys,
+            {
+              showPendingReceipts:
+                !!savedToolSelection?.canReadHistoryPreviews &&
+                !savedToolSelection.canReadConversationWindow,
+            },
+          );
+    // Older saved inputs may identify their command only through the exact
+    // local Run and sourceIds. Keep that proven alias across later refreshes.
+    const inputsByMessage = new Map<string, string>();
+    const inputRuns = new Map(selection?.runs.map((run) => [run.id, run]));
+    for (const message of displayMessages) {
+      const run = message.runId ? inputRuns.get(message.runId) : undefined;
+      if (
+        message.role === 'user' &&
+        !message.originMessage &&
+        message.sessionId === selection?.session.id &&
+        run?.sessionId === selection?.session.id &&
+        run?.originStoreId === selection?.storeId &&
+        run?.originCommandId &&
+        message.sourceIds?.includes(run.originCommandId)
+      )
+        inputsByMessage.set(message.id, run.originCommandId);
+    }
+    for (let index = 0; index < models.length; index++) {
+      const model = models[index]!;
+      const commandId = inputsByMessage.get(model.id);
+      const original = inputQueue.guidanceAliases.get(model.presentationKey ?? commandId ?? '');
+      if (original) models[index] = { ...model, presentationKey: original };
+      else if (!model.presentationKey && commandId)
+        models[index] = { ...model, presentationKey: commandId };
+      if (
+        firstHasAttachments &&
+        firstWorktreeMessage?.id === model.id &&
+        !firstWorktreeMessage.runId &&
+        !model.hasAttachments
+      )
+        models[index] = { ...models[index]!, hasAttachments: true };
+    }
+    if (selection && executionRecords)
+      insertNativePlanReviewHistory(
+        models,
+        displayMessages,
+        executionRecords,
+        selection.storeId,
+        selection.session.id,
+      );
+    for (const message of displayMessages) {
+      if (
+        message.role !== 'user' ||
+        message.inputKind !== 'interaction.answer' ||
+        message.originMessage ||
+        message.sessionId !== selection?.session.id ||
+        !message.runId ||
+        message.sourceIds?.length !== 2 ||
+        message.sourceIds[0] !== message.originCommandId
+      )
+        continue;
+      const key = nativeToolPresentationKey(
+        selection.storeId,
+        message.sessionId,
+        message.runId,
+        message.sourceIds[1]!,
+      );
+      const answerIndex = models.findIndex((model) => model.id === message.id);
+      const planIndex = models.findIndex(
+        (model) => model.toolName === 'planning.review' && model.presentationKey === key,
+      );
+      // The request was shown before the reply even if its ToolResult settled later.
+      if (answerIndex >= 0 && planIndex > answerIndex)
+        models.splice(answerIndex, 0, ...models.splice(planIndex, 1));
+    }
+    const guideModels = selection
+      ? [...inputQueue.guidance.values()].map((guide) => ({
+          ...nativePendingInputMessage(
+            guide.id,
+            {
+              storeId: selection.storeId,
+              sessionId: selection.session.id,
+              targetRunId: guide.targetRunId,
+              kind: guide.continuing ? 'input.follow_up' : 'input.steer',
+              text: guide.text,
+            },
+            guide.phase,
+            selection,
+          ),
+          hasAttachments: guide.hasAttachments,
+        }))
+      : [];
+    const pendingMessages = [
+      ...pendingInputModels.filter(
+        (input) =>
+          !inputQueue.guidance.has(input.id) &&
+          (inputDeliveries.get(input.id)?.kind !== 'input.follow_up' || !!input.turnId),
+      ),
+      ...guideModels,
+    ];
+    const pendingIds = new Set(pendingMessages.map((input) => input.id));
+    for (const input of pendingMessages) {
+      const guide = inputQueue.guidance.get(input.id);
+      if (input.delivery === 'failed' || (!guide && rejectedInputs.has(input.id) && !input.turnId))
+        continue;
+      // Run observation can arrive before persisted user history. Keep the
+      // original input ahead of its own status, tool output and reply throughout.
+      const delivery = inputDeliveries.get(input.id);
+      const afterMessageId = guide ? guide.afterMessageId : delivery?.afterMessageId;
+      const afterMessageIndex = afterMessageId
+        ? models.findIndex((message) => message.id === afterMessageId)
+        : -1;
+      const previousCommandId = guide ? undefined : delivery?.afterInputCommandId;
+      const savedPredecessor =
+        previousCommandId && delivery
+          ? displayMessages.find((message) =>
+              savedNativeInput(message, previousCommandId, delivery, selection),
+            )
+          : undefined;
+      const afterInputIndex = previousCommandId
+        ? models.findIndex(
+            (message) => message.id === previousCommandId || message.id === savedPredecessor?.id,
+          )
+        : -1;
+      const afterIndex = Math.max(afterMessageIndex, afterInputIndex);
+      const index =
+        input.turnId && (!guide || afterIndex >= 0)
+          ? models.findIndex(
+              (message, index) =>
+                index > afterIndex &&
+                message.turnId === input.turnId &&
+                !pendingIds.has(message.id),
+            )
+          : -1;
+      if (index < 0) models.push(input);
+      else models.splice(index, 0, input);
+    }
+    if (
+      firstVisible &&
+      !firstSaved &&
+      (firstSubmission.result?.phase !== 'failed' ||
+        (firstSubmission.worktreeSessionCreated &&
+          displayedFirstWorktreeStatus === 'failed' &&
+          historyState.phase === 'loading')) &&
+      !firstWorktreeInputWithdrawn &&
+      !rejectedInputs.has(firstSubmission.commandId)
+    ) {
+      const pending = nativePendingInputMessage(
+        firstSubmission.commandId,
+        {
+          storeId: firstSubmission.creation.expectedStoreId,
+          sessionId: firstSubmission.creation.sessionId,
+          kind: 'run.start',
+          text: firstSubmission.text,
+        },
+        !firstSubmission.worktree && firstInputConfirmed
+          ? 'accepted'
+          : (firstSubmission.result?.phase ?? 'sending'),
+        selection,
+      );
+      const ownTurn = pending.turnId
+        ? models.findIndex((model) => model.turnId === pending.turnId)
+        : -1;
+      // An explicit first-input retry keeps its created Session and earlier saved input.
+      // Place the new attempt after that history, ahead of its own observed activity.
+      const position =
+        ownTurn >= 0 ? ownTurn : models.some((model) => model.role === 'user') ? models.length : 0;
+      models.splice(position, 0, {
+        ...pending,
+        ...(firstSubmission.worktree ? { delivery: undefined } : {}),
+        hasAttachments: firstHasAttachments,
+      });
+    }
+    const visible = insertWorktreePreparation(
+      visibleCompressionMessages(models),
+      preparationWorktrees,
+      (commandId, continuationCommandId) => {
+        if (firstVisible && !firstSaved && firstSubmission.commandId === commandId)
+          return commandId;
+        return (
+          selection &&
+          displayMessages.find((message) => {
+            const scope = { storeId: selection.storeId, sessionId: selection.session.id };
+            return (
+              savedNativeInput(message, commandId, scope, selection) ||
+              (!!continuationCommandId &&
+                savedNativeInput(message, continuationCommandId, scope, selection))
+            );
+          })?.id
+        );
+      },
+    );
+    if (!pendingEdit || !editCommandId) return groupNativeToolMessages(visible);
+    const source = savedEdit ?? pendingEdit.message;
+    const { text } = pendingEdit;
+    const retained = visible.filter(
+      (row) => row.id === source.id || !editedTailIds.has(row.reasoningSource ?? row.id),
+    );
+    const rows = retained.some((row) => row.id === source.id)
+      ? retained
+      : [...retained, desktopMessages([{ ...source, content: text, deferredText: undefined }])[0]!];
+    const prefix = visibleEditPrefix(rows, source.id, text);
+    return groupNativeToolMessages(
+      prefix.map((row) =>
+        row.id === source.id ? { ...row, presentationKey: editCommandId } : row,
+      ),
+    );
+  }, [
+    toolPresentation,
+    preparing,
+    bridge,
+    state?.generation,
+    directory?.storeId,
+    transcript.messages,
+    awaitingOpeningTurn,
+    executionObservation?.session.nextSeq,
+    executionRecords,
+    toolMessages.entries,
+    toolMessages.pendingMessageIds,
+    savedToolSelection?.canReadHistoryPreviews,
+    savedToolSelection?.canReadConversationWindow,
+    creationKeys,
+    liveTools,
+    pendingInputModels,
+    inputDeliveries,
+    inputQueue.guidance,
+    inputQueue.guidanceAliases,
+    rejectedInputs,
+    replyDisplayScope,
+    displayMessages,
+    firstVisible,
+    firstSaved,
+    firstInputConfirmed,
+    firstHasAttachments,
+    firstWorktreeMessage,
+    worktreeInSession,
+    firstSubmission,
+    displayedFirstWorktreeStatus,
+    firstWorktreeInputWithdrawn,
+    historyState.phase,
+    preparationWorktrees,
+    selection,
+    pendingEdit,
+    savedEdit,
+    editCommandId,
+    editedTailIds,
+  ]);
+  const pendingTraceToolTurns = toolPresentation.current.pendingTurns(
+    transcript.messages,
+    messageModels,
+    toolMessages.pendingMessageIds,
+  );
+  const waitingForVisibleSavedTools =
+    !!pendingTraceToolTurns?.size &&
+    transcript.messages.some(
+      ({ turnId, turnTerminalStatus }) =>
+        turnId &&
+        turnTerminalStatus &&
+        turnTerminalStatus !== 'completed' &&
+        pendingTraceToolTurns.has(turnId),
+    );
+  const messagesById = useMemo(() => {
+    const values = new Map(displayMessages.map((message) => [message.id, message]));
+    if (pendingEdit && !savedEdit) values.set(pendingEdit.message.id, pendingEdit.message);
+    return values;
+  }, [displayMessages, pendingEdit, savedEdit]);
+  const toolFactsById = useMemo(
+    () => new Map(toolMessages.entries.map((fact) => [fact.messageId, fact])),
+    [toolMessages.entries],
+  );
+  const liveAgentWaits = useMemo(() => {
+    const targets = new Map<string, readonly string[]>();
+    for (const { message, execution } of liveTools) {
+      if (message.toolName !== 'wait_agent_events') continue;
+      const ids = nativeLiveAgentWaitDispatchIds(execution);
+      if (ids) targets.set(message.id, ids);
+    }
+    for (const row of messageModels) {
+      if (row.toolName !== 'wait_agent_events' || targets.has(row.id)) continue;
+      const ids = toolPresentation.current.retainedAgentWaitDispatchIds(row);
+      if (ids) targets.set(row.id, ids);
+    }
+    return targets;
+  }, [toolPresentation, liveTools, messageModels]);
+  const childActivityForTool = useCallback(
+    (row: DesktopMessage, fact: NativeToolMessageFact | undefined) => {
+      const message = messagesById.get(row.id);
+      return (
+        (row.toolName === 'spawn_agent' && !message?.originMessage
+          ? nativeAgentActivityForSpawn(environment.agentActivities, row.presentationKey)
+          : undefined) ?? nativeAgentActivityForTool(environment.agentActivities, message, fact)
+      );
+    },
+    [environment.agentActivities, messagesById],
+  );
+  const agentGroups = useMemo(() => {
+    const factFor = (row: DesktopMessage) =>
+      toolFactsById.get(row.id) ?? toolPresentation.current.retainedFact(row);
+    return projectNativeAgentGroups(messageModels, {
+      factFor,
+      activityFor: (row) => childActivityForTool(row, factFor(row)),
+      messageFor: (row) => messagesById.get(row.id),
+      liveWaitTargets: liveAgentWaits,
+      batches: creationBatches,
+      activeTurn: executionUnconfirmed ? undefined : transcript.turnActivity?.turnId,
+    });
+  }, [
+    toolPresentation,
+    creationBatches,
+    childActivityForTool,
+    executionUnconfirmed,
+    liveAgentWaits,
+    messageModels,
+    messagesById,
+    toolFactsById,
+    transcript.turnActivity?.turnId,
+  ]);
+  const forkOrigin = selection?.forkOrigin;
+  const forkAfter = useMemo(() => {
+    if (!forkOrigin) return undefined;
+    const upper = BigInt(forkOrigin.sourceUpperSeq);
+    for (let index = agentGroups.messages.length - 1; index >= 0; index--) {
+      const id = agentGroups.messages[index]!.id;
+      if (id === acceptedEditMessageId) continue;
+      const message = messagesById.get(id);
+      if (message && BigInt(message.seq) <= upper) return id;
+    }
+    return undefined;
+  }, [acceptedEditMessageId, agentGroups.messages, messagesById, forkOrigin]);
+  const forkSourceDirectory =
+    forkOrigin && selection && directory?.storeId === selection.storeId && !directory.unavailable
+      ? directory
+      : undefined;
+  const forkSource = forkSourceDirectory?.sessions.find(
+    (session) =>
+      session.id === forkOrigin?.sourceSessionId &&
+      session.workspaceId === selection?.session.workspaceId &&
+      session.parentSessionId === null &&
+      session.deletedAt === null,
+  );
+  const forkDivider: SessionPageProps['forkDivider'] =
+    forkOrigin &&
+    selected.current === selection?.session.id &&
+    !preparing &&
+    (forkAfter !== undefined || historyObservation === 'baseline')
+      ? {
+          afterMessageId: forkAfter ?? null,
+          sourceUnavailable: !!forkSourceDirectory && !forkSource,
+          onOpenSource:
+            forkSource && !state?.callerUnavailable && !state?.backgroundUnavailable
+              ? () => {
+                  if (selected.current === selection?.session.id) enterConversation(forkSource.id);
+                }
+              : undefined,
+        }
+      : undefined;
+  const waitingForAgents = executionUnconfirmed
+    ? undefined
+    : nativeAgentWaitRemaining(selection, transcript.turnActivity?.turnId);
+  let standaloneAgentWait = waitingForAgents;
+  if (selection && waitingForAgents && agentGroups.groupedWaits.size) {
+    const groupedWaitKeys = new Set(
+      messageModels
+        .filter((row) => agentGroups.groupedWaits.has(row.id))
+        .map((row) => row.presentationKey ?? row.id),
+    );
+    // The saved receipt can arrive before the live selection catches up.
+    // Its group row still owns the waiting presentation for this execution.
+    standaloneAgentWait = nativeAgentWaitRemaining(
+      selection,
+      transcript.turnActivity?.turnId,
+      (id, runId) =>
+        !groupedWaitKeys.has(
+          nativeToolPresentationKey(selection.storeId, selection.session.id, runId, id),
+        ),
+    );
+  }
+  let latestFinalReply: (typeof messageModels)[number] | undefined;
+  let latestReadableTurn: string | undefined;
+  for (let index = messageModels.length - 1; index >= 0; index--) {
+    const message = messageModels[index]!;
+    if (message.role === 'assistant' || message.role === 'user')
+      latestReadableTurn ??= message.turnId;
+    if (
+      message.role === 'assistant' &&
+      message.finalReply &&
+      message.settled &&
+      (message.text || message.copyText)
+    ) {
+      latestFinalReply = message;
+      break;
+    }
+  }
+  const pendingFinalBody =
+    latestFinalReply?.copyText === null
+      ? messagesById.get(latestFinalReply.id)?.outputBody
+      : undefined;
+  const waitingForFirstReplyBody =
+    selection?.canReadModelOutput &&
+    transcriptComplete &&
+    !transcriptUnavailable &&
+    !transcript.turnActivity &&
+    !pendingInputModels.length &&
+    !state?.callerUnavailable &&
+    !state?.backgroundUnavailable &&
+    !directory?.unavailable &&
+    pendingFinalBody?.complete &&
+    pendingFinalBody.readAvailability !== 'unsupported' &&
+    Number(pendingFinalBody.contentBytes) > 0 &&
+    Number(pendingFinalBody.contentBytes) <= 64 * 1024;
+  // Failed and stopped turns show their process by default. Give the original saved
+  // tool rows the same bounded first-paint window as a short saved reply body.
+  const waitingForFirstToolRows =
+    waitingForVisibleSavedTools &&
+    savedToolSelection?.canReadHistoryPreviews &&
+    !savedToolSelection.viewLoading &&
+    !savedToolSelection.permissionUnavailable &&
+    !transcriptUnavailable &&
+    !state?.callerUnavailable &&
+    !state?.backgroundUnavailable &&
+    !directory?.unavailable;
+  const waitingForRecentToolRows =
+    !!savedHistorySelection &&
+    historyObservation === 'recent' &&
+    latestReadableTurn !== undefined &&
+    pendingTraceToolTurns?.has(latestReadableTurn);
+  const historyIncludesPlanReview = useMemo(
+    () =>
+      executionRecords?.some(
+        (execution) => execution.kind === 'tool' && execution.definitionId === 'planning.review',
+      ) ||
+      displayMessages.some(
+        (message) =>
+          message.inputKind === 'interaction.answer' ||
+          message.toolCalls?.some((call) => call.name === 'planning.review'),
+      ),
+    [displayMessages, executionRecords],
+  );
+  const planReviewRows = new Map<string, string>();
+  if (!preparing && selection) {
+    const toolKeys = new Set(
+      messageModels
+        .filter((message) => message.toolName === 'planning.review')
+        .map((message) => message.presentationKey),
+    );
+    for (const card of pendingPlanReviews) {
+      const identity = questionDraftKey(card);
+      const toolKey =
+        card.definitionId === 'planning.review' && card.definitionVersion === '1' && card.runId
+          ? nativeToolPresentationKey(
+              card.originStoreId,
+              card.sessionId,
+              card.runId,
+              card.executionId,
+            )
+          : undefined;
+      if (toolKey && toolKeys.has(toolKey) && !planReviewRows.has(toolKey)) {
+        planReviewRows.set(toolKey, identity);
+      }
+    }
+  }
+  const anchoredPlanReviews = new Set(planReviewRows.values());
+  const renderInteraction = (
+    interaction: Interaction,
+    embedded: boolean,
+    header?: ApprovalHeaderProps,
+  ) => {
+    if (!selection || !state) return null;
+    const answerGeneration = state.generation;
+    const answerView = viewIntent.current;
+    const planReview = interaction.kind === 'plan_review';
+    const sourceReview = isMcpSourceReview(interaction);
+    const needsWorkspace =
+      selection.workspaceUnavailable &&
+      !canAnswerWithoutWorkspace(interaction, scopedActiveRun ? [scopedActiveRun] : []);
+    const answerUnavailable =
+      needsWorkspace ||
+      (planReview && executionUnconfirmed) ||
+      ((planReview || sourceReview) && (selection.viewLoading || selection.permissionUnavailable));
+    const draftKey = questionDraftKey(interaction);
+    const initialDraft = interactionDrafts.current.get(draftKey);
+    const saveDraft = (entry: InteractionDraft) =>
+      interactionDrafts.current.set(draftKey, {
+        ...entry,
+        storeId: interaction.originStoreId,
+        sourceSessionId: interaction.sessionId,
+        presentationSessionId: interaction.presentationSessionId,
+        cardId: interaction.id,
+      });
+    const saved = state?.answerSubmissions?.find(
+      (row) =>
+        row.scope.storeId === interaction.originStoreId &&
+        row.scope.sessionId === interaction.presentationSessionId &&
+        row.interaction.id === interaction.id &&
+        row.interaction.revision === interaction.revision,
+    );
+    const currentSubmission = state?.interactionSubmissions.find(
+      (row) => questionDraftKey(row.interaction) === draftKey,
+    );
+    return (
+      <InteractionCard
+        compactApproval={embedded}
+        inlinePlanReview={planReview}
+        planAnswerPaused={planReview && !!answerUnavailable}
+        sourceReviewAnswerPaused={sourceReview && !!answerUnavailable}
+        planDocumentTarget={
+          planReview && interaction.state === 'pending'
+            ? (planDocuments.get(draftKey) ?? null)
+            : undefined
+        }
+        planDocument={
+          lastPlanDocument.current?.scope === planDocumentScope &&
+          lastPlanDocument.current?.draftKey === draftKey
+            ? lastPlanDocument.current
+            : undefined
+        }
+        onPlanDocumentChange={
+          planReview && planDocumentScope
+            ? (change) => {
+                const previous = lastPlanDocument.current;
+                lastPlanDocument.current = {
+                  ...(previous?.draftKey === draftKey && previous.scope === planDocumentScope
+                    ? previous
+                    : {}),
+                  ...change,
+                  scope: planDocumentScope,
+                  cardId: interaction.id,
+                  draftKey,
+                  executionId: interaction.executionId,
+                  request: interaction.request,
+                  interaction,
+                };
+              }
+            : undefined
+        }
+        key={draftKey}
+        interaction={nativeMcpRegistrationQuestionCopy(
+          nativeMcpLoginQuestionCopy(interaction, selection.storeId, selection.session.id),
+          selection.storeId,
+          selection.session.id,
+        )}
+        renderApproval={(props) => (
+          <NativeApproval
+            {...props}
+            embedded={embedded}
+            header={header}
+            applicationPurpose={nativeApplicationApprovalPurpose(
+              interaction,
+              selection.executions,
+              toolMessages.entries,
+            )}
+            disabled={
+              props.disabled ||
+              !!selection.viewLoading ||
+              (!!selection.permissionUnavailable &&
+                !(selection.workspaceUnavailable && !needsWorkspace)) ||
+              !!needsWorkspace ||
+              historyState.phase !== 'complete' ||
+              !!directory?.unavailable
+            }
+            onAnswer={
+              props.onAnswer
+                ? async (card, answer) => {
+                    if (isOrdinaryNativeApproval(card))
+                      await approvalPresentation.submit(card, () => props.onAnswer!(card, answer));
+                    else await report(() => Promise.resolve(props.onAnswer!(card, answer)));
+                  }
+                : undefined
+            }
+          />
+        )}
+        onReadAttachment={attachmentReader}
+        submission={
+          saved
+            ? { phase: saved.phase, commandId: saved.request.commandId }
+            : currentSubmission
+              ? {
+                  phase: currentSubmission.phase,
+                  commandId: currentSubmission.intent.commandId,
+                  error: currentSubmission.error,
+                }
+              : undefined
+        }
+        initialQuestionDraft={initialDraft?.kind === 'question' ? initialDraft.draft : undefined}
+        onQuestionDraftChange={(draft) => saveDraft({ kind: 'question', draft })}
+        initialPlanDraft={initialDraft?.kind === 'plan_review' ? initialDraft.draft : undefined}
+        onPlanDraftChange={(draft) => saveDraft({ kind: 'plan_review', draft })}
+        onAnswer={
+          answerUnavailable && !planReview && !sourceReview
+            ? undefined
+            : async (_card, answer) => {
+                const backgroundQuestion = isNativeAskUserQuestion(interaction);
+                if (
+                  answerUnavailable ||
+                  ((planReview || sourceReview || backgroundQuestion) &&
+                    (generation.current !== answerGeneration ||
+                      viewIntent.current !== answerView ||
+                      selected.current !== selection.session.id))
+                ) {
+                  if (backgroundQuestion) return;
+                  throw new ClientError('interaction_observation_changed');
+                }
+                const request = {
+                  method: 'interaction.answer',
+                  generation: generation.current,
+                  interactionId: interaction.id,
+                  revision: interaction.revision,
+                  answer,
+                } as const;
+                if (backgroundQuestion) {
+                  const epoch = readLifecycle.current.epoch;
+                  setDispatchingQuestions((previous) => new Set(previous).add(draftKey));
+                  const showFailure = () => {
+                    if (
+                      isCurrentRead(answerGeneration, epoch, answerView) &&
+                      selected.current === selection.session.id
+                    )
+                      showOperationMessage('回答未保存，可以停止当前任务。');
+                  };
+                  void (async () => {
+                    try {
+                      const result = await bridge.request(request);
+                      if (result && 'status' in result && result.status === 'rejected')
+                        showFailure();
+                    } catch (cause) {
+                      if (
+                        cause instanceof Error &&
+                        /\b(?:interaction_observation_changed|interaction_answer_invalid|interaction_scope_mismatch|interaction_scope_denied|attachment_not_loaded|answer_scope_unavailable|workspace_identity_unavailable)$/.test(
+                          cause.message,
+                        )
+                      )
+                        showFailure();
+                    } finally {
+                      // Keep the dismissal until Main owns the submitted card or the read recovers.
+                      await refresh()
+                        .then(() => {
+                          setDispatchingQuestions((previous) => {
+                            if (!previous.has(draftKey)) return previous;
+                            const next = new Set(previous);
+                            next.delete(draftKey);
+                            return next;
+                          });
+                        })
+                        .catch(() => {});
+                    }
+                  })();
+                  return;
+                }
+                try {
+                  await bridge.request(request);
+                } finally {
+                  // Observation failure cannot turn a saved answer into a retryable failure.
+                  if (planReview || sourceReview) await refresh().catch(() => {});
+                  else if (isOrdinaryNativeApproval(interaction)) void refresh().catch(() => {});
+                }
+                if (!planReview && !sourceReview && !isOrdinaryNativeApproval(interaction))
+                  await refresh();
+              }
+        }
+      />
+    );
+  };
+  const interactionCards =
+    selection && state ? (
+      <NativeApprovalGroup
+        interactions={footerInteractions ?? []}
+        storeId={selection.storeId}
+        rootSessionId={
+          selection.session.rootSessionId ??
+          (!selection.session.parentSessionId ? selection.session.id : '')
+        }
+        owners={environment.approvalOwners}
+        priority={
+          footerInteractions?.some(isOrdinaryNativeApproval)
+            ? nativeApprovalPriority(selection)
+            : undefined
+        }
+        renderInteraction={renderInteraction}
+      />
+    ) : undefined;
+  const renderPermissionGrants = () => (
+    <>
+      {selection && (
+        <PermissionGrantsPanel
+          facts={
+            grantFacts?.page.sessionId === selection.session.id &&
+            grantFacts.page.storeId === selection.storeId
+              ? grantFacts
+              : undefined
+          }
+          busy={(state?.grantSubmissions ?? []).some((value) =>
+            ['saved', 'submitting', 'unknown'].includes(value.phase),
+          )}
+          onRead={selection.canReadPermissionGrants ? () => readGrants() : undefined}
+          onNext={
+            grantFacts?.page.nextAfterSeq !== null && grantFacts
+              ? () => readGrants(true)
+              : undefined
+          }
+          onClear={
+            selection.canReadPermissionGrants && grantFacts
+              ? async (observationId) => {
+                  const current = generation.current,
+                    nonce = viewIntent.current;
+                  try {
+                    await bridge.request({
+                      method: 'grants.clear',
+                      generation: current,
+                      observationId,
+                    });
+                  } finally {
+                    if (current === generation.current && nonce === viewIntent.current)
+                      setGrantFacts(undefined);
+                  }
+                  await refresh();
+                }
+              : undefined
+          }
+        />
+      )}
+      {(state?.grantSubmissions ?? []).map((submission) => (
+        <section key={submission.intent.commandId} aria-label="原授权清除选择">
+          <div>
+            <p>
+              原会话 {submission.sessionId} · 工作区 {submission.workspaceId} · 原存储{' '}
+              {submission.intent.expectedStoreId} · 授权版本 {submission.intent.ifRevision}
+            </p>
+          </div>
+          <PermissionSubmissionStatus
+            submission={{
+              commandId: diagnostics ? submission.intent.commandId : '当前操作',
+              phase: submission.phase,
+              error: submission.error,
+            }}
+          />
+          {submission.phase === 'unknown' && (
+            <NativeButton
+              type="button"
+              onClick={() =>
+                void report(async () => {
+                  await bridge.request({
+                    method: 'lookupGrant',
+                    generation: generation.current,
+                    commandId: submission.intent.commandId,
+                  });
+                  await refresh();
+                })
+              }
+            >
+              查询原授权清除选择
+            </NativeButton>
+          )}
+        </section>
+      ))}
+    </>
+  );
+  const renderSessionTools = () => (
+    <section id="native-session-tools" aria-label="会话与任务">
+      <header>
+        <h2>会话与任务</h2>
+      </header>
+      {selection && state && (
+        <details
+          data-interaction-history
+          onToggle={(event) => setInteractionHistoryOpen(event.currentTarget.open)}
+        >
+          <summary>交互记录</summary>
+          {interactionHistoryOpen && (
+            <NativeInteractionHistory
+              bridge={bridge}
+              generation={state.generation}
+              selection={selection}
+              historyEpoch={state.historyEpoch ?? 0}
+            />
+          )}
+        </details>
+      )}
+      <details>
+        <summary>目录与已保存草稿</summary>
+        <section aria-label="工作区与会话">
+          <h2>已读取的工作区与会话</h2>
+          <NativeButton
+            type="button"
+            onClick={() =>
+              void write(async () => {
+                await bridge.request({
+                  method: 'workspace.pick',
+                  generation: generation.current,
+                });
+                await readDirectory();
+              })
+            }
+          >
+            选择本地项目
+          </NativeButton>
+          <NativeButton type="button" onClick={() => void report(readDirectory)}>
+            重新读取目录
+          </NativeButton>
+          <NativeButton
+            type="button"
+            onClick={() =>
+              void report(async () => {
+                const value = await bridge.request({
+                  method: 'draft.list',
+                  generation: generation.current,
+                });
+                if (value && 'drafts' in value) setSavedDrafts(value);
+              })
+            }
+          >
+            读取已保存草稿
+          </NativeButton>
+          {savedDrafts?.drafts.map((saved) => (
+            <NativeButton
+              type="button"
+              key={saved.id}
+              onClick={() =>
+                void report(async () => {
+                  const value = await bridge.request({
+                    method: 'draft.original',
+                    generation: generation.current,
+                    draftId: saved.id,
+                  });
+                  if (value && 'content' in value && 'revision' in value) setOriginalDraft(value);
+                })
+              }
+            >
+              {diagnostics
+                ? `草稿 ${saved.rootSessionId} · 修订 ${saved.revision}`
+                : '读取已保存草稿'}
+            </NativeButton>
+          ))}
+          {savedDrafts?.nextId && (
+            <NativeButton
+              type="button"
+              onClick={() =>
+                void report(async () => {
+                  const value = await bridge.request({
+                    method: 'draft.list',
+                    generation: generation.current,
+                    afterId: savedDrafts.nextId!,
+                  });
+                  if (value && 'drafts' in value) setSavedDrafts(value);
+                })
+              }
+            >
+              下一页草稿
+            </NativeButton>
+          )}
+          {originalDraft && (
+            <section aria-label="原关联草稿">
+              <p>
+                {originalDraft.association === 'current'
+                  ? '原关联仍有效；此处仅阅读已保存文本。'
+                  : '原关联不可用，文本已保留，没有绑定当前会话。'}
+              </p>
+              <p>
+                {diagnostics
+                  ? `原会话 ${originalDraft.rootSessionId} · 修订 ${originalDraft.revision}`
+                  : '已保存的原关联草稿'}
+              </p>
+              <textarea aria-label="保留的原关联草稿" value={originalDraft.content} readOnly />
+              <NativeButton type="button" onClick={() => setOriginalDraft(undefined)}>
+                关闭草稿阅读
+              </NativeButton>
+            </section>
+          )}
+          {state?.creationSubmissions
+            .filter((submission) => diagnostics || submission.phase !== 'created')
+            .map((submission) => (
+              <section key={submission.input.commandId} aria-label="会话创建意图">
+                <p>
+                  {diagnostics ? `原会话 ${submission.input.sessionId} · 创建` : '创建会话：'}
+                  {submission.phase === 'pending'
+                    ? '正在提交'
+                    : submission.phase === 'unknown'
+                      ? '结果待核实'
+                      : submission.phase === 'created'
+                        ? '已确认'
+                        : '被拒绝'}
+                </p>
+                <NativeDiagnostic>
+                  <p>
+                    原创建命令 {submission.input.commandId} · 原工作区{' '}
+                    {submission.input.workspaceId}
+                  </p>
+                </NativeDiagnostic>
+                <p>{submission.code}</p>
+                {(submission.phase === 'unknown' || submission.phase === 'pending') && (
+                  <NativeButton
+                    type="button"
+                    disabled={pending}
+                    onClick={() =>
+                      void write(async () => {
+                        await bridge.request({
+                          method: 'lookupCreation',
+                          generation: generation.current,
+                          commandId: submission.input.commandId,
+                        });
+                        apply(
+                          await bridge.request({
+                            method: 'state',
+                            generation: generation.current,
+                          }),
+                        );
+                        await readDirectory();
+                      })
+                    }
+                  >
+                    核实原创建命令
+                  </NativeButton>
+                )}
+              </section>
+            ))}
+        </section>
+      </details>
+      {state && directory && (
+        <NativeBackgroundPanel
+          bridge={bridge}
+          generation={state.generation}
+          storeId={directory.storeId}
+          unavailable={state.backgroundUnavailable ?? false}
+          onChanged={refresh}
+        />
+      )}
+      {selection && state && (
+        <section aria-label="当前会话详情">
+          {modelInputPort && (
+            <ModelInputs
+              key={`${state.generation}/${selection.storeId}/${selection.session.id}/${modelInputTarget?.revision ?? 0}`}
+              client={modelInputPort}
+              storeId={selection.storeId}
+              sessionId={selection.session.id}
+              window={window}
+              initialExecutionId={modelInputTarget?.executionId}
+            />
+          )}
+          <section aria-label={diagnostics ? 'Runtime logs' : '执行记录'}>
+            <h2>{diagnostics ? 'Runtime logs · 已保存执行' : '执行记录'}</h2>
+            <p>
+              {diagnostics
+                ? '此处是已保存执行的有限投影，不是全部 Runtime 事件。'
+                : '查看已保存的执行状态与结果。'}
+            </p>
+            {selection.executions.map((execution) => (
+              <details
+                key={`${state.generation}/${selection.viewSelection}/${state.historyEpoch}/${selection.storeId}/${selection.session.id}/${execution.id}`}
+                onToggle={(event) => {
+                  const identity = `${state.generation}/${selection.viewSelection}/${state.historyEpoch}/${selection.storeId}/${selection.session.id}`,
+                    open = event.currentTarget.open;
+                  setExpandedExecutions((old) => {
+                    const ids = new Set(old.identity === identity ? old.ids : []);
+                    if (open) ids.add(execution.id);
+                    else ids.delete(execution.id);
+                    return { identity, ids };
+                  });
+                }}
+              >
+                <summary>
+                  {execution.definitionId} · {execution.status}
+                </summary>
+                <NativeDiagnostic>
+                  <p>
+                    原执行 {execution.id} · kind {execution.kind}
+                  </p>
+                </NativeDiagnostic>
+                {execution.kind === 'model' && selection.canReadModelInput && (
+                  <NativeButton
+                    type="button"
+                    onClick={() =>
+                      setModelInputTarget((previous) => ({
+                        executionId: execution.id,
+                        revision: (previous?.revision ?? 0) + 1,
+                      }))
+                    }
+                  >
+                    检查原 Model 输入{diagnostics ? ` · ${execution.id}` : ''}
+                  </NativeButton>
+                )}
+                {execution.kind === 'job' &&
+                  !selection.session.parentSessionId &&
+                  !selection.interactions.some(
+                    (card) => card.kind === 'question' && card.state === 'pending',
+                  ) &&
+                  ['planned', 'dispatching', 'running'].includes(execution.status) && (
+                    <NativeButton
+                      type="button"
+                      disabled={pending}
+                      onClick={() =>
+                        void report(async () => {
+                          const commandId = crypto.randomUUID();
+                          await bridge.request({
+                            method: 'caller.prepare',
+                            generation: generation.current,
+                            sessionId: selection.session.id,
+                            intent: {
+                              kind: 'execution.cancel',
+                              expectedStoreId: selection.storeId,
+                              commandId,
+                              executionId: execution.id,
+                            },
+                          });
+                          await bridge.request({
+                            method: 'caller.submit',
+                            generation: generation.current,
+                            commandId,
+                          });
+                          await refresh();
+                        })
+                      }
+                    >
+                      停止原 Job{diagnostics ? ` · ${execution.id}` : ''}
+                    </NativeButton>
+                  )}
+                {execution.kind === 'job' &&
+                  expandedExecutions.identity ===
+                    `${state.generation}/${selection.viewSelection}/${state.historyEpoch}/${selection.storeId}/${selection.session.id}` &&
+                  expandedExecutions.ids.has(execution.id) && (
+                    <NativeJobOutputPanel
+                      bridge={bridge}
+                      generation={state.generation}
+                      selection={selection}
+                      historyEpoch={state.historyEpoch ?? 0}
+                      executionId={execution.id}
+                    />
+                  )}
+                {selection.canReadHistoryPreviews ? (
+                  expandedExecutions.identity ===
+                    `${state.generation}/${selection.viewSelection}/${state.historyEpoch}/${selection.storeId}/${selection.session.id}` &&
+                  expandedExecutions.ids.has(execution.id) && (
+                    <NativeExecutionResultRead
+                      key={execution.resultRevision}
+                      bridge={bridge}
+                      generation={state.generation}
+                      viewSelection={selection.viewSelection ?? selection.viewGeneration}
+                      historyEpoch={state.historyEpoch ?? 0}
+                      executionId={execution.id}
+                      resultRevision={execution.resultRevision}
+                      model={execution.kind === 'model'}
+                    />
+                  )
+                ) : (
+                  <NativeExecutionResult
+                    result={execution.result}
+                    model={execution.kind === 'model'}
+                  />
+                )}
+              </details>
+            ))}
+          </section>
+          {!hasPendingInteraction && interactionCards}
+          {selection.interactionsAfterId !== null && (
+            <NativeButton
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                const original = selection,
+                  nonce = viewIntent.current,
+                  current = generation.current;
+                void report(async () => {
+                  let value: NativeResult;
+                  try {
+                    value = await bridge.request({
+                      method: 'interactions.next',
+                      generation: current,
+                      viewGeneration: original.viewGeneration,
+                      afterId: original.interactionsAfterId!,
+                    });
+                  } catch (error) {
+                    if (
+                      nonce === viewIntent.current &&
+                      current === generation.current &&
+                      selected.current === original.session.id
+                    )
+                      throw error;
+                    return;
+                  }
+                  if (
+                    nonce === viewIntent.current &&
+                    current === generation.current &&
+                    selected.current === original.session.id
+                  )
+                    apply(value);
+                });
+              }}
+            >
+              下一页待决请求（替换当前窗口）
+            </NativeButton>
+          )}
+          <NativeButton
+            type="button"
+            onClick={() =>
+              void report(() =>
+                bridge.request({
+                  method: 'interactions.close',
+                  generation: generation.current,
+                  viewGeneration: selection.viewGeneration,
+                }),
+              )
+            }
+          >
+            停止读取待决后页
+          </NativeButton>
+          {selection.permissionUnavailable && (
+            <p role="status">权限事实暂不可核实。权限操作只读；已有选择仍按原身份保留。</p>
+          )}
+          {selection.permissionUnavailable && (
+            <NativeButton
+              type="button"
+              disabled={pending}
+              onClick={() =>
+                void report(async () => {
+                  apply(
+                    await bridge.request({
+                      method: 'permission.refresh',
+                      generation: generation.current,
+                    }),
+                  );
+                })
+              }
+            >
+              重新核实权限事实
+            </NativeButton>
+          )}
+          <PermissionPanel
+            facts={selection.permissions}
+            busy={
+              pending ||
+              state.permissionSubmissions.some((value) =>
+                ['saved', 'submitting', 'unknown'].includes(value.phase),
+              )
+            }
+            onSetMode={
+              selection.permissions?.trust.trusted
+                ? async (mode, makeDefault) => {
+                    await setPermissionMode(mode, makeDefault);
+                    await refresh();
+                  }
+                : undefined
+            }
+            onSetTrust={
+              selection.permissions
+                ? async (trusted) => {
+                    await bridge.request({
+                      method: 'permission.trust',
+                      generation: generation.current,
+                      observationId: selection.permissions!.observationId,
+                      trusted,
+                    });
+                    await refresh();
+                  }
+                : undefined
+            }
+            onRefresh={async () => {
+              apply(
+                await bridge.request({
+                  method: 'permission.refresh',
+                  generation: generation.current,
+                }),
+              );
+            }}
+          />
+          <NativeRecoveryView
+            bridge={bridge}
+            generation={state.generation}
+            selection={selection}
+            submissions={state.recoverySubmissions}
+            modelSelection={selectedModelForCheckpoint}
+            onRefresh={refresh}
+          />
+          <NativeContextView
+            bridge={bridge}
+            generation={state.generation}
+            selection={selection}
+            submissions={state.contextSubmissions}
+            compressionSubmissions={state.compressionSubmissions}
+            compressionModel={confirmedNextModel}
+            compressionModelUnavailable={!!selectedModelId && !confirmedNextModel}
+            onInspectModel={(executionId) =>
+              setModelInputTarget({ executionId, revision: Date.now() })
+            }
+            onRefresh={refresh}
+          />
+          {renderPermissionGrants()}
+        </section>
+      )}
+      {bridge && state && <NativeCallerView bridge={bridge} state={state} onRefresh={refresh} />}
+      {(state?.inputSubmissions ?? [])
+        .filter(
+          (submission) =>
+            diagnostics ||
+            ['submitting', 'unknown', 'accepted'].includes(submission.phase) ||
+            !!submission.error ||
+            !!submission.run?.isActive,
+        )
+        .map((submission) => (
+          <div key={submission.intent.commandId}>
+            <p>
+              {diagnostics
+                ? `原命令 ${submission.intent.commandId}：${submission.phase}`
+                : `提交状态：${submission.phase}`}
+            </p>
+            {(diagnostics ||
+              ['submitting', 'unknown', 'accepted'].includes(submission.phase) ||
+              !!submission.run?.isActive) && (
+              <NativeButton
+                type="button"
+                onClick={() =>
+                  void report(async () => {
+                    await bridge.request({
+                      method: 'lookupInput',
+                      generation: generation.current,
+                      commandId: submission.intent.commandId,
+                    });
+                    await refresh();
+                  })
+                }
+              >
+                查询原命令
+              </NativeButton>
+            )}
+            {submission.error && <p role="alert">{submission.error}</p>}
+            {(diagnostics ||
+              ['submitting', 'unknown', 'accepted'].includes(submission.phase) ||
+              !!submission.run?.isActive) &&
+              submission.intent.kind !== 'command.cancel' &&
+              !(
+                selection?.storeId === submission.intent.expectedStoreId &&
+                selection.session.id === submission.sessionId &&
+                selection.interactions.some(
+                  (card) => card.kind === 'question' && card.state === 'pending',
+                )
+              ) && (
+                <NativeButton
+                  type="button"
+                  onClick={() =>
+                    void report(async () => {
+                      await bridge.request({
+                        method: 'cancelInput',
+                        generation: generation.current,
+                        commandId: submission.intent.commandId,
+                      });
+                      await refresh();
+                    })
+                  }
+                >
+                  停止原命令
+                </NativeButton>
+              )}
+          </div>
+        ))}
+      {state?.answerUnavailable && <p role="status">原答复私有记录不可用；不发送新的答复。</p>}
+      {(state?.answerSubmissions ?? [])
+        .filter(
+          (submission) =>
+            diagnostics ||
+            (submission.interaction.kind !== 'question' && submission.phase !== 'accepted'),
+        )
+        .map((submission) => (
+          <div key={submission.request.commandId}>
+            <p>
+              {diagnostics ? (
+                <>
+                  持久原答复 {submission.request.commandId}：{submission.phase} · Store{' '}
+                  {submission.scope.storeId} · Session {submission.scope.sessionId} · Interaction{' '}
+                  {submission.interaction.id} · revision {submission.request.expectedRevision} ·{' '}
+                  {submission.association}
+                </>
+              ) : (
+                <>答复状态：{submission.phase}</>
+              )}
+            </p>
+            <NativeButton
+              type="button"
+              onClick={() =>
+                void report(async () => {
+                  try {
+                    await bridge.request({
+                      method: 'lookupInteraction',
+                      generation: generation.current,
+                      commandId: submission.request.commandId,
+                    });
+                  } finally {
+                    await refresh();
+                  }
+                })
+              }
+            >
+              只查原答复
+              {diagnostics ? ` · ${submission.request.commandId}` : ''}
+            </NativeButton>
+          </div>
+        ))}
+      {(state?.interactionSubmissions ?? [])
+        .filter(
+          (submission) =>
+            diagnostics ||
+            (!isNativeAskUserQuestion(submission.interaction) &&
+              !['accepted', 'applied'].includes(submission.phase)),
+        )
+        .filter(
+          (submission) =>
+            !state?.answerSubmissions?.some(
+              (row) => row.request.commandId === submission.intent.commandId,
+            ),
+        )
+        .map((submission) => (
+          <div key={submission.intent.commandId}>
+            <p>
+              {diagnostics
+                ? `答复原命令 ${submission.intent.commandId}：${submission.phase}`
+                : `答复状态：${submission.phase}`}
+            </p>
+            {submission.phase === 'unknown' && (
+              <NativeButton
+                type="button"
+                onClick={() =>
+                  void report(async () => {
+                    await bridge.request({
+                      method: 'lookupInteraction',
+                      generation: generation.current,
+                      commandId: submission.intent.commandId,
+                    });
+                    await refresh();
+                  })
+                }
+              >
+                查询原答复
+              </NativeButton>
+            )}
+          </div>
+        ))}
+      {(state?.permissionSubmissions ?? []).map((submission) => (
+        <div key={submission.intent.commandId}>
+          <NativeDiagnostic>
+            <p>
+              权限原会话 {submission.sessionId} · 根范围 {submission.rootSessionId} · 工作区{' '}
+              {submission.workspaceId} · Store {submission.intent.expectedStoreId}
+            </p>
+          </NativeDiagnostic>
+          <PermissionSubmissionStatus
+            submission={{
+              commandId: diagnostics ? submission.intent.commandId : '当前操作',
+              phase: submission.phase,
+              error: submission.error,
+            }}
+          />
+          {submission.phase === 'unknown' && (
+            <NativeButton
+              type="button"
+              onClick={() =>
+                void report(async () => {
+                  await bridge.request({
+                    method: 'lookupPermission',
+                    generation: generation.current,
+                    commandId: submission.intent.commandId,
+                  });
+                  await refresh();
+                })
+              }
+            >
+              查询原权限选择
+            </NativeButton>
+          )}
+        </div>
+      ))}
+
+      <NativeFileRecoveryPanel
+        bridge={bridge}
+        generation={state?.generation ?? generation.current}
+        selection={selection}
+        submissions={state?.fileRecoverySubmissions ?? []}
+        onRefresh={refresh}
+        onSelect={select}
+      />
+      <NativeSessionPanel
+        bridge={bridge}
+        generation={state?.generation ?? generation.current}
+        selection={selection}
+        submissions={state?.sessionSubmissions ?? []}
+        onRefresh={async () => {
+          await readDirectory();
+          await refresh();
+        }}
+        onSelect={select}
+      />
+    </section>
+  );
+  const workspaceModels = useNativeTurnNotifications(
+    bridge,
+    state?.generation ?? generation.current,
+    directory,
+    directory
+      ? directoryProjection.project(
+          directory,
+          selection,
+          state?.directory?.storeId === directory.storeId && !state.backgroundUnavailable
+            ? state.conversationWorktrees
+            : undefined,
+          manualCompressionStarting || manualCompressionObserved
+            ? selection?.session.id
+            : undefined,
+        )
+      : [],
+    !preparing &&
+      !utilityView &&
+      !settingsOpen &&
+      selected.current === selection?.session.id &&
+      historyState.phase !== 'unavailable'
+      ? selection
+      : undefined,
+  );
+  const loadedWorkspaces = useMemo(
+    () =>
+      workspaceModels.filter(
+        (workspace) => workspace.state === 'loaded' && !isProjectlessWorkspace(workspace.id),
+      ),
+    [workspaceModels],
+  );
+  const rawSidebarWorkspaces = useMemo(() => {
+    if (!firstTitleScope || !initialFirstTitle) return workspaceModels;
+    const saved = directory?.sessions.find(
+      (session) =>
+        session.id === firstTitleScope.sessionId &&
+        session.workspaceId === firstTitleScope.workspaceId,
+    );
+    if (saved?.title || saved?.deletedAt) return workspaceModels;
+    return workspaceModels.map((workspace) => {
+      if (workspace.id !== firstTitleScope.workspaceId) return workspace;
+      const published = workspace.sessions.some(
+        (session) => session.sessionId === firstTitleScope.sessionId,
+      );
+      if (published)
+        return {
+          ...workspace,
+          sessions: workspace.sessions.map((session) =>
+            session.sessionId === firstTitleScope.sessionId
+              ? { ...session, displayName: initialFirstTitle }
+              : session,
+          ),
+        };
+      if (!pendingFirstRow) return workspace;
+      return {
+        ...workspace,
+        sessions: [
+          {
+            sessionId: pendingFirstRow.sessionId,
+            displayName: initialFirstTitle,
+            status: 'idle',
+            pendingFirstSend: true,
+          },
+          ...workspace.sessions,
+        ],
+      };
+    });
+  }, [workspaceModels, pendingFirstRow, firstTitleScope, initialFirstTitle, directory?.sessions]);
+  const sidebarWorkspaces = useMemo(() => {
+    const projects = rawSidebarWorkspaces.filter(({ id }) => !isProjectlessWorkspace(id));
+    const sessions = rawSidebarWorkspaces
+      .filter(({ id }) => isProjectlessWorkspace(id))
+      .flatMap((workspace) => workspace.sessions);
+    if (
+      pendingFirstRow &&
+      initialFirstTitle &&
+      isProjectlessWorkspace(pendingFirstRow.workspaceId) &&
+      !sessions.some(({ sessionId }) => sessionId === pendingFirstRow.sessionId)
+    )
+      sessions.unshift({
+        sessionId: pendingFirstRow.sessionId,
+        displayName: initialFirstTitle,
+        status: 'idle',
+        pendingFirstSend: true,
+      });
+    return sessions.length
+      ? [
+          ...projects,
+          {
+            id: projectlessDraftWorkspace,
+            label: projectlessWorkspaceLabel,
+            projectless: true,
+            sessions,
+            sessionCount: sessions.length,
+            state: 'loaded' as const,
+          },
+        ]
+      : projects;
+  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle]);
+  const firstHeaderTitle =
+    firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
+      ? (sidebarWorkspaces
+          .find((workspace) => workspace.id === preparationWorkspaceId(firstTitleScope.workspaceId))
+          ?.sessions.find((session) => session.sessionId === firstTitleScope.sessionId)
+          ?.displayName ?? initialFirstTitle)
+      : undefined;
+  const scheduledTaskProps = useNativeScheduledTasks({
+    bridge,
+    generation: state?.generation ?? 0,
+    storeId: directory?.storeId,
+    active: primaryUtility === 'scheduled',
+    canStartProjectless: directory?.canStartProjectless,
+    viewedTaskId:
+      scheduledDetail?.storeId === directory?.storeId ? scheduledDetail?.taskId : undefined,
+    revision: settingsRevision,
+    workspaces: loadedWorkspaces,
+    sessionDirectory: directory,
+    onOpen: async (sessionId) => {
+      try {
+        await select(sessionId, true, 'scheduled');
+      } catch {
+        throw Error('scheduled_run_session_unavailable');
+      }
+    },
+  });
+  const scheduledDetailId =
+    primaryUtility === 'scheduled' &&
+    scheduledDetail &&
+    scheduledDetail.storeId === searchStore &&
+    scheduledTaskProps.tasks.some((task) => task.id === scheduledDetail.taskId)
+      ? scheduledDetail.taskId
+      : undefined;
+  return {
+    scheduledTaskProps,
+    scheduledDetailId,
+    messagesById,
+    toolFactsById,
+    planReviewRows,
+    agentGroups,
+    childActivityForTool,
+    messageModels,
+    sidebarWorkspaces,
+    firstHeaderTitle,
+    forkDivider,
+    historyIncludesPlanReview,
+    waitingForFirstReplyBody,
+    waitingForFirstToolRows,
+    waitingForRecentToolRows,
+    pendingTraceToolTurns,
+    standaloneAgentWait,
+    waitingForAgents,
+    interactionCards,
+    anchoredPlanReviews,
+    renderInteraction,
+    renderSessionTools,
+  };
+}

@@ -107,7 +107,7 @@ try {
   };
   await selectNativeFixtureSession(page, 's', 's');
   await app.evaluate(
-    ({ app, ipcMain, webContents }, input) => {
+    ({ app, webContents }, input) => {
       const { writeFileSync } = process.getBuiltinModule('node:fs') as typeof import('node:fs');
       const observations: {
         beforeQuit: boolean;
@@ -141,7 +141,7 @@ try {
         observations.beforeQuit = true;
         publish();
       });
-      const handlers = Reflect.get(ipcMain, '_invokeHandlers') as Map<
+      const handlers = Reflect.get(renderer.ipc, '_invokeHandlers') as Map<
         string,
         (...args: unknown[]) => Promise<unknown>
       >;

@@ -1,5 +1,11 @@
 # Client
 
+[公开入口](src/index.ts)保留导出。[客户端实例](src/client/core.ts)持有连接上下文。按请求定位[目录与文件](src/client/directory-and-files.ts)、[输入](src/client/session-input.ts)、[历史](src/client/history.ts)、[会话管理](src/client/session-management.ts)或[权限与恢复](src/client/permissions-and-recovery.ts)。
+
+修改传输契约从 [Service schema](../../apps/service/src/http/schema/index.ts) 开始，用[生成器](../../scripts/generate-unified-api.ts)同步类型、校验器和 OpenAPI。验证见[浏览器](test/browser.test.ts)与 [SSE](test/sse.test.ts) 回归。
+
+## 轨迹读取与离线回放
+
 2026-11-09输出存在性传输／离线补充：`bun test packages/client/test/trajectory-replay.test.ts`整文件8项60断言通过，Client371文件类型检查通过；同源生成一致性检查通过，不代替实际材料或Native过程资格。
 
 `openTrajectory/readTrajectoryEvents`核固定 upper、全 Store 扫描单调性与当前连接身份；空筛选页继续推进。`readTrajectoryEvidence`核精确事件／版本、连续分片／总长／view SHA 并在结束或取消后关闭材料 lease。原 Session Logs 继续承担其有限诊断合同。
@@ -26,7 +32,7 @@ V1 bundle 保留新 `tool_input` 引用、有限压缩字段及缺少新字段�
 
 Cookie 调用者使用同一组游标和分页核验。BrowserClient 在读取服务信息时声明支持 `message_changes`，收到能力后可通过 `listMessageChanges(sessionId, input, { signal })` 读取固定游标区间。网关绑定当前 Store，浏览器传入 `afterCursor`、`upperCursor` 及可选的消息分页边界。
 
-Windows 配套桌面可以通过私有启动帧向 AgentClient 提供同一主体的回环事件端点。事件订阅及已核实子详情的状态、首窗和增量使用该端点。首窗请求需要原父会话和派发身份。选定的 Store、连接代次、游标、分页和消息范围仍沿既有校验。专用端点不可用，或旧版专用端点不提供首窗时，读取沿控制端点继续。操作准入继续由原配套 Service 裁决。 [Service 装配](../../apps/service/README.md#配套桌面的会话执行与读取) · [桌面子详情](../../apps/desktop/README.md#大会话首次构建)
+Windows 配套桌面可以通过私有启动帧向 AgentClient 提供同一主体的回环事件端点。事件订阅及已核实子详情的状态、首窗和增量使用该端点。首窗请求需要原父会话和派发身份。选定的 Store、连接代次、游标、分页和消息范围仍沿既有校验。专用端点不可用，或旧版专用端点不提供首窗时，读取沿控制端点继续。操作准入继续由原配套 Service 裁决。 [Service 装配](../../apps/service/README.md#配套桌面的会话执行与读取) · [桌面子详情](../../apps/desktop/docs/conversation.md#大会话首次构建)
 
 [AgentClient.readConversationWindow](src/index.ts) 使用配对 Service 的 `conversation_window` 能力。调用方提供选定上下文和固定消息上界，并可持 `nextBeforeSeq` 继续向前读。Client 检查连接代次、原 Store、会话及父会话、消息顺序与工具来源。Run、已结算审阅和创建批次均核对所属范围。该页用于构建桌面展示。完整基线仍按 `message_changes` 的持久游标追赶。
 
@@ -84,7 +90,7 @@ Native `getSessionExecutionRoot(sessionId,{storeId,workspaceId,signal?})` 读取
 
 ## 完整已保存 Job 输出覆盖
 
-公开纯 [ExecutionOutputPages](src/execution-output.ts)由 Native 与 Web 的按需完整 reader 共用。输入私有克隆并沿生成的可扩展 ExecutionOutputPage schema 验证，保未来字段；首 highWaterSeq 固定 H（Native 缩小过大首页时可显式提供原 H），后页 current highWater 可增长。after 从 0 开始，以所有 throughSeq 的最大值推进，严格 Decimal64 不转 Number；原 Job、连续覆盖、普通 seq 唯一及同 stream 不重叠分别核对。coalesced gap 可跨越另一个 stream 的保存内容或与其 gap 重叠，原记录全保留；droppedBytes=null 不补零。完整只表示已覆盖 H 的全部保存内容与缺口，提前空页、不推进、错误区间不能完成前缀。该 leaf 无网络、Store、Session authority 或执行操作；实际作用域、原连接及读取释放由调用者核对，[有限合同](test/execution-output.test.ts)与[Native owner](../../apps/desktop/README.md#native-job-完整已保存输出)记录证据。
+公开纯 [ExecutionOutputPages](src/execution-output.ts)由 Native 与 Web 的按需完整 reader 共用。输入私有克隆并沿生成的可扩展 ExecutionOutputPage schema 验证，保未来字段；首 highWaterSeq 固定 H（Native 缩小过大首页时可显式提供原 H），后页 current highWater 可增长。after 从 0 开始，以所有 throughSeq 的最大值推进，严格 Decimal64 不转 Number；原 Job、连续覆盖、普通 seq 唯一及同 stream 不重叠分别核对。coalesced gap 可跨越另一个 stream 的保存内容或与其 gap 重叠，原记录全保留；droppedBytes=null 不补零。完整只表示已覆盖 H 的全部保存内容与缺口，提前空页、不推进、错误区间不能完成前缀。该 leaf 无网络、Store、Session authority 或执行操作；实际作用域、原连接及读取释放由调用者核对，[有限合同](test/execution-output.test.ts)与[Native owner](../../apps/desktop/docs/background.md#native-job-完整已保存输出)记录证据。
 
 [MCP 管理协议 leaf](src/mcp-management.ts)公开正式 Native 设置/来源/连接/认证消费者所需的纯 DTO 与闭合 decoder：`mcp.servers`、分页 `mcp.sources`、原 connection/reconnection、source approve、source mutation、auth status/result。完整 Display envelope 有界（management 512KiB、sources 64KiB、其他 16KiB），固定 namespace/version、空 actions/artifactRefs、字段类型及原 Store/Session/Command/Execution 关系严格核验，不裁剪或接受额外秘密字段。来源六字段 `McpSourceReadSet` 与配置选择 `McpSelectionReadSet` 分离；Source/Auth 原结果不重绑跨 Store。
 
@@ -111,7 +117,7 @@ Run 的可选 `compressionReset` 表示该轮来自上下文压缩点重置命�
 
 `renameSession(sessionId,{expectedStoreId,commandId,ifRevision,title})` 和 `deleteSession(sessionId,{expectedStoreId,commandId,ifRevision})` 是原 root Session 的 Decimal64 控制 CAS。同 ID 重试返回原提交快照，后来标题变化不覆盖旧回执。发送前克隆原意图并核 Store，响应核原 Command、Session、修订和回执快照。删除保存执行组 tombstone，`delete_requested/stopConfirmed:false` 仅为受理，旧历史仍可准确读取。断线或不可信提交回执只查询原 command ID，不自动再 POST。[实际丢回复/篡改/CAS 测试](../../tests/isolated/unified-agent/client-session-management.test.ts)另核冷只读事实。
 
-`getWorkspace(id)` 读取当前连接的准确登记；`removeWorkspace(id,{expectedStoreId,commandId})` 冻结闭合输入并只 POST 一次，`getWorkspaceRemoval(id,commandId,{storeId})` 只核原 GET。闭合 receipt 验证原 Store／subject／Workspace／Command、非负一致计数和规范 `{kind:'workspace.remove',workspaceId}` 的完整 SHA-256；未知回复不重试。返回 `workspace_removed/stopConfirmed:false` 只表示目录移除和整组封锁，历史仍保留。[SDK 原意图与回执反例](test/isolated/workspace-removal.test.ts)核异步别名修改、错误摘要／主体／空间和伪停止确认；当前 Native 消费者与真实 HTTP 资格见 [Desktop owner](../../apps/desktop/README.md#native-空间批量移除)，Browser 没有此写方法。
+`getWorkspace(id)` 读取当前连接的准确登记；`removeWorkspace(id,{expectedStoreId,commandId})` 冻结闭合输入并只 POST 一次，`getWorkspaceRemoval(id,commandId,{storeId})` 只核原 GET。闭合 receipt 验证原 Store／subject／Workspace／Command、非负一致计数和规范 `{kind:'workspace.remove',workspaceId}` 的完整 SHA-256；未知回复不重试。返回 `workspace_removed/stopConfirmed:false` 只表示目录移除和整组封锁，历史仍保留。[SDK 原意图与回执反例](test/isolated/workspace-removal.test.ts)核异步别名修改、错误摘要／主体／空间和伪停止确认；当前 Native 消费者与真实 HTTP 资格见 [Desktop owner](../../apps/desktop/docs/session-controls.md#native-空间批量移除)，Browser 没有此写方法。
 
 Interaction SDK 使用生成的 `Interaction`、`InteractionPage`、`InteractionListQuery` 与 `AnswerInteractionRequest`：`listInteractions(sessionId,{storeId,afterId?,limit?,state?,origin?})`、`getInteraction(sessionId,interactionId,{storeId,origin?})` 和 `answerInteraction(presentationSessionId,interactionId,input)` 都要求准入及 `interactions` capability，列表每页最多 100 条。child 展示保留原卡绑定，回答必须选原 presentation root。只读 origin 默认 `current`，明确 `all` 才读取该 Store 实际保存的恢复记录；当前连接准入与返回原出处分别核对，不补 Fork／Include 来源后来的卡，也不改变当前回答资格。写入使用调用者固定的 expected Store、command ID 和 revision，不重绑或自动重试；回执 `answer_saved` 仅代表答案已保存，不能视为原执行获准或完成。发送计划答复时，可用 `asUserMessage: true` 明确将同一 `feedback` 原文保存为原 Run 用户消息。revision 按十进制字符串保留并校验 SQLite 64 位范围；未来响应字段保留，答案请求继续 closed，主体由 Service 宿主提供。真实配对与准入零业务请求证据位于 `tests/isolated/unified-agent/client-interactions.test.ts` 和 [SDK Interaction 测试](test/interactions.test.ts)。
 

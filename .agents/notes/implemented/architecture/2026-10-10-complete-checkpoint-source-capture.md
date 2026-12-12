@@ -36,4 +36,4 @@ Runtime保留定义ID与完整输入语义摘要对应的原请求，移除请�
 
 ## Verification
 
-默认paired Service、公开Client和compatible SDK在同一原Run完成257次不同Files读取，完整原指令进入18个真实请求，两次cold只读保275个原执行及零重放。恢复原累计guard时，同一完整用例以`context_source_budget_exceeded`失败，脚本finally精确还原。原项目来源完整文件7项/34断言，扩展完整文件5项/281断言覆盖不同输入、刷新、namespace/数量/摘要/scope拒绝。实际19个唯一完整文件90项/7222断言及保留失败归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10长-run-完整来源与原任务安全接续)；不把该限定macOS证据当installed全客户端、RSS/观测、平台或阶段完成。
+默认paired Service、公开Client和compatible SDK在同一原Run完成257次不同Files读取，完整原指令进入18个真实请求，两次cold只读保275个原执行及零重放。恢复原累计guard时，同一完整用例以`context_source_budget_exceeded`失败，脚本finally精确还原。原项目来源完整文件7项/34断言，扩展完整文件5项/281断言覆盖不同输入、刷新、namespace/数量/摘要/scope拒绝。实际19个唯一完整文件90项/7222断言及保留失败归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10长-run-完整来源与原任务安全接续)；不把该限定macOS证据当installed全客户端、RSS/观测、平台或阶段完成。

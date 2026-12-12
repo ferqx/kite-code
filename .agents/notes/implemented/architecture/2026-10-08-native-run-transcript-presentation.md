@@ -14,7 +14,7 @@ Status: implemented
 
 用户引导沿现有 `inputKind:input.steer` 与准确 Run 进入原处理过程，保原 user 角色、正文及顺序；同轮补充不会再次切开过程。首条输入与最终回复仍在外。Native 的本地 steer intent 已绑定 targetRunId，发送占位沿同一展示归属等待原持久消息接管；显示归组不表示接收检查点已应用，也不表示实际 Model 已读取，来源与执行证明仍按原输入合同核实。
 
-2026-10-23 用户实测压缩行抖动，连续几何证据捕获同轮区域约 63px 短暂收缩。压缩采用同一次 Execution 的展示 key，并从当前 View 的真实压缩 Message 补齐独立历史读取的交接；原 Message ID 和正文／动作资格保持。Core 同时在 View 首个 await 前捕获热快照，避免旧 SQL 消息与已清除 hot 的组合。逐帧检查另证实普通 refresh 清空 snapshot 后，Main／Native 按 loading 撤热行会造成约20ms缺行，随后 running／unknown 文案反复切换；同选择正常校准因此复用原 lastView 的只读热观察，真正观察／权限失败继续撤销，所有动作仍等待新资格。完整历史终态优先，下一 attempt 独立，准确实现和验证归 [Native owner](../../../../apps/desktop/README.md#原轮次阅读聚合与问答回执)。
+2026-10-23 用户实测压缩行抖动，连续几何证据捕获同轮区域约 63px 短暂收缩。压缩采用同一次 Execution 的展示 key，并从当前 View 的真实压缩 Message 补齐独立历史读取的交接；原 Message ID 和正文／动作资格保持。Core 同时在 View 首个 await 前捕获热快照，避免旧 SQL 消息与已清除 hot 的组合。逐帧检查另证实普通 refresh 清空 snapshot 后，Main／Native 按 loading 撤热行会造成约20ms缺行，随后 running／unknown 文案反复切换；同选择正常校准因此复用原 lastView 的只读热观察，真正观察／权限失败继续撤销，所有动作仍等待新资格。完整历史终态优先，下一 attempt 独立，准确实现和验证归 [Native owner](../../../../apps/desktop/docs/conversation.md#原轮次阅读聚合与问答回执)。
 
 当前 View 的已核 Run 可直接展示；旧完整历史只以当前已观察、未封存的 Message ID 分批32项，经当前 Client GET 核 Run／Session、Store 连接和阅读scope。当前 Store 已保存的旧 Store 终态保原 originStoreId，仅用于历史展示；foreign active 不提供活动或控制。Fork／Include 的 originMessage 有固定历史边界，不读取来源 Run 后来的状态。这两个来源必须分别处理，不能用同一 foreign guard 丢掉已恢复终态或取得后来的热事实。
 
@@ -26,7 +26,7 @@ Native 完整最终回复复制只持有原 reader 当前已验证并显示的�
 
 原通用问题、计划和审批的记录阅读由[后续交互历史决定](2026-10-09-native-interaction-history.md)补入；本篇的唯一来源、封存边界、轮次、复制与默认问答结果理由继续适用。
 
-本决定部分接续[工具消息观察决定](2026-10-08-native-tool-message-observations.md)：原唯一source、结果核验、32项scope、未来版本及Shell／Job分离理由继续适用；此前未接入轮次／聚合／默认Ask历史的范围由本片更新。完整当前行为与验证归[Native owner](../../../../apps/desktop/README.md#原轮次阅读聚合与问答回执)。
+本决定部分接续[工具消息观察决定](2026-10-08-native-tool-message-observations.md)：原唯一source、结果核验、32项scope、未来版本及Shell／Job分离理由继续适用；此前未接入轮次／聚合／默认Ask历史的范围由本片更新。完整当前行为与验证归[Native owner](../../../../apps/desktop/docs/conversation.md#原轮次阅读聚合与问答回执)。
 
 ## Alternatives considered
 
@@ -47,4 +47,4 @@ Native 完整最终回复复制只持有原 reader 当前已验证并显示的�
 
 原交互可迁入正式 Native，同时原出处、阅读和控制分别保持边界。没有新 Core／HTTP API／SQL／私有维护或 UI 持久格式。Main／正式 caller、原 DOM 与首次／冷启动 macOS 源码外窗口覆盖本片断言；DOM全文使用UI snapshot fixture，不代证真实hash／EOF门禁。当前 Store 的原交互记录已沿后续决定接入；完整自动审批窗口、全部封存／恢复组合、完整PC及整片独立审查尚未关闭，本片不提升全阶段或其他平台资格。
 
-新 epoch 的暂时拆组已由原 DOM 文件的真实红核实；最终5pass／80断言覆盖原47断言、准确节点／展开保持、分批等待、新 View／metadata／缺失优先及换身份迟到结果。原完整历史窗口随后1pass／6Bun断言及45Node流程断言、72.004秒退出，原75秒预算未变；首次／失败／重载／切换／两次物理SSE缺口／最后真实通知均读全5051条，零Model调用，Service普通退出和双EOF完成。前述真实红保留；完整默认、整体资源和阶段退出仍须各自原证据，不由DOM或单窗口通过替代，归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09普通制品图标依赖收束)。
+新 epoch 的暂时拆组已由原 DOM 文件的真实红核实；最终5pass／80断言覆盖原47断言、准确节点／展开保持、分批等待、新 View／metadata／缺失优先及换身份迟到结果。原完整历史窗口随后1pass／6Bun断言及45Node流程断言、72.004秒退出，原75秒预算未变；首次／失败／重载／切换／两次物理SSE缺口／最后真实通知均读全5051条，零Model调用，Service普通退出和双EOF完成。前述真实红保留；完整默认、整体资源和阶段退出仍须各自原证据，不由DOM或单窗口通过替代，归[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09普通制品图标依赖收束)。

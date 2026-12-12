@@ -690,13 +690,13 @@ test('the summary uses the undivided main width to dock and respects manual togg
     );
   const summaryClose = () => document.querySelector('[aria-label="关闭会话摘要"]');
   const sessionView = () => document.querySelector<HTMLElement>('.session-view')!;
-  const resizeView = async (nextWidth: number) => {
+  const resizePanel = async (nextWidth: number) => {
     width = nextWidth;
     await act(() => {
       const element = document.querySelector<HTMLElement>('.client-main-panel')!;
-      TestResizeObserver.observed.get(element)?.(
+      TestResizeObserver.observed.get(element)!(
         [
-          { target: element, contentRect: new dom.window.DOMRect(0, 0, width, 800) },
+          { target: element, borderBoxSize: [{ inlineSize: width, blockSize: 800 }] },
         ] as unknown as ResizeObserverEntry[],
         {} as ResizeObserver,
       );
@@ -713,15 +713,15 @@ test('the summary uses the undivided main width to dock and respects manual togg
     expect(document.querySelector('.environment-information')).toBe(originalCard);
     expect(panel.dataset.environmentMode).toBe('docked');
 
-    await resizeView(1140);
+    await resizePanel(1140);
     expect(panel.dataset.environmentMode).toBe('docked');
     expect(sessionView().getBoundingClientRect().width).toBe(820);
 
-    await resizeView(1139);
+    await resizePanel(1139);
     expect(panel.dataset.environmentMode).toBe('closed');
-    await resizeView(1140);
+    await resizePanel(1140);
     expect(panel.dataset.environmentMode).toBe('docked');
-    await resizeView(1000);
+    await resizePanel(1000);
     expect(panel.dataset.environmentMode).toBe('closed');
     await click('显示会话摘要');
     expect(panel.dataset.environmentMode).toBe('overlay');
@@ -729,12 +729,12 @@ test('the summary uses the undivided main width to dock and respects manual togg
     expect(summaryClose()).toBeNull();
     await click('隐藏会话摘要');
     expect(panel.dataset.environmentMode).toBe('closed');
-    await resizeView(1140);
+    await resizePanel(1140);
     expect(panel.dataset.environmentMode).toBe('closed');
     await click('显示会话摘要');
     expect(panel.dataset.environmentMode).toBe('docked');
 
-    await resizeView(1000);
+    await resizePanel(1000);
     await click('显示会话摘要');
     expect(panel.dataset.environmentMode).toBe('overlay');
     await act(() => document.querySelector<HTMLElement>('.environment-information')!.click());
@@ -746,7 +746,7 @@ test('the summary uses the undivided main width to dock and respects manual togg
     await act(() => outside.click());
     expect(outsideClicks).toBe(1);
     expect(panel.dataset.environmentMode).toBe('closed');
-    await resizeView(1140);
+    await resizePanel(1140);
     await act(() => outside.click());
     expect(panel.dataset.environmentMode).toBe('docked');
     await click('关闭会话摘要');
@@ -758,7 +758,7 @@ test('the summary uses the undivided main width to dock and respects manual togg
   }
 });
 
-test('the session summary ends at the actual composer top as the composer changes height', async () => {
+test('the overlay summary ends at the actual composer top as the composer changes height', async () => {
   const props = {
     environmentInformation: <aside className="environment-information">会话摘要</aside>,
     interaction: <div>Interaction above the composer</div>,

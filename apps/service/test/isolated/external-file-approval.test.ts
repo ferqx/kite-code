@@ -30,9 +30,9 @@ test('a durable exact file grant covers a later batch after reopening; once stay
   const path = join(external, 'original.txt');
   const other = join(external, 'other.txt');
   type Call = { name: string; input: Record<string, string> };
-  const edit = (old_string: string, new_string: string): Call => ({
+  const edit = (oldString: string, newString: string): Call => ({
     name: 'edit_file',
-    input: { path, old_string, new_string },
+    input: { path, old_string: oldString, new_string: newString },
   });
   const calls: Record<string, readonly Call[]> = {
     create: [{ name: 'write_file', input: { path, content: 'first\nmarker\n' } }],

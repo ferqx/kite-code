@@ -43,6 +43,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.4
+      - run: bun run check:commit-message --range
+        env:
+          COMMIT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          COMMIT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ${{ env.BUN_INSTALL_CACHE_DIR }}
@@ -53,6 +57,7 @@ jobs:
         run: bun run build
       - run: bun run typecheck
       - run: bun run format:check
+      - run: bun run check:source-size
       - run: bun run check:runtime-packages
       - run: bun run check:unified-api
       - run: bun run check:test-ownership

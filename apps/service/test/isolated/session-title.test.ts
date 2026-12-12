@@ -78,8 +78,8 @@ for (const policy of [
           requests.push(body);
           const messages = body.messages as { role: string; content: string }[];
           const naming = messages[0]?.content.includes('readable conversation title');
-          const chunk = (delta: unknown, finish_reason: string | null = null) =>
-            `data: ${JSON.stringify({ id: 'title-fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const chunk = (delta: unknown, finishReason: string | null = null) =>
+            `data: ${JSON.stringify({ id: 'title-fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
           return new Response(
             `${chunk({ role: 'assistant', content: naming ? namingContent : '任务已完成。' })}${chunk({}, 'stop')}data: [DONE]\n\n`,
             {

@@ -35,4 +35,4 @@ Status: implemented
 
 成本登记改用不可变token，旧注销不能移除同resource后来的登记和owner释放责任。没有暂存blocksCache、私有Activity掩码或Markdown任务队列。消息EOF、结构事实、正文读取／复制、子会话导航及写权限仍由原Native owner负责，不因页面按需挂载跳过历史同步或恢复执行。
 
-当前行为和受控浏览器证据分别归[产品手册](../../../../docs/handbook/clients/desktop/README.md)、[UI owner](../../../../packages/ui/README.md#原桌面展示层)及[Desktop owner](../../../../apps/desktop/README.md#大会话首次构建)。隔离NativeDesktop与固定bridge证明渲染及生命周期，不代替真实Service／SQLite、Provider、完整安装包或跨平台资格。[DOM缓存](2026-10-19-native-conversation-dom-cache.md)与[增量Markdown](2026-10-24-desktop-incremental-markdown.md)其余理由继续适用。
+当前行为和受控浏览器证据分别归[产品手册](../../../../docs/handbook/clients/desktop/README.md)、[UI owner](../../../../packages/ui/README.md#原桌面展示层)及[Desktop owner](../../../../apps/desktop/docs/conversation.md#大会话首次构建)。隔离NativeDesktop与固定bridge证明渲染及生命周期，不代替真实Service／SQLite、Provider、完整安装包或跨平台资格。[DOM缓存](2026-10-19-native-conversation-dom-cache.md)与[增量Markdown](2026-10-24-desktop-incremental-markdown.md)其余理由继续适用。

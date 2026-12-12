@@ -47,8 +47,8 @@ for (const window of [70000, undefined])
             { error: { message: 'Temporary test-owned summary interruption' } },
             { status: 500 },
           );
-        const frame = (delta: unknown, finish_reason: string | null) =>
-          `data: ${JSON.stringify({ id: 'owned', object: 'chat.completion.chunk', created: 1, model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        const frame = (delta: unknown, finishReason: string | null) =>
+          `data: ${JSON.stringify({ id: 'owned', object: 'chat.completion.chunk', created: 1, model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         let delta: unknown, reason: string;
         if (summarizing) {
           expect(body.tools?.length ?? 0).toBe(0);

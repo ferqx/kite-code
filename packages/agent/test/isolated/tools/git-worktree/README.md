@@ -66,7 +66,7 @@ bun test --parallel=1 --max-concurrency=1 \
 
 2026-11-06，`8364d9e40`加当前工作树／Windows x64／Bun1.4.4：[Windows Git 捕获](windows-process.test.ts)和[完整结果 reader](read-output.test.ts)两个整文件7项／43断言通过，覆盖正式 write-restricted Job、Git只读启动、双流预算、精确hash、坏UTF-8、借用inputFd、spawn失败及取消后原临时目录收口。原宿主同一Git的pipe对照报EPERM，文件FD路径返回完整list；不通过升级为Full绕过问题。原recovery整文件在Windows另有POSIX绝对路径夹具失败，未计通过；HEAD与当前未改路径策略的摘要相同，原`/target`、`/repo`都在参数检查抛`invalid_worktree_target_path`。本轮不修该平台夹具、不以新成功重跑解释原失败。本机原始证据已缺失。
 
-Windows当前普通开发客户端的真实创建／图标、独立Workspace读写和缺目录恢复范围归[Native owner](../../../../../../apps/desktop/README.md#native-项目会话目录)，不扩大完整监管矩阵、Windows reparse或安装发行资格。Linux仍未取得本轮原生资格；macOS证据及Mock不代替其他平台。
+Windows当前普通开发客户端的真实创建／图标、独立Workspace读写和缺目录恢复范围归[Native owner](../../../../../../apps/desktop/docs/session-controls.md#native-项目会话目录)，不扩大完整监管矩阵、Windows reparse或安装发行资格。Linux仍未取得本轮原生资格；macOS证据及Mock不代替其他平台。
 
 同日错误分类差量，基线与 Windows 环境不变：[Windows errors](windows-errors.test.ts)和[Windows process](windows-process.test.ts)两个整文件10项／244断言通过。真实 Runtime→原 Tool／SQLite→正式 `workspace_write/none` Job→生产 worker 核文件 FD 成功与原三 pipe 实际 `uv_spawn EPERM` 的对照；未授权兄弟目录写入实际 `EPERM/syscall:open` 归文件访问拒绝、零 Git 派发；策略拒绝零 Job。真实缺失 executable、Git 非零退出及隔离注入 spawn EPERM 各保准确类别，失败 create key 再次读取保持原 Job/ref/observedAt、无新 Job／目标。故障注入仅在隔离测试 worker，未改全局 ACL、权限或生产开关。早期夹具构建失败保留且不计产品通过。
 

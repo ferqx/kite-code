@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-移除办公预览顶栏的「更多」和修改按钮，从文档内现有入口发起修改，使用原会话的 Skill 选择。交付文件的缩放、文件操作及 Excel 公式栏使用共享 shadcn 控件。缩放采用 shadcn Select。原生图片视图的菜单继续由透明原生浮层绘制。办公文件现已迁到 [沙箱 iframe](../architecture/2026-11-24-office-preview-iframe.md)，菜单由宿主 DOM 绘制。[Desktop owner](../../../../apps/desktop/README.md#预览工具栏与修改请求)
+移除办公预览顶栏的「更多」和修改按钮，从文档内现有入口发起修改，使用原会话的 Skill 选择。交付文件的缩放、文件操作及 Excel 公式栏使用共享 shadcn 控件。缩放采用 shadcn Select。原生图片视图的菜单继续由透明原生浮层绘制。办公文件现已迁到 [沙箱 iframe](../architecture/2026-11-24-office-preview-iframe.md)，菜单由宿主 DOM 绘制。[Desktop owner](../../../../apps/desktop/docs/preview-and-plugins.md#预览工具栏与修改请求)
 
 ## Alternatives considered
 

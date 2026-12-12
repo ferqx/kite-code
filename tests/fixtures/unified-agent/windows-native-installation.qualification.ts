@@ -358,8 +358,8 @@ export async function qualifyWindowsNativeInstallation(
         );
         assert.equal(++providerCalls, 1, 'cold_reads_must_not_replay_model');
       }
-      const frame = (delta: unknown, finish_reason: string | null) =>
-        `data: ${JSON.stringify({ id: 'windows-native-installed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const frame = (delta: unknown, finishReason: string | null) =>
+        `data: ${JSON.stringify({ id: 'windows-native-installed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
         `${frame({ content: tasks[providerCalls - 1]!.body }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
         {

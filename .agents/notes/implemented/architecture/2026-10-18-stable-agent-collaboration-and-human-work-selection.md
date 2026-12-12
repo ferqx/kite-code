@@ -30,7 +30,7 @@ Status: implemented
 
 有限 child completion 订阅与 idle 当前自动授权分别保存。child/carrier可靠终态登记唯一报告，父active/idle共用原SQL Source/consume/receipt/ack事务，多结果可以进入一个同工作Run；Source是采用凭据，事件水位或on*回调不是。普通Model只自动展开本工作已接纳结果，原历史、显式Include与合法Fork读取保留。暂缓等待真实相关变化，撤销保存原因并释放通知绑定；暂停继续追加新的有限准入而不改写旧suppressed历史。冷缺绑定与unknown不自动恢复。
 
-2026-10-23，用户确认保留父普通结束后的子结果续轮，并明确只有该子结果实际触发续跑时显示独立消息；父原 Turn active 接纳继续保留在本轮处理过程，终态和冷重开不补气泡。只读公共 `Message.agentResult` 沿原 Source／consume／idle report 与真实 Run 创建来源证明这项区别，不能按当前 Run 活动状态隐藏刚唤醒的新轮消息。消息复用普通输入气泡，头部为“〔名称〕Agent 发送”，正文展示具体内容；模型仍只接收原 Source 一次，Desktop 保留独立边界和准确大正文阅读。当前证明与验证归 [Store](../../../../packages/agent/src/storage/README.md#人类工作与完成报告事务)及 [Desktop](../../../../apps/desktop/README.md#native-当前会话环境信息与子详情)。
+2026-10-23，用户确认保留父普通结束后的子结果续轮，并明确只有该子结果实际触发续跑时显示独立消息；父原 Turn active 接纳继续保留在本轮处理过程，终态和冷重开不补气泡。只读公共 `Message.agentResult` 沿原 Source／consume／idle report 与真实 Run 创建来源证明这项区别，不能按当前 Run 活动状态隐藏刚唤醒的新轮消息。消息复用普通输入气泡，头部为“〔名称〕Agent 发送”，正文展示具体内容；模型仍只接收原 Source 一次，Desktop 保留独立边界和准确大正文阅读。当前证明与验证归 [Store](../../../../packages/agent/src/storage/README.md#人类工作与完成报告事务)及 [Desktop](../../../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)。
 
 根applied permission.mode/revision动态进入子孙当前策略、待批/审核/资源等待与最终dispatch，原只读/工具/信任上限独立相交。旧卡片追加准确失效事实而非伪造用户答案；旧grant/review不跨revision、兄弟或新轮使用。已派发效果保留原事实，模式变化不承诺OS沙箱热改或回滚。
 

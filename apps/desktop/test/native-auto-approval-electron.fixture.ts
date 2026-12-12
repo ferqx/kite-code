@@ -478,7 +478,7 @@ try {
   assert.equal(readFileSync(workspacePath, 'utf8'), 'Actual workspace effect\r\n雪🙂');
   await directFinal().waitFor();
   await expandRun();
-  const created = page.locator('.tool-activity').getByText('创建了文件', { exact: true });
+  const created = page.locator('.tool-activity').getByText('已创建文件', { exact: true });
   await created.waitFor();
   assert.equal(await created.count(), 1);
   assert.equal(await reviewStatus().count(), 0);

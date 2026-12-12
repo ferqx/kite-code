@@ -16,7 +16,7 @@ Runtime 在任何调用执行前按原声明顺序登记完整 source requests�
 
 并行批次还在 Store 投递和共享变化唤醒边界背压。保留原 Worker 条数/字节与控制预留，等待后重核 owner/lease，关闭排空此前调用，已投递写入不重试；唤醒活动登记保持 64，额外等待沿原绝对期限和准确取消取得 FIFO 许可。只保存许可元数据，业务参数留在调用方，不额外复制正文或设置 Tool 数量预算。
 
-当前实现、验收与剩余资格分别归[Agent owner](../../../../packages/agent/README.md#同一-step-的并行工具批次)和[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-独立能力与并行工具完整行为)。[审批拒绝决定](../bug-fix/2026-09-04-approval-rejection-terminates-tool-batch.md)中拒绝终止本轮、已开始调用等待真实清理的用户语义继续适用；其旧日志事务和 TUI 类型描述是历史实现，当前具名 Store 与公开投影由本轮 owner 负责。
+当前实现、验收与剩余资格分别归[Agent owner](../../../../packages/agent/README.md#同一-step-的并行工具批次)和[当前进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-独立能力与并行工具完整行为)。[审批拒绝决定](../bug-fix/2026-09-04-approval-rejection-terminates-tool-batch.md)中拒绝终止本轮、已开始调用等待真实清理的用户语义继续适用；其旧日志事务和 TUI 类型描述是历史实现，当前具名 Store 与公开投影由本轮 owner 负责。
 
 ## Alternatives considered
 

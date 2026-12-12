@@ -45,8 +45,8 @@ nativeTest(
           tools?: { function: { name: string } }[];
         };
         const response = (delta: unknown, hasCalls: boolean) => {
-          const frame = (value: unknown, finish_reason: string | null) =>
-            `data: ${JSON.stringify({ id: 'development-shell', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta: value, finish_reason }] })}\n\n`;
+          const frame = (value: unknown, finishReason: string | null) =>
+            `data: ${JSON.stringify({ id: 'development-shell', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta: value, finish_reason: finishReason }] })}\n\n`;
           return new Response(
             `${frame(delta, null)}${frame({}, hasCalls ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
             {

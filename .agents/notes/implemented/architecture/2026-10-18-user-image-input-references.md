@@ -30,6 +30,6 @@ Status: implemented
 
 增加闭合图片上传 API、可选 InputImage／InputFileReference 元数据、Native 用户字节暂存／已观察消息读取方法和 Lexical 固定依赖；SQL baseline 不变。图片限制为 PNG、JPEG、WebP、GIF，每次输入最多 10 张、每张 16 MiB，窗口待发送总量最多 128 张／64 MiB；普通路径引用最多 128 个。数量准入覆盖多选、粘贴、拖入和分批添加，不裁剪历史图片。Base64 约增加三分之一体积，Provider 更小的限额仍可能拒绝，不能把本地限制当远端资格。未发送附件只保留窗口内存，重载会丢失，成功受理的附件沿原历史保留。图片能力仍由实际 Provider 决定，本地 token 估算不能推造图片用量。
 
-当前行为与限制由[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)、[Native owner](../../../../apps/desktop/README.md#markdown-与附件输入)、[Agent owner](../../../../packages/agent/README.md#用户图片输入)和[跨包边界](../../../../docs/active/unified-agent-boundary.md)负责。2026-10-18 Windows x64／Bun 1.4.3 的真实 SQLite/Artifact、HTTP/Client、受控两种 Provider 映射与隔离 Chrome 测试覆盖当前实现；未运行真实付费视觉模型，不构成安装或跨平台资格。
+当前行为与限制由[桌面手册](../../../../docs/handbook/clients/desktop/README.md#提示词与附件)、[Native owner](../../../../apps/desktop/docs/input-and-startup.md#markdown-与附件输入)、[Agent owner](../../../../packages/agent/README.md#用户图片输入)和[跨包边界](../../../../docs/active/unified-agent-boundary.md)负责。2026-10-18 Windows x64／Bun 1.4.3 的真实 SQLite/Artifact、HTTP/Client、受控两种 Provider 映射与隔离 Chrome 测试覆盖当前实现；未运行真实付费视觉模型，不构成安装或跨平台资格。
 
 2026-10-19 同平台的独立普通 Native 开发窗口补齐真实 `deepseek-v4-flash`／Chat Completions 混合附件资格：系统选择器分别选工作区外 INI 和直接图片，原文件工具成功读取、图片文字及红色方块数量识别正确；封存 Model 输入核原图字节、原正文与独立文件元数据，无 `context_source_unavailable` 或同目录未选说明。具体证据与后续浏览器性能、移除／切换回归归 Native owner；此结果不扩为其他提供商、Responses 真实端点或跨平台资格。

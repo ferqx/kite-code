@@ -58,7 +58,7 @@ Service 显式 Workflow flags 的 `skill-workflow.jsonc` 是独立受控资产�
 
 backup、inspect、restore／reconcile 和 GC 在各自调用的资源 owner 内执行。所有维护 SQLite 连接沿实际 `close(true)` 确认后才解除占用；原文件描述符、目录句柄、Windows 私有 pin 与临时发布句柄也只在实际关闭成功后解除。关闭未确认时，owner 强引用未关闭对象及原 Profile EX，保留相关 staging／scratch，直到实际宿主退出；失败返回不等于允许另一个维护者接入。文件描述符先确认关闭，再释放相应 Windows pin；已关闭的 fd 不保留旧映射，防止复用时误关联。SQL／文件处理与其原关闭同时失败时保留最初处理错误和关闭错误，原多项关闭仍全部尝试；这不宣称所有外层目录删除与 lease release 的组合错误均已覆盖。资源 owner 不修改备份格式、SQL、恢复四阶段、新 Store／来源 fencing 或任务重放边界；Windows 实现接入仍不代表原生平台资格。
 
-[原GC文件](../../test/isolated/maintenance/gc.test.ts)的有限子进程用例确认实际连接仍可查询时同Profile backup返回busy、另一Profile可用；原宿主实际退出后备份与冷读原Store／Session／Command和媒体恢复，原Core字节保持。原全部断言／预算、46段SQL和四阶段协议保持。2026-10-10受影响的19份维护完整文件与正式安装／包内维护链已按原默认任务验证，Windows原两例按原定义跳过；准确范围见[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10安装升级与维护关闭所有权)，不提升平台或整个W19／V1.3状态。
+[原GC文件](../../test/isolated/maintenance/gc.test.ts)的有限子进程用例确认实际连接仍可查询时同Profile backup返回busy、另一Profile可用；原宿主实际退出后备份与冷读原Store／Session／Command和媒体恢复，原Core字节保持。原全部断言／预算、46段SQL和四阶段协议保持。2026-10-10受影响的19份维护完整文件与正式安装／包内维护链已按原默认任务验证，Windows原两例按原定义跳过；准确范围见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10安装升级与维护关闭所有权)，不提升平台或整个W19／V1.3状态。
 
 [backup.ts](backup.ts) 在原 profile-use 排他锁内，先由 [files.ts](files.ts) 将完整 Core DB 与实际存在的 WAL 配对复制到本次私有 scratch，只打开该副本，核原 schema/capture 后执行 `VACUUM INTO` 生成一致候选。原 DB/WAL 的完整字节、存在状态及 dev/ino/ctime/size/mode/uid/nlink 在配对采集、每次复制之后和 SQL 回调前后重新核对；缺失 WAL 不创建替代，原 SHM 不复制，任何变化均拒绝发布。SQL 不打开原库，因此关闭后没有副文件的原 Profile 不会因只读 SQLite 连接而新建 WAL/SHM。scratch 在后续候选验证和发布前删除，不进入备份树。
 
@@ -243,6 +243,8 @@ DB6 的[caller reader](desktop-callers.ts)独立重算完整 body/request SHA，
 
 ## Desktop DB7 与 manifest v15
 
+DB7–10 的旧清单只接纳对应版本的表结构。[桌面写入器](../../../../apps/desktop/electron/private-data.ts)打开这些版本时还会创建 `caller_intents_invalid` 和 `caller_intents_pending` 两个索引。[备份检查](assets.ts)从 DB11 起才核对并接纳这两个索引。因此当前写入器生成的 [DB7](../../test/isolated/maintenance/desktop-mcp.test.ts)、[DB8](../../test/isolated/maintenance/desktop-workspaces.test.ts)、[DB9](../../test/isolated/maintenance/desktop-extensions.test.ts) 和 [DB10](../../test/isolated/maintenance/desktop-schedules-profile.test.ts) 在创建备份时会报 `backup_ui_incompatible`。下文的历史验证只适用于当时的数据库结构。
+
 Desktop Native MCP 的原请求现在是私有 DB7 的独立 `mcp_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)` 资产；DB7 完整保留 DB6 八表并新增此表。没有 raw MCP 配置资产时，真实 present DB7 创建 closed manifest v15，携 v14 全部准确字段与资产白名单，不能重标为 v2–v14；旧清单与 DB1–6 的准入不变。维护独立 [desktop-mcp.ts](desktop-mcp.ts) codec，Agent 不导入 Client 或 Desktop runtime。
 
 每条 state 精确为 `{version:1,sessionId,workspaceId,workspaceIdentity,subjectId,request,targetRequest,bodySha256,requestSha256,phase}`。身份为闭合 opaque ID，workspaceIdentity 与摘要为 SHA-256；phase 仅 `submitting|pending|completed|failed|cancelled|outcome_unknown`。完整 request 保留原 Store 与 Command，仅接纳十二类闭合 MCP 动作：选择、连接、目录刷新、重连、来源批准、凭据绑定、来源增加/删除及四类 Auth。bodySha256 对完整请求 canonical JSON，requestSha256 仅排除 expectedStoreId/commandId；对象递归排序，数组顺序保留。targetRequest 仅重连存在，保存先前连接或重连请求；核原 Store、Session、Server 与 carrierKey，禁止嵌套历史；先前 carrier Command 不要求等于初始 operationRef Command。
@@ -262,7 +264,7 @@ DB7 维护核 SQL PK、精确字段、类型、枚举、摘要、重复 Command�
 
 [raw 资产测试](../../test/isolated/maintenance/mcp-configuration.test.ts)以实际 selected SQLite 和公开维护 API 核全文、部分 presence、旧格式／实体拒绝、proof／坏 metadata、private 文件和取消无 ready，Core DB/WAL/SHM 原存在状态及完整 bytes 保持。[实际 Node DB7](../../test/isolated/maintenance/desktop-mcp.test.ts)保原 v15 恢复，再核带 raw source 的 v16 第二次新 Store恢复、16MiB完整原 MCP state与 cold owner。CLI 的[源码外离线 argv](../../../../apps/cli/test/isolated/maintenance.test.ts)另核 DB5与三 raw 文件，不依赖运行 Service。
 
-[源码外正式安装链](../../../../tests/isolated/unified-agent/profile-mcp-restore.test.ts)使用原 Terminal builder、完整 installed CLI和默认 Service，删除原 candidate 后实际 backup／inspect／restore A→B。三次 Service 启动核原批准／绑定 Question、当前目录信任、旧 C/E/Question及原完整配置、冷 GET 游标保持、拒旧写身份、两份真实新 Question、新记录追加和显式 stdio initialize/tools-list；准确 server／guardian／Service 退出后再 cold 读取不重启连接，卸载保 Profile。手工 credential 只验证 opaque ref与 binding，未派发 credential transport 或读取用户 Vault；实际 OAuth／OS Vault、其他平台和完整 W19资格仍按各 owner核验。准确有限／完整默认证据归[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07profile-mcp-配置备份恢复)，取舍见[配置资产决定](../../../../.agents/notes/implemented/architecture/2026-10-07-profile-mcp-configuration-assets.md)。
+[源码外正式安装链](../../../../tests/isolated/unified-agent/profile-mcp-restore.test.ts)使用原 Terminal builder、完整 installed CLI和默认 Service，删除原 candidate 后实际 backup／inspect／restore A→B。三次 Service 启动核原批准／绑定 Question、当前目录信任、旧 C/E/Question及原完整配置、冷 GET 游标保持、拒旧写身份、两份真实新 Question、新记录追加和显式 stdio initialize/tools-list；准确 server／guardian／Service 退出后再 cold 读取不重启连接，卸载保 Profile。手工 credential 只验证 opaque ref与 binding，未派发 credential transport 或读取用户 Vault；实际 OAuth／OS Vault、其他平台和完整 W19资格仍按各 owner核验。准确有限／完整默认证据归[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07profile-mcp-配置备份恢复)，取舍见[配置资产决定](../../../../.agents/notes/implemented/architecture/2026-10-07-profile-mcp-configuration-assets.md)。
 
 ## Desktop DB8 与 manifest v17
 
@@ -278,9 +280,9 @@ Node [private-data](../../../../apps/desktop/electron/private-data.ts) 首次保
 
 [caller-intents.ts](caller-intents.ts) 仅在DB9分支接纳公共七字段扩展请求，核合法namespace／版本／JSON、完整scope／subject／Session target、原SQL主键、phase、UTF-8和两种完整canonical摘要。JSON大数组以迭代遍历验证，不依赖函数参数容量；既有128行／16MiB总量和未知字段拒绝保持。CLI／TUI文件仍按原五类及固定Auth分支校验，DB9不扩大它们的请求范围。
 
-[实际Node维护测试](../../test/isolated/maintenance/desktop-extensions.test.ts) 使用真正私人owner和公开backup／inspect／restore，核五类原行与扩展申请的完整Unicode正文、摘要、phase及私有副本字节，准确v18／DB9和旧manifest重标拒绝。新Store恢复保旧Store身份，foreign查回零HTTP，冷原查询只有GET；维护不保存或授予首次POST权利。正式消费者和实际窗口范围归[Native owner](../../../../apps/desktop/README.md#native-公共扩展完整能力)，完整发布／跨代码／平台资格仍按[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)核对。
+[实际Node维护测试](../../test/isolated/maintenance/desktop-extensions.test.ts) 使用真正私人owner和公开backup／inspect／restore，核五类原行与扩展申请的完整Unicode正文、摘要、phase及私有副本字节，准确v18／DB9和旧manifest重标拒绝。新Store恢复保旧Store身份，foreign查回零HTTP，冷原查询只有GET；维护不保存或授予首次POST权利。正式消费者和实际窗口范围归[Native owner](../../../../apps/desktop/docs/planning-and-settings.md#native-公共扩展完整能力)，完整发布／跨代码／平台资格仍按[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)核对。
 
-macOS真实代码版本链另由未修改的包内 `bin/kite maintenance backup/inspect` 核实际DB9／v18及原Store，inspect选择backup返回的唯一目录；旧DB7 Native拒绝私有格式、当前原GET完整查回和原bytes保留归[Native owner](../../../../apps/desktop/docs/native-release.md#真实代码升级与冷回退)。安装版明确rollback与原complete消费者归[同一owner](../../../../apps/desktop/docs/native-release.md#macos-安装版离线维护)，它与上述DB9资产测试分别保准确对象和范围；不据此宣称installed DB9 restore全部窗口／完整W19或其他平台通过。实际失败和限定证据归[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10db9-版本切换与安装版维护恢复)。
+macOS真实代码版本链另由未修改的包内 `bin/kite maintenance backup/inspect` 核实际DB9／v18及原Store，inspect选择backup返回的唯一目录；旧DB7 Native拒绝私有格式、当前原GET完整查回和原bytes保留归[Native owner](../../../../apps/desktop/docs/native-release.md#真实代码升级与冷回退)。安装版明确rollback与原complete消费者归[同一owner](../../../../apps/desktop/docs/native-release.md#macos-安装版离线维护)，它与上述DB9资产测试分别保准确对象和范围；不据此宣称installed DB9 restore全部窗口／完整W19或其他平台通过。实际失败和限定证据归[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10db9-版本切换与安装版维护恢复)。
 
 ## 显式无引用附件 GC
 
@@ -303,7 +305,7 @@ macOS真实代码版本链另由未修改的包内 `bin/kite maintenance backup/
 
 ## Desktop DB10 与 manifest v19
 
-真实Node恢复夹具的固定UTC时钟同时注入UTC时区，使重新绑定后的claim断言不依赖测试机器时区；生产宿主时钟行为仍由[Desktop owner](../../../../apps/desktop/README.md#native-定时任务)维护。2026-11-01在上述Windows／Node环境复验同一整文件1项32断言通过，原字节、Store身份及零重放断言保持。
+真实Node恢复夹具的固定UTC时钟同时注入UTC时区，使重新绑定后的claim断言不依赖测试机器时区；生产宿主时钟行为仍由[Desktop owner](../../../../apps/desktop/docs/background.md#native-定时任务)维护。2026-11-01在上述Windows／Node环境复验同一整文件1项32断言通过，原字节、Store身份及零重放断言保持。
 
 定时任务及嵌套运行快照可保留可选`reasoningEffort`，仅接受`none/minimal/low/medium/high/xhigh/max/ultar`字符串；无字段的旧记录继续有效，不补默认值。原字节备份／恢复保留该值与原Store绑定，数组、未知档位及其他未知字段仍拒绝。此为现有DB10／manifest19的受控可选元数据，不改schema或版本；实际Model覆盖与原请求摘要由Desktop沿既有run.start负责。 定时任务及嵌套快照也验证可选的 `permissionMode`，仅接受 `accept_edits`、`auto` 和 `full` 字符串。备份保留原值，但不在恢复阶段应用权限。任务及运行快照的 `workspaceId` 也可为空值 `null`，表示不绑定普通项目。新无项目运行的记录另保存 `projectless-shared`，旧记录保持原工作区绑定。
 
@@ -324,6 +326,8 @@ Provider原配置意图新增有限可选kind（upsert/remove）与name；省略
 [采集](assets.ts)使用稳定 Profile 排他锁，将 DB/WAL 配对复制至同次维护的私有临时目录，复核源文件实体和摘要。只有副本会结算 WAL 并切换至 DELETE journal，保留 Main 用来读取较新 caller 历史的原 rowid 顺序。备份中的 DB13 附件内容与四张私有表同库保存。[独立验证](desktop-private.ts)核队列原意图与请求摘要、已读轮次身份、草稿和附件绑定范围、附件 BLOB 分块顺序、长度和 SHA-256。已消耗附件的绑定允许保存实际消耗的子集，继续保留首次绑定的原 ID 顺序。源关闭、私有实体、准确 SQL、工作文件与数据库全量证明都通过后才发布 ready。损坏、越域绑定、未知结构和异常 SQLite 伴随文件会拒绝检查与恢复。
 
 恢复保留私有库及附件、原 Store、Session、队列 phase 和草稿修订，随 Core 与已登记工作文件一起在现有恢复 journal 内切换。新 Store 建立自身执行权限，旧记录仍以原身份存放。取舍见 [DB11–13 备份决定](../../../../.agents/notes/implemented/architecture/2026-11-30-current-desktop-private-backup.md)。
+
+[桌面后台任务回归](../../../../apps/desktop/test/isolated/native-background-bundle.test.ts)区分两次 v21 备份。首次备份的私有库为 DB12。恢复后移除选中会话所属的项目时，[附件清理](../../../../apps/desktop/electron/pending-attachments.ts)会在 DB13 写入删除记录。第二次备份需核对该记录属于恢复后的 Store 和原选中的会话，并核对清单与数据库版本一致。
 
 [DB11–13 隔离回归](../../test/isolated/maintenance/desktop-private.test.ts)覆盖新 Store 恢复、尚在 WAL 的附件与 rowid、最新工作文件、原件保持，以及重算外层摘要后的损坏和越域拒绝。[macOS Electron 实窗](../../../../apps/desktop/test/isolated/native-profile-access-electron.test.ts)用 Electron Node Service 生成真实 DB13，验证正常退出和 SIGKILL 后的两份 v21 备份含准确未发送附件及草稿字节，运行中同 Profile 保持 busy，其他 Profile 可维护，未完成恢复拒绝建立空私有库，全程零 Provider 请求。这些是本机实窗和隔离维护证据。
 
